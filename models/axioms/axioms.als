@@ -139,9 +139,9 @@ pred ok[d: Device, m: Message] {
 pred permitted[d: Device, c: Call] { c.target = d and c.author in pass[d, d].commanders }
 
 -- ---------------------------------------------------------------- axioms
--- A5. There is one Root. It alone decides who is a member. Only the
+-- A1. There is one Root. It alone decides who is a member. Only the
 -- recovery key stands above it. The Root signs only what the owner decided.
-pred A5_Authority {
+pred A1_Authority {
   all d: honest {
     lone root[d]
     all o: d.held & RootChange | o.author = Recovery
@@ -151,9 +151,9 @@ pred A5_Authority {
     (o.maker in honest and genuine[o]) implies o in Bus.confirmed
 }
 
--- A6. Everything signed belongs to a root generation. A past generation
+-- A2. Everything signed belongs to a root generation. A past generation
 -- has no force. Numbers only grow. An action is executed at most once.
-pred A6_Generation {
+pred A2_Generation {
   all d: honest {
     all o: d.held | o.gen = curGen[d]
     lone cp[d]
@@ -164,9 +164,9 @@ pred A6_Generation {
   all c: Call | c.target in honest implies lone call.c
 }
 
--- A7. Root, checkpoint, passport, message: the lower is verified against
+-- A3. Root, checkpoint, passport, message: the lower is verified against
 -- the upper.
-pred A7_Direction {
+pred A3_Direction {
   all d: honest {
     all p: d.held & Passport | p in cp[d].valid
     all m: d.held & Message | some pass[d, m.author]
@@ -174,16 +174,16 @@ pred A7_Direction {
   }
 }
 
--- A8. A relay stores only what it received from its author. A carrier
+-- A4. A relay stores only what it received from its author. A carrier
 -- outside the bus learns no content.
-pred A8_Intermediary {
+pred A4_Intermediary {
   no Outsider.knows
   all d: honest, m: d.held & Message |
     not addressed[d, m] implies d.from[m] = m.author
 }
 
--- A10. Content is learned only by the readers the sender named.
-pred A10_Secrecy {
+-- A5. Content is learned only by the readers the sender named.
+pred A5_Secrecy {
   all p: Party, c: p.knows | some pub: Publication {
     pub.content = c
     pub.maker = p or (some g: Grant |
@@ -191,24 +191,24 @@ pred A10_Secrecy {
   }
 }
 
--- A11. A recipient knows which device created a message. One signed
+-- A6. A recipient knows which device created a message. One signed
 -- object opens to the same content for every reader of it.
-pred A11_Authenticity {
+pred A6_Authenticity {
   all d: honest, o: d.held | genuine[o]
   all d: honest, p: d.opens.Content | d.opens[p] = p.content
 }
 
--- A12. Nodes that received the same records reach the same state.
-pred A12_Convergence {
+-- A7. Nodes that received the same records reach the same state.
+pred A7_Convergence {
   all disj d1, d2: honest |
     d1.received & Record = d2.received & Record implies d1.held & Record = d2.held & Record
 }
 
--- A13. Two nodes that meet compare their Root records, and different
+-- A8. Two nodes that meet compare their Root records, and different
 -- records under one number halt. A node that receives two different
 -- objects of one author under one number stops the author and everything
 -- that rests on it.
-pred A13_Contradiction {
+pred A8_Contradiction {
   all disj d1, d2: honest | d2 in d1.met implies
     all x: d1.held, y: d2.held |
       (rootClash[x, y] and x.gen = curGen[d1] and y.gen = curGen[d2])
@@ -219,8 +219,8 @@ pred A13_Contradiction {
   }
 }
 
--- A14. A member does harm only within its rights.
-pred A14_DamageLimit {
+-- A9. A member does harm only within its rights.
+pred A9_DamageLimit {
   all d: honest {
     all m: d.held & (Publication + Grant) | Publish in pass[d, m.author].rights
     all g: d.held & Grant | Read in pass[d, g.reader].rights
@@ -228,9 +228,9 @@ pred A14_DamageLimit {
   }
 }
 
--- A18. No refusal stays: what passes every check is accepted, and an
+-- A10. No refusal stays: what passes every check is accepted, and an
 -- accepted permitted call is executed.
-pred A18_NoDeadEnds {
+pred A10_NoDeadEnds {
   all d: honest {
     all m: d.received & Message | ok[d, m] implies m in d.held
     all c: d.held & Call | permitted[d, c] implies some call.c
@@ -238,9 +238,9 @@ pred A18_NoDeadEnds {
 }
 
 pred AllAxioms {
-  A5_Authority and A6_Generation and A7_Direction and A8_Intermediary
-  and A10_Secrecy and A11_Authenticity and A12_Convergence
-  and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds
+  A1_Authority and A2_Generation and A3_Direction and A4_Intermediary
+  and A5_Secrecy and A6_Authenticity and A7_Convergence
+  and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds
 }
 
 -- --------------------------------------------------------- 1. consistency
@@ -274,27 +274,27 @@ run Witness for 5 but 15 Object, 2 Gen, 3 Num, 2 Chan, 3 Content, 2 Execution
 
 -- -------------------------------------------------------- 2. independence
 -- For every axiom: a world where it fails and all the others hold.
-pred Without_A5  { not A5_Authority and A6_Generation and A7_Direction and A8_Intermediary and A10_Secrecy and A11_Authenticity and A12_Convergence and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A6  { A5_Authority and not A6_Generation and A7_Direction and A8_Intermediary and A10_Secrecy and A11_Authenticity and A12_Convergence and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A7  { A5_Authority and A6_Generation and not A7_Direction and A8_Intermediary and A10_Secrecy and A11_Authenticity and A12_Convergence and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A8  { A5_Authority and A6_Generation and A7_Direction and not A8_Intermediary and A10_Secrecy and A11_Authenticity and A12_Convergence and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A10 { A5_Authority and A6_Generation and A7_Direction and A8_Intermediary and not A10_Secrecy and A11_Authenticity and A12_Convergence and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A11 { A5_Authority and A6_Generation and A7_Direction and A8_Intermediary and A10_Secrecy and not A11_Authenticity and A12_Convergence and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A12 { A5_Authority and A6_Generation and A7_Direction and A8_Intermediary and A10_Secrecy and A11_Authenticity and not A12_Convergence and A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A13 { A5_Authority and A6_Generation and A7_Direction and A8_Intermediary and A10_Secrecy and A11_Authenticity and A12_Convergence and not A13_Contradiction and A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A14 { A5_Authority and A6_Generation and A7_Direction and A8_Intermediary and A10_Secrecy and A11_Authenticity and A12_Convergence and A13_Contradiction and not A14_DamageLimit and A18_NoDeadEnds }
-pred Without_A18 { A5_Authority and A6_Generation and A7_Direction and A8_Intermediary and A10_Secrecy and A11_Authenticity and A12_Convergence and A13_Contradiction and A14_DamageLimit and not A18_NoDeadEnds }
+pred Without_A1  { not A1_Authority and A2_Generation and A3_Direction and A4_Intermediary and A5_Secrecy and A6_Authenticity and A7_Convergence and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A2  { A1_Authority and not A2_Generation and A3_Direction and A4_Intermediary and A5_Secrecy and A6_Authenticity and A7_Convergence and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A3  { A1_Authority and A2_Generation and not A3_Direction and A4_Intermediary and A5_Secrecy and A6_Authenticity and A7_Convergence and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A4  { A1_Authority and A2_Generation and A3_Direction and not A4_Intermediary and A5_Secrecy and A6_Authenticity and A7_Convergence and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A5  { A1_Authority and A2_Generation and A3_Direction and A4_Intermediary and not A5_Secrecy and A6_Authenticity and A7_Convergence and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A6  { A1_Authority and A2_Generation and A3_Direction and A4_Intermediary and A5_Secrecy and not A6_Authenticity and A7_Convergence and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A7  { A1_Authority and A2_Generation and A3_Direction and A4_Intermediary and A5_Secrecy and A6_Authenticity and not A7_Convergence and A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A8  { A1_Authority and A2_Generation and A3_Direction and A4_Intermediary and A5_Secrecy and A6_Authenticity and A7_Convergence and not A8_Contradiction and A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A9  { A1_Authority and A2_Generation and A3_Direction and A4_Intermediary and A5_Secrecy and A6_Authenticity and A7_Convergence and A8_Contradiction and not A9_DamageLimit and A10_NoDeadEnds }
+pred Without_A10 { A1_Authority and A2_Generation and A3_Direction and A4_Intermediary and A5_Secrecy and A6_Authenticity and A7_Convergence and A8_Contradiction and A9_DamageLimit and not A10_NoDeadEnds }
 
+run Without_A1  for 4 but 8 Object, 2 Gen, 2 Num
+run Without_A2  for 4 but 8 Object, 2 Gen, 2 Num
+run Without_A3  for 4 but 8 Object, 2 Gen, 2 Num
+run Without_A4  for 4 but 8 Object, 2 Gen, 2 Num
 run Without_A5  for 4 but 8 Object, 2 Gen, 2 Num
 run Without_A6  for 4 but 8 Object, 2 Gen, 2 Num
 run Without_A7  for 4 but 8 Object, 2 Gen, 2 Num
 run Without_A8  for 4 but 8 Object, 2 Gen, 2 Num
+run Without_A9  for 4 but 8 Object, 2 Gen, 2 Num
 run Without_A10 for 4 but 8 Object, 2 Gen, 2 Num
-run Without_A11 for 4 but 8 Object, 2 Gen, 2 Num
-run Without_A12 for 4 but 8 Object, 2 Gen, 2 Num
-run Without_A13 for 4 but 8 Object, 2 Gen, 2 Num
-run Without_A14 for 4 but 8 Object, 2 Gen, 2 Num
-run Without_A18 for 4 but 8 Object, 2 Gen, 2 Num
 
 -- -------------------------------------------------------- 3. consequences
 -- Statements that left the list of axioms because they follow from it.
@@ -361,24 +361,24 @@ check ExecutedOnceAndPermitted     for 5 but 10 Object, 2 Gen, 3 Num
 -- probe is a world in which a consequence fails once the axiom it rests on
 -- is taken away; every probe must find a world.
 pred Probe_TwoMemberships {
-  Without_A13
+  Without_A8
   some disj d1, d2: honest | d2 in d1.met and not halted[d1] and not halted[d2]
     and curGen[d1] = curGen[d2] and some cp[d1] and cp[d1].cno = cp[d2].cno
     and (all c: cp[d1] + cp[d2] | genuine[c] and c.gen = curGen[d1])
     and cp[d1] != cp[d2]
 }
 pred Probe_TwoContents {
-  Without_A11
+  Without_A6
   some disj d1, d2: honest, p: Publication |
     some d1.opens[p] and some d2.opens[p] and d1.opens[p] != d2.opens[p]
 }
 pred Probe_ReadWithoutGrant {
-  Without_A10
+  Without_A5
   some d: Device, c: d.knows | no pub: Publication | pub.content = c and
     (pub.maker = d or some g: Grant | g.maker = pub.maker and g.reader = d)
 }
 pred Probe_ExecutedTwice {
-  Without_A6
+  Without_A2
   some c: Call | c.target in honest and not lone call.c
 }
 run Probe_TwoMemberships   for 5 but 10 Object, 2 Gen, 3 Num

@@ -7,7 +7,7 @@
   [Appendix B, Wire Format](appendix-b-wire-format.md), and
   [Appendix C, CDDL Schema and Size Analysis](appendix-c-cddl.md).
 - **Date:** 2026-11-28
-- **Author:** Evgenii Russkikh
+- **Author:** HunterEwok
 
 This glossary lists every entity of the bus with the identifier used for it in code and the place where
 it is defined. "Section N" refers to the requirements specification; "B.N" refers to Appendix B.
@@ -22,12 +22,12 @@ implementations.
 
 | Term | Identifier | Definition | Defined in |
 | --- | --- | --- | --- |
-| Root | `Root` | The only authority that admits and revokes devices and grants rights. It lives on one device | Section 2, R-MEM-18 |
-| Root device | `root_device` | The node that holds the root key; named in the bus identifier for generation 1 and in the root change record afterwards | R-MEM-18 |
+| Root | `Root` | The only authority that admits and revokes devices and grants rights. It lives on one device | Section 2, R-MEM-17 |
+| Root device | `root_device` | The node that holds the root key; named in the bus identifier for generation 1 and in the root change record afterwards | R-MEM-17 |
 | Node | `Node` | Any device of the bus | Section 2 |
 | Member | `Member` | A node with a valid passport | R-MEM-2 |
-| Candidate | `Candidate` | A device whose passport belongs to the previous root generation, until the new Root admits it | R-MEM-19 |
-| Stopped device | `Stopped` | A device proved to have signed two different objects under one number; treated as a device without a valid passport until the end of the root generation | R-MEM-20 |
+| Candidate | `Candidate` | A device whose passport belongs to the previous root generation, until the new Root admits it | R-MEM-18 |
+| Stopped device | `Stopped` | A device proved to have signed two different objects under one number; treated as a device without a valid passport until the end of the root generation | R-MEM-19 |
 | Recovery key | `Recovery` | The only authority that replaces the Root: one offline SLH-DSA key, fixed for the life of the bus | Section 2, R-MEM-11 |
 
 ## 2. Environment
@@ -40,7 +40,7 @@ implementations.
 | Retained store | `RetainedStore` | The host's second store, for what a node retains; the host may lose it | R-ARC-8, R-CH-11 |
 | Host | `Host` | The program in which the core is embedded: transport, storage, randomness, time events, keys | R-ARC-8..10 |
 | Link | `Link` | One transport connection, encrypted by the bus, over which frames travel | R-ARC-6, R-ARC-7 |
-| Link with streams | field `streams` | A link on which both sides carry chunks | R-REL-21 |
+| Link with streams | field `streams` | A link on which both sides carry chunks | R-REL-12 |
 
 ## 3. Identifiers and Numbers
 
@@ -49,7 +49,7 @@ implementations.
 | Bus identifier | `BusId` | 32 bytes | R-FMT-9 |
 | Device identifier | `DeviceId` | 32 bytes | R-FMT-9, B.8 |
 | Signed object identifier | `ObjectId` | 32 bytes | R-FMT-7, B.1 |
-| Key fingerprint | `KeyFingerprint` | 32 bytes; of a device key in a pairing code, of an introduction key in a checkpoint | R-JOIN-7, R-JOIN-11, B.8 |
+| Key fingerprint | `KeyFingerprint` | 32 bytes; of a device key in a pairing code, of an introduction key in a checkpoint | R-JOIN-6, R-JOIN-9, B.8 |
 | Channel number | `ChannelNo` | 0..65535, all of them the application's | Section 13.1 |
 | Channel label | `ChannelLabel` | 16 bytes | Section 9.1, B.8 |
 | Channel key commitment | `KeyCommit` | 32 bytes | R-CH-1, B.8 |
@@ -107,10 +107,10 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Root change record | `RootChange` | Recovery key | R-MEM-11, B.3 |
 | Head and rest of a record | `head`, `rest` | Parts of a passport, checkpoint, or root change record | B.1 |
 | Sealing key claim | `SealClaim` | Device | R-KEY-2, B.3 |
-| Join request | `JoinRequest` | Acceptor | R-JOIN-4, B.3 |
-| Channel key request | `KeyRequest` | Reader | R-CH-18, B.3 |
+| Join request | `JoinRequest` | Acceptor | R-JOIN-3, B.3 |
+| Channel key request | `KeyRequest` | Reader | R-CH-16, B.3 |
 | Halt proof | `HaltProof` | Contains the signatures of two records of the Root or of the recovery key | R-MEM-10, B.3 |
-| Device proof | `DeviceProof` | Contains the device key and two signatures of that device under one number: publications, key grants, sealing key claims, or chunks of a channel stream | R-MEM-20, B.3 |
+| Device proof | `DeviceProof` | Contains the device key and two signatures of that device under one number: publications, key grants, sealing key claims, or chunks of a channel stream | R-MEM-19, B.3 |
 | Control-plane object request | `Get` | Unsigned | R-MEM-7, B.3 |
 | Answer "not held" | `NotFound` | Unsigned | B.3 |
 | Bus keys | `BusKeys` | Unsigned; verified against the bus identifier | B.11 |
@@ -124,8 +124,8 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | First page | `first_page` | Checkpoint field | R-MEM-14 |
 | Checkpoint being obtained | | A verified newer checkpoint of which the node lacks pages; the node acts under the one it holds | R-MEM-5 |
 | Next free passport number | `next_passport_no` | Checkpoint field | R-MEM-2 |
-| Root device | `root_device` | Root change record field | R-MEM-18, B.3 |
-| Open invitations | `invites` | Checkpoint field: fingerprints of the introduction keys of the open invitations | R-JOIN-11, B.3 |
+| Root device | `root_device` | Root change record field | R-MEM-17, B.3 |
+| Open invitations | `invites` | Checkpoint field: fingerprints of the introduction keys of the open invitations | R-JOIN-9, B.3 |
 
 ## 6. Introduction
 
@@ -135,11 +135,11 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Device | `device` | The device that is joining | Section 7 |
 | Acceptor | `acceptor` | The member that receives the introduction and signs the join request | Section 7 |
 | Pairing code | `PairingCode` | 65 bytes made by the joining device: the private half of an introduction key and the fingerprint of its device key | R-JOIN-1, B.11 |
-| Invitation | `Invitation` | 69 bytes made by the root device: the private half of an introduction key, the bus identifier, and the root generation | R-JOIN-11, B.11 |
-| Fingerprint for the admission | `AdmissionFingerprint` | 33 bytes read from the joining device and given to the root device: a kind byte and the `KeyFingerprint` of the device key | R-JOIN-7, B.11 |
+| Invitation | `Invitation` | 69 bytes made by the root device: the private half of an introduction key, the bus identifier, and the root generation | R-JOIN-9, B.11 |
+| Fingerprint for the admission | `AdmissionFingerprint` | 33 bytes read from the joining device and given to the root device: a kind byte and the `KeyFingerprint` of the device key | R-JOIN-6, B.11 |
 | Introduction messages | `IntroHello`, `IntroRequest`, `IntroAbort` | | B.11 |
 | Sealed part of an introduction request | `IntroSealed` | Device key, name, user-presence key with the device key signature over it, device signature; sealed to the root device | B.11 |
-| Admission | `admit` | The owner's decision on a join request, with rights and permits | R-JOIN-5, R-JOIN-7 |
+| Admission | `admit` | The owner's decision on a join request, with rights and permits | R-JOIN-4, R-JOIN-6 |
 
 ## 7. Channels and Publications
 
@@ -155,7 +155,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Rotation mark | `rotate` | Set on an own channel whose key must change | R-CH-5 |
 | Clearing publication | (no field) | A publication of depth 1 or more without data that opens no stream | R-CH-10 |
 | Content padding | `pad` | Up to a padding bucket | R-CH-14 |
-| Subscription | `Subscription` | The node holds a channel key only while subscribed | R-CH-19 |
+| Subscription | `Subscription` | The node holds a channel key only while subscribed | R-CH-17 |
 
 ## 8. Calls and Streams
 
@@ -196,7 +196,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Record | `[head, rest, sig]` | A passport, checkpoint, or root change record | B.1 |
 | Message kind | field `t` | Kind number in the message map | R-FMT-12, B.2 |
 | Link key exchange | `LinkInit`, `LinkReply` | The first two messages on a link | R-ARC-7, B.4 |
-| Hello | `Hello` | The first message inside the encrypted link. It names the root change record and the checkpoint the node holds by their identifiers | R-REL-21, R-MEM-6, B.4 |
+| Hello | `Hello` | The first message inside the encrypted link. It names the root change record and the checkpoint the node holds by their identifiers | R-REL-12, R-MEM-6, B.4 |
 | Hello authentication | `Auth` | Device key signature over the key exchange and both hellos | B.4 |
 | Critical field range | `0..=255` | An unknown field rejects the object | R-FMT-14 |
 | Extension field range | `256..=65535` | An unknown field is preserved | R-FMT-14 |
@@ -242,22 +242,22 @@ the names below are recommendations.
 | Create an instance | `cpb_new` | In memory supplied by the caller | R-API-1 |
 | Submit an event | `cpb_step` | One input, processed to completion | R-API-1, R-CORE-7 |
 | Take effects | `cpb_next_out` | In emission order | R-API-1 |
-| Read the identity | `device_id`, `admission_fingerprint` | Every node | R-JOIN-7 |
+| Read the identity | `device_id`, `admission_fingerprint` | Every node | R-JOIN-6 |
 | Read the bus state | `bus_state` | A snapshot without side effects and without secrets | R-API-2 |
-| Create a bus | `create_bus` | On a node without a bus; makes it the root device and hands over the recovery key | R-JOIN-10 |
+| Create a bus | `create_bus` | On a node without a bus; makes it the root device and hands over the recovery key | R-JOIN-8 |
 | Make a pairing code | `make_pairing_code`, `cancel_pairing_code` | On a node without a bus | R-JOIN-1 |
-| Take an invitation | `take_invitation`, `withdraw_invitation` | On a node without a bus | R-JOIN-12 |
-| Accept a pairing code | `accept_pairing_code`, `cancel_introduction` | On a member | R-JOIN-1, R-JOIN-13 |
-| Admit or decline a join request | `admit`, `decline` | On the root device, with the fingerprint for a pairing code, rights, and permits | R-JOIN-5, R-JOIN-7 |
-| Admit a candidate | `admit_candidate` | On the root device after a root change | R-MEM-19 |
+| Take an invitation | `take_invitation`, `withdraw_invitation` | On a node without a bus | R-JOIN-10 |
+| Accept a pairing code | `accept_pairing_code`, `cancel_introduction` | On a member | R-JOIN-1, R-JOIN-11 |
+| Admit or decline a join request | `admit`, `decline` | On the root device, with the fingerprint for a pairing code, rights, and permits | R-JOIN-4, R-JOIN-6 |
+| Admit a candidate | `admit_candidate` | On the root device after a root change | R-MEM-18 |
 | Change rights, revoke | `set_rights`, `revoke` | On the root device | R-MEM-4 |
-| Make and cancel an invitation | `make_invitation`, `cancel_invitation` | On the root device | R-JOIN-11 |
+| Make and cancel an invitation | `make_invitation`, `cancel_invitation` | On the root device | R-JOIN-9 |
 | Move the checkpoint window | `move_window` | On the root device | R-MEM-14 |
 | Change the root | `root_change_begin`, `root_change_complete` | On the device that becomes the new root device | R-MEM-11, R-MEM-12 |
 | Publish | `publish` | With a depth and data; without data it clears the channel | R-CH-10 |
 | Set the readers of a channel | `set_readers` | A list of devices, or all valid members with the read right | R-API-2 |
 | Ask for a new channel key | `rotate_channel_key` | Sets the rotation mark on an own channel | R-CH-5, R-CH-6 |
-| Subscribe to a channel | `subscribe`, `unsubscribe` | Subscribing delivers the retained publications at once | R-CH-19 |
+| Subscribe to a channel | `subscribe`, `unsubscribe` | Subscribing delivers the retained publications at once | R-CH-17 |
 | Read a channel | `read` | The retained publications | R-CH-11 |
 | Write a stored stream | `stored_begin`, `stored_write`, `stored_complete`, `stored_abandon` | Written in pieces of any size and encrypted into host storage | R-STR-12 |
 | Fetch a stored stream | `stored_fetch`, `stored_cancel` | Any range of chunks | R-STR-12 |

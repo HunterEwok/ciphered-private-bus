@@ -5,7 +5,7 @@
 - **Status:** Draft, baseline for gate G0. Companion to the
   [Protocol Requirements Specification](requirements.md).
 - **Date:** 2026-11-28
-- **Author:** Evgenii Russkikh
+- **Author:** HunterEwok
 
 ## Abstract
 
@@ -98,13 +98,13 @@ with what a forged copy causes.
 | `Hello` | Nothing: it is covered by the signature in `Auth` |
 | `Auth` | Nothing: it is a signature |
 | `Get` | The answer: an open object or `NotFound` |
-| `NotFound` | The asker asks again on another link or later. A device with an introduction keeps it (R-JOIN-12) |
+| `NotFound` | The asker asks again on another link or later. A device with an introduction keeps it (R-JOIN-10) |
 | `ChunkGet` | The answer, given only after the hello to a device the holder serves the publication to |
 | `NonceRequest`, `Nonce` | A nonce is not secret. A false one makes the next call a mismatch, which is a refusal (R-CALL-13) |
 | `Reply` | Nothing: it is authenticated by the reply key |
 | `Refusal`, code 1 | The commander verifies the signed claim it carries and, if the epoch is newer, seals the same call to the new key, once. A forged claim does not verify (R-CALL-13) |
 | `Refusal`, code 2 | The commander reports that the outcome is unknown, and repeats only a call that its application marked as idempotent, once (R-CALL-13) |
-| `RelayRefusal`, `IntroAbort` | A report to the application. The core repeats and executes nothing on them (R-JOIN-13) |
+| `RelayRefusal`, `IntroAbort` | A report to the application. The core repeats and executes nothing on them (R-JOIN-11) |
 | `HaltProof`, `DeviceProof` | Nothing: they are verified by the signatures they carry |
 | `BusKeys` | Nothing: it is checked against the bus identifier (R-FMT-9) |
 | `Page` | Nothing: it is taken only by its identifier in a signed checkpoint (R-MEM-2) |
@@ -165,12 +165,12 @@ fields 4–8 form `rest`.
 | 5 | `rights` | bstr(1) | 3 | Bit 0 read, 1 publish, 2 relay |
 | 6 | `presence_key` | Key | 70 | Optional |
 | 7 | `permits` | array of 1..128 | ≤ 6787 | Optional: absent when the device has no permit. Element `[commander bstr(32), auto bstr(8), confirm bstr(8)]`, 53 bytes |
-| 8 | `presence_sig` | bstr(64) | 67 | Present exactly when field 6 is: the device key signature over `cpb presence v1 \|\| 0x00 \|\| encode(presence_key)`, copied by the Root from the introduction request (R-JOIN-13) |
+| 8 | `presence_sig` | bstr(64) | 67 | Present exactly when field 6 is: the device key signature over `cpb presence v1 \|\| 0x00 \|\| encode(presence_key)`, copied by the Root from the introduction request (R-JOIN-11) |
 
 The permits are in strictly ascending order of `commander`, so a commander appears once. A permit
 whose two sets are both zero is rejected. An action whose bit is set in both sets is of the
 confirmation class (R-CALL-4). A passport whose `presence_sig` does not verify under its
-`device_key` is rejected, so nobody attaches another presence key to a device key (R-MEM-19).
+`device_key` is rejected, so nobody attaches another presence key to a device key (R-MEM-18).
 
 Largest passport: 7120 bytes (7.0 KiB) with an ES256 signature.
 
@@ -187,14 +187,14 @@ fields 4–7 form `rest`.
 | 4 | `first_page` | uint | ≤ 6 | 0..2^23 - 1. The number of the first page the checkpoint lists |
 | 5 | `pages` | array of 1..128 bstr(32) | ≤ 4355 | The identifiers of the pages `first_page`, `first_page` + 1, and so on, in order |
 | 6 | `next_passport_no` | uint | ≤ 6 | 1..2^31; one above the highest passport number issued |
-| 7 | `invites` | array of 1..32 bstr(32) | ≤ 1091 | Optional. The `KeyFingerprint` (Section B.8) of the public half of the introduction key of every open invitation (R-JOIN-11), in strictly ascending byte order. Absent when no invitation is open |
+| 7 | `invites` | array of 1..32 bstr(32) | ≤ 1091 | Optional. The `KeyFingerprint` (Section B.8) of the public half of the introduction key of every open invitation (R-JOIN-9), in strictly ascending byte order. Absent when no invitation is open |
 
 A node accepts every number of pages from 1 to 128 (R-MEM-14). A checkpoint is rejected if
 `256 × first_page` is above `next_passport_no`, if `next_passport_no` is above
 `256 × (first_page + length(pages))`, or if `first_page + length(pages)` exceeds 2^23 (R-MEM-2). The
 checkpoint has no list of relays: a relay is a device whose valid passport carries the relay right
 (R-REL-1). It does not name the root device either: the bus identifier and the root change record do
-(R-MEM-18).
+(R-MEM-17).
 
 Largest checkpoint: 5581 bytes (5.5 KiB) with an ES256 signature.
 
@@ -229,7 +229,7 @@ A triple `[head, rest, sig]`, signed by the recovery key, label `cpb root change
 | 1 | `bus` | bstr(32) | 35 | |
 | 2 | `gen` | uint | ≤ 6 | New generation, 2..2^31 - 1 |
 | 3 | `root_key` | Key | 70 | Key of the new Root. Here alone the algorithm identifier may be one the node does not know, 4..15, with a key of 1 to 4096 bytes (R-FMT-11, R-KEY-10) |
-| 4 | `root_device` | bstr(32) | 35 | The root device of the new generation (R-MEM-18) |
+| 4 | `root_device` | bstr(32) | 35 | The root device of the new generation (R-MEM-17) |
 
 A node compares `root_key` with no key (R-MEM-11). The recovery key is the SLH-DSA-SHA2-128s key
 fixed in the bus identifier (R-FMT-9); its signature is 7856 bytes.
@@ -280,7 +280,7 @@ signatures; it therefore always fits in a frame.
 
 ### Device Proof (`DeviceProof`)
 
-An unsigned message, `t = 13`: two objects of one device under one number (R-MEM-20).
+An unsigned message, `t = 13`: two objects of one device under one number (R-MEM-19).
 
 | No. | Field | Type | Notes |
 | --- | --- | --- | --- |
@@ -311,8 +311,8 @@ Rules:
      ciphertext hash) differ. The stream key is made and used only by the core of the source
      (R-STR-8), so the two chunks are the source's.
 2. The proof carries the device key, so a node verifies it without a passport, whether or not the
-   device has a valid one, and at any time in the generation (R-MEM-20).
-3. A node that holds a valid proof, built by itself or received, stops the device as R-MEM-20 states
+   device has a valid one, and at any time in the generation (R-MEM-19).
+3. A node that holds a valid proof, built by itself or received, stops the device as R-MEM-19 states
    and persists the stop with the device identifier until the end of the root generation: no
    passport of the generation brings that device key back. A proof belongs to the root generation
    that its objects name and has no effect in another.
@@ -337,7 +337,7 @@ generation (R-KEY-2). Size: 1379 bytes (1.3 KiB).
 
 ### Join Request (`JoinRequest`)
 
-An envelope `[body, sig]`, signed by the acceptor, label `cpb join request v1` (R-JOIN-4).
+An envelope `[body, sig]`, signed by the acceptor, label `cpb join request v1` (R-JOIN-3).
 
 | No. | Field | Type | Size | Notes |
 | --- | --- | --- | --- | --- |
@@ -351,7 +351,7 @@ The Root accepts a join request only of its current generation and only from a v
 (`gen`, `cp_no`) is handled as on every message that carries one (R-MEM-6). The join request does not
 say how the introduction was made: the Root treats a request whose introduction key is open among its
 invitations as made with an invitation, and admits any other only with the fingerprint the owner
-gives (R-JOIN-7).
+gives (R-JOIN-6).
 
 Size: 1828 bytes (1.8 KiB).
 
@@ -391,10 +391,10 @@ Rules:
    `what` = 6 that arrives under the code context of a pairing code it holds with `IntroHello` and
    `BusKeys`, a repeated one as the first (Section B.11).
 2. A passport is returned whatever its generation and validity: a passport of a past generation is
-   as public as any passport, so a candidate is returned under `what` = 1 as well (R-MEM-19). The
+   as public as any passport, so a candidate is returned under `what` = 1 as well (R-MEM-18). The
    asker verifies what it gets.
 3. `what` = 7 is answered only to a peer whose hello and `Auth` verify under a valid passport of the
-   root device of the node's generation (R-MEM-18). The answer is every candidate the node holds, each in a
+   root device of the node's generation (R-MEM-17). The answer is every candidate the node holds, each in a
    `Passport` message, followed by `NotFound` with `what` = 7.
 4. `NotFound` with `what` = 8 answers a `ChunkGet` (Section B.5) and carries the four fields of that
    request in fields 4 to 7.
@@ -439,7 +439,7 @@ Rules of the exchange:
    yet, because it has not verified an `IntroHello`, sends under its code context: its first record
    is `Get` with `what` = 6, which it sends again after every "reset nonces" event until an
    `IntroHello` verifies. A joiner that has verified one uses the bus context on every link that
-   comes up later, so it can reach any member (R-JOIN-12).
+   comes up later, so it can reach any member (R-JOIN-10).
 4. The initiator sends the same `LinkInit` again after every "reset nonces" event until a record of
    the peer authenticates, and derives the keys from the latest `LinkReply` it received. The
    responder keeps the `LinkReply` it sent: it answers a `LinkInit` equal to the one it answered with
@@ -472,7 +472,7 @@ does not reject a repeated one: every object carries its own protection against 
 | 4 | `gen` | uint | |
 | 5 | `cp_no` | uint | 0 when the node holds no checkpoint of its generation |
 | 6 | `device` | bstr(32) | |
-| 7 | `streams` | uint | 1 if this side carries streams on this link, otherwise 0 (R-REL-21) |
+| 7 | `streams` | uint | 1 if this side carries streams on this link, otherwise 0 (R-REL-12) |
 | 8 | `root_change` | bstr(32) | The identifier (Section B.1) of the root change record of the node's generation that the node holds; 32 zero bytes when it holds none, as at generation 1 |
 | 9 | `checkpoint` | bstr(32) | The identifier of the checkpoint the node holds; 32 zero bytes when `cp_no` is 0 |
 
@@ -489,7 +489,7 @@ Rules:
    not complete, and the node reports "no common version" to its host once for the link.
 2. A node rejects a peer's hello that carries its own `device` or its own `nonce` (R-REL-1).
 3. The link is with streams if both hellos carry `streams` = 1; otherwise it is without streams, no
-   chunk is sent on it, and a chunk that arrives is dropped (R-REL-21).
+   chunk is sent on it, and a chunk that arrives is dropped (R-REL-12).
 4. A node sends its hello when the keys of the link exist, or, on a link set up before it had a
    passport, when it becomes a member; it sends its `Auth` when it has a hello of the peer. The `nonce` of a
    hello is chosen once for the link. Until the hello is complete the node builds its hello anew
@@ -851,7 +851,7 @@ for it (R-REL-4). A relay has two local parameters per bus: `bus_bytes` for the 
 
 Control-plane objects are not counted in `bus_bytes` because their number is bounded by the Root, not
 by the members: a relay sees the number of pages and knows the maximum volume in advance. A relay that
-does not accept that volume does not serve the bus (L3).
+does not accept that volume does not serve the bus (N3).
 
 Rules:
 
@@ -859,7 +859,7 @@ Rules:
    hello. Checkpoints, pages, passports, root change records, sealing key claims, halt proofs, and
    device proofs are taken from any link: each is verified by its own signatures and ordered by its own
    numbers (R-REL-2). A candidate is verified by no one, so a relay stores none for others: it keeps
-   candidates only in its own passport cache, as every node does (R-MEM-19). A chunk of a stored stream is stored only if it arrives in answer to
+   candidates only in its own passport cache, as every node does (R-MEM-18). A chunk of a stored stream is stored only if it arrives in answer to
    the relay's own request on the link of the source and its signature verifies under the stream key
    (R-STR-12).
 2. An object that replaces its predecessor frees the predecessor first. A join request that still
@@ -879,7 +879,7 @@ Rules:
    refused evicts nothing.
 4. Arrival order is a local counter of the relay. No clock is needed for accounting.
 
-Fair share invariant (R-REL-4, property S14): a member that occupies no more than `bus_bytes` divided
+Fair share invariant (R-REL-4, property P14): a member that occupies no more than `bus_bytes` divided
 by the number of members with stored data never loses data because of other members' objects. It
 follows from rule 3: eviction happens only while the total, with the incoming object, is above
 `bus_bytes`, so the average is then above the equal share, and only a member above the average
@@ -898,7 +898,7 @@ treats it as a hint and draws no conclusion from it about the fate of the object
 
 ## B.11. Introduction Step by Step
 
-This section specifies the messages of an introduction and refines R-JOIN-1 to R-JOIN-13.
+This section specifies the messages of an introduction and refines R-JOIN-1 to R-JOIN-11.
 Participants: the device; the acceptor, which is any valid member of the bus, the root device
 included; and the Root.
 
@@ -909,7 +909,7 @@ They are carried as bytes: one byte for the kind, then the fields at fixed lengt
 | Kind | Fields | Made by | Given to |
 | --- | --- | --- | --- |
 | 1, pairing code | `intro_private` (32), `key_fingerprint` (32) | The core of a joiner | The core of the acceptor |
-| 2, fingerprint | `key_fingerprint` (32) | The core of any node | The core of the root device, for the admission (R-JOIN-7) |
+| 2, fingerprint | `key_fingerprint` (32) | The core of any node | The core of the root device, for the admission (R-JOIN-6) |
 | 3, invitation | `intro_private` (32), `bus` (32), `gen` (4, big-endian) | The core of the root device | The core of the device |
 
 `intro_private` is the private half of an introduction key, a P-256 scalar, big-endian.
@@ -945,7 +945,7 @@ The `IntroSealed` body:
 | 2 | `name` | tstr, 1..64 bytes | ≤ 67 | The name shown to the owner |
 | 3 | `presence_key` | Key | 70 | Optional |
 | 4 | `sig` | bstr(64) | 67 | Device key signature over `cpb intro device v1 \|\| 0x00 \|\| bus \|\| gen \|\| KeyFingerprint(intro_key) \|\| SHA-256(encode(map of fields 1..3))`, with `gen` of the request as 4 bytes |
-| 5 | `presence_sig` | bstr(64) | 67 | Present exactly when field 3 is: the device key signature over `cpb presence v1 \|\| 0x00 \|\| encode(presence_key)`. The Root copies it into the passport (R-JOIN-13) |
+| 5 | `presence_sig` | bstr(64) | 67 | Present exactly when field 3 is: the device key signature over `cpb presence v1 \|\| 0x00 \|\| encode(presence_key)`. The Root copies it into the passport (R-JOIN-11) |
 
 The signature of the introduction key proves that the sender holds the introduction. The device's own
 signature proves that it holds the device key and binds that key to this introduction, this bus, and
@@ -962,7 +962,7 @@ key, or another generation.
 | 4 | The device sends `IntroRequest` | The same |
 | 5 | The acceptor checks, in this order, that the signature verifies, that `gen` is its own generation, and that `intro_key` is the key of a code its application gave it; at the first check that fails it answers `IntroAbort` with that code | The same, where the third check is that the fingerprint of `intro_key` is in the `invites` of its checkpoint |
 | 6 | The acceptor puts the request into a `JoinRequest`, signs it, and sends it to the Root directly or through a relay | The same |
-| 7 | The core of the root device makes the checks of R-JOIN-13 and reports the request to its application. The owner admits it with the fingerprint, rights, and permits, or declines | The same, without a fingerprint |
+| 7 | The core of the root device makes the checks of R-JOIN-11 and reports the request to its application. The owner admits it with the fingerprint, rights, and permits, or declines | The same, without a fingerprint |
 | 8 | The Root issues the passport and a checkpoint that admits the device. The device asks for its own passport with `Get` (rule 4), verifies it, erases the introduction, and sends its sealing key claim | The same; the checkpoint no longer lists the invitation |
 
 ### Rules
@@ -982,13 +982,13 @@ key, or another generation.
    until two "reset nonces" events pass with no frame of the introduction between them. It reports
    the end to its application with the result: admitted, cancelled, or expired. It keeps the join
    request it made: a request that equals the one it forwarded is not forwarded again, and a request
-   that differs replaces it (R-JOIN-8).
+   that differs replaces it (R-JOIN-7).
 4. A device keeps its introduction until its own passport verifies or its application withdraws it; a
    joiner also until its application asks for a new code or the device reboots. While it keeps it,
    after every "reset nonces" event and on every link that comes up, the device asks for the sealing
    key claim of the root device, seals its request again if the claim has a newer epoch than the one
    the request was sealed to, sends `IntroRequest`, and asks for its own passport with `Get`. It also
-   asks for its passport after every checkpoint it verifies (R-JOIN-12).
+   asks for its passport after every checkpoint it verifies (R-JOIN-10).
 5. On `IntroAbort` or `NotFound` the device reports the code to its application and keeps the
    introduction: the message is a hint (Section B.1). On code 2 it asks for the latest root change
    record, which settles the matter (rule 1).
@@ -997,9 +997,9 @@ key, or another generation.
    presented again under the same introduction is the same request, and a request for a device key
    that already holds a valid passport is dropped.
 7. If the root device itself is the acceptor, it makes the same checks and reports the request without
-   a `JoinRequest` on the wire (R-JOIN-13).
+   a `JoinRequest` on the wire (R-JOIN-11).
 8. A halted acceptor forwards nothing (R-MEM-9). After a root change no invitation is open
-   (R-JOIN-11).
+   (R-JOIN-9).
 
 ### Notes
 
@@ -1009,7 +1009,7 @@ key, or another generation.
    and the Root can change them.
 3. The acceptor checks the introduction before it forwards. A device without a known introduction
    costs a member one signature check and no storage, and a join request is charged to the member
-   that forwarded it (R-JOIN-8).
+   that forwarded it (R-JOIN-7).
 4. There is no key exchange between the device and the acceptor beyond that of the link. Everything
    the device receives is open and verified from the bus identifier, and everything it sends is
    sealed to the root device.

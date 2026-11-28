@@ -8,10 +8,12 @@ they make sure that nothing in the text points at something that is not there.
 
   1. Requirement identifiers are unique.
   2. Every requirement has exactly one origin line: "Follows from" naming
-     axioms of Section 1.4, or "Origin: project requirement".
-  3. Every axiom is named by at least one requirement.
-  4. Every requirement, property, limitation, and design decision that the
-     documents mention exists.
+     hypotheses, axioms, and constraints of Section 1.4, or "Origin: project
+     requirement".
+  3. Every hypothesis, axiom, and constraint is named by at least one
+     requirement.
+  4. Every requirement, property, non-guarantee, and design decision that
+     the documents mention exists.
   5. Every cited reference is listed in Section 16, and every listed
      reference is cited.
   6. Every section that the documents point at exists.
@@ -20,6 +22,8 @@ they make sure that nothing in the text points at something that is not there.
   8. The reaction table (Table 12.3) has a reaction in every cell, and its
      rows are exactly the message kinds of Appendix B, the chunk kinds, and
      the other inputs of R-CORE-1.
+  9. Every series of identifiers is numbered from 1 without gaps and in
+     order: H, A, C, P, N, D, and the requirements of every area.
 
 Exit status 0 when every check passes, 1 otherwise.
 """
@@ -61,7 +65,7 @@ for rid, body in blocks:
         err(f"{rid}: defined twice")
     rules[rid] = body
 
-axioms = set(re.findall(r"^\| (A\d+) \| ", REQ, re.M))
+axioms = set(re.findall(r"^\| ([HAC]\d+) \| ", REQ, re.M))
 cited_axioms = set()
 for rid, body in rules.items():
     follows = re.findall(r"^> \*Follows from:\* (.*)\.$", body, re.M)
@@ -76,24 +80,27 @@ for rid, body in rules.items():
     named = [a.strip() for a in follows[0].split(",")]
     for a in named:
         if a not in axioms:
-            err(f"{rid}: follows from '{a}', which is not an axiom")
+            err(f"{rid}: follows from '{a}', which is not a statement of Section 1.4")
         cited_axioms.add(a)
     if "*Serves:*" not in body or "*Verified by:*" not in body:
         err(f"{rid}: no Serves or Verified by line")
-for a in sorted(axioms - cited_axioms, key=lambda x: int(x[1:])):
+for a in sorted(axioms - cited_axioms, key=lambda x: (x[0], int(x[1:]))):
     err(f"{a}: no requirement follows from it")
 
 # ---- 4: identifiers that are mentioned exist ------------------------------
-props = set(re.findall(r"^\| (S\d+) \| ", REQ, re.M))
-limits = set(re.findall(r"^\| (L\d+) \| ", REQ, re.M))
+props = set(re.findall(r"^\| (P\d+) \| ", REQ, re.M))
+limits = set(re.findall(r"^\| (N\d+) \| ", REQ, re.M))
 decisions = set(re.findall(r"^\| (D\d+) \| ", REQ, re.M))
 for name, text in DOCS.items():
     for rid in sorted(expand(text) - set(rules)):
         err(f"{name}: mentions {rid}, which does not exist")
-    for kind, known in (("S", props), ("L", limits), ("D", decisions), ("A", axioms)):
+    for kind, known in (("P", props), ("N", limits), ("D", decisions), ("H", axioms),
+                        ("A", axioms), ("C", axioms)):
         for ref in set(re.findall(rf"(?<![\w.`-]){kind}\d+(?![\w.])", text)):
-            if ref not in known and not (kind == "A" and name != "requirements.md"):
+            if ref not in known:
                 err(f"{name}: mentions {ref}, which does not exist")
+    for ref in set(re.findall(r"(?<![\w.`-])[SL]\d+(?![\w.])", text)):
+        err(f"{name}: mentions {ref}; the letters S and L are not used")
 
 # ---- 5: references ---------------------------------------------------------
 listed = set(re.findall(r"^- \*\*\[([A-Z0-9-]+)\]\*\*", REQ, re.M))
@@ -178,10 +185,26 @@ else:
     for k in sorted(seen - kinds):
         err(f"Table 12.3: row names {k}, which is not a message kind of Appendix B")
 
+# ---- 9: no gaps -------------------------------------------------------------
+def contiguous(label, numbers):
+    if numbers != list(range(1, len(numbers) + 1)):
+        err(f"{label}: numbered {numbers}, expected 1..{len(numbers)} in order")
+
+
+for letter in "HACPND":
+    contiguous(letter, [int(n) for n in re.findall(rf"^\| {letter}(\d+) \| ", REQ, re.M)])
+areas = {}
+for rid, _ in blocks:
+    area, n = rid.rsplit("-", 1)
+    areas.setdefault(area, []).append(int(n))
+for area, numbers in areas.items():
+    contiguous(area, numbers)
+
 if errors:
     for e in errors:
         print(e)
     print(f"{len(errors)} problem(s)")
     sys.exit(1)
-print(f"Specification check passed: {len(rules)} requirements, {len(axioms)} axioms, "
-      f"{len(listed)} references.")
+kinds_of = {k: sum(a[0] == k for a in axioms) for k in "HAC"}
+print(f"Specification check passed: {len(rules)} requirements, {kinds_of['H']} hypothesis, "
+      f"{kinds_of['A']} axioms, {kinds_of['C']} constraints, {len(listed)} references.")

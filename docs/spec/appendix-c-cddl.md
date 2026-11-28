@@ -6,7 +6,7 @@
   [Protocol Requirements Specification](requirements.md) and
   [Appendix B, Wire Format](appendix-b-wire-format.md).
 - **Date:** 2026-11-28
-- **Author:** Evgenii Russkikh
+- **Author:** HunterEwok
 
 ## Abstract
 
@@ -180,7 +180,7 @@ obvious from the tables of Appendix B; each is stated with its reason.
    identifier, not by the previous Root. Two records of one generation g (R-MEM-13) still reach a
    node that skipped g, because whoever saw both sends a `HaltProof` of kind 6, which a node verifies
    at whatever generation it is (Appendix B, Section B.3). A stolen recovery key yields any
-   generation at once regardless of a chain (L6).
+   generation at once regardless of a chain.
 6. **No field has a default.** A field would have a default value only if the schema marked it
    `.default` ([RFC8610], Section 3.8.6). Version 1 marks none, so an absent optional field means
    "absent" and nothing else, and the check of R-FMT-2 is mechanical.

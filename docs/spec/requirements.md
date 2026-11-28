@@ -5,7 +5,7 @@
 - **Status:** Draft, baseline for gate G0 (Section 14.3). Not frozen: the format may still change
   until the first release (R-FMT-15).
 - **Date:** 2026-11-28
-- **Author:** Evgenii Russkikh
+- **Author:** HunterEwok
 - **Companion documents:** [Appendix B, Wire Format](appendix-b-wire-format.md);
   [Appendix C, CDDL Schema and Size Analysis](appendix-c-cddl.md); [Glossary](glossary.md).
 
@@ -28,7 +28,7 @@ is released (R-FMT-15).
 
 1. [Introduction](#1-introduction)
 2. [Participants and Terminology](#2-participants-and-terminology)
-3. [Threat Model, Security Properties, and Limitations](#3-threat-model-security-properties-and-limitations)
+3. [Threat Model, Security Properties, and Non-Guarantees](#3-threat-model-security-properties-and-non-guarantees)
 4. [Architecture](#4-architecture)
 5. [Wire Format](#5-wire-format)
 6. [Membership](#6-membership)
@@ -86,67 +86,68 @@ described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all 
 here. A deviation from a SHOULD is documented by the implementation.
 
 Every requirement has an identifier of the form `R-AREA-N`, the security property of Section 3 that it
-serves, and the verification method of Section 14. A requirement that follows from an axiom of
-Section 1.4 names the axiom. Requirements are written as:
+serves, and the verification method of Section 14. A requirement that follows from the statements
+of Section 1.4 names them. Requirements are written as:
 
 > **R-AREA-N.** Requirement text.
 > *Serves:* property. *Verified by:* method.
-> *Follows from:* .
+> *Follows from:* identifiers of Section 1.4.
 
-Identifiers are stable: a removed requirement leaves a gap, and its number is not reused.
+Every series of identifiers is numbered from 1 without gaps, and a script checks it (Section 14.3).
+The letter of an identifier says what the statement is; Section 2 lists the letters.
 
-### 1.4. Axioms
+### 1.4. Hypotheses, Axioms, and Constraints
 
-The bus is built on the axioms below. A requirement that follows from the axioms names them in a
-third line, *Follows from:*. Such a requirement is not changed on its own: to change it, the axiom
-is changed. The choices that the axioms leave open are the set of capabilities (Section 1.5) and the
+The bus is built on the statements below. A requirement that follows from them names them in a
+third line, *Follows from:*. Such a requirement is not changed on its own: to change it, the
+statement is changed. The choices that these statements leave open are the set of capabilities (Section 1.5) and the
 formats and algorithms; each such choice is recorded with its origin in Section 13 or in Appendix A.
 A requirement on the project rather than on the protocol (how the bus is built, verified, and
 reports errors) carries the line *Origin:* project requirement instead. Every requirement has one of
 the two lines, and a script checks it (Section 14.3).
 
-The axioms are of three kinds. The properties of the bus say how the bus behaves; a model states
-them and checks that they are consistent, that none follows from the others, and that the statements
-derived from them hold (`models/axioms`). The rules of construction say how the bus and this text
-are built; the scripts of Section 14.3 and the schema check them. The assumptions say what the bus
-takes as given.
+The statements are of three kinds, from the top down. A hypothesis says what the bus takes as given.
+An axiom says how the bus behaves; a model states the axioms and checks that they are consistent,
+that none follows from the others, and that the statements derived from them hold (`models/axioms`).
+A constraint says how the bus and this text are built; the scripts of Section 14.3 and the schema
+check the constraints.
 
-**Properties of the bus.**
+**Hypotheses.**
 
-| ID | Axiom | Statement |
+| ID | Name | Statement |
 | --- | --- | --- |
-| A5 | Authority | A bus has one Root, placed on one device. Only the Root determines who is a member. The Root is replaced only by the recovery key. |
-| A6 | Generation | Every object signed by a member is bound to a root generation. Objects of past generations are invalid. Numbers strictly increase. An action is executed at most once. |
-| A7 | Direction of dependencies | The order of dependencies is: Root, checkpoint, passport, channel key, message. An object is verified only against objects above it. |
-| A8 | Intermediary | A relay and a transport cannot read, forge, or authorize the objects they carry. A relay stores only objects whose author signature it has verified. An observer outside the bus obtains only the volume and the timing of traffic. |
-| A10 | Confidentiality | Content is available only to the readers the sender named. The property holds against an adversary that records traffic and later obtains a quantum computer. |
-| A11 | Authenticity | A recipient determines unambiguously which device created a message. One signed object opens to the same content for every reader of it. A reply is bound to its call. |
-| A12 | Convergence | Nodes that processed the same set of records reach the same state whatever the order of processing. A proof of a contradiction propagates to all nodes. |
-| A13 | Contradiction | Two nodes that meet compare their Root records, and different records under one number halt the bus. A node that receives two different objects of one author under one number stops the author and everything that depends on it. A stop is lifted only by a record of the one above the author, and for the recovery key by its own record of a higher generation. |
-| A14 | Damage limit | A compromised member acts only within its rights and its quota and discloses only the data it holds. Sealing keys are replaced periodically. Every replaced key is destroyed. |
-| A18 | No dead ends | From every reachable state of an honest node every permitted operation can be completed by some sequence of input events. No order of arrival leads to a permanent refusal. The one exception is a stop by a contradiction (A13). |
+| H1 | Host assumptions | The core relies on the host alone. The host provides: atomic storage without rollback and with irreversible erasure, a source of randomness, time events, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The private parts of these keys are not available to the core. The host obtains the person's confirmation for a signature. |
 
-**Rules of construction.**
+**Axioms.**
 
-| ID | Axiom | Statement |
+| ID | Name | Statement |
 | --- | --- | --- |
-| A1 | Determinism | The core is a deterministic state machine. The sets of input events, output effects, and interface operations are closed. For every pair (state, event) exactly one reaction is defined. |
-| A2 | Safety by construction | Every sequence of operations the bus permits preserves all its security properties. The only external source of trust is the owner's decisions on who is a member and with which rights. |
-| A3 | Boundary | The bus contains only mechanisms that the core or the node at the other end of a link enforces, that do not depend on the purpose of the group of devices, and that every group needs. |
-| A4 | Once | Every job is done by one mechanism. Every fact is defined in one place. |
-| A9 | Boundedness | Every size is bounded by the format. The core works within the memory it was given. Every constant has a stated origin. Every message has exactly one byte representation. |
-| A16 | Upgradability | The signature algorithms of the Root and of devices and the protocol version are replaced without creating a new bus. |
-| A17 | Compatibility | A node treats as valid every object the format allows. A node that has no room for an object does not accept it and does not treat it as invalid. |
+| A1 | Authority | A bus has one Root, placed on one device. Only the Root determines who is a member. The Root is replaced only by the recovery key. |
+| A2 | Generation | Every object signed by a member is bound to a root generation. Objects of past generations are invalid. Numbers strictly increase. An action is executed at most once. |
+| A3 | Direction of dependencies | The order of dependencies is: Root, checkpoint, passport, channel key, message. An object is verified only against objects above it. |
+| A4 | Intermediary | A relay and a transport cannot read, forge, or authorize the objects they carry. A relay stores only objects whose author signature it has verified. An observer outside the bus obtains only the volume and the timing of traffic. |
+| A5 | Confidentiality | Content is available only to the readers the sender named. The property holds against an adversary that records traffic and later obtains a quantum computer. |
+| A6 | Authenticity | A recipient determines unambiguously which device created a message. One signed object opens to the same content for every reader of it. A reply is bound to its call. |
+| A7 | Convergence | Nodes that processed the same set of records reach the same state whatever the order of processing. A proof of a contradiction propagates to all nodes. |
+| A8 | Contradiction | Two nodes that meet compare their Root records, and different records under one number halt the bus. A node that receives two different objects of one author under one number stops the author and everything that depends on it. A stop is lifted only by a record of the one above the author, and for the recovery key by its own record of a higher generation. |
+| A9 | Damage limit | A compromised member acts only within its rights and its quota and discloses only the data it holds. Sealing keys are replaced periodically. Every replaced key is destroyed. |
+| A10 | No dead ends | From every reachable state of an honest node every permitted operation can be completed by some sequence of input events. No order of arrival leads to a permanent refusal. The one exception is a stop by a contradiction (A8). |
 
-**Assumptions.**
+**Constraints.**
 
-| ID | Axiom | Statement |
+| ID | Name | Statement |
 | --- | --- | --- |
-| A15 | Host assumptions | The core relies on the host alone. The host provides: atomic storage without rollback and with irreversible erasure, a source of randomness, time events, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The private parts of these keys are not available to the core. The host obtains the person's confirmation for a signature. |
+| C1 | Determinism | The core is a deterministic state machine. The sets of input events, output effects, and interface operations are closed. For every pair (state, event) exactly one reaction is defined. |
+| C2 | Safety by construction | Every sequence of operations the bus permits preserves all its security properties. The only external source of trust is the owner's decisions on who is a member and with which rights. |
+| C3 | Boundary | The bus contains only mechanisms that the core or the node at the other end of a link enforces, that do not depend on the purpose of the group of devices, and that every group needs. |
+| C4 | Once | Every job is done by one mechanism. Every fact is defined in one place. |
+| C5 | Boundedness | Every size is bounded by the format. The core works within the memory it was given. Every constant has a stated origin. Every message has exactly one byte representation. |
+| C6 | Upgradability | The signature algorithms of the Root and of devices and the protocol version are replaced without creating a new bus. |
+| C7 | Compatibility | A node treats as valid every object the format allows. A node that has no room for an object does not accept it and does not treat it as invalid. |
 
 ### 1.5. Capabilities
 
-The axioms say what every capability must be like. The set of capabilities is a choice, measured
+The statements of Section 1.4 say what every capability must be like. The set of capabilities is a choice, measured
 against established device buses (Section 4.1). Version 1 has five.
 
 | Capability | What it does |
@@ -167,7 +168,7 @@ A bus has exactly three kinds of authority keys and one kind of device.
 | Bus | The set of devices admitted by one Root. Has a bus identifier. | The identifier is derived from the first root key, the recovery key, and the first root device. |
 | Root | The only authority that admits and revokes devices and grants rights. | The root key. The bus does not know where it is kept: the core asks the host for a signature. |
 | Recovery key | The only authority that replaces the Root. Kept offline. | One key with a post-quantum signature (SLH-DSA), the same for the whole life of the bus: it is part of the bus identifier (R-FMT-9). Its security rests on SHA-256 alone, as every identifier, signature, and derivation of the bus does. |
-| Node | Any device of the bus: phone, computer, server, microcontroller. The root device is the one node that additionally holds the root key; it does not change within a root generation (R-MEM-18). | Device key, optional user-presence key, rotating sealing key. |
+| Node | Any device of the bus: phone, computer, server, microcontroller. The root device is the one node that additionally holds the root key; it does not change within a root generation (R-MEM-17). | Device key, optional user-presence key, rotating sealing key. |
 | Relay | A role of a node: stores and forwards what it cannot read. | A relay is a member whose valid passport carries the relay right (R-REL-1). A party that only carries frames between two nodes is transport and has no role in the bus (R-ARC-7). |
 | Application | A program that uses the bus. The bus knows nothing about the application; one application is one bus. | None. |
 | Host | The program in which the core is embedded. Provides the transport, storage, randomness, and time events. | Keeps the device, user-presence, and root keys and signs with them at the core's request (R-ARC-9). |
@@ -191,7 +192,7 @@ Further terms:
   the readers of one of its channels and is opened by a publication; it is either live or stored
   (Section 10).
 - **Message and chunk.** A frame carries either a message (a publication, a call, a reply, or a
-  control-plane object) or a chunk of a stream. A link is with streams or without streams (R-REL-21).
+  control-plane object) or a chunk of a stream. A link is with streams or without streams (R-REL-12).
 - **Introduction key.** A one-time signing key that is carried outside the bus between a device and a
   bus: in a pairing code from the device to a member, in an invitation from the root device to the
   device (Section 7).
@@ -200,7 +201,26 @@ Further terms:
 
 The full list of terms and their code identifiers is in the [Glossary](glossary.md).
 
-## 3. Threat Model, Security Properties, and Limitations
+The statements of this specification carry identifiers. The letter says what a statement is, and the
+order of the table is the order of derivation: each kind rests on the kinds above it.
+
+| Letter | Kind | What it states | Defined in |
+| --- | --- | --- | --- |
+| H | Hypothesis | What the bus takes as given | Section 1.4 |
+| A | Axiom | How the bus behaves | Section 1.4 |
+| C | Constraint | How the bus and this text are built | Section 1.4 |
+| P | Property | A security property the bus has | Section 3.2 |
+| N | Non-guarantee | What the bus does not guarantee | Section 3.3 |
+| D | Decision | A design decision with the alternative it rejects | Appendix A |
+| R-AREA | Requirement | What an implementation does | Sections 4 to 14 |
+| G | Gate | A point at which the work is accepted | Section 14 |
+| V | Verification level | A method of verification | Section 14.1 |
+
+The letters E (error), T (test vector), M (model), and X (extension) are reserved for series that
+later gates introduce. Messages, states, events, capabilities, and result codes are named, not
+numbered.
+
+## 3. Threat Model, Security Properties, and Non-Guarantees
 
 ### 3.1. Adversary
 
@@ -208,49 +228,49 @@ The adversary controls the entire network and every relay: it can read, delay, r
 and drop any frame. It can compromise any number of nodes and obtain everything stored on them. It
 records traffic today and may obtain a cryptographically relevant quantum computer later. It cannot
 obtain the private root key and does not hold the recovery key. How the host protects the root key is
-outside the bus; what follows when this assumption fails is stated in L4.
+outside the bus; what follows when this assumption fails is stated in N4.
 
 ### 3.2. Security Properties
 
 | ID | Property | Statement |
 | --- | --- | --- |
-| S1 | Confidentiality | The content of a publication, call, reply, or stream is learned only by the readers named by the sender. This holds also against an adversary that records traffic and later obtains a quantum computer (harvest now, decrypt later). |
-| S2 | Source authenticity | A recipient knows which device created a message. A reader of a publication or of a channel stream cannot present its own content to another reader as the source's content. |
-| S3 | Content agreement | All readers of one publication decrypt the same content or all reject it. |
-| S4 | Membership | A node accepts anything only from a device holding a passport of the current Root that is valid under that node's checkpoint. The exceptions give no rights: the objects that verify by themselves (records of the Root and of the recovery key, sealing key claims, proofs of a contradiction) and the messages of an introduction. |
-| S5 | Revocation | From the moment a node learns a checkpoint without device X, it accepts nothing from X and seals nothing to it. |
-| S6 | No rollback | The pair (root generation, checkpoint number) on a node never decreases, including across reboots. A revoked device does not come back through an old record. |
-| S7 | Convergence | Two nodes that processed the same set of records in any order are in the same membership state. A record a node drops because it is not yet valid for it, such as a checkpoint of a root generation the node has not reached, is not processed; it reaches the node again through the exchange of control-plane objects when the generations differ (R-MEM-6, R-REL-1). There is one exception: one node saw two conflicting records and halted, while the other received them already outdated, one per link, and did not notice the conflict. The halt then reaches the second node through the proof that the first node sends on every link (R-MEM-10). |
-| S8 | Single history | Two connected nodes hold the same Root records under one number, or they halt. A node that receives two different objects of one device under one number stops that device and everything that rests on it; this detects a copied device key or a storage that rolled back, when the objects of the two copies reach one node, and it is not an agreement between readers on what a source said. A device is ignored until the Root revokes it and admits it anew. A contradiction of the Root halts the node until a root change. A contradiction of the recovery key halts the bus until a root change of a higher generation. |
-| S9 | Root change | The root key changes only through a record signed by the recovery key. After the change nothing of the previous generation has any force. |
-| S10 | Call integrity | An action is executed at most once, and only if the call is signed by a permitted key over a fresh nonce issued by the target. An action of the confirmation class requires the user-presence key or the root key. |
-| S11 | Reply and stream binding | A reply and a call stream belong to exactly the call that created them. The reply and the direction from the target originate from its target, and the direction from the commander from its commander. |
-| S12 | Channel freshness | A node never replaces a channel value with an older one, including across reboots. |
-| S13 | Forward secrecy | After the sealing key is rotated and the old one erased, a compromise of the node does not disclose the envelopes sealed to the erased key: call commands and those channel keys the node has already erased. Channel publications are protected by channel key rotation: a compromised reader discloses publications only under the channel keys it still holds (R-CH-5, R-CH-7). A channel key is replaced when the readers change or when the application asks, not by time. |
-| S14 | Damage containment | A single compromised node cannot impersonate another device, cannot halt the bus, and cannot evict other devices' data from a relay beyond its own quota. |
-| S15 | Untrusted relay | A relay cannot read, forge, or modify content. It learns only what L5 lists. |
-| S16 | Instance isolation | Bus instances in one process share no state. The private device, user-presence, and root keys never leave the host, and the sealing and channel keys never leave the core. The only secrets an application receives are those made to be carried outside the bus (R-CORE-2). |
-| S17 | Parser robustness | On any input bytes the core does not crash and does not exceed its memory budget. An accepted message has exactly one byte representation. |
+| P1 | Confidentiality | The content of a publication, call, reply, or stream is learned only by the readers named by the sender. This holds also against an adversary that records traffic and later obtains a quantum computer (harvest now, decrypt later). |
+| P2 | Source authenticity | A recipient knows which device created a message. A reader of a publication or of a channel stream cannot present its own content to another reader as the source's content. |
+| P3 | Content agreement | All readers of one publication decrypt the same content or all reject it. |
+| P4 | Membership | A node accepts anything only from a device holding a passport of the current Root that is valid under that node's checkpoint. The exceptions give no rights: the objects that verify by themselves (records of the Root and of the recovery key, sealing key claims, proofs of a contradiction) and the messages of an introduction. |
+| P5 | Revocation | From the moment a node learns a checkpoint without device X, it accepts nothing from X and seals nothing to it. |
+| P6 | No rollback | The pair (root generation, checkpoint number) on a node never decreases, including across reboots. A revoked device does not come back through an old record. |
+| P7 | Convergence | Two nodes that processed the same set of records in any order are in the same membership state. A record a node drops because it is not yet valid for it, such as a checkpoint of a root generation the node has not reached, is not processed; it reaches the node again through the exchange of control-plane objects when the generations differ (R-MEM-6, R-REL-1). There is one exception: one node saw two conflicting records and halted, while the other received them already outdated, one per link, and did not notice the conflict. The halt then reaches the second node through the proof that the first node sends on every link (R-MEM-10). |
+| P8 | Single history | Two connected nodes hold the same Root records under one number, or they halt. A node that receives two different objects of one device under one number stops that device and everything that rests on it; this detects a copied device key or a storage that rolled back, when the objects of the two copies reach one node, and it is not an agreement between readers on what a source said. A device is ignored until the Root revokes it and admits it anew. A contradiction of the Root halts the node until a root change. A contradiction of the recovery key halts the bus until a root change of a higher generation. |
+| P9 | Root change | The root key changes only through a record signed by the recovery key. After the change nothing of the previous generation has any force. |
+| P10 | Call integrity | An action is executed at most once, and only if the call is signed by a permitted key over a fresh nonce issued by the target. An action of the confirmation class requires the user-presence key or the root key. |
+| P11 | Reply and stream binding | A reply and a call stream belong to exactly the call that created them. The reply and the direction from the target originate from its target, and the direction from the commander from its commander. |
+| P12 | Channel freshness | A node never replaces a channel value with an older one, including across reboots. |
+| P13 | Forward secrecy | After the sealing key is rotated and the old one erased, a compromise of the node does not disclose the envelopes sealed to the erased key: call commands and those channel keys the node has already erased. Channel publications are protected by channel key rotation: a compromised reader discloses publications only under the channel keys it still holds (R-CH-5, R-CH-7). A channel key is replaced when the readers change or when the application asks, not by time. |
+| P14 | Damage containment | A single compromised node cannot impersonate another device, cannot halt the bus, and cannot evict other devices' data from a relay beyond its own quota. |
+| P15 | Untrusted relay | A relay cannot read, forge, or modify content. It learns only what N5 lists. |
+| P16 | Instance isolation | Bus instances in one process share no state. The private device, user-presence, and root keys never leave the host, and the sealing and channel keys never leave the core. The only secrets an application receives are those made to be carried outside the bus (R-CORE-2). |
+| P17 | Parser robustness | On any input bytes the core does not crash and does not exceed its memory budget. An accepted message has exactly one byte representation. |
 
-### 3.3. Limitations
+### 3.3. Non-Guarantees
 
-These limitations are accepted as part of this specification.
+The bus does not guarantee what the list below names. Each item is accepted as part of this
+specification.
 
-| ID | Limitation |
+| ID | Non-guarantee |
 | --- | --- |
-| L1 | A node that the adversary has cut off from everyone who knows a newer checkpoint operates under the old one. A revocation arrives with the first message from any honest device that knows of it. |
-| L2 | Version 1 signatures are classical. An adversary with a working quantum computer can forge a root signature until the bus is moved to a post-quantum signature through the recovery key. Version 1 moves only the root key (R-KEY-10): device, user-presence, and stream signatures stay classical until a new protocol version (R-FMT-15), so after the move such an adversary can still forge what a device signs. |
-| L3 | The network and relays can deny service. The bus guarantees safety, not delivery. |
-| L4 | A compromised root key gives full control over the bus until the Root is changed. |
-| L5 | A relay sees: the bus identifier, the source device, the opaque channel label, the devices to which a channel key was granted, which device calls which, the retention depth, the padding bucket, publication numbers, key generations and floors, the stream key and the chunk count of a stream, the hash of the key that signed a call and so its class, call identifiers and refusal codes, the exact sizes of calls and chunks, which devices are linked to it, the arrival time, and the control-plane objects: passports (keys, rights, permits), checkpoints, sealing key claims, key requests, and who submitted a join request. The device name is not in the passport: it travels in the sealed join request. A carrier outside the bus sees only volume and timing, and whatever the transport itself reveals, such as network addresses (R-ARC-7). |
-| L6 | Two different root change records with the same generation halt the bus until the owner issues a record of a higher generation (R-MEM-13). |
-| L7 | A call is executed at most once, but a commander that received no reply does not know whether it was executed. |
-| L8 | A reader that receives a channel for the first time or anew, and only through a relay, may receive a state of the channel that is not the newest: a relay can serve an older grant of the same key with the publications of that time. Nothing below the floor of the grant is accepted (R-CH-9), and the source's answer to the reader's key request (R-CH-18) provides freshness immediately. |
-| L9 | The bus does not know which physical device a key belongs to. The owner names a device to the root device by the fingerprint of its key; the bus admits that key and no other. |
-| L11 | The recovery key can name any key as the Root of a new generation, including a key that was the Root before. A node knows only the current root key and does not compare (R-MEM-11). |
-| L12 | An introduction is a bearer secret until the owner confirms. Whoever holds a copy of an invitation can ask to be admitted in place of the device it was meant for; the bus cannot tell a copy from the original. The root device shows the owner every request before anything is signed. Whoever reads a pairing code before the intended member can take the device into a bus of its own; that admits nobody to the owner's bus, and the device reports to its application the identifier of the bus it joined. |
-| L13 | A valid member can send, and repeat what others sent, as fast as its links allow. What it can occupy is bounded: at a relay by its quota (R-REL-4), at a reader by the channels that reader subscribed to (R-CH-19), at a target by one nonce slot (R-CALL-7), at a source by one grant for each key request it is shown (R-CH-18). The bus does not limit its rate; the remedy is revocation. |
-| L14 | Rights have no expiry. The bus has no clock (R-ARC-10), so a right holds until the Root revokes the device or reissues its passport. An application that wants a right to end at a certain time revokes it at that time. |
+| N1 | A node that the adversary has cut off from everyone who knows a newer checkpoint operates under the old one. A revocation arrives with the first message from any honest device that knows of it. |
+| N2 | Version 1 signatures are classical. An adversary with a working quantum computer can forge a root signature until the bus is moved to a post-quantum signature through the recovery key. Version 1 moves only the root key (R-KEY-10): device, user-presence, and stream signatures stay classical until a new protocol version (R-FMT-15), so after the move such an adversary can still forge what a device signs. |
+| N3 | The network and relays can deny service. The bus guarantees safety, not delivery. |
+| N4 | A compromised root key gives full control over the bus until the Root is changed. |
+| N5 | A relay sees: the bus identifier, the source device, the opaque channel label, the devices to which a channel key was granted, which device calls which, the retention depth, the padding bucket, publication numbers, key generations and floors, the stream key and the chunk count of a stream, the hash of the key that signed a call and so its class, call identifiers and refusal codes, the exact sizes of calls and chunks, which devices are linked to it, the arrival time, and the control-plane objects: passports (keys, rights, permits), checkpoints, sealing key claims, key requests, and who submitted a join request. The device name is not in the passport: it travels in the sealed join request. A carrier outside the bus sees only volume and timing, and whatever the transport itself reveals, such as network addresses (R-ARC-7). |
+| N6 | A call is executed at most once, but a commander that received no reply does not know whether it was executed. |
+| N7 | A reader that receives a channel for the first time or anew, and only through a relay, may receive a state of the channel that is not the newest: a relay can serve an older grant of the same key with the publications of that time. Nothing below the floor of the grant is accepted (R-CH-9), and the source's answer to the reader's key request (R-CH-16) provides freshness immediately. |
+| N8 | The bus does not know which physical device a key belongs to. The owner names a device to the root device by the fingerprint of its key; the bus admits that key and no other. |
+| N9 | The recovery key can name any key as the Root of a new generation, including a key that was the Root before. A node knows only the current root key and does not compare (R-MEM-11). |
+| N10 | An introduction is a bearer secret until the owner confirms. Whoever holds a copy of an invitation can ask to be admitted in place of the device it was meant for; the bus cannot tell a copy from the original. The root device shows the owner every request before anything is signed. Whoever reads a pairing code before the intended member can take the device into a bus of its own; that admits nobody to the owner's bus, and the device reports to its application the identifier of the bus it joined. |
+| N11 | A valid member can send, and repeat what others sent, as fast as its links allow. What it can occupy is bounded: at a relay by its quota (R-REL-4), at a reader by the channels that reader subscribed to (R-CH-17), at a target by one nonce slot (R-CALL-7), at a source by one grant for each key request it is shown (R-CH-16). The bus does not limit its rate; the remedy is revocation. |
+| N12 | Rights have no expiry. The bus has no clock (R-ARC-10), so a right holds until the Root revokes the device or reissues its passport. An application that wants a right to end at a certain time revokes it at that time. |
 
 ## 4. Architecture
 
@@ -264,35 +284,35 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 
 > **R-ARC-1.** The core MUST be a pure state machine: `(state, event) -> (state, effects)`. It MUST NOT
 > read the clock, open connections, access storage, or allocate memory on its own.
-> *Serves:* S7, S17. *Verified by:* model, code review, bare-metal build.
-> *Follows from:* A1, A9.
+> *Serves:* P7, P17. *Verified by:* model, code review, bare-metal build.
+> *Follows from:* C1, C5.
 
 > **R-ARC-2.** The core MUST NOT know any application. A payload is bytes whose format is unknown to the
 > core.
 > *Serves:* scope. *Verified by:* code review.
-> *Follows from:* A3.
+> *Follows from:* C3.
 
 > **R-ARC-3.** The core MUST run as several independent instances in one process. There MUST be no
 > global variables, fixed paths, or shared resources.
-> *Serves:* S16. *Verified by:* test with 100 instances in one process.
-> *Follows from:* A1, A2.
+> *Serves:* P16. *Verified by:* test with 100 instances in one process.
+> *Follows from:* C1, C2.
 
 > **R-ARC-4.** The core is a library that the application embeds. One application is one bus. A service
 > that serves several programs is built as an ordinary application on top of the library and is outside
 > this standard.
 > *Serves:* scope. *Verified by:* code review.
-> *Follows from:* A3, A4.
+> *Follows from:* C3, C4.
 
 > **R-ARC-5.** No property of Section 3.2 may depend on transport security. The transport is assumed
 > to be fully controlled by the adversary.
-> *Serves:* S1–S17. *Verified by:* Tamarin; model with an on-path adversary.
-> *Follows from:* A2.
+> *Serves:* P1–P17. *Verified by:* Tamarin; model with an on-path adversary.
+> *Follows from:* C2.
 
 > **R-ARC-6.** The transport MUST deliver a frame whole or not at all. Ordering and reliability are
 > not required by the core, with one exception: a call stream with an ordered direction (R-STR-3)
 > requires ordered, reliable delivery from the link it uses.
 > *Serves:* delivery. *Verified by:* simulator with reordering and loss.
-> *Follows from:* A15.
+> *Follows from:* H1.
 
 > **R-ARC-7.** The bus encrypts every link itself. A link starts with a one-time key exchange, and the
 > link keys, one for each direction, are derived from its result and a value that both sides know: the
@@ -304,21 +324,21 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > frame counter as the nonce, so loss and reordering by the transport do not break the link. The hello
 > signatures cover the key exchange (R-REL-1), so a party in the middle that knows the bus identifier
 > is detected before anything but control-plane objects has crossed the link; such a party does read
-> the hello, and so learns which device identifier answers at which address (L5). A carrier that does
+> the hello, and so learns which device identifier answers at which address (N5). A carrier that does
 > not know the bus identifier learns nothing but volume and timing; it has no objects, no rights, and
 > no storage in the bus. The bus identifier is known to every device that was ever a member; against
 > such a party the link hides only what it could not ask for anyway (R-MEM-7). A frame is not
 > protected against repetition on the link: every object carries its own protection, as on any
 > transport. The formats are in Appendix B, Section B.4.
-> *Serves:* S15, L5. *Verified by:* Tamarin, vectors.
-> *Follows from:* A2, A8, A18.
+> *Serves:* P15, N5. *Verified by:* Tamarin, vectors.
+> *Follows from:* A4, A10, C2.
 
 > **R-ARC-8.** The host MUST provide storage with three properties. Atomic: the records that one event
 > persists are replaced together, so after a power loss either all previous versions or all new
 > versions remain, and a corrupted record is detected and never presented as valid. No rollback: the
 > storage never returns to the core a version older than the last acknowledged one. Erasure: an erased
 > record cannot be recovered from the storage. This is the assumption the bus makes about the host: a
-> device whose storage breaks it loses S1, S5, S6, S8, S12, and S13 for what that device signs, seals,
+> device whose storage breaks it loses P1, P5, P6, P8, P12, and P13 for what that device signs, seals,
 > and holds, and other devices are affected only through what that device signs: a root device whose
 > storage rolls back signs two records under one number, which halts the bus (R-MEM-8), and a source
 > whose storage rolls back loses a rotation mark (R-CH-5). The host also provides a second store, the
@@ -327,8 +347,8 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > included, and need not make it atomic: the core verifies every object it takes back from it, and
 > losing a retained object is no different from never having received it. A host on a small device can
 > keep this store in memory. What survives a reboot is listed in R-CORE-5.
-> *Serves:* S1, S6, S12, S13. *Verified by:* simulator with power loss.
-> *Follows from:* A15.
+> *Serves:* P1, P6, P12, P13. *Verified by:* simulator with power loss.
+> *Follows from:* H1.
 
 > **R-ARC-9.** The host MUST provide a cryptographically secure random number generator and three
 > operations on the device, presence, and root keys: generate, export the public key, sign. The core
@@ -338,26 +358,26 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > channel streams, and all key derivations are computed and stored by the core itself, with the
 > primitives of the cryptography table that the host passes at start (R-API-1). An ECDSA signature
 > made by the core is deterministic [RFC6979].
-> *Serves:* S1, S10. *Verified by:* code review, vectors.
-> *Follows from:* A15.
+> *Serves:* P1, P10. *Verified by:* code review, vectors.
+> *Follows from:* H1.
 
 > **R-ARC-10.** Time enters the core only as host events (R-CORE-3). No property relies on wall-clock
 > time.
-> *Serves:* S10. *Verified by:* time-free model.
-> *Follows from:* A1, A15.
+> *Serves:* P10. *Verified by:* time-free model.
+> *Follows from:* H1, C1.
 
 > **R-ARC-11.** Wake-up of a sleeping device and nearby discovery are host adapters. The core knows of
 > them only through the events "link up" and "link down". Carrying a pairing code or an invitation to
 > the core is also the host's part; the exchanges that use them run in the core (Section 7).
 > *Serves:* scope. *Verified by:* code review.
-> *Follows from:* A3.
+> *Follows from:* C3.
 
 Layers from bottom to top: transport and adapters (outside the standard), wire format, membership,
 communication (channels, calls, streams), local interface, application profiles (outside the standard).
 
 Bus objects belong to two planes. The **control plane** consists of objects that every participant
 and every relay verifies without a channel key: passport, checkpoint, root change record, sealing
-key claim, join request, key request, and the proofs of a contradiction (R-MEM-10, R-MEM-20). They
+key claim, join request, key request, and the proofs of a contradiction (R-MEM-10, R-MEM-19). They
 are open, except the body of a join request, which is sealed to the Root inside its signed envelope.
 A relay distinguishes them by object kind, and no "publish" right is needed for them. The **data
 plane** consists of encrypted channels, calls, and streams. A control-plane object never travels as
@@ -402,32 +422,32 @@ representation.
 > **R-FMT-1.** The CBOR profile [RFC8949] admits five types: unsigned integer up to 2^53 - 1, byte
 > string, UTF-8 text string, array, and map with integer keys 0..65535 in strictly ascending order.
 > Everything else MUST be rejected.
-> *Serves:* S17. *Verified by:* vectors, fuzzing.
-> *Follows from:* A9.
+> *Serves:* P17. *Verified by:* vectors, fuzzing.
+> *Follows from:* C5.
 
 > **R-FMT-2.** Lengths and integers MUST use the shortest form. Indefinite lengths MUST NOT be used. A
 > field holding its default value MUST be omitted, and an explicit encoding of it MUST be rejected. A
 > default value exists only for a field for which the schema of Appendix C [RFC8610] names one;
 > version 1 names none.
-> *Serves:* S17. *Verified by:* vectors, one per violation.
-> *Follows from:* A9.
+> *Serves:* P17. *Verified by:* vectors, one per violation.
+> *Follows from:* C5.
 
 > **R-FMT-3.** For every accepted byte string `b`, `encode(decode(b)) = b` MUST hold.
-> *Serves:* S17. *Verified by:* Kani, fuzzing, a second decoder.
-> *Follows from:* A9.
+> *Serves:* P17. *Verified by:* Kani, fuzzing, a second decoder.
+> *Follows from:* C5.
 
 > **R-FMT-4.** Nesting depth MUST NOT exceed 4, and a container MUST NOT hold more than 128 items. A
 > signed object inside another object is carried as a byte string and decoded on its own; its depth
 > count starts afresh, and such embedding is allowed at most two levels deep. Decoding is non-recursive
 > and does not allocate. Appendix B MUST show the deepest object and the longest list of the format.
-> *Serves:* S17. *Verified by:* Kani, fuzzing.
-> *Follows from:* A9.
+> *Serves:* P17. *Verified by:* Kani, fuzzing.
+> *Follows from:* C5.
 
 > **R-FMT-5.** Bit sets (rights, actions) MUST be encoded as byte strings of a fixed length, not as
 > integers. Bit i of a set is bit i mod 8 of byte i div 8, counted from the least significant bit. A
 > bit the format does not define MUST be zero, and an object in which it is not MUST be rejected.
-> *Serves:* S17. *Verified by:* vectors.
-> *Follows from:* A9.
+> *Serves:* P17. *Verified by:* vectors.
+> *Follows from:* C5.
 
 > **R-FMT-6.** A signed object is an envelope `[body, sig]`. The signature is computed over `label ||
 > 0x00 || body`. The labels of different object kinds are distinct, and none is a prefix of another.
@@ -437,27 +457,27 @@ representation.
 > signature of a record is computed over the label, the hash of the head, and the hash of the rest, as
 > for a publication. Two conflicting records with the same number are then proven by one short message
 > (R-MEM-10); this is how equivocation evidence works in Certificate Transparency [RFC6962].
-> *Serves:* S2, S4. *Verified by:* Tamarin, vectors.
-> *Follows from:* A4, A5, A11, A13.
+> *Serves:* P2, P4. *Verified by:* Tamarin, vectors.
+> *Follows from:* A1, A6, A8, C4.
 
 > **R-FMT-7.** The identifier of a signed object is SHA-256 of `body`. The signature is not part of
 > the identifier. For an object in two parts, a record with a head or an object with a header and a
 > sealed part, it is SHA-256 of the two hashes that the signature covers. The identifier of a page of
 > a checkpoint, which is not signed, is SHA-256 of its bytes.
-> *Serves:* S8. *Verified by:* model, vectors.
-> *Follows from:* A13.
+> *Serves:* P8. *Verified by:* model, vectors.
+> *Follows from:* A8.
 
 > **R-FMT-8.** An ECDSA P-256 signature MUST be accepted only in the 64-byte form `r || s` with low `s`.
-> *Serves:* S17. *Verified by:* vectors.
-> *Follows from:* A9, A11.
+> *Serves:* P17. *Verified by:* vectors.
+> *Follows from:* A6, C5.
 
 > **R-FMT-9.** The bus identifier is SHA-256 of `"cpb bus v1" || 0x00 || first root key || recovery
 > key || first root device`, 32 bytes. The device identifier is SHA-256 of the device key, 32 bytes.
 > Keys in both formulas are taken in encoded form, including the algorithm identifier (Appendix B,
 > Section B.1). The first root device is the device identifier of the root device of generation 1. The
 > generation of the first Root is 1.
-> *Serves:* S4, S9. *Verified by:* vectors, Tamarin.
-> *Follows from:* A5.
+> *Serves:* P4, P9. *Verified by:* vectors, Tamarin.
+> *Follows from:* A1.
 
 > **R-FMT-10.** Every signed and every sealed object MUST contain the bus identifier. An object of
 > another bus MUST be rejected before signature verification. There is one exception: a chunk carries
@@ -465,28 +485,28 @@ representation.
 > and the keys of a channel stream travel in the opening publication in which the bus is named, the
 > public stream key in its header and the stream secret in its content (R-STR-8), so a chunk of
 > another bus neither verifies nor decrypts.
-> *Serves:* S4. *Verified by:* model, test.
-> *Follows from:* A2, A11.
+> *Serves:* P4. *Verified by:* model, test.
+> *Follows from:* A6, C2.
 
 > **R-FMT-11.** Every key is encoded as a pair `[algorithm, bytes]`. Algorithm identifiers: 1 ECDSA
 > P-256, 2 X-Wing, 3 SLH-DSA-SHA2-128s. Identifiers 4..15 are reserved for post-quantum and hybrid
 > signatures. An unknown identifier MUST be rejected, with one exception: the new root key in a root
 > change record may carry an identifier 4..15 with 1..4096 key bytes (R-KEY-10).
-> *Serves:* L2. *Verified by:* vectors.
-> *Follows from:* A16.
+> *Serves:* N2. *Verified by:* vectors.
+> *Follows from:* C6.
 
 > **R-FMT-12.** A frame is a 2-byte big-endian length followed by a body of at most 16384 bytes. The
 > body is either a message, a map with the kind field `t`, or a chunk in binary form: a chunk of a
 > call stream or of a channel stream. The
 > most significant bit of the length field distinguishes them: 0 for a map, 1 for a binary chunk. The
 > length itself occupies the low 15 bits. The limit is the same for all participants.
-> *Serves:* S17. *Verified by:* vectors, fuzzing.
-> *Follows from:* A9, A17.
+> *Serves:* P17. *Verified by:* vectors, fuzzing.
+> *Follows from:* C5, C7.
 
 > **R-FMT-13.** The bus does not define frame padding on the link; that is the transport's concern. The
 > bus pads only the publication content (R-CH-14), so that a relay does not see the exact data size.
-> *Serves:* L5. *Verified by:* vectors, relay test.
-> *Follows from:* A3, A8.
+> *Serves:* N5. *Verified by:* vectors, relay test.
+> *Follows from:* A4, C3.
 
 > **R-FMT-14.** Extension rule. Fields 0..255 are critical: an unknown field in this range MUST cause
 > the object to be rejected. Fields 256..65535 are optional: an unknown field MUST be preserved when
@@ -494,13 +514,13 @@ representation.
 > bytes in encoded form, and an object with more MUST be rejected: objects travel inside other
 > objects, and each of those must still fit a frame (Section 13.1).
 > *Serves:* versioning. *Verified by:* vectors, model.
-> *Follows from:* A9, A16.
+> *Follows from:* C5, C6.
 
 > **R-FMT-15.** The version 1 format is frozen at release. A change to the critical range requires a new
 > signature label and a new protocol version, announced in the hello message. The list of versions a
 > party supports is covered by the hello signature, so the network and relays cannot force a downgrade.
 > *Serves:* versioning. *Verified by:* release process.
-> *Follows from:* A16.
+> *Follows from:* C6.
 
 > **R-FMT-16.** A node uses a field of an object for a decision only if a signature or an
 > authenticated cipher that the node has verified covers that field. The coverage of every object
@@ -509,8 +529,8 @@ representation.
 > them. Extension fields (R-FMT-14) lie inside the coverage. An unsigned message is only a hint:
 > Appendix B lists every unsigned message and shows that a forged copy of it causes nothing but what a
 > lost frame causes.
-> *Serves:* S2, S4. *Verified by:* Tamarin, vectors, review of Appendix B.
-> *Follows from:* A2, A11.
+> *Serves:* P2, P4. *Verified by:* Tamarin, vectors, review of Appendix B.
+> *Follows from:* A6, C2.
 
 The table of message kinds and the field tables of every object are specified in Appendix B. They
 are derived from the requirements of Sections 6 to 11.
@@ -519,7 +539,7 @@ are derived from the requirements of Sections 6 to 11.
 
 The membership state is defined by three kinds of records. Passports and checkpoints are signed only by
 the Root; root change records only by the recovery key. The records depend on each other in one
-direction (A7): the root change record is verified from the bus identifier, the checkpoint from the
+direction (A3): the root change record is verified from the bus identifier, the checkpoint from the
 root key, the passport from the checkpoint. A checkpoint names every valid passport by its content:
 it lists the identifiers of its pages, and a page lists the identifiers of the passports. Two nodes
 that hold the same checkpoint therefore hold the same membership, passport for passport, and the
@@ -542,8 +562,8 @@ corresponds to action i.
 
 > **R-MEM-1.** Passports and checkpoints have separate number sequences. Both MUST increase strictly
 > within one root generation.
-> *Serves:* S8. *Verified by:* model.
-> *Follows from:* A6.
+> *Serves:* P8. *Verified by:* model.
+> *Follows from:* A2.
 
 > **R-MEM-2.** A passport is valid for a verifier if it is signed by the Root of the current
 > generation, its number is less than the "next free number" in the verifier's checkpoint, and the
@@ -555,8 +575,8 @@ corresponds to action i.
 > number" lies beyond the end of its pages, or if its pages reach beyond the largest number of the
 > format. A page is a byte string of 0 to 256 entries; a node takes a page only by its identifier in a
 > checkpoint it holds or is obtaining (R-MEM-5).
-> *Serves:* S4, S5, S8. *Verified by:* model.
-> *Follows from:* A2, A7, A9, A13.
+> *Serves:* P4, P5, P8. *Verified by:* model.
+> *Follows from:* A3, A8, C2, C5.
 
 > **R-MEM-3.** A passport is verified against the checkpoint the verifier holds and its pages
 > (R-MEM-2). A passport with a valid Root signature whose number is not less than the "next free
@@ -570,15 +590,15 @@ corresponds to action i.
 > it accepts, on every link whose keys are set, and again after every "reset nonces" event. The order
 > of arrival therefore never leads to a refusal that stays. When admitting a device, the Root issues
 > the passport and the checkpoint together. Passports of the previous root generation are kept apart,
-> as candidates that give no rights (R-MEM-19).
-> *Serves:* S4. *Verified by:* model.
-> *Follows from:* A7, A18.
+> as candidates that give no rights (R-MEM-18).
+> *Serves:* P4. *Verified by:* model.
+> *Follows from:* A3, A10.
 
 > **R-MEM-4.** Revocation is a new checkpoint in which the entry of the passport is empty. A change of
 > rights is a new passport with a new number and a checkpoint that names it and in which the entry of
 > the old passport is empty.
-> *Serves:* S5. *Verified by:* model.
-> *Follows from:* A5, A6.
+> *Serves:* P5. *Verified by:* model.
+> *Follows from:* A1, A2.
 
 > **R-MEM-5.** A node MUST accept a checkpoint if it carries the node's current root generation, is
 > signed by the Root of that generation, has a number greater than the node's own, passes the checks
@@ -595,8 +615,8 @@ corresponds to action i.
 > (R-MEM-9). A checkpoint depends on no passport. The whole checkpoint, with its signature and its
 > pages, MUST be persisted before the node starts acting on it. The checkpoint a node is obtaining is
 > not persisted.
-> *Serves:* S6. *Verified by:* model, power loss.
-> *Follows from:* A1, A2, A5, A6, A7, A15, A18.
+> *Serves:* P6. *Verified by:* model, power loss.
+> *Follows from:* H1, A1, A2, A3, A10, C1, C2.
 
 > **R-MEM-6.** The hello message, every publication, every key grant, every call, and every join
 > request carry the sender's pair (generation, checkpoint number). A recipient with a smaller pair
@@ -616,8 +636,8 @@ corresponds to action i.
 > such message, so a proof that was lost or dropped arrives with the next one. It answers a nonce
 > request, which carries no pair, in the same way. A node halted by two root change records (R-MEM-13)
 > answers so to a pair of any generation not higher than its own.
-> *Serves:* S5, L1. *Verified by:* model, simulator.
-> *Follows from:* A12, A13, A18.
+> *Serves:* P5, N1. *Verified by:* model, simulator.
+> *Follows from:* A7, A8, A10.
 
 > **R-MEM-7.** A node MUST return its own passport and its checkpoint when a link requests them, a
 > page of its checkpoint when a link requests it by identifier, and a passport it holds when a link
@@ -627,44 +647,44 @@ corresponds to action i.
 > defined by Appendix B (message `Get`). Other devices' passports are kept in a bounded cache; when a
 > node accepts a new checkpoint, the passports that are no longer valid under it are removed from the
 > cache.
-> *Serves:* S5. *Verified by:* model.
-> *Follows from:* A12, A18.
+> *Serves:* P5. *Verified by:* model.
+> *Follows from:* A7, A10.
 
 > **R-MEM-8.** Two checkpoints with the same number and different bodies, or two passports with the same
 > number and different bodies, from the Root of the current generation MUST put the node into the halted
 > state. Records with the same body and different signatures are one record.
-> *Serves:* S8. *Verified by:* model, test.
-> *Follows from:* A13.
+> *Serves:* P8. *Verified by:* model, test.
+> *Follows from:* A8.
 
 > **R-MEM-9.** In the halted state a node MUST NOT execute or send calls, MUST end its open calls,
 > streams, and fetches with a reason, MUST NOT accept passports or checkpoints, MUST NOT publish, MUST
 > NOT grant channel keys, and MUST NOT accept new publications or grants. Channel values accepted
 > before the halt remain readable by the application. Only a root change record leaves the halted
 > state.
-> *Serves:* S8. *Verified by:* model.
-> *Follows from:* A7, A13.
+> *Serves:* P8. *Verified by:* model.
+> *Follows from:* A3, A8.
 
 > **R-MEM-10.** A node MUST keep the halt proof (the shared head of the two records, the two hashes of
 > the rest, and the signatures), send it on every link as one `HaltProof` message (Appendix B,
 > Section B.3) when it halts, and from then on send it to every sender that is behind it (R-MEM-6). The proof is self-contained and does not depend on delivery order (R-ARC-6). On
 > receiving a valid proof for its bus, a node MUST halt whatever checkpoint it is at: a node that has
 > moved ahead by number would otherwise drop the records themselves as old.
-> *Serves:* S8. *Verified by:* model (the halt propagates).
-> *Follows from:* A12, A13.
+> *Serves:* P8. *Verified by:* model (the halt propagates).
+> *Follows from:* A7, A8.
 
 > **R-MEM-11.** A root change record MUST be accepted if it is signed by the recovery key of the bus
 > (R-FMT-9) and its generation is greater than the node's current one. The node moves to that
 > generation directly: intermediate records are not needed, because each record is signed by the
 > recovery key, not by the previous Root. A record of the current generation with the same body is
 > ignored; one with a different body halts the node (R-MEM-13). A record of a lower generation is
-> ignored. The record names the root key and the root device of its generation (R-MEM-18). The node
+> ignored. The record names the root key and the root device of its generation (R-MEM-17). The node
 > applies no other check and does not compare the root key the record names with any key: a node skips
-> generations and does not know the keys of the generations it skipped (L11). That an honest root
+> generations and does not know the keys of the generations it skipped (N9). That an honest root
 > change names a fresh key is ensured where the record is made: the core of the new root device has
 > the host generate the key (R-API-2). Every participant, including the root device and the relay,
 > stores the one most recent accepted record and returns it on request.
-> *Serves:* S9. *Verified by:* Tamarin, model.
-> *Follows from:* A5, A6, A12, A13.
+> *Serves:* P9. *Verified by:* Tamarin, model.
+> *Follows from:* A1, A2, A7, A8.
 
 > **R-MEM-12.** A node accepts an object that carries a root generation only if it is the node's
 > current generation. The two exceptions are the root change record and the halt proof of two root
@@ -676,19 +696,19 @@ corresponds to action i.
 > requests, the join requests it holds or has prepared, the introduction keys it holds as an acceptor,
 > and the readers still to be granted a key; on the root device also the passport and checkpoint
 > counters and the open invitations; keeps its own passport and the passports in its cache as
-> candidates (R-MEM-19); ends every open call, stream, and fetch with one result code; and leaves the
+> candidates (R-MEM-18); ends every open call, stream, and fetch with one result code; and leaves the
 > halted state. It keeps its device key and sealing keys, its own channel key generations and
 > publication numbers (R-CH-8), its subscriptions and configured readers, the bus identifier with the
 > first root key, the recovery key, and the first root device, and the record. A relay erases
 > everything it stores for the bus but the record. The node sends the accepted record on all its
 > links. The passport and checkpoint counters of the new Root start at 1. A member of the previous
 > generation is not a member of the new one until it holds a passport of the new generation
-> (R-MEM-19).
-> *Serves:* S9. *Verified by:* model.
-> *Follows from:* A1, A5, A6, A13.
+> (R-MEM-18).
+> *Serves:* P9. *Verified by:* model.
+> *Follows from:* A1, A2, A8, C1.
 
 > **R-MEM-13.** Two root change records with the same generation and different bodies halt the node
-> (L6). Their halt proof is verified with the recovery key alone, so it does not depend on the
+> (P8). Their halt proof is verified with the recovery key alone, so it does not depend on the
 > generation the node is at. A node whose generation is not higher than that of the proof moves to the
 > generation of the proof in the halted state, in which it has no Root and holds no root change record
 > of that generation; the move erases what the acceptance of a root change record erases (R-MEM-12),
@@ -696,8 +716,8 @@ corresponds to action i.
 > prepares is of a generation above the halted one; a proof of a generation lower than the node's has
 > no effect. A root change record of a higher generation leaves the halt as it leaves any halt
 > (R-MEM-12): the owner corrects a root change made twice by making one more.
-> *Serves:* S8. *Verified by:* model.
-> *Follows from:* A13, A18.
+> *Serves:* P8. *Verified by:* model.
+> *Follows from:* A8, A10.
 
 > **R-MEM-14.** A node MUST accept a checkpoint with any number of pages the format allows (Appendix
 > B). The profile limit bounds only the pages that the Root itself creates. The first page moves only
@@ -707,24 +727,24 @@ corresponds to action i.
 > of a checkpoint does not accept it and does not treat it as invalid: it stays at the checkpoint it
 > holds, reports this to its application (R-CORE-2), and is brought up to date like any node that is
 > behind once it has the room.
-> *Serves:* S5, S7. *Verified by:* model, Root test.
-> *Follows from:* A6, A17, A18.
+> *Serves:* P5, P7. *Verified by:* model, Root test.
+> *Follows from:* A2, A10, C7.
 
 > **R-MEM-15.** The Root's counters MUST be persisted before the signature is released. With the
 > storage contract (R-ARC-8) the Root therefore never signs two records with one number. The counters
-> are never taken from a copy of the root device (R-MEM-18). The root device builds the pages of a
+> are never taken from a copy of the root device (R-MEM-17). The root device builds the pages of a
 > checkpoint from the passports it holds. It persists every passport it issues, in the event that
 > persists the checkpoint that makes it valid, and keeps it while it is valid, so a passport that only
 > the Root held is not lost in a reboot.
-> *Serves:* S8. *Verified by:* model, power loss.
-> *Follows from:* A1, A2, A6, A13, A15.
+> *Serves:* P8. *Verified by:* model, power loss.
+> *Follows from:* H1, A2, A8, C1, C2.
 
 > **R-MEM-16.** A device revoked by the Root may continue to consider itself a member. The properties
 > require only that members reject it.
-> *Serves:* S5. *Verified by:* model (separate invariant).
-> *Follows from:* A5.
+> *Serves:* P5. *Verified by:* model (separate invariant).
+> *Follows from:* A1.
 
-> **R-MEM-18.** The Root lives on one device, the root device. It is named once for a root generation,
+> **R-MEM-17.** The Root lives on one device, the root device. It is named once for a root generation,
 > where the generation begins: in the bus identifier for generation 1 (R-FMT-9) and in the root change
 > record for every later generation (R-MEM-11). A checkpoint does not name it, so no two records of
 > the Root can disagree about it, and it does not change within a root generation. The core of the
@@ -733,10 +753,10 @@ corresponds to action i.
 > theft of the root key, and loss, replacement, or restoring from a copy of the root device, are
 > remedied only by a root change (R-MEM-11): the new generation has a new root key, a new root device,
 > and counters that start over (R-MEM-12).
-> *Serves:* S8, L4. *Verified by:* model, scenario test.
-> *Follows from:* A5.
+> *Serves:* P8, N4. *Verified by:* model, scenario test.
+> *Follows from:* A1.
 
-> **R-MEM-19.** After a root change the group is reassembled by the new Root. A node keeps the
+> **R-MEM-18.** After a root change the group is reassembled by the new Root. A node keeps the
 > passports of the previous generation that it holds, its own and those in its cache, as candidates;
 > its own it persists (R-CORE-5), so a reboot does not leave it without one. A candidate gives no
 > rights and is verified by no one. The node returns candidates on request (R-MEM-7) and drops the
@@ -746,10 +766,10 @@ corresponds to action i.
 > in which root change records arrive does not matter. The new root device collects candidates from
 > its links and reports them to its application. Because a candidate is verified by no one, the core
 > of the root device admits one only by the fingerprint of its device key, which the application
-> passes to the admission exactly as for a pairing code (R-JOIN-7): a candidate saves the device a new
+> passes to the admission exactly as for a pairing code (R-JOIN-6): a candidate saves the device a new
 > introduction and offers its previous rights and permits, and nothing else. A presence key is taken
 > from a candidate only with the signature of the device key over it that every passport carries
-> (R-JOIN-13), so a forged candidate cannot attach another presence key to a device key. The root
+> (R-JOIN-11), so a forged candidate cannot attach another presence key to a device key. The root
 > device asks every peer for its candidates when the hello with that peer completes in the new
 > generation and again after every "reset nonces" event while it has admitted no checkpoint that
 > covers that peer. To its application it reports a candidate by a handle, with the device identifier,
@@ -759,10 +779,10 @@ corresponds to action i.
 > change record are sent on any link and returned to whoever asks (R-MEM-7), so a device receives its
 > new passport before it is a member again. When it is, it signs and announces its sealing key claim
 > for the new generation (R-KEY-2).
-> *Serves:* S9. *Verified by:* model, scenario test.
-> *Follows from:* A5, A6, A18.
+> *Serves:* P9. *Verified by:* model, scenario test.
+> *Follows from:* A1, A2, A10.
 
-> **R-MEM-20.** Two different objects of one device under one number stop that device at every node
+> **R-MEM-19.** Two different objects of one device under one number stop that device at every node
 > that sees them: two publications of one channel with the same publication number, two sealing key
 > claims with the same epoch and different keys, two key grants of one channel with the same key
 > generation and different commitments, or two chunks of one channel stream with the same chunk
@@ -781,15 +801,15 @@ corresponds to action i.
 > that it is stopped itself acts as a node without a valid passport (R-CORE-10). The root device
 > reports the proof to its application. The device comes back as a new device: with a new device key,
 > whose numbers start anew, and a new admission (R-CORE-10). If the stopped device is the root device,
-> the remedy is a root change (R-MEM-18). A proof requires two signatures that only the stopped device
+> the remedy is a root change (R-MEM-17). A proof requires two signatures that only the stopped device
 > can make, so a compromised member can stop itself and no one else. The stop is what tells the owner
 > that a device key has been copied or that the storage of a device rolled back: the two copies
 > continue from the same numbers. It acts when objects of both copies reach one node that still holds
 > the first when the second arrives, and it promises no more: a publication of depth 0 and a chunk of
 > a live stream are not kept, so a second one under the same number is dropped as old; a source that
-> sends different readers different content under different numbers is within its rights (A14).
-> *Serves:* S8, S14. *Verified by:* model, Tamarin.
-> *Follows from:* A13, A14.
+> sends different readers different content under different numbers is within its rights (A9).
+> *Serves:* P8, P14. *Verified by:* model, Tamarin.
+> *Follows from:* A8, A9.
 
 ## 7. Device Enrollment
 
@@ -801,18 +821,18 @@ the device sends the fingerprint of its device key, the Root sends the bus ident
 generation. Whoever received the key signs its own data with it for the maker. From there the two
 directions are one: the device sends a request to the Root through a member, and the owner admits it
 on the root device. Only a Root signature makes a device a member. There is no right to accept join
-requests: admission depends only on the checks the root device makes (R-JOIN-5, R-JOIN-7,
-R-JOIN-13), so such a right would guard nothing.
+requests: admission depends only on the checks the root device makes (R-JOIN-4, R-JOIN-6,
+R-JOIN-11), so such a right would guard nothing.
 
 > **R-JOIN-1.** An introduction key is a one-time ECDSA P-256 key pair generated by a core. A pairing
 > code is made by the joiner's core: the private half of a fresh introduction key and the fingerprint
 > of the joiner's device key (Appendix B, Section B.11). The joiner's application gets the code from
 > its core, and the application of any valid member, the acceptor, gives it to its core. A joiner has
 > at most one active code: a new code cancels the previous one. An invitation is made by the core of
-> the root device (R-JOIN-11). The bus has no other way to introduce a device. How a code or an
+> the root device (R-JOIN-9). The bus has no other way to introduce a device. How a code or an
 > invitation travels between the applications is outside the bus (Section 15.7).
-> *Serves:* S4. *Verified by:* Tamarin, model.
-> *Follows from:* A2, A4, A5, A9.
+> *Serves:* P4. *Verified by:* Tamarin, model.
+> *Follows from:* A1, C2, C4, C5.
 
 > **R-JOIN-2.** The device learns the bus from the other side of the introduction. With an invitation,
 > the bus identifier and the root generation are in the invitation. With a pairing code, the acceptor,
@@ -825,37 +845,37 @@ R-JOIN-13), so such a right would guard nothing.
 > the current root key from the root change record of the generation it was given (at generation 1
 > that is the first root key), and accepts only objects of that generation. If the bus has moved to a
 > higher generation, the device reports to its application that the introduction is closed.
-> *Serves:* S4, S9. *Verified by:* Tamarin, vectors.
-> *Follows from:* A2, A6, A7, A11.
+> *Serves:* P4, P9. *Verified by:* Tamarin, vectors.
+> *Follows from:* A2, A3, A6, C2.
 
-> **R-JOIN-4.** The device sends an introduction request: an open part with the bus identifier, the
+> **R-JOIN-3.** The device sends an introduction request: an open part with the bus identifier, the
 > root generation, the public half of the introduction key, and the sealing key epoch of the root
 > device; a body sealed to the sealing key of the root device; and the signature of the introduction
 > key over all of it. The sealed body holds the device key, an optional user-presence key, the name,
 > and the device's own signature over these, the bus identifier, the root generation, and the
 > fingerprint of the introduction key (Appendix B, Section B.11). The member that receives the request
-> checks the introduction (R-JOIN-13) and sends the request to the Root inside a join request that it
+> checks the introduction (R-JOIN-11) and sends the request to the Root inside a join request that it
 > signs. The Root takes a join request only from a valid member (R-MEM-2). A join request is a
 > control-plane object, not a publication: an open header (bus, root generation, acceptor, its
 > checkpoint number) and the request. The acceptor and a relay see who submitted the request but not
 > the keys or the name in the body.
-> *Serves:* S4. *Verified by:* model.
-> *Follows from:* A2, A10, A11.
+> *Serves:* P4. *Verified by:* model.
+> *Follows from:* A5, A6, C2.
 
-> **R-JOIN-5.** The root device reports every join request whose checks hold (R-JOIN-13) to its
+> **R-JOIN-4.** The root device reports every join request whose checks hold (R-JOIN-11) to its
 > application, with the identifier of the request, the name, the acceptor, whether the device has a
 > user-presence key, and whether its introduction key is an open invitation. The passport is issued
 > only after the owner has admitted the request on the root device, with the rights and permits of the
 > device, and the host has confirmed the signature with the root key. Declining signs nothing.
-> *Serves:* S4. *Verified by:* model, scenario test.
-> *Follows from:* A5.
+> *Serves:* P4. *Verified by:* model, scenario test.
+> *Follows from:* A1.
 
-> **R-JOIN-6.** No sequence of messages without a Root signature makes a device a member. An acceptor
+> **R-JOIN-5.** No sequence of messages without a Root signature makes a device a member. An acceptor
 > cannot issue a passport.
-> *Serves:* S4. *Verified by:* model, Tamarin.
-> *Follows from:* A5.
+> *Serves:* P4. *Verified by:* model, Tamarin.
+> *Follows from:* A1.
 
-> **R-JOIN-7.** For a request introduced by a pairing code, the core of the root device admits only
+> **R-JOIN-6.** For a request introduced by a pairing code, the core of the root device admits only
 > the device key whose fingerprint the application passed to the admission. The fingerprint is the
 > 32-byte hash of the device key and has no shorter form; outside the bus it is carried after a kind
 > byte, 33 bytes (Appendix B, Section B.11). The core compares it with the device key in the request
@@ -867,11 +887,11 @@ R-JOIN-13), so such a right would guard nothing.
 > interface gives every node the fingerprint of its device key. The fingerprint is how the owner names
 > a device to the bus. The guarantee has no condition: the key that becomes a member is the key that
 > was named on the root device, whatever anyone else does. Which key the owner names is the owner's
-> input, like the rights; the bus does not know which physical device a key belongs to (L9).
-> *Serves:* S4. *Verified by:* model, Tamarin, scenario test.
-> *Follows from:* A2, A5.
+> input, like the rights; the bus does not know which physical device a key belongs to (N8).
+> *Serves:* P4. *Verified by:* model, Tamarin, scenario test.
+> *Follows from:* A1, C2.
 
-> **R-JOIN-8.** A relay holds join requests for the Root while it is offline. It recognizes them by
+> **R-JOIN-7.** A relay holds join requests for the Root while it is offline. It recognizes them by
 > object kind and stores each against the quota of the member that signed it (R-REL-4). It keeps one
 > join request per pair of acceptor and introduction key: a new one replaces the previous one. A join
 > request that does not fit the quota evicts only join requests of the same member, oldest first,
@@ -883,18 +903,18 @@ R-JOIN-13), so such a right would guard nothing.
 > (R-CORE-6): a repeat of a declined request is reported again. An acceptor and a relay send the join
 > requests they hold to the root device when its hello completes. The relay makes no decisions about
 > requests.
-> *Serves:* S14. *Verified by:* relay model.
-> *Follows from:* A8, A9, A14.
+> *Serves:* P14. *Verified by:* relay model.
+> *Follows from:* A4, A9, C5.
 
-> **R-JOIN-10.** Bus creation: the root device asks the host to generate the root key, generates the
+> **R-JOIN-8.** Bus creation: the root device asks the host to generate the root key, generates the
 > recovery key, computes the bus identifier, issues its own passport and the first checkpoint, and
 > signs its first sealing key claim, which the first joining device asks for (R-JOIN-2). The first
 > root device in the bus identifier is its own device identifier. The private recovery key is then
 > handed to the owner for offline storage and erased from the device.
-> *Serves:* S9. *Verified by:* scenario test.
-> *Follows from:* A5.
+> *Serves:* P9. *Verified by:* scenario test.
+> *Follows from:* A1.
 
-> **R-JOIN-11.** An invitation is made on the root device at the owner's request. The core of the root
+> **R-JOIN-9.** An invitation is made on the root device at the owner's request. The core of the root
 > device generates an introduction key, gives the application the invitation, which is the private
 > half, the bus identifier, and the root generation, and erases the private half. It keeps the
 > fingerprint of the public half, and the next checkpoint lists it among the open invitations. The
@@ -903,10 +923,10 @@ R-JOIN-13), so such a right would guard nothing.
 > The checkpoint that admits a device introduced by an invitation no longer lists that invitation, so
 > one invitation admits one device key. Open invitations belong to one root generation: after a root
 > change none is open.
-> *Serves:* S4. *Verified by:* model, Tamarin.
-> *Follows from:* A5, A6.
+> *Serves:* P4. *Verified by:* model, Tamarin.
+> *Follows from:* A1, A2.
 
-> **R-JOIN-12.** A device holds at most one introduction: a new invitation or a new code replaces the
+> **R-JOIN-10.** A device holds at most one introduction: a new invitation or a new code replaces the
 > previous one. It erases the introduction when it has verified its own passport. While it holds one,
 > after every checkpoint it verifies and every "reset nonces" event it asks for its own passport
 > (R-MEM-7), seals its request again if the root device has announced a newer sealing key, and sends
@@ -915,14 +935,14 @@ R-JOIN-13), so such a right would guard nothing.
 > it. Only a verified root change record of a higher generation closes an introduction by itself
 > (R-JOIN-2). A joiner that has learned the bus from its acceptor reaches every member (R-ARC-7), so
 > it does not depend on the acceptor that read its code.
-> *Serves:* S4. *Verified by:* Tamarin, model.
-> *Follows from:* A1, A7, A18.
+> *Serves:* P4. *Verified by:* Tamarin, model.
+> *Follows from:* A3, A10, C1.
 
-> **R-JOIN-13.** A member that receives an introduction request MUST check that the signature of the
+> **R-JOIN-11.** A member that receives an introduction request MUST check that the signature of the
 > introduction key verifies and that the key is one it may forward: for an invitation, that the
 > fingerprint of the key is open in the member's own checkpoint; for a pairing code, that it is the
 > key of the code the member's application gave it. If both hold, it sends the request to the Root in
-> a join request (R-JOIN-4), which is stored against this member's quota (R-JOIN-8). Otherwise it
+> a join request (R-JOIN-3), which is stored against this member's quota (R-JOIN-7). Otherwise it
 > answers with an abort that names the reason and stores nothing. It makes the checks in one order:
 > the signature, the root generation, the introduction (Appendix B, Section B.11). The core of the
 > root device checks that the acceptor is a valid member and its signature verifies, that the
@@ -931,13 +951,13 @@ R-JOIN-13), so such a right would guard nothing.
 > The Root copies this signature into the passport, so every passport with a presence key carries the
 > device key's signature over it, and nobody can attach another presence key to a device key. It does
 > not learn how the introduction was made: a request whose introduction key is an open invitation of
-> the Root is admitted as an invitation (R-JOIN-11), and any other only with the fingerprint
-> (R-JOIN-7). A request that fails a check is dropped; one that passes is reported (R-JOIN-5). The
+> the Root is admitted as an invitation (R-JOIN-9), and any other only with the fingerprint
+> (R-JOIN-6). A request that fails a check is dropped; one that passes is reported (R-JOIN-4). The
 > device key is generated in the device and never travels with an introduction, so a copy of an
 > introduction is not a copy of a member. Whoever holds a copy can send a request; the owner sees
-> every request before anything is signed (L12).
-> *Serves:* S4. *Verified by:* model, Tamarin, scenario test.
-> *Follows from:* A2, A5, A11.
+> every request before anything is signed (N10).
+> *Serves:* P4. *Verified by:* model, Tamarin, scenario test.
+> *Follows from:* A1, A6, C2.
 
 ## 8. Keys and Cryptography
 
@@ -961,55 +981,55 @@ in.
 > the private sealing keys and the channel keys are kept in the core's storage (R-CORE-5), because the
 > core needs the HPKE context for the reply and stream keys. Where and how the host stores keys is not
 > defined by the bus.
-> *Serves:* S4, S10. *Verified by:* review of the host implementation.
-> *Follows from:* A15.
+> *Serves:* P4, P10. *Verified by:* review of the host implementation.
+> *Follows from:* H1.
 
 > **R-KEY-2.** Every node has a sealing key with an epoch number. The node announces it with a sealing
 > key claim signed by the device key: bus, root generation, device, epoch, key. A claim belongs to its
-> root generation (A6): after a root change a node signs its claim again for the new generation and
-> announces it when it is a member again (R-MEM-19). A member signs the claim of its current epoch
+> root generation (A2): after a root change a node signs its claim again for the new generation and
+> announces it when it is a member again (R-MEM-18). A member signs the claim of its current epoch
 > when it starts, when it becomes a member, and at every epoch change; a node that is not a member
 > signs none; the claim itself is not persisted. The claim is a control-plane object: it is public,
 > not encrypted, and requires no publish right.
-> *Serves:* S1. *Verified by:* Tamarin.
-> *Follows from:* A6, A10, A11, A14.
+> *Serves:* P1. *Verified by:* Tamarin.
+> *Follows from:* A2, A5, A6, A9.
 
 > **R-KEY-3.** A sender MUST seal to a reader using the key from the claim with the highest epoch
 > known to it. A claim is compared only with claims of the same root generation (R-MEM-12). A claim
 > whose epoch is not greater than the known one is not accepted: with the same key it is a repeat, and
-> at the same epoch with another key it stops the device (R-MEM-20).
-> *Serves:* S13. *Verified by:* model.
-> *Follows from:* A6.
+> at the same epoch with another key it stops the device (R-MEM-19).
+> *Serves:* P13. *Verified by:* model.
+> *Follows from:* A2.
 
 > **R-KEY-4.** A node keeps the private keys of at most the N most recent epochs; N is set by the profile
 > and is at least 2. An evicted key MUST be erased so that it cannot be recovered from storage.
-> *Serves:* S13. *Verified by:* storage test, code review.
-> *Follows from:* A9, A14, A15.
+> *Serves:* P13. *Verified by:* storage test, code review.
+> *Follows from:* H1, A9, C5.
 
 > **R-KEY-5.** An epoch change is triggered by a host event. The core never changes the epoch on its
 > own. At the largest epoch number of the format the core ignores the event and reports the exhaustion
 > to the application; the device continues only with a new device key (R-LIM-3).
 > *Serves:* R-ARC-10. *Verified by:* code review.
-> *Follows from:* A1.
+> *Follows from:* C1.
 
 > **R-KEY-6.** The only sealing algorithm in version 1 is X-Wing. Sealing with a classical algorithm alone
 > MUST NOT be used.
-> *Serves:* S1. *Verified by:* vectors.
-> *Follows from:* A10.
+> *Serves:* P1. *Verified by:* vectors.
+> *Follows from:* A5.
 
 > **R-KEY-7.** Secret values MUST be zeroized after use. Secrets MUST be compared in constant time.
-> *Serves:* S1. *Verified by:* code review, tooling.
-> *Follows from:* A10.
+> *Serves:* P1. *Verified by:* code review, tooling.
+> *Follows from:* A5.
 
 > **R-KEY-8.** Every key derivation and every signature uses its own label. The list of labels is part of
 > Appendix B, and no label is used in two places.
-> *Serves:* S2, S11. *Verified by:* Tamarin; CI check of the label list.
-> *Follows from:* A4, A11.
+> *Serves:* P2, P11. *Verified by:* Tamarin; CI check of the label list.
+> *Follows from:* A6, C4.
 
 > **R-KEY-9.** A cipher key with nonce zero is used for exactly one message. For a sequence of messages
 > under one key, the nonce equals the message number and never repeats.
-> *Serves:* S1. *Verified by:* Tamarin, code review.
-> *Follows from:* A10.
+> *Serves:* P1. *Verified by:* Tamarin, code review.
+> *Follows from:* A5.
 
 > **R-KEY-10.** Migration of the bus to a post-quantum signature is a root change: the root change
 > record names a key of the new algorithm. The record itself is verified with the recovery key, so a
@@ -1021,8 +1041,8 @@ in.
 > updated or accepts a root change record of a higher generation whose key it knows. It obeys the
 > previous Root no longer. The bus state shows the application that the algorithm of the root key is
 > unknown (R-API-2).
-> *Serves:* S9, L2. *Verified by:* model, Tamarin, scenario test.
-> *Follows from:* A16.
+> *Serves:* P9, N2. *Verified by:* model, Tamarin, scenario test.
+> *Follows from:* C6.
 
 ## 9. Channels and Publications
 
@@ -1051,21 +1071,21 @@ distinguishes channels by it but does not know which channel it is.
 > **R-CH-1.** The channel key K is 32 random bytes generated by the source for the pair (source,
 > channel). The key commitment is `HKDF(K, "cpb chan commit v1" || 0x00)`, 32 bytes. The commitment
 > serves as the name of the key in headers.
-> *Serves:* S3. *Verified by:* Tamarin, vectors.
-> *Follows from:* A10, A11.
+> *Serves:* P3. *Verified by:* Tamarin, vectors.
+> *Follows from:* A5, A6.
 
 > **R-CH-2.** The source grants K to each reader in a separate signed message: HPKE sealing of K to
 > the reader's sealing key, with the hash of the grant header as associated data. A reader that opened
 > K MUST check the commitment. The grant header carries the floor of the source: the lowest
 > publication number of the channel that the source retains, or its next publication number if it
 > retains none (R-CH-9). The format does not limit the number of readers of a channel.
-> *Serves:* S1, S3, S12. *Verified by:* Tamarin, vectors, model.
-> *Follows from:* A7, A10, A11.
+> *Serves:* P1, P3, P12. *Verified by:* Tamarin, vectors, model.
+> *Follows from:* A3, A5, A6.
 
 > **R-CH-3.** The content key is derived from K and the publication header hash. The header contains
 > the publication number, so every publication has its own key. Content is encrypted with nonce zero.
-> *Serves:* S1. *Verified by:* Tamarin, vectors.
-> *Follows from:* A10.
+> *Serves:* P1. *Verified by:* Tamarin, vectors.
+> *Follows from:* A5.
 
 > **R-CH-4.** The source signature covers the header hash and the hash of the encrypted content; for a
 > grant, the header hash and the wrapped-key hash. A message without a valid signature MUST be
@@ -1074,8 +1094,8 @@ distinguishes channels by it but does not know which channel it is.
 > reject the publication otherwise: the channel a publication belongs to is then covered by the
 > source's signature and not only by the cipher that every reader can compute. Publications and grants
 > are not modified in transit.
-> *Serves:* S2, S15. *Verified by:* Tamarin, relay test, vectors.
-> *Follows from:* A2, A11.
+> *Serves:* P2, P15. *Verified by:* Tamarin, relay test, vectors.
+> *Follows from:* A6, C2.
 
 > **R-CH-5.** The source sets the rotation mark on a channel that has a key when: a reader of the
 > channel is no longer valid under the source's checkpoint or no longer has the read right; the
@@ -1088,32 +1108,32 @@ distinguishes channels by it but does not know which channel it is.
 > every live channel stream of the channel (R-STR-10). Before its next publication or grant in a
 > marked channel the source generates a new key, raises the key generation, clears the mark, and
 > grants the new key: to every configured reader at once, and, where the application configured no
-> readers, to each valid member with the read right when its key request arrives (R-CH-18). A removed
+> readers, to each valid member with the read right when its key request arrives (R-CH-16). A removed
 > reader does not receive it. A new key starts a new window: the grant of the new key carries as its
 > floor the number of the first publication under it (R-CH-2), every holder drops what it retains of
 > the channel below that floor (R-CH-9), and the source reports to its application that the channel
 > has a new key and is empty. The application publishes its state again. The source persists the
 > configured readers still to be granted the new key until each grant is sent, so a reboot between the
 > new key and its grants does not skip them.
-> *Serves:* S5. *Verified by:* model, Tamarin.
-> *Follows from:* A1, A2, A10, A14.
+> *Serves:* P5. *Verified by:* model, Tamarin.
+> *Follows from:* A5, A9, C1, C2.
 
 > **R-CH-6.** Adding a reader to the configured readers of a channel starts a new key: the source
 > marks the channel as in R-CH-5, and the new reader is granted only the new key. A reader therefore
 > learns nothing that was published before the source named it, neither from what holders retain nor
 > from recorded traffic. A channel without configured readers is open: the source has named as its
 > readers every member with the read right, present and future. A member admitted later, or given the
-> read right later, is granted the current key when it asks (R-CH-18) and reads what the holders
+> read right later, is granted the current key when it asks (R-CH-16) and reads what the holders
 > retain; its admission starts no new key. An application that does not want this configures the
 > readers. What the new reader should know of the past, the application publishes again.
-> *Serves:* S1. *Verified by:* model.
-> *Follows from:* A2, A10.
+> *Serves:* P1. *Verified by:* model.
+> *Follows from:* A5, C2.
 
 > **R-CH-7.** A reader erases the previous channel key, and what it retains of the channel under it,
 > in the event in which it accepts a grant of a higher key generation. A compromised reader discloses
 > only publications under the key it still holds.
-> *Serves:* S1, S13. *Verified by:* storage test, model.
-> *Follows from:* A14.
+> *Serves:* P1, P13. *Verified by:* storage test, model.
+> *Follows from:* A9.
 
 > **R-CH-8.** The source keeps two numbers per channel. The channel key generation increases with every
 > new key. The publication number increases with every publication of the channel and is not reset when
@@ -1123,13 +1143,13 @@ distinguishes channels by it but does not know which channel it is.
 > continues from the next block. Numbers may therefore have gaps, and the recipient does not wait for
 > them (as with a PostgreSQL sequence cache). This removes one flash write per publication. A grant
 > carries the generation; a publication carries the generation and the number.
-> *Serves:* S12. *Verified by:* model, power loss.
-> *Follows from:* A1, A2, A6.
+> *Serves:* P12. *Verified by:* model, power loss.
+> *Follows from:* A2, C1, C2.
 
 > **R-CH-9.** For every channel it is subscribed to, a reader stores the highest accepted key
 > generation, the highest accepted publication number, and the floor. It MUST accept a grant only with
 > a generation not less than its own; at equal generation the commitment MUST match, and a grant with
-> another commitment is the second half of a proof against the source (R-MEM-20). The reader persists,
+> another commitment is the second half of a proof against the source (R-MEM-19). The reader persists,
 > with the three values, the header of the latest grant it accepted, the hash of its wrapped key, and
 > its signature: they are the first half of that proof. The floor only rises: it starts at the floor
 > of the first grant the reader accepts, and every accepted grant that carries a higher floor raises
@@ -1148,7 +1168,7 @@ distinguishes channels by it but does not know which channel it is.
 > before the publication is delivered (R-CORE-7). A publication under a key the reader does not hold
 > is dropped and changes none of the three values. If its signature verifies and its key generation is
 > above the one the reader holds, the key the reader holds is no longer valid and its key request
-> becomes pending; the pending key request brings the key (R-CH-18). Whoever sends or forwards a grant
+> becomes pending; the pending key request brings the key (R-CH-16). Whoever sends or forwards a grant
 > follows it immediately with the retained publications of the channel (R-CH-11), so what was dropped
 > arrives again. The core has no choice between "hold or drop": the reaction is single. The reader
 > keeps the three values as long as it is subscribed, until the end of the root generation: they
@@ -1156,8 +1176,8 @@ distinguishes channels by it but does not know which channel it is.
 > valid (R-CH-13), so nothing that was accepted once is accepted again. A relay keeps the same three
 > values for every channel of which it holds a grant, and applies the same rule to what it stores
 > (R-REL-3).
-> *Serves:* S12. *Verified by:* model, power loss.
-> *Follows from:* A1, A2, A6.
+> *Serves:* P12. *Verified by:* model, power loss.
+> *Follows from:* A2, C1, C2.
 
 > **R-CH-10.** Channel retention is set by a single number in the publication header, the depth: from
 > 0 to the limit of the format (Appendix B). There are no separate modes: "no retention" is depth 0,
@@ -1175,8 +1195,8 @@ distinguishes channels by it but does not know which channel it is.
 > a reader that receives publications which a later one clears ends in the same state as a reader that
 > was connected all along. A relay does not know that a publication clears, because the absence of
 > data is inside the ciphertext, and it does not need to: it retains by depth alone.
-> *Serves:* S12. *Verified by:* model.
-> *Follows from:* A1, A8, A17.
+> *Serves:* P12. *Verified by:* model.
+> *Follows from:* A4, C1, C7.
 
 > **R-CH-11.** At depth N ≥ 1 the source, the recipient, and the relay retain the N latest
 > publications of the channel in number order. At depth 1 a new publication replaces the previous one.
@@ -1195,13 +1215,13 @@ distinguishes channels by it but does not know which channel it is.
 > else changes. The chunks of a stored stream (R-STR-12) are held exactly as long as its opening
 > publication: when a holder stops retaining the publication, the core has the host delete the chunks,
 > and at start it has the host delete every chunk whose opening publication it does not retain.
-> *Serves:* S12. *Verified by:* model.
-> *Follows from:* A8, A9.
+> *Serves:* P12. *Verified by:* model.
+> *Follows from:* A4, C5.
 
 > **R-CH-12.** Depth 0: a relay forwards the publication only to connected readers and does not retain
 > it. The recipient delivers it to the application and does not retain it.
-> *Serves:* S15. *Verified by:* relay model.
-> *Follows from:* A8, A14.
+> *Serves:* P15. *Verified by:* relay model.
+> *Follows from:* A4, A9.
 
 > **R-CH-13.** A recipient MUST accept publications and grants only from a valid member (R-MEM-2) with
 > the publish right. The source grants a channel key only to a valid member with the read right, and a
@@ -1211,46 +1231,46 @@ distinguishes channels by it but does not know which channel it is.
 > numbers and the floors stay (R-CH-9); it ends the fetches and live streams of that source's channels
 > with a reason. The subscriptions stay: they are the application's, and when the device is valid
 > again, for example under a passport with changed rights (R-MEM-4), the node sends its key requests
-> anew (R-CH-18).
-> *Serves:* S4, S5. *Verified by:* model.
-> *Follows from:* A1, A5, A6.
+> anew (R-CH-16).
+> *Serves:* P4, P5. *Verified by:* model.
+> *Follows from:* A1, A2, C1.
 
 > **R-CH-14.** Content is padded to a padding bucket. The source chooses the buckets; the defaults are in
 > Section 13. The reader's core does not check the buckets. Data plus padding MUST NOT exceed 4096 bytes,
 > and the padding MUST consist of zero bytes; otherwise the publication MUST be rejected.
-> *Serves:* L5. *Verified by:* vectors.
-> *Follows from:* A8, A10.
+> *Serves:* N5. *Verified by:* vectors.
+> *Follows from:* A4, A5.
 
-> **R-CH-17.** Data is up to 4096 bytes inside the publication. A larger payload is carried by a
+> **R-CH-15.** Data is up to 4096 bytes inside the publication. A larger payload is carried by a
 > stored stream that the publication opens (R-STR-12). The core does not parse data and does not know
 > its format.
 > *Serves:* R-ARC-2. *Verified by:* code review.
-> *Follows from:* A3, A9.
+> *Follows from:* C3, C5.
 
-> **R-CH-18.** A reader that has no valid channel key sends a key request. It has none when the
+> **R-CH-16.** A reader that has no valid channel key sends a key request. It has none when the
 > subscription is new, when the key is lost, when a grant it receives is sealed to an epoch it has
 > erased, and when a publication of the channel with a valid signature of the source carries a key
 > generation above the one it holds (R-CH-9). The request carries: bus, root generation, source
 > device, reader, channel label, current sealing key epoch, 16 random bytes, device key signature. The
 > source answers with a grant of the current key carrying these bytes in its header, if the reader is
 > still a reader of the channel; a grant that carries the bytes of the reader's own request was made
-> after the request, so its floor is fresh (L8). A source that does not hold the reader's claim of the
+> after the request, so its floor is fresh (N7). A source that does not hold the reader's claim of the
 > epoch the request names asks for it (R-MEM-7) and drops the request; the repeated request finds it.
 > The request stays pending until the reader accepts such a grant, and the reader sends it again after
 > every "reset nonces" event. The request is a control-plane object: a relay keeps one request per
 > pair (reader, channel label), delivers it to the source when it connects, and at once serves the
 > reader the grant and the retained publications it holds for it (R-REL-3).
-> *Serves:* S1, S12, S13. *Verified by:* model, Tamarin.
-> *Follows from:* A1, A10, A18.
+> *Serves:* P1, P12, P13. *Verified by:* model, Tamarin.
+> *Follows from:* A5, A10, C1.
 
-> **R-CH-19.** A node MUST accept a key grant only for a pair (source, channel) to which its
+> **R-CH-17.** A node MUST accept a key grant only for a pair (source, channel) to which its
 > application has subscribed; it computes the label of the pair itself and compares it with the label
 > in the grant. Any other grant is dropped and changes no state. When the application subscribes, the
-> node sends the key request (R-CH-18). When the application unsubscribes, the node erases the channel
+> node sends the key request (R-CH-16). When the application unsubscribes, the node erases the channel
 > key and the channel record. The memory a node spends on channels is thus bounded by what its own
 > application asked for: no member can fill another node's memory with grants.
-> *Serves:* S14. *Verified by:* model, low-memory test.
-> *Follows from:* A9, A14.
+> *Serves:* P14. *Verified by:* model, low-memory test.
+> *Follows from:* A9, C5.
 
 The cost of this design compared with a key per publication: a reader stores 32 bytes per channel, and
 a compromised reader discloses the publications of the channel since the last key rotation. The gain: a
@@ -1280,21 +1300,21 @@ has not yet consumed.
 
 > **R-CALL-1.** A nonce slot exists per pair (commander, target), is kept in RAM only, and holds 16
 > random bytes.
-> *Serves:* S10. *Verified by:* Tamarin, model.
-> *Follows from:* A6.
+> *Serves:* P10. *Verified by:* Tamarin, model.
+> *Follows from:* A2.
 
 > **R-CALL-2.** The call body contains: the bus, the hash of the signing key, the commander device, the
 > target, the nonce, the commander's root generation and checkpoint number, the epoch of the target's
 > key, and the sealed command. The signature covers the whole body.
-> *Serves:* S10. *Verified by:* Tamarin.
-> *Follows from:* A2, A11.
+> *Serves:* P10. *Verified by:* Tamarin.
+> *Follows from:* A6, C2.
 
 > **R-CALL-3.** The command contains the action number 1..64, the arguments, and, if the commander
 > requests a stream, the mode of each of its two directions and, if the direction from the target is
 > ordered, the commander's initial credit. It is sealed with HPKE to the target's key; the other body
 > fields are associated data.
-> *Serves:* S1, S10. *Verified by:* Tamarin.
-> *Follows from:* A10, A11.
+> *Serves:* P1, P10. *Verified by:* Tamarin.
+> *Follows from:* A5, A6.
 
 > **R-CALL-4.** The target MUST execute the action only if the nonce matched the slot and the signing
 > key has the right to this action under the target's passport. The class of an action is the
@@ -1308,8 +1328,8 @@ has not yet consumed.
 > device only, the root key for an action that no other key of this device may sign: an action the
 > permits do not give this device, or a confirmation-class action when the device has no user-presence
 > key. If none applies, the core refuses the operation with a result code and sends nothing.
-> *Serves:* S10. *Verified by:* Tamarin, model.
-> *Follows from:* A1, A5, A14.
+> *Serves:* P10. *Verified by:* Tamarin, model.
+> *Follows from:* A1, A9, C1.
 
 > **R-CALL-5.** The target checks a call in one order: the nonce against the slot, the key epoch
 > (R-CALL-13), the signature, and the opening of the command; then it replaces the value of the slot
@@ -1321,23 +1341,23 @@ has not yet consumed.
 > executes at most one action, and the slot is never empty: the reply carries the value the slot holds
 > when the reply is sent. If the slot was erased between the call and the reply (R-CALL-7, R-CALL-8),
 > the reply carries no next nonce, and the commander starts its next call with a nonce request.
-> *Serves:* S10. *Verified by:* model.
-> *Follows from:* A1, A6.
+> *Serves:* P10. *Verified by:* model.
+> *Follows from:* A2, C1.
 
 > **R-CALL-6.** On a nonce mismatch the slot MUST NOT change. The answer to a mismatch requires neither
 > decapsulation nor a signature from the target. If there is no slot for the commander, the answer is
 > that to a nonce request: the slot is created under the conditions of R-CALL-7, so a call that a reset
 > made stale costs one round trip, not two.
-> *Serves:* S14. *Verified by:* model, load test.
-> *Follows from:* A14, A18.
+> *Serves:* P14. *Verified by:* model, load test.
+> *Follows from:* A9, A10.
 
 > **R-CALL-7.** The target creates slots only for commander devices named in its passport and for the
-> root device of the generation (R-MEM-18). A call signed by the root key comes from the root device.
+> root device of the generation (R-MEM-17). A call signed by the root key comes from the root device.
 > A nonce request from anyone else is not answered. When a device stops being a commander of the
 > target (a new passport of the target, or the device's revocation), its slot is erased in the same
 > event, and the target sends no reply to a device that is no longer valid.
-> *Serves:* S14. *Verified by:* model.
-> *Follows from:* A9, A14.
+> *Serves:* P14. *Verified by:* model.
+> *Follows from:* A9, C5.
 
 > **R-CALL-8.** The host event "reset nonces" erases all slots. The host raises it from its own uptime
 > counter with the period set by the profile. A reboot erases the slots by itself. In the same event a
@@ -1347,18 +1367,18 @@ has not yet consumed.
 > call in flight per target: an invocation for a target with a call in flight is refused with a result
 > code. A call waits in flight while the core asks for the target's passport, sealing key claim, or
 > nonce. A call that was already in flight at the previous "reset nonces" event ends at this one: with
-> a result code if it was never sent, otherwise with the outcome unknown (L7). A call ends in the same
+> a result code if it was never sent, otherwise with the outcome unknown (N6). A call ends in the same
 > way when its target is no longer valid under the commander's checkpoint, and a reply is accepted
 > only from a valid target.
-> *Serves:* S10. *Verified by:* model (nondeterministic event), simulator.
-> *Follows from:* A6.
+> *Serves:* P10. *Verified by:* model (nondeterministic event), simulator.
+> *Follows from:* A2.
 
 > **R-CALL-9.** The reply is encrypted with a key exported from the HPKE context of this call
 > ([RFC9180], Section 5.3), with the hash of the open fields of the reply, which include the call
 > identifier, as associated data (Appendix B, Section B.6). The reply carries no separate signature:
 > only the target can open the context.
-> *Serves:* S11. *Verified by:* Tamarin.
-> *Follows from:* A10, A11.
+> *Serves:* P11. *Verified by:* Tamarin.
+> *Follows from:* A5, A6.
 
 > **R-CALL-10.** The reply contains the result code, an optional message, data, and stream number, and
 > the next nonce. A reply that opens a stream also carries the target's initial credit, if the
@@ -1367,8 +1387,8 @@ has not yet consumed.
 > without losing validity, so a hash of the envelope would not be unique). The relay routes the reply
 > by it, and the commander finds its call by it. The execution result is never sent outside the
 > ciphertext.
-> *Serves:* S1, S11. *Verified by:* vectors.
-> *Follows from:* A10, A11.
+> *Serves:* P1, P11. *Verified by:* vectors.
+> *Follows from:* A5, A6.
 
 > **R-CALL-11.** Result codes 0..255 belong to the bus, 256..65535 to the application. The core of the
 > target sets: no right (R-CALL-4), action not served (no handler is registered for the action), too
@@ -1376,13 +1396,13 @@ has not yet consumed.
 > done, denied by the user, and bad arguments, or a code of its own. A target reports a halted bus
 > with a halt proof (R-MEM-10), not with a result code.
 > *Serves:* interface. *Verified by:* vectors.
-> *Follows from:* A1.
+> *Follows from:* C1.
 
 > **R-CALL-12.** A relay informs the commander that the target is unreachable with its unsigned refusal
 > (Appendix B, `RelayRefusal`, code 4). The commander treats it as a hint and does not conclude from it
 > that the call was not executed.
-> *Serves:* L7. *Verified by:* interface test.
-> *Follows from:* A8.
+> *Serves:* N6. *Verified by:* interface test.
+> *Follows from:* A4.
 
 > **R-CALL-13.** There are two open refusals before decapsulation, and the target checks them in this
 > order: first "nonce mismatch" (carrying the current nonce), then "stale key epoch" (carrying the
@@ -1396,7 +1416,7 @@ has not yet consumed.
 > the action twice. A call that is not marked as idempotent stays in flight until its reply arrives or
 > until the next "reset nonces" event, so a reply that the refusal of a repeated frame overtook is
 > still accepted; then the core reports to the application that the outcome of the call is unknown
-> (L7). It retries only a call that the application marked as idempotent when sending it. Only the
+> (N6). It retries only a call that the application marked as idempotent when sending it. Only the
 > party that knows the meaning of an action knows whether to repeat it ([BIRRELL]; the end-to-end
 > argument of Section 4.1). A "no right" refusal can only be given after decapsulation; it travels in
 > the encrypted reply, and the nonce is then consumed. Per call the commander makes at most one
@@ -1404,20 +1424,20 @@ has not yet consumed.
 > automatically: a new call requires a new user confirmation. A "stale key epoch" refusal is accepted
 > only if the attached claim is signed by the target's key and its epoch is strictly greater than the
 > one known to the commander.
-> *Serves:* S10. *Verified by:* model.
-> *Follows from:* A1, A6.
+> *Serves:* P10. *Verified by:* model.
+> *Follows from:* A2, C1.
 
 ### 10.3. Stream Requirements
 
 A stream is a sequence of chunks under keys set by the message that opens it. There is one stream
 mechanism with three uses. A call stream runs between the two parties of a call in both directions
 (this section). A channel stream runs from a source to the readers of a channel, either live or
-stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
+stored (Section 10.4). Chunks travel only over links with streams (R-REL-12).
 
 > **R-STR-1.** A call stream is opened by the reply to a call. The keys of the two directions are
 > derived from the HPKE context of this call with different labels.
-> *Serves:* S11. *Verified by:* Tamarin.
-> *Follows from:* A4, A10, A11.
+> *Serves:* P11. *Verified by:* Tamarin.
+> *Follows from:* A5, A6, C4.
 
 > **R-STR-2.** A chunk of a call stream contains: target and commander, a direction bit (from the
 > commander or from the target), the stream number, the chunk number, flags (data, credit, end), the
@@ -1433,8 +1453,8 @@ stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
 > stale number in a lossy direction is dropped and does not close the stream. Chunk numbers run from 1
 > to 2^31 - 1: a chunk with a number outside this range is rejected, and a sender keeps the last
 > number for the end chunk.
-> *Serves:* S1, S11. *Verified by:* vectors, Tamarin, model.
-> *Follows from:* A1, A2, A11.
+> *Serves:* P1, P11. *Verified by:* vectors, Tamarin, model.
+> *Follows from:* A6, C1, C2.
 
 > **R-STR-3.** Each direction of a call stream has one of two modes, and the call names both; the two
 > directions may differ, so one stream carries, for example, video one way and input the other.
@@ -1447,8 +1467,8 @@ stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
 > chunk of a stream the recipient does not have (the stream is closed or the recipient rebooted) is
 > dropped in either mode, changes no state, and causes no answer: there is no stream key to answer
 > with, and an open refusal would let an outsider probe which streams are alive.
-> *Serves:* S11. *Verified by:* model.
-> *Follows from:* A1, A9, A14.
+> *Serves:* P11. *Verified by:* model.
+> *Follows from:* A9, C1, C5.
 
 > **R-STR-4.** In an ordered direction a sender MUST NOT send more data than the credit granted to it.
 > Each ordered direction has its own credit, granted by its recipient. The commander's initial credit,
@@ -1459,31 +1479,31 @@ stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
 > for the application. The reply opens the stream in the modes the command asked for; the target
 > cannot change them. A chunk with its header fits in one frame. Exceeding the credit closes the
 > stream.
-> *Serves:* S14. *Verified by:* model.
-> *Follows from:* A9, A14.
+> *Serves:* P14. *Verified by:* model.
+> *Follows from:* A9, C5.
 
 > **R-STR-5.** A call stream is closed by an "end" chunk, by a chunk that breaks a rule (R-STR-2), by
 > the host event "link down", by the event "reset nonces" when there has been no traffic since the
 > previous such event, by a halt of the bus, by a root change (R-MEM-12), and when either party is no
 > longer valid under the node's checkpoint. The core reports the reason to the application.
-> *Serves:* S5, S8. *Verified by:* model.
-> *Follows from:* A1, A5, A6, A13.
+> *Serves:* P5, P8. *Verified by:* model.
+> *Follows from:* A1, A2, A8, C1.
 
 > **R-STR-6.** The number of open streams is bounded by the profile. Opening beyond the limit is
 > rejected with a result code, not by tearing down existing streams. A commander reserves one of its
 > places when it sends a call that requests a stream and frees it when the call ends without one; with
 > no place free, the core refuses the invocation with a result code and sends nothing.
-> *Serves:* S14. *Verified by:* model.
-> *Follows from:* A9, A14.
+> *Serves:* P14. *Verified by:* model.
+> *Follows from:* A9, C5.
 
 > **R-STR-7.** A relay forwards the chunks of a call stream without modification over links with
-> streams (R-REL-21) and does not store them. A call stream is opened only if the links at both of its
+> streams (R-REL-12) and does not store them. A call stream is opened only if the links at both of its
 > ends carry streams. The core of a commander whose link toward the target carries no streams refuses
 > the request for a stream and sends nothing. A target that receives a call requesting a stream on a
 > link without streams does not deliver the call to the application: it consumes the nonce and replies
 > with the result code "streams not carried" (R-CALL-11).
-> *Serves:* S15. *Verified by:* relay test, model.
-> *Follows from:* A1, A8.
+> *Serves:* P15. *Verified by:* relay test, model.
+> *Follows from:* A4, C1.
 
 ### 10.4. Channel Stream Requirements
 
@@ -1504,12 +1524,12 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > hash of the ciphertext, so a reader, who knows the cipher key, cannot pass its own chunk as the
 > source's, and a relay, which sees the stream key in the header, verifies a chunk before it stores it
 > (R-REL-2). Two chunks of one stream with the same number and different bytes stop the source
-> (R-MEM-20). Chunk numbers start at 1 and increase by one. A chunk with its header and signature fits
+> (R-MEM-19). Chunk numbers start at 1 and increase by one. A chunk with its header and signature fits
 > in one frame. The stream key and the stream secret are made before the opening publication: the
 > source can therefore prepare the chunks of a stored stream before the header that counts them
 > exists.
-> *Serves:* S1, S2. *Verified by:* Tamarin, vectors.
-> *Follows from:* A4, A10, A11.
+> *Serves:* P1, P2. *Verified by:* Tamarin, vectors.
+> *Follows from:* A5, A6, C4.
 
 > **R-STR-9.** A node keeps the state of a live channel stream only after its application has taken
 > the stream named in an opening publication it accepted; the number of streams a node holds is
@@ -1523,8 +1543,8 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > core holds at most one accepted chunk that the application has not yet taken, and a newer accepted
 > chunk replaces it, so a slow reader loses chunks and delays no one. A reader that accepts a retained
 > opening publication takes the stream at the chunk that arrives next.
-> *Serves:* S2, S4, S14. *Verified by:* model, Tamarin.
-> *Follows from:* A9, A11, A13, A14.
+> *Serves:* P2, P4, P14. *Verified by:* model, Tamarin.
+> *Follows from:* A6, A8, A9, C5.
 
 > **R-STR-10.** A live channel stream carries the flags "data" and "end". The private stream key and
 > the chunk number live only in the memory of the source's core: a reboot of the source ends the
@@ -1535,16 +1555,16 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > the source is no longer valid under its checkpoint, when the bus halts, when the application
 > unsubscribes from the channel or releases the stream, and when the node reboots. The application
 > opens a new stream with a new opening publication under the new key.
-> *Serves:* S5, S8. *Verified by:* model.
-> *Follows from:* A6, A10, A13.
+> *Serves:* P5, P8. *Verified by:* model.
+> *Follows from:* A2, A5, A8.
 
 > **R-STR-11.** A relay forwards the chunks of a live channel stream as R-REL-8 states, over links
-> with streams (R-REL-21), and stores none of them. It forwards them without verifying, as it forwards
+> with streams (R-REL-12), and stores none of them. It forwards them without verifying, as it forwards
 > a call (R-REL-2): the opening publication of a live stream need not be retained, so a relay cannot
 > count on holding the stream key. A chunk that a relay or the network altered or made up is rejected
 > by every reader (R-STR-9).
-> *Serves:* S15. *Verified by:* relay model, relay test.
-> *Follows from:* A8.
+> *Serves:* P15. *Verified by:* relay model, relay test.
+> *Follows from:* A4.
 
 > **R-STR-12.** A stored stream carries a payload larger than a publication. The source reserves the
 > number of the opening publication when the application begins the stream (R-CH-8), because the
@@ -1578,15 +1598,15 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > cancels it, when the link goes down, when the peer stops being valid or is stopped, when the bus
 > halts, when the holder answers that it does not hold a chunk, and when the node stops retaining the
 > opening publication.
-> *Serves:* S2, S14. *Verified by:* vectors, fuzzing, model.
-> *Follows from:* A1, A4, A8, A9, A11, A18.
+> *Serves:* P2, P14. *Verified by:* vectors, fuzzing, model.
+> *Follows from:* A4, A6, A10, C1, C4, C5.
 
 ## 11. Relays
 
 A relay stores and forwards what it cannot read; its honesty is needed only for delivery, not for
 security.
 
-A relay is a node of the bus with the relay right. It sees the bus as a member does (L5). There is
+A relay is a node of the bus with the relay right. It sees the bus as a member does (N5). There is
 no relay outside the membership: a party that only carries frames between two nodes is transport
 (R-ARC-7).
 
@@ -1594,7 +1614,7 @@ no relay outside the membership: a party that only carries frames between two no
 > other list of relays: a device stops being a relay when its passport is revoked or reissued without
 > the right. A node accepts a link after the key exchange (R-ARC-7) and a hello in which each side
 > signs with its device key the hellos of both sides; a hello covers the key exchange, a nonce, the
-> list of versions, and whether the side carries streams on this link (R-REL-21). A node rejects a
+> list of versions, and whether the side carries streams on this link (R-REL-12). A node rejects a
 > hello that carries its own device identifier or its own nonce. Before the hello, and when root
 > generations differ, the sides exchange control-plane objects: the latest root change record, the
 > checkpoint, passports, sealing key claims, the bus keys, and proofs of a contradiction (Appendix B,
@@ -1604,8 +1624,8 @@ no relay outside the membership: a party that only carries frames between two no
 > They are returned to whoever asks on a link (R-MEM-7). A node drops every other frame from a peer
 > whose passport is not valid under its checkpoint, except the messages of an introduction (Section
 > 7).
-> *Serves:* S4, S14. *Verified by:* Tamarin, model.
-> *Follows from:* A4, A7, A16, A18.
+> *Serves:* P4, P14. *Verified by:* Tamarin, model.
+> *Follows from:* A3, A10, C4, C6.
 
 > **R-REL-2.** A relay MUST verify the Root signature on passports and checkpoints, a passport also
 > against the pages of its checkpoint (R-MEM-2), and the signature of the author on every object it
@@ -1615,21 +1635,21 @@ no relay outside the membership: a party that only carries frames between two no
 > signatures and ordered by its own numbers. A relay forwards without storing what it cannot verify,
 > namely calls, replies, refusals, and the chunks of call streams and of live channel streams; their
 > recipient verifies them (R-REL-8). A chunk of a stored stream it verifies under the stream key in
-> the header of the opening publication, and stores (R-STR-12). A candidate (R-MEM-19) is verified by
+> the header of the opening publication, and stores (R-STR-12). A candidate (R-MEM-18) is verified by
 > no one, so a relay does not store candidates for others: it keeps those in its own passport cache,
 > as every node does.
-> *Serves:* S2, S14. *Verified by:* relay model.
-> *Follows from:* A2, A8, A11.
+> *Serves:* P2, P14. *Verified by:* relay model.
+> *Follows from:* A4, A6, C2.
 
 > **R-REL-3.** A relay retains publications keyed by (bus, source, channel label) according to the
 > retention depth in the header, with the chunks of their stored streams (R-STR-12), and serves them
 > to a reader in publication number order. It keeps the latest key grant for each quadruple (bus,
 > source, channel label, reader), whether or not there are publications, and serves it before the
 > publications. A grant with a generation not less than the held one replaces it. At equal generation
-> it may carry the nonce of a key request (R-CH-18), and one with a lower floor than the held one is
+> it may carry the nonce of a key request (R-CH-16), and one with a lower floor than the held one is
 > dropped. The relay compares the commitment of a grant with that of every grant of the same key
 > generation it holds for the channel, for any reader: two commitments under one generation are a
-> proof against the source (R-MEM-20). When the relay accepts a grant of a higher key generation, it
+> proof against the source (R-MEM-19). When the relay accepts a grant of a higher key generation, it
 > deletes the grants of lower generations it holds for the other readers of the channel, so a reader
 > that was not granted the new key is served nothing more. A grant that raises the floor makes the
 > relay delete what it retains of the channel below it (R-CH-5, R-CH-9). The opening publication of a
@@ -1638,7 +1658,7 @@ no relay outside the membership: a party that only carries frames between two no
 > request is deleted once the relay has forwarded to the reader a grant with the same nonce or has
 > received a new request from the reader for the same channel label.
 > *Serves:* delivery. *Verified by:* relay model, simulator.
-> *Follows from:* A8, A9, A14.
+> *Follows from:* A4, A9, C5.
 
 > **R-REL-4.** Relay memory is divided into quotas: per bus and per member within a bus. Every stored
 > object counts against the quota of the member that signed it: publications with their stored chunks
@@ -1647,7 +1667,7 @@ no relay outside the membership: a party that only carries frames between two no
 > the object still does not fit the member's quota, the relay evicts objects of the same member in one
 > order: its stored chunks and publications, oldest first; then its join requests, oldest first; then
 > its key requests, oldest first; then its grants, oldest first. A join request evicts only join
-> requests (R-JOIN-8). If nothing of that member is left to evict, the relay refuses the object
+> requests (R-JOIN-7). If nothing of that member is left to evict, the relay refuses the object
 > (Appendix B, `RelayRefusal`). When storing an object would exceed the bus quota, the relay counts
 > the object as stored and evicts in the same order from the member that occupies the most, as long as
 > that member occupies more than the average of the members with stored data. The incoming object
@@ -1656,25 +1676,25 @@ no relay outside the membership: a party that only carries frames between two no
 > anything, so an object that ends refused evicts nothing. A member that occupies no more than its
 > equal share of the bus quota therefore never loses an object because of another member [DEMERS]. The
 > quotas are local parameters of the relay.
-> *Serves:* S14. *Verified by:* model (fair-share invariant).
-> *Follows from:* A9, A14.
+> *Serves:* P14. *Verified by:* model (fair-share invariant).
+> *Follows from:* A9, C5.
 
 > **R-REL-5.** A relay serves a publication only to devices for which it has seen a key grant of this
 > channel, and to the source itself.
-> *Serves:* L5. *Verified by:* relay model.
-> *Follows from:* A8, A10, A14.
+> *Serves:* N5. *Verified by:* relay model.
+> *Follows from:* A4, A5, A9.
 
 > **R-REL-6.** A relay deletes what it stores for a device that is revoked under its checkpoint, and
 > accepts nothing more for or from it. A relay whose own passport is revoked, or reissued without the
 > relay right, deletes everything it stores for the bus, including the join requests it holds, and
 > serves the bus no more.
-> *Serves:* S5. *Verified by:* relay model.
-> *Follows from:* A4, A5.
+> *Serves:* P5. *Verified by:* relay model.
+> *Follows from:* A1, C4.
 
 > **R-REL-7.** A relay stores and returns on request the latest checkpoint it knows with its pages,
 > passports, sealing key claims, and the latest root change record. These are open objects of the bus.
-> *Serves:* S5, L1. *Verified by:* model.
-> *Follows from:* A12.
+> *Serves:* P5, N1. *Verified by:* model.
+> *Follows from:* A7.
 
 > **R-REL-8.** A relay forwards calls, replies, and stream chunks to connected devices and does not
 > store them. A node sends a frame that is meant for another device only to that device or to a peer
@@ -1682,31 +1702,31 @@ no relay outside the membership: a party that only carries frames between two no
 > It forwards a channel stream chunk as it forwards a publication of depth 0 (R-CH-12): only if the
 > chunk arrives on the link of the source it names, only to the connected readers of the channel
 > (R-REL-5), and without storing it.
-> *Serves:* S15. *Verified by:* relay model.
-> *Follows from:* A8.
+> *Serves:* P15. *Verified by:* relay model.
+> *Follows from:* A4.
 
-> **R-REL-9.** A relay holds join requests for the Root (R-JOIN-8).
-> *Serves:* S14. *Verified by:* relay model.
-> *Follows from:* A8, A18.
+> **R-REL-9.** A relay holds join requests for the Root (R-JOIN-7).
+> *Serves:* P14. *Verified by:* relay model.
+> *Follows from:* A4, A10.
 
-> **R-REL-11.** Every property of Section 3.2 holds when the relay behaves arbitrarily. Delivery
+> **R-REL-10.** Every property of Section 3.2 holds when the relay behaves arbitrarily. Delivery
 > (R-REL-3) requires an honest relay and connectivity.
-> *Serves:* S15. *Verified by:* model with a malicious relay.
-> *Follows from:* A2, A8.
+> *Serves:* P15. *Verified by:* model with a malicious relay.
+> *Follows from:* A4, C2.
 
-> **R-REL-12.** A node is connected to any number of relays at once. The same publication arriving
+> **R-REL-11.** A node is connected to any number of relays at once. The same publication arriving
 > over different paths is accepted once (R-CH-9). A node passes a newer checkpoint and a newer root
 > change record from one relay to another (R-MEM-6), so a lagging relay catches up without the Root.
-> *Serves:* S12. *Verified by:* simulator.
-> *Follows from:* A12.
+> *Serves:* P12. *Verified by:* simulator.
+> *Follows from:* A7.
 
-> **R-REL-21.** In its hello a node states whether it carries streams on this link. Over a link on
+> **R-REL-12.** In its hello a node states whether it carries streams on this link. Over a link on
 > which either side does not, no chunk is sent, whether of a live or of a stored stream, and a chunk
 > that arrives on such a link is dropped. The core reports to the application that a path carries no
 > streams (R-API-4). A relay that is willing to carry messages but not streams states so on its links,
 > and so does a node on a transport too narrow for streams.
-> *Serves:* S17, delivery. *Verified by:* relay model, vectors.
-> *Follows from:* A1, A9, A17.
+> *Serves:* P17, delivery. *Verified by:* relay model, vectors.
+> *Follows from:* C1, C5, C7.
 
 ## 12. Core State Machine, Interfaces, and Errors
 
@@ -1714,11 +1734,11 @@ no relay outside the membership: a party that only carries frames between two no
 
 > **R-CORE-1.** The input events of the core are: start with restored state; link up, with the role of
 > this side (it opened the link or accepted it) and whether this side carries streams on the link
-> (R-REL-21); frame received; link down; application operation (R-API-2); time event (R-CORE-3);
+> (R-REL-12); frame received; link down; application operation (R-API-2); time event (R-CORE-3);
 > storage write result; retained store read result (R-CH-11, R-STR-12); and host key operation result
 > (a public key, a signature, or a failure). There are no other inputs.
 > *Serves:* R-ARC-1. *Verified by:* code review, model.
-> *Follows from:* A1.
+> *Follows from:* C1.
 
 > **R-CORE-2.** The output effects of the core are: send a frame on a link; persist records and erase
 > records, as one batch per event (R-ARC-8); have the host store, read, and delete an object of the
@@ -1726,9 +1746,9 @@ no relay outside the membership: a party that only carries frames between two no
 > (the host produces a presence or root key signature only after user confirmation; the result arrives
 > as an event, and the core does not wait for it); deliver to the application a publication, a call, a
 > reply, stream data, or a chunk; report to the application a membership change, a join request, a
-> candidate (R-MEM-19), the proof of a stopped device (R-MEM-20), the result of an introduction, the
+> candidate (R-MEM-18), the proof of a stopped device (R-MEM-19), the result of an introduction, the
 > end of a stream or of a fetch with its reason, a channel of its own that has a new key and is empty
-> (R-CH-5), a path that carries no streams (R-REL-21), a link with no common version (R-REL-1), a
+> (R-CH-5), a path that carries no streams (R-REL-12), a link with no common version (R-REL-1), a
 > refusal of a relay as a hint (R-REL-4), the exhaustion of a counter (R-LIM-3), a checkpoint whose
 > pages its memory does not hold (R-MEM-14), and the result of an operation with its code; hand the
 > application a secret that is carried outside the bus, namely a pairing code, an invitation, the
@@ -1742,12 +1762,12 @@ no relay outside the membership: a party that only carries frames between two no
 > result ends the operation that asked for the signature with a result code: nothing is sent, and a
 > number persisted for it is not used again (R-MEM-15).
 > *Serves:* R-ARC-1. *Verified by:* code review, model.
-> *Follows from:* A1, A2.
+> *Follows from:* C1, C2.
 
 > **R-CORE-3.** Time events are "reset nonces" and "rotate key epoch". The host raises them from its own
 > uptime counter. The core makes no assumptions about the intervals between them.
 > *Serves:* R-ARC-10. *Verified by:* model.
-> *Follows from:* A1.
+> *Follows from:* C1.
 
 > **R-CORE-4.** The core operates in the memory that the host passed at start and allocates no other.
 > The capacity of caches and the number of streams and nonce slots are determined by the size of this
@@ -1755,15 +1775,15 @@ no relay outside the membership: a party that only carries frames between two no
 > memory for one frame and for the records of Table 12.1 is set aside at start; retained data,
 > streams, and caches never take it, so a valid proof is never refused for lack of room, and a valid
 > checkpoint only when its pages exceed what the host passed (R-MEM-14).
-> *Serves:* S14, S17. *Verified by:* Kani, low-memory test.
-> *Follows from:* A9.
+> *Serves:* P14, P17. *Verified by:* Kani, low-memory test.
+> *Follows from:* C5.
 
 > **R-CORE-5.** Table 12.1 lists every value that survives a reboot, the node that holds it, and the
 > event that erases it. Nothing else is required to survive. What a node retains may survive in the
 > retained store of the host and is verified again at start (R-ARC-8, R-CH-11). The device, presence,
 > and root keys are stored by the host (R-KEY-1).
-> *Serves:* S6, S12. *Verified by:* simulator with power loss; script check of the table against the requirements.
-> *Follows from:* A4, A9.
+> *Serves:* P6, P12. *Verified by:* simulator with power loss; script check of the table against the requirements.
+> *Follows from:* C4, C5.
 
 Table 12.1. Persistent state.
 
@@ -1772,27 +1792,27 @@ Table 12.1. Persistent state.
 | Bus identifier with the first root key, the recovery key, and the first root device | Every member | Never |
 | Root generation and the latest accepted root change record | Every member | A record of a higher generation is accepted (R-MEM-11) |
 | Checkpoint, with its signature and its pages | Every member | A newer checkpoint is accepted (R-MEM-5); a root change (R-MEM-12) |
-| Own passport | Every member | A newer own passport is accepted. After a root change it is the node's own candidate until a passport of the new generation is accepted (R-MEM-19) |
+| Own passport | Every member | A newer own passport is accepted. After a root change it is the node's own candidate until a passport of the new generation is accepted (R-MEM-18) |
 | Halt proof | A halted node | A root change (R-MEM-12) |
-| Stopped devices: device identifier | Every member | A root change (R-MEM-20) |
+| Stopped devices: device identifier | Every member | A root change (R-MEM-19) |
 | Private sealing keys of the retained epochs and the current epoch number | Every node | The epoch is evicted (R-KEY-4) |
 | Per own channel: key generation and the upper bound of the reserved publication numbers | A source | Never during the lifetime of the device key (R-CH-8) |
 | Per own channel: channel key, rotation mark, configured readers still to be granted the new key | A source | A new key (R-CH-5); a root change (R-MEM-12) |
 | Per own channel: configured readers | A source | The application changes them (R-API-2) |
-| Subscriptions | A reader | The application unsubscribes (R-CH-19) |
-| Per subscribed channel: highest accepted key generation and publication number, floor, depth of the latest accepted publication, and of the latest accepted grant the header, the hash of the wrapped key, and the signature (R-CH-9) | A reader | The application unsubscribes (R-CH-19); a root change (R-MEM-12) |
+| Subscriptions | A reader | The application unsubscribes (R-CH-17) |
+| Per subscribed channel: highest accepted key generation and publication number, floor, depth of the latest accepted publication, and of the latest accepted grant the header, the hash of the wrapped key, and the signature (R-CH-9) | A reader | The application unsubscribes (R-CH-17); a root change (R-MEM-12) |
 | Per subscribed channel with a key: channel key | A reader | A grant of a higher key generation is accepted (R-CH-7); the application unsubscribes; the source is no longer valid (R-CH-13); a root change (R-MEM-12) |
 | Next passport number and next checkpoint number | The root device | A root change (R-MEM-12) |
 | Passports of the valid devices | The root device | The entry of the passport is empty in a new checkpoint (R-MEM-4); a root change (R-MEM-12) |
-| Fingerprints of the open invitations | The root device | The invitation is used or cancelled; a root change (R-JOIN-11) |
-| The introduction it holds, if it is an invitation | A device that is not yet a member | Its own passport is verified; the application withdraws it; a new one replaces it (R-JOIN-12) |
+| Fingerprints of the open invitations | The root device | The invitation is used or cancelled; a root change (R-JOIN-9) |
+| The introduction it holds, if it is an invitation | A device that is not yet a member | Its own passport is verified; the application withdraws it; a new one replaces it (R-JOIN-10) |
 
 > **R-CORE-6.** Nothing but the values of Table 12.1 and the objects of the retained store (R-CH-11)
 > survives a reboot. In particular these do not: call nonce slots, open calls, live streams and
 > fetches, a pairing code and a running introduction, the join requests that wait for the owner on the
 > root device, the candidates of other devices, and the cache of other devices' passports.
-> *Serves:* S10. *Verified by:* model.
-> *Follows from:* A4, A6.
+> *Serves:* P10. *Verified by:* model.
+> *Follows from:* A2, C4.
 
 > **R-CORE-7.** The core releases no result before the value it depends on is persisted: the storage
 > write of an event is acknowledged before any other effect of that event that depends on it. A power
@@ -1803,23 +1823,23 @@ Table 12.1. Persistent state.
 > reports the result of a write with the "storage write result" event. On a failure the host discards
 > the effects of that event that follow the write, and the core halts the instance with code
 > `store/failed`, which the bus state shows; after a restart it continues from the persisted state.
-> *Serves:* S6, S12. *Verified by:* simulator with a failure at every step.
-> *Follows from:* A1, A2.
+> *Serves:* P6, P12. *Verified by:* simulator with a failure at every step.
+> *Follows from:* C1, C2.
 
 > **R-CORE-8.** The core MUST work without the operating system's standard library and without unsafe
 > code in its own modules.
-> *Serves:* S17. *Verified by:* microcontroller build, CI check.
+> *Serves:* P17. *Verified by:* microcontroller build, CI check.
 > *Origin:* project requirement.
 
 > **R-CORE-9.** The same input in the same state produces the same output. The only source of
 > nondeterminism is the host's randomness, and it is substituted in tests.
 > *Serves:* verifiability. *Verified by:* simulator, trace replay.
-> *Follows from:* A1.
+> *Follows from:* C1.
 
 > **R-CORE-10.** Table 12.3 gives the reaction of the core to every input of R-CORE-1 in every state
 > of the node. The states are: no bus (the node holds no passport; it may hold an introduction); not a
 > member (the node holds a bus but no passport that is valid under its checkpoint: a revoked device,
-> or a member of a previous generation, R-MEM-19); member; and halted (R-MEM-8, R-MEM-13). A cell
+> or a member of a previous generation, R-MEM-18); member; and halted (R-MEM-8, R-MEM-13). A cell
 > names the rule that defines the reaction. Where the checks of that rule do not hold, the input is
 > dropped (R-ERR-6). "Drop" changes no state and sends nothing. After a storage failure (R-CORE-7)
 > every input is dropped until the restart, except the reading of the identity and of the bus state. A
@@ -1827,7 +1847,7 @@ Table 12.1. Persistent state.
 > new instance has the host generate a new device key (R-KEY-1): no instance starts with the device
 > key of another, so numbers never start over under a key that has used them.
 > *Serves:* R-ARC-1. *Verified by:* script check that no cell is empty and that the rows are the message kinds of Appendix B; model.
-> *Follows from:* A1, A13, A18.
+> *Follows from:* A8, A10, C1.
 
 Table 12.3. Reactions of the core.
 
@@ -1835,22 +1855,22 @@ Table 12.3. Reactions of the core.
 | --- | --- | --- | --- | --- |
 | Start with restored state | A new instance: have the host generate the device key (R-CORE-10, R-KEY-1). Otherwise start with the invitation it holds, if any (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5); ask the host for the retained store (R-CH-11); sign the sealing key claim (R-KEY-2) | Restore the state and the halt proof; stay halted (R-MEM-10); ask the host for the retained store (R-CH-11) |
 | Link up | With an introduction or a begun root change: exchange keys (R-ARC-7). Without either: nothing is sent | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7) |
-| Link down | Erase the link keys; an introduction stays (R-JOIN-12) | Erase the link keys | Erase the link keys; end the streams and fetches on the link with a reason (R-STR-5, R-STR-12) | Erase the link keys |
+| Link down | Erase the link keys; an introduction stays (R-JOIN-10) | Erase the link keys | Erase the link keys; end the streams and fetches on the link with a reason (R-STR-5, R-STR-12) | Erase the link keys |
 | `LinkInit`, `LinkReply` | With an introduction or a begun root change: complete the exchange. Otherwise no answer (R-ARC-7) | Complete the exchange (R-ARC-7) | Complete the exchange (R-ARC-7) | Complete the exchange (R-ARC-7) |
 | `Hello`, `Auth` | Drop | Verify; compare the record identifiers (R-MEM-6); exchange control-plane objects with the peer; answer a hello of the peer with its own hello and `Auth`; no peer completes the hello with this node (R-REL-1) | Verify (R-REL-1); answer every hello of the peer with its own hello and `Auth`; compare pairs and send or ask for the checkpoint; compare the record identifiers and send the root change record or the checkpoint where they differ (R-MEM-6) | Same or lower generation: answer with the halt proof, and with the root change record it holds if the peer is at a lower generation (R-MEM-6). Higher generation: ask for the root change record (R-REL-1) |
-| `Get` | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) |
-| `NotFound` | In an introduction: report it to the application as a hint; the introduction stays open (R-JOIN-12). Otherwise no change | No change | For a chunk: end the fetch with a reason (R-STR-12). Otherwise no change | Drop |
-| `Passport` | In an introduction: verify; its own valid passport makes the node a member (R-JOIN-12) | Verify; its own valid passport makes the node a member (R-MEM-3, R-MEM-19); two bodies under one number halt (R-MEM-8) | Verify and cache (R-MEM-3); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) |
+| `Get` | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-18) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-18) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) |
+| `NotFound` | In an introduction: report it to the application as a hint; the introduction stays open (R-JOIN-10). Otherwise no change | No change | For a chunk: end the fetch with a reason (R-STR-12). Otherwise no change | Drop |
+| `Passport` | In an introduction: verify; its own valid passport makes the node a member (R-JOIN-10) | Verify; its own valid passport makes the node a member (R-MEM-3, R-MEM-18); two bodies under one number halt (R-MEM-8) | Verify and cache (R-MEM-3); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) |
 | `Checkpoint` | In an introduction: verify, ask for the pages it lacks, and keep it when it holds them all (R-JOIN-2, R-MEM-5) | If newer: ask for the pages it lacks; accept it when it holds them all, and ask for its own passport (R-MEM-5, R-MEM-3); two bodies under one number halt (R-MEM-8) | If newer: ask for the pages it lacks; accept it when it holds them all, and send it on every link (R-MEM-5, R-MEM-6); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) |
 | `Page` | In an introduction: keep a page of the checkpoint it is obtaining; the last one completes the checkpoint (R-MEM-5). Otherwise drop | Keep a page of the checkpoint it is obtaining; the last one makes the node accept the checkpoint (R-MEM-5). Otherwise drop | Keep a page of the checkpoint it is obtaining; the last one makes the node accept the checkpoint (R-MEM-5). Otherwise drop | Drop (R-MEM-9) |
 | `RootChange` | In an introduction: verify; a generation above the one it was given closes the introduction (R-JOIN-2) | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt (R-MEM-13) | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt (R-MEM-13) | Accept a higher generation and leave the halted state (R-MEM-12); two bodies of one generation halt (R-MEM-13) |
 | `HaltProof` | With a begun root change, for two root change records: verify and prepare a record of a generation above it (R-MEM-13). Otherwise drop | Verify and halt (R-MEM-10, R-MEM-13) | Verify and halt (R-MEM-10, R-MEM-13) | For two root change records of a higher generation: verify and move to it, halted (R-MEM-13). Otherwise drop |
-| `DeviceProof` | Drop | Verify; stop the device and pass the proof on (R-MEM-20) | Verify; stop the device and pass the proof on (R-MEM-20) | Drop (R-MEM-9) |
-| `SealClaim` | In an introduction: keep the claim of the root device (R-JOIN-2) | Accept a higher epoch of a valid member (R-KEY-3); two claims of one epoch with different keys stop the device (R-MEM-20) | Accept a higher epoch of a valid member (R-KEY-3); two claims of one epoch with different keys stop the device (R-MEM-20) | Drop (R-MEM-9) |
-| `JoinRequest` | Drop | Drop | The root device checks and reports it (R-JOIN-13, R-JOIN-5); a relay holds it for the Root (R-JOIN-8); any other node drops it | Answer with the halt proof (R-MEM-6) |
-| `KeyRequest` | Drop | Drop | The source answers its reader with a grant (R-CH-18); a relay keeps one per reader and label (R-CH-18); any other node drops it | Drop (R-MEM-9) |
-| `KeyGrant` | Drop | Drop | Compare pairs (R-MEM-6); accept for a subscribed channel from a valid source (R-CH-19, R-CH-13); a relay stores it (R-REL-3); two grants of one key generation with different commitments stop the source (R-MEM-20) | Answer with the halt proof (R-MEM-6) |
-| `Publication` | Drop | Drop | Compare pairs (R-MEM-6); accept inside the window from a valid source (R-CH-9, R-CH-13); a relay retains by depth (R-REL-3); two bodies under one number stop the source (R-MEM-20) | Answer with the halt proof (R-MEM-6) |
+| `DeviceProof` | Drop | Verify; stop the device and pass the proof on (R-MEM-19) | Verify; stop the device and pass the proof on (R-MEM-19) | Drop (R-MEM-9) |
+| `SealClaim` | In an introduction: keep the claim of the root device (R-JOIN-2) | Accept a higher epoch of a valid member (R-KEY-3); two claims of one epoch with different keys stop the device (R-MEM-19) | Accept a higher epoch of a valid member (R-KEY-3); two claims of one epoch with different keys stop the device (R-MEM-19) | Drop (R-MEM-9) |
+| `JoinRequest` | Drop | Drop | The root device checks and reports it (R-JOIN-11, R-JOIN-4); a relay holds it for the Root (R-JOIN-7); any other node drops it | Answer with the halt proof (R-MEM-6) |
+| `KeyRequest` | Drop | Drop | The source answers its reader with a grant (R-CH-16); a relay keeps one per reader and label (R-CH-16); any other node drops it | Drop (R-MEM-9) |
+| `KeyGrant` | Drop | Drop | Compare pairs (R-MEM-6); accept for a subscribed channel from a valid source (R-CH-17, R-CH-13); a relay stores it (R-REL-3); two grants of one key generation with different commitments stop the source (R-MEM-19) | Answer with the halt proof (R-MEM-6) |
+| `Publication` | Drop | Drop | Compare pairs (R-MEM-6); accept inside the window from a valid source (R-CH-9, R-CH-13); a relay retains by depth (R-REL-3); two bodies under one number stop the source (R-MEM-19) | Answer with the halt proof (R-MEM-6) |
 | `ChunkGet` | Drop | Drop | Answer with the chunk or `NotFound` to a device that is served the publication (R-STR-12, R-REL-5) | Drop (R-MEM-9) |
 | `NonceRequest` | Drop | Drop | The target answers a commander named in its passport, or the root device, with the nonce of the slot (R-CALL-7); a relay forwards (R-REL-8) | Answer with the halt proof (R-MEM-6) |
 | `Nonce` | Drop | Drop | The commander uses it for its call in flight (R-CALL-8); a relay forwards (R-REL-8) | Drop |
@@ -1859,22 +1879,22 @@ Table 12.3. Reactions of the core.
 | `Refusal` | Drop | Drop | A hint for the call in flight: one retry after a stale epoch, outcome unknown after a mismatch (R-CALL-13); a relay forwards (R-REL-8) | Drop |
 | `RelayRefusal` | Drop | Drop | A hint; no object is repeated because of it (R-CALL-12) | Drop |
 | `IntroHello` | With an active pairing code whose key verifies the signature: learn the bus and continue (R-JOIN-2). Otherwise drop | Drop | Drop | Drop |
-| `IntroRequest` | Drop | Drop | Check the introduction key; forward the request in a `JoinRequest` or answer `IntroAbort` (R-JOIN-13) | Drop (R-MEM-9) |
-| `IntroAbort` | Report the code to the application; keep the introduction (R-JOIN-13) | Drop | Drop | Drop |
+| `IntroRequest` | Drop | Drop | Check the introduction key; forward the request in a `JoinRequest` or answer `IntroAbort` (R-JOIN-11) | Drop (R-MEM-9) |
+| `IntroAbort` | Report the code to the application; keep the introduction (R-JOIN-11) | Drop | Drop | Drop |
 | `BusKeys` | In an introduction or a root change: check against the bus identifier (R-FMT-9, R-JOIN-2) | Drop | Drop | Drop |
 | Chunk of a call stream | Drop | Drop | Authenticate; deliver in an open stream (R-STR-2); a relay forwards over links with streams (R-STR-7) | Drop (R-MEM-9) |
-| Chunk of a channel stream | Drop | Drop | Live: accept for a stream the node holds (R-STR-9). Stored: accept a chunk it requested (R-STR-12). A relay forwards a live chunk and stores a requested one (R-STR-11, R-STR-12). A verified chunk with the number and other bytes than one the node holds stops the source (R-MEM-20) | Drop (R-MEM-9) |
-| Time event "reset nonces" | Send again what sets a link up, the request for the bus keys, and the introduction request (R-ARC-7, R-JOIN-4; Appendix B, Sections B.4 and B.11) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1); ask for its own passport and for the pages it lacks (R-MEM-3, R-MEM-5) | Erase the nonce slots and the idle held nonces and end the calls in flight since the previous event (R-CALL-8); close idle call streams (R-STR-5); send again what sets a link up, an incomplete hello, pending key requests, chunk requests without an answer, and requests for the pages it lacks (R-ARC-7, R-REL-1, R-CH-18, R-STR-12, R-MEM-5); let a pairing code it holds as an acceptor expire at the second event (R-JOIN-10); on the root device ask for candidates (R-MEM-19) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1) |
+| Chunk of a channel stream | Drop | Drop | Live: accept for a stream the node holds (R-STR-9). Stored: accept a chunk it requested (R-STR-12). A relay forwards a live chunk and stores a requested one (R-STR-11, R-STR-12). A verified chunk with the number and other bytes than one the node holds stops the source (R-MEM-19) | Drop (R-MEM-9) |
+| Time event "reset nonces" | Send again what sets a link up, the request for the bus keys, and the introduction request (R-ARC-7, R-JOIN-3; Appendix B, Sections B.4 and B.11) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1); ask for its own passport and for the pages it lacks (R-MEM-3, R-MEM-5) | Erase the nonce slots and the idle held nonces and end the calls in flight since the previous event (R-CALL-8); close idle call streams (R-STR-5); send again what sets a link up, an incomplete hello, pending key requests, chunk requests without an answer, and requests for the pages it lacks (R-ARC-7, R-REL-1, R-CH-16, R-STR-12, R-MEM-5); let a pairing code it holds as an acceptor expire at the second event (R-JOIN-8); on the root device ask for candidates (R-MEM-18) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1) |
 | Time event "rotate key epoch" | New sealing key epoch (R-KEY-5) | New sealing key epoch (R-KEY-5) | New sealing key epoch, announced with a claim (R-KEY-5, R-KEY-2); channel keys are not touched (R-CH-5) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) |
 | Storage write result | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) |
 | Retained store read result | Have the host delete the object (R-CH-11) | Keep a publication the node still holds for reading (R-CH-13); have the host delete any other object (R-CH-11) | At start: passports first, then the rest; keep the object if it passes the checks of an arriving one, otherwise have the host delete it (R-CH-11). For a fetch: send the chunk to the asker or `NotFound`, or deliver it to the application (R-STR-12) | At start: keep a publication accepted before the halt for reading (R-MEM-9); have the host delete any other object |
 | Host key operation result | Continue the operation that asked: generation of the device or presence key, the signatures of an introduction, bus creation, root change (R-CORE-2) | Continue the operation that asked: the `Auth` of a link, a root change (R-REL-1, R-MEM-11); end any other with a result code (R-CORE-2) | Continue the operation that asked; on a failure end it with a result code (R-CORE-2) | Continue the operation that asked: the `Auth` of a link, a root change (R-REL-1, R-MEM-11); end any other with a result code (R-MEM-9) |
 | Operation: read the identity, read the bus state | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) |
-| Operation of a node without a bus: create a bus, pairing code, invitation | Perform (R-JOIN-10, R-JOIN-1, R-JOIN-12) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) |
+| Operation of a node without a bus: create a bus, pairing code, invitation | Perform (R-JOIN-8, R-JOIN-1, R-JOIN-10) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) |
 | Operation: begin and complete a root change | Perform, with the keys of the bus given by the application (R-MEM-11) | Perform (R-MEM-11, R-MEM-12) | Perform (R-MEM-11, R-MEM-12) | Perform (R-MEM-11, R-MEM-12) |
 | Operation: read the retained publications | Refuse with a result code (R-API-2) | Answer with what the node still holds (R-CH-13) | Answer (R-CH-11) | Answer (R-MEM-9) |
 | Any other operation of a member | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Perform by the rule of Table 12.2 | Refuse with a result code (R-MEM-9) |
-| Operation of the root device | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | On the root device: perform after the root key has signed (R-CORE-2); declining a join request signs nothing (R-JOIN-5). Elsewhere: refuse with a result code (R-API-2) | Refuse with a result code (R-MEM-9) |
+| Operation of the root device | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | On the root device: perform after the root key has signed (R-CORE-2); declining a join request signs nothing (R-JOIN-4). Elsewhere: refuse with a result code (R-API-2) | Refuse with a result code (R-MEM-9) |
 
 ### 12.2. Library and Local Interfaces
 
@@ -1891,7 +1911,7 @@ Table 12.3. Reactions of the core.
 > changes nothing: a node without a bus has only the operations of its group, a node that is not a
 > member and a halted node (R-MEM-9) read and take part in a root change only (Table 12.3), and the
 > owner's operations exist on the root device only, and each of them that signs is confirmed through
-> the root key (R-CORE-2); declining a join request signs nothing (R-JOIN-5). Until the application
+> the root key (R-CORE-2); declining a join request signs nothing (R-JOIN-4). Until the application
 > sets them, the readers of a channel are all valid members with the read right; the application
 > configures at most 128 readers for a channel (Section 13.2), and a key request from a device outside
 > the configured readers is not answered. Subscribing delivers the channel's retained publications at
@@ -1902,29 +1922,29 @@ Table 12.3. Reactions of the core.
 > side effects and without secrets: bus identifier, root generation, checkpoint number, root device,
 > halted flag, the storage failure flag (R-CORE-7), whether the algorithm of the root key is known
 > (R-KEY-10), the known valid members with their rights, permits, and whether they have a
-> user-presence key, the stopped devices (R-MEM-20), the candidates (R-MEM-19), on the root device the
+> user-presence key, the stopped devices (R-MEM-19), the candidates (R-MEM-18), on the root device the
 > open invitations and the join requests that wait for the owner, the connected links and whether each
 > carries streams, and core memory usage. A node learns the members it has not met by asking for
 > passports by number (R-MEM-7): the operation that learns the members asks its links for every number
 > that is valid in the checkpoint, and the bus state then shows them. Reading the bus state sends
 > nothing. What the core reports to the application without being asked is listed in R-CORE-2.
 > *Serves:* scope. *Verified by:* interface test; script check of the table against the requirements.
-> *Follows from:* A1, A2, A4.
+> *Follows from:* C1, C2, C4.
 
 Table 12.2. Operations of the local interface.
 
 | Group | Operation | Rule |
 | --- | --- | --- |
-| Every node | Read the device identifier and the fingerprint of the device key | R-JOIN-7 |
+| Every node | Read the device identifier and the fingerprint of the device key | R-JOIN-6 |
 | Every node | Read the bus state | R-API-2 |
-| Node without a bus | Create a bus, with the rights of the root device's own passport; the core hands the private recovery key to the application | R-JOIN-10 |
+| Node without a bus | Create a bus, with the rights of the root device's own passport; the core hands the private recovery key to the application | R-JOIN-8 |
 | Node without a bus | Make a pairing code, with the name of the device and whether it has a user-presence key; cancel it | R-JOIN-1 |
-| Node without a bus | Take an invitation, with the name of the device and whether it has a user-presence key; withdraw it | R-JOIN-12 |
+| Node without a bus | Take an invitation, with the name of the device and whether it has a user-presence key; withdraw it | R-JOIN-10 |
 | Node without a bus | Begin and complete a root change, as below, of a bus whose first root key, recovery key, and first root device the application gives | R-MEM-11, R-MEM-12 |
-| Member | Accept a pairing code read from a joiner; cancel the introduction | R-JOIN-1, R-JOIN-13 |
+| Member | Accept a pairing code read from a joiner; cancel the introduction | R-JOIN-1, R-JOIN-11 |
 | Member | Publish to an own channel, with a depth and data; without data the publication clears the channel | R-CH-10 |
 | Member | Set the readers of an own channel; ask for a new key of an own channel | R-CH-5, R-CH-6 |
-| Member | Subscribe to a channel and unsubscribe from it; read the retained publications of a channel | R-CH-19, R-CH-11 |
+| Member | Subscribe to a channel and unsubscribe from it; read the retained publications of a channel | R-CH-17, R-CH-11 |
 | Node that is not a member, halted node | Read the retained publications the node still holds | R-MEM-9 |
 | Member | Learn the members: ask the links for every passport that the pages of the checkpoint name | R-MEM-7 |
 | Member | Begin a stored stream on an own channel, write to it in pieces of any size, complete it, or abandon it | R-STR-12 |
@@ -1936,10 +1956,10 @@ Table 12.2. Operations of the local interface.
 | Member | Reply to a call with a result code, an optional message and data, and, if it opens the requested stream, the initial credit | R-CALL-10, R-STR-4 |
 | Member | Write to a call stream, grant credit on it, end it, take the data delivered on it | R-STR-2, R-STR-4 |
 | Member, node that is not a member, halted node | Begin a root change on the device that becomes the new root device, with the algorithm of the new root key; complete it, with the rights of its own passport | R-MEM-11, R-MEM-12 |
-| Root device | Admit a join request, with the fingerprint for a pairing code, rights, and permits; decline it | R-JOIN-5, R-JOIN-7 |
-| Root device | Admit a candidate after a root change, with the fingerprint, rights, and permits | R-MEM-19 |
+| Root device | Admit a join request, with the fingerprint for a pairing code, rights, and permits; decline it | R-JOIN-4, R-JOIN-6 |
+| Root device | Admit a candidate after a root change, with the fingerprint, rights, and permits | R-MEM-18 |
 | Root device | Change the rights and permits of a device; revoke a device | R-MEM-4 |
-| Root device | Make an invitation; cancel an invitation | R-JOIN-11 |
+| Root device | Make an invitation; cancel an invitation | R-JOIN-9 |
 | Root device | Move the first page of the checkpoint | R-MEM-14 |
 
 A root change has two operations. Begin takes the algorithm of the new root key, one that Section 8
@@ -1951,7 +1971,7 @@ from which the core computes the bus identifier; the node then links under that 
 links for the latest root change record. Complete takes the signed record and the rights of this
 device's own passport. It checks that the record names this device and a root key the host holds,
 accepts the record as from a link (R-MEM-11), and issues this device's passport and the first
-checkpoint of the new generation (R-MEM-12, R-MEM-18). Complete may be repeated with the same record
+checkpoint of the new generation (R-MEM-12, R-MEM-17). Complete may be repeated with the same record
 until that checkpoint is issued, so a power loss in between leaves nothing stuck; a number persisted
 for an attempt that did not finish is not used again (R-MEM-15).
 
@@ -1959,14 +1979,14 @@ for an attempt that did not finish is not used again (R-MEM-15).
 > on the device that holds the presence key, or, on the root device, through "sign with the root key"
 > (R-CALL-4, R-CORE-2); the host produces either signature only after the person has confirmed. A
 > software confirmation flag does not exist.
-> *Serves:* S10. *Verified by:* code review, Tamarin.
-> *Follows from:* A2.
+> *Serves:* P10. *Verified by:* code review, Tamarin.
+> *Follows from:* C2.
 
 > **R-API-4.** The local interface is the same on every delivery path: direct link, local network, or
 > relay. One thing differs by path, and the interface reports it: whether the path carries streams
-> (R-REL-21).
+> (R-REL-12).
 > *Serves:* scope. *Verified by:* path compatibility test.
-> *Follows from:* A1, A4.
+> *Follows from:* C1, C4.
 
 ### 12.3. Errors
 
@@ -1994,18 +2014,18 @@ for an attempt that did not finish is not used again (R-MEM-15).
 > **R-ERR-5.** Logs and error messages MUST NOT contain keys or anything the bus decrypted:
 > publication content, call arguments, reply data, stream data, and the sealed part of an
 > introduction, the device name included.
-> *Serves:* S1. *Verified by:* code review, log test.
-> *Follows from:* A10.
+> *Serves:* P1. *Verified by:* code review, log test.
+> *Follows from:* A5.
 
 > **R-ERR-6.** A message that the core rejects is dropped without an answer, except where a rule names
 > the answer: the open refusals of a call (R-CALL-13), a reply with a result code the core sets
-> (R-CALL-11), the abort of an introduction (R-JOIN-13), "not found" for an object or a chunk
+> (R-CALL-11), the abort of an introduction (R-JOIN-11), "not found" for an object or a chunk
 > (R-MEM-7, R-STR-12), a relay refusal (R-REL-4, R-CALL-12), a request for the checkpoint or the root
 > change record that the sender is ahead by (R-MEM-6), and a proof of a contradiction (R-MEM-10,
-> R-MEM-20). The rule code of the rejection stays in the local log; the peer does not learn which rule
+> R-MEM-19). The rule code of the rejection stays in the local log; the peer does not learn which rule
 > was violated.
-> *Serves:* S1. *Verified by:* code review, vectors.
-> *Follows from:* A1, A10.
+> *Serves:* P1. *Verified by:* code review, vectors.
+> *Follows from:* A5, C1.
 
 ## 13. Limits and Parameters
 
@@ -2078,10 +2098,10 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Chunk, including header | up to 16384 bytes | 4096 bytes | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. A chunk of a stored stream other than the last carries at least 1024 bytes of ciphertext, so a source cannot make readers and relays serve millions of tiny chunks (Appendix B, Section B.7). Starting value pending measurement. | Chosen |
 | Initial stream credit | up to 1 MiB | 16 KiB | The recipient grants credit and must have that much memory. 64 KiB consumed all the memory of the smallest participant. 16 KiB is four chunks, so the link does not idle during one round trip. | Computed; default chosen |
 | Content padding buckets | chosen by the sender | 64, 256, 1024, 4096 | The source chooses the buckets; the recipient does not care. A factor of four leaves the relay four size classes and inflates content at most fourfold. A factor of two would give eight classes and twofold inflation. | Chosen |
-| Join requests kept per signing member | 1 .. 16 | 4 | On the member that prepared them until the introduction ends, and on the root device until the owner answers (R-JOIN-8). A new request of a member evicts that member's oldest one. Devices are added one at a time; four leaves room for a few that wait for the owner. | Chosen |
+| Join requests kept per signing member | 1 .. 16 | 4 | On the member that prepared them until the introduction ends, and on the root device until the owner answers (R-JOIN-7). A new request of a member evicts that member's oldest one. Devices are added one at a time; four leaves room for a few that wait for the owner. | Chosen |
 | "Reset nonces" period | set by the host | 30 s | The longest delay with which a network adversary can deliver an intercepted call. It cannot be made shorter without cost: a nonce issued just before a reset is lost, and the share of such refusals equals the round-trip time divided by the period; at 0.3 s that is 1%. | Chosen |
 | "Rotate key epoch" period | set by the host | 24 h | A compromise of a device discloses the messages sealed to the epochs it retains, that is, of the last few periods (R-KEY-4). One claim per device per day is negligible traffic, and a device that sleeps longer loses nothing: senders seal to the newest claim they know. Starting value. | Chosen |
-| Relay quotas for a bus and for one member of it | set by the relay | none | Local to the relay (R-REL-4); a relay that will not hold the control-plane objects of a bus does not serve it (L3). | Chosen |
+| Relay quotas for a bus and for one member of it | set by the relay | none | Local to the relay (R-REL-4); a relay that will not hold the control-plane objects of a bus does not serve it (N3). | Chosen |
 
 The memory of the smallest participant, "on the order of 64 KiB" in R-LIM-4, is an estimate, not a
 computation: 16 KiB for the frame, the rest for X-Wing, signature verification, and state. A root change
@@ -2094,15 +2114,15 @@ constants: they are test sizes sufficient to expose a shared resource that grows
 instances.
 
 > **R-LIM-1.** A message that violates a format constant MUST be rejected by every participant.
-> *Serves:* S17. *Verified by:* vectors.
-> *Follows from:* A9.
+> *Serves:* P17. *Verified by:* vectors.
+> *Follows from:* C5.
 
 > **R-LIM-2.** All profile parameters are local. None of them makes a valid object invalid. Where a
 > node has no room for a valid object, it refuses it explicitly or drops it, and the object stays
 > valid for everyone else: the number of streams, the retained epochs, the join requests kept, and the
 > quotas of a relay are of this kind.
-> *Serves:* S17. *Verified by:* model.
-> *Follows from:* A17.
+> *Serves:* P17. *Verified by:* model.
+> *Follows from:* C7.
 
 > **R-LIM-3.** Exhaustion of a counter leads to a refusal of the operation that needs the next number,
 > never to a reuse. A source that exhausts its publication numbers or key generations, and a node that
@@ -2111,8 +2131,8 @@ instances.
 > numbers ends. The last publication number is not used, so a floor above every publication exists.
 > The limits are chosen so that none of this happens within the life of a device: the 8-byte counter
 > of a link record lasts 584 years at 10^9 records per second.
-> *Serves:* S12. *Verified by:* test.
-> *Follows from:* A6, A9.
+> *Serves:* P12. *Verified by:* test.
+> *Follows from:* A2, C5.
 
 > **R-LIM-4.** The smallest full participant is a 32-bit microcontroller with memory for the bus on the
 > order of 64 KiB. A weaker device connects through a gateway node and is not itself a node.
@@ -2134,7 +2154,7 @@ seem.
 
 | Level | What is verified | Tools | What is claimed, and no more |
 | --- | --- | --- | --- |
-| V1. Cryptographic protocol | Link key exchange and hello, introduction by code and by invitation, publication and key grant, key request, sealing key claim, call and reply, call stream, channel stream live and stored, root change, proofs of a contradiction: secrecy, authenticity, absence of replay, binding to the bus | Tamarin prover [TAMARIN] | A symbolic model: primitives are assumed perfect. The quantum adversary is described by separate lemmas (reading recorded traffic); limitations L1 and L2 remain limitations. |
+| V1. Cryptographic protocol | Link key exchange and hello, introduction by code and by invitation, publication and key grant, key request, sealing key claim, call and reply, call stream, channel stream live and stored, root change, proofs of a contradiction: secrecy, authenticity, absence of replay, binding to the bus | Tamarin prover [TAMARIN] | A symbolic model: primitives are assumed perfect. The quantum adversary is described by separate lemmas (reading recorded traffic); limitations N1 and N2 remain limitations. |
 | V2. State machine | Membership, checkpoints, revocation, halting, root change and reassembly, introduction and admission, nonce slots, channel keys and rotation, the window floor, retention depth, subscriptions and key requests, streams of every use, relay storage and quotas, links with and without streams | A new, small model in Quint [QUINT], its simulator, TLC [TLA], Apalache [APALACHE] | TLC: exhaustive state exploration for small N, with the sizes stated. Apalache: inductive invariants for fixed N, with the sizes stated. The claim "for all sizes" is not made. |
 | V3. Code-to-model conformance | The core takes the same transitions as the model; the format parses unambiguously | Replay of model traces in the Informal Trace Format (ITF) [ITF] against the core, a second, independently written decoder, a test vector for every error code | Conformance is tested on a set of traces, not proven. |
 | V4. Code | Absence of panics, overflows, and out-of-bounds reads; behaviour under faults | Kani model checker [KANI] on parsing and arithmetic, fuzzing, a deterministic fault simulator, mutation testing | Kani bounds and fuzzing time are recorded next to each result. |
@@ -2146,7 +2166,7 @@ seem.
 > *Serves:* traceability. *Verified by:* the build fails if a requirement has no record.
 > *Origin:* project requirement.
 
-> **R-VER-2.** Every property S1–S17 MUST have at least one lemma or invariant and at least one probe: a
+> **R-VER-2.** Every property P1–P17 MUST have at least one lemma or invariant and at least one probe: a
 > deliberately broken model on which the verification is required to fail.
 > *Serves:* non-vacuous verification. *Verified by:* probes run in CI; a probe that does not fire is a
 > *Origin:* project requirement.
@@ -2161,7 +2181,7 @@ seem.
 > **R-VER-4.** The model MUST contain an explicit invariant for a revoked device that does not know it
 > has been revoked: it receives no new keys, and its publications are not accepted by any node that has
 > seen the new checkpoint.
-> *Serves:* S5, S6. *Verified by:* TLC, Apalache, simulator scenario.
+> *Serves:* P5, P6. *Verified by:* TLC, Apalache, simulator scenario.
 > *Origin:* project requirement.
 
 > **R-VER-5.** An incomplete or interrupted run is not a result and MUST NOT be cited as evidence.
@@ -2195,7 +2215,7 @@ Work proceeds to the next phase only after the gate of the previous phase has pa
 
 | Gate | Deliverable | Exit criterion |
 | --- | --- | --- |
-| G0 | This specification and its threat model agreed; Appendix B written | No open questions that would change the format. The script that checks the tables of this specification, `tools/spec/check_spec.py`, passes (every requirement names its origin; the persistent state, the operations, and the reactions are closed). The axioms of Section 1.4 are checked by machine to be consistent and independent. An independent review of the text has passed. |
+| G0 | This specification and its threat model agreed; Appendix B written | No open questions that would change the format. The script that checks the tables of this specification, `tools/spec/check_spec.py`, passes (every requirement names its origin; the persistent state, the operations, and the reactions are closed). The axioms of Section 1.4 are checked by machine to be consistent and independent. One model of the whole core passes: under every order of events its reactions keep the axioms, every event has exactly one reaction in every state, and no state is a dead end; a script compares Table 12.3 with the model. An independent review of the text has passed. |
 | G1 | State machine model and cryptographic models | TLC and Apalache pass at the stated sizes, all Tamarin lemmas are proven, all probes fire. An independent review of the models has passed. |
 | G2 | Format: description, vectors, two decoders | R-VER-6 is met; every error code has a vector. |
 | G3 | Core | Passes the model traces, the simulator, Kani, fuzzing, and mutation testing. |
@@ -2210,7 +2230,7 @@ only as designs: each one passes the same verification again.
 
 ### 14.4. Acceptance
 
-Version 1.0 is complete when gates G0–G4 have passed, all R-VER-1 records are green, the limitations
+Version 1.0 is complete when gates G0–G4 have passed, all R-VER-1 records are green, the non-guarantees
 of Section 3.3 are stated in the user documentation in the same words as in this document, and the
 conformance suite is published.
 
@@ -2227,16 +2247,16 @@ deployment that violates one of them loses the properties that depend on it.
 
 - **The root key is not compromised.** The bus does not define how the host protects the root key
   (R-KEY-1). A compromised root key gives full control over the bus until the Root is replaced with the
-  recovery key (L4).
-- **The recovery key is kept offline.** A root change requires it (S9). Two conflicting root change
-  records of the same generation halt the bus until a record of a higher generation (L6); using the
+  recovery key (N4).
+- **The recovery key is kept offline.** A root change requires it (P9). Two conflicting root change
+  records of the same generation halt the bus until a record of a higher generation (P8); using the
   recovery key from two places at once produces exactly that.
 - **Host storage is atomic, does not roll back, and erases for good** (R-ARC-8). Without this, a
   power loss or a storage rollback can return a node to an earlier checkpoint or channel value, and
-  S6 and S12 do not hold. A source that is rolled back repeats a publication number with new
+  P6 and P12 do not hold. A source that is rolled back repeats a publication number with new
   content; if the whole header repeats, the content key repeats too, which discloses both contents
-  (S1), and other nodes stop that device (R-MEM-20). An erased key that can be recovered removes
-  S13.
+  (P1), and other nodes stop that device (R-MEM-19). An erased key that can be recovered removes
+  P13.
 - **The host random number generator is cryptographically secure** (R-ARC-9). Channel keys, nonces,
   sealing keys, introduction keys, stream keys, and link keys are drawn from it. ECDSA additionally
   needs an unpredictable per-signature value; a repeated or biased value discloses the signing key.
@@ -2249,7 +2269,7 @@ deployment that violates one of them loses the properties that depend on it.
 ### 15.2. Network Adversary and Relays
 
 The adversary controls the network and every relay (Section 3.1). Content confidentiality and
-authenticity (S1, S2, S3) and the untrusted-relay property (S15) do not depend on transport
+authenticity (P1, P2, P3) and the untrusted-relay property (P15) do not depend on transport
 security.
 
 The bus encrypts every link itself (R-ARC-7). A carrier between two nodes, whatever it is called by
@@ -2258,24 +2278,24 @@ party that knows the bus identifier, which every present and former member does,
 the middle of the key exchange; the hello signatures detect it, and before the hello only
 control-plane objects cross a link, which such a party could ask for anyway.
 
-A relay is a member and learns the metadata listed in L5: who publishes, to whom channel keys were
+A relay is a member and learns the metadata listed in N5: who publishes, to whom channel keys were
 granted, who calls whom, sizes by padding bucket, and timing. Padding buckets (Section 13.2) reduce,
 but do not remove, what sizes reveal. A bus that wants no third party to see this metadata gives the
 relay right only to its own devices: delivery to sleeping devices then needs one device of the owner
 that is always on.
 
-The bus guarantees safety, not delivery (L3). A relay or the network can withhold messages
+The bus guarantees safety, not delivery (N3). A relay or the network can withhold messages
 indefinitely. In particular, a node cut off from every device that knows a newer checkpoint
-continues to operate under the old one (L1), and a reader that first receives a channel only through
-a relay may receive an older state (L8). Revocation latency is bounded only by connectivity.
+continues to operate under the old one (N1), and a reader that first receives a channel only through
+a relay may receive an older state (N7). Revocation latency is bounded only by connectivity.
 
 ### 15.3. Replay and Call Execution
 
-A call is executed at most once, and only over a fresh nonce issued by the target (S10). The window
+A call is executed at most once, and only over a fresh nonce issued by the target (P10). The window
 in which an intercepted call can be delivered late is bounded by the "reset nonces" period, chosen
 by the host (Section 13.2). A shorter period narrows the window at the cost of more refusals for
 calls in flight. A commander that receives no reply cannot tell whether the action was executed
-(L7). The bus repeats a call on its own only when the application marked it idempotent (R-CALL-13).
+(N6). The bus repeats a call on its own only when the application marked it idempotent (R-CALL-13).
 
 The open refusals of a call and the refusal of a relay are unsigned hints (R-CALL-12, R-CALL-13).
 The network adversary can forge them. A forged "stale key epoch" refusal is not accepted without a
@@ -2288,11 +2308,11 @@ right, so no refusal leads to a second execution over the same nonce.
 ### 15.4. Compromised Nodes
 
 A compromised node discloses everything stored on it: its private sealing keys of retained epochs, the
-channel keys it still holds, and the content it has received. Damage containment (S14) limits what it
+channel keys it still holds, and the content it has received. Damage containment (P14) limits what it
 can do to others: it cannot impersonate another device, halt the bus, or evict other devices' data from
 a relay beyond its own quota.
 
-Forward secrecy (S13) is bounded:
+Forward secrecy (P13) is bounded:
 
 - envelopes sealed to an erased sealing key epoch stay protected; the number of retained epochs
   (Section 13.2) is the window of exposure;
@@ -2303,11 +2323,11 @@ Forward secrecy (S13) is bounded:
   again.
 
 Revoking a compromised node takes effect at a given node only when that node learns the new checkpoint
-(S5, L1). Until then, the revoked node can still exchange messages with nodes that have not learned it.
+(P5, N1). Until then, the revoked node can still exchange messages with nodes that have not learned it.
 
 ### 15.5. Contradictions and Halting
 
-The rule on contradictions does two jobs (S8). For the records of the Root it keeps one membership
+The rule on contradictions does two jobs (P8). For the records of the Root it keeps one membership
 history: two nodes that meet compare the identifiers of the root change record and of the checkpoint
 they hold (R-MEM-6), and a checkpoint names every valid passport by its content (R-MEM-2). Two
 versions of a record under one number therefore cannot stay at two connected nodes, whichever of the
@@ -2316,9 +2336,9 @@ bus-wide: the halt proof is forwarded on every link (R-MEM-10), which turns equi
 into a detectable failure rather than a silent split. The cost is availability: a halted bus
 executes no calls and accepts no membership changes until a root change record is accepted. An
 adversary that does not hold the root key cannot produce a valid halt proof. For the recovery key
-the halt lasts until a root change record of a higher generation (L6).
+the halt lasts until a root change record of a higher generation (P8).
 
-For a device the stop is local to that device (R-MEM-20): a proof needs two signatures of its own
+For a device the stop is local to that device (R-MEM-19): a proof needs two signatures of its own
 key, so a compromised member can stop itself and no one else. Here the rule is a tripwire for a
 copied device key and for a storage that rolled back, not an agreement between readers: it acts when
 the objects of both copies reach one node. A compromised source can in any case send different
@@ -2328,9 +2348,9 @@ agreement.
 ### 15.6. Post-Quantum Considerations
 
 Confidentiality uses the X-Wing hybrid KEM (ML-KEM-768 with X25519) from version 1, so traffic
-recorded today stays confidential against a future quantum adversary (S1). Version 1 signatures are
+recorded today stays confidential against a future quantum adversary (P1). Version 1 signatures are
 classical (ECDSA P-256), except that of the recovery key, which is SLH-DSA. An adversary with a
-cryptographically relevant quantum computer can forge root and device signatures (L2). The recovery
+cryptographically relevant quantum computer can forge root and device signatures (N2). The recovery
 key is post-quantum from version 1 and is the migration path: it can install a new Root under a
 post-quantum signature algorithm identifier without creating a new bus.
 
@@ -2338,19 +2358,19 @@ post-quantum signature algorithm identifier without creating a new bus.
 
 An introduction does not admit a device. It only tells the bus that a request comes from the device,
 or the place, the secret was meant for. Admission requires a Root signature after the owner has
-confirmed the request on the root device (R-JOIN-5).
+confirmed the request on the root device (R-JOIN-4).
 
 The introduction key has 256 bits; guessing it is infeasible, so attempts are not counted. Its
-private half is a bearer secret (L12): a code shown on a screen is known to everyone who sees the
+private half is a bearer secret (N10): a code shown on a screen is known to everyone who sees the
 screen, and an invitation is known to everyone on the path it took. Two checks of the bus do not
 depend on that secrecy. For a pairing code, the core of the root device admits only the device key
-whose fingerprint the owner gave it (R-JOIN-7). For an invitation, the owner sees every request
+whose fingerprint the owner gave it (R-JOIN-6). For an invitation, the owner sees every request
 before anything is signed, one invitation admits one device key, and the device it was meant for
-then finds it closed (R-JOIN-11, R-JOIN-12).
+then finds it closed (R-JOIN-9, R-JOIN-10).
 
 The fingerprint is how the owner names a device to the bus, and the bus admits the named key and no
 other; that holds without conditions. Which physical device a key belongs to is outside the bus
-(L9): no protocol can know it, and how the fingerprint reaches the root device is the application's
+(N8): no protocol can know it, and how the fingerprint reaches the root device is the application's
 part.
 
 A device learns the bus from the other side of the introduction and verifies everything else from
@@ -2366,7 +2386,7 @@ the request learns neither the device key nor the name.
 
 Every byte a node receives is untrusted. The strict canonical encoding (Section 5) gives every accepted
 message exactly one byte representation, which prevents signature malleability and disagreement between
-implementations (S17). Implementations are verified against this by bounded model checking, fuzzing,
+implementations (P17). Implementations are verified against this by bounded model checking, fuzzing,
 and a second independent decoder (R-VER-6).
 
 ### 15.9. Data from the Owner
@@ -2377,9 +2397,9 @@ comes from the owner has two ways, and neither adds a mechanism to the bus.
 
 - Inside the bus, the application on the root device publishes the data to a channel of its own or
   sends it in a call. Every node learns from its bus state which device is the root device
-  (R-API-2), and the bus tells the recipient the source of every publication and call (S2). The
+  (R-API-2), and the bus tells the recipient the source of every publication and call (P2). The
   chain is: the bus identifier, or the root change record signed by the recovery key, names the root
-  device (R-MEM-18), and the root device signed the data. Channel freshness (S12) orders the data,
+  device (R-MEM-17), and the root device signed the data. Channel freshness (P12) orders the data,
   and retention delivers it to nodes that were offline. After a root change the new root device
   publishes the data again.
 - Outside the bus, for data that is carried as a file or checked by a device that is not a member, the
@@ -2463,7 +2483,7 @@ decision is challenged by citing its number.
 | ID | Decision | Rationale | Consequence of reversing it |
 | --- | --- | --- | --- |
 | D1 | A relay sees an opaque 16-byte channel label. | Without the label a relay cannot keep the latest value and a bounded history without reading content. | The relay becomes a plain carrier, retention moves to the devices, and sleeping devices stop receiving what they missed. |
-| D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys, each after the owner has given the fingerprint of that device (R-MEM-19). | Old signatures cannot be treated as valid if the old key may have been stolen. The device keys stay, so no device is paired again (R-MEM-19). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
+| D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys, each after the owner has given the fingerprint of that device (R-MEM-18). | Old signatures cannot be treated as valid if the old key may have been stolen. The device keys stay, so no device is paired again (R-MEM-18). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
 | D3 | Sealing uses X-Wing only; there is no X25519-only profile. | One profile instead of two, with protection against harvest-now-decrypt-later by default. | The wrapped key shrinks by about 1.1 KiB, and a second profile with its own verification appears. |
 | D4 | A call reply carries no separate signature; it is protected by a key from the HPKE context. | Reply authenticity already follows from the key, and a signature is expensive on a microcontroller. | 64 more bytes and one more signature per reply. |
 | D5 | Up to 64 actions per device; rights are granted to the commander. | The action set takes exactly 8 bytes, a permit has a constant size, and the range suffices for a typical application. | A different mask size, or a list of action numbers instead of a mask. |
@@ -2483,7 +2503,7 @@ Section 4.1:
 | D13 | The protocol is proven with one tool, Tamarin. | Economy of mechanism: a second model of the same protocol doubles maintenance and adds no properties. | A ProVerif model appears, together with the obligation to keep two models consistent. |
 | D14 | A channel key is constant within a generation; there is no per-publication ratchet. | Economy of mechanism. The transport may reorder frames, so a ratchet would require storing skipped keys and a window for depth-N history: state on every reader and separate lemmas. The disclosure window is bounded by a new channel key, which the source makes when the readers change or the application asks (R-CH-5). | The key of the next publication is derived from the previous one, and a reader compromise no longer discloses publications already read. The publication format does not change. |
 | D15 | There is no relay outside the membership; the bus encrypts every link itself. | A store that is not a member needs its own tickets, quotas, aliases, and epochs: a second bus inside the bus. A carrier that only forwards frames needs none of that and learns only volume and timing (R-ARC-7). | Delivery to sleeping devices through a third party that is not a member returns, together with the objects that such a store needs. |
-| D16 | Every chunk of a channel stream, live or stored, is signed with a one-time stream key. | A key shared by all readers proves only that some reader made the chunk; S2 requires that a reader cannot pass its own data for the source's. The stream key lives in the core, so the device key, which may sit in slow hardware, signs only the opening publication. | Chunks carry no signature and cost no verification, and any reader of the channel can forge the stream for the others. |
+| D16 | Every chunk of a channel stream, live or stored, is signed with a one-time stream key. | A key shared by all readers proves only that some reader made the chunk; P2 requires that a reader cannot pass its own data for the source's. The stream key lives in the core, so the device key, which may sit in slow hardware, signs only the opening publication. | Chunks carry no signature and cost no verification, and any reader of the channel can forge the stream for the others. |
 | D17 | An introduction is a one-time signing key carried outside the bus in either direction; the device key is generated in the device; the Root always confirms. | One mechanism for a device that can show a code and for one that cannot. A copy of an introduction is not a copy of a member, and nothing is signed before the owner has seen the request. | A ready passport with a device key inside the invitation: admission needs no Root online, and every copy of the invitation is an undetectable clone of the member. |
 | D18 | The Root lives on one device; the root device changes only with a root change. | One mechanism for every loss of the Root. The Root's counters never come from a copy, so the Root cannot sign two records with one number after a restore. | A checkpoint may name a new root device: replacing hardware is cheaper, and a restored copy of the root device can halt the bus. |
 | D19 | A stream is one mechanism with three uses; a stored stream replaces a separate large-object transfer. | One chunk format, one signature scheme, and one rule for links instead of two of each. | A second transfer mechanism with its own keys, its own frames, and its own checks returns. |

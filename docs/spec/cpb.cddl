@@ -71,7 +71,7 @@ get-what = ( (1: 1, 2: device-id)         ; passport of a device
            // (1: 4, 2: device-id)         ; seal claim
            // (1: 5, 3: seq)               ; passport by number
            // (1: 6)                       ; bus keys, answered with BusKeys
-           // (1: 7)                       ; candidates (R-MEM-19)
+           // (1: 7)                       ; candidates (R-MEM-18)
            // (1: 9, 4: hash32) )          ; page of a checkpoint, by identifier
 NotFound = {0: 10, not-found-what, * ext}
 not-found-what = ( get-what

@@ -370,8 +370,8 @@ representation.
 
 > **R-FMT-2.** Lengths and integers MUST use the shortest form. Indefinite lengths MUST NOT be used. A
 > field holding its default value MUST be omitted, and an explicit encoding of it MUST be rejected. A
-> default value exists only for a field for which the schema of Appendix C [RFC8610] names one; in version 1 there
-> is exactly one such field.
+> default value exists only for a field for which the schema of Appendix C [RFC8610] names one;
+> version 1 names none.
 > *Serves:* S17. *Verified by:* vectors, one per violation.
 > *Follows from:* A9.
 
@@ -872,8 +872,8 @@ reader once; after that, publications are encrypted under this key and carry not
 | Key grant | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation, floor of the source, channel label, request nonce if the grant answers a key request, reader and the epoch of its sealing key, channel key commitment. |
 | Key grant | Wrapped key | Everyone; only the reader can open it | The channel key, sealed to this reader. |
 | Key grant | Signature | Everyone | Source signature over the header hash and the wrapped-key hash. |
-| Publication | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation and publication number, channel label, channel key commitment, retention depth, padded size, and, if the publication opens a stored stream, the chunk count of the stream. |
-| Publication | Content | Channel key holders only | Channel number, flags, data, padding, and, if the publication opens a stream, the stream key and the stream secret (R-STR-8). |
+| Publication | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation and publication number, channel label, channel key commitment, retention depth, and, if the publication opens a stored stream, the chunk count of the stream. |
+| Publication | Content | Channel key holders only | Channel number, data, padding, and, if the publication opens a stream, the stream key and the stream secret (R-STR-8). |
 | Publication | Signature | Everyone | Source signature over the header hash and the hash of the encrypted content. |
 
 The channel label is 16 bytes of a hash over the bus, the source device, and the channel number. A relay
@@ -1385,11 +1385,15 @@ no relay outside the membership: a party that only carries frames between two no
 > object counts against the quota of the member that signed it: publications with their stored chunks
 > and key grants against the source, a key request against the reader, a join request against the
 > acceptor. An object that replaces its predecessor (R-REL-3, R-CH-11) frees the predecessor first. If
-> the object still does not fit, the relay evicts objects of the same member in one order: its stored
-> chunks and publications, oldest first; then its join requests, oldest first; then its key requests,
-> oldest first; then its grants, oldest first. If nothing of that member is left to evict, the relay
-> refuses the object (Appendix B, `RelayRefusal`). No object of one member ever evicts an object of
-> another. The quotas are local parameters of the relay.
+> the object still does not fit the member's quota, the relay evicts objects of the same member in one
+> order: its stored chunks and publications, oldest first; then its join requests, oldest first; then
+> its key requests, oldest first; then its grants, oldest first. If nothing of that member is left to
+> evict, the relay refuses the object (Appendix B, `RelayRefusal`). When the bus quota is exceeded,
+> the relay evicts in the same order from the member that occupies the most, as long as that member
+> occupies more than the average of the members with stored data; if no member is above the average,
+> the new object is refused (Appendix B, Section B.10). A member that occupies no more than its equal
+> share of the bus quota therefore never loses an object because of another member [DEMERS]. The
+> quotas are local parameters of the relay.
 > *Serves:* S14. *Verified by:* model (fair-share invariant).
 > *Follows from:* A9, A14.
 
@@ -1444,10 +1448,10 @@ no relay outside the membership: a party that only carries frames between two no
 
 ### 12.1. Core State Machine
 
-> **R-CORE-1.** The input events of the core are: start with restored state; link up; frame received;
-> link down; application operation (R-API-2); time event (R-CORE-3); storage write result; stored
-> chunk read result (R-STR-12); and host key operation result (a public key, a signature, or a
-> failure). There are no other inputs.
+> **R-CORE-1.** The input events of the core are: start with restored state; link up, with the role of
+> this side (it opened the link or accepted it); frame received; link down; application operation
+> (R-API-2); time event (R-CORE-3); storage write result; stored chunk read result (R-STR-12); and
+> host key operation result (a public key, a signature, or a failure). There are no other inputs.
 > *Serves:* R-ARC-1. *Verified by:* code review, model.
 > *Follows from:* A1.
 
@@ -1673,16 +1677,17 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Actions per device | 64 | An action set is exactly 8 bytes, so a permit has a constant size. An application with more commands uses arguments. The set is not encoded as an integer: 64 bits do not fit the integer limit. | Chosen |
 | Device name in a join request | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. The bus keeps no name after admission. | Chosen |
 | Channel number | 0 .. 65535 | Every number belongs to the application. The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
-| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8046 bytes, about 7.9 KiB, because of the K2 signature) and the largest checkpoint (7523 bytes, about 7.3 KiB, today, and 15316 bytes, about 15.0 KiB, with a post-quantum root signature; computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. The link cipher adds its counter and tag around the frame (Appendix B, Section B.4). | Computed |
+| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8046 bytes, about 7.9 KiB, because of the K2 signature) and the largest checkpoint (5344 bytes, about 5.2 KiB, today, and 13137 bytes, about 12.8 KiB, with a post-quantum root signature), and a halt proof over two root change records (15974 bytes, about 15.6 KiB; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
+| Link record | up to 16410 bytes | The frame, 2 + 16384 bytes, the 8-byte record counter, and the 16-byte authentication tag (Appendix B, Section B.4). | Derived |
 | Introduction key | 32 bytes private, 65 bytes public | A one-time P-256 key. Guessing the private half is infeasible, so attempts are not counted. | Derived |
 | Device key fingerprint | 32 bytes | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
 | Checkpoint bitmap | 8 .. 4096 bytes | One bit per passport in the window. A 4 KiB bitmap leaves 12 KiB of the frame for the header and the root signature: enough for any ML-DSA signature (up to 4627 bytes, [FIPS204]) and for SLH-DSA-SHA2-128s (7856 bytes). Every node accepts every length in these bounds (R-MEM-14). | Computed |
 | Permits in a passport | 0 .. 128 | A permit takes 36 bytes (Appendix B, Section B.9). 128 permits give the largest passport, which fits the frame also with a post-quantum root signature. Every node accepts every count in these bounds. | Computed |
 | Retention depth in a publication | 0 .. 1024 | The depth occupies two bytes of the header. Every recipient accepts every depth in these bounds and retains what its memory holds (R-CH-10). | Chosen |
-| Invitation | 68 bytes | The private half of the introduction key, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
-| Pairing code | 64 bytes | The private half of the introduction key, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
+| Invitation | 69 bytes | The kind byte, the private half of the introduction key, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
+| Pairing code | 65 bytes | The kind byte, the private half of the introduction key, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
 | Fingerprint of an introduction key | 32 bytes | The labelled SHA-256 of the encoded public half, as for a device key fingerprint (Appendix B, Section B.8). | Derived |
-| Open invitations in a checkpoint | 0 .. 32 | The largest checkpoint with a post-quantum root signature leaves room in the frame for 63 fingerprints (Appendix B, Section B.9). Half of that is used, so that about 1 KiB of the frame stays free for extension fields of the checkpoint. | Computed; half chosen |
+| Open invitations in a checkpoint | 0 .. 32 | A fingerprint takes 34 bytes in a checkpoint. The largest checkpoint with a post-quantum root signature has room in the frame for 127 of them (Appendix B, Section B.9). A quarter of that is used, so that about 3 KiB of the frame stays free for extension fields of the checkpoint. | Computed; quarter chosen |
 
 ### 13.2. Profile Parameters
 
@@ -2020,6 +2025,8 @@ a later revision or to the resulting RFC is a format change recorded in the chan
   Protocols", ACM SIGCOMM, 1990.
 - **[DDS-RTPS]** Object Management Group, "The Real-time Publish-Subscribe Protocol DDS
   Interoperability Wire Protocol (DDSI-RTPS)", Version 2.5, 2022.
+- **[DEMERS]** Demers, A., Keshav, S., and S. Shenker, "Analysis and Simulation of a Fair Queueing
+  Algorithm", ACM SIGCOMM, 1989.
 - **[FIPS204]** National Institute of Standards and Technology, "Module-Lattice-Based Digital
   Signature Standard", FIPS PUB 204, August 2024.
 - **[ITF]** Informal Systems, "The Informal Trace Format", Apalache documentation.

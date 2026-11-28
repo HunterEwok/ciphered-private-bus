@@ -205,7 +205,7 @@ outside the bus; what follows when this assumption fails is stated in L4.
 | S10 | Call integrity | An action is executed at most once, and only if the call is signed by a permitted key over a fresh nonce issued by the target. An action of the confirmation class requires the user-presence key or the root key. |
 | S11 | Reply and stream binding | A reply and a call stream belong to exactly the call that created them. The reply and the direction from the target originate from its target, and the direction from the commander from its commander. |
 | S12 | Channel freshness | A node never replaces a channel value with an older one, including across reboots. |
-| S13 | Forward secrecy | After the sealing key is rotated and the old one erased, a compromise of the node does not disclose the envelopes sealed to the erased key: call commands and those channel keys the node has already erased. Channel publications are protected by channel key rotation: a compromised reader discloses publications only under the channel keys it still holds (R-CH-5, R-CH-7). |
+| S13 | Forward secrecy | After the sealing key is rotated and the old one erased, a compromise of the node does not disclose the envelopes sealed to the erased key: call commands and those channel keys the node has already erased. Channel publications are protected by channel key rotation: a compromised reader discloses publications only under the channel keys it still holds (R-CH-5, R-CH-7). A channel key is replaced when the readers change or when the application asks, not by time. |
 | S14 | Damage containment | A single compromised node cannot impersonate another device, cannot halt the bus, and cannot evict other devices' data from a relay beyond its own quota. |
 | S15 | Untrusted relay | A relay cannot read, forge, or modify content. It learns only what L5 lists. |
 | S16 | Instance isolation | Bus instances in one process share no state. The private device, user-presence, and root keys never leave the host, and the sealing and channel keys never leave the core. The only secrets an application receives are those made to be carried outside the bus (R-CORE-2). |
@@ -998,8 +998,9 @@ distinguishes channels by it but does not know which channel it is.
 
 > **R-CH-5.** The source sets the rotation mark on a channel that has a key when: a reader of the
 > channel is no longer valid under the source's checkpoint or no longer has the read right; the
-> application removed or added a reader (R-CH-6); the application asked for a new key; or the host
-> signalled "rotate key epoch". When a device leaves the readers, the source marks every own channel
+> application removed or added a reader (R-CH-6); or the application asked for a new key. A time event
+> does not mark a channel: the key of a channel whose readers do not change lives until the
+> application asks for a new one. When a device leaves the readers, the source marks every own channel
 > that has a key in the same event. The mark is persisted (R-CORE-5): after a reboot the source no
 > longer knows whom it granted the key, so the condition cannot be recomputed. While the mark is set,
 > the source grants the marked key to no one and publishes nothing under it. Setting the mark ends
@@ -1752,7 +1753,7 @@ Table 12.3. Reactions of the core.
 | Chunk of a call stream | Drop | Drop | Authenticate; deliver in an open stream (R-STR-2); a relay forwards over links with streams (R-STR-7) | Drop (R-MEM-9) |
 | Chunk of a channel stream | Drop | Drop | Live: accept for a stream the node holds (R-STR-9). Stored: accept a chunk it requested (R-STR-12). A relay forwards a live chunk and stores a requested one (R-STR-11, R-STR-12) | Drop (R-MEM-9) |
 | Time event "reset nonces" | Send the introduction request again (R-JOIN-4; Appendix B, Section B.11) | Erase the nonce slots (R-CALL-8) | Erase the nonce slots and the idle held nonces (R-CALL-8); close idle call streams (R-STR-5) | Erase the nonce slots (R-CALL-8) |
-| Time event "rotate key epoch" | New sealing key epoch (R-KEY-5) | New sealing key epoch (R-KEY-5) | New sealing key epoch, announced with a claim (R-KEY-5, R-KEY-2); own channels are marked for rotation (R-CH-5) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) |
+| Time event "rotate key epoch" | New sealing key epoch (R-KEY-5) | New sealing key epoch (R-KEY-5) | New sealing key epoch, announced with a claim (R-KEY-5, R-KEY-2); channel keys are not touched (R-CH-5) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) |
 | Storage write result | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) |
 | Retained store read result | Have the host delete the object (R-CH-11) | Have the host delete the object (R-CH-11) | At start: keep the object if it passes the checks of an arriving one, otherwise have the host delete it (R-CH-11). For a fetch: send the chunk to the asker or `NotFound`, or deliver it to the application (R-STR-12) | At start: keep a publication accepted before the halt for reading (R-MEM-9); have the host delete any other object |
 | Host key operation result | Continue the operation that asked: bus creation, root change (R-CORE-2) | Continue a root change (R-MEM-11); end any other operation with a result code (R-CORE-2) | Continue the operation that asked; on a failure end it with a result code (R-CORE-2) | Continue a root change (R-MEM-11); end any other operation with a result code (R-MEM-9) |
@@ -2181,9 +2182,11 @@ Forward secrecy (S13) is bounded:
 
 - envelopes sealed to an erased sealing key epoch stay protected; the number of retained epochs
   (Section 13.2) is the window of exposure;
-- channel publications are protected by channel key rotation, not by a per-publication ratchet (D14 in
-  Appendix A). A compromised reader discloses every publication under the channel keys it still holds
-  (R-CH-7). The source shortens this window by rotating the channel key on a host event.
+- channel publications are protected by channel key rotation, not by a per-publication ratchet (D14
+  in Appendix A). A compromised reader discloses every publication under the channel keys it still
+  holds (R-CH-7). The channel key is not replaced by time, because a new key empties the channel
+  (R-CH-5): an application that wants a shorter window asks for a new key and publishes its state
+  again.
 
 Revoking a compromised node takes effect at a given node only when that node learns the new checkpoint
 (S5, L1). Until then, the revoked node can still exchange messages with nodes that have not learned it.

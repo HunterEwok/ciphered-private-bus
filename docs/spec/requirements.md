@@ -2154,9 +2154,9 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | "Rotate key epoch" period | set by the host | 24 h | A compromise of a device discloses the messages sealed to the epochs it retains, that is, of the last few periods (R-KEY-4). One claim per device per day is negligible traffic, and a device that sleeps longer loses nothing: senders seal to the newest claim they know. Starting value. | Chosen |
 | Relay quotas for a bus and for one member of it | set by the relay | none | Local to the relay (R-REL-4); a relay that will not hold the control-plane objects of a bus does not serve it (N3). | Chosen |
 
-The memory of the smallest participant, 128 KiB in R-LIM-4, is chosen: a quarter of the 520 KiB of
-memory of the reference device [ESP32], which leaves the rest to the network stack and the
-application. The frame and the records for which R-CORE-4 sets memory aside (the root change
+The memory of the smallest participant, 128 KiB in R-LIM-4, is chosen: about half of the 264 KiB of
+memory of the reference device [RP2040], which leaves the rest to the network stack and the
+application; larger microcontrollers of the same kind, such as the ESP32, have more. The frame and the records for which R-CORE-4 sets memory aside (the root change
 record, the checkpoint with one page, the own passport, the bus keys, and the largest halt proof)
 take at their largest 60 KiB in the classical suite and 72 KiB in the post-quantum suite; the rest
 is for X-Wing, signature verification, and state. A root change record is verified in place in the
@@ -2189,9 +2189,9 @@ instances.
 > *Serves:* P12. *Verified by:* test.
 > *Follows from:* A2, C5.
 
-> **R-LIM-4.** The smallest full participant is a 32-bit microcontroller of the class of the ESP32,
-> which gives the bus 128 KiB of its memory, in either signature suite. A weaker device connects
-> through a gateway node and is not itself a node.
+> **R-LIM-4.** The smallest full participant is a 32-bit microcontroller with 264 KiB of memory, the
+> class of the RP2040, of which the bus takes at most 128 KiB, in either signature suite. A weaker
+> device connects through a gateway node and is not itself a node.
 > *Serves:* scope. *Verified by:* build and run on a microcontroller.
 > *Origin:* project requirement.
 
@@ -2523,13 +2523,13 @@ a later revision or to the resulting RFC is a format change recorded in the chan
   Interoperability Wire Protocol (DDSI-RTPS)", Version 2.5, 2022.
 - **[DEMERS]** Demers, A., Keshav, S., and S. Shenker, "Analysis and Simulation of a Fair Queueing
   Algorithm", ACM SIGCOMM, 1989.
-- **[ESP32]** Espressif Systems, "ESP32 Series Datasheet".
 - **[ITF]** Informal Systems, "The Informal Trace Format", Apalache documentation.
 - **[KANI]** The Kani Rust Verifier, https://github.com/model-checking/kani.
 - **[QUINT]** Informal Systems, "Quint: a specification language based on the temporal logic of
   actions", https://github.com/informalsystems/quint.
 - **[RFC6962]** Laurie, B., Langley, A., and E. Kasper, "Certificate Transparency", RFC 6962,
   June 2013.
+- **[RP2040]** Raspberry Pi Ltd, "RP2040 Datasheet".
 - **[SALTZER-E2E]** Saltzer, J., Reed, D., and D. Clark, "End-to-End Arguments in System Design", ACM
   Transactions on Computer Systems, Vol. 2, No. 4, 1984.
 - **[SALTZER-PROT]** Saltzer, J. and M. Schroeder, "The Protection of Information in Computer

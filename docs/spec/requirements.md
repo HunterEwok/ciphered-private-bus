@@ -2200,14 +2200,21 @@ Revoking a compromised node takes effect at a given node only when that node lea
 
 ### 15.5. Contradictions and Halting
 
-Two different objects of one author under one number stop the author and everything that rests on it
-(S8). For the Root this is the halt of the bus: the halt proof is forwarded on every link
-(R-MEM-10), which turns equivocation by the Root into a detectable, bus-wide failure rather than a
-silent split. The cost is availability: a halted bus executes no calls and accepts no membership
-changes until a root change record is accepted. An adversary that does not hold the root key cannot
-produce a valid halt proof. For a device the stop is local to that device (R-MEM-20): a proof needs
-two signatures of its own key, so a compromised member can stop itself and no one else. For the
-recovery key the halt lasts until a root change record of a higher generation (L6).
+The rule on contradictions does two jobs (S8). For the records of the Root it keeps one membership
+history: two nodes that meet compare a hash of the records they hold (R-MEM-6), so two versions
+under one number cannot stay at two connected nodes, and the node that holds both halts. The halt is
+bus-wide: the halt proof is forwarded on every link (R-MEM-10), which turns equivocation by the Root
+into a detectable failure rather than a silent split. The cost is availability: a halted bus
+executes no calls and accepts no membership changes until a root change record is accepted. An
+adversary that does not hold the root key cannot produce a valid halt proof. For the recovery key
+the halt lasts until a root change record of a higher generation (L6).
+
+For a device the stop is local to that device (R-MEM-20): a proof needs two signatures of its own
+key, so a compromised member can stop itself and no one else. Here the rule is a tripwire for a
+copied device key and for a storage that rolled back, not an agreement between readers: it acts when
+the objects of both copies reach one node. A compromised source can in any case send different
+readers different content under different numbers, so no rule on numbers could give such an
+agreement.
 
 ### 15.6. Post-Quantum Considerations
 

@@ -9,29 +9,27 @@
 ; A field has a default only where this schema says .default; such a
 ; field is omitted when it holds the default (R-FMT-2).
 
-message = Hello / Auth / Get / PassportMsg / CheckpointMsg / RootChangeMsg
-        / SealClaimMsg / JoinRequestMsg / KeyRequestMsg / RelayTicketMsg
-        / RelayRefusal / HaltProof / KeyGrantMsg / PublicationMsg / BlobGet
+message = LinkInit / LinkReply / Hello / Auth / Get / NotFound
+        / PassportMsg / CheckpointMsg / RootChangeMsg / SealClaimMsg
+        / JoinRequestMsg / KeyRequestMsg / RelayRefusal / HaltProof / DeviceProof
+        / KeyGrantMsg / PublicationMsg / ChunkGet
         / NonceRequest / Nonce / CallMsg / Reply / Refusal
-        / RelayAccessMsg / RelayGet / RelayHello / Relayed
-        / PairInit / PairReply / PairConfirm / PairSealed / PairAbort / PairDone
-        / InviteHelloMsg / InviteRequestMsg / BusKeys
+        / IntroHelloMsg / IntroRequestMsg / IntroAbort / BusKeys
 
 ; ---------- basic types ----------
 u53       = 0..9007199254740991           ; integer ceiling, 2^53 - 1
 seq       = 1..2147483647                 ; passport, checkpoint, generation, epoch,
-                                          ; key generation, ticket, relay epoch,
-                                          ; upload counter, stream: 2^31 - 1
+                                          ; key generation, stream, chunk: 2^31 - 1
+pub-no    = 1..9007199254740991           ; publication number
 bus-id    = bstr .size 32
 hash32    = bstr .size 32
 device-id = bstr .size 16
 label16   = bstr .size 16
-alias16   = bstr .size 16                 ; bus, device or label alias (B.10)
 nonce16   = bstr .size 16
-credit    = 1..4294967295                 ; same width as StreamChunk.credit
+credit    = 1..4294967295                 ; same width as the credit field of a chunk
 ext-key   = 256..65535                    ; R-FMT-14 extension zone
 ext       = (ext-key => profile-val)
-profile-val = u53 / bstr / tstr / [* profile-val] / {* (0..65535) => profile-val}
+profile-val = u53 / bstr / tstr / [*128 profile-val] / {*128 (0..65535) => profile-val}
                                           ; R-FMT-1 inside extension fields
 
 KeyP256   = [1, bstr .size 65]            ; SEC1 uncompressed
@@ -44,21 +42,30 @@ sig-p256  = bstr .size 64                 ; r || s, low s (R-FMT-8)
 sig-slh   = bstr .size 7856               ; FIPS 205, 128s
 root-sig  = sig-p256 / sig-slh            ; root key: P-256 now, SLH-DSA after R-KEY-10
 signature = sig-p256 / sig-slh            ; call: device, presence or root key
-version   = 1..9007199254740991
+version   = 1..65535
 
-; ---------- line ----------
-Hello = {0: 1, 1: [1*128 version], 2: nonce16, 3: bus-id, 4: seq, 5: seq,
-         6: device-id, * ext}             ; versions strictly ascending
-Auth  = {0: 2, 1: sig-p256, * ext}             ; device, relay or link key
+; ---------- link (B.4) ----------
+LinkInit  = {0: 14, 1: 1 / 2, 2: KeyXWing}        ; context: 1 bus, 2 pairing code
+LinkReply = {0: 15, 1: bstr .size 1120}           ; X-Wing ciphertext
+Hello = {0: 1, 1: [1*128 version], 2: nonce16, 3: bus-id, 4: seq,
+         5: 0..2147483647, 6: device-id, 7: 0 / 1, * ext}
+                                          ; versions strictly ascending; 5: checkpoint
+                                          ; number, 0 when the node holds none;
+                                          ; 7: 1 when the side carries streams
+Auth  = {0: 2, 1: sig-p256, * ext}        ; device key
 
-; ---------- control plane ----------
-Get = {0: 3, 1: bus-id, get-what, * ext}
-get-what = ( (2: 1, 3: device-id)         ; passport
-           // (2: 2)                       ; checkpoint
-           // (2: 3)                       ; root change: the latest one
-           // (2: 4, 3: device-id)         ; seal claim
-           // (2: 6, 3: device-id)         ; relay access; 5 is reserved
-           // (2: 7) )                     ; bus keys, answered with BusKeys (B.12)
+; ---------- control plane (B.3) ----------
+Get = {0: 3, get-what, * ext}
+get-what = ( (1: 1, 2: device-id)         ; passport of a device
+           // (1: 2)                       ; checkpoint
+           // (1: 3)                       ; root change: the latest one
+           // (1: 4, 2: device-id)         ; seal claim
+           // (1: 5, 3: seq)               ; passport by number
+           // (1: 6)                       ; bus keys, answered with BusKeys
+           // (1: 7) )                     ; candidates (R-MEM-19)
+NotFound = {0: 10, not-found-what, * ext}
+not-found-what = ( get-what
+                 // (1: 8, 4: device-id, 5: label16, 6: pub-no, 7: seq) )  ; chunk
 
 PassportHead = {1: bus-id, 2: seq, 3: seq}
 PassportRest = {4: KeyP256, 5: bstr .size 1, ? 6: KeyP256,
@@ -68,13 +75,13 @@ Passport     = [PassportHead, PassportRest, root-sig]
 PassportMsg  = {0: 4, 1: bstr .cbor Passport}
 
 CheckpointHead = {1: bus-id, 2: seq, 3: seq}
-CheckpointRest = {4: seq, 5: bstr .size (8..4096), 6: seq,
-                  ? 7: [1*128 device-id], 8: device-id,
-                  ? 9: [1*32 hash32], * ext}   ; open invitations, strictly ascending
+CheckpointRest = {4: seq, 5: bstr .size (8..4096), 6: 1..2147483648,
+                  7: device-id, ? 8: [1*32 hash32], * ext}
+                                          ; 8: open invitations, strictly ascending
 Checkpoint     = [CheckpointHead, CheckpointRest, root-sig]
 CheckpointMsg  = {0: 5, 1: bstr .cbor Checkpoint}
 
-RootChangeHead = {1: bus-id, 2: seq}
+RootChangeHead = {1: bus-id, 2: 2..2147483647}
 RootChangeRest = {3: sign-key / KeyFuture, * ext}
 RootChange     = [RootChangeHead, RootChangeRest, sig-p256, sig-slh]  ; K1, K2
 RootChangeMsg  = {0: 6, 1: bstr .cbor RootChange}
@@ -88,15 +95,19 @@ halt-variant = (
  // (1: 6, 2: bstr .cbor RootChangeHead, 3: hash32, 4: [sig-p256, sig-slh],
            5: hash32, 6: [sig-p256, sig-slh]) )
 
+DeviceProof = {0: 13, device-variant, * ext}
+device-variant = (
+    (1: 17, 2: bstr .cbor PubHeader, 3: hash32, 4: sig-p256,
+            5: bstr .cbor PubHeader, 6: hash32, 7: sig-p256)
+ // (1: 7,  2: bstr .cbor SealClaimBody, 4: sig-p256,
+            5: bstr .cbor SealClaimBody, 7: sig-p256) )
+
 SealClaimBody = {1: bus-id, 2: device-id, 3: seq, 4: KeyXWing, * ext}
 SealClaim     = [SealClaimBody, sig-p256]
 SealClaimMsg  = {0: 7, 1: bstr .cbor SealClaim}
 
-JoinRequestBody = {1: bus-id, 2: device-id, 3: seq, 4: seq, join-how, * ext}
-join-how = ( (5: seq, 6: bstr .size (1312..1446))   ; pairing code: X-Wing ct || AEAD(JoinSealed)
-           // (7: bstr .cbor InviteRequest) )       ; invitation (B.12)
-JoinSealed      = {1: KeyP256, 2: tstr .size (1..64), 3: hash32,
-                   ? 4: KeyP256, 5: sig-p256}
+JoinRequestBody = {1: bus-id, 2: device-id, 3: seq, 4: seq,
+                   5: bstr .cbor IntroRequest, * ext}
 JoinRequest     = [JoinRequestBody, sig-p256]
 JoinRequestMsg  = {0: 8, 1: bstr .cbor JoinRequest}
 
@@ -105,110 +116,58 @@ KeyRequestBody = {1: bus-id, 2: device-id, 3: device-id, 4: label16, 5: seq,
 KeyRequest     = [KeyRequestBody, sig-p256]
 KeyRequestMsg  = {0: 9, 1: bstr .cbor KeyRequest}
 
-RelayTicketBody = {1: KeyP256, 2: seq, 3: u53, 4: u53, 5: hash32, 6: 2..15,
-                   7: alias16, ? 8: 1, * ext}    ; 16384 <= [4] <= [3]
-RelayTicket     = [RelayTicketBody, sig-p256]    ; signed by the period key [1]
-RelayTicketMsg  = {0: 10, 1: bstr .cbor RelayTicket}
+RelayRefusal = {0: 11, 1: hash32, 2: 1..4, * ext}
 
-RelayRefusal = {0: 11, refusal-scope, 2: hash32, 3: 1..5, * ext}
-refusal-scope = ( (1: bus-id)             ; member link
-                // (4: alias16) )         ; external relay link
-
-RelayAccessHeader = {1: bus-id, 2: seq, 3: seq, 4: device-id, 5: seq, * ext}
-RelayAccess       = [RelayAccessHeader, bstr .size (1244..5690), sig-p256]
-                                          ; X-Wing ct || AEAD(RelayAccessPlain)
-RelayAccessPlain  = {1: bstr .size 32, 2: bstr .size 32,
-                     3: [1*128 [device-id, alias16]]}   ; [RelayId, BusAlias]
-RelayAccessMsg    = {0: 13, 1: bstr .cbor RelayAccess}
-
-; ---------- external relay link (B.10) ----------
-RelayGet = {0: 14, relay-get-what, * ext}
-relay-get-what = ( (1: 1, 2: alias16)     ; passport of the subject
-                 // (1: 2)                 ; checkpoint
-                 // (1: 3)                 ; root change: the latest one
-                 // (1: 4, 2: alias16)     ; seal claim
-                 // (1: 6, 2: alias16)     ; relay access, served to its subject only
-                 // (1: 7, 2: alias16, 3: alias16, 4: seq, 5: 0..2147483646) )
-                                          ; blob segment: source, label, counter, number
-
-RelayHello = {0: 15, 1: [1*128 version], 2: nonce16, 3: alias16,
-              relay-hello-side, * ext}    ; versions strictly ascending
-relay-hello-side = ( (4: alias16, 5: KeyP256, 6: 0..32767, 7: [2*15 hash32])
-                                          ; device: alias, link key, leaf index, path
-                   // (8: KeyP256) )      ; relay: relay key
-
-Relayed = {0: 19, relayed-class, 9: bstr .size 32, 10: bstr .size (19..16280),
-           * ext}                         ; salt; ChaCha20-Poly1305(inner frame)
-relayed-class = (
-    (1: 1, 2: alias16, ? 3: alias16, 5: 4 / 5 / 6 / 7 / 13, 6: seq)   ; control
- // (1: 2, 2: alias16, 3: alias16, 4: alias16, 6: seq)              ; key grant
- // (1: 3, 2: alias16, 4: alias16, 6: seq, 7: 0..1024, ? 8: u53)    ; publication
- // (1: 4, 2: alias16, 3: alias16, 4: alias16, 6: seq)              ; key request
- // (1: 5, 2: alias16, 6: seq)                                      ; join request
- // (1: 6, 2: alias16, ? 3: alias16)                                ; forwarded
- // (1: 7, 2: alias16, 4: alias16, 6: seq, 11: 0..2147483646)       ; blob segment
- // (1: 8, 2: alias16, 4: alias16) )                                ; channel stream chunk
-
-; ---------- channels ----------
+; ---------- channels (B.5) ----------
 KeyGrantHeader = {1: bus-id, 2: device-id, 3: seq, 4: seq, 5: seq, 6: label16,
-                  7: device-id, 8: seq, 9: hash32, ? 10: nonce16, * ext}
+                  7: device-id, 8: seq, 9: hash32, 10: pub-no, ? 11: nonce16, * ext}
+                                          ; 10: floor of the source (R-CH-2)
 KeyGrant       = [KeyGrantHeader, bstr .size 1168, sig-p256]
 KeyGrantMsg    = {0: 16, 1: bstr .cbor KeyGrant}
 
-PubHeader = {1: bus-id, 2: device-id, 3: seq, 4: 1..9007199254740991, 5: seq,
-             6: seq, 7: label16, 8: hash32, 9: 0..1024, ? 10: blob-ref, * ext}
-blob-ref  = [size: 17..9007199254740991, hash: hash32, seg: 1024..16346]
-; segments N = ceil(size / seg) <= 2^31 - 1; segment i starts at i * seg;
-; size mod seg is 0 or >= 17 (the last segment holds a tag and >= 1 byte)
-PubContent = {1: 0..65535, ? 2: u53 .default 0, ? 3: bstr .size (1..4096),
-              ? 4: bstr .size (1..4096),    ; pad: zero bytes, len(data) + len(pad) <= 4096
-              ? 5: bstr .size 32,           ; blob key, present exactly when the header has a blob
-              ? 6: KeyP256}                 ; stream key: opens a channel stream (R-STR-8)
-NodeInfo   = {1: tstr .size (1..64), * ext} ; PubContent.data of channel 0 (R-CH-16)
+PubHeader = {1: bus-id, 2: device-id, 3: seq, 4: pub-no, 5: seq,
+             6: seq, 7: label16, 8: hash32, 9: 0..1024, ? 10: seq, * ext}
+                                          ; 10: chunk count of a stored stream, depth >= 1
+PubContent = {1: 0..65535, ? 2: bstr .size (1..4096),
+              ? 3: bstr .size (1..4096),    ; pad: zero bytes, len(data) + len(pad) <= 4096
+              pub-stream}
+pub-stream = ( (4: KeyP256, 5: bstr .size 32)    ; stream key and stream secret (R-STR-8)
+             // () )
 Publication    = [PubHeader, bstr .size (19..4230), sig-p256]
 PublicationMsg = {0: 17, 1: bstr .cbor Publication}
 
-BlobGet = {0: 18, 1: bus-id, 2: hash32, 3: 0..2147483646, * ext}
+ChunkGet = {0: 18, 1: device-id, 2: label16, 3: pub-no, 4: seq, * ext}
 
-; ---------- calls ----------
+; ---------- calls (B.6) ----------
 NonceRequest = {0: 24, 1: bus-id, 2: device-id, 3: device-id, * ext}
 Nonce        = {0: 25, 1: bus-id, 2: device-id, 3: device-id, 4: nonce16, * ext}
 
 CallBody = {1: bus-id, 2: hash32, 3: device-id, 4: device-id, 5: nonce16,
             6: seq, 7: seq, 8: seq, 9: bstr .size (1139..5248), * ext}  ; X-Wing ct || AEAD(Command)
 Command  = {1: 1..64, ? 2: bstr .size (1..4096), ? stream-req}
-stream-req = ( (3: 1, ? 4: credit)       ; in order, optional initial credit
+stream-req = ( (3: 1, 4: credit)         ; ordered, with the initial credit
              // (3: 2) )                  ; lossy, no credit
 Call     = [CallBody, signature]
 CallMsg  = {0: 26, 1: bstr .cbor Call}
 
 Reply = {0: 27, 1: bus-id, 2: device-id, 3: device-id, 4: hash32,
-         5: bstr .size (37..4411), * ext}   ; AEAD(ReplyPlain): 21..4395 + 16
+         5: bstr .size (19..4411), * ext}   ; AEAD(ReplyPlain): 3..4395 + 16
 ReplyPlain = {1: 0..65535, ? 2: tstr .size (1..256), ? 3: bstr .size (1..4096),
-              ? (4: seq, ? 5: credit), 6: nonce16}
+              ? (4: seq, ? 5: credit), ? 6: nonce16}
 
 Refusal = {0: 28, 1: bus-id, 2: device-id, 3: device-id, 4: hash32,
            refusal-code, * ext}
 refusal-code = ( (5: 1, 6: bstr .cbor SealClaim) ; stale epoch, carries the claim
                // (5: 2, 7: nonce16) )          ; nonce mismatch, carries the nonce
 
-; ---------- pairing (B.11) ----------
-PairInit    = {0: 40, 1: [1*128 version], 2: nonce16}
-PairReply   = {0: 41, 1: version, 2: nonce16, 3: bstr .size 32}
-PairConfirm = {0: 42, 1: bstr .size 32, 2: bstr .size 32}
-PairSealed  = {0: 43, 1: bstr .size (157..291)}  ; AEAD(PairBus 215..219 / PairDevice 141..275)
-PairAbort   = {0: 44, 1: 1..8}
-PairDone    = {0: 45, 1: bstr .size 32}
-PairBus     = {1: bus-id, 2: KeyP256, 3: KeySlh, 4: KeyP256, 5: seq}
-PairDevice  = {1: KeyP256, ? 2: KeyP256, 3: tstr .size (1..64), 4: sig-p256}
-
-; ---------- invitations (B.12) ----------
-InviteHelloBody   = {1: bus-id, 2: KeyP256, * ext}
-InviteHello       = [InviteHelloBody, sig-p256]      ; signed by the invitation key [2]
-InviteHelloMsg    = {0: 46, 1: bstr .cbor InviteHello}
-InviteRequestBody = {1: bus-id, 2: KeyP256, 3: seq,
-                     4: bstr .size (1277..1411), * ext}  ; X-Wing ct || AEAD(InviteSealed)
-InviteSealed      = {1: KeyP256, 2: tstr .size (1..64), ? 3: KeyP256, 4: sig-p256}
-InviteRequest     = [InviteRequestBody, sig-p256]    ; signed by the invitation key [2]
-InviteRequestMsg  = {0: 47, 1: bstr .cbor InviteRequest}
-BusKeys           = {0: 48, 1: bus-id, 2: KeyP256, 3: KeySlh, 4: KeyP256}
+; ---------- introduction (B.11) ----------
+IntroHelloBody   = {1: bus-id, 2: seq, * ext}
+IntroHello       = [IntroHelloBody, sig-p256]     ; signed by the introduction key
+IntroHelloMsg    = {0: 40, 1: bstr .cbor IntroHello}
+IntroRequestBody = {1: bus-id, 2: seq, 3: KeyP256, 4: seq,
+                    5: bstr .size (1277..1411), * ext}  ; X-Wing ct || AEAD(IntroSealed)
+IntroSealed      = {1: KeyP256, 2: tstr .size (1..64), ? 3: KeyP256, 4: sig-p256}
+IntroRequest     = [IntroRequestBody, sig-p256]   ; signed by the introduction key [3]
+IntroRequestMsg  = {0: 41, 1: bstr .cbor IntroRequest}
+IntroAbort       = {0: 42, 1: 1..4, * ext}
+BusKeys          = {0: 43, 1: bus-id, 2: KeyP256, 3: KeySlh, 4: KeyP256}

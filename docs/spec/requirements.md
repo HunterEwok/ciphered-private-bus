@@ -292,7 +292,12 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > storage never returns to the core a version older than the last acknowledged one. Erasure: an erased
 > record cannot be recovered from the storage. This is the assumption the bus makes about the host: a
 > device whose storage breaks it loses S1, S6, S12, and S13 for what that device signs, seals, and
-> holds, and other devices are not affected beyond that. What survives a reboot is listed in R-CORE-5.
+> holds, and other devices are not affected beyond that. The host also provides a second store, the
+> retained store, for what a node retains: publications, the chunks of stored streams, and what a
+> relay holds for others (R-CH-11). The host MAY lose anything in this store at any time, a reboot
+> included, and need not make it atomic: the core verifies every object it takes back from it, and
+> losing a retained object is no different from never having received it. A host on a small device can
+> keep this store in memory. What survives a reboot is listed in R-CORE-5.
 > *Serves:* S1, S6, S12, S13. *Verified by:* simulator with power loss.
 > *Follows from:* A15.
 
@@ -994,15 +999,20 @@ distinguishes channels by it but does not know which channel it is.
 > *Serves:* S12. *Verified by:* model.
 > *Follows from:* A1, A8, A17.
 
-> **R-CH-11.** At depth N ≥ 1 the source, the recipient, and the relay retain the N latest publications
-> of the channel in number order. At depth 1 a new publication replaces the previous one. A holder, that
-> is the source or a relay, after the hello of a channel reader sends it the latest key grant of the
-> channel followed by the retained publications in number order (for a relay this is R-REL-3). State
-> thus reaches a reader also on a direct link without a relay. The source keeps its own publications in
-> memory and after its own reboot starts with an empty window. The chunks of a stored stream (R-STR-12)
-> are held exactly as long as its opening publication: when a holder stops retaining the publication,
-> the core has the host delete the chunks, and when the core starts, it has the host delete every
-> stored chunk, because no retained publication survived the reboot.
+> **R-CH-11.** At depth N ≥ 1 the source, the recipient, and the relay retain the N latest
+> publications of the channel in number order. At depth 1 a new publication replaces the previous one.
+> A holder, that is the source or a relay, after the hello of a channel reader sends it the latest key
+> grant of the channel followed by the retained publications in number order (for a relay this is
+> R-REL-3). State thus reaches a reader also on a direct link without a relay. Every holder, a reader
+> included, keeps what it retains in the retained store of the host (R-ARC-8): the retained
+> publications, the chunks of stored streams, and, at a relay, the key grants, key requests, and join
+> requests it holds for others. When the core starts, it takes back what the store still has and
+> treats each object as one that has just arrived on the link of its author: an object that passes the
+> checks and still belongs to what the node retains is kept, and the core has the host delete every
+> other one. A node whose store kept nothing starts with an empty window, and nothing else changes.
+> The chunks of a stored stream (R-STR-12) are held exactly as long as its opening publication: when a
+> holder stops retaining the publication, the core has the host delete the chunks, and at start it has
+> the host delete every chunk whose opening publication it does not retain.
 > *Serves:* S12. *Verified by:* model.
 > *Follows from:* A8, A9.
 
@@ -1462,16 +1472,17 @@ no relay outside the membership: a party that only carries frames between two no
 
 > **R-CORE-1.** The input events of the core are: start with restored state; link up, with the role of
 > this side (it opened the link or accepted it); frame received; link down; application operation
-> (R-API-2); time event (R-CORE-3); storage write result; stored chunk read result (R-STR-12); and
-> host key operation result (a public key, a signature, or a failure). There are no other inputs.
+> (R-API-2); time event (R-CORE-3); storage write result; retained store read result (R-CH-11,
+> R-STR-12); and host key operation result (a public key, a signature, or a failure). There are no
+> other inputs.
 > *Serves:* R-ARC-1. *Verified by:* code review, model.
 > *Follows from:* A1.
 
 > **R-CORE-2.** The output effects of the core are: send a frame on a link; persist records and erase
-> records, as one batch per event (R-ARC-8); have the host store, read, and delete a chunk of a stored
-> stream (R-STR-12, R-CH-11); request a host operation with the device, presence, or root key (the
-> host produces a presence or root key signature only after user confirmation; the result arrives as
-> an event, and the core does not wait for it); deliver to the application a publication, a call, a
+> records, as one batch per event (R-ARC-8); have the host store, read, and delete an object of the
+> retained store (R-CH-11, R-STR-12); request a host operation with the device, presence, or root key
+> (the host produces a presence or root key signature only after user confirmation; the result arrives
+> as an event, and the core does not wait for it); deliver to the application a publication, a call, a
 > reply, stream data, or a chunk; report to the application a membership change, a join request, a
 > candidate (R-MEM-19), the proof of a stopped device (R-MEM-20), the result of an introduction, the
 > end of a stream or of a fetch with its reason, and the result of an operation with its code; hand
@@ -1497,8 +1508,9 @@ no relay outside the membership: a party that only carries frames between two no
 > *Follows from:* A9.
 
 > **R-CORE-5.** Table 12.1 lists every value that survives a reboot, the node that holds it, and the
-> event that erases it. Nothing else survives. The device, presence, and root keys are stored by the
-> host (R-KEY-1).
+> event that erases it. Nothing else is required to survive. What a node retains may survive in the
+> retained store of the host and is verified again at start (R-ARC-8, R-CH-11). The device, presence,
+> and root keys are stored by the host (R-KEY-1).
 > *Serves:* S6, S12. *Verified by:* simulator with power loss; script check of the table against the requirements.
 > *Follows from:* A4, A9.
 
@@ -1521,10 +1533,10 @@ Table 12.1. Persistent state.
 | Fingerprints of the open invitations | The root device | The invitation is used or cancelled; a root change (R-JOIN-11) |
 | The introduction it holds, if it is an invitation | A device that is not yet a member | Its own passport is verified; the application withdraws it; a new one replaces it (R-JOIN-12) |
 
-> **R-CORE-6.** Nothing that Table 12.1 does not list survives a reboot. In particular these do not:
-> call nonce slots, open calls, streams of every use and fetches, retained publications and the chunks
-> of stored streams (R-CH-11), a pairing code and a running introduction, join requests not yet
-> answered, candidates, and the cache of other devices' passports.
+> **R-CORE-6.** Nothing but the values of Table 12.1 and the objects of the retained store (R-CH-11)
+> survives a reboot. In particular these do not: call nonce slots, open calls, live streams and
+> fetches, a pairing code and a running introduction, the join requests that wait for the owner on the
+> root device, candidates, and the cache of other devices' passports.
 > *Serves:* S10. *Verified by:* model.
 > *Follows from:* A4, A6.
 
@@ -1565,7 +1577,7 @@ Table 12.3. Reactions of the core.
 
 | Input | No bus | Not a member | Member | Halted | Permanently halted |
 | --- | --- | --- | --- | --- | --- |
-| Start with restored state | Start empty, or with the invitation it holds (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5) | Restore the state and the halt proof; stay halted (R-MEM-10) | Restore the state and the halt proof; stay halted (R-MEM-13) |
+| Start with restored state | Start empty, or with the invitation it holds (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5); ask the host for the retained store (R-CH-11) | Restore the state and the halt proof; stay halted (R-MEM-10); ask the host for the retained store (R-CH-11) | Restore the state and the halt proof; stay halted (R-MEM-13); ask the host for the retained store (R-CH-11) |
 | Link up | With an introduction: exchange keys (R-ARC-7). Without one: nothing is sent | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7) | Exchange keys and send the hello (R-ARC-7) |
 | Link down | Erase the link keys; an introduction stays (R-JOIN-12) | Erase the link keys | Erase the link keys; end the streams and fetches on the link with a reason (R-STR-5, R-STR-12) | Erase the link keys | Erase the link keys |
 | `LinkInit`, `LinkReply` | With a pairing code under context 2, or an invitation under context 1: complete the exchange. Otherwise no answer (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) |
@@ -1598,7 +1610,7 @@ Table 12.3. Reactions of the core.
 | Time event "reset nonces" | Send the introduction request again (R-JOIN-4; Appendix B, Section B.11) | Erase the nonce slots (R-CALL-8) | Erase the nonce slots and the idle held nonces (R-CALL-8); close idle call streams (R-STR-5) | Erase the nonce slots (R-CALL-8) | Erase the nonce slots (R-CALL-8) |
 | Time event "rotate key epoch" | New sealing key epoch (R-KEY-5) | New sealing key epoch (R-KEY-5) | New sealing key epoch, announced with a claim (R-KEY-5, R-KEY-2); own channels are marked for rotation (R-CH-5) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) |
 | Storage write result | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) |
-| Stored chunk read result | Drop: no read is pending | Drop: no read is pending | Send the chunk to the asker, or `NotFound`; or deliver it to the application (R-STR-12) | Drop: no read is pending | Drop: no read is pending |
+| Retained store read result | Have the host delete the object (R-CH-11) | Have the host delete the object (R-CH-11) | At start: keep the object if it passes the checks of an arriving one, otherwise have the host delete it (R-CH-11). For a fetch: send the chunk to the asker or `NotFound`, or deliver it to the application (R-STR-12) | At start: keep a publication accepted before the halt for reading (R-MEM-9); have the host delete any other object | At start: keep a publication accepted before the halt for reading (R-MEM-9); have the host delete any other object |
 | Host key operation result | Continue the operation that asked: bus creation, root change (R-CORE-2) | Continue a root change (R-MEM-11); end any other operation with a result code (R-CORE-2) | Continue the operation that asked; on a failure end it with a result code (R-CORE-2) | Continue a root change (R-MEM-11); end any other operation with a result code (R-MEM-9) | End the operation with a result code (R-MEM-13) |
 | Operation: read the identity, read the bus state | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) |
 | Operation of a node without a bus: create a bus, pairing code, invitation | Perform (R-JOIN-10, R-JOIN-1, R-JOIN-12) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) |

@@ -37,6 +37,7 @@ implementations.
 | Owner | `Owner` (documentation only) | The person or organization with authority over the bus, exercised through the Root | Section 2 |
 | Relay | `Relay` | A member with the relay right: stores and forwards what it cannot read | R-REL-1 |
 | Application | `App` | A program that uses the bus. One application is one bus | R-ARC-4 |
+| Retained store | `RetainedStore` | The host's second store, for what a node retains; the host may lose it | R-ARC-8, R-CH-11 |
 | Host | `Host` | The program in which the core is embedded: transport, storage, randomness, time events, keys | R-ARC-8..10 |
 | Link | `Link` | One transport connection, encrypted by the bus, over which frames travel | R-ARC-6, R-ARC-7 |
 | Link with streams | field `streams` | A link on which both sides carry chunks | R-REL-21 |
@@ -212,11 +213,11 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Input: reset nonces | `In::ResetNonces` | Time event | R-CORE-3 |
 | Input: rotate key epoch | `In::RotateEpoch` | Time event | R-CORE-3 |
 | Input: storage result | `In::StoreResult` | | R-CORE-7 |
-| Input: stored chunk read | `In::ChunkRead` | | R-STR-12 |
+| Input: retained store read result | `In::RetainedRead` | An object the retained store still has, or a chunk for a fetch | R-CH-11, R-STR-12 |
 | Input: host key operation result | `In::KeyResult` | A public key, a signature, or a failure | R-ARC-9 |
 | Output: send a frame | `Out::Send` | | R-CORE-2 |
 | Output: persist and erase records | `Out::Store` | One batch per event | R-CORE-2, R-ARC-8 |
-| Output: store, read, delete a chunk | `Out::Chunk` | Of a stored stream, in host storage | R-CORE-2, R-STR-12 |
+| Output: store, read, delete a retained object | `Out::Retained` | A retained publication, a chunk of a stored stream, or what a relay holds for others | R-CORE-2, R-CH-11 |
 | Output: host key operation | `Out::KeyOp` | Generate, export the public key, sign; a presence or root key signature needs user confirmation | R-CORE-2, R-API-3 |
 | Output: deliver to the application | `Out::Deliver` | Publication, call, reply, stream data, chunk | R-CORE-2 |
 | Output: report to the application | `Out::Report` | Membership change, join request, candidate, proof of a stopped device, result of an introduction, end of a stream or fetch, result of an operation | R-CORE-2 |

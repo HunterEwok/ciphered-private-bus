@@ -7,7 +7,7 @@
 module scenarios {
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set(),
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
-              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, SUITES = Set(1, 2), MUTANT = "none").* from "./core"
+              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, SUITES = Set(1, 2), MUTANT = "none").* from "./core"
 
   val I = NOIN
 
@@ -163,6 +163,8 @@ module scenarios {
       .expect(nodes.get("r").rch.get("a").floor == 2)
       .then(deliverNo("a", "r", 1))
       .expect(nodes.get("r").rch.get("a").hi == 2 and delivered.size() == 2)
+      // the root device holds the relay right and also retains the channel for others (R-REL-3)
+      .expect(nodes.get("r").rw.get("a").ret.size() == 1 and seen.contains("relayStored"))
       .expect(safety)
 
   // Back to the classical suite: the device left behind in generation 2

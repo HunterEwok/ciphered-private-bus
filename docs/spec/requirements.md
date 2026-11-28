@@ -267,8 +267,8 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > *Follows from:* A2.
 
 > **R-ARC-6.** The transport MUST deliver a frame whole or not at all. Ordering and reliability are
-> not required by the core, with one exception: a stream in ordered mode (Section 10) requires
-> ordered, reliable delivery from the link it uses.
+> not required by the core, with one exception: a call stream with an ordered direction (R-STR-3)
+> requires ordered, reliable delivery from the link it uses.
 > *Serves:* S17. *Verified by:* simulator with reordering and loss.
 > *Follows from:* A15.
 
@@ -1091,8 +1091,9 @@ has not yet consumed.
 > *Follows from:* A2, A11.
 
 > **R-CALL-3.** The command contains the action number 1..64, the arguments, and, if the commander
-> requests a stream, the stream mode and, in ordered mode, the commander's initial credit. It is
-> sealed with HPKE to the target's key; the other body fields are associated data.
+> requests a stream, the mode of each of its two directions and, if the direction from the target is
+> ordered, the commander's initial credit. It is sealed with HPKE to the target's key; the other body
+> fields are associated data.
 > *Serves:* S1, S10. *Verified by:* Tamarin.
 > *Follows from:* A10, A11.
 
@@ -1147,11 +1148,12 @@ has not yet consumed.
 > *Follows from:* A11.
 
 > **R-CALL-10.** The reply contains the result code, an optional message, data, and stream number, and
-> the next nonce. A reply that opens a stream also carries the target's initial credit. The open header
-> of the reply is: bus, target, commander device, and the hash of the call body without the signature
-> (an ECDSA signature can be rewritten without losing validity, so a hash of the envelope would not be
-> unique). The relay routes the reply by it, and the commander finds its call by it. The execution
-> result is never sent outside the ciphertext.
+> the next nonce. A reply that opens a stream also carries the target's initial credit, if the
+> direction from the commander is ordered. The open header of the reply is: bus, target, commander
+> device, and the hash of the call body without the signature (an ECDSA signature can be rewritten
+> without losing validity, so a hash of the envelope would not be unique). The relay routes the reply
+> by it, and the commander finds its call by it. The execution result is never sent outside the
+> ciphertext.
 > *Serves:* S1, S11. *Verified by:* vectors.
 > *Follows from:* A10.
 
@@ -1209,29 +1211,34 @@ stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
 > recipient first authenticates a chunk: a chunk of a stream it does not have, or one that fails
 > authentication, is dropped, changes no state, and causes no answer (R-STR-3). An authenticated chunk
 > that breaks a rule closes the stream: a flag combination other than exactly one of the three, a data
-> chunk without data, a credit chunk that adds nothing or appears in lossy mode, an amount of credit
-> without the credit flag, a credit total above the limit of the format, or a number the mode does not
-> allow (R-STR-3).
+> chunk without data, a credit chunk that adds nothing or grants credit for a lossy direction, an
+> amount of credit without the credit flag, a credit total above the limit of the format, or a number
+> the mode of its direction does not allow (R-STR-3).
 > *Serves:* S1, S11. *Verified by:* vectors, Tamarin, model.
 > *Follows from:* A1, A2, A11.
 
-> **R-STR-3.** A stream is opened in one of two modes, named in the call. Ordered: the recipient MUST
-> accept a chunk only with a number one greater than the previous one; anything else closes the stream.
-> Lossy: the recipient accepts a chunk with a number greater than the highest accepted, neither waits for
-> nor requests the missing ones, and silently drops a chunk with a lower or equal number. There is no
-> credit in this mode. The recipient's core holds at most one accepted chunk that the application has
-> not yet taken, and a newer accepted chunk replaces it. A chunk of a stream the recipient does not have
-> (the stream is closed or the recipient rebooted) is dropped in both modes, changes no state, and
-> causes no answer: there is no stream key to answer with, and an open refusal would let an outsider
-> probe which streams are alive.
+> **R-STR-3.** Each direction of a call stream has one of two modes, and the call names both; the two
+> directions may differ, so one stream carries, for example, video one way and input the other.
+> Ordered: the recipient MUST accept a chunk only with a number one greater than the previous one;
+> anything else closes the stream. Lossy: the recipient accepts a chunk with a number greater than the
+> highest accepted, neither waits for nor requests the missing ones, and silently drops a chunk with a
+> lower or equal number. There is no credit for a lossy direction. The recipient's core holds at most
+> one accepted chunk that the application has not yet taken, and a newer accepted chunk replaces it. A
+> chunk of a stream the recipient does not have (the stream is closed or the recipient rebooted) is
+> dropped in either mode, changes no state, and causes no answer: there is no stream key to answer
+> with, and an open refusal would let an outsider probe which streams are alive.
 > *Serves:* S11. *Verified by:* model.
 > *Follows from:* A1.
 
-> **R-STR-4.** In ordered mode a sender MUST NOT send more data than the credit granted to it. Each
-> direction has its own credit. The commander's initial credit travels in the command, the target's
-> initial credit in the reply; after that each side adds credit with chunks carrying the credit flag.
-> The reply opens the stream in the mode the command asked for; the target cannot change the mode. A
-> chunk with its header fits in one frame. Exceeding the credit closes the stream.
+> **R-STR-4.** In an ordered direction a sender MUST NOT send more data than the credit granted to it.
+> Each ordered direction has its own credit, granted by its recipient. The commander's initial credit,
+> for the direction from the target, travels in the command; the target's initial credit, for the
+> direction from the commander, travels in the reply; after that the recipient adds credit with chunks
+> carrying the credit flag. A credit chunk travels in the direction opposite to the one it credits,
+> whatever the mode of the direction it travels in, and the core applies it on arrival: it is not held
+> for the application. The reply opens the stream in the modes the command asked for; the target
+> cannot change them. A chunk with its header fits in one frame. Exceeding the credit closes the
+> stream.
 > *Serves:* S14. *Verified by:* model.
 > *Follows from:* A9, A14.
 
@@ -1650,7 +1657,7 @@ Table 12.2. Operations of the local interface.
 | Member | Open a live channel stream on an own channel, write a chunk to it, end it | R-STR-8, R-STR-10 |
 | Member | Take a live channel stream named in an opening publication, read its chunks with their numbers, release it | R-STR-9 |
 | Member | Register an action handler | R-CALL-11 |
-| Member | Invoke an action, with a flag stating whether it is idempotent and optionally a request for a stream with its mode and initial credit | R-CALL-3, R-CALL-4, R-CALL-13 |
+| Member | Invoke an action, with a flag stating whether it is idempotent and optionally a request for a stream with the mode of each direction and the initial credit | R-CALL-3, R-CALL-4, R-CALL-13 |
 | Member | Reply to a call with a result code, an optional message and data, and, if it opens the requested stream, the initial credit | R-CALL-10, R-STR-4 |
 | Member | Write to a call stream, grant credit on it, end it, read its data and the credit the peer granted | R-STR-2, R-STR-4 |
 | Member | Begin and complete a root change on the device that becomes the new root device | R-MEM-11, R-MEM-12 |
@@ -2149,7 +2156,7 @@ Section 4.1:
 
 | ID | Decision | Rationale | Consequence of reversing it |
 | --- | --- | --- | --- |
-| D9 | A stream has two modes: ordered and lossy. | Every reference system has streaming with tolerated loss: isochronous transfers in USB and IEEE 1394, best-effort topics in DDS. Without it, live video and audio accumulate latency. | One mode remains, and live data must be sent as publications without retention. |
+| D9 | Each direction of a call stream has one of two modes: ordered and lossy. | Every reference system has streaming with tolerated loss: isochronous transfers in USB and IEEE 1394, best-effort topics in DDS. Without it, live video and audio accumulate latency. | One mode remains, and live data must be sent as publications without retention. |
 | D10 | The core does not know the data format or a "secret" class. | End-to-end argument: only the endpoints know what the data means. The source decides who reads a channel through key grants. | The format tag, the "secret" flag, and the "receive secrets" right return, with their checks. |
 | D11 | One application is one bus; there is no application identifier. | Least common mechanism: a shared service makes one process trusted by every program. | A shared service, client identification, and an application field in every address and permit return. |
 | D12 | Frame padding on the link and link liveness checks are left to the transport. | End-to-end argument and the hourglass model: the core is narrow; the transport knows the properties of the link. | A padding field appears in the frame and a timer event appears in the core. |

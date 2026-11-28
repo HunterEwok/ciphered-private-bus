@@ -170,8 +170,9 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Stream | `Stream` | One capability with three uses: call stream, live channel stream, stored stream | Section 1.5 |
 | Call stream | `CallStream` | Bidirectional, opened by the reply to a call | R-STR-1 |
 | Call stream chunk | `StreamChunk` | One binary frame | R-STR-2, B.7 |
-| Ordered mode | `StreamMode::Ordered` | `stream_mode = 1` | R-STR-3, B.6 |
-| Lossy mode | `StreamMode::Lossy` | `stream_mode = 2` | R-STR-3, B.6 |
+| Mode of a direction | `mode_out`, `mode_in` | Each direction of a call stream has its own mode | R-STR-3, B.6 |
+| Ordered mode | `StreamMode::Ordered` | Value 1 | R-STR-3, B.6 |
+| Lossy mode | `StreamMode::Lossy` | Value 2 | R-STR-3, B.6 |
 | Credit | `credit` | How many bytes the peer may send | R-STR-4 |
 | Chunk direction | `dir` | From the commander or from the target | R-STR-2 |
 | Channel stream | `ChannelStream` | One-way, from a source to the readers of a channel, opened by a publication | R-STR-8 |

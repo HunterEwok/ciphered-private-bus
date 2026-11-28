@@ -500,7 +500,7 @@ An envelope `[body, sig]`, signed by the device key, the user-presence key, or t
 | 6 | `gen` | uint | ≤ 6 | |
 | 7 | `cp_no` | uint | ≤ 6 | |
 | 8 | `epoch` | uint | ≤ 6 | The target's sealing key epoch |
-| 9 | `enc` | bstr | ≤ 5252 | HPKE info `cpb call seal v1`. Associated data: SHA-256 of the encoded map of fields 1..8 |
+| 9 | `enc` | bstr | ≤ 5254 | HPKE info `cpb call seal v1`. Associated data: SHA-256 of the encoded map of fields 1..8 |
 
 The command (`Command`) is sealed in `enc`:
 
@@ -508,10 +508,11 @@ The command (`Command`) is sealed in `enc`:
 | --- | --- | --- | --- |
 | 1 | `action` | uint | 1..64 |
 | 2 | `args` | bstr(≤ 4096) | Optional |
-| 3 | `stream_mode` | uint | Optional: a stream is requested. 1 ordered, 2 lossy |
-| 4 | `credit` | uint | The commander's initial credit in bytes, 1..2^32 - 1. Present exactly in mode 1 |
+| 3 | `mode_out` | uint | Optional: a stream is requested. The mode of the direction from the commander: 1 ordered, 2 lossy |
+| 4 | `mode_in` | uint | Present exactly when field 3 is. The mode of the direction from the target: 1 ordered, 2 lossy |
+| 5 | `credit` | uint | The commander's initial credit in bytes, 1..2^32 - 1, for the direction from the target. Present exactly when field 4 is 1 |
 
-Largest call: 5470 bytes (5.3 KiB) with an ES256 signature, and 13263 bytes if the call is signed by a
+Largest call: 5472 bytes (5.3 KiB) with an ES256 signature, and 13265 bytes if the call is signed by a
 post-quantum root key. The call identifier `call_id` is `SHA-256(encode(body))`.
 
 ### Reply (`Reply`)
@@ -533,8 +534,8 @@ Reply plaintext:
 | 1 | `code` | uint | Required, 0..65535 (R-CALL-11). Result code, 0 means executed |
 | 2 | `msg` | tstr ≤ 256 bytes | Optional |
 | 3 | `data` | bstr(≤ 4096) | Optional |
-| 4 | `stream_id` | uint | Optional: a stream is open, in the mode the command asked for |
-| 5 | `credit` | uint | The target's initial credit in bytes, 1..2^32 - 1. Present exactly when field 4 is and the mode is ordered |
+| 4 | `stream_id` | uint | Optional: a stream is open, in the modes the command asked for |
+| 5 | `credit` | uint | The target's initial credit in bytes, 1..2^32 - 1. for the direction from the commander. Present exactly when field 4 is and that direction is ordered |
 | 6 | `next_nonce` | bstr(16) | The value of the slot when the reply is sent; absent if the slot was erased since the call (R-CALL-5) |
 
 Bus result codes: 0 executed, 1 no right, 2 denied by the user, 3 bad arguments, 4 action not served,
@@ -664,7 +665,7 @@ Formulas:
 | Checkpoint | 5344 bytes, 5.2 KiB | 13137 bytes, 12.8 KiB | Fits |
 | Root change record | 8046 bytes, 7.9 KiB; 12078 bytes with a key of an unknown algorithm | unchanged | Fits |
 | Halt proof | 262 bytes | 15974 bytes, 15.6 KiB, for two root change records | Fits |
-| Call | 5470 bytes, 5.3 KiB | 13263 bytes, 13.0 KiB, if the call is signed by the root key | Fits |
+| Call | 5472 bytes, 5.3 KiB | 13265 bytes, 13.0 KiB, if the call is signed by the root key | Fits |
 | Publication | 4452 bytes, 4.3 KiB | unchanged | Fits |
 | Device proof | 2711 bytes | unchanged | Fits |
 | Key grant, sealing key claim, join request | up to 1744 bytes | unchanged | Fits |

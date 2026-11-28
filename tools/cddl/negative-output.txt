@@ -1,8 +1,9 @@
 Passport, 129 permits                    encoder refused
 Get root change with device              rejected
 Get passport by number 0                 rejected
-Command lossy with credit                rejected
-Command ordered without credit           rejected
+Command lossy from the target with credit rejected
+Command ordered from the target without credit rejected
+Command with one mode                    rejected
 Refusal code 1 with nonce                rejected
 Hello version 0                          rejected
 Hello version 65536                      rejected
@@ -20,7 +21,7 @@ DeviceProof claim with content hash      rejected
 gen 0                                    rejected
 RootChange of generation 1               rejected
 RelayRefusal code 5                      rejected
-Call enc 5249                            rejected
+Call enc 5251                            rejected
 PubContent stream key without secret     rejected
 PubContent stream secret 31 bytes        rejected
 Checkpoint with 33 invitations           rejected

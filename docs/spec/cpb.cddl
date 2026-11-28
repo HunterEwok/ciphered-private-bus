@@ -143,10 +143,11 @@ NonceRequest = {0: 24, 1: bus-id, 2: device-id, 3: device-id, * ext}
 Nonce        = {0: 25, 1: bus-id, 2: device-id, 3: device-id, 4: nonce16, * ext}
 
 CallBody = {1: bus-id, 2: hash32, 3: device-id, 4: device-id, 5: nonce16,
-            6: seq, 7: seq, 8: seq, 9: bstr .size (1139..5248), * ext}  ; X-Wing ct || AEAD(Command)
+            6: seq, 7: seq, 8: seq, 9: bstr .size (1139..5250), * ext}  ; X-Wing ct || AEAD(Command)
 Command  = {1: 1..64, ? 2: bstr .size (1..4096), ? stream-req}
-stream-req = ( (3: 1, 4: credit)         ; ordered, with the initial credit
-             // (3: 2) )                  ; lossy, no credit
+stream-req = ( (3: 1 / 2, 4: 1, 5: credit)  ; 3: mode from the commander, 4: mode from the
+             // (3: 1 / 2, 4: 2) )        ; target; 1 ordered, 2 lossy. 5: the commander's
+                                          ; initial credit, exactly when 4 is ordered
 Call     = [CallBody, signature]
 CallMsg  = {0: 26, 1: bstr .cbor Call}
 

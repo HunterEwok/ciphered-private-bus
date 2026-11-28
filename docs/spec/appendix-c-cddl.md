@@ -72,12 +72,12 @@ bounds them, and the headroom shows how much room they have.
 | --- | --- | --- | --- | --- |
 | `HaltProof`, two root change records | 15974 | 2 | 7 | 410 |
 | `HaltProof`, two checkpoints with a post-quantum root signature | 15848 | 2 | 7 | 536 |
-| `Call`, signed by a post-quantum root key | 13263 | 2 | 9 | 3121 |
+| `Call`, signed by a post-quantum root key | 13265 | 2 | 9 | 3119 |
 | `Checkpoint`, post-quantum root signature | 13137 | 3 | 32 | 3247 |
 | `Passport`, post-quantum root signature | 12670 | 4 | 128 | 3714 |
 | `RootChange` naming a key of an unknown algorithm, 4096 bytes | 12078 | 3 | 4 | 4306 |
 | `RootChange` | 8046 | 3 | 4 | 8338 |
-| `Call` | 5470 | 2 | 9 | 10914 |
+| `Call` | 5472 | 2 | 9 | 10912 |
 | `Checkpoint` | 5344 | 3 | 32 | 11040 |
 | `Passport` | 4877 | 4 | 128 | 11507 |
 | `Reply` | 4525 | 1 | 6 | 11859 |
@@ -99,7 +99,7 @@ bounds them, and the headroom shows how much room they have.
 | Other unsigned messages: `Nonce`, `NonceRequest`, `Auth`, `NotFound`, `ChunkGet`, `RelayRefusal`, `Get`, `IntroAbort` | 6 to 93 | 1 | ≤ 6 | > 16290 |
 
 Sealed bodies are decoded separately, with their own depth count: reply plaintext 4395 bytes,
-publication content 4214, command 4112, and the sealed body of an introduction request 275; the depth
+publication content 4214, command 4114, and the sealed body of an introduction request 275; the depth
 is at most 2. The deepest structure of the format is the passport: triple, `rest`, permit list,
 permit, depth 4. The longest lists hold 128 items: the permits of a passport and the version list of
 `Hello`. A signed object is nested inside another object at most two levels deep: an introduction
@@ -145,9 +145,9 @@ obvious from the tables of Appendix B; each is stated with its reason.
 2. **Channel key generation is bounded.** It is in the range 1 .. 2^31 - 1 of Section 13.1 of the
    requirements specification. A channel key changes only on the events of R-CH-5; these do not happen
    more than once a second, and 2^31 seconds is 68 years.
-3. **Stream credit has one encoding and a bound.** In `Command`, the stream request is two fields,
-   3 `stream_mode` and 4 `credit`. Credit is written only in ordered mode and only when greater than
-   zero; otherwise the field is absent, as in `Reply`. The bound is 1 .. 2^32 - 1, the width of the
+3. **Stream credit has one encoding and a bound.** In `Command`, the stream request names the mode of
+   each direction, 3 `mode_out` and 4 `mode_in`, and 5 `credit`. Credit is written only for an ordered
+   direction and only when greater than zero; otherwise the field is absent, as in `Reply`. The bound is 1 .. 2^32 - 1, the width of the
    `credit` field in the chunk header: one quantity has one width.
 4. **A stored stream is bounded by its chunk count.** The count is in 1 .. 2^31 - 1, because the
    4-byte chunk number is the AEAD nonce and must not repeat (R-KEY-9). Every chunk but the last
@@ -188,8 +188,8 @@ key is absent.
 ## C.4. Negative Examples
 
 Negative examples show that the schema actually rejects something. The schema rejects: a `Get` for a
-root change record with an extra field and a `Get` for passport number 0; a lossy-mode command with
-credit and an ordered one without; a code 1 refusal carrying a nonce; versions 0 and 65536 in a hello;
+root change record with an extra field and a `Get` for passport number 0; a command with credit for a lossy direction, one without
+credit for an ordered direction, and one that names a single mode; a code 1 refusal carrying a nonce; versions 0 and 65536 in a hello;
 a hello without the streams field; a `LinkInit` with context 3; an unknown critical field; a root
 change halt proof with one signature; a device proof of a sealing key claim carrying a content hash;
 generation 0 and a root change record of generation 1; relay refusal code 5; a call `enc` one byte

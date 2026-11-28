@@ -2147,18 +2147,22 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Channel streams held per node | 0 .. 256 | 8 | A held channel stream takes about 128 bytes of state in the classical suite and about 1.4 KiB in the post-quantum suite: the stream key, the cipher key, and the highest chunk number. It also holds one chunk that the application has not yet taken, up to 16 KiB by the format, so the smallest participant (R-LIM-4) sets a lower number. 0 is allowed for devices without channel streams. | Chosen |
 | Stored stream fetch window | 1 .. what the core memory holds | 4 chunks | Each chunk of the window occupies one chunk of core memory. Four chunks of the default size are 16 KiB, as the initial stream credit, so the link does not idle during one round trip. | Chosen |
 | Chunk, including header | up to 16384 bytes | 4096 bytes | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. A chunk of a stored stream other than the last carries at least 1024 bytes of ciphertext, so a source cannot make readers and relays serve millions of tiny chunks (Appendix B, Section B.7). A chunk of a channel stream also carries the signature of the stream key, 64 or 2420 bytes: at the default a chunk holds 3954 bytes of data in the classical suite and 1598 in the post-quantum suite, and the smallest stored stream chunk other than the last is 1150 and 3506 bytes. Starting value pending measurement. | Chosen |
-| Initial stream credit | up to 1 MiB | 16 KiB | The recipient grants credit and must have that much memory. 64 KiB consumed all the memory of the smallest participant. 16 KiB is four chunks, so the link does not idle during one round trip. | Computed; default chosen |
+| Initial stream credit | up to 1 MiB | 16 KiB | The recipient grants credit and must have that much memory. 64 KiB would take half of the memory of the smallest participant. 16 KiB is four chunks, so the link does not idle during one round trip. | Computed; default chosen |
 | Content padding buckets | chosen by the sender | 64, 256, 1024, 4096 | The source chooses the buckets; the recipient does not care. A factor of four leaves the relay four size classes and inflates content at most fourfold. A factor of two would give eight classes and twofold inflation. | Chosen |
 | Join requests kept per signing member | 1 .. 16 | 4 | On the member that prepared them until the introduction ends, and on the root device until the owner answers (R-JOIN-7). A new request of a member evicts that member's oldest one. Devices are added one at a time; four leaves room for a few that wait for the owner. | Chosen |
 | "Reset nonces" period | set by the host | 30 s | The longest delay with which a network adversary can deliver an intercepted call. It cannot be made shorter without cost: a nonce issued just before a reset is lost, and the share of such refusals equals the round-trip time divided by the period; at 0.3 s that is 1%. | Chosen |
 | "Rotate key epoch" period | set by the host | 24 h | A compromise of a device discloses the messages sealed to the epochs it retains, that is, of the last few periods (R-KEY-4). One claim per device per day is negligible traffic, and a device that sleeps longer loses nothing: senders seal to the newest claim they know. Starting value. | Chosen |
 | Relay quotas for a bus and for one member of it | set by the relay | none | Local to the relay (R-REL-4); a relay that will not hold the control-plane objects of a bus does not serve it (N3). | Chosen |
 
-The memory of the smallest participant, "on the order of 64 KiB" in R-LIM-4, is an estimate, not a
-computation: 16 KiB for the frame, the rest for X-Wing, signature verification, and state. A root change
-record is verified in place in the frame buffer, without a copy. The figure is to be confirmed by
-measurement on a microcontroller, in each signature suite, by gate G4. If it is not confirmed, this number changes; the format
-does not.
+The memory of the smallest participant, 128 KiB in R-LIM-4, is chosen: a quarter of the 520 KiB of
+memory of the reference device [ESP32], which leaves the rest to the network stack and the
+application. The frame and the records for which R-CORE-4 sets memory aside (the root change
+record, the checkpoint with one page, the own passport, the bus keys, and the largest halt proof)
+take at their largest 60 KiB in the classical suite and 72 KiB in the post-quantum suite; the rest
+is for X-Wing, signature verification, and state. A root change record is verified in place in the
+frame buffer, without a copy. The figure is to be confirmed by measurement on the reference device,
+in each signature suite, by gate G4. If it is not confirmed, this number changes; the format does
+not.
 
 The numbers in verification methods (100 instances per process, 1000 buses per relay) are not
 constants: they are test sizes sufficient to expose a shared resource that grows with the number of
@@ -2185,8 +2189,9 @@ instances.
 > *Serves:* P12. *Verified by:* test.
 > *Follows from:* A2, C5.
 
-> **R-LIM-4.** The smallest full participant is a 32-bit microcontroller with memory for the bus on the
-> order of 64 KiB. A weaker device connects through a gateway node and is not itself a node.
+> **R-LIM-4.** The smallest full participant is a 32-bit microcontroller of the class of the ESP32,
+> which gives the bus 128 KiB of its memory, in either signature suite. A weaker device connects
+> through a gateway node and is not itself a node.
 > *Serves:* scope. *Verified by:* build and run on a microcontroller.
 > *Origin:* project requirement.
 
@@ -2518,6 +2523,7 @@ a later revision or to the resulting RFC is a format change recorded in the chan
   Interoperability Wire Protocol (DDSI-RTPS)", Version 2.5, 2022.
 - **[DEMERS]** Demers, A., Keshav, S., and S. Shenker, "Analysis and Simulation of a Fair Queueing
   Algorithm", ACM SIGCOMM, 1989.
+- **[ESP32]** Espressif Systems, "ESP32 Series Datasheet".
 - **[ITF]** Informal Systems, "The Informal Trace Format", Apalache documentation.
 - **[KANI]** The Kani Rust Verifier, https://github.com/model-checking/kani.
 - **[QUINT]** Informal Systems, "Quint: a specification language based on the temporal logic of

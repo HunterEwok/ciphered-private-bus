@@ -810,10 +810,10 @@ reader once; after that, publications are encrypted under this key and carry not
 
 | Object | Part | Visible to | Contains |
 | --- | --- | --- | --- |
-| Key grant | Header | Everyone, including relays | Bus, source device, channel key generation, source checkpoint number, channel label, request nonce if the grant answers a key request, reader and the epoch of its sealing key, channel key commitment. |
+| Key grant | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation, floor of the source, channel label, request nonce if the grant answers a key request, reader and the epoch of its sealing key, channel key commitment. |
 | Key grant | Wrapped key | Everyone; only the reader can open it | The channel key, sealed to this reader. |
 | Key grant | Signature | Everyone | Source signature over the header hash and the wrapped-key hash. |
-| Publication | Header | Everyone, including relays | Bus, source device, channel key generation and publication number, source checkpoint number, channel label, channel key commitment, retention depth, size, and, if the publication opens a stored stream, the chunk count of the stream. |
+| Publication | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation and publication number, channel label, channel key commitment, retention depth, padded size, and, if the publication opens a stored stream, the chunk count of the stream. |
 | Publication | Content | Channel key holders only | Channel number, flags, data, padding, and, if the publication opens a stream, the stream key and the stream secret (R-STR-8). |
 | Publication | Signature | Everyone | Source signature over the header hash and the hash of the encrypted content. |
 
@@ -826,11 +826,15 @@ distinguishes channels by it but does not know which channel it is.
 > channel). The key commitment is `HKDF(K, "cpb chan commit v1")`, 32 bytes. The commitment serves as the
 > name of the key in headers.
 > *Serves:* S3. *Verified by:* Tamarin, vectors.
+> *Follows from:* A10.
 
-> **R-CH-2.** The source grants K to each reader in a separate signed message: HPKE sealing of K to the
-> reader's sealing key, with the hash of the grant header as associated data. A reader that opened K MUST
-> check the commitment. The format does not limit the number of readers of a channel.
-> *Serves:* S1, S3. *Verified by:* Tamarin, vectors.
+> **R-CH-2.** The source grants K to each reader in a separate signed message: HPKE sealing of K to
+> the reader's sealing key, with the hash of the grant header as associated data. A reader that opened
+> K MUST check the commitment. The grant header carries the floor of the source: the lowest
+> publication number of the channel that the source retains, or its next publication number if it
+> retains none (R-CH-9). The format does not limit the number of readers of a channel.
+> *Serves:* S1, S3, S12. *Verified by:* Tamarin, vectors, model.
+> *Follows from:* A7, A10, A11.
 
 > **R-CH-3.** The content key is derived from K and the publication header hash. The header contains
 > the publication number, so every publication has its own key. Content is encrypted with nonce zero.
@@ -838,22 +842,28 @@ distinguishes channels by it but does not know which channel it is.
 > *Follows from:* A10.
 
 > **R-CH-4.** The source signature covers the header hash and the hash of the encrypted content; for a
-> grant, the header hash and the wrapped-key hash. A message without a valid signature MUST be rejected
-> before decryption. Publications and grants are not modified in transit.
-> *Serves:* S2, S15. *Verified by:* Tamarin, relay test.
+> grant, the header hash and the wrapped-key hash. A message without a valid signature MUST be
+> rejected before decryption. After decryption the recipient MUST check that the channel label in the
+> header is the label of the bus, the source, and the channel number in the content (Section 9.1), and
+> reject the publication otherwise: the channel a publication belongs to is then covered by the
+> source's signature and not only by the cipher that every reader can compute. Publications and grants
+> are not modified in transit.
+> *Serves:* S2, S15. *Verified by:* Tamarin, relay test, vectors.
+> *Follows from:* A2, A11.
 
-> **R-CH-5.** The source MUST generate a new channel key and grant it before the next publication if: a
-> reader of the channel is no longer valid under the source's checkpoint; the application removed a
-> reader; the application asked for a new key (R-CH-6); the host signalled "rotate key epoch"; or the
-> key did not survive a reboot of the source. A
-> removed reader does not receive the new key. When a device leaves the readers, the source marks every
-> own channel that has a key for rotation in the same event and persists the mark (R-CORE-5, R-CORE-7):
-> after a reboot it no longer knows whom it granted the key, so the condition cannot be recomputed.
-> While the mark is set, the source grants the marked key to no one; a grant waits for the new key.
-> Setting the mark ends every live channel stream of the channel (R-STR-10).
-> The source persists the readers still to be granted the new key until each grant is sent, so a reboot
-> between the new key and its grants does not skip them (R-CORE-5).
+> **R-CH-5.** The source sets the rotation mark on a channel that has a key when: a reader of the
+> channel is no longer valid under the source's checkpoint; the application removed a reader; the
+> application asked for a new key (R-CH-6); or the host signalled "rotate key epoch". When a device
+> leaves the readers, the source marks every own channel that has a key in the same event. The mark is
+> persisted (R-CORE-5): after a reboot the source no longer knows whom it granted the key, so the
+> condition cannot be recomputed. While the mark is set, the source grants the marked key to no one
+> and publishes nothing under it. Setting the mark ends every live channel stream of the channel
+> (R-STR-10). Before its next publication or grant in a marked channel the source generates a new key,
+> raises the key generation, clears the mark, and grants the new key to the readers; a removed reader
+> does not receive it. The source persists the readers still to be granted the new key until each
+> grant is sent, so a reboot between the new key and its grants does not skip them.
 > *Serves:* S5. *Verified by:* model, Tamarin.
+> *Follows from:* A1, A2, A10, A14.
 
 > **R-CH-6.** The source grants the current channel key to a new reader. With it the reader gains access
 > to the retained publications under this key. If the application does not want that, it asks for a new
@@ -861,11 +871,13 @@ distinguishes channels by it but does not know which channel it is.
 > is granted only the new key. Publications retained under the old key are not published again under
 > the new one.
 > *Serves:* S1. *Verified by:* model.
+> *Follows from:* A10.
 
 > **R-CH-7.** A reader erases the previous channel key once it has accepted the next one and has no
 > unprocessed publications under the previous one left. A compromised reader discloses only publications
 > under the keys it still holds.
 > *Serves:* S1. *Verified by:* storage test, model.
+> *Follows from:* A14.
 
 > **R-CH-8.** The source keeps two numbers per channel. The channel key generation increases with every
 > new key. The publication number increases with every publication of the channel and is not reset when
@@ -876,40 +888,47 @@ distinguishes channels by it but does not know which channel it is.
 > them (as with a PostgreSQL sequence cache). This removes one flash write per publication. A grant
 > carries the generation; a publication carries the generation and the number.
 > *Serves:* S12. *Verified by:* model, power loss.
+> *Follows from:* A1, A2, A6.
 
-> **R-CH-9.** For every channel whose key it holds, the recipient stores the highest accepted generation,
-> the highest accepted publication number, and the window floor. It MUST accept a grant only with a
-> generation not less than its own; at equal generation the commitment MUST match. It MUST accept a
-> publication only under a key it holds, and only with a number greater than its highest, or with a
-> number in the window [floor, highest] if it does not currently hold that publication. The floor starts
-> at 1 and only rises: when publications leave the retained ones because the depth is exceeded
-> (R-CH-11), the floor moves to the lowest retained number, and a clearing publication moves it above
-> its own number (R-CH-10). Losing the retained publications in a reboot does not move it, so a
-> publication that once left the window is never accepted again. At depth 0 there is no window, and a
-> publication of depth 0 is accepted only as a new one. A rebooted recipient thus refills its retained
-> publications, and a repeat of an already accepted one changes nothing, as in the DDS/RTPS reader
-> history cache [DDS-RTPS]. These values change
-> only after full verification and decryption. A publication under a key the recipient does not hold is
-> dropped, changes no state, and, if the application has subscribed to the channel (R-CH-19), triggers
-> one key request per channel (R-CH-18). Whoever sends or
-> forwards a grant follows it immediately with the retained publications of the channel (R-CH-11), so
-> what was dropped arrives again. The core has no choice between "hold or drop": the reaction is single.
-> A channel record is not evicted while the recipient holds the channel key (R-CORE-4) and is erased
-> together with the key.
+> **R-CH-9.** For every channel whose key it holds, the recipient stores the highest accepted key
+> generation, the highest accepted publication number, and the floor. It MUST accept a grant only with
+> a generation not less than its own; at equal generation the commitment MUST match. The floor only
+> rises. It starts at the floor in the first grant the recipient accepts, and every accepted grant
+> raises it to the floor that grant carries. The recipient MUST accept a publication only under a key
+> it holds, and only with a number greater than its highest, or with a number in the window from the
+> floor to the highest if it does not currently hold that publication. Accepting a publication with
+> number n and depth d as a new one raises the floor to n - d + 1; for depth 0 that is above n, so a
+> publication of depth 0 is accepted only as a new one. The floor also rises to the lowest number the
+> recipient retains when its memory holds fewer publications than the depth (R-CH-10). Losing the
+> retained publications in a reboot does not move the floor, so a publication that once left the
+> window is never accepted again, and a rebooted recipient refills its retained publications, as the
+> reader history cache of DDS/RTPS does [DDS-RTPS]. A repeat of a publication the recipient holds
+> changes nothing. The three values change only after full verification and decryption, and are
+> persisted before the publication is delivered (R-CORE-7). A publication under a key the recipient
+> does not hold is dropped, changes no state, and, if the application has subscribed to the channel
+> (R-CH-19), triggers one key request per channel (R-CH-18). Whoever sends or forwards a grant follows
+> it immediately with the retained publications of the channel (R-CH-11), so what was dropped arrives
+> again. The core has no choice between "hold or drop": the reaction is single. A channel record is
+> not evicted while the recipient holds the channel key (R-CORE-4) and is erased together with the
+> key.
 > *Serves:* S12. *Verified by:* model, power loss.
+> *Follows from:* A1, A2, A6.
 
-> **R-CH-10.** Channel retention is set by a single number in the publication header, the depth: from 0
-> to the limit of the format (Appendix B). There are no separate modes: "no retention" is depth 0,
-> "latest" is depth 1, "log of N" is depth N. The profile bounds only the depth a node uses as a source.
-> A recipient or relay MUST accept a publication of any depth the format allows; if its memory holds
-> fewer than N publications of the channel, it retains as many of the latest as it holds, and the
-> window floor follows what it retains (R-CH-9, R-CORE-4). At depth 1 or more, a publication without data that opens no stream clears the
-> channel at the recipient and at the relay. A clearing publication accepted in the window clears the
-> publications up to its own number, and the floor moves above it. A clearing publication and a
-> publication of depth 0 are never retained. The depth of the latest accepted publication of the channel
-> governs: when it decreases, the excess old publications are deleted immediately; the depth of a
-> publication accepted in the window does not change it.
+> **R-CH-10.** Channel retention is set by a single number in the publication header, the depth: from
+> 0 to the limit of the format (Appendix B). There are no separate modes: "no retention" is depth 0,
+> "latest" is depth 1, "log of N" is depth N. The profile bounds only the depth a node uses as a
+> source. A recipient or relay MUST accept a publication of any depth the format allows; if its memory
+> holds fewer than N publications of the channel, it retains as many of the latest as it holds. The
+> depth of the latest accepted publication of the channel governs: when it decreases, the excess old
+> publications are deleted immediately; the depth of a publication accepted in the window does not
+> change it. A publication of depth 0 is never retained. At depth 1 or more, a publication without
+> data that opens no stream clears the channel: a recipient that accepts it deletes the retained
+> publications of the channel with lower numbers and raises the floor to its number. The clearing
+> publication itself is retained like any other. A relay does not know that a publication clears,
+> because the absence of data is inside the ciphertext, and it does not need to: it retains by depth
+> alone.
 > *Serves:* S12. *Verified by:* model.
+> *Follows from:* A1, A8, A17.
 
 > **R-CH-11.** At depth N ≥ 1 the source, the recipient, and the relay retain the N latest publications
 > of the channel in number order. At depth 1 a new publication replaces the previous one. A holder, that
@@ -921,31 +940,29 @@ distinguishes channels by it but does not know which channel it is.
 > the core has the host delete the chunks, and when the core starts, it has the host delete every
 > stored chunk, because no retained publication survived the reboot.
 > *Serves:* S12. *Verified by:* model.
+> *Follows from:* A8, A9.
 
 > **R-CH-12.** Depth 0: a relay forwards the publication only to connected readers and does not retain
 > it. The recipient delivers it to the application and does not retain it.
 > *Serves:* S15. *Verified by:* relay model.
+> *Follows from:* A8.
 
-> **R-CH-13.** A recipient MUST accept publications and grants only from a valid member (R-MEM-2) with the
-> publish right. For channel 0 this right is not required, and the recipient computes its label itself.
-> The source grants a channel key only to a valid member with the read right, and a recipient without
-> this right MUST reject the grant.
-> *Serves:* S4, S16. *Verified by:* model.
+> **R-CH-13.** A recipient MUST accept publications and grants only from a valid member (R-MEM-2) with
+> the publish right. The source grants a channel key only to a valid member with the read right, and a
+> recipient without this right MUST reject the grant. When a source is no longer valid under a node's
+> checkpoint, the node in the same event erases what it holds of that source: the channel keys and
+> channel records, the retained publications and their stored chunks, and the pending key requests; it
+> ends the fetches and live streams of that source's channels with a reason. The subscriptions stay:
+> they are the application's, and when the device is valid again, for example under a passport with
+> changed rights (R-MEM-4), the node sends its key requests anew (R-CH-18).
+> *Serves:* S4, S5. *Verified by:* model.
+> *Follows from:* A1, A5, A6.
 
 > **R-CH-14.** Content is padded to a padding bucket. The source chooses the buckets; the defaults are in
 > Section 13. The reader's core does not check the buckets. Data plus padding MUST NOT exceed 4096 bytes,
 > and the padding MUST consist of zero bytes; otherwise the publication MUST be rejected.
 > *Serves:* L5. *Verified by:* vectors.
-
-> **R-CH-16.** Channel numbers 0..15 are reserved for the bus itself. Channel 0 is the node info: an
-> ordinary encrypted channel to which any valid member may publish. Its readers are all valid members
-> with the read right. The content of a channel 0 publication is `NodeInfo` (Appendix B, Section B.5).
-> The core publishes it itself: the node name is taken from enrollment and changed by the "set node
-> name" operation (R-API-2). A node reads the node info of a member like any other channel, by
-> subscribing to it (R-CH-19). Numbers 1..15 are reserved. Sealing key claims and join requests are not channel
-> traffic; they are control-plane objects (Section 4). The application cannot publish to these channels
-> through the local interface.
-> *Serves:* S16. *Verified by:* interface test.
+> *Follows from:* A8.
 
 > **R-CH-17.** Data is up to 4096 bytes inside the publication. A larger payload is carried by a
 > stored stream that the publication opens (R-STR-12). The core does not parse data and does not know
@@ -953,20 +970,25 @@ distinguishes channels by it but does not know which channel it is.
 > *Serves:* R-ARC-2. *Verified by:* code review.
 > *Follows from:* A3, A9.
 
-> **R-CH-18.** A reader that has no valid channel key (the wrapped key is sealed to an erased epoch, the
-> key is lost, or the subscription is new) sends the source a key request: bus, source device, reader,
-> channel label, current sealing key epoch, 16 random bytes, device key signature. The source answers
-> with a grant of the current key carrying these bytes in its header, if the reader is still a reader of
-> the channel. The request is a control-plane object: a relay keeps one request per pair (reader,
-> channel label) and delivers it to the source when it connects.
+> **R-CH-18.** A reader that has no valid channel key (the wrapped key is sealed to an erased epoch,
+> the key is lost, or the subscription is new) sends a key request on every link: bus, source device,
+> reader, channel label, current sealing key epoch, 16 random bytes, device key signature. The source
+> answers with a grant of the current key carrying these bytes in its header, if the reader is still a
+> reader of the channel; a grant that carries the bytes of the reader's own request was made after the
+> request, so its floor is fresh (L8). The request is a control-plane object: a relay keeps one
+> request per pair (reader, channel label), delivers it to the source when it connects, and at once
+> serves the reader the grant and the retained publications it holds for it (R-REL-3).
 > *Serves:* S1, S12, S13. *Verified by:* model, Tamarin.
+> *Follows from:* A1, A10.
 
 > **R-CH-19.** A node MUST accept a key grant only for a pair (source, channel) to which its
-> application has subscribed. Any other grant is dropped and changes no state. When the application
-> subscribes, the node sends the key request (R-CH-18). When the application unsubscribes, the node
-> erases the channel key and the channel record. The memory a node spends on channels is thus bounded
-> by what its own application asked for: no member can fill another node's memory with grants.
+> application has subscribed; it computes the label of the pair itself and compares it with the label
+> in the grant. Any other grant is dropped and changes no state. When the application subscribes, the
+> node sends the key request (R-CH-18). When the application unsubscribes, the node erases the channel
+> key and the channel record. The memory a node spends on channels is thus bounded by what its own
+> application asked for: no member can fill another node's memory with grants.
 > *Serves:* S14. *Verified by:* model, low-memory test.
+> *Follows from:* A9, A14.
 
 The cost of this design compared with a key per publication: a reader stores 32 bytes per channel, and
 a compromised reader discloses the publications of the channel since the last key rotation. The gain: a
@@ -996,40 +1018,55 @@ has not yet consumed.
 > **R-CALL-1.** A nonce slot exists per pair (commander, target), is kept in RAM only, and holds 16
 > random bytes.
 > *Serves:* S10. *Verified by:* Tamarin, model.
+> *Follows from:* A6.
 
 > **R-CALL-2.** The call body contains: the bus, the hash of the signing key, the commander device, the
 > target, the nonce, the commander's root generation and checkpoint number, the epoch of the target's
 > key, and the sealed command. The signature covers the whole body.
 > *Serves:* S10. *Verified by:* Tamarin.
+> *Follows from:* A2, A11.
 
 > **R-CALL-3.** The command contains the action number 1..64, the arguments, and, if the commander
-> requests a stream, the stream mode and the commander's initial credit. It is sealed with HPKE to the
-> target's key; the other body fields are associated data.
+> requests a stream, the stream mode and, in ordered mode, the commander's initial credit. It is
+> sealed with HPKE to the target's key; the other body fields are associated data.
 > *Serves:* S1, S10. *Verified by:* Tamarin.
+> *Follows from:* A10, A11.
 
-> **R-CALL-4.** The target MUST execute the action only if the nonce matched the slot and the signing key
-> has the right to this action under the target's passport. The class of an action is the target's:
-> it comes from the permits in the target's passport, never from the call. An automatic action is signed
-> by the commander's device key. A confirmation-class action is signed by the commander's user-presence
-> key or by the root key. The root key has the right to every action; the device and user-presence keys
-> of the root device have only the rights the target's passport gives that device.
+> **R-CALL-4.** The target MUST execute the action only if the nonce matched the slot and the signing
+> key has the right to this action under the target's passport. The class of an action is the
+> target's: it comes from the permits in the target's passport, never from the call. An action that a
+> permit names in both of its sets is of the confirmation class. An automatic action is signed by the
+> commander's device key. A confirmation-class action is signed by the commander's user-presence key
+> or by the root key. The root key has the right to every action; the device and user-presence keys of
+> the root device have only the rights the target's passport gives that device. The commander's core
+> chooses the signing key from the target's passport, which it holds or requests (R-MEM-7): the device
+> key for an automatic action, the user-presence key for a confirmation-class action, and, on the root
+> device only and only for an action the permits do not give this device, the root key. If none
+> applies, the core refuses the operation with a result code and sends nothing.
 > *Serves:* S10. *Verified by:* Tamarin, model.
+> *Follows from:* A1, A5, A14.
 
-> **R-CALL-5.** A matched nonce MUST be erased before the action is executed. One nonce executes at most
-> one action.
+> **R-CALL-5.** On a match the target MUST, before the action is executed, replace the value of the
+> slot with fresh random bytes. One nonce therefore executes at most one action, and the slot is never
+> empty: the reply carries the value the slot holds when the reply is sent. If the slot was erased
+> between the call and the reply (R-CALL-7, R-CALL-8), the reply carries no next nonce, and the
+> commander starts its next call with a nonce request.
 > *Serves:* S10. *Verified by:* model.
+> *Follows from:* A1, A6.
 
 > **R-CALL-6.** On a nonce mismatch the slot MUST NOT change. The answer to a mismatch requires neither
 > decapsulation nor a signature from the target. If there is no slot for the commander, the answer is
 > that to a nonce request: the slot is created under the conditions of R-CALL-7, so a call that a reset
 > made stale costs one round trip, not two.
 > *Serves:* S14. *Verified by:* model, load test.
+> *Follows from:* A14.
 
 > **R-CALL-7.** The target creates slots only for commander devices named in its passport and for the
 > root device named in the checkpoint. A call signed by the root key comes from the root device. A nonce
 > request from anyone else is not answered. When a device stops being a commander of the target (a new
 > passport of the target, or the device's revocation), its slot is erased in the same event.
 > *Serves:* S14. *Verified by:* model.
+> *Follows from:* A9, A14.
 
 > **R-CALL-8.** The host event "reset nonces" erases all slots. The host raises it from its own uptime
 > counter with the period set by the profile. A reboot erases the slots by itself. In the same event a
@@ -1037,11 +1074,13 @@ has not yet consumed.
 > starts with a nonce request: a held nonce older than the period has most likely been erased at the
 > target, and a call over it would end with the outcome unknown (R-CALL-13).
 > *Serves:* S10. *Verified by:* model (nondeterministic event), simulator.
+> *Follows from:* A6.
 
 > **R-CALL-9.** The reply is encrypted with a key exported from the HPKE context of this call ([RFC9180],
 > Section 5.3), with the hash of the call body as associated data. The reply carries no separate
 > signature: only the target can open the context.
 > *Serves:* S11. *Verified by:* Tamarin.
+> *Follows from:* A11.
 
 > **R-CALL-10.** The reply contains the result code, an optional message, data, and stream number, and
 > the next nonce. A reply that opens a stream also carries the target's initial credit. The open header
@@ -1050,17 +1089,21 @@ has not yet consumed.
 > unique). The relay routes the reply by it, and the commander finds its call by it. The execution
 > result is never sent outside the ciphertext.
 > *Serves:* S1, S11. *Verified by:* vectors.
+> *Follows from:* A10.
 
-> **R-CALL-11.** Result codes 0..255 belong to the bus, 256..65535 to the application. Bus codes: done,
-> no right, denied by the user, bad arguments, action not served, too many streams, streams not
-> carried (R-STR-7). A target reports a
-> halted bus with a halt proof (R-MEM-10), not with a result code.
+> **R-CALL-11.** Result codes 0..255 belong to the bus, 256..65535 to the application. The core of the
+> target sets: no right (R-CALL-4), action not served (no handler is registered for the action), too
+> many streams (R-STR-6), and streams not carried (R-STR-7). The handler of the application sets:
+> done, denied by the user, and bad arguments, or a code of its own. A target reports a halted bus
+> with a halt proof (R-MEM-10), not with a result code.
 > *Serves:* interface. *Verified by:* vectors.
+> *Follows from:* A1.
 
 > **R-CALL-12.** A relay informs the commander that the target is unreachable with its unsigned refusal
 > (Appendix B, `RelayRefusal`, code 5). The commander treats it as a hint and does not conclude from it
 > that the call was not executed.
 > *Serves:* L7. *Verified by:* interface test.
+> *Follows from:* A8.
 
 > **R-CALL-13.** There are two open refusals before decapsulation, and the target checks them in this
 > order: first "nonce mismatch" (carrying the current nonce), then "stale key epoch" (carrying the
@@ -1081,6 +1124,7 @@ has not yet consumed.
 > is accepted only if the attached claim is signed by the target's key and its epoch is strictly greater
 > than the one known to the commander.
 > *Serves:* S10. *Verified by:* model.
+> *Follows from:* A1, A6.
 
 ### 10.3. Stream Requirements
 
@@ -1094,12 +1138,19 @@ stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
 > *Serves:* S11. *Verified by:* Tamarin.
 > *Follows from:* A4, A11.
 
-> **R-STR-2.** A stream chunk contains: target and commander, a direction bit (from the commander or from
-> the target), the stream number, the chunk number, flags (data, credit, end), the amount of added credit
-> in bytes if the credit flag is set, and the ciphertext. Exactly one of the three flags is set, so every
-> chunk has one meaning; a chunk with any other combination closes the stream. The cipher nonce equals
-> the chunk number; the chunk header is associated data.
-> *Serves:* S1, S11. *Verified by:* vectors, Tamarin.
+> **R-STR-2.** A chunk of a call stream contains: target and commander, a direction bit (from the
+> commander or from the target), the stream number, the chunk number, flags (data, credit, end), the
+> amount of added credit in bytes if the credit flag is set, and the ciphertext. The cipher nonce
+> equals the chunk number; the chunk header is associated data. The target chooses the stream number
+> in the reply; it differs from the numbers of the streams the target has open with this commander. A
+> recipient first authenticates a chunk: a chunk of a stream it does not have, or one that fails
+> authentication, is dropped, changes no state, and causes no answer (R-STR-3). An authenticated chunk
+> that breaks a rule closes the stream: a flag combination other than exactly one of the three, a data
+> chunk without data, a credit chunk that adds nothing or appears in lossy mode, an amount of credit
+> without the credit flag, a credit total above the limit of the format, or a number the mode does not
+> allow (R-STR-3).
+> *Serves:* S1, S11. *Verified by:* vectors, Tamarin, model.
+> *Follows from:* A1, A2, A11.
 
 > **R-STR-3.** A stream is opened in one of two modes, named in the call. Ordered: the recipient MUST
 > accept a chunk only with a number one greater than the previous one; anything else closes the stream.
@@ -1111,21 +1162,27 @@ stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
 > causes no answer: there is no stream key to answer with, and an open refusal would let an outsider
 > probe which streams are alive.
 > *Serves:* S11. *Verified by:* model.
+> *Follows from:* A1.
 
-> **R-STR-4.** A sender MUST NOT send more data than the credit granted to it. Each direction has its own
-> credit. The commander's initial credit travels in the command, the target's initial credit in the
-> reply; after that each side adds credit with chunks carrying the credit flag. A chunk with its header
-> fits in one frame. Exceeding the credit closes the stream.
+> **R-STR-4.** In ordered mode a sender MUST NOT send more data than the credit granted to it. Each
+> direction has its own credit. The commander's initial credit travels in the command, the target's
+> initial credit in the reply; after that each side adds credit with chunks carrying the credit flag.
+> The reply opens the stream in the mode the command asked for; the target cannot change the mode. A
+> chunk with its header fits in one frame. Exceeding the credit closes the stream.
 > *Serves:* S14. *Verified by:* model.
+> *Follows from:* A9, A14.
 
-> **R-STR-5.** A stream is closed by an "end" chunk, by the host event "link down", by the event "reset
-> nonces" when there has been no traffic since the previous such event, by a halt of the bus, and by the
-> revocation of either party.
+> **R-STR-5.** A call stream is closed by an "end" chunk, by a chunk that breaks a rule (R-STR-2), by
+> the host event "link down", by the event "reset nonces" when there has been no traffic since the
+> previous such event, by a halt of the bus, by a root change (R-MEM-12), and when either party is no
+> longer valid under the node's checkpoint. The core reports the reason to the application.
 > *Serves:* S5, S8. *Verified by:* model.
+> *Follows from:* A1, A6.
 
 > **R-STR-6.** The number of open streams is bounded by the profile. Opening beyond the limit is
 > rejected with a result code, not by tearing down existing streams.
 > *Serves:* S14. *Verified by:* model.
+> *Follows from:* A9, A14.
 
 > **R-STR-7.** A relay forwards the chunks of a call stream without modification over links with
 > streams (R-REL-21) and does not store them. A call stream is opened only if the links at both of its

@@ -101,7 +101,11 @@ module core {
   type Intro = { kind: str, ik: int, gen: int, v: int, learned: bool }
   // One side of a link (R-ARC-7, R-REL-1): the host raised "link up", the
   // keys exist, the hello is complete, streams carried by this side.
-  type Link = { up: bool, init: bool, keyed: bool, ctx: int, done: bool, streams: bool, pstreams: bool }
+  // `lh` is the last hello received and `ans` whether a hello equal to it
+  // was answered since the last "reset nonces" (B.4 rule 4); `hs` counts the
+  // hellos sent since the last event or change (monitor only).
+  type Link = { up: bool, init: bool, keyed: bool, ctx: int, done: bool, streams: bool, pstreams: bool,
+                lh: Msg, ans: bool, hs: int }
   // An operation of the root device waiting for the root key (R-CORE-2).
   type Op = { kind: str, key: Key, rights: int, pres: bool, ik: int, pp: Pp }
 
@@ -181,7 +185,8 @@ module core {
   val NOIR: IReq = { ik: 0, gen: 0, v: 0, key: NOKEY, pres: false, ep: 0 }
   val NOJR: Join = { acc: NOKEY, gen: 0, v: 0, cpNo: 0, req: NOIR }
   val NOINTRO: Intro = { kind: "none", ik: 0, gen: 0, v: 0, learned: false }
-  val NOLINK: Link = { up: false, init: false, keyed: false, ctx: 0, done: false, streams: false, pstreams: false }
+  val NOLINK: Link = { up: false, init: false, keyed: false, ctx: 0, done: false, streams: false, pstreams: false,
+                       lh: BLANK, ans: false, hs: 0 }
   val NOGR: Grant = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, floor: 0, rdr: NOKEY, ep: 0 }
   val NOPUB: Pub = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, no: 0, depth: 0, clear: false, body: 0 }
   val NOKR: KReq = { rdr: NOKEY, g: 0, v: 0, src: "", ep: 0 }
@@ -675,7 +680,12 @@ module core {
   // Receive a hello with its Auth (R-REL-1, R-MEM-6; Appendix B, Section B.4).
   pure def onHello(d: str, n: Node, p: str, m: Msg): Out =
     val l = n.links.get(p)
-    val answer = sendTo(d, n, p, hello(d, n, p))
+    // B.4 rule 4: a hello that differs from the last one is always
+    // answered, one equal to it at most once between two "reset nonces";
+    // a member answers only a hello of its own generation (Table 12.3)
+    val same = m == l.lh
+    val answers = (not(same) or not(l.ans) or MUTANT == "hello_loop") and (m.g == n.gen or not(isMember(d, n)))
+    val answer = if (answers) sendTo(d, n, p, hello(d, n, p)) else Set()
     val cmp =
       (if (m.g == n.gen and m.rcV > 0 and n.rv > 0 and m.rcV != n.rv) sendTo(d, n, p, { ...msg("RootChange"), rc: rcOf(n) }) else Set())
         .union(if (m.g == n.gen and m.no == n.cp.no and m.cpSeen != n.cp and n.cp.no > 0) sendTo(d, n, p, { ...msg("Checkpoint"), cp: n.cp }) else Set())
@@ -685,8 +695,11 @@ module core {
         .union(if (m.g > n.gen) sendTo(d, n, p, { ...msg("Get"), x: 3 }) else Set())
     val peerKnown = validKey(n, m.key)
     val complete = isMember(d, n) and m.g == n.gen and m.cpSeen == n.cp and peerKnown and m.key.dev == p
-    val n2 = { ...n, links: n.links.set(p, { ...l, done: complete or l.done and peerKnown, pstreams: m.streams }) }
-    val ask = if (not(peerKnown)) sendTo(d, n, p, { ...msg("Get"), x: 1, key: m.key }) else Set()
+    val n2 = { ...n, links: n.links.set(p, { ...l, done: complete or l.done and peerKnown, pstreams: m.streams,
+                                            lh: m, ans: same and answers, hs: if (same) l.hs else 0 }) }
+    // only a hello of its own generation is verified, and only in a suite
+    // the node knows (R-MEM-6, R-KEY-10)
+    val ask = if (not(peerKnown) and m.g == n.gen and knows(n, n.rk.s)) sendTo(d, n, p, { ...msg("Get"), x: 1, key: m.key }) else Set()
     // after the hello of a channel reader the source sends the grant and
     // what it retains; a reader sends its pending key requests (R-CH-11, R-CH-16)
     val first = complete and not(l.done)
@@ -816,7 +829,8 @@ module core {
     else drop(n)
 
   // ------------------------------------------------------------ time events
-  pure def onReset(d: str, n: Node): Out =
+  pure def onReset(d: str, n0: Node): Out =
+    val n = { ...n0, links: n0.links.keys().mapBy(q => { ...n0.links.get(q), ans: false, hs: 0 }) }
     val col = column(d, n)
     val relink = ALL.exclude(Set(d)).filter(q => n.links.get(q).up and n.links.get(q).init and not(n.links.get(q).keyed))
       .map(q => { src: d, dst: q, m: { ...msg("LinkInit"), ctxs: contexts(n) } })
@@ -829,7 +843,10 @@ module core {
         .fold(Set(), (acc, q) => acc.union(onKeyed(d, n, q)))
       out(n, relink.union(intro).union(pages))
     else if (col == "NotMember")
-      out(n, relink.union(rehello).union(pages).union(sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) })))
+      // a node that does not know the suite of the root key asks for no
+      // passport and no checkpoint (R-KEY-10)
+      if (knows(n, n.rk.s)) out(n, relink.union(rehello).union(pages).union(sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) })))
+      else out(n, relink.union(rehello))
     else if (col == "Member")
       // a pairing code held as an acceptor expires at the second event
       val n2 = { ...n, resets: if (n.codes != Set()) n.resets + 1 else 0 }
@@ -1054,7 +1071,18 @@ module core {
              Set() else Set("redelivered"))
 
   // --------------------------------------------------------------- variables update
-  action commit(d: str, o: Out, extraNet: Set[Frame], extraBad: Set[str]): bool = all {
+  // The hellos a node sends are counted per link; a change of its own hello
+  // starts the count again (monitor of B.4 rule 4).
+  pure def countHellos(d: str, before: Node, o: Out): Node =
+    val n = o.n
+    { ...n, links: n.links.keys().mapBy(q =>
+        val l = n.links.get(q)
+        val sent = o.f.exists(f => f.dst == q and f.m.t == "Hello")
+        val changed = hello(d, before, q) != hello(d, n, q)
+        if (changed) { ...l, hs: if (sent) 1 else 0 } else if (sent) { ...l, hs: l.hs + 1 } else l) }
+  action commit(d: str, o: Out, extraNet: Set[Frame], extraBad: Set[str]): bool =
+    commitOut(d, { ...o, n: countHellos(d, nodes.get(d), o) }, extraNet, extraBad)
+  action commitOut(d: str, o: Out, extraNet: Set[Frame], extraBad: Set[str]): bool = all {
     nodes' = nodes.set(d, o.n),
     net' = net.union(o.f).union(extraNet),
     broken' = broken.union(o.bad).union(extraBad).union(stepProblems(d, nodes.get(d), o.n)).union(chanProblems(d, o)),
@@ -1369,7 +1397,12 @@ module core {
       rc.ret.forall(x => x.no >= rc.floor and x.no <= rc.hi and x.kg == rc.kg and x.kid == rc.kid and x.depth > 0)
         and rc.ret.size() <= rc.depth))
 
-  val safety = oneColumn and noRollback and haltIsSticky and haltedIsInert and stopIsSticky
+  // B.4 rule 4: a hello exchange ends; between two events that change
+  // nothing a node sends at most three hellos on a link (its own, an
+  // answer to a new hello, one answer to a repeat).
+  val helloEnds = DEVICES.forall(d => nodes.get(d).links.keys().forall(q => nodes.get(d).links.get(q).hs <= 3))
+
+  val safety = helloEnds and oneColumn and noRollback and haltIsSticky and haltedIsInert and stopIsSticky
     and currentGeneration and onlyNamedMembers and stoppedNeverValid and cacheConsistent
     and grantToReaders and pubAfterRevoke and redelivered and keyOnlyReaders and pubAuthentic and windowHolds
 

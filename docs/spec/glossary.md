@@ -82,18 +82,20 @@ implementations.
 | First root device | `first_root_device` | Device identifier of the root device of generation 1, part of the bus identifier | R-FMT-9 |
 | First root key | `first_root_key` | Key of the Root of generation 1, part of the bus identifier | R-FMT-9 |
 | Sealing key | `SealKey` | X-Wing key, rotated by epoch. Held by the core | R-KEY-2..4 |
-| Introduction key | `IntroKey`, `intro_private` | One-time P-256 key pair of one introduction; its private half travels in a pairing code or an invitation | R-JOIN-1 |
+| Introduction key | `IntroKey`, `intro_private` | One-time signing key pair of one introduction, of the signature suite; its private half travels in a pairing code or an invitation | R-JOIN-1 |
 | Link keys | `link_key_i2r`, `link_key_r2i` | One per direction, from the one-time key exchange of the link | R-ARC-7, B.4 |
 | Channel key | `ChannelKey` | 32 bytes per pair (source, channel) | R-CH-1 |
 | Content key | `content_key` | Derived from the channel key and the publication header | R-CH-3, B.8 |
 | Reply key | `reply_key` | Exported from the HPKE context of the call | R-CALL-9, B.8 |
 | Call stream keys | `stream_key_c2t`, `stream_key_t2c` | One per direction, exported from the HPKE context of the call | R-STR-1, B.8 |
-| Stream key | `stream_key` | One-time P-256 signing key of a channel stream; signs every chunk. Its public half is in the open header of the opening publication | R-STR-8 |
+| Stream key | `stream_key` | One-time signing key of a channel stream, of the signature suite; signs every chunk. Its public half is in the open header of the opening publication | R-STR-8 |
 | Stream secret | `stream_secret` | 32 random bytes in the opening publication; the cipher key of the chunks is derived from it | R-STR-8, B.8 |
 | Key encoding | `Key { alg, bytes }` | The pair (algorithm, bytes) | R-FMT-11 |
 | ECDSA P-256 algorithm identifier | `ALG_ES256 = 1` | | R-FMT-11 |
 | X-Wing algorithm identifier | `ALG_XWING = 2` | | R-FMT-11 |
 | SLH-DSA-SHA2-128s algorithm identifier | `ALG_SLH_DSA_128S = 3` | | R-FMT-11 |
+| ML-DSA-44 algorithm identifier | `ALG_ML_DSA_44 = 4` | | R-FMT-11 |
+| Signature suite | `SignatureSuite` | The one algorithm of the root key and of every device, user-presence, stream, and introduction key of a root generation: classical, ECDSA P-256, or post-quantum, ML-DSA-44. Chosen when the bus is created and changed by a root change | R-KEY-10 |
 | Domain separation label | `Label` | One per use of a signature or key derivation | R-KEY-8, B.8 |
 
 ## 5. Control-Plane Objects
@@ -134,8 +136,8 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Introduction | `Intro` | The exchange by which a device that is not a member presents itself to a member; it grants nothing | R-JOIN-1, B.11 |
 | Device | `device` | The device that is joining | Section 7 |
 | Acceptor | `acceptor` | The member that receives the introduction and signs the join request | Section 7 |
-| Pairing code | `PairingCode` | 65 bytes made by the joining device: the private half of an introduction key and the fingerprint of its device key | R-JOIN-1, B.11 |
-| Invitation | `Invitation` | 69 bytes made by the root device: the private half of an introduction key, the bus identifier, and the root generation | R-JOIN-9, B.11 |
+| Pairing code | `PairingCode` | 66 bytes made by the joining device: the algorithm and the private half of an introduction key and the fingerprint of its device key | R-JOIN-1, B.11 |
+| Invitation | `Invitation` | 70 bytes made by the root device: the algorithm and the private half of an introduction key, the bus identifier, and the root generation | R-JOIN-9, B.11 |
 | Fingerprint for the admission | `AdmissionFingerprint` | 33 bytes read from the joining device and given to the root device: a kind byte and the `KeyFingerprint` of the device key | R-JOIN-6, B.11 |
 | Introduction messages | `IntroHello`, `IntroRequest`, `IntroAbort` | | B.11 |
 | Sealed part of an introduction request | `IntroSealed` | Device key, name, user-presence key with the device key signature over it, device signature; sealed to the root device | B.11 |

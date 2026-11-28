@@ -140,7 +140,10 @@ for name, text in DOCS.items():
             err(f"{name}: points at Table {ref}, which does not exist")
 
 # ---- 7: sizes ---------------------------------------------------------------
-produced = set(re.findall(r"^.{30,40}?\s(\d+)\s+\d+\s+\d+\s+\d+\s+ok$", SIZES, re.M))
+produced = set()
+for m in re.finditer(r"^.{30}\s+(\d+)\s+(\d+|same)\s+\d+\s+\d+\s+\d+\s+ok$", SIZES, re.M):
+    produced |= {m.group(1), m.group(2)}
+produced.discard("same")
 produced |= set(re.findall(r"largest record (\d+)", SIZES))
 
 
@@ -155,10 +158,12 @@ def table_after(text, heading):
     return rows
 
 
-for row in table_after(APPC, "## C.2. Largest Instances")[2:]:
-    cells = [c.strip() for c in row.strip("|").split("|")]
-    if cells[1].isdigit() and cells[1] not in produced:
-        err(f"appendix C, C.2: {cells[0]} is {cells[1]} bytes, which the size script did not produce")
+for heading in ("## C.2. Largest Instances", "have one size:"):
+    for row in table_after(APPC, heading)[2:]:
+        cells = [c.strip() for c in row.strip("|").split("|")]
+        for cell in cells[1:3]:
+            if cell.isdigit() and int(cell) > 128 and cell not in produced:
+                err(f"appendix C, C.2: {cells[0]} is {cell} bytes, which the size script did not produce")
 for row in table_after(APPB, "## B.9. Size Analysis")[2:]:
     for n in re.findall(r"(\d{3,5}) bytes", row.split("| Fits")[0]):
         if n not in produced and n != "7856":

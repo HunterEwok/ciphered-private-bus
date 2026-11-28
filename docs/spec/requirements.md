@@ -260,7 +260,7 @@ specification.
 | ID | Non-guarantee |
 | --- | --- |
 | N1 | A node that the adversary has cut off from everyone who knows a newer checkpoint operates under the old one. A revocation arrives with the first message from any honest device that knows of it. |
-| N2 | Version 1 signatures are classical. An adversary with a working quantum computer can forge a root signature until the bus is moved to a post-quantum signature through the recovery key. Version 1 moves only the root key (R-KEY-10): device, user-presence, and stream signatures stay classical until a new protocol version (R-FMT-15), so after the move such an adversary can still forge what a device signs. |
+| N2 | A bus whose root generation uses the classical signature suite does not guarantee authenticity against an adversary with a working quantum computer, until the owner moves it to the post-quantum suite by a root change (R-KEY-10). |
 | N3 | The network and relays can deny service. The bus guarantees safety, not delivery. |
 | N4 | A compromised root key gives full control over the bus until the Root is changed. |
 | N5 | A relay sees: the bus identifier, the source device, the opaque channel label, the devices to which a channel key was granted, which device calls which, the retention depth, the padding bucket, publication numbers, key generations and floors, the stream key and the chunk count of a stream, the hash of the key that signed a call and so its class, call identifiers and refusal codes, the exact sizes of calls and chunks, which devices are linked to it, the arrival time, and the control-plane objects: passports (keys, rights, permits), checkpoints, sealing key claims, key requests, and who submitted a join request. The device name is not in the passport: it travels in the sealed join request. A carrier outside the bus sees only volume and timing, and whatever the transport itself reveals, such as network addresses (R-ARC-7). |
@@ -357,7 +357,8 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > reaches these keys. Sealing keys, channel keys, introduction keys, link keys, the signing keys of
 > channel streams, and all key derivations are computed and stored by the core itself, with the
 > primitives of the cryptography table that the host passes at start (R-API-1). An ECDSA signature
-> made by the core is deterministic [RFC6979].
+> made by the core is deterministic [RFC6979]; an ML-DSA signature made by the core is hedged with
+> random bytes of the host [FIPS204].
 > *Serves:* P1, P10. *Verified by:* code review, vectors.
 > *Follows from:* H1.
 
@@ -468,6 +469,9 @@ representation.
 > *Follows from:* A8.
 
 > **R-FMT-8.** An ECDSA P-256 signature MUST be accepted only in the 64-byte form `r || s` with low `s`.
+> An ML-DSA-44 signature is the 2420 bytes of [FIPS204]: it is made by `ML-DSA.Sign` and verified by
+> `ML-DSA.Verify` with the empty context string, over the same labelled bytes that an ECDSA signature
+> covers (Appendix B, Section B.1).
 > *Serves:* P17. *Verified by:* vectors.
 > *Follows from:* A6, C5.
 
@@ -489,9 +493,9 @@ representation.
 > *Follows from:* A6, C2.
 
 > **R-FMT-11.** Every key is encoded as a pair `[algorithm, bytes]`. Algorithm identifiers: 1 ECDSA
-> P-256, 2 X-Wing, 3 SLH-DSA-SHA2-128s. Identifiers 4..15 are reserved for post-quantum and hybrid
-> signatures. An unknown identifier MUST be rejected, with one exception: the new root key in a root
-> change record may carry an identifier 4..15 with 1..4096 key bytes (R-KEY-10).
+> P-256, 2 X-Wing, 3 SLH-DSA-SHA2-128s, 4 ML-DSA-44. Identifiers 5..15 are reserved for further
+> signature algorithms. An unknown identifier MUST be rejected, with one exception: the new root key
+> in a root change record may carry an identifier 5..15 with 1..4096 key bytes (R-KEY-10).
 > *Serves:* N2. *Verified by:* vectors.
 > *Follows from:* C6.
 
@@ -510,7 +514,7 @@ representation.
 
 > **R-FMT-14.** Extension rule. Fields 0..255 are critical: an unknown field in this range MUST cause
 > the object to be rejected. Fields 256..65535 are optional: an unknown field MUST be preserved when
-> forwarding and MUST NOT affect any decision. The extension fields of one object take at most 1024
+> forwarding and MUST NOT affect any decision. The extension fields of one object take at most 512
 > bytes in encoded form, and an object with more MUST be rejected: objects travel inside other
 > objects, and each of those must still fit a frame (Section 13.1).
 > *Serves:* versioning. *Verified by:* vectors, model.
@@ -774,7 +778,8 @@ corresponds to action i.
 > generation and again after every "reset nonces" event while it has admitted no checkpoint that
 > covers that peer. To its application it reports a candidate by a handle, with the device identifier,
 > the rights, and the permits it offers, and never the key or its fingerprint; an admission whose
-> fingerprint matches no candidate is refused with a result code. The Root signs the passport of the
+> fingerprint matches no candidate, or whose candidate has a device key that is not of the suite of
+> the new generation (R-KEY-10), is refused with a result code. The Root signs the passport of the
 > new generation with the rights and permits the owner sets. Checkpoints, passports, and the root
 > change record are sent on any link and returned to whoever asks (R-MEM-7), so a device receives its
 > new passport before it is a member again. When it is, it signs and announces its sealing key claim
@@ -824,13 +829,15 @@ on the root device. Only a Root signature makes a device a member. There is no r
 requests: admission depends only on the checks the root device makes (R-JOIN-4, R-JOIN-6,
 R-JOIN-11), so such a right would guard nothing.
 
-> **R-JOIN-1.** An introduction key is a one-time ECDSA P-256 key pair generated by a core. A pairing
-> code is made by the joiner's core: the private half of a fresh introduction key and the fingerprint
-> of the joiner's device key (Appendix B, Section B.11). The joiner's application gets the code from
-> its core, and the application of any valid member, the acceptor, gives it to its core. A joiner has
-> at most one active code: a new code cancels the previous one. An invitation is made by the core of
-> the root device (R-JOIN-9). The bus has no other way to introduce a device. How a code or an
-> invitation travels between the applications is outside the bus (Section 15.7).
+> **R-JOIN-1.** An introduction key is a one-time signing key pair of one signature suite (R-KEY-10),
+> generated by a core. A pairing code is made by the joiner's core: the algorithm and the private half
+> of a fresh introduction key and the fingerprint of the joiner's device key (Appendix B, Section
+> B.11). The joiner's application gets the code from its core, and the application of any valid
+> member, the acceptor, gives it to its core. A joiner has at most one active code: a new code cancels
+> the previous one. An invitation is made by the core of the root device (R-JOIN-9) and carries the
+> algorithm as well. A core that is given a code or an invitation of another algorithm than that of
+> its device key refuses it with a result code. The bus has no other way to introduce a device. How a
+> code or an invitation travels between the applications is outside the bus (Section 15.7).
 > *Serves:* P4. *Verified by:* Tamarin, model.
 > *Follows from:* A1, C2, C4, C5.
 
@@ -906,7 +913,8 @@ R-JOIN-11), so such a right would guard nothing.
 > *Serves:* P14. *Verified by:* relay model.
 > *Follows from:* A4, A9, C5.
 
-> **R-JOIN-8.** Bus creation: the root device asks the host to generate the root key, generates the
+> **R-JOIN-8.** Bus creation: the root device asks the host to generate the root key, of the signature
+> suite of its device key, which is thereby the suite of generation 1 (R-KEY-10), generates the
 > recovery key, computes the bus identifier, issues its own passport and the first checkpoint, and
 > signs its first sealing key claim, which the first joining device asks for (R-JOIN-2). The first
 > root device in the bus identifier is its own device identifier. The private recovery key is then
@@ -961,20 +969,20 @@ R-JOIN-11), so such a right would guard nothing.
 
 ## 8. Keys and Cryptography
 
-Confidentiality is post-quantum from version 1; signatures are classical, with the migration designed
-in.
+Confidentiality is post-quantum in every bus. The signatures of a root generation are of one
+signature suite, classical or post-quantum; the owner chooses it when the bus is created and changes
+it by a root change (R-KEY-10). The recovery key is post-quantum in both.
 
 | Purpose | Algorithm | Reference |
 | --- | --- | --- |
-| Root signature | ECDSA P-256 with SHA-256; SLH-DSA-SHA2-128s after a root change that names such a key (R-KEY-10) | [FIPS186-5], [FIPS205] |
-| Device and user-presence signatures | ECDSA P-256 with SHA-256 | [FIPS186-5] |
+| Root, device, user-presence, stream, and introduction signatures in the classical suite | ECDSA P-256 with SHA-256 | [FIPS186-5] |
+| The same signatures in the post-quantum suite | ML-DSA-44 | [FIPS204] |
 | Recovery key signature | SLH-DSA-SHA2-128s | [FIPS205] |
 | Sealing a key to a reader | HPKE, base mode, KEM X-Wing (ML-KEM-768 and X25519), HKDF-SHA256, ChaCha20-Poly1305 | [RFC9180], [FIPS203], [XWING] |
 | Content encryption | ChaCha20-Poly1305 | [RFC8439] |
 | Key derivation | HKDF-SHA256 | [RFC5869] |
 | Hash | SHA-256 | [FIPS180-4] |
 | Link key exchange | X-Wing with one-time keys, HKDF-SHA256, ChaCha20-Poly1305 | [XWING], [RFC5869], [RFC8439] |
-| Introduction key | ECDSA P-256 with SHA-256, one-time | [FIPS186-5] |
 
 > **R-KEY-1.** The core MUST NOT store or see the private root, presence, and device keys. It uses the
 > host interface: generate a key, export the public key, sign. Decapsulation is done by the core itself:
@@ -1031,18 +1039,33 @@ in.
 > *Serves:* P1. *Verified by:* Tamarin, code review.
 > *Follows from:* A5.
 
-> **R-KEY-10.** Migration of the bus to a post-quantum signature is a root change: the root change
-> record names a key of the new algorithm. The record itself is verified with the recovery key, so a
-> node that does not know the algorithm of the new root key still verifies the record. Such a node
-> MUST accept the record, move to the new generation, store the record, and return it on request,
-> exactly as for a key it knows (R-MEM-11, R-MEM-12). It can verify no passport and no checkpoint of
-> the new Root, so in the new generation it has no valid member, accepts nothing, and nothing it sends
-> is accepted, as on any node between a root change and its first checkpoint. It stays so until it is
-> updated or accepts a root change record of a higher generation whose key it knows. It obeys the
-> previous Root no longer. The bus state shows the application that the algorithm of the root key is
-> unknown (R-API-2).
+> **R-KEY-10.** Every root generation has one signature suite: the algorithm of its root key. The
+> root key, the device keys, the user-presence keys, the stream keys, and the introduction keys of a
+> generation are all of that algorithm. A node MUST reject, in that generation, a key or a signature
+> of another algorithm wherever one of these keys is named or signs. There are two suites: the
+> classical one, ECDSA P-256, and the post-quantum one, ML-DSA-44. The suite of generation 1 is chosen
+> when the bus is created (R-JOIN-8). A root change record names the root key of its generation
+> (R-MEM-11) and thereby its suite, so a root change moves the bus from one suite to the other without
+> creating a new bus. The recovery key, sealing, and the link key exchange are post-quantum in every
+> generation.
+>
+> A device key has one algorithm for its whole life, and an instance of the core is created for one
+> suite (R-CORE-10). A root change that keeps the suite keeps the device keys (R-MEM-18). A root
+> change to the other suite is begun on an instance of that suite (R-API-2). In the new generation
+> a device of the previous suite is not a member and its candidate is not admitted (R-MEM-18): it
+> comes back as a new instance, with a device key of the new suite and a new introduction.
+>
+> The record itself is verified with the recovery key, so a node verifies it whatever the algorithm
+> of the new root key is, also one it does not know (R-FMT-11). The node MUST accept the record, move
+> to the new generation, store the record, and return it on request, exactly as for a key of its own
+> suite (R-MEM-11, R-MEM-12). A node that does not know the algorithm can verify no passport and no
+> checkpoint of the new Root, so in the new generation it has no valid member, accepts nothing, and
+> nothing it sends is accepted, as on any node between a root change and its first checkpoint. It
+> stays so until it is updated or accepts a root change record of a higher generation whose key it
+> knows. It obeys the previous Root no longer. The bus state shows the application the suite of the
+> generation, whether the node knows it, and whether it is the suite of this device (R-API-2).
 > *Serves:* P9, N2. *Verified by:* model, Tamarin, scenario test.
-> *Follows from:* C6.
+> *Follows from:* C4, C6.
 
 ## 9. Channels and Publications
 
@@ -1514,8 +1537,9 @@ nothing is stored. A stored stream is complete before it is announced; holders k
 long as they retain the opening publication, and a reader fetches the chunks it wants.
 
 > **R-STR-8.** A channel stream is opened by a publication in the channel, the opening publication.
-> Its header carries the stream key, the public half of a one-time ECDSA P-256 signing key, and its
-> content carries the stream secret, 32 random bytes; the source's core generates both for this
+> Its header carries the stream key, the public half of a one-time signing key of the suite
+> (R-KEY-10), and its content carries the stream secret, 32 random bytes; the source's core generates
+> both for this
 > stream. The header also states the use: for a stored stream it carries the chunk count, for a live
 > stream it carries none. The stream is named by the source, the channel label, and the number of the
 > opening publication. A chunk carries this name, the chunk number, flags, and the ciphertext. The
@@ -1844,7 +1868,8 @@ Table 12.1. Persistent state.
 > dropped (R-ERR-6). "Drop" changes no state and sends nothing. After a storage failure (R-CORE-7)
 > every input is dropped until the restart, except the reading of the identity and of the bus state. A
 > revoked device returns to the bus as a new instance of the core, which is a node without a bus. A
-> new instance has the host generate a new device key (R-KEY-1): no instance starts with the device
+> new instance is created for one signature suite and has the host generate a new device key of that
+> suite (R-KEY-1, R-KEY-10): no instance starts with the device
 > key of another, so numbers never start over under a key that has used them.
 > *Serves:* R-ARC-1. *Verified by:* script check that no cell is empty and that the rows are the message kinds of Appendix B; model.
 > *Follows from:* A8, A10, C1.
@@ -1898,7 +1923,8 @@ Table 12.3. Reactions of the core.
 
 ### 12.2. Library and Local Interfaces
 
-> **R-API-1.** The library interface is callable from C: create an instance in caller-provided memory,
+> **R-API-1.** The library interface is callable from C: create an instance in caller-provided memory
+> for one signature suite (R-KEY-10),
 > submit an event, collect effects. No function blocks or calls back into the host, except through the
 > table of cryptographic primitives and randomness that the host passes at start: hash, key
 > derivation, cipher, KEM, signature verification, one-time signing, generation of the recovery key at
@@ -1920,8 +1946,9 @@ Table 12.3. Reactions of the core.
 > delivered, which makes room for the next. With a call the core delivers the key that signed it: the
 > device key, the user-presence key, or the root key (R-CALL-4). The bus state is a snapshot without
 > side effects and without secrets: bus identifier, root generation, checkpoint number, root device,
-> halted flag, the storage failure flag (R-CORE-7), whether the algorithm of the root key is known
-> (R-KEY-10), the known valid members with their rights, permits, and whether they have a
+> halted flag, the storage failure flag (R-CORE-7), the signature suite of the generation, whether
+> the node knows it, and whether it is the suite of this device (R-KEY-10), the known valid members
+> with their rights, permits, and whether they have a
 > user-presence key, the stopped devices (R-MEM-19), the candidates (R-MEM-18), on the root device the
 > open invitations and the join requests that wait for the owner, the connected links and whether each
 > carries streams, and core memory usage. A node learns the members it has not met by asking for
@@ -1955,16 +1982,17 @@ Table 12.2. Operations of the local interface.
 | Member | Invoke an action, with a flag stating whether it is idempotent and optionally a request for a stream with the mode of each direction and the initial credit | R-CALL-3, R-CALL-4, R-CALL-13 |
 | Member | Reply to a call with a result code, an optional message and data, and, if it opens the requested stream, the initial credit | R-CALL-10, R-STR-4 |
 | Member | Write to a call stream, grant credit on it, end it, take the data delivered on it | R-STR-2, R-STR-4 |
-| Member, node that is not a member, halted node | Begin a root change on the device that becomes the new root device, with the algorithm of the new root key; complete it, with the rights of its own passport | R-MEM-11, R-MEM-12 |
+| Member, node that is not a member, halted node | Begin a root change on the device that becomes the new root device; complete it, with the rights of its own passport | R-MEM-11, R-MEM-12 |
 | Root device | Admit a join request, with the fingerprint for a pairing code, rights, and permits; decline it | R-JOIN-4, R-JOIN-6 |
 | Root device | Admit a candidate after a root change, with the fingerprint, rights, and permits | R-MEM-18 |
 | Root device | Change the rights and permits of a device; revoke a device | R-MEM-4 |
 | Root device | Make an invitation; cancel an invitation | R-JOIN-9 |
 | Root device | Move the first page of the checkpoint | R-MEM-14 |
 
-A root change has two operations. Begin takes the algorithm of the new root key, one that Section 8
-lists for the Root, has the host generate the key, and gives the application the root change record
-to be signed with the recovery key outside the bus. The record names the new root key and this
+A root change has two operations. Begin has the host generate the new root key, of the signature
+suite of this device, and gives the application the root change record to be signed with the
+recovery key outside the bus. A root change to the other suite is therefore begun on an instance of
+that suite, as a rule a new one, which is a node without a bus (R-KEY-10). The record names the new root key and this
 device as the root device; its generation is one above the highest the core knows. On a node without
 a bus the application first gives the first root key, the recovery key, and the first root device,
 from which the core computes the bus identifier; the node then links under that bus and asks its
@@ -2046,6 +2074,8 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Call nonce | 16 bytes | Random. It cannot be guessed (2^-128) and repeats by chance only after 2^64 issues. With 8 bytes a repeat would occur after 2^32 issues, which is reachable. | Computed |
 | P-256 signature | 64 bytes | r and s of 32 bytes each, fixed by the curve. | Derived |
 | P-256 public key | 65 bytes | SEC1 uncompressed form. Hardware keystores and platform APIs export keys in this form, and the verifier needs no modular square root. Cost: 32 bytes per key compared with the compressed form. | Chosen |
+| ML-DSA-44 public key | 1312 bytes | Fixed by [FIPS204], Table 2. | Derived |
+| ML-DSA-44 signature | 2420 bytes | Fixed by [FIPS204], Table 2. ML-DSA-44 is the smallest parameter set of the standard and is claimed in security category 2; the recovery key, SLH-DSA-SHA2-128s, is in category 1 ([FIPS205], Table 2), so the suite is not the weaker of the two. The next set, ML-DSA-65, adds 889 bytes to every signature and 640 to every key. | Chosen |
 | X-Wing public key | 1216 bytes | 1184 (ML-KEM-768) + 32 (X25519). | Derived |
 | Wrapped channel key | 1168 bytes | 1120 (X-Wing ciphertext) + 32 (channel key) + 16 (authentication tag). | Derived |
 | Recovery key signature (SLH-DSA-SHA2-128s) | 7856 bytes | Fixed by FIPS 205. The "s" variant was chosen because its signature is half the size of the "f" variant, and slow signing during recovery does no harm. | Derived |
@@ -2055,30 +2085,30 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Nesting depth | 4 | The deepest object: envelope, body, list, list item. An embedded signed object travels as a byte string. Confirmed by Appendix B. | Computed |
 | Items per container | 128 | Equal to the longest legitimate list of the format: the permits in a passport. | Computed |
 | Map keys | 0 .. 65535, critical 0 .. 255 | Keys up to 255 encode in one or two bytes and are given to mandatory fields. Above that keys take three bytes; optional fields go there. | Computed |
-| Extension fields of one object | up to 1024 bytes encoded | Objects travel inside others: two in a device proof, one in a refusal, one in a join request. The tightest object, the largest passport under a post-quantum root signature, leaves 1471 bytes of the frame; 1024 fits it and every embedding (Appendix B, Section B.9). | Computed |
+| Extension fields of one object | up to 512 bytes encoded | Objects travel inside others: two in a device proof, one in a refusal, one in a join request. The tightest is the join request of the post-quantum suite, 15000 bytes: it leaves 1384 bytes of the frame for the extension fields of two objects, 692 each, and 512 is the power of two below that (Appendix B, Section B.9). | Computed |
 | Publication data, call arguments, and call result | up to 4096 bytes | The smallest participant holds such a message in memory whole and decrypts it in place. State or a command fits with room to spare; anything larger goes as a stored stream. Cost of error: smaller would push ordinary JSON data into stored streams; larger would raise the smallest frame. | Chosen |
 | Actions per device | 64 | An action set is exactly 8 bytes, so a permit has a constant size. An application with more commands uses arguments. The set is not encoded as an integer: 64 bits do not fit the integer limit. | Chosen |
 | Device name in a join request | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. The bus keeps no name after admission. | Chosen |
 | Channel number | 0 .. 65535 | Every number belongs to the application. The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
-| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8015 bytes, about 7.8 KiB, because of the signature of the recovery key), the largest passport and checkpoint (7120 and 5581 bytes today, and 14913 and 13374 bytes with a post-quantum root signature), and a halt proof over two such checkpoints (15846 bytes, about 15.5 KiB; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
+| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a halt proof over two root change records (15840 bytes, about 15.5 KiB, because of the two signatures of the recovery key) and, in the post-quantum suite, the largest join request (15000 bytes) and the largest passport (14330 bytes; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 7.9 KiB, a key grant 3.7 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
 | Link record | up to 16410 bytes | The frame, 2 + 16384 bytes, the 8-byte record counter, and the 16-byte authentication tag (Appendix B, Section B.4). | Derived |
-| Introduction key | 32 bytes private, 65 bytes public | A one-time P-256 key. Guessing the private half is infeasible, so attempts are not counted. | Derived |
+| Introduction key | 32 bytes private; public 65 bytes in the classical suite and 1312 bytes in the post-quantum suite | A one-time key of the suite. The private half is carried as 32 bytes in both: a P-256 scalar, or the seed from which ML-DSA generates the key pair ([FIPS204], Section 3.6.3). Guessing it is infeasible, so attempts are not counted. | Derived |
 | Device key fingerprint | 32 bytes; 33 with the kind byte when carried outside the bus | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
-| Pages in a checkpoint | 1 .. 128 | The container limit. 128 identifiers take 4.3 KiB and leave 12 KiB of the frame for the header and the root signature: enough for any ML-DSA signature (up to 4627 bytes, [FIPS204]) and for SLH-DSA-SHA2-128s (7856 bytes). Every node accepts every count in these bounds (R-MEM-14). | Computed |
+| Pages in a checkpoint | 1 .. 128 | The container limit. 128 identifiers take 4.3 KiB; the largest checkpoint takes 7938 bytes in the post-quantum suite, half a frame. Every node accepts every count in these bounds (R-MEM-14). | Computed |
 | Passport numbers in a page | 256 | A page then takes at most 8192 bytes, half a frame, and 128 pages cover 32768 numbers. After a change of membership a node fetches one page and the checkpoint. A smaller page would shorten that fetch and, with it, the range of numbers a checkpoint covers. | Chosen |
 | Number of the first page | 0 .. 2^23 - 1 | The pages end at or below the largest passport number: 256 × 2^23 = 2^31. | Derived |
-| Permits in a passport | 0 .. 128 | A permit takes 53 bytes (Appendix B, Section B.9). 128 permits give the largest passport, which fits the frame also with a post-quantum root signature. Every node accepts every count in these bounds. | Computed |
+| Permits in a passport | 0 .. 128 | A permit takes 53 bytes (Appendix B, Section B.9). 128 permits give the largest passport, 14330 bytes in the post-quantum suite, which fits the frame together with its extension fields. Every node accepts every count in these bounds. | Computed |
 | Retention depth in a publication | 0 .. 1024 | The depth occupies two bytes of the header. Every recipient accepts every depth in these bounds and retains what its memory holds (R-CH-10). | Chosen |
-| Invitation | 69 bytes | The kind byte, the private half of the introduction key, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
-| Pairing code | 65 bytes | The kind byte, the private half of the introduction key, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
+| Invitation | 70 bytes | The kind byte, the algorithm of the introduction key, 1 byte, its private half, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
+| Pairing code | 66 bytes | The kind byte, the algorithm of the introduction key, 1 byte, its private half, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
 | Fingerprint of an introduction key | 32 bytes | The labelled SHA-256 of the encoded public half, as for a device key fingerprint (Appendix B, Section B.8). | Derived |
-| Open invitations in a checkpoint | 0 .. 32 | A fingerprint takes 34 bytes in a checkpoint. The largest checkpoint with a post-quantum root signature has room in the frame for 120 of them (Appendix B, Section B.9). A quarter of that is used, so that about 3 KiB of the frame stays free for extension fields of the checkpoint. | Computed; quarter chosen |
+| Open invitations in a checkpoint | 0 .. 32 | A fingerprint takes 34 bytes in a checkpoint, and every node holds and fetches the checkpoint: 32 open invitations bound that addition at 1.1 KiB. An owner who prepares more devices at once makes the invitations in turns. | Chosen |
 | Reply message | up to 256 bytes | Text for a log, not data: four lines of a terminal. With it the largest reply stays below the largest call. | Chosen |
 | Stream credit: initial, added by one chunk, and the unspent total of a direction | 1 .. 2^32 - 1 bytes | The width of the credit field in a chunk header; one quantity has one width. | Derived |
 | Chunk of a stored stream other than the last | at least 1024 bytes of ciphertext | A source cannot make readers and relays serve millions of tiny chunks: a stream of the largest chunk count then carries about 2 TiB or more. | Chosen |
 | Versions in a hello | 1 .. 128 items, each 1 .. 65535 | The container limit, and two bytes for a version. | Derived |
 | Recovery key, public | 32 bytes | Fixed by FIPS 205 for SLH-DSA-SHA2-128s. | Derived |
-| Root key of an algorithm this version does not know | identifiers 4 .. 15, 1 .. 4096 bytes | The largest standardized post-quantum signature key, ML-DSA-87, takes 2592 bytes, and a hybrid with a classical key still fits (R-KEY-10). | Computed |
+| Root key of an algorithm this version does not know | identifiers 5 .. 15, 1 .. 4096 bytes | The largest standardized post-quantum signature key, ML-DSA-87, takes 2592 bytes, and a hybrid with a classical key still fits (R-KEY-10). | Computed |
 | Next free passport number in a checkpoint | 1 .. 2^31 | One above the largest passport number. | Derived |
 | Relay refusal and introduction abort codes | 1 .. 5 and 1 .. 3 | The codes of Appendix B, Sections B.10 and B.11. | Derived |
 
@@ -2087,7 +2117,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Parameter | Bounds | Default | Origin | Kind |
 | --- | --- | --- | --- | --- |
 | Pages of a checkpoint the Root creates | 1 .. 128 | 16 | The bounds are those of the format (Section 13.1). The default covers 4096 passport numbers, the devices of one owner; a node then holds at most 128 KiB of pages. | Default chosen |
-| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7120 bytes (7.0 KiB), and 14913 bytes (14.6 KiB) with a post-quantum root signature. | Default chosen |
+| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7120 bytes (7.0 KiB), and of 14330 bytes (14.0 KiB) in the post-quantum suite. | Default chosen |
 | Channel retention depth a source uses | 0 .. 1024 | 16 | Recipient and relay memory grows as depth times publication size. There is no basis for exactly 16; it is a starting value pending measurement. | Chosen |
 | Publications of one channel a recipient retains | 1 .. 1024 | 16 | A recipient accepts any depth and retains the latest publications up to this number (R-CH-10). The same starting value as the depth a source uses. | Chosen |
 | Configured readers of an own channel | 0 .. 128 | 0 | With 0 the readers are all valid members with the read right, and each is granted the key when it asks. A configured list is granted at once at every new key and is persisted until then (R-CH-5), so it has a bound: 128 is the container limit of the format (R-FMT-4). | Derived |
@@ -2106,7 +2136,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 The memory of the smallest participant, "on the order of 64 KiB" in R-LIM-4, is an estimate, not a
 computation: 16 KiB for the frame, the rest for X-Wing, signature verification, and state. A root change
 record is verified in place in the frame buffer, without a copy. The figure is to be confirmed by
-measurement on a microcontroller by gate G4. If it is not confirmed, this number changes; the format
+measurement on a microcontroller, in each signature suite, by gate G4. If it is not confirmed, this number changes; the format
 does not.
 
 The numbers in verification methods (100 instances per process, 1000 buses per relay) are not
@@ -2347,12 +2377,19 @@ agreement.
 
 ### 15.6. Post-Quantum Considerations
 
-Confidentiality uses the X-Wing hybrid KEM (ML-KEM-768 with X25519) from version 1, so traffic
-recorded today stays confidential against a future quantum adversary (P1). Version 1 signatures are
-classical (ECDSA P-256), except that of the recovery key, which is SLH-DSA. An adversary with a
-cryptographically relevant quantum computer can forge root and device signatures (N2). The recovery
-key is post-quantum from version 1 and is the migration path: it can install a new Root under a
-post-quantum signature algorithm identifier without creating a new bus.
+Confidentiality uses the X-Wing hybrid KEM (ML-KEM-768 with X25519) in every bus, so traffic
+recorded today stays confidential against a future quantum adversary (P1). Signatures are of the
+suite of the root generation (R-KEY-10). In the classical suite, ECDSA P-256, an adversary with a
+cryptographically relevant quantum computer can forge what the Root and the devices sign (N2). In
+the post-quantum suite, ML-DSA-44, every signature of the bus resists such an adversary, at the
+price of 2420 bytes for a signature and 1312 bytes for a key. The suite is one for the whole
+generation, so no signature of a bus is weaker than another.
+
+The recovery key is SLH-DSA in both suites, and its security rests on a hash function alone. It
+moves a bus from the classical suite to the post-quantum one without creating a new bus, and it
+would move a bus to a later suite in the same way if ML-DSA were weakened (C6). A move to another
+suite gives every device a new device key and therefore a new identifier: the owner admits every
+device anew, and a device that cannot sign in the new suite does not come back (R-KEY-10).
 
 ### 15.7. Introduction
 
@@ -2417,6 +2454,8 @@ comes from the owner has two ways, and neither adds a mechanism to the bus.
   FIPS PUB 186-5, February 2023.
 - **[FIPS203]** National Institute of Standards and Technology, "Module-Lattice-Based
   Key-Encapsulation Mechanism Standard", FIPS PUB 203, August 2024.
+- **[FIPS204]** National Institute of Standards and Technology, "Module-Lattice-Based Digital
+  Signature Standard", FIPS PUB 204, August 2024.
 - **[FIPS205]** National Institute of Standards and Technology, "Stateless Hash-Based Digital
   Signature Standard", FIPS PUB 205, August 2024.
 - **[RFC2119]** Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14,
@@ -2456,8 +2495,6 @@ a later revision or to the resulting RFC is a format change recorded in the chan
   Interoperability Wire Protocol (DDSI-RTPS)", Version 2.5, 2022.
 - **[DEMERS]** Demers, A., Keshav, S., and S. Shenker, "Analysis and Simulation of a Fair Queueing
   Algorithm", ACM SIGCOMM, 1989.
-- **[FIPS204]** National Institute of Standards and Technology, "Module-Lattice-Based Digital
-  Signature Standard", FIPS PUB 204, August 2024.
 - **[ITF]** Informal Systems, "The Informal Trace Format", Apalache documentation.
 - **[KANI]** The Kani Rust Verifier, https://github.com/model-checking/kani.
 - **[QUINT]** Informal Systems, "Quint: a specification language based on the temporal logic of
@@ -2483,11 +2520,11 @@ decision is challenged by citing its number.
 | ID | Decision | Rationale | Consequence of reversing it |
 | --- | --- | --- | --- |
 | D1 | A relay sees an opaque 16-byte channel label. | Without the label a relay cannot keep the latest value and a bounded history without reading content. | The relay becomes a plain carrier, retention moves to the devices, and sleeping devices stop receiving what they missed. |
-| D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys, each after the owner has given the fingerprint of that device (R-MEM-18). | Old signatures cannot be treated as valid if the old key may have been stolen. The device keys stay, so no device is paired again (R-MEM-18). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
+| D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys while the signature suite stays (R-KEY-10), each after the owner has given the fingerprint of that device (R-MEM-18). | Old signatures cannot be treated as valid if the old key may have been stolen. The device keys stay, so no device is paired again (R-MEM-18). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
 | D3 | Sealing uses X-Wing only; there is no X25519-only profile. | One profile instead of two, with protection against harvest-now-decrypt-later by default. | The wrapped key shrinks by about 1.1 KiB, and a second profile with its own verification appears. |
 | D4 | A call reply carries no separate signature; it is protected by a key from the HPKE context. | Reply authenticity already follows from the key, and a signature is expensive on a microcontroller. | 64 more bytes and one more signature per reply. |
 | D5 | Up to 64 actions per device; rights are granted to the commander. | The action set takes exactly 8 bytes, a permit has a constant size, and the range suffices for a typical application. | A different mask size, or a list of action numbers instead of a mask. |
-| D6 | Device signatures use ES256; algorithm identifiers 4–15 are reserved for future algorithms. | Hardware support for P-256 is nearly universal, including secure elements. | The default algorithm changes before the format is released. |
+| D6 | A root generation has one signature suite for every signing key, ECDSA P-256 or ML-DSA-44, chosen by the owner; algorithm identifiers 5–15 are reserved for further algorithms. | Hardware support for P-256 is nearly universal, including secure elements, and its signature takes 64 bytes; ML-DSA-44 resists a quantum computer and takes 2420. Within one bus no signature is weaker than another, so a bus is described by one word. | One algorithm for every bus: either no bus resists a quantum forger, or the smallest device carries 2.4 KiB in every signature. |
 | D7 | The default profile values of Section 13. | Tuned for an ESP32-class device. | The numbers change; the format does not. |
 | D8 | The core has no timers or clocks; time arrives as host events. | The state machine is deterministic and verifiable, with no dependence on clock accuracy. | Expiry times appear in records, and every device needs a clock. |
 

@@ -28,6 +28,8 @@ jobs:
           fetch-depth: 0
       - name: Test the hygiene checker
         run: python3 -m unittest discover -s .github/scripts
+      - name: Check the cross-references and tables of the specification
+        run: python3 tools/spec/check_spec.py
       - name: Check repository, commit, and PR hygiene
         env:
           # Only the maintainer's own pull requests are limited to the maintainer's identities;

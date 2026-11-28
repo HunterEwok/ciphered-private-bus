@@ -97,10 +97,13 @@ Identifiers are stable: a removed requirement leaves a gap, and its number is no
 
 ### 1.4. Axioms
 
-The bus is built on the axioms below. A requirement either follows from the axioms, or defines one of
-the capabilities of Section 1.5, or fixes a choice of format or algorithm whose origin is stated. A
-requirement that follows from an axiom names it in a third line, *Follows from:*. Such a requirement
-is not changed on its own: to change it, the axiom is changed.
+The bus is built on the axioms below. A requirement that follows from the axioms names them in a
+third line, *Follows from:*. Such a requirement is not changed on its own: to change it, the axiom
+is changed. The choices that the axioms leave open are the set of capabilities (Section 1.5) and the
+formats and algorithms; each such choice is recorded with its origin in Section 13 or in Appendix A.
+A requirement on the project rather than on the protocol (how the bus is built, verified, and
+reports errors) carries the line *Origin:* project requirement instead. Every requirement has one of
+the two lines, and a script checks it (Section 14.3).
 
 | ID | Axiom | Statement |
 | --- | --- | --- |
@@ -134,7 +137,7 @@ against established device buses (Section 4.1). Version 1 has five.
 | Channel | Publications with a retention depth of 0, 1, or N. The source decides who reads. |
 | Call | A command with a reply, executed at most once, by a right in the target's passport. An action of the confirmation class requires the user-presence key. |
 | Stream | A sequence of chunks under a key set by the message that opens it. Three uses: with a call, between two devices in both directions; with a publication, live, from the source to all readers; with a publication, stored, fetched by the readers. |
-| Relay | A role of a node: stores and forwards what it cannot read. | A relay is a member whose valid passport carries the relay right (R-REL-1). A party that only carries frames between two nodes is transport and has no role in the bus (R-ARC-7). |
+| Relay | A role of a member: it stores and forwards what it cannot read. |
 
 ## 2. Participants and Terminology
 
@@ -412,6 +415,7 @@ representation.
 
 > **R-FMT-8.** An ECDSA P-256 signature MUST be accepted only in the 64-byte form `r || s` with low `s`.
 > *Serves:* S17. *Verified by:* vectors.
+> *Follows from:* A4, A11.
 
 > **R-FMT-9.** The bus identifier is SHA-256 of `"cpb bus v1" || 0x00 || first root key || K1 || K2`,
 > 32 bytes. The device identifier is the first 16 bytes of SHA-256 of the device key. Keys in both
@@ -745,6 +749,7 @@ R-JOIN-13), so such a right would guard nothing.
 > K2, computes the bus identifier, and issues its own passport and the first checkpoint. K1 and K2 are
 > then exported to the owner for offline storage and erased from the device.
 > *Serves:* S9. *Verified by:* scenario test.
+> *Follows from:* A5.
 
 > **R-JOIN-11.** An invitation is made on the root device at the owner's request. The core of the root
 > device generates an introduction key, gives the application the invitation, which is the private
@@ -1531,11 +1536,69 @@ Table 12.1. Persistent state.
 > **R-CORE-8.** The core MUST work without the operating system's standard library and without unsafe
 > code in its own modules.
 > *Serves:* S17. *Verified by:* microcontroller build, CI check.
+> *Origin:* project requirement.
 
 > **R-CORE-9.** The same input in the same state produces the same output. The only source of
 > nondeterminism is the host's randomness, and it is substituted in tests.
 > *Serves:* verifiability. *Verified by:* simulator, trace replay.
 > *Follows from:* A1.
+
+> **R-CORE-10.** Table 12.3 gives the reaction of the core to every input of R-CORE-1 in every state
+> of the node. The states are: no bus (the node holds no passport; it may hold an introduction); not a
+> member (the node holds a bus but no passport that is valid under its checkpoint: a revoked device,
+> or a member of a previous generation, R-MEM-19); member; halted (R-MEM-8); and permanently halted
+> (R-MEM-13). A cell names the rule that defines the reaction. Where the checks of that rule do not
+> hold, the input is dropped (R-ERR-6). "Drop" changes no state and sends nothing. After a storage
+> failure (R-CORE-7) every input is dropped until the restart. A revoked device returns to the bus as
+> a new instance of the core, which is a node without a bus.
+> *Serves:* R-ARC-1. *Verified by:* script check that no cell is empty and that the rows are the message kinds of Appendix B; model.
+> *Follows from:* A1, A18.
+
+Table 12.3. Reactions of the core.
+
+| Input | No bus | Not a member | Member | Halted | Permanently halted |
+| --- | --- | --- | --- | --- | --- |
+| Start with restored state | Start empty, or with the invitation it holds (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5) | Restore the state and the halt proof; stay halted (R-MEM-10) | Restore the state and the halt proof; stay halted (R-MEM-13) |
+| Link up | With an introduction: exchange keys (R-ARC-7). Without one: nothing is sent | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7) | Exchange keys and send the hello (R-ARC-7) |
+| Link down | Erase the link keys; an introduction stays (R-JOIN-12) | Erase the link keys | Erase the link keys; end the streams and fetches on the link with a reason (R-STR-5, R-STR-12) | Erase the link keys | Erase the link keys |
+| `LinkInit`, `LinkReply` | With a pairing code under context 2, or an invitation under context 1: complete the exchange. Otherwise no answer (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) |
+| `Hello`, `Auth` | Drop | Verify; exchange control-plane objects with the peer; no peer completes the hello with this node (R-REL-1) | Verify (R-REL-1); compare pairs and send or ask for the checkpoint (R-MEM-6) | Same generation: answer with the halt proof (R-MEM-6). Higher generation: ask for the root change record (R-REL-1) | Answer with the halt proof (R-MEM-6) |
+| `Get` | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) |
+| `NotFound` | For its own passport, when its invitation has left the checkpoint: report the invitation closed (R-JOIN-12). Otherwise no change | No change | For a chunk: end the fetch with a reason (R-STR-12). Otherwise no change | Drop | Drop |
+| `Passport` | In an introduction: verify; its own valid passport makes the node a member (R-JOIN-12) | Verify; its own valid passport makes the node a member (R-MEM-3, R-MEM-19) | Verify and cache (R-MEM-3); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) | Drop |
+| `Checkpoint` | In an introduction: verify and keep (R-JOIN-2) | Accept if newer (R-MEM-5) | Accept if newer and send on every link (R-MEM-5, R-MEM-6); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) | Drop |
+| `RootChange` | In an introduction: verify; a generation above the one it was given closes the introduction (R-JOIN-2) | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt permanently (R-MEM-13) | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt permanently (R-MEM-13) | Accept a higher generation and leave the halted state (R-MEM-12); two bodies of one generation halt permanently (R-MEM-13) | Drop (R-MEM-13) |
+| `HaltProof` | Drop | Verify and halt (R-MEM-10); for two root change records, permanently (R-MEM-13) | Verify and halt (R-MEM-10); for two root change records, permanently (R-MEM-13) | For two root change records: verify and halt permanently (R-MEM-13). Otherwise drop | Drop |
+| `DeviceProof` | Drop | Verify; stop the device and pass the proof on (R-MEM-20) | Verify; stop the device and pass the proof on (R-MEM-20) | Drop (R-MEM-9) | Drop |
+| `SealClaim` | In an introduction: keep the claim of the root device (R-JOIN-2) | Accept a higher epoch of a valid member (R-KEY-3) | Accept a higher epoch of a valid member (R-KEY-3); two claims of one epoch stop the device (R-MEM-20) | Drop (R-MEM-9) | Drop |
+| `JoinRequest` | Drop | Drop | The root device checks and reports it (R-JOIN-13, R-JOIN-5); a relay holds it for the Root (R-JOIN-8); any other node drops it | Drop (R-MEM-9) | Drop |
+| `KeyRequest` | Drop | Drop | The source answers its reader with a grant (R-CH-18); a relay keeps one per reader and label (R-CH-18); any other node drops it | Drop (R-MEM-9) | Drop |
+| `KeyGrant` | Drop | Drop | Compare pairs (R-MEM-6); accept for a subscribed channel from a valid source (R-CH-19, R-CH-13); a relay stores it (R-REL-3) | Answer with the halt proof (R-MEM-6) | Answer with the halt proof (R-MEM-6) |
+| `Publication` | Drop | Drop | Compare pairs (R-MEM-6); accept inside the window from a valid source (R-CH-9, R-CH-13); a relay retains by depth (R-REL-3); two bodies under one number stop the source (R-MEM-20) | Answer with the halt proof (R-MEM-6) | Answer with the halt proof (R-MEM-6) |
+| `ChunkGet` | Drop | Drop | Answer with the chunk or `NotFound` to a device that is served the publication (R-STR-12, R-REL-5) | Drop (R-MEM-9) | Drop |
+| `NonceRequest` | Drop | Drop | The target answers a commander named in its passport, or the root device, with the nonce of the slot (R-CALL-7); a relay forwards (R-REL-8) | Drop (R-MEM-9) | Drop |
+| `Nonce` | Drop | Drop | The commander uses it for its call in flight (R-CALL-1); a relay forwards (R-REL-8) | Drop | Drop |
+| `Call` | Drop | Drop | Compare pairs (R-MEM-6); the target checks nonce, epoch, signature, and right, and executes at most once (R-CALL-4, R-CALL-5, R-CALL-13); a relay forwards (R-REL-8) | Answer with the halt proof (R-CALL-13) | Answer with the halt proof (R-CALL-13) |
+| `Reply` | Drop | Drop | The commander authenticates it and delivers the result of its call in flight (R-CALL-9, R-CALL-10); a relay forwards (R-REL-8) | Drop | Drop |
+| `Refusal` | Drop | Drop | A hint for the call in flight: one retry after a stale epoch, outcome unknown after a mismatch (R-CALL-13); a relay forwards (R-REL-8) | Drop | Drop |
+| `RelayRefusal` | Drop | Drop | A hint; no object is repeated because of it (R-CALL-12) | Drop | Drop |
+| `IntroHello` | With an active pairing code whose key verifies the signature: learn the bus and continue (R-JOIN-2). Otherwise drop | Drop | Drop | Drop | Drop |
+| `IntroRequest` | Drop | Drop | Check the introduction key; forward the request in a `JoinRequest` or answer `IntroAbort` (R-JOIN-13) | Drop (R-MEM-9) | Drop |
+| `IntroAbort` | Report the code to the application; keep the introduction (R-JOIN-13) | Drop | Drop | Drop | Drop |
+| `BusKeys` | In an introduction or a root change: check against the bus identifier (R-FMT-9, R-JOIN-2) | Drop | Drop | Drop | Drop |
+| Chunk of a call stream | Drop | Drop | Authenticate; deliver in an open stream (R-STR-2); a relay forwards over links with streams (R-STR-7) | Drop (R-MEM-9) | Drop |
+| Chunk of a channel stream | Drop | Drop | Live: accept for a stream the node holds (R-STR-9). Stored: accept a chunk it requested (R-STR-12). A relay forwards a live chunk and stores a requested one (R-STR-11, R-STR-12) | Drop (R-MEM-9) | Drop |
+| Time event "reset nonces" | Send the introduction request again (R-JOIN-4; Appendix B, Section B.11) | Erase the nonce slots (R-CALL-8) | Erase the nonce slots and the idle held nonces (R-CALL-8); close idle call streams (R-STR-5) | Erase the nonce slots (R-CALL-8) | Erase the nonce slots (R-CALL-8) |
+| Time event "rotate key epoch" | New sealing key epoch (R-KEY-5) | New sealing key epoch (R-KEY-5) | New sealing key epoch, announced with a claim (R-KEY-5, R-KEY-2); own channels are marked for rotation (R-CH-5) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) |
+| Storage write result | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) | Success: release the effects that waited. Failure: stop until restart (R-CORE-7) |
+| Stored chunk read result | Drop: no read is pending | Drop: no read is pending | Send the chunk to the asker, or `NotFound`; or deliver it to the application (R-STR-12) | Drop: no read is pending | Drop: no read is pending |
+| Host key operation result | Continue the operation that asked: bus creation, root change (R-CORE-2) | Continue a root change (R-MEM-11); end any other operation with a result code (R-CORE-2) | Continue the operation that asked; on a failure end it with a result code (R-CORE-2) | Continue a root change (R-MEM-11); end any other operation with a result code (R-MEM-9) | End the operation with a result code (R-MEM-13) |
+| Operation: read the identity, read the bus state | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) | Answer (R-API-2) |
+| Operation of a node without a bus: create a bus, pairing code, invitation | Perform (R-JOIN-10, R-JOIN-1, R-JOIN-12) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) |
+| Operation: begin and complete a root change | Perform, with the keys of the bus given by the application (R-MEM-11) | Perform (R-MEM-11, R-MEM-12) | Perform (R-MEM-11, R-MEM-12) | Perform (R-MEM-11, R-MEM-12) | Refuse with a result code (R-MEM-13) |
+| Operation: read the retained publications | Refuse with a result code (R-API-2) | Answer with what the node still holds (R-CH-13) | Answer (R-CH-11) | Answer (R-MEM-9) | Answer (R-MEM-9) |
+| Any other operation of a member | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | Perform by the rule of Table 12.2 | Refuse with a result code (R-MEM-9) | Refuse with a result code (R-MEM-9) |
+| Operation of the root device | Refuse with a result code (R-API-2) | Refuse with a result code (R-API-2) | On the root device: perform after the root key has signed (R-CORE-2). Elsewhere: refuse with a result code (R-API-2) | Refuse with a result code (R-MEM-9) | Refuse with a result code (R-MEM-9) |
 
 ### 12.2. Library and Local Interfaces
 
@@ -1545,11 +1608,12 @@ Table 12.1. Persistent state.
 > derivation, cipher, KEM, signature verification, one-time signing, and random bytes. The device,
 > presence, and root keys are not in that table (R-ARC-9).
 > *Serves:* R-ARC-1. *Verified by:* binding tests.
+> *Origin:* project requirement.
 
 > **R-API-2.** The local interface gives the application exactly the operations of Table 12.2. An
 > operation that is not available to the node in its present state is refused with a result code and
-> changes nothing: a node without a bus has only the operations of its group, a halted node (R-MEM-9)
-> reads and takes part in a root change only, and the owner's operations exist on the root device only
+> changes nothing: a node without a bus has only the operations of its group, a node that is not a member
+> and a halted node (R-MEM-9) read and take part in a root change only (Table 12.3), and the owner's operations exist on the root device only
 > and are each confirmed through the root key (R-CORE-2). Until the application sets them, the readers
 > of a channel are all valid members with the read right; a key request from a device outside the
 > configured readers is not answered. Subscribing delivers the channel's retained publications at
@@ -1619,19 +1683,23 @@ issues this device's passport and the first checkpoint of the new generation (R-
 > **R-ERR-1.** Every rejection by the core has a stable rule code of the form `area/rule`, for example
 > `sig/low-s` or `pub/commit`. The list of codes is part of the format and is covered by vectors.
 > *Serves:* verifiability. *Verified by:* vectors, one per code.
+> *Origin:* project requirement.
 
 > **R-ERR-2.** Error reporting has two modes. Debug: under the human-readable message, the rule code, the
 > error kind, and the underlying message are shown, and every shown error is logged. Release: only the
 > short message is shown; the details go to the log.
 > *Serves:* usability. *Verified by:* interface test.
+> *Origin:* project requirement.
 
 > **R-ERR-3.** The mode follows the build type (debug or release) and is switched by one obvious
 > override: a setting, an environment variable, or a launch flag.
 > *Serves:* usability. *Verified by:* interface test.
+> *Origin:* project requirement.
 
 > **R-ERR-4.** An unexpected error MUST NOT be hidden behind a generic message without a way to see its
 > cause.
 > *Serves:* usability. *Verified by:* code review.
+> *Origin:* project requirement.
 
 > **R-ERR-5.** Logs and error messages MUST NOT contain keys, publication content, or call arguments.
 > *Serves:* S1. *Verified by:* code review, log test.
@@ -1719,23 +1787,28 @@ instances.
 
 > **R-LIM-1.** A message that violates a format constant MUST be rejected by every participant.
 > *Serves:* S17. *Verified by:* vectors.
+> *Follows from:* A9.
 
 > **R-LIM-2.** All profile parameters are local. None of them affects whether a participant accepts
 > another participant's message built according to the format constants.
 > *Serves:* S17. *Verified by:* model.
+> *Follows from:* A17.
 
 > **R-LIM-3.** Exhaustion of the publication counter leads to a refusal to publish. The device obtains a
 > new device key and a new passport. The counter limit is chosen so that this never happens within a
 > device's lifetime.
 > *Serves:* S12. *Verified by:* test.
+> *Follows from:* A6, A9.
 
 > **R-LIM-4.** The smallest full participant is a 32-bit microcontroller with memory for the bus on the
 > order of 64 KiB. A weaker device connects through a gateway node and is not itself a node.
 > *Serves:* scope. *Verified by:* build and run on a microcontroller.
+> *Origin:* project requirement.
 
 > **R-LIM-5.** For every property of Section 3, the verification report states for which parameter
 > values it was verified.
 > *Serves:* verifiability. *Verified by:* report.
+> *Origin:* project requirement.
 
 ## 14. Verification, Acceptance, and Work Plan
 
@@ -1757,41 +1830,50 @@ seem.
 > **R-VER-1.** For every requirement, the repository MUST hold a verification record: the method, the
 > commit, the bounds, and the result.
 > *Serves:* traceability. *Verified by:* the build fails if a requirement has no record.
+> *Origin:* project requirement.
 
 > **R-VER-2.** Every property S1–S17 MUST have at least one lemma or invariant and at least one probe: a
 > deliberately broken model on which the verification is required to fail.
 > *Serves:* non-vacuous verification. *Verified by:* probes run in CI; a probe that does not fire is a
+> *Origin:* project requirement.
 > defect.
 
 > **R-VER-3.** The state machine model is written anew and kept small. Verification for small N MUST
 > complete within one hour and runs in CI on every change. Long runs are executed separately, and their
 > outcome is recorded with the number of states and the running time.
 > *Serves:* reproducibility. *Verified by:* CI; log of long runs.
+> *Origin:* project requirement.
 
 > **R-VER-4.** The model MUST contain an explicit invariant for a revoked device that does not know it
 > has been revoked: it receives no new keys, and its publications are not accepted by any node that has
 > seen the new checkpoint.
 > *Serves:* S5, S6. *Verified by:* TLC, Apalache, simulator scenario.
+> *Origin:* project requirement.
 
 > **R-VER-5.** An incomplete or interrupted run is not a result and MUST NOT be cited as evidence.
 > *Serves:* honest reporting. *Verified by:* review of R-VER-1 records.
+> *Origin:* project requirement.
 
 > **R-VER-6.** The format MUST be checked by two independently written decoders. A disagreement on any
 > input is a format defect.
 > *Serves:* unambiguous parsing. *Verified by:* differential fuzzing.
+> *Origin:* project requirement.
 
 > **R-VER-7.** The simulator is deterministic: a run is fully determined by its seed. It models power
 > loss between any two storage writes and in the middle of a write; reordering, duplication, and loss of
 > messages; and a hostile relay.
 > *Serves:* fault tolerance. *Verified by:* every failing seed becomes a permanent test.
+> *Origin:* project requirement.
 
 > **R-VER-8.** The core is subjected to mutation testing. A surviving mutant in a signature check, a
 > counter, a checkpoint number, or a bounds check blocks the release.
 > *Serves:* tests that detect defects. *Verified by:* CI report.
+> *Origin:* project requirement.
 
 > **R-VER-9.** A conformance suite is published separately from the implementation: vectors, traces, and
 > scenarios with which a third-party implementation demonstrates interoperability.
 > *Serves:* open standard. *Verified by:* a second decoder implementation passes the suite.
+> *Origin:* project requirement.
 
 ### 14.3. Phases and Gates
 
@@ -1799,7 +1881,7 @@ Work proceeds to the next phase only after the gate of the previous phase has pa
 
 | Gate | Deliverable | Exit criterion |
 | --- | --- | --- |
-| G0 | This specification and its threat model agreed; Appendix B written | No open questions that would change the format. The script that checks the tables of this specification passes (every requirement names its origin; the persistent state, the operations, and the reactions are closed). The axioms of Section 1.4 are checked by machine to be consistent and independent. An independent review of the text has passed. |
+| G0 | This specification and its threat model agreed; Appendix B written | No open questions that would change the format. The script that checks the tables of this specification, `tools/spec/check_spec.py`, passes (every requirement names its origin; the persistent state, the operations, and the reactions are closed). The axioms of Section 1.4 are checked by machine to be consistent and independent. An independent review of the text has passed. |
 | G1 | State machine model and cryptographic models | TLC and Apalache pass at the stated sizes, all Tamarin lemmas are proven, all probes fire. An independent review of the models has passed. |
 | G2 | Format: description, vectors, two decoders | R-VER-6 is met; every error code has a vector. |
 | G3 | Core | Passes the model traces, the simulator, Kani, fuzzing, and mutation testing. |

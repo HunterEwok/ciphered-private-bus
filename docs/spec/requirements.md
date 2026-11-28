@@ -203,8 +203,8 @@ outside the bus; what follows when this assumption fails is stated in L4.
 | S5 | Revocation | From the moment a node learns a checkpoint without device X, it accepts nothing from X and seals nothing to it. |
 | S6 | No rollback | The checkpoint number on a node never decreases, including across reboots. A revoked device does not come back through an old record. |
 | S7 | Convergence | Two nodes that processed the same set of records in any order are in the same membership state. A record a node drops because it is not yet valid for it, such as a checkpoint of a root generation the node has not reached, is not processed; it reaches the node again through the exchange of control-plane objects when the generations differ (R-MEM-6, R-REL-1). There is one exception: one node saw two conflicting records and halted, while the other received them already outdated, one per link, and did not notice the conflict. The halt then reaches the second node through the proof that the first node sends on every link (R-MEM-10). |
-| S8 | Single history | Two different records of one author with the same number put the node into the halted state. Only a root change record leaves the halted state. |
-| S9 | Root change | The root key changes only through a record signed by both halves of the recovery key. After the change the previous Root has no power. |
+| S8 | Single history | Two different objects of one author under one number stop the author and everything that rests on it. A device is ignored until the Root revokes it and admits it anew. A contradiction of the Root halts the node until a root change. A contradiction of the recovery key halts the bus for good. |
+| S9 | Root change | The root key changes only through a record signed by both halves of the recovery key. After the change nothing of the previous generation has any force. |
 | S10 | Call integrity | An action is executed at most once, and only if the call is signed by a permitted key over a fresh nonce issued by the target. An action of the confirmation class requires the user-presence key or the root key. |
 | S11 | Reply and stream binding | A reply and a stream belong to exactly the call that created them and originate from its target. |
 | S12 | Channel freshness | A node never replaces a channel value with an older one, including across reboots. |
@@ -231,8 +231,8 @@ These limitations are accepted as part of this specification.
 | L8 | A reader that receives a channel for the first time or anew, and only through a relay, may receive a state of the channel that is not the newest. It converges with the first message from the source or an honest relay. The source's answer to a key request (R-CH-18) provides freshness immediately. |
 | L9 | The bus does not know which physical device a key belongs to. The owner names a device to the root device by the fingerprint of its key; the bus admits that key and no other. |
 | L10 | A member that has lost its way to the current relay epoch (it found no bridge, or erased the sealing key its bridge was sealed to) and reaches the bus only through external relays stays cut off until it has a direct link to a member or reaches a member relay (R-REL-20). |
-| L11 | A node knows only the current root key. A root change record that names a root key of an earlier generation is accepted like any other, and the holder of that key is the Root again. Only a record that names the current root key is rejected (R-MEM-11). |
-| L12 | An invitation is a bearer secret: the first device to present it is admitted with the rights fixed for it, and the bus cannot tell a copy from the original. The device it was meant for then finds the invitation closed, and the owner sees the admitted device among the members and can revoke it. |
+| L11 | K1 and K2 together can name any key as the Root of a new generation, including a key that was the Root before. A node knows only the current root key and does not compare (R-MEM-11). |
+| L12 | An introduction is a bearer secret until the owner confirms. Whoever holds a copy of an invitation can ask to be admitted in place of the device it was meant for; the bus cannot tell a copy from the original. The root device shows the owner every request before anything is signed, and the device the invitation was meant for then finds it closed. |
 
 ## 4. Architecture
 
@@ -430,14 +430,16 @@ listed in its Sections B.9, B.10, B.11, and B.12.
 ## 6. Membership
 
 The membership state is defined by three kinds of records. Passports and checkpoints are signed only by
-the Root; root change records only by the recovery key.
+the Root; root change records only by the recovery key. The records depend on each other in one
+direction (A8): the root change record is verified from the bus identifier, the checkpoint from the
+root key, the passport from the checkpoint.
 
 ### 6.1. Records
 
 | Record | Author | Contents |
 | --- | --- | --- |
 | Passport | Root | Bus, root generation, passport sequence number, device key, rights, optional user-presence key, list of permits. |
-| Checkpoint | Root | Bus, root generation, checkpoint number, window start, bitmap of valid passports, next free passport number, list of relays, root device, list of open invitations. |
+| Checkpoint | Root | Bus, root generation, checkpoint number, window start, bitmap of valid passports, next free passport number, root device, list of open invitations. |
 | Root change record | K1 and K2 | Bus, generation number, new root key. |
 
 Passport rights: read, publish, and relay. A permit is a triple: commander, set of
@@ -449,24 +451,34 @@ corresponds to action i.
 > **R-MEM-1.** Passports and checkpoints have separate number sequences. Both MUST increase strictly
 > within one root generation.
 > *Serves:* S8. *Verified by:* model.
+> *Follows from:* A6.
 
 > **R-MEM-2.** A passport is valid for a verifier if it is signed by the Root of the current generation,
 > its number is less than the "next free number" in the verifier's checkpoint, and its bit in the bitmap
 > is 1.
 > *Serves:* S4, S5. *Verified by:* model.
+> *Follows from:* A8.
 
-> **R-MEM-3.** A passport whose number is not less than the "next free number" MUST NOT be accepted until
-> the verifier receives a newer checkpoint. When admitting a device, the Root issues the passport and the
-> checkpoint together.
+> **R-MEM-3.** A passport is verified against the checkpoint the verifier holds (R-MEM-2). A passport
+> that is not valid under it, including one whose number is not less than the "next free number", is
+> not accepted and not stored; the verifier asks for it again once it holds a newer checkpoint
+> (R-MEM-7). The order of arrival therefore never leads to a refusal that stays. When admitting a
+> device, the Root issues the passport and the checkpoint together.
 > *Serves:* S4. *Verified by:* model.
+> *Follows from:* A8.
 
 > **R-MEM-4.** Revocation is a new checkpoint with the bit cleared. A change of rights is a new passport
 > with a new number and a checkpoint in which the old passport's bit is cleared.
 > *Serves:* S5. *Verified by:* model.
+> *Follows from:* A6, A11.
 
-> **R-MEM-5.** A node MUST accept a checkpoint only with a number greater than its own. The number and
-> body of the checkpoint MUST be persisted before the node starts acting on it.
+> **R-MEM-5.** A node MUST accept a checkpoint if it carries the node's current root generation, is
+> signed by the Root of that generation, has a number greater than the node's own, and names the same
+> root device as the checkpoint the node holds in this generation (R-MEM-18). A checkpoint depends on
+> no passport. The number and body of the checkpoint MUST be persisted before the node starts acting
+> on it.
 > *Serves:* S6. *Verified by:* model, power loss.
+> *Follows from:* A6, A8, A9.
 
 > **R-MEM-6.** The hello message, every publication, every key grant, and every call carry the sender's
 > pair (generation, checkpoint number). A recipient with a smaller pair MUST request the checkpoint on
@@ -480,23 +492,30 @@ corresponds to action i.
 > message that carries a pair, whatever its generation, with its halt proof of the two root change
 > records.
 > *Serves:* S5, L1. *Verified by:* model, simulator.
+> *Follows from:* A15.
 
-> **R-MEM-7.** A node MUST return its own passport and checkpoint when a link requests them. Who is
-> answered on an unsigned request is defined by Appendix B (message `Get`). Other devices' passports are
-> kept in a bounded cache; on receiving a new checkpoint, passports whose bit is cleared are removed from
-> the cache.
+> **R-MEM-7.** A node MUST return its own passport and checkpoint when a link requests them, and a
+> passport it holds when a link requests it by device identifier or by passport number. The checkpoint
+> shows every valid passport number, so a member learns the whole membership by asking for each
+> number. A request for a passport the node does not hold is answered "not found". Who is answered on
+> an unsigned request is defined by Appendix B (message `Get`). Other devices' passports are kept in a
+> bounded cache; on receiving a new checkpoint, passports whose bit is cleared are removed from the
+> cache.
 > *Serves:* S5. *Verified by:* model.
+> *Follows from:* A15.
 
 > **R-MEM-8.** Two checkpoints with the same number and different bodies, or two passports with the same
 > number and different bodies, from the Root of the current generation MUST put the node into the halted
 > state. Records with the same body and different signatures are one record.
 > *Serves:* S8. *Verified by:* model, test.
+> *Follows from:* A16.
 
 > **R-MEM-9.** In the halted state a node MUST NOT execute calls, MUST close streams, MUST NOT accept
 > passports or checkpoints, MUST NOT publish, MUST NOT grant channel keys, and MUST NOT accept new
 > publications or grants. Channel values accepted before the halt remain readable by the application.
 > Only a root change record leaves the halted state.
 > *Serves:* S8. *Verified by:* model.
+> *Follows from:* A8, A16.
 
 > **R-MEM-10.** A node MUST keep the halt proof (the shared head of the two records, the two hashes of
 > the rest, and the signatures), send it on every link as one `HaltProof` message (Appendix B,
@@ -504,169 +523,215 @@ corresponds to action i.
 > receiving a valid proof for its bus, a node MUST halt whatever checkpoint it is at: a node that has
 > moved ahead by number would otherwise drop the records themselves as old.
 > *Serves:* S8. *Verified by:* model (the halt propagates).
+> *Follows from:* A15, A16.
 
 > **R-MEM-11.** A root change record MUST be accepted if it is signed by both K1 and K2 from the bus
-> identifier and its generation is greater than the current one. The node moves to that generation
-> directly: intermediate records are not needed, because each record is signed by K1 and K2, not by the
-> previous Root. A node MUST reject a record that names the root key it holds now. A node does not know
-> the root keys of earlier generations and does not check against them (L11). Every participant, including the root
-> device and the relay, stores the one most recent accepted record and returns it on request.
+> identifier and its generation is greater than the node's current one. The node moves to that
+> generation directly: intermediate records are not needed, because each record is signed by K1 and
+> K2, not by the previous Root. A record of the current generation with the same body is ignored; one
+> with a different body is a permanent halt (R-MEM-13). A record of a lower generation is ignored. The
+> node applies no other check and does not compare the root key the record names with any key: a node
+> skips generations and does not know the keys of the generations it skipped (L11). That an honest
+> root change names a fresh key is ensured where the record is made: the core of the new root device
+> has the host generate the key (R-API-2). Every participant, including the root device and the relay,
+> stores the one most recent accepted record and returns it on request.
 > *Serves:* S9. *Verified by:* Tamarin, model.
+> *Follows from:* A5, A6, A15.
 
-> **R-MEM-12.** After a root change only records of the Root of the new generation are valid. Passport
-> and checkpoint counters start over. The new Root reissues the passports of the devices the owner keeps.
+> **R-MEM-12.** A node accepts an object that carries a root generation only if it is the node's
+> current generation. The two exceptions are the root change record and the halt proof of two root
+> change records (R-MEM-13). On accepting a root change record the node, in one event: moves to the
+> new generation; erases its checkpoint, the channel keys it holds as a source and as a reader, the
+> retained publications and stored streams, its introduction, and the call nonce slots; ends every
+> open call and stream with one result code; and leaves the halted state. It keeps its device key and
+> sealing keys, the bus identifier with the recovery keys, and the record. The passport and checkpoint
+> counters of the new Root start at 1. A member of the previous generation is not a member of the new
+> one until it holds a passport of the new generation (R-MEM-19).
 > *Serves:* S9. *Verified by:* model.
+> *Follows from:* A6.
 
 > **R-MEM-13.** Two root change records with the same generation and different bodies are a permanent
 > halt (L6). Their halt proof is verified with K1 and K2 from the bus identifier alone, so a node
 > accepts it whatever generation it is at, and the permanent halt reaches nodes of every generation
 > (R-MEM-6).
 > *Serves:* S8. *Verified by:* model.
+> *Follows from:* A16.
 
 > **R-MEM-14.** A node MUST accept a checkpoint whose bitmap has any length the format allows
 > (Appendix B). The profile limit bounds only the bitmap that the Root itself creates. The window start
 > moves only past numbers below which all bits are cleared. To move the window, the Root reissues the
 > oldest valid passports with new numbers.
 > *Serves:* S5, S7. *Verified by:* model, Root test.
+> *Follows from:* A21.
 
 > **R-MEM-15.** The Root's counters MUST be persisted before the signature is released. With the
 > storage contract (R-ARC-8) the Root therefore never signs two records with one number. The counters
 > are never taken from a copy of the root device (R-MEM-18).
 > *Serves:* S8. *Verified by:* model, power loss.
+> *Follows from:* A9.
 
 > **R-MEM-16.** A device revoked by the Root may continue to consider itself a member. The properties
 > require only that members reject it.
 > *Serves:* S5. *Verified by:* model (separate invariant).
+> *Follows from:* A5.
 
 > **R-MEM-18.** The Root lives on one device. A node MUST reject a checkpoint that names another root
-> device than the checkpoint it holds in the same root generation, and a checkpoint under which the
-> passport of the root device it names is not valid. The root device therefore does not change within
-> a root generation, and the Root cannot revoke itself. Loss or theft of the root key, and loss,
-> replacement, or restoring from a copy of the root device, are remedied only by a root change
-> (R-MEM-11): the new generation has a new root key, a new root device, and counters that start over
-> (R-MEM-12).
+> device than the checkpoint it holds in the same root generation. The core of the root device refuses
+> to clear the bit of its own passport, so the root device does not change within a root generation,
+> and the Root cannot revoke itself. Loss or theft of the root key, and loss, replacement, or
+> restoring from a copy of the root device, are remedied only by a root change (R-MEM-11): the new
+> generation has a new root key, a new root device, and counters that start over (R-MEM-12).
 > *Serves:* S8, L4. *Verified by:* model, scenario test.
+> *Follows from:* A5.
+
+> **R-MEM-19.** After a root change the group is reassembled by the new Root. A node keeps the
+> passports of the previous generation that it holds, its own and those in its cache, as candidates. A
+> candidate gives no rights and is verified by no one. The node returns candidates on request
+> (R-MEM-7) and drops one when it accepts a passport of the new generation for the same device, when
+> the cache needs the place, or at the next root change. The new root device collects candidates from
+> its links and reports them to its application. The Root signs a passport of the new generation only
+> for a device key the owner has confirmed on the root device (R-CORE-2), with the rights and permits
+> the owner sets. Checkpoints, passports, and the root change record are sent on any link and returned
+> to whoever asks (R-MEM-7), so a device receives its new passport before it is a member again.
+> *Serves:* S9. *Verified by:* model, scenario test.
+> *Follows from:* A5, A6.
+
+> **R-MEM-20.** Two different objects signed by one device key under one number stop that device at
+> every node that sees them: two publications of one channel with the same publication number, or two
+> sealing key claims with the same epoch. The node drops both, accepts nothing more signed by that
+> device key, and keeps the two signed headers as the proof as long as its memory allows. It sends the
+> proof on every link once, and afterwards to every sender of an object of that device. A node that
+> receives a valid proof does the same. The stop is persisted with the passport number and lasts until
+> a checkpoint clears the bit of that passport. The root device reports the proof to its application;
+> the device comes back only when the Root revokes it and admits it anew with a new device key. A
+> proof requires two signatures by the key of the stopped device, so a compromised member can stop
+> itself and no one else.
+> *Serves:* S8, S14. *Verified by:* model, Tamarin.
+> *Follows from:* A16, A17.
 
 ## 7. Device Enrollment
 
-A device joins a bus in one of two ways. With a pairing code, the device presents a code, any valid
-member reads it and submits a join request, and the owner names the device on the root device. With
-an invitation, the owner fixes the rights in advance and places the invitation into the device, which
-then joins without further action of the owner. In both ways only a Root signature makes a device a
-member. There is no right to accept join requests: admission depends only on the check the root
-device makes (R-JOIN-7, R-JOIN-13), so such a right would guard nothing.
+A device and a bus are introduced to each other by an introduction key: a one-time key pair whose
+private half is carried outside the bus, in one of two directions. With a pairing code, the device
+makes the key and presents it, and any valid member reads it. With an invitation, the root device
+makes the key and the owner places it into the device. Whoever made the key sends with it who it is:
+the device sends the fingerprint of its device key, the Root sends the bus identifier and the root
+generation. Whoever received the key signs its own data with it for the maker. From there the two
+directions are one: the device sends a request to the Root through a member, and the owner admits it
+on the root device. Only a Root signature makes a device a member. There is no right to accept join
+requests: admission depends only on the checks the root device makes (R-JOIN-5, R-JOIN-7,
+R-JOIN-13), so such a right would guard nothing.
 
-> **R-JOIN-1.** Pairing is a password-authenticated key exchange using CPace [CPACE] between the joiner
-> and the acceptor, which is any valid member. The password is a fresh 16-byte secret that the joiner's
-> core generates. Together with the fingerprint of the joiner's device key it is the pairing code
-> (Appendix B, Section B.11): the joiner's application gets the code from its core, and the acceptor's
-> application gives it to its core. The acceptor, which has read the code, sends the first message of
-> the exchange and is the first to prove that it knows the secret. A joiner has at most one active
-> code: a new code cancels the previous one. A joiner without an active code answers the first message
-> with an abort and stores nothing. The bus has no other pairing exchange. How the code travels between
-> the two applications is outside the bus (Section 15.7).
+> **R-JOIN-1.** An introduction key is a one-time ECDSA P-256 key pair generated by a core. A pairing
+> code is made by the joiner's core: the private half of a fresh introduction key and the fingerprint
+> of the joiner's device key (Appendix B, Section B.11). The joiner's application gets the code from
+> its core, and the application of any valid member, the acceptor, gives it to its core. A joiner has
+> at most one active code: a new code cancels the previous one. An invitation is made by the core of
+> the root device (R-JOIN-11). The bus has no other way to introduce a device. How a code or an
+> invitation travels between the applications is outside the bus (Section 15.7).
 > *Serves:* S4. *Verified by:* Tamarin, model.
+> *Follows from:* A4.
 
-> **R-JOIN-2.** During pairing the joiner receives the bus identifier, the first root key, and the keys K1
-> and K2, and checks that the bus identifier is derived from them. It takes the current root key only
-> from the root change record of the current generation signed by K1 and K2; at generation 1 that is the
-> first root key. Intermediate records are not needed (R-MEM-11). The acceptor receives the joiner's
-> device key and proposed name.
+> **R-JOIN-2.** The device learns the bus from the other side of the introduction. With an invitation,
+> the bus identifier and the root generation are in the invitation. With a pairing code, the acceptor,
+> which has read the code, sends the first message: the bus identifier and the root generation, signed
+> with the introduction key. A joiner without an active code, or whose code does not verify the
+> signature, drops the message and stores nothing. In both directions the device then asks the member
+> for the open objects of the bus: the first root key with K1 and K2, the latest root change record,
+> the checkpoint, and the passport and sealing key claim of the root device. It checks that the bus
+> identifier is derived from the first root key, K1, and K2 (R-FMT-9), takes the current root key from
+> the root change record of the generation it was given (at generation 1 that is the first root key),
+> and accepts only objects of that generation. If the bus has moved to a higher generation, the device
+> reports to its application that the introduction is closed.
 > *Serves:* S4, S9. *Verified by:* Tamarin, vectors.
+> *Follows from:* A6, A7, A8.
 
-> **R-JOIN-3.** A failed pairing attempt MUST NOT let the adversary test more than one password guess.
-> The secret has 128 bits, so guessing it online is infeasible and the runs with a secret are not
-> counted. The joiner discards a secret when a pairing completes with it or when it presents a new one.
-> *Serves:* S4. *Verified by:* Tamarin, test.
-
-> **R-JOIN-4.** The acceptor prepares a join request: the joiner's key, an optional user-presence key,
-> the name, the pairing transcript hash, the joiner's signature over all of these, and the acceptor's own
-> signature. The transcript hash is that of the acceptor's own pairing session, and the acceptor checks
-> the joiner's signature before sending the request, so a payload signed in another session and relayed
-> by a man in the middle is refused. The Root verifies the joiner's signature, so the acceptor can
-> substitute neither the presence key nor the name. The Root takes a request only from a valid member
-> (R-MEM-2). A join request is a control-plane object, not a
-> publication: an open header (bus, acceptor, its checkpoint number) and a body sealed to the sealing
-> key of the root device. A relay sees who submitted the request but not the joiner's name or key.
+> **R-JOIN-4.** The device sends an introduction request: the public half of the introduction key, a
+> body sealed to the sealing key of the root device, and the signature of the introduction key over
+> the bus identifier, the root generation, and the hash of the body. The body holds the device key, an
+> optional user-presence key, the name, and the device's own signature over these and the public half
+> of the introduction key. The member that receives the request checks the introduction (R-JOIN-13)
+> and sends the request to the Root inside a join request that it signs. The Root takes a join request
+> only from a valid member (R-MEM-2). A join request is a control-plane object, not a publication: an
+> open header (bus, root generation, acceptor, its checkpoint number) and the request. The acceptor
+> and a relay see who submitted the request but not the keys or the name in the body.
 > *Serves:* S4. *Verified by:* model.
+> *Follows from:* A7, A13.
 
-> **R-JOIN-5.** The root device reports a join request made with a pairing code to its application with
-> the joiner's name and the acceptor. The passport is issued only after the core of the root device has
-> checked the device key in the request against the fingerprint the application passed to the admission
-> (R-JOIN-7) and the host has confirmed the signature with the root key.
+> **R-JOIN-5.** The root device reports every join request whose checks hold (R-JOIN-13) to its
+> application, with the name, the acceptor, whether the device has a user-presence key, and the
+> direction of the introduction. The passport is issued only after the owner has admitted the request
+> on the root device, with the rights and permits of the device, and the host has confirmed the
+> signature with the root key. Declining signs nothing.
 > *Serves:* S4. *Verified by:* model, scenario test.
+> *Follows from:* A5.
 
 > **R-JOIN-6.** No sequence of messages without a Root signature makes a device a member. An acceptor
 > cannot issue a passport.
 > *Serves:* S4. *Verified by:* model, Tamarin.
+> *Follows from:* A5.
 
-> **R-JOIN-7.** For a join request made with a pairing code, the core of the root device admits only
-> the device key whose fingerprint the application passed to the admission. The fingerprint is 32 bytes
-> and has no shorter form. The core compares it with the device key in the request and refuses a
+> **R-JOIN-7.** For a request introduced by a pairing code, the core of the root device admits only
+> the device key whose fingerprint the application passed to the admission. The fingerprint is 32
+> bytes and has no shorter form. The core compares it with the device key in the request and refuses a
 > mismatch. The local interface has no operation that admits such a request without a fingerprint, and
-> it does not give out the fingerprint of the key in a request, so the fingerprint cannot be taken from
-> the request. Otherwise a compromised acceptor substitutes its own key for the joiner's in the request.
-> In the same way the core of an acceptor refuses a peer whose device key has another fingerprint than
-> the code it was given, so someone who only knows the secret cannot stand in for the joiner. The
-> interface gives every node the fingerprint of its device key.
-> The fingerprint is how the owner names a device to the bus. The guarantee has no condition: the key
-> that becomes a member is the key that was named on the root device, whatever anyone else does. Which
-> key the owner names is the owner's input, like the rights; the bus does not know which physical
-> device a key belongs to (L9).
+> it does not give out the fingerprint of the key in a request, so the fingerprint cannot be taken
+> from the request. Otherwise a compromised acceptor, or anyone who has seen the code, substitutes its
+> own key for the joiner's. For a request introduced by an invitation, the introduction key stands in
+> place of the fingerprint: the owner placed it into the device. The interface gives every node the
+> fingerprint of its device key. The fingerprint is how the owner names a device to the bus. The
+> guarantee has no condition: the key that becomes a member is the key that was named on the root
+> device, whatever anyone else does. Which key the owner names is the owner's input, like the rights;
+> the bus does not know which physical device a key belongs to (L9).
 > *Serves:* S4. *Verified by:* model, Tamarin, scenario test.
+> *Follows from:* A2, A5.
 
 > **R-JOIN-8.** A relay holds join requests for the Root while it is offline. It recognizes them by
 > object kind and stores each against the quota of the member that signed it (R-REL-4). When that quota
 > is full, the relay evicts the oldest join request of the same member. There is no separate buffer for
 > join requests and no parameter for their number. The relay makes no decisions about requests.
 > *Serves:* S14. *Verified by:* relay model.
-
-> **R-JOIN-9.** The Root MAY pair a joiner itself, without an acceptor. It is the same exchange; no join
-> request is prepared. The root device checks the presented fingerprint here too (R-JOIN-5, R-JOIN-7):
-> knowing the pairing secret does not prove which device knows it. The one reading of the joiner's code
-> gives the root device both the secret and the fingerprint.
-> *Serves:* S4. *Verified by:* Tamarin.
+> *Follows from:* A10, A17.
 
 > **R-JOIN-10.** Bus creation: the root device asks the host to generate the root key, generates K1 and
 > K2, computes the bus identifier, and issues its own passport and the first checkpoint. K1 and K2 are
 > then exported to the owner for offline storage and erased from the device.
 > *Serves:* S9. *Verified by:* scenario test.
 
-> **R-JOIN-11.** An invitation is made on the root device at the owner's request, together with the
-> rights and permits of the device it will admit. The core of the root device generates a one-time
-> ECDSA P-256 key pair, gives the application the invitation, which is the private key and the bus
-> identifier, 64 bytes, and erases the private key. It keeps the fingerprint of the public key, which is
-> SHA-256 of the encoded key, with the rights and permits. The next checkpoint lists the fingerprint
-> among the open invitations. The format bounds the number of open invitations (Appendix B); the
-> operation is refused when the list is full. The owner cancels an invitation on the root device: the
-> next checkpoint no longer lists it. Open invitations belong to one Root: after a root change none is
-> open.
+> **R-JOIN-11.** An invitation is made on the root device at the owner's request. The core of the root
+> device generates an introduction key, gives the application the invitation, which is the private
+> half, the bus identifier, and the root generation, and erases the private half. It keeps the
+> fingerprint of the public half, and the next checkpoint lists it among the open invitations. The
+> format bounds the number of open invitations (Appendix B); the operation is refused when the list is
+> full. The owner cancels an invitation on the root device: the next checkpoint no longer lists it.
+> The checkpoint that admits a device introduced by an invitation no longer lists that invitation, so
+> one invitation admits one device key. Open invitations belong to one root generation: after a root
+> change none is open.
 > *Serves:* S4. *Verified by:* model, Tamarin.
+> *Follows from:* A5, A6.
 
-> **R-JOIN-12.** A device that is not a member and is given an invitation asks any member for the open
-> objects of the bus: the first root key with K1 and K2, the latest root change record, the checkpoint,
-> and the passport and sealing key claim of the root device. It verifies them from the bus identifier in
-> the invitation alone (R-FMT-9, R-JOIN-2). It then sends an invitation request: the public key of the
-> invitation, a body sealed to the sealing key of the root device, and the signature of the invitation
-> key over the bus identifier and the hash of the body. The body holds the device key, an optional
-> user-presence key, the name, and the device's own signature over these and the public key of the
-> invitation. A device holds at most one invitation: a new one replaces the previous one. It erases the
-> invitation when it has verified its own passport.
+> **R-JOIN-12.** A device holds at most one introduction: a new invitation or a new code replaces the
+> previous one. It erases the introduction when it has verified its own passport. A device that has
+> verified a checkpoint in which its invitation is not open asks for its own passport (R-MEM-7); on
+> the answer "not found" it reports to its application that the invitation is closed, and keeps it
+> until the application withdraws it.
 > *Serves:* S4. *Verified by:* Tamarin, model.
+> *Follows from:* A1, A8.
 
-> **R-JOIN-13.** A member that receives an invitation request MUST check that the fingerprint of the
-> public key in it is open in its own checkpoint and that the signature of the invitation key verifies.
-> If both hold, it sends the request to the Root inside a join request that it signs (R-JOIN-4); the
-> join request is stored against this member's quota (R-JOIN-8). Otherwise it answers with an abort
-> that names the reason and stores nothing. The member sees neither the device key nor the name. The
-> core of the root device makes the same two checks against its own list of open invitations, verifies
-> the device's own signature, and admits the device key with the rights and permits kept for the
-> invitation. The owner is not asked at admission. The checkpoint that admits the device no longer
-> lists the invitation, so one invitation admits one device key: a later request with the same
-> invitation finds it closed and is dropped. The device key is generated in the device and never
-> travels with the invitation, so a copy of an invitation is not a copy of a member. Whoever presents
-> an invitation first is admitted (L12).
+> **R-JOIN-13.** A member that receives an introduction request MUST check that the signature of the
+> introduction key verifies and that the key is one it may forward: for an invitation, that the
+> fingerprint of the key is open in the member's own checkpoint; for a pairing code, that it is the
+> key of the code the member's application gave it. If both hold, it sends the request to the Root in
+> a join request (R-JOIN-4), which is stored against this member's quota (R-JOIN-8). Otherwise it
+> answers with an abort that names the reason and stores nothing. The core of the root device checks
+> that the acceptor is a valid member and its signature verifies, that the signature of the
+> introduction key verifies, for an invitation that it is open in the Root's own list, and that the
+> device's own signature verifies. A request that fails a check is dropped; one that passes is
+> reported (R-JOIN-5). The device key is generated in the device and never travels with an
+> introduction, so a copy of an introduction is not a copy of a member. Whoever holds a copy can send
+> a request; the owner sees every request before anything is signed (L12).
 > *Serves:* S4. *Verified by:* model, Tamarin, scenario test.
+> *Follows from:* A5, A7.
 
 ## 8. Keys and Cryptography
 

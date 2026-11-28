@@ -28,7 +28,7 @@ label16   = bstr .size 16
 nonce16   = bstr .size 16
 credit    = 1..4294967295                 ; same width as the credit field of a chunk
 ext-key   = 256..65535                    ; R-FMT-14 extension zone
-ext       = (ext-key => profile-val)
+ext       = (ext-key => profile-val)       ; at most 1024 bytes encoded per object
 profile-val = u53 / bstr / tstr / [*128 profile-val] / {*128 (0..65535) => profile-val}
                                           ; R-FMT-1 inside extension fields; the nesting
                                           ; depth of R-FMT-4 counts them

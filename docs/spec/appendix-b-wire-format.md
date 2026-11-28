@@ -82,7 +82,8 @@ Encoding rules common to all sections:
   `Auth`, `HaltProof`, `DeviceProof`, and `BusKeys` have none either: each of them is checked as a
   whole against something else, and a field outside that check would be covered by nothing. An
   extension field therefore always lies inside a signature or an authenticated cipher, or in a
-  message that is only a hint (R-FMT-16).
+  message that is only a hint (R-FMT-16). The extension fields of one object take at most 1024
+  bytes in encoded form (R-FMT-14), so an object that carries another one still fits a frame.
 - The CDDL [RFC8610] schema of all objects, the exact maximum sizes, and the script that checks them are
   in [Appendix C](appendix-c-cddl.md). Where numbers disagree, the script's numbers are correct.
 
@@ -453,8 +454,8 @@ Rules:
 2. A node rejects a peer's hello that carries its own `device` or its own `nonce` (R-REL-1).
 3. The link is with streams if both hellos carry `streams` = 1; otherwise it is without streams, no
    chunk is sent on it, and a chunk that arrives is dropped (R-REL-21).
-4. A node sends its hello when the keys of the link exist, and its `Auth` when it has a hello of the
-   peer. The `nonce` of a hello is chosen once for the link. Until the hello is complete the node
+4. A node sends its hello when the keys of the link exist, or, on a link set up before it had a
+   passport, when it becomes a member; it sends its `Auth` when it has a hello of the peer. The `nonce` of a hello is chosen once for the link. Until the hello is complete the node
    builds its hello anew when its generation or checkpoint number changes, sends its hello and its
    `Auth` again after every "reset nonces" event, and sends a new `Auth` whenever either hello
    changes.
@@ -645,7 +646,8 @@ links with streams (Section B.4).
 | 74 | 4 | `credit` | Added credit in bytes; 0 without the credit flag |
 | 78 | ≤ 16306 | ciphertext | ChaCha20-Poly1305, ending with the 16-byte authentication tag |
 
-Each direction has its own key and its own chunk counter; the first chunk is number 1. A chunk without
+Each direction has its own key and its own chunk counter; the first chunk is number 1 and the last
+number is kept for the end chunk. A chunk without
 the data flag also consumes a number; its ciphertext is just the 16-byte authentication tag. A data
 chunk carries at least one byte of data, and a credit chunk adds at least one byte of credit. A
 recipient authenticates a chunk before it applies any other rule; an authenticated chunk that breaks a
@@ -755,8 +757,10 @@ The most deeply nested object is the passport: triple, `rest`, permit list, perm
 The longest arrays are the 128 permits of a passport and the 128 versions of a hello.
 
 The largest passport with a post-quantum root signature takes 14846 bytes with 128 permits and leaves
-1538 bytes of the frame for extension fields; the largest checkpoint takes 13119 bytes with 32 open
-invitations and leaves 3265 bytes.
+1538 bytes of the frame; the largest checkpoint takes 13119 bytes with 32 open invitations and leaves
+3265 bytes. The extension fields of one object take at most 1024 bytes (R-FMT-14), which fits the
+tightest of them and every object that carries another: a device proof of two sealing key claims
+then takes at most 4805 bytes, a join request 3809, a refusal with a claim 2546.
 
 Notes on sizes:
 
@@ -931,7 +935,8 @@ key, or another generation.
    the request was sealed to, sends `IntroRequest`, and asks for its own passport with `Get`. It also
    asks for its passport after every checkpoint it verifies (R-JOIN-12).
 5. On `IntroAbort` or `NotFound` the device reports the code to its application and keeps the
-   introduction: the message is a hint (Section B.1).
+   introduction: the message is a hint (Section B.1). On code 2 it asks for the latest root change
+   record, which settles the matter (rule 1).
 6. The Root admits one device key per invitation. A join request whose introduction key is neither an
    open invitation nor admitted with a matching fingerprint is never admitted. The same device key
    presented again under the same introduction is the same request, and a request for a device key

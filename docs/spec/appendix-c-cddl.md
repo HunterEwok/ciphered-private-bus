@@ -55,7 +55,8 @@ are covered by the test vectors of gate G2:
   (Appendix B, Section B.7);
 - the unused bits of `Passport.rights` and of the `flags` byte of a chunk are zero, and exactly one of
   the kind bits of `flags` is set;
-- the nesting depth of R-FMT-4 holds inside extension fields as well.
+- the nesting depth of R-FMT-4 holds inside extension fields as well, and the extension fields of
+  one object take at most 1024 bytes in encoded form (R-FMT-14).
 
 Schema conventions:
 

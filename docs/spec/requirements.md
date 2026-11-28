@@ -62,9 +62,7 @@ This specification covers:
 - the wire format and the rules for parsing it;
 - membership: who belongs to a bus, how a device is enrolled and revoked, and how the root of trust is
   replaced;
-- four communication patterns: a retained channel, an event without retention, a call with a reply,
-  and a stream;
-- the role of the relay: untrusted storage and forwarding;
+- the capabilities of Section 1.5: a group of devices, channels, calls, streams, and relays;
 - the core as a pure state machine, with two interfaces to it: the library interface and the local
   interface for applications;
 - a conformance suite sufficient to build a second, independent implementation.
@@ -123,6 +121,7 @@ is not changed on its own: to change it, the axiom is changed.
 | A15 | Reliance | The core relies on the host alone: storage without rollback and with unrecoverable erasure, randomness, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The core never sees the private device keys. |
 | A16 | Upgradability | The signature algorithm and the protocol version can be changed without creating a new bus. |
 | A17 | Compatibility | A node accepts everything the format allows. Local limits bound only what the node itself creates. |
+| A18 | No dead ends | From every state of an honest node some sequence of inputs completes every operation the bus permits. No order of arrival leads to a refusal that stays. The one exception is a stop by a contradiction (A13). |
 
 ### 1.5. Capabilities
 
@@ -148,9 +147,9 @@ A bus has exactly three kinds of authority keys and one kind of device.
 | Root | The only authority that admits and revokes devices and grants rights. | The root key. The bus does not know where it is kept: the core asks the host for a signature. |
 | Recovery key | The only authority that replaces the Root. Kept offline. | The pair K1 (classical signature) and K2 (post-quantum signature). This is a hybrid: both signatures are required, so a break of one scheme does not open the bus. The target state is a single post-quantum signature, introduced as a new algorithm identifier once a post-quantum scheme is considered mature. |
 | Node | Any device of the bus: phone, computer, server, microcontroller. The root device is the one node that additionally holds the root key; it does not change within a root generation (R-MEM-18). | Device key, optional user-presence key, rotating sealing key. |
-| Relay | A role of a node or of an external server: stores and forwards what it cannot read. | A member relay is a node that holds a passport with the relay right. An external relay is a server that is not a member: for each relay epoch it holds a ticket signed by a period key of the Root, and it sees the bus only under aliases (Section 11.1). |
+| Relay | A role of a node: stores and forwards what it cannot read. | A relay is a member whose valid passport carries the relay right (R-REL-1). A party that only carries frames between two nodes is transport and has no role in the bus (R-ARC-7). |
 | Application | A program that uses the bus. The bus knows nothing about the application; one application is one bus. | None. |
-| Host | The program in which the core is embedded. Provides the transport, storage, randomness, and time events. | None. |
+| Host | The program in which the core is embedded. Provides the transport, storage, randomness, and time events. | Keeps the device, user-presence, and root keys and signs with them at the core's request (R-ARC-9). |
 
 Further terms:
 
@@ -163,9 +162,12 @@ Further terms:
 - **Publication.** One signed and encrypted message in a channel. It is readable by the devices to which
   the source has granted the channel key.
 - **Call.** A request for another node to perform an action, with a reply.
-- **Stream.** A bidirectional byte sequence between two nodes, opened by a call.
-- **Channel stream.** A one-way sequence of signed chunks from a source to the readers of one of its
-  channels, opened by a publication in that channel.
+- **Stream.** A sequence of chunks under keys set by the message that opens it. A call stream runs
+  between the two nodes of a call in both directions. A channel stream runs one way from a source to
+  the readers of one of its channels and is opened by a publication; it is either live or stored
+  (Section 10).
+- **Message and chunk.** A frame carries either a message (a publication, a call, a reply, or a
+  control-plane object) or a chunk of a stream. A link is with streams or without streams (R-REL-21).
 - **Introduction key.** A one-time signing key that is carried outside the bus between a device and a
   bus: in a pairing code from the device to a member, in an invitation from the root device to the
   device (Section 7).
@@ -193,17 +195,17 @@ outside the bus; what follows when this assumption fails is stated in L4.
 | S3 | Content agreement | All readers of one publication decrypt the same content or all reject it. |
 | S4 | Membership | A node accepts anything only from a device holding a passport of the current Root that is valid under that node's checkpoint. |
 | S5 | Revocation | From the moment a node learns a checkpoint without device X, it accepts nothing from X and seals nothing to it. |
-| S6 | No rollback | The checkpoint number on a node never decreases, including across reboots. A revoked device does not come back through an old record. |
+| S6 | No rollback | The pair (root generation, checkpoint number) on a node never decreases, including across reboots. A revoked device does not come back through an old record. |
 | S7 | Convergence | Two nodes that processed the same set of records in any order are in the same membership state. A record a node drops because it is not yet valid for it, such as a checkpoint of a root generation the node has not reached, is not processed; it reaches the node again through the exchange of control-plane objects when the generations differ (R-MEM-6, R-REL-1). There is one exception: one node saw two conflicting records and halted, while the other received them already outdated, one per link, and did not notice the conflict. The halt then reaches the second node through the proof that the first node sends on every link (R-MEM-10). |
 | S8 | Single history | Two different objects of one author under one number stop the author and everything that rests on it. A device is ignored until the Root revokes it and admits it anew. A contradiction of the Root halts the node until a root change. A contradiction of the recovery key halts the bus for good. |
 | S9 | Root change | The root key changes only through a record signed by both halves of the recovery key. After the change nothing of the previous generation has any force. |
 | S10 | Call integrity | An action is executed at most once, and only if the call is signed by a permitted key over a fresh nonce issued by the target. An action of the confirmation class requires the user-presence key or the root key. |
 | S11 | Reply and stream binding | A reply and a stream belong to exactly the call that created them and originate from its target. |
 | S12 | Channel freshness | A node never replaces a channel value with an older one, including across reboots. |
-| S13 | Forward secrecy | After the sealing key is rotated and the old one erased, a compromise of the node does not disclose the envelopes sealed to the erased key: call commands and those channel keys the node has already erased. Channel publications are protected by channel key rotation: a compromised reader discloses publications only under the channel keys it still holds (R-CH-7). |
+| S13 | Forward secrecy | After the sealing key is rotated and the old one erased, a compromise of the node does not disclose the envelopes sealed to the erased key: call commands and those channel keys the node has already erased. Channel publications are protected by channel key rotation: a compromised reader discloses publications only under the channel keys it still holds (R-CH-5, R-CH-7). |
 | S14 | Damage containment | A single compromised node cannot impersonate another device, cannot halt the bus, and cannot evict other devices' data from a relay beyond its own quota. |
 | S15 | Untrusted relay | A relay cannot read, forge, or modify content. It learns only what L5 lists. |
-| S16 | Instance isolation | Bus instances in one process share no state. An application cannot act on the bus's system channels and never receives private keys. |
+| S16 | Instance isolation | Bus instances in one process share no state. The private device, user-presence, and root keys never leave the host, and the sealing and channel keys never leave the core. The only secrets an application receives are those made to be carried outside the bus (R-CORE-2). |
 | S17 | Parser robustness | On any input bytes the core does not crash and does not exceed its memory budget. An accepted message has exactly one byte representation. |
 
 ### 3.3. Limitations
@@ -216,13 +218,14 @@ These limitations are accepted as part of this specification.
 | L2 | Version 1 signatures are classical. An adversary with a working quantum computer can forge a root signature until the bus is moved to a post-quantum signature through the recovery key. |
 | L3 | The network and relays can deny service. The bus guarantees safety, not delivery. |
 | L4 | A compromised root key gives full control over the bus until the Root is changed. |
-| L5 | A member relay sees: the bus identifier, the source device, the opaque channel label, the devices to which a channel key was granted, the retention depth, the padding bucket, the arrival time, and the control-plane objects: passports (keys, rights, permits), checkpoints, sealing key claims, and who submitted a join request. An external relay sees, separately in each relay epoch: one bus alias; the aliases of the devices that connect and of the channel labels; which alias granted a key for which label alias to which alias, which alias calls which, and which alias submitted a join request; the upload counters, the retention depth, the padding bucket, the arrival time, and the network address; and the number of valid members, because the root device uploads one passport and one bridge per member. It sees no control-plane object in the open. It can link two consecutive epochs of a bus by timing, because the root device and the sources upload under both aliases at the change, and it can link the old and the new alias of a device that fetches its bridge and then connects under the new alias, unless the device fetches the bridge through another external relay. The device name is not in the passport: it travels in the sealed join request and in the node info. A network observer behind an encrypting transport sees only volume and timing. |
+| L5 | A relay sees: the bus identifier, the source device, the opaque channel label, the devices to which a channel key was granted, which device calls which, the retention depth, the padding bucket, the chunk count of a stored stream, the arrival time, and the control-plane objects: passports (keys, rights, permits), checkpoints, sealing key claims, key requests, and who submitted a join request. The device name is not in the passport: it travels in the sealed join request. A carrier outside the bus sees only volume and timing, and whatever the transport itself reveals, such as network addresses (R-ARC-7). |
 | L6 | Two different root change records with the same generation halt the bus permanently. The owner creates a new bus. |
 | L7 | A call is executed at most once, but a commander that received no reply does not know whether it was executed. |
-| L8 | A reader that receives a channel for the first time or anew, and only through a relay, may receive a state of the channel that is not the newest. It converges with the first message from the source or an honest relay. The source's answer to a key request (R-CH-18) provides freshness immediately. |
+| L8 | A reader that receives a channel for the first time or anew, and only through a relay, may receive a state of the channel that is not the newest: a relay can serve an older grant of the same key with the publications of that time. Nothing below the floor of the grant is accepted (R-CH-9), and the source's answer to the reader's key request (R-CH-18) provides freshness immediately. |
 | L9 | The bus does not know which physical device a key belongs to. The owner names a device to the root device by the fingerprint of its key; the bus admits that key and no other. |
 | L11 | K1 and K2 together can name any key as the Root of a new generation, including a key that was the Root before. A node knows only the current root key and does not compare (R-MEM-11). |
 | L12 | An introduction is a bearer secret until the owner confirms. Whoever holds a copy of an invitation can ask to be admitted in place of the device it was meant for; the bus cannot tell a copy from the original. The root device shows the owner every request before anything is signed, and the device the invitation was meant for then finds it closed. |
+| L13 | A valid member with the publish right can send as fast as its links allow. What it can occupy is bounded: at a relay by its quota (R-REL-4), at a reader by the channels that reader subscribed to (R-CH-19), at a target by one nonce slot (R-CALL-7). The bus does not limit its rate; the remedy is revocation. |
 
 ## 4. Architecture
 
@@ -367,7 +370,7 @@ representation.
 
 > **R-FMT-2.** Lengths and integers MUST use the shortest form. Indefinite lengths MUST NOT be used. A
 > field holding its default value MUST be omitted, and an explicit encoding of it MUST be rejected. A
-> default value exists only for a field for which the schema of Appendix C names one; in version 1 there
+> default value exists only for a field for which the schema of Appendix C [RFC8610] names one; in version 1 there
 > is exactly one such field.
 > *Serves:* S17. *Verified by:* vectors, one per violation.
 > *Follows from:* A9.
@@ -510,7 +513,7 @@ corresponds to action i.
 > (R-MEM-7). The order of arrival therefore never leads to a refusal that stays. When admitting a
 > device, the Root issues the passport and the checkpoint together.
 > *Serves:* S4. *Verified by:* model.
-> *Follows from:* A7.
+> *Follows from:* A7, A18.
 
 > **R-MEM-4.** Revocation is a new checkpoint with the bit cleared. A change of rights is a new passport
 > with a new number and a checkpoint in which the old passport's bit is cleared.
@@ -537,7 +540,7 @@ corresponds to action i.
 > message that carries a pair, whatever its generation, with its halt proof of the two root change
 > records.
 > *Serves:* S5, L1. *Verified by:* model, simulator.
-> *Follows from:* A12.
+> *Follows from:* A12, A18.
 
 > **R-MEM-7.** A node MUST return its own passport and checkpoint when a link requests them, and a
 > passport it holds when a link requests it by device identifier or by passport number. The checkpoint
@@ -547,7 +550,7 @@ corresponds to action i.
 > bounded cache; on receiving a new checkpoint, passports whose bit is cleared are removed from the
 > cache.
 > *Serves:* S5. *Verified by:* model.
-> *Follows from:* A12.
+> *Follows from:* A12, A18.
 
 > **R-MEM-8.** Two checkpoints with the same number and different bodies, or two passports with the same
 > number and different bodies, from the Root of the current generation MUST put the node into the halted
@@ -639,7 +642,7 @@ corresponds to action i.
 > the owner sets. Checkpoints, passports, and the root change record are sent on any link and returned
 > to whoever asks (R-MEM-7), so a device receives its new passport before it is a member again.
 > *Serves:* S9. *Verified by:* model, scenario test.
-> *Follows from:* A5, A6.
+> *Follows from:* A5, A6, A18.
 
 > **R-MEM-20.** Two different objects signed by one device key under one number stop that device at
 > every node that sees them: two publications of one channel with the same publication number, or two
@@ -761,7 +764,7 @@ R-JOIN-13), so such a right would guard nothing.
 > the answer "not found" it reports to its application that the invitation is closed, and keeps it
 > until the application withdraws it.
 > *Serves:* S4. *Verified by:* Tamarin, model.
-> *Follows from:* A1, A7.
+> *Follows from:* A1, A7, A18.
 
 > **R-JOIN-13.** A member that receives an introduction request MUST check that the signature of the
 > introduction key verifies and that the key is one it may forward: for an invitation, that the
@@ -1035,7 +1038,7 @@ distinguishes channels by it but does not know which channel it is.
 > request per pair (reader, channel label), delivers it to the source when it connects, and at once
 > serves the reader the grant and the retained publications it holds for it (R-REL-3).
 > *Serves:* S1, S12, S13. *Verified by:* model, Tamarin.
-> *Follows from:* A1, A10.
+> *Follows from:* A1, A10, A18.
 
 > **R-CH-19.** A node MUST accept a key grant only for a pair (source, channel) to which its
 > application has subscribed; it computes the label of the pair itself and compares it with the label
@@ -1115,7 +1118,7 @@ has not yet consumed.
 > that to a nonce request: the slot is created under the conditions of R-CALL-7, so a call that a reset
 > made stale costs one round trip, not two.
 > *Serves:* S14. *Verified by:* model, load test.
-> *Follows from:* A14.
+> *Follows from:* A14, A18.
 
 > **R-CALL-7.** The target creates slots only for commander devices named in its passport and for the
 > root device named in the checkpoint. A call signed by the root key comes from the root device. A nonce
@@ -1172,8 +1175,7 @@ has not yet consumed.
 > already executed call and withholding the reply, and an automatic retry would execute the action
 > twice. The core reports to the application that the outcome of the call is unknown (L7), and retries
 > only a call that the application marked as idempotent when sending it. Only the party that knows the
-> meaning of an action knows whether to repeat it (Birrell and Nelson, "Implementing Remote Procedure
-> Calls", 1984; the end-to-end argument of Section 4.1). A "no right" refusal can only be given after
+> meaning of an action knows whether to repeat it ([BIRRELL]; the end-to-end argument of Section 4.1). A "no right" refusal can only be given after
 > decapsulation; it travels in the encrypted reply, and the nonce is then consumed. Per call the
 > commander makes at most one automatic retry per kind of open refusal. A confirmation-class action is
 > never retried automatically: a new call requires a new user confirmation. A "stale key epoch" refusal
@@ -1333,7 +1335,7 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > link goes down, when the holder answers that it does not hold a chunk, and when the node stops
 > retaining the opening publication.
 > *Serves:* S2, S14. *Verified by:* vectors, fuzzing, model.
-> *Follows from:* A1, A4, A8, A9, A11.
+> *Follows from:* A1, A4, A8, A9, A11, A18.
 
 ## 11. Relays
 
@@ -1356,7 +1358,7 @@ no relay outside the membership: a party that only carries frames between two no
 > link (R-MEM-7). A node drops every other frame from a peer whose passport is not valid under its
 > checkpoint, except the messages of an introduction (Section 7).
 > *Serves:* S4, S14. *Verified by:* Tamarin, model.
-> *Follows from:* A4, A7.
+> *Follows from:* A4, A7, A18.
 
 > **R-REL-2.** A relay MUST verify the Root signature on passports and checkpoints and the signature
 > of the author on every object it stores. It stores an object only if the object arrived on the link
@@ -1654,7 +1656,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | --- | --- | --- | --- |
 | Bus identifier, hash, record identifier | 32 bytes | Full SHA-256 output. The adversary chooses the content of records, so collision resistance is needed: 128 bits today, about 85 bits against quantum collision search. Truncation lowers this. | Derived |
 | Device identifier | 16 bytes | First 16 bytes of SHA-256 of the key. A collision between two of its own keys gains the adversary nothing: the identifier is always checked together with the passport, which carries the full key. Only second-preimage resistance is needed, which is 128 bits. Saves 16 bytes in every header and every permit. The Root MUST reject a new passport if the identifier already belongs to another key. | Computed |
-| Channel label | 16 bytes | A relay serves many buses and distinguishes channels only by label. A label collision mixes storage but enables no forgery: the real channel address is in the signed header. 16 bytes make an accidental collision unreachable for any number of buses. | Computed |
+| Channel label | 16 bytes | A relay distinguishes channels only by label. A label collision mixes storage but enables no forgery: the channel number is inside the content, and the reader checks the label against it (R-CH-4). 16 bytes make an accidental collision unreachable. | Computed |
 | Call nonce | 16 bytes | Random. It cannot be guessed (2^-128) and repeats by chance only after 2^64 issues. With 8 bytes a repeat would occur after 2^32 issues, which is reachable. | Computed |
 | P-256 signature | 64 bytes | r and s of 32 bytes each, fixed by the curve. | Derived |
 | P-256 public key | 65 bytes | SEC1 uncompressed form. Hardware keystores and platform APIs export keys in this form, and the verifier needs no modular square root. Cost: 32 bytes per key compared with the compressed form. | Chosen |
@@ -1662,27 +1664,24 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Wrapped channel key | 1168 bytes | 1120 (X-Wing ciphertext) + 32 (channel key) + 16 (authentication tag). | Derived |
 | K2 signature (SLH-DSA-SHA2-128s) | 7856 bytes | Fixed by FIPS 205. The "s" variant was chosen because its signature is half the size of the "f" variant, and slow signing during recovery does no harm. | Derived |
 | Integer in the format | up to 2^53 - 1 | Exactly representable in all widespread languages, including JavaScript. No field needs more. | Computed |
-| Numbers: passport, checkpoint, root generation, key epoch, channel key generation, relay ticket, relay epoch, upload counter, stream, chunk; number of blob segments | 1 .. 2^31 - 1 | Fits a signed 32-bit integer on any platform. Unreachable: one checkpoint per second exhausts the number in 68 years, a stream of 4 KiB chunks after 8 TiB, after which the stream is reopened. | Computed |
+| Numbers: passport, checkpoint, root generation, key epoch, channel key generation, stream, chunk; chunk count of a stored stream | 1 .. 2^31 - 1 | Fits a signed 32-bit integer on any platform. Unreachable: one checkpoint per second exhausts the number in 68 years, a stream of 4 KiB chunks after 8 TiB, after which the stream is reopened. | Computed |
 | Source publication counter | 1 .. 2^53 - 1 | Exhaustion costs a new passport, that is, owner confirmation. At 10 publications per second 2^31 runs out in 6.8 years, less than a device lifetime. 2^53 does not run out. | Computed |
-| Alias | 16 bytes | As a channel label: a collision between two aliases at one relay mixes storage but enables no forgery, because every inner object is verified by its recipient and every link key by the members tree. 16 bytes make an accidental collision unreachable. | Computed |
-| Relay epoch secret, link seed, period secret, wrapping salt | 32 bytes | The output size of SHA-256 and the key size of ChaCha20: 128 bits of security also against quantum search. A random salt repeats by chance only after 2^128 objects, so the single-use wrapping key never repeats (R-KEY-9). | Derived |
-| Members tree depth | 2 .. 15 | 2^15 = 32768 leaves, the largest checkpoint bitmap of the format. Random leaves fill the tree to a power of two, so every proof has the same length for one depth; the minimum of 4 leaves keeps the proof non-trivial. Each level is one 32-byte hash in the relay hello: at most 480 bytes. | Computed |
 | Nesting depth | 4 | The deepest object: envelope, body, list, list item. An embedded signed object travels as a byte string. Confirmed by Appendix B. | Computed |
 | Items per container | 128 | Equal to the longest legitimate list of the format: the permits in a passport. | Computed |
 | Map keys | 0 .. 65535, critical 0 .. 255 | Keys up to 255 encode in one or two bytes and are given to mandatory fields. Above that keys take three bytes; optional fields go there. | Computed |
-| Publication data, call arguments, and call result | up to 4096 bytes | The smallest participant holds such a message in memory whole and decrypts it in place. State or a command fits with room to spare; anything larger goes as a segmented blob. Cost of error: smaller would push ordinary JSON data into blobs; larger would raise the smallest frame. | Chosen |
+| Publication data, call arguments, and call result | up to 4096 bytes | The smallest participant holds such a message in memory whole and decrypts it in place. State or a command fits with room to spare; anything larger goes as a stored stream. Cost of error: smaller would push ordinary JSON data into stored streams; larger would raise the smallest frame. | Chosen |
 | Actions per device | 64 | An action set is exactly 8 bytes, so a permit has a constant size. An application with more commands uses arguments. The set is not encoded as an integer: 64 bits do not fit the integer limit. | Chosen |
-| Device name | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. | Chosen |
-| Bus system channels | 0 .. 15 | One is in use: channel 0 for node info. The other 15 are reserved for future needs of the bus; the number occupies one byte in any case. | Chosen |
-| Channel number | 0 .. 65535; 16 and above belong to the application (R-CH-16) | The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
-| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8046 bytes, about 7.9 KiB, because of the K2 signature) and the largest checkpoint (7523 bytes, about 7.3 KiB, today, and 15316 bytes, about 15.0 KiB, with a post-quantum root signature; computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams and blobs are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. On an external relay link every frame travels inside a wrapped object, so the largest stream chunk or blob segment there is shorter by the wrapping overhead (Appendix B, Section B.10); every map object fits with room to spare. | Computed |
-| Pairing secret | 16 bytes | 128 bits; guessing is infeasible at one guess per run, so the runs are not counted. | Computed |
-| Device key fingerprint | 32 bytes | The whole SHA-256 output: a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
-| Checkpoint bitmap | 8 .. 4096 bytes | One bit per passport in the window. A 4 KiB bitmap leaves 12 KiB of the frame for the header and the root signature: enough for any ML-DSA signature (up to 4627 bytes, FIPS 204) and for SLH-DSA-SHA2-128s (7856 bytes). Every node accepts every length in these bounds (R-MEM-14). | Computed |
+| Device name in a join request | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. The bus keeps no name after admission. | Chosen |
+| Channel number | 0 .. 65535 | Every number belongs to the application. The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
+| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8046 bytes, about 7.9 KiB, because of the K2 signature) and the largest checkpoint (7523 bytes, about 7.3 KiB, today, and 15316 bytes, about 15.0 KiB, with a post-quantum root signature; computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. The link cipher adds its counter and tag around the frame (Appendix B, Section B.4). | Computed |
+| Introduction key | 32 bytes private, 65 bytes public | A one-time P-256 key. Guessing the private half is infeasible, so attempts are not counted. | Derived |
+| Device key fingerprint | 32 bytes | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
+| Checkpoint bitmap | 8 .. 4096 bytes | One bit per passport in the window. A 4 KiB bitmap leaves 12 KiB of the frame for the header and the root signature: enough for any ML-DSA signature (up to 4627 bytes, [FIPS204]) and for SLH-DSA-SHA2-128s (7856 bytes). Every node accepts every length in these bounds (R-MEM-14). | Computed |
 | Permits in a passport | 0 .. 128 | A permit takes 36 bytes (Appendix B, Section B.9). 128 permits give the largest passport, which fits the frame also with a post-quantum root signature. Every node accepts every count in these bounds. | Computed |
 | Retention depth in a publication | 0 .. 1024 | The depth occupies two bytes of the header. Every recipient accepts every depth in these bounds and retains what its memory holds (R-CH-10). | Chosen |
-| Invitation | 64 bytes | The private P-256 key, 32 bytes, and the bus identifier, 32 bytes. | Derived |
-| Invitation fingerprint | 32 bytes | The whole SHA-256 output of the encoded public key, as for a device key fingerprint. | Derived |
+| Invitation | 68 bytes | The private half of the introduction key, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
+| Pairing code | 64 bytes | The private half of the introduction key, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
+| Fingerprint of an introduction key | 32 bytes | The labelled SHA-256 of the encoded public half, as for a device key fingerprint (Appendix B, Section B.8). | Derived |
 | Open invitations in a checkpoint | 0 .. 32 | The largest checkpoint with a post-quantum root signature leaves room in the frame for 63 fingerprints (Appendix B, Section B.9). Half of that is used, so that about 1 KiB of the frame stays free for extension fields of the checkpoint. | Computed; half chosen |
 
 ### 13.2. Profile Parameters
@@ -1697,7 +1696,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Open streams per node | 0 .. 256 | 8 | A stream takes about 128 bytes of state. 0 is allowed for devices without streams. | Chosen |
 | Channel streams held per node | 0 .. 256 | 8 | A held channel stream takes about 128 bytes of state: the stream key, the cipher key, and the highest chunk number. 0 is allowed for devices without channel streams. | Chosen |
 | Stored stream fetch window | 1 .. what the core memory holds | 4 chunks | Each chunk of the window occupies one chunk of core memory. Four chunks of the default size are 16 KiB, as the initial stream credit, so the link does not idle during one round trip. | Chosen |
-| Chunk, including header | up to 16384 bytes | 4096 bytes | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. The source writes the blob segment size into the publication header (Appendix B, field `seg`), so readers and relays learn it without configuration, and the value can change after measurement without a format change. A segment other than the last is at least 1024 bytes of ciphertext (Appendix B, Section B.5). Starting value pending measurement. | Chosen |
+| Chunk, including header | up to 16384 bytes | 4096 bytes | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. A chunk of a stored stream other than the last carries at least 1024 bytes of ciphertext, so a source cannot make readers and relays serve millions of tiny chunks (Appendix B, Section B.7). Starting value pending measurement. | Chosen |
 | Initial stream credit | up to 1 MiB | 16 KiB | The recipient grants credit and must have that much memory. 64 KiB consumed all the memory of the smallest participant. 16 KiB is four chunks, so the link does not idle during one round trip. | Computed; default chosen |
 | Content padding buckets | chosen by the sender | 64, 256, 1024, 4096 | The source chooses the buckets; the recipient does not care. A factor of four leaves the relay four size classes and inflates content at most fourfold. A factor of two would give eight classes and twofold inflation. | Chosen |
 | Join requests kept per signing member | 1 .. 16 | 4 | On the member that prepared them until they are sent, and on the root device until the owner answers (Appendix B, Section B.11). A new request of a member evicts that member's oldest one. Devices are added one at a time; four leaves room for a few that wait for the owner. | Chosen |
@@ -1743,8 +1742,8 @@ seem.
 
 | Level | What is verified | Tools | What is claimed, and no more |
 | --- | --- | --- | --- |
-| V1. Cryptographic protocol | Pairing, invitation, publication, call and reply, stream, channel stream, root change, recovery: secrecy, authenticity, absence of replay, binding to the bus | Tamarin prover [TAMARIN] | A symbolic model: primitives are assumed perfect. The quantum adversary is described by separate lemmas (reading recorded traffic); limitations L1 and L2 remain limitations. |
-| V2. State machine | Membership, checkpoints, revocation, root change, enrollment by code and by invitation, nonce slots, channel retention depth, channel subscriptions, streams, channel streams, relay storage and quotas | A new, small model in Quint [QUINT], its simulator, TLC [TLA], Apalache [APALACHE] | TLC: exhaustive state exploration for small N, with the sizes stated. Apalache: inductive invariants for fixed N, with the sizes stated. The claim "for all sizes" is not made. |
+| V1. Cryptographic protocol | Link key exchange and hello, introduction by code and by invitation, publication and key grant, key request, sealing key claim, call and reply, call stream, channel stream live and stored, root change, proofs of a contradiction: secrecy, authenticity, absence of replay, binding to the bus | Tamarin prover [TAMARIN] | A symbolic model: primitives are assumed perfect. The quantum adversary is described by separate lemmas (reading recorded traffic); limitations L1 and L2 remain limitations. |
+| V2. State machine | Membership, checkpoints, revocation, halting, root change and reassembly, introduction and admission, nonce slots, channel keys and rotation, the window floor, retention depth, subscriptions and key requests, streams of every use, relay storage and quotas, links with and without streams | A new, small model in Quint [QUINT], its simulator, TLC [TLA], Apalache [APALACHE] | TLC: exhaustive state exploration for small N, with the sizes stated. Apalache: inductive invariants for fixed N, with the sizes stated. The claim "for all sizes" is not made. |
 | V3. Code-to-model conformance | The core takes the same transitions as the model; the format parses unambiguously | Replay of model traces in the Informal Trace Format (ITF) [ITF] against the core, a second, independently written decoder, a test vector for every error code | Conformance is tested on a set of traces, not proven. |
 | V4. Code | Absence of panics, overflows, and out-of-bounds reads; behaviour under faults | Kani model checker [KANI] on parsing and arithmetic, fuzzing, a deterministic fault simulator, mutation testing | Kani bounds and fuzzing time are recorded next to each result. |
 
@@ -1754,7 +1753,7 @@ seem.
 > commit, the bounds, and the result.
 > *Serves:* traceability. *Verified by:* the build fails if a requirement has no record.
 
-> **R-VER-2.** Every property S1–S18 MUST have at least one lemma or invariant and at least one probe: a
+> **R-VER-2.** Every property S1–S17 MUST have at least one lemma or invariant and at least one probe: a
 > deliberately broken model on which the verification is required to fail.
 > *Serves:* non-vacuous verification. *Verified by:* probes run in CI; a probe that does not fire is a
 > defect.
@@ -1795,8 +1794,8 @@ Work proceeds to the next phase only after the gate of the previous phase has pa
 
 | Gate | Deliverable | Exit criterion |
 | --- | --- | --- |
-| G0 | This specification and its threat model agreed; Appendix B written | No open questions that would change the format. |
-| G1 | State machine model and cryptographic models | TLC and Apalache pass at the stated sizes, all Tamarin lemmas are proven, all probes fire. |
+| G0 | This specification and its threat model agreed; Appendix B written | No open questions that would change the format. The script that checks the tables of this specification passes (every requirement names its origin; the persistent state, the operations, and the reactions are closed). The axioms of Section 1.4 are checked by machine to be consistent and independent. An independent review of the text has passed. |
+| G1 | State machine model and cryptographic models | TLC and Apalache pass at the stated sizes, all Tamarin lemmas are proven, all probes fire. An independent review of the models has passed. |
 | G2 | Format: description, vectors, two decoders | R-VER-6 is met; every error code has a vector. |
 | G3 | Core | Passes the model traces, the simulator, Kani, fuzzing, and mutation testing. |
 | G4 | Application library and relay | End-to-end scenarios on two platforms, one of them of the ESP32 class. |
@@ -1831,13 +1830,16 @@ deployment that violates one of them loses the properties that depend on it.
 - **The recovery key is kept offline, and its two halves are not both compromised.** A root change
   requires both K1 and K2 (S9). Two conflicting root change records of the same generation halt the bus
   permanently (L6); using the recovery key from two places at once produces exactly that.
-- **Host storage is atomic and does not roll back** (R-ARC-8). Without this, a power loss or a storage
-  rollback can return a node to an earlier checkpoint or channel value, and S6 and S12 do not hold.
+- **Host storage is atomic, does not roll back, and erases for good** (R-ARC-8). Without this, a
+  power loss or a storage rollback can return a node to an earlier checkpoint or channel value, and
+  S6 and S12 do not hold. A source that is rolled back repeats a publication number with new content;
+  the content key then repeats, which discloses both contents (S1), and other nodes stop that device
+  (R-MEM-20). An erased key that can be recovered removes S13.
 - **The host random number generator is cryptographically secure** (R-ARC-9). Channel keys, nonces,
-  sealing keys, invitation keys, stream keys, and pairing values are drawn from it. ECDSA additionally
+  sealing keys, introduction keys, stream keys, and link keys are drawn from it. ECDSA additionally
   needs an unpredictable per-signature value; a repeated or biased value discloses the signing key.
-  The device, user-presence, and root keys sign in the host. Invitation keys and stream keys sign in
-  the core, deterministically [RFC6979], so these signatures do not depend on the generator.
+  The device, user-presence, and root keys sign in the host. Introduction keys and stream keys sign in
+  the core, deterministically (R-ARC-9), so these signatures do not depend on the generator.
 - **Implementations do not leak secrets through side channels.** Secrets are compared in constant time
   and zeroized after use (R-KEY-7). Timing, power, and electromagnetic side channels of a particular
   platform are outside the scope of the formal models (Section 14.1, level V1).
@@ -1845,32 +1847,41 @@ deployment that violates one of them loses the properties that depend on it.
 ### 15.2. Network Adversary and Relays
 
 The adversary controls the network and every relay (Section 3.1). Content confidentiality and
-authenticity (S1, S2, S3) and the untrusted-relay property (S15) do not depend on transport security.
-Without transport encryption a network observer sees everything that L5 lists for a member relay
-(R-ARC-7); behind an encrypting transport it sees only volume and timing.
+authenticity (S1, S2, S3) and the untrusted-relay property (S15) do not depend on transport
+security.
 
-A relay learns the metadata listed in L5. A member relay learns who publishes, to whom channel keys
-were granted, sizes by padding bucket, and timing. An external relay learns the same pattern only under
-aliases that change with every relay epoch (S18, Section 15.9). Padding buckets (Section 13.2) reduce,
-but do not remove, what sizes reveal. The communication pattern within an epoch stays visible to the
-relay that carries it.
+The bus encrypts every link itself (R-ARC-7). A carrier between two nodes, whatever it is called by
+its operator, sees volume, timing, and what its own transport reveals, such as network addresses. A
+party that knows the bus identifier, which every present and former member does, can put itself in
+the middle of the key exchange; the hello signatures detect it, and before the hello only
+control-plane objects cross a link, which such a party could ask for anyway.
+
+A relay is a member and learns the metadata listed in L5: who publishes, to whom channel keys were
+granted, who calls whom, sizes by padding bucket, and timing. Padding buckets (Section 13.2) reduce,
+but do not remove, what sizes reveal. A bus that wants no third party to see this metadata gives the
+relay right only to its own devices: delivery to sleeping devices then needs one device of the owner
+that is always on.
 
 The bus guarantees safety, not delivery (L3). A relay or the network can withhold messages
-indefinitely. In particular, a node cut off from every device that knows a newer checkpoint continues to
-operate under the old one (L1), and a reader that first receives a channel only through a relay may
-receive an older state (L8). Revocation latency is bounded only by connectivity.
+indefinitely. In particular, a node cut off from every device that knows a newer checkpoint
+continues to operate under the old one (L1), and a reader that first receives a channel only through
+a relay may receive an older state (L8). Revocation latency is bounded only by connectivity.
 
 ### 15.3. Replay and Call Execution
 
-A call is executed at most once, and only over a fresh nonce issued by the target (S10). The window in
-which an intercepted call can be delivered late is bounded by the "reset nonces" period, chosen by the
-host (Section 13.2). A shorter period narrows the window at the cost of more refusals for calls in
-flight. A commander that receives no reply cannot tell whether the action was executed (L7). The bus
-repeats a call on its own only when the application marked it idempotent (R-CALL-13).
+A call is executed at most once, and only over a fresh nonce issued by the target (S10). The window
+in which an intercepted call can be delivered late is bounded by the "reset nonces" period, chosen
+by the host (Section 13.2). A shorter period narrows the window at the cost of more refusals for
+calls in flight. A commander that receives no reply cannot tell whether the action was executed
+(L7). The bus repeats a call on its own only when the application marked it idempotent (R-CALL-13).
 
-Refusals sent by a relay or by a target before the nonce check are unsigned hints (R-CALL-12). They can
-be forged by the network adversary and never lead to repeated execution, because the nonce is consumed
-only by an executed call.
+The open refusals of a call and the refusal of a relay are unsigned hints (R-CALL-12, R-CALL-13).
+The network adversary can forge them. A forged "stale key epoch" refusal is not accepted without a
+newer claim signed by the target. A forged "nonce mismatch" refusal makes the core report an unknown
+outcome, and makes it repeat a call only if the application marked the call idempotent; the repeat
+is then a new call over a new nonce, which is what the mark permits. A nonce is consumed when it
+matches, whether the action is then executed or refused inside the encrypted reply for lack of a
+right, so no refusal leads to a second execution over the same nonce.
 
 ### 15.4. Compromised Nodes
 
@@ -1890,13 +1901,16 @@ Forward secrecy (S13) is bounded:
 Revoking a compromised node takes effect at a given node only when that node learns the new checkpoint
 (S5, L1). Until then, the revoked node can still exchange messages with nodes that have not learned it.
 
-### 15.5. Forks and Halting
+### 15.5. Contradictions and Halting
 
-Two different records of one author with the same number put a node into the halted state (S8), and the
-halt proof is forwarded on every link (R-MEM-10). This turns equivocation by the Root into a detectable,
-bus-wide failure rather than a silent split. The cost is availability: a halted bus executes no calls
-and accepts no membership changes until a root change record is accepted. An adversary that does not
-hold the root key cannot produce a valid halt proof.
+Two different objects of one author under one number stop the author and everything that rests on it
+(S8). For the Root this is the halt of the bus: the halt proof is forwarded on every link
+(R-MEM-10), which turns equivocation by the Root into a detectable, bus-wide failure rather than a
+silent split. The cost is availability: a halted bus executes no calls and accepts no membership
+changes until a root change record is accepted. An adversary that does not hold the root key cannot
+produce a valid halt proof. For a device the stop is local to that device (R-MEM-20): a proof needs
+two signatures of its own key, so a compromised member can stop itself and no one else. For the
+recovery key the stop is the end of the bus (L6).
 
 ### 15.6. Post-Quantum Considerations
 
@@ -1907,37 +1921,33 @@ computer can forge root and device signatures (L2). The recovery key, which requ
 and a post-quantum signature, is the designed migration path: it can install a new Root under a
 post-quantum signature algorithm identifier without creating a new bus.
 
-### 15.7. Pairing
+### 15.7. Introduction
 
-Pairing uses CPace [CPACE], which lets an active adversary test exactly one password guess per pairing
-attempt (R-JOIN-3). The secret has 16 random bytes, so online guessing is infeasible and no attempt
-limit is needed. Pairing gives the joiner the bus identifier and the recovery key halves, from which it checks
-the identifier (R-JOIN-2); it does not admit the joiner. Admission requires a Root signature after the
-owner confirms the join request.
+An introduction does not admit a device. It only tells the bus that a request comes from the device,
+or the place, the secret was meant for. Admission requires a Root signature after the owner has
+confirmed the request on the root device (R-JOIN-5).
 
-The pairing secret proves that the peer knows it, not which device the peer is: a code shown on a
-screen is known to everyone who sees the screen, and such an adversary, active on the link, can run the
-exchange with each side under the real secret. Two checks of the bus do not depend on the secrecy of
-the code. The core of the root device admits only the device key whose fingerprint its application
-passed to the admission, and the core of an acceptor refuses a peer whose device key has another
-fingerprint than the code names (R-JOIN-7).
+The introduction key has 256 bits; guessing it is infeasible, so attempts are not counted. Its
+private half is a bearer secret (L12): a code shown on a screen is known to everyone who sees the
+screen, and an invitation is known to everyone on the path it took. Two checks of the bus do not
+depend on that secrecy. For a pairing code, the core of the root device admits only the device key
+whose fingerprint the owner gave it (R-JOIN-7). For an invitation, the owner sees every request
+before anything is signed, one invitation admits one device key, and the device it was meant for
+then finds it closed (R-JOIN-11, R-JOIN-12).
 
 The fingerprint is how the owner names a device to the bus, and the bus admits the named key and no
-other; that holds without conditions. Which physical device a key belongs to is outside the bus (L9):
-no protocol can know it, and how the fingerprint reaches the root device is the application's part.
+other; that holds without conditions. Which physical device a key belongs to is outside the bus
+(L9): no protocol can know it, and how the fingerprint reaches the root device is the application's
+part.
 
-A joiner that pairs by code has no check of the bus inside the bus: someone who saw its code and
-started the exchange first can take it into another bus. That admits nobody to the owner's bus, and
-the owner's acceptor finds no joiner to pair with.
-
-An invitation moves the owner's decision to the moment the invitation is made: the rights are fixed
-then, and the device that presents the invitation is admitted without the owner (R-JOIN-11 to
-R-JOIN-13). The device verifies the whole bus from the bus identifier in the invitation, so it cannot
-be taken into another bus. The invitation is a bearer secret (L12): it is as strong as the secrecy of
-the path it took from the root device to the device. A copy admits one device and closes the
-invitation for all others, the admitted device is visible to the owner among the members, and a
-member or a relay that carries the request learns neither the device key nor the name. The device key
-never leaves the device, so nobody who saw the invitation can act as the admitted device.
+A device learns the bus from the other side of the introduction and verifies everything else from
+the bus identifier (R-JOIN-2). With an invitation the identifier and the root generation come from
+the owner, so the device cannot be taken into another bus or into a generation that a replaced Root
+still signs. With a pairing code the identifier comes from whoever read the code: someone who saw
+the code and answered first can take the device into a bus of its own. That admits nobody to the
+owner's bus, and the owner's acceptor finds no joiner. The device key never leaves the device, so
+nobody who saw an introduction can act as the admitted device, and a member or a relay that carries
+the request learns neither the device key nor the name.
 
 ### 15.8. Parsing Untrusted Input
 
@@ -1946,41 +1956,10 @@ message exactly one byte representation, which prevents signature malleability a
 implementations (S17). Implementations are verified against this by bounded model checking, fuzzing,
 and a second independent decoder (R-VER-6).
 
-### 15.9. External Relays and Unlinkability
+### 15.9. Data from the Owner
 
-S18 rests on two assumptions: HKDF-SHA256 keyed with a secret is a pseudorandom function, and a relay
-holds no member secret. A member, or a revoked device for the epochs it was valid in, knows the relay
-epoch secret and can read the open fields and the wrapped bodies; collusion of a relay with such a
-device removes S18 for those epochs and nothing else, because the inner objects are sealed and signed
-as on a member link. Timing and network addresses are outside S18 (L5): a device with a fixed address
-is linkable across epochs by that address, and the change of epoch is visible through the uploads of
-the root device under both aliases.
-
-The bus alias is the hash of a period key that only the Root can derive. A member that knows the relay
-epoch secret therefore cannot register a bus alias before the Root and lock the bus out of the relay
-(S14). For the same reason relay access objects are signed by the root device: a link seed from anyone
-else would let one member cut another off. They are signed with the root device's device key, not the
-root key, because a new epoch needs one signature per member, and the host produces a root key
-signature only after user confirmation (R-CORE-2). A thief with the root device's key and its relay secrets can
-issue relay access objects with an epoch secret and link seeds of its own choosing, sign tickets for the
-current aliases, and so deny relay service and, together with a relay, read the open fields and wrapped
-headers of the bus (S18) for the epochs it issues. This lasts until a root change (R-MEM-18): members
-then drop the relay epoch they hold and follow the root device of the new generation, which counts its
-epochs from 1 (R-REL-13). The thief gains no power over membership or
-content: inner objects stay sealed and signed, and only the root key signs checkpoints and passports.
-
-Every revocation costs a new epoch: one sealing and one signature per member on the root device, one
-bridge per member at each external relay, and every source uploading its retained publications and
-grants again to each external relay. Appendix B, Section B.9 gives the numbers for the largest bus.
-
-Between a revocation and the closing ticket of the old alias, a revoked device can still fetch wrapped
-objects under the old alias. It learns nothing new from them: channel keys and sealing keys rotate as
-on member links, and the new epoch secret is never sealed to it.
-
-### 15.10. Data from the Owner
-
-The root key signs only objects of the bus: passports and checkpoints.
-relays. It does not sign application data. An application that needs its nodes to know that some data
+The root key signs only objects of the bus: passports, checkpoints, and calls of the root device
+(R-CALL-4). It does not sign application data. An application that needs its nodes to know that some data
 comes from the owner has two ways, and neither adds a mechanism to the bus.
 
 - Inside the bus, the application on the root device publishes the data to a channel of its own or
@@ -1998,8 +1977,6 @@ comes from the owner has two ways, and neither adds a mechanism to the bus.
 
 ### 16.1. Normative References
 
-- **[CPACE]** Abdalla, M., Haase, B., and J. Hesse, "CPace, a balanced composable PAKE",
-  draft-irtf-cfrg-cpace-21, Work in Progress, Internet-Draft, April 2026.
 - **[FIPS180-4]** National Institute of Standards and Technology, "Secure Hash Standard (SHS)",
   FIPS PUB 180-4, August 2015.
 - **[FIPS186-5]** National Institute of Standards and Technology, "Digital Signature Standard (DSS)",
@@ -2012,8 +1989,8 @@ comes from the owner has two ways, and neither adds a mechanism to the bus.
   RFC 2119, March 1997.
 - **[RFC5869]** Krawczyk, H. and P. Eronen, "HMAC-based Extract-and-Expand Key Derivation Function
   (HKDF)", RFC 5869, May 2010.
-- **[RFC7748]** Langley, A., Hamburg, M., and S. Turner, "Elliptic Curves for Security", RFC 7748,
-  January 2016.
+- **[RFC6979]** Pornin, T., "Deterministic Usage of the Digital Signature Algorithm (DSA) and Elliptic
+  Curve Digital Signature Algorithm (ECDSA)", RFC 6979, August 2013.
 - **[RFC8174]** Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14,
   RFC 8174, May 2017.
 - **[RFC8439]** Nir, Y. and A. Langley, "ChaCha20 and Poly1305 for IETF Protocols", RFC 8439,
@@ -2029,30 +2006,28 @@ comes from the owner has two ways, and neither adds a mechanism to the bus.
   post-quantum KEM", draft-connolly-cfrg-xwing-kem-11, Work in Progress, Internet-Draft,
   September 2026.
 
-The CPace and X-Wing specifications are Internet-Drafts. This specification pins the cited revisions;
-moving to a later revision or to the resulting RFC is a format change recorded in the change log.
+The X-Wing specification is an Internet-Draft. This specification pins the cited revision; moving to
+a later revision or to the resulting RFC is a format change recorded in the change log.
 
 ### 16.2. Informative References
 
 - **[APALACHE]** Konnov, I., Kukovec, J., and T.-H. Tran, "TLA+ Model Checking Made Symbolic",
   Proceedings of the ACM on Programming Languages, Vol. 3, OOPSLA, 2019.
+- **[BIRRELL]** Birrell, A. and B. Nelson, "Implementing Remote Procedure Calls", ACM Transactions on
+  Computer Systems, Vol. 2, No. 1, 1984.
 - **[BECK]** Beck, M., "On the Hourglass Model", Communications of the ACM, Vol. 62, No. 7, 2019.
 - **[CLARK]** Clark, D. and D. Tennenhouse, "Architectural Considerations for a New Generation of
   Protocols", ACM SIGCOMM, 1990.
-- **[DEMERS]** Demers, A., Keshav, S., and S. Shenker, "Analysis and Simulation of a Fair Queueing
-  Algorithm", ACM SIGCOMM, 1989.
 - **[DDS-RTPS]** Object Management Group, "The Real-time Publish-Subscribe Protocol DDS
   Interoperability Wire Protocol (DDSI-RTPS)", Version 2.5, 2022.
+- **[FIPS204]** National Institute of Standards and Technology, "Module-Lattice-Based Digital
+  Signature Standard", FIPS PUB 204, August 2024.
 - **[ITF]** Informal Systems, "The Informal Trace Format", Apalache documentation.
-- **[KAINDA]** Kainda, R., Flechais, I., and A. W. Roscoe, "Usability and Security of Out-Of-Band
-  Channels in Secure Device Pairing Protocols", Symposium on Usable Privacy and Security (SOUPS), 2009.
 - **[KANI]** The Kani Rust Verifier, https://github.com/model-checking/kani.
 - **[QUINT]** Informal Systems, "Quint: a specification language based on the temporal logic of
   actions", https://github.com/informalsystems/quint.
 - **[RFC6962]** Laurie, B., Langley, A., and E. Kasper, "Certificate Transparency", RFC 6962,
   June 2013.
-- **[RFC6979]** Pornin, T., "Deterministic Usage of the Digital Signature Algorithm (DSA) and Elliptic
-  Curve Digital Signature Algorithm (ECDSA)", RFC 6979, August 2013.
 - **[SALTZER-E2E]** Saltzer, J., Reed, D., and D. Clark, "End-to-End Arguments in System Design", ACM
   Transactions on Computer Systems, Vol. 2, No. 4, 1984.
 - **[SALTZER-PROT]** Saltzer, J. and M. Schroeder, "The Protection of Information in Computer
@@ -2061,10 +2036,6 @@ moving to a later revision or to the resulting RFC is a format change recorded i
   Analysis of Security Protocols", CAV 2013.
 - **[TLA]** Lamport, L., "Specifying Systems: The TLA+ Language and Tools for Hardware and Software
   Engineers", Addison-Wesley, 2002.
-- **[TOR-V3]** The Tor Project, "Tor Rendezvous Specification - Version 3", Section 2.2, "Key
-  blinding", https://spec.torproject.org/rend-spec/.
-- **[TUF]** Samuel, J., Mathewson, N., Cappos, J., and R. Dingledine, "Survivable Key Compromise in
-  Software Update Systems", ACM CCS, 2010.
 
 ## Appendix A. Design Decisions and Open Items
 
@@ -2075,8 +2046,8 @@ decision is challenged by citing its number.
 
 | ID | Decision | Rationale | Consequence of reversing it |
 | --- | --- | --- | --- |
-| D1 | A relay sees an opaque 16-byte channel label. | Without the label a relay cannot keep the latest value and a bounded history without reading content. | The relay becomes a plain pipe, retention moves to the devices, and sleeping devices stop receiving what they missed. |
-| D2 | After a root change, the new Root reissues all passports. | Old signatures cannot be treated as valid if the old key may have been stolen. | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
+| D1 | A relay sees an opaque 16-byte channel label. | Without the label a relay cannot keep the latest value and a bounded history without reading content. | The relay becomes a plain carrier, retention moves to the devices, and sleeping devices stop receiving what they missed. |
+| D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys, after the owner has confirmed the list. | Old signatures cannot be treated as valid if the old key may have been stolen. The device keys stay, so no device is paired again (R-MEM-19). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
 | D3 | Sealing uses X-Wing only; there is no X25519-only profile. | One profile instead of two, with protection against harvest-now-decrypt-later by default. | The wrapped key shrinks by about 1.1 KiB, and a second profile with its own verification appears. |
 | D4 | A call reply carries no separate signature; it is protected by a key from the HPKE context. | Reply authenticity already follows from the key, and a signature is expensive on a microcontroller. | 64 more bytes and one more signature per reply. |
 | D5 | Up to 64 actions per device; rights are granted to the commander. | The action set takes exactly 8 bytes, a permit has a constant size, and the range suffices for a typical application. | A different mask size, or a list of action numbers instead of a mask. |
@@ -2095,10 +2066,12 @@ Section 4.1:
 | D12 | Frame padding on the link and link liveness checks are left to the transport. | End-to-end argument and the hourglass model: the core is narrow; the transport knows the properties of the link. | A padding field appears in the frame and a timer event appears in the core. |
 | D13 | The protocol is proven with one tool, Tamarin. | Economy of mechanism: a second model of the same protocol doubles maintenance and adds no properties. | A ProVerif model appears, together with the obligation to keep two models consistent. |
 | D14 | A channel key is constant within a generation; there is no per-publication ratchet. | Economy of mechanism. The transport may reorder frames, so a ratchet would require storing skipped keys and a window for depth-N history: state on every reader and separate lemmas. The disclosure window is bounded by channel key rotation on a host event. | The key of the next publication is derived from the previous one, and a reader compromise no longer discloses publications already read. The publication format does not change. |
-| D15 | An external relay sees the bus only under aliases per relay and per relay epoch, and admits devices by a members tree signed with a period key. | A bus open to millions of projects runs mostly through third-party relays; a permanent identifier would let each operator profile a bus for its whole life, and two operators join their logs (S18). Delivery and quotas need only aliases and counters. | The relay hello, the wrapped object, relay access objects, and relay epochs disappear; an external relay sees what a member relay sees (L5). |
-| D16 | Every chunk of a channel stream is signed with a one-time stream key. | A key shared by all readers proves only that some reader made the chunk; S2 requires that a reader cannot pass its own data for the source's. The stream key lives in the core, so the device key, which may sit in slow hardware, signs only the opening publication. | Chunks carry no signature and cost no verification, and any reader of the channel can forge the stream for the others. |
-| D17 | An invitation is a one-time signing key listed in the checkpoint; the device key is generated in the device. | The owner fixes the rights once, and the device joins without the owner. A copy of an invitation admits one device, visibly, and is not a copy of a member. | A ready passport with a device key inside the invitation: admission needs no Root online, and every copy of the invitation is an undetectable clone of the member. |
+| D15 | There is no relay outside the membership; the bus encrypts every link itself. | A store that is not a member needs its own tickets, quotas, aliases, and epochs: a second bus inside the bus. A carrier that only forwards frames needs none of that and learns only volume and timing (R-ARC-7). | Delivery to sleeping devices through a third party that is not a member returns, together with the objects that such a store needs. |
+| D16 | Every chunk of a channel stream, live or stored, is signed with a one-time stream key. | A key shared by all readers proves only that some reader made the chunk; S2 requires that a reader cannot pass its own data for the source's. The stream key lives in the core, so the device key, which may sit in slow hardware, signs only the opening publication. | Chunks carry no signature and cost no verification, and any reader of the channel can forge the stream for the others. |
+| D17 | An introduction is a one-time signing key carried outside the bus in either direction; the device key is generated in the device; the Root always confirms. | One mechanism for a device that can show a code and for one that cannot. A copy of an introduction is not a copy of a member, and nothing is signed before the owner has seen the request. | A ready passport with a device key inside the invitation: admission needs no Root online, and every copy of the invitation is an undetectable clone of the member. |
 | D18 | The Root lives on one device; the root device changes only with a root change. | One mechanism for every loss of the Root. The Root's counters never come from a copy, so the Root cannot sign two records with one number after a restore. | A checkpoint may name a new root device: replacing hardware is cheaper, and a restored copy of the root device can halt the bus. |
+| D19 | A stream is one mechanism with three uses; a stored stream replaces a separate large-object transfer. | One chunk format, one signature scheme, and one rule for links instead of two of each. | A second transfer mechanism with its own keys, its own frames, and its own checks returns. |
+| D20 | A device declares in its hello whether a link carries streams. | A relay or a narrow transport can carry messages without carrying streams, and every node knows it before it sends a chunk. | Either every relay must carry every stream, or a relay refuses chunks one at a time and the sender learns it late. |
 
 ### A.2. Open Items
 
@@ -2106,10 +2079,6 @@ Section 4.1:
    covers a deferred job queue built on channels in place of long-running calls, and deriving the
    recovery keys of several buses from a single owner secret.
 
-
-The items that gate G0 required (the message type table and all object fields in Appendix B, the relay
-ticket format and quota accounting in Appendix B, Section B.10, and the step-by-step pairing messages in
-Appendix B, Section B.11) are written.
 
 ### A.3. Provenance
 

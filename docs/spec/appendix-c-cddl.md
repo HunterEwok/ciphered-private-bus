@@ -107,7 +107,7 @@ bounds them, and the headroom shows how much room they have.
 | `DeviceProof`, two publications | 679 | 1 | 8 | 15705 |
 | `DeviceProof`, two chunks of a channel stream | 676 | 1 | 11 | 15708 |
 | `DeviceProof`, two key grants | 637 | 1 | 8 | 15747 |
-| `Hello` | 492 | 2 | 128 | 15892 |
+| `Hello` | 527 | 2 | 128 | 15857 |
 | `HaltProof`, two passports, ES256 | 260 | 1 | 7 | 16124 |
 | `KeyRequest` | 227 | 2 | 7 | 16157 |
 | `BusKeys` | 181 | 2 | 5 | 16203 |

@@ -117,9 +117,9 @@ the two lines, and a script checks it (Section 14.3).
 | A8 | Intermediary | A relay and a transport cannot read, forge, or authorize the objects they carry. A relay stores only objects whose author signature it has verified. An observer outside the bus obtains only the volume and the timing of traffic. |
 | A9 | Boundedness | Every size is bounded by the format. The core works within the memory it was given. Every constant has a stated origin. Every message has exactly one byte representation. |
 | A10 | Confidentiality | Content is available only to the readers the sender named. The property holds against an adversary that records traffic and later obtains a quantum computer. |
-| A11 | Authenticity | A recipient determines unambiguously which device created a message. All readers of one message obtain the same content. A reply is bound to its call. |
+| A11 | Authenticity | A recipient determines unambiguously which device created a message. One signed object opens to the same content for every reader of it. A reply is bound to its call. |
 | A12 | Convergence | Nodes that processed the same set of records reach the same state whatever the order of processing. A proof of a contradiction propagates to all nodes. |
-| A13 | Contradiction | Two different objects of one author under one number stop the author and everything that depends on it. Only the one above the author can let it act again. |
+| A13 | Contradiction | Two nodes that meet compare their Root records, and different records under one number halt the bus. A node that receives two different objects of one author under one number stops the author and everything that depends on it. Only the one above the author can let it act again. |
 | A14 | Damage limit | A compromised member acts only within its rights and its quota and discloses only the data it holds. Keys are replaced periodically, and replaced keys are destroyed. |
 | A15 | Host assumptions | The core relies on the host alone. The host provides: atomic storage without rollback and with irreversible erasure, a source of randomness, time events, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The private parts of these keys are not available to the core. The host obtains the person's confirmation for a signature. |
 | A16 | Upgradability | The signature algorithms of the Root and of devices and the protocol version are replaced without creating a new bus. |
@@ -200,7 +200,7 @@ outside the bus; what follows when this assumption fails is stated in L4.
 | S5 | Revocation | From the moment a node learns a checkpoint without device X, it accepts nothing from X and seals nothing to it. |
 | S6 | No rollback | The pair (root generation, checkpoint number) on a node never decreases, including across reboots. A revoked device does not come back through an old record. |
 | S7 | Convergence | Two nodes that processed the same set of records in any order are in the same membership state. A record a node drops because it is not yet valid for it, such as a checkpoint of a root generation the node has not reached, is not processed; it reaches the node again through the exchange of control-plane objects when the generations differ (R-MEM-6, R-REL-1). There is one exception: one node saw two conflicting records and halted, while the other received them already outdated, one per link, and did not notice the conflict. The halt then reaches the second node through the proof that the first node sends on every link (R-MEM-10). |
-| S8 | Single history | Two different objects of one author under one number stop the author and everything that rests on it. A device is ignored until the Root revokes it and admits it anew. A contradiction of the Root halts the node until a root change. A contradiction of the recovery key halts the bus until a root change of a higher generation. |
+| S8 | Single history | Two connected nodes hold the same Root records under one number, or they halt. A node that receives two different objects of one device under one number stops that device and everything that rests on it; this detects a copied device key or a storage that rolled back, when the objects of the two copies reach one node, and it is not an agreement between readers on what a source said. A device is ignored until the Root revokes it and admits it anew. A contradiction of the Root halts the node until a root change. A contradiction of the recovery key halts the bus until a root change of a higher generation. |
 | S9 | Root change | The root key changes only through a record signed by the recovery key. After the change nothing of the previous generation has any force. |
 | S10 | Call integrity | An action is executed at most once, and only if the call is signed by a permitted key over a fresh nonce issued by the target. An action of the confirmation class requires the user-presence key or the root key. |
 | S11 | Reply and stream binding | A reply and a call stream belong to exactly the call that created them. The reply and the direction from the target originate from its target, and the direction from the commander from its commander. |
@@ -558,16 +558,20 @@ corresponds to action i.
 
 > **R-MEM-6.** The hello message, every publication, every key grant, every call, and every join
 > request carry the sender's pair (generation, checkpoint number). A recipient with a smaller pair
-> MUST request the checkpoint on that link and drop the message itself: the core has no wait buffer. A
-> recipient with a larger pair MUST send its checkpoint, and one of a higher generation, whether or
-> not it is a member, the root change record. A node or relay that accepts a new checkpoint MUST
-> immediately send it on all its links, so dropping happens only when frames are reordered, and the
-> loss is recovered like any loss on the link. A halted node ranks its pair above every checkpoint of
-> its generation: to a sender with a pair of the same generation it MUST answer with its halt proof
-> (R-MEM-10) in place of a checkpoint, and it does so again on every such message, so a proof that was
-> lost or dropped arrives with the next one. It answers a nonce request, which carries no pair, in the
-> same way. A node halted by two root change records (R-MEM-13) answers so to a pair of any generation
-> not higher than its own.
+> MUST request the checkpoint on that link and drop the message itself: the core has no wait buffer.
+> The hello also carries a hash of the Root records the sender holds: the root change record of its
+> generation and its checkpoint (Appendix B, Section B.4). Two nodes whose hellos carry equal pairs
+> and different hashes hold different records under one number: each MUST send its root change record
+> and its checkpoint, and the receiving node halts (R-MEM-8, R-MEM-13). A recipient with a larger pair
+> MUST send its checkpoint, and one of a higher generation, whether or not it is a member, the root
+> change record. A node or relay that accepts a new checkpoint MUST immediately send it on all its
+> links, so dropping happens only when frames are reordered, and the loss is recovered like any loss
+> on the link. A halted node ranks its pair above every checkpoint of its generation: to a sender with
+> a pair of the same generation it MUST answer with its halt proof (R-MEM-10) in place of a
+> checkpoint, and it does so again on every such message, so a proof that was lost or dropped arrives
+> with the next one. It answers a nonce request, which carries no pair, in the same way. A node halted
+> by two root change records (R-MEM-13) answers so to a pair of any generation not higher than its
+> own.
 > *Serves:* S5, L1. *Verified by:* model, simulator.
 > *Follows from:* A12, A13, A18.
 
@@ -711,7 +715,10 @@ corresponds to action i.
 > back as a new device: with a new device key, whose numbers start anew, and a new admission
 > (R-CORE-10). If the stopped device is the root device, the remedy is a root change (R-MEM-18). A
 > proof requires two signatures that only the stopped device can make, so a compromised member can
-> stop itself and no one else.
+> stop itself and no one else. The stop is what tells the owner that a device key has been copied or
+> that the storage of a device rolled back: the two copies continue from the same numbers. It acts
+> when objects of both copies reach one node, and it promises no more: a source that sends different
+> readers different content under different numbers is within its rights (A14).
 > *Serves:* S8, S14. *Verified by:* model, Tamarin.
 > *Follows from:* A13, A14.
 
@@ -1726,7 +1733,7 @@ Table 12.3. Reactions of the core.
 | Link up | With an introduction or a begun root change: exchange keys (R-ARC-7). Without either: nothing is sent | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7) |
 | Link down | Erase the link keys; an introduction stays (R-JOIN-12) | Erase the link keys | Erase the link keys; end the streams and fetches on the link with a reason (R-STR-5, R-STR-12) | Erase the link keys |
 | `LinkInit`, `LinkReply` | With an introduction or a begun root change: complete the exchange. Otherwise no answer (R-ARC-7) | Complete the exchange (R-ARC-7) | Complete the exchange (R-ARC-7) | Complete the exchange (R-ARC-7) |
-| `Hello`, `Auth` | Drop | Verify; exchange control-plane objects with the peer; no peer completes the hello with this node (R-REL-1) | Verify (R-REL-1); compare pairs and send or ask for the checkpoint (R-MEM-6) | Same generation: answer with the halt proof (R-MEM-6). Higher generation: ask for the root change record (R-REL-1) |
+| `Hello`, `Auth` | Drop | Verify; exchange control-plane objects with the peer; no peer completes the hello with this node (R-REL-1) | Verify (R-REL-1); compare pairs and send or ask for the checkpoint; at equal pairs and different record hashes send the root change record and the checkpoint (R-MEM-6) | Same generation: answer with the halt proof (R-MEM-6). Higher generation: ask for the root change record (R-REL-1) |
 | `Get` | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) |
 | `NotFound` | For its own passport, when its invitation has left the checkpoint: report the invitation closed (R-JOIN-12). Otherwise no change | No change | For a chunk: end the fetch with a reason (R-STR-12). Otherwise no change | Drop |
 | `Passport` | In an introduction: verify; its own valid passport makes the node a member (R-JOIN-12) | Verify; its own valid passport makes the node a member (R-MEM-3, R-MEM-19) | Verify and cache (R-MEM-3); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) |

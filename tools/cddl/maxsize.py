@@ -145,7 +145,7 @@ plain_msgs = {
     "LinkInit": {0: 14, 1: XWING},
     "LinkReply": {0: 15, 1: B(1120)},
     "Hello": {0: 1, 1: list(range(65408, 65536)), 2: B(16), 3: B(32), 4: SEQ, 5: SEQ,
-              6: B(32), 7: 1},
+              6: B(32), 7: 1, 8: B(32)},
     "Auth": {0: 2, 1: SIG},
     "Get": {0: 3, 1: 5, 3: SEQ},
     "NotFound": {0: 10, 1: 8, 4: B(32), 5: B(16), 6: U53, 7: SEQ},

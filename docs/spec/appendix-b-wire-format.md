@@ -115,7 +115,7 @@ A message is a map in a frame whose length field has the high bit 0 (R-FMT-12). 
 
 | `t` | Name | Carries | Layer |
 | --- | --- | --- | --- |
-| 1 | `Hello` | Versions, random value, bus, generation, checkpoint number, device, streams | Link |
+| 1 | `Hello` | Versions, random value, bus, generation, checkpoint number, device, streams, hash of the Root records held | Link |
 | 2 | `Auth` | Signature over the key exchange and both hellos | Link |
 | 3 | `Get` | Request for a control-plane object | Control |
 | 4 | `Passport` | Passport | Control |
@@ -439,6 +439,7 @@ does not reject a repeated one: every object carries its own protection against 
 | 5 | `cp_no` | uint | 0 when the node holds no checkpoint of its generation |
 | 6 | `device` | bstr(32) | |
 | 7 | `streams` | uint | 1 if this side carries streams on this link, otherwise 0 (R-REL-21) |
+| 8 | `records` | bstr(32) | SHA-256 of two identifiers (Section B.1): that of the root change record of the node's generation, and that of the checkpoint the node holds. 32 zero bytes stand for the first at generation 1 and for the second when `cp_no` is 0 |
 
 ### Authentication (`Auth`)
 
@@ -464,8 +465,12 @@ Rules:
    checkpoint. Until then the node sends and accepts on the link only `Hello`, `Auth`, `Get`,
    `NotFound`, `Passport`, `Checkpoint`, `RootChange`, `SealClaim`, `BusKeys`, `HaltProof`,
    `DeviceProof`, and the messages of an introduction (Section B.11); every other frame is dropped
-   (R-REL-1). When the generations or checkpoint numbers of the two hellos differ, the sides exchange
-   these objects, and the side that moved sends its new hello (R-MEM-6).
+   (R-REL-1). When the generations or checkpoint numbers of the two hellos differ, the sides
+   exchange these objects, and the side that moved sends its new hello (R-MEM-6). When they are
+   equal and the `records` fields differ, the two nodes hold different Root records under one
+   number: each side sends its root change record, if its generation is above 1, and its
+   checkpoint, and the node that receives them halts (R-MEM-8, R-MEM-13). Nodes compare what they
+   hold, not only its number, so two versions of a record cannot stay at two connected nodes.
 6. A complete hello stays complete until the link goes down or the passport of the peer stops being
    valid at the node. In the second case the node treats the link as before the hello, and the sides
    exchange hellos again. Later changes of generation and checkpoint are carried by the objects

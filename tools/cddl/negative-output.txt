@@ -8,6 +8,7 @@ Refusal code 1 with nonce                rejected
 Hello version 0                          rejected
 Hello version 65536                      rejected
 Hello without the streams field          rejected
+Hello without the records field          rejected
 LinkInit with a context field            rejected
 LinkInit with an extension field         rejected
 Auth with an extension field             rejected

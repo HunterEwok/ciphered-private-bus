@@ -51,10 +51,11 @@ LinkInit  = {0: 14, 1: KeyXWing}                  ; one-time key; no extension f
 LinkReply = {0: 15, 1: bstr .size 1120}           ; X-Wing ciphertext; both are covered only
                                                   ; through the hello signature (B.4)
 Hello = {0: 1, 1: [1*128 version], 2: nonce16, 3: bus-id, 4: seq,
-         5: 0..2147483647, 6: device-id, 7: 0 / 1, * ext}
+         5: 0..2147483647, 6: device-id, 7: 0 / 1, 8: hash32, * ext}
                                           ; versions strictly ascending; 5: checkpoint
                                           ; number, 0 when the node holds none;
-                                          ; 7: 1 when the side carries streams
+                                          ; 7: 1 when the side carries streams;
+                                          ; 8: hash of the Root records held (B.4)
 Auth  = {0: 2, 1: sig-p256}               ; device key; nothing but the signature
 
 ; ---------- control plane (B.3) ----------

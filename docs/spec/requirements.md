@@ -93,7 +93,7 @@ Section 1.4 names the axiom. Requirements are written as:
 
 > **R-AREA-N.** Requirement text.
 > *Serves:* property. *Verified by:* method.
-> *Follows from:* axiom.
+> *Follows from:* .
 
 Identifiers are stable: a removed requirement leaves a gap, and its number is not reused.
 
@@ -110,23 +110,19 @@ is not changed on its own: to change it, the axiom is changed.
 | A2 | Safety by construction | Everything the bus permits is safe. No guarantee depends on an application, a person, or the transport. |
 | A3 | Boundary | The bus contains only what the core or a peer enforces, what needs no knowledge of the purpose of the group, and what every group of devices needs. |
 | A4 | Once | One mechanism for one job. One fact in one place. |
-| A5 | Authority | There is one Root, and it lives on one device. Only K1 and K2 together stand above it. The Root signs only after the owner has confirmed. |
+| A5 | Authority | There is one Root, and it lives on one device. It alone decides who is a member. Only K1 and K2 together stand above it. The Root signs only after the owner has confirmed. |
 | A6 | Generation | Everything signed belongs to a root generation. A past generation has no force. Numbers only grow. An action is executed at most once. |
-| A7 | Coverage | A node trusts only what a signature or an authenticated cipher covers in full. |
-| A8 | Direction | Dependencies run one way: Root, checkpoint, passport, channel key, message. The lower is verified against the upper, never the reverse. |
-| A9 | Memory | What must not be lost is persisted before the result that depends on it is released. |
-| A10 | Intermediary | A relay and a transport have no rights. A relay stores only what it received from its author and decides nothing. A carrier outside the bus sees nothing but volume and timing. |
-| A11 | Access | Only the source lets a device read. Only the Root changes who is a member. |
-| A12 | Numbers | Every size is bounded by the format, the core works in the memory it was given, and every number has a stated origin. |
-| A13 | Secrecy | Content is learned only by the readers the sender named, also against an adversary that records traffic and later obtains a quantum computer. |
-| A14 | Authenticity | A recipient knows which device created a message. A reader cannot pass its own content as the source's, and all readers of one message see the same content. |
-| A15 | Convergence | Nodes that received the same records in any order reach the same state. |
-| A16 | Contradiction | Two different objects of one author under one number stop the author and everything that rests on it. Only the one that stands above the author can bring it back. |
-| A17 | Damage limit | A compromised member does harm only within its rights and its quota, and discloses only what it still holds. |
-| A18 | Safety, not delivery | The bus guarantees that nothing bad happens. It does not guarantee that a message arrives. |
-| A19 | Reliance | The core relies on the host alone: storage without rollback and with unrecoverable erasure, randomness, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The core never sees the private device keys. |
-| A20 | Upgradability | The signature algorithm and the protocol version can be changed without creating a new bus. |
-| A21 | Compatibility | A node accepts everything the format allows. Local limits bound only what the node itself creates. |
+| A7 | Direction | Dependencies run one way: Root, checkpoint, passport, channel key, message. The lower is verified against the upper, never the reverse. |
+| A8 | Intermediary | A relay and a transport have no rights. A relay stores only what it received from its author and decides nothing. A carrier outside the bus sees nothing but volume and timing. |
+| A9 | Numbers | Every size is bounded by the format, the core works in the memory it was given, and every number has a stated origin. |
+| A10 | Secrecy | Content is learned only by the readers the sender named, also against an adversary that records traffic and later obtains a quantum computer. |
+| A11 | Authenticity | A recipient knows which device created a message. A reader cannot pass its own content as the source's, and all readers of one message see the same content. |
+| A12 | Convergence | Nodes that received the same records in any order reach the same state. |
+| A13 | Contradiction | Two different objects of one author under one number stop the author and everything that rests on it. Only the one that stands above the author can bring it back. |
+| A14 | Damage limit | A compromised member does harm only within its rights and its quota, and discloses only what it still holds. |
+| A15 | Reliance | The core relies on the host alone: storage without rollback and with unrecoverable erasure, randomness, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The core never sees the private device keys. |
+| A16 | Upgradability | The signature algorithm and the protocol version can be changed without creating a new bus. |
+| A17 | Compatibility | A node accepts everything the format allows. Local limits bound only what the node itself creates. |
 
 ### 1.5. Capabilities
 
@@ -264,7 +260,7 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > not required by the core, with one exception: a stream in ordered mode (Section 10) requires
 > ordered, reliable delivery from the link it uses.
 > *Serves:* S17. *Verified by:* simulator with reordering and loss.
-> *Follows from:* A19.
+> *Follows from:* A15.
 
 > **R-ARC-7.** The bus encrypts every link itself. A link starts with a one-time key exchange, and the
 > link keys, one for each direction, are derived from its result and the bus identifier. Every frame
@@ -278,7 +274,7 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > (R-MEM-7). A frame is not protected against repetition on the link: every object carries its own
 > protection, as on any transport. The formats are in Appendix B, Section B.4.
 > *Serves:* S15, L5. *Verified by:* Tamarin, vectors.
-> *Follows from:* A2, A10.
+> *Follows from:* A2, A8.
 
 > **R-ARC-8.** The host MUST provide storage with atomic replacement of a single record: after a power
 > loss either the whole previous version or the whole new version remains, and a corrupted record is
@@ -435,7 +431,7 @@ listed in its Sections B.9, B.10, B.11, and B.12.
 
 The membership state is defined by three kinds of records. Passports and checkpoints are signed only by
 the Root; root change records only by the recovery key. The records depend on each other in one
-direction (A8): the root change record is verified from the bus identifier, the checkpoint from the
+direction (A7): the root change record is verified from the bus identifier, the checkpoint from the
 root key, the passport from the checkpoint.
 
 ### 6.1. Records
@@ -461,7 +457,7 @@ corresponds to action i.
 > its number is less than the "next free number" in the verifier's checkpoint, and its bit in the bitmap
 > is 1.
 > *Serves:* S4, S5. *Verified by:* model.
-> *Follows from:* A8.
+> *Follows from:* A7.
 
 > **R-MEM-3.** A passport is verified against the checkpoint the verifier holds (R-MEM-2). A passport
 > that is not valid under it, including one whose number is not less than the "next free number", is
@@ -469,12 +465,12 @@ corresponds to action i.
 > (R-MEM-7). The order of arrival therefore never leads to a refusal that stays. When admitting a
 > device, the Root issues the passport and the checkpoint together.
 > *Serves:* S4. *Verified by:* model.
-> *Follows from:* A8.
+> *Follows from:* A7.
 
 > **R-MEM-4.** Revocation is a new checkpoint with the bit cleared. A change of rights is a new passport
 > with a new number and a checkpoint in which the old passport's bit is cleared.
 > *Serves:* S5. *Verified by:* model.
-> *Follows from:* A6, A11.
+> *Follows from:* A5, A6.
 
 > **R-MEM-5.** A node MUST accept a checkpoint if it carries the node's current root generation, is
 > signed by the Root of that generation, has a number greater than the node's own, and names the same
@@ -482,7 +478,7 @@ corresponds to action i.
 > no passport. The number and body of the checkpoint MUST be persisted before the node starts acting
 > on it.
 > *Serves:* S6. *Verified by:* model, power loss.
-> *Follows from:* A6, A8, A9.
+> *Follows from:* A1, A2, A6, A7.
 
 > **R-MEM-6.** The hello message, every publication, every key grant, and every call carry the sender's
 > pair (generation, checkpoint number). A recipient with a smaller pair MUST request the checkpoint on
@@ -496,7 +492,7 @@ corresponds to action i.
 > message that carries a pair, whatever its generation, with its halt proof of the two root change
 > records.
 > *Serves:* S5, L1. *Verified by:* model, simulator.
-> *Follows from:* A15.
+> *Follows from:* A12.
 
 > **R-MEM-7.** A node MUST return its own passport and checkpoint when a link requests them, and a
 > passport it holds when a link requests it by device identifier or by passport number. The checkpoint
@@ -506,20 +502,20 @@ corresponds to action i.
 > bounded cache; on receiving a new checkpoint, passports whose bit is cleared are removed from the
 > cache.
 > *Serves:* S5. *Verified by:* model.
-> *Follows from:* A15.
+> *Follows from:* A12.
 
 > **R-MEM-8.** Two checkpoints with the same number and different bodies, or two passports with the same
 > number and different bodies, from the Root of the current generation MUST put the node into the halted
 > state. Records with the same body and different signatures are one record.
 > *Serves:* S8. *Verified by:* model, test.
-> *Follows from:* A16.
+> *Follows from:* A13.
 
 > **R-MEM-9.** In the halted state a node MUST NOT execute calls, MUST close streams, MUST NOT accept
 > passports or checkpoints, MUST NOT publish, MUST NOT grant channel keys, and MUST NOT accept new
 > publications or grants. Channel values accepted before the halt remain readable by the application.
 > Only a root change record leaves the halted state.
 > *Serves:* S8. *Verified by:* model.
-> *Follows from:* A8, A16.
+> *Follows from:* A7, A13.
 
 > **R-MEM-10.** A node MUST keep the halt proof (the shared head of the two records, the two hashes of
 > the rest, and the signatures), send it on every link as one `HaltProof` message (Appendix B,
@@ -527,7 +523,7 @@ corresponds to action i.
 > receiving a valid proof for its bus, a node MUST halt whatever checkpoint it is at: a node that has
 > moved ahead by number would otherwise drop the records themselves as old.
 > *Serves:* S8. *Verified by:* model (the halt propagates).
-> *Follows from:* A15, A16.
+> *Follows from:* A12, A13.
 
 > **R-MEM-11.** A root change record MUST be accepted if it is signed by both K1 and K2 from the bus
 > identifier and its generation is greater than the node's current one. The node moves to that
@@ -540,7 +536,7 @@ corresponds to action i.
 > has the host generate the key (R-API-2). Every participant, including the root device and the relay,
 > stores the one most recent accepted record and returns it on request.
 > *Serves:* S9. *Verified by:* Tamarin, model.
-> *Follows from:* A5, A6, A15.
+> *Follows from:* A5, A6, A12.
 
 > **R-MEM-12.** A node accepts an object that carries a root generation only if it is the node's
 > current generation. The two exceptions are the root change record and the halt proof of two root
@@ -559,20 +555,20 @@ corresponds to action i.
 > accepts it whatever generation it is at, and the permanent halt reaches nodes of every generation
 > (R-MEM-6).
 > *Serves:* S8. *Verified by:* model.
-> *Follows from:* A16.
+> *Follows from:* A13.
 
 > **R-MEM-14.** A node MUST accept a checkpoint whose bitmap has any length the format allows
 > (Appendix B). The profile limit bounds only the bitmap that the Root itself creates. The window start
 > moves only past numbers below which all bits are cleared. To move the window, the Root reissues the
 > oldest valid passports with new numbers.
 > *Serves:* S5, S7. *Verified by:* model, Root test.
-> *Follows from:* A21.
+> *Follows from:* A17.
 
 > **R-MEM-15.** The Root's counters MUST be persisted before the signature is released. With the
 > storage contract (R-ARC-8) the Root therefore never signs two records with one number. The counters
 > are never taken from a copy of the root device (R-MEM-18).
 > *Serves:* S8. *Verified by:* model, power loss.
-> *Follows from:* A9.
+> *Follows from:* A1, A2.
 
 > **R-MEM-16.** A device revoked by the Root may continue to consider itself a member. The properties
 > require only that members reject it.
@@ -611,7 +607,7 @@ corresponds to action i.
 > proof requires two signatures by the key of the stopped device, so a compromised member can stop
 > itself and no one else.
 > *Serves:* S8, S14. *Verified by:* model, Tamarin.
-> *Follows from:* A16, A17.
+> *Follows from:* A13, A14.
 
 ## 7. Device Enrollment
 
@@ -648,7 +644,7 @@ R-JOIN-13), so such a right would guard nothing.
 > and accepts only objects of that generation. If the bus has moved to a higher generation, the device
 > reports to its application that the introduction is closed.
 > *Serves:* S4, S9. *Verified by:* Tamarin, vectors.
-> *Follows from:* A6, A7, A8.
+> *Follows from:* A2, A6, A7, A11.
 
 > **R-JOIN-4.** The device sends an introduction request: the public half of the introduction key, a
 > body sealed to the sealing key of the root device, and the signature of the introduction key over
@@ -660,7 +656,7 @@ R-JOIN-13), so such a right would guard nothing.
 > open header (bus, root generation, acceptor, its checkpoint number) and the request. The acceptor
 > and a relay see who submitted the request but not the keys or the name in the body.
 > *Serves:* S4. *Verified by:* model.
-> *Follows from:* A7, A13.
+> *Follows from:* A2, A10, A11.
 
 > **R-JOIN-5.** The root device reports every join request whose checks hold (R-JOIN-13) to its
 > application, with the name, the acceptor, whether the device has a user-presence key, and the
@@ -695,7 +691,7 @@ R-JOIN-13), so such a right would guard nothing.
 > is full, the relay evicts the oldest join request of the same member. There is no separate buffer for
 > join requests and no parameter for their number. The relay makes no decisions about requests.
 > *Serves:* S14. *Verified by:* relay model.
-> *Follows from:* A10, A17.
+> *Follows from:* A8, A14.
 
 > **R-JOIN-10.** Bus creation: the root device asks the host to generate the root key, generates K1 and
 > K2, computes the bus identifier, and issues its own passport and the first checkpoint. K1 and K2 are
@@ -720,7 +716,7 @@ R-JOIN-13), so such a right would guard nothing.
 > the answer "not found" it reports to its application that the invitation is closed, and keeps it
 > until the application withdraws it.
 > *Serves:* S4. *Verified by:* Tamarin, model.
-> *Follows from:* A1, A8.
+> *Follows from:* A1, A7.
 
 > **R-JOIN-13.** A member that receives an introduction request MUST check that the signature of the
 > introduction key verifies and that the key is one it may forward: for an invitation, that the
@@ -735,7 +731,7 @@ R-JOIN-13), so such a right would guard nothing.
 > introduction, so a copy of an introduction is not a copy of a member. Whoever holds a copy can send
 > a request; the owner sees every request before anything is signed (L12).
 > *Serves:* S4. *Verified by:* model, Tamarin, scenario test.
-> *Follows from:* A5, A7.
+> *Follows from:* A2, A5, A11.
 
 ## 8. Keys and Cryptography
 
@@ -1217,7 +1213,7 @@ no relay outside the membership: a party that only carries frames between two no
 > link (R-MEM-7). A node drops every other frame from a peer whose passport is not valid under its
 > checkpoint, except the messages of an introduction (Section 7).
 > *Serves:* S4, S14. *Verified by:* Tamarin, model.
-> *Follows from:* A4, A8.
+> *Follows from:* A4, A7.
 
 > **R-REL-2.** A relay MUST verify the Root signature on passports and checkpoints and the signature
 > of the author on every object it stores. It stores an object only if the object arrived on the link
@@ -1226,7 +1222,7 @@ no relay outside the membership: a party that only carries frames between two no
 > forwards without storing what it cannot verify, namely calls, replies, refusals, and chunks; their
 > recipient verifies them (R-REL-8).
 > *Serves:* S2, S14. *Verified by:* relay model.
-> *Follows from:* A7, A10.
+> *Follows from:* A2, A8, A11.
 
 > **R-REL-3.** A relay retains publications keyed by (bus, source, channel label) according to the
 > retention depth in the header and serves them to a reader on connection in publication number order.
@@ -1253,34 +1249,34 @@ no relay outside the membership: a party that only carries frames between two no
 > relay right, deletes everything it stores for the bus, including the join requests it holds, and
 > serves the bus no more.
 > *Serves:* S5. *Verified by:* relay model.
-> *Follows from:* A4, A11.
+> *Follows from:* A4, A5.
 
 > **R-REL-7.** A relay stores and returns on request the latest checkpoint it knows, passports,
 > sealing key claims, and the latest root change record. These are open objects of the bus.
 > *Serves:* S5, L1. *Verified by:* model.
-> *Follows from:* A15.
+> *Follows from:* A12.
 
 > **R-REL-8.** A relay forwards calls, replies, and stream chunks to connected devices and does not store
 > them. It forwards a channel stream chunk as it forwards a publication of depth 0 (R-CH-12): only if
 > the chunk arrives on the link of the source it names, only to the connected readers of the channel
 > (R-REL-5), and without storing it.
 > *Serves:* S15. *Verified by:* relay model.
-> *Follows from:* A10.
+> *Follows from:* A8.
 
 > **R-REL-9.** A relay holds join requests for the Root (R-JOIN-8).
 > *Serves:* S14. *Verified by:* relay model.
-> *Follows from:* A10.
+> *Follows from:* A8.
 
 > **R-REL-11.** Every property of Section 3.2 holds when the relay behaves arbitrarily. Delivery
 > (R-REL-3) requires an honest relay and connectivity.
 > *Serves:* S15. *Verified by:* model with a malicious relay.
-> *Follows from:* A10, A18.
+> *Follows from:* A2, A8.
 
 > **R-REL-12.** A node is connected to any number of relays at once. The same publication arriving
 > over different paths is accepted once (R-CH-9). A node passes a newer checkpoint and a newer root
 > change record from one relay to another (R-MEM-6), so a lagging relay catches up without the Root.
 > *Serves:* S12. *Verified by:* simulator.
-> *Follows from:* A15.
+> *Follows from:* A12.
 
 > **R-REL-21.** In its hello a node states whether it carries streams on this link. Over a link on
 > which either side does not, no chunk is sent, whether of a live or of a stored stream, and a chunk
@@ -1288,7 +1284,7 @@ no relay outside the membership: a party that only carries frames between two no
 > streams (R-API-4). A relay that is willing to carry messages but not streams states so on its links,
 > and so does a node on a transport too narrow for streams.
 > *Serves:* S17, delivery. *Verified by:* relay model, vectors.
-> *Follows from:* A1, A10.
+> *Follows from:* A1, A8.
 
 ## 12. Core State Machine, Interfaces, and Errors
 

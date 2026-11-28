@@ -79,8 +79,8 @@ Schema conventions:
 Every field takes its largest permitted value: numbers 2^31 - 1, the publication number 2^53 - 1,
 lists of 128 items, 32 open invitations, data of 4096 bytes, names of 64 bytes, and every optional
 field present. The size includes the message wrapper `{0: t, 1: bstr}` where the object travels inside
-a message. The headroom is 16384 minus the size. Extension fields are not included: only the frame
-bounds them, and the headroom shows how much room they have.
+a message. The headroom is 16384 minus the size. Extension fields are not included: an object
+carries at most 1024 bytes of them (R-FMT-14), and the headroom shows that they fit.
 
 | Object | Bytes | Depth | Longest container | Headroom, bytes |
 | --- | --- | --- | --- | --- |

@@ -460,8 +460,9 @@ representation.
 > **R-FMT-10.** Every signed and every sealed object MUST contain the bus identifier. An object of
 > another bus MUST be rejected before signature verification. There is one exception: a chunk carries
 > no bus identifier. The keys of a call stream are derived from the call in which the bus is named,
-> and the keys of a channel stream travel in the content of the opening publication in which the bus
-> is named, so a chunk of another bus neither verifies nor decrypts.
+> and the keys of a channel stream travel in the opening publication in which the bus is named, the
+> public stream key in its header and the stream secret in its content (R-STR-8), so a chunk of
+> another bus neither verifies nor decrypts.
 > *Serves:* S4. *Verified by:* model, test.
 > *Follows from:* A2, A11.
 
@@ -1963,7 +1964,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Invitation | 69 bytes | The kind byte, the private half of the introduction key, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
 | Pairing code | 65 bytes | The kind byte, the private half of the introduction key, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
 | Fingerprint of an introduction key | 32 bytes | The labelled SHA-256 of the encoded public half, as for a device key fingerprint (Appendix B, Section B.8). | Derived |
-| Open invitations in a checkpoint | 0 .. 32 | A fingerprint takes 34 bytes in a checkpoint. The largest checkpoint with a post-quantum root signature has room in the frame for 127 of them (Appendix B, Section B.9). A quarter of that is used, so that about 3 KiB of the frame stays free for extension fields of the checkpoint. | Computed; quarter chosen |
+| Open invitations in a checkpoint | 0 .. 32 | A fingerprint takes 34 bytes in a checkpoint. The largest checkpoint with a post-quantum root signature has room in the frame for 128 of them (Appendix B, Section B.9). A quarter of that is used, so that about 3 KiB of the frame stays free for extension fields of the checkpoint. | Computed; quarter chosen |
 | Reply message | up to 256 bytes | Text for a log, not data: four lines of a terminal. With it the largest reply stays below the largest call. | Chosen |
 | Stream credit: initial, added by one chunk, and the unspent total of a direction | 1 .. 2^32 - 1 bytes | The width of the credit field in a chunk header; one quantity has one width. | Derived |
 | Chunk of a stored stream other than the last | at least 1024 bytes of ciphertext | A source cannot make readers and relays serve millions of tiny chunks: a stream of the largest chunk count then carries at least 2 TiB. | Chosen |
@@ -1981,7 +1982,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7053 bytes (6.9 KiB), and 14846 bytes (14.5 KiB) with a post-quantum root signature. | Default chosen |
 | Channel retention depth a source uses | 0 .. 1024 | 16 | Recipient and relay memory grows as depth times publication size. There is no basis for exactly 16; it is a starting value pending measurement. | Chosen |
 | Publications of one channel a recipient retains | 1 .. 1024 | 16 | A recipient accepts any depth and retains the latest publications up to this number (R-CH-10). The same starting value as the depth a source uses. | Chosen |
-| Configured readers of an own channel | 0 .. 128 | 0 | With 0 the readers are all valid members with the read right, and each is granted the key when it asks. A configured list is granted at once at every new key and is persisted until then (R-CH-5), so it has a bound: 128 is the container limit of the format (R-FMT-1). | Derived |
+| Configured readers of an own channel | 0 .. 128 | 0 | With 0 the readers are all valid members with the read right, and each is granted the key when it asks. A configured list is granted at once at every new key and is persisted until then (R-CH-5), so it has a bound: 128 is the container limit of the format (R-FMT-4). | Derived |
 | Retained sealing key epochs | 2 .. 16 | 4 | Minimum 2: while a new claim propagates, senders still seal to the previous epoch. Each extra epoch extends the window in which a device compromise discloses old messages, and takes 32 bytes of storage: an X-Wing private key is a 32-byte seed; the full key is expanded from it for the duration of an operation and takes about 2.4 KiB of working memory. Four epochs tolerate a sender three rotations behind. | Lower bound computed; rest chosen |
 | Open streams per node | 0 .. 256 | 8 | A stream takes about 128 bytes of state, and a lossy direction also holds one chunk that the application has not yet taken, up to 16 KiB by the format. Eight such streams take 128 KiB, so the smallest participant (R-LIM-4) sets a lower number. 0 is allowed for devices without streams. | Chosen |
 | Channel streams held per node | 0 .. 256 | 8 | A held channel stream takes about 128 bytes of state: the stream key, the cipher key, and the highest chunk number. It also holds one chunk that the application has not yet taken, up to 16 KiB by the format, so the smallest participant (R-LIM-4) sets a lower number. 0 is allowed for devices without channel streams. | Chosen |
@@ -2286,10 +2287,11 @@ comes from the owner has two ways, and neither adds a mechanism to the bus.
 
 - Inside the bus, the application on the root device publishes the data to a channel of its own or
   sends it in a call. Every node learns from its bus state which device is the root device
-  (R-API-2), and the bus tells the recipient the source of every publication and call (S2). The chain
-  is: the Root signed the checkpoint that names the root device, and the root device signed the data.
-  Channel freshness (S12) orders the data, and retention delivers it to nodes that were offline. After
-  a root change the new root device publishes the data again.
+  (R-API-2), and the bus tells the recipient the source of every publication and call (S2). The
+  chain is: the bus identifier, or the root change record signed by the recovery key, names the root
+  device (R-MEM-18), and the root device signed the data. Channel freshness (S12) orders the data,
+  and retention delivers it to nodes that were offline. After a root change the new root device
+  publishes the data again.
 - Outside the bus, for data that is carried as a file or checked by a device that is not a member, the
   application makes a signing key of its own and publishes the public half from the root device as
   above. Members then know that this key speaks for the owner. The key belongs to the application:
@@ -2371,7 +2373,7 @@ decision is challenged by citing its number.
 | ID | Decision | Rationale | Consequence of reversing it |
 | --- | --- | --- | --- |
 | D1 | A relay sees an opaque 16-byte channel label. | Without the label a relay cannot keep the latest value and a bounded history without reading content. | The relay becomes a plain carrier, retention moves to the devices, and sleeping devices stop receiving what they missed. |
-| D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys, after the owner has confirmed the list. | Old signatures cannot be treated as valid if the old key may have been stolen. The device keys stay, so no device is paired again (R-MEM-19). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
+| D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys, each after the owner has given the fingerprint of that device (R-MEM-19). | Old signatures cannot be treated as valid if the old key may have been stolen. The device keys stay, so no device is paired again (R-MEM-19). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
 | D3 | Sealing uses X-Wing only; there is no X25519-only profile. | One profile instead of two, with protection against harvest-now-decrypt-later by default. | The wrapped key shrinks by about 1.1 KiB, and a second profile with its own verification appears. |
 | D4 | A call reply carries no separate signature; it is protected by a key from the HPKE context. | Reply authenticity already follows from the key, and a signature is expensive on a microcontroller. | 64 more bytes and one more signature per reply. |
 | D5 | Up to 64 actions per device; rights are granted to the commander. | The action set takes exactly 8 bytes, a permit has a constant size, and the range suffices for a typical application. | A different mask size, or a list of action numbers instead of a mask. |
@@ -2389,7 +2391,7 @@ Section 4.1:
 | D11 | One application is one bus; there is no application identifier. | Least common mechanism: a shared service makes one process trusted by every program. | A shared service, client identification, and an application field in every address and permit return. |
 | D12 | The bus defines no frame padding on the link and no message that probes whether a link is alive. The transport notices a silent link and the host raises "link down"; the core only ends its own waiting exchanges at the time event "reset nonces". | End-to-end argument and the hourglass model: the core is narrow; the transport knows the properties of the link. | A padding field and a probe message appear in the format. |
 | D13 | The protocol is proven with one tool, Tamarin. | Economy of mechanism: a second model of the same protocol doubles maintenance and adds no properties. | A ProVerif model appears, together with the obligation to keep two models consistent. |
-| D14 | A channel key is constant within a generation; there is no per-publication ratchet. | Economy of mechanism. The transport may reorder frames, so a ratchet would require storing skipped keys and a window for depth-N history: state on every reader and separate lemmas. The disclosure window is bounded by channel key rotation on a host event. | The key of the next publication is derived from the previous one, and a reader compromise no longer discloses publications already read. The publication format does not change. |
+| D14 | A channel key is constant within a generation; there is no per-publication ratchet. | Economy of mechanism. The transport may reorder frames, so a ratchet would require storing skipped keys and a window for depth-N history: state on every reader and separate lemmas. The disclosure window is bounded by a new channel key, which the source makes when the readers change or the application asks (R-CH-5). | The key of the next publication is derived from the previous one, and a reader compromise no longer discloses publications already read. The publication format does not change. |
 | D15 | There is no relay outside the membership; the bus encrypts every link itself. | A store that is not a member needs its own tickets, quotas, aliases, and epochs: a second bus inside the bus. A carrier that only forwards frames needs none of that and learns only volume and timing (R-ARC-7). | Delivery to sleeping devices through a third party that is not a member returns, together with the objects that such a store needs. |
 | D16 | Every chunk of a channel stream, live or stored, is signed with a one-time stream key. | A key shared by all readers proves only that some reader made the chunk; S2 requires that a reader cannot pass its own data for the source's. The stream key lives in the core, so the device key, which may sit in slow hardware, signs only the opening publication. | Chunks carry no signature and cost no verification, and any reader of the channel can forge the stream for the others. |
 | D17 | An introduction is a one-time signing key carried outside the bus in either direction; the device key is generated in the device; the Root always confirms. | One mechanism for a device that can show a code and for one that cannot. A copy of an introduction is not a copy of a member, and nothing is signed before the owner has seen the request. | A ready passport with a device key inside the invitation: admission needs no Root online, and every copy of the invitation is an undetectable clone of the member. |

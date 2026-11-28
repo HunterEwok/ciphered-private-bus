@@ -191,7 +191,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Chunk flag | `FRAME_CHUNK_BIT` | High bit of the length: the frame is a chunk, not a CBOR message | R-FMT-12, B.7 |
 | Link record | `LinkRecord` | Counter and the encrypted frame | R-ARC-7, B.4 |
 | Envelope | `[body, sig]` | A signed object | R-FMT-6 |
-| Record | `[head, rest, sig]`, with `sig2` for a root change record | A passport, checkpoint, or root change record | B.1 |
+| Record | `[head, rest, sig]` | A passport, checkpoint, or root change record | B.1 |
 | Message kind | field `t` | Kind number in the message map | R-FMT-12, B.2 |
 | Link key exchange | `LinkInit`, `LinkReply` | The first two messages on a link | R-ARC-7, B.4 |
 | Hello | `Hello` | The first message inside the encrypted link | R-REL-21, B.4 |
@@ -281,8 +281,8 @@ the names below are recommendations.
 | Application result codes | `256..=65535` | | R-CALL-11 |
 | Refusal: stale key epoch | `REFUSAL_STALE_EPOCH = 1` | Open, carries the sealing key claim | R-CALL-13, B.6 |
 | Refusal: nonce mismatch | `REFUSAL_NONCE = 2` | Open, carries the current nonce | R-CALL-13, B.6 |
-| Relay refusal codes | `RELAY_QUOTA_EXHAUSTED = 1`, `RELAY_TOO_LARGE = 2`, `RELAY_BUS_NOT_SERVED = 3`, `RELAY_TARGET_NOT_CONNECTED = 4` | | B.10 |
-| Introduction abort codes | `INTRO_UNKNOWN = 1`, `INTRO_NOT_OPEN = 2`, `INTRO_BAD_SIGNATURE = 3`, `INTRO_OTHER_GENERATION = 4` | | B.11 |
+| Relay refusal codes | `RELAY_QUOTA_EXHAUSTED = 1`, `RELAY_TOO_LARGE = 2`, `RELAY_BUS_NOT_SERVED = 3`, `RELAY_TARGET_NOT_CONNECTED = 4`, `RELAY_BUS_QUOTA_EXHAUSTED = 5` | | B.10 |
+| Introduction abort codes | `INTRO_BAD_SIGNATURE = 1`, `INTRO_OTHER_GENERATION = 2`, `INTRO_NOT_OPEN = 3` | | B.11 |
 | Error detail mode | `ErrorDetail::Debug`, `ErrorDetail::Release` | Full and short | R-ERR-2 |
 | Error detail switch | `CPB_ERROR_DETAIL` | Environment variable or setting | R-ERR-3 |
 

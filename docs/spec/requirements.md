@@ -139,7 +139,7 @@ against established device buses (Section 4.1). Version 1 has five.
 | Channel | Publications with a retention depth of 0, 1, or N. The source decides who reads. |
 | Call | A command with a reply, executed at most once, by a right in the target's passport. An action of the confirmation class requires the user-presence key. |
 | Stream | A sequence of chunks under a key set by the message that opens it. Three uses: with a call, between two devices in both directions; with a publication, live, from the source to all readers; with a publication, stored, fetched by the readers. |
-| Relay | A member with the relay right that stores and forwards. A link either carries streams or does not. |
+| Relay | A role of a node: stores and forwards what it cannot read. | A relay is a member whose valid passport carries the relay right (R-REL-1). A party that only carries frames between two nodes is transport and has no role in the bus (R-ARC-7). |
 
 ## 2. Participants and Terminology
 
@@ -170,15 +170,11 @@ Further terms:
 - **Stream.** A bidirectional byte sequence between two nodes, opened by a call.
 - **Channel stream.** A one-way sequence of signed chunks from a source to the readers of one of its
   channels, opened by a publication in that channel.
-- **Invitation.** A one-time signing key made by the root device. A device that holds it is admitted
-  to the bus with the rights the owner fixed when the invitation was made.
+- **Introduction key.** A one-time signing key that is carried outside the bus between a device and a
+  bus: in a pairing code from the device to a member, in an invitation from the root device to the
+  device (Section 7).
 - **Halt.** A state in which a node stops executing calls and accepting membership changes because it
   has observed two conflicting histories (a fork).
-- **Relay epoch.** A period, numbered within a root generation, during which the members
-  address each external relay under one set of aliases. Every revocation starts a new relay epoch.
-- **Alias.** A 16-byte pseudonym of the bus, a device, or a channel label, valid for one external relay
-  in one relay epoch. Aliases of different relays and different epochs are unrelated for anyone who is
-  not a member.
 
 The full list of terms and their code identifiers is in the [Glossary](glossary.md).
 
@@ -213,7 +209,6 @@ outside the bus; what follows when this assumption fails is stated in L4.
 | S15 | Untrusted relay | A relay cannot read, forge, or modify content. It learns only what L5 lists. |
 | S16 | Instance isolation | Bus instances in one process share no state. An application cannot act on the bus's system channels and never receives private keys. |
 | S17 | Parser robustness | On any input bytes the core does not crash and does not exceed its memory budget. An accepted message has exactly one byte representation. |
-| S18 | Relay unlinkability | An external relay, and any set of colluding external relays that holds no key or secret of a member, learns no identifier, key, right, permit, or name of the bus or of its devices. Except through timing and network addresses, it cannot link what it sees in one relay epoch to what it sees in another, nor its view of a bus to another external relay's view of the same bus. |
 
 ### 3.3. Limitations
 
@@ -230,7 +225,6 @@ These limitations are accepted as part of this specification.
 | L7 | A call is executed at most once, but a commander that received no reply does not know whether it was executed. |
 | L8 | A reader that receives a channel for the first time or anew, and only through a relay, may receive a state of the channel that is not the newest. It converges with the first message from the source or an honest relay. The source's answer to a key request (R-CH-18) provides freshness immediately. |
 | L9 | The bus does not know which physical device a key belongs to. The owner names a device to the root device by the fingerprint of its key; the bus admits that key and no other. |
-| L10 | A member that has lost its way to the current relay epoch (it found no bridge, or erased the sealing key its bridge was sealed to) and reaches the bus only through external relays stays cut off until it has a direct link to a member or reaches a member relay (R-REL-20). |
 | L11 | K1 and K2 together can name any key as the Root of a new generation, including a key that was the Root before. A node knows only the current root key and does not compare (R-MEM-11). |
 | L12 | An introduction is a bearer secret until the owner confirms. Whoever holds a copy of an invitation can ask to be admitted in place of the device it was meant for; the bus cannot tell a copy from the original. The root device shows the owner every request before anything is signed, and the device the invitation was meant for then finds it closed. |
 
@@ -261,19 +255,30 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > this standard.
 > *Serves:* scope. *Verified by:* code review.
 
-> **R-ARC-5.** No property S1–S14 may depend on transport security. The transport is assumed to be fully
-> controlled by the adversary.
-> *Serves:* S1–S14. *Verified by:* Tamarin; model with an on-path adversary.
+> **R-ARC-5.** No property of Section 3.2 may depend on transport security. The transport is assumed
+> to be fully controlled by the adversary.
+> *Serves:* S1–S17. *Verified by:* Tamarin; model with an on-path adversary.
+> *Follows from:* A2.
 
-> **R-ARC-6.** The transport MUST deliver a frame whole or not at all. Ordering and reliability are not
-> required by the core, with one exception: a stream in ordered mode (Section 10) requires ordered,
-> reliable delivery from the link it uses.
+> **R-ARC-6.** The transport MUST deliver a frame whole or not at all. Ordering and reliability are
+> not required by the core, with one exception: a stream in ordered mode (Section 10) requires
+> ordered, reliable delivery from the link it uses.
 > *Serves:* S17. *Verified by:* simulator with reordering and loss.
+> *Follows from:* A19.
 
-> **R-ARC-7.** The bus does not hide open headers on a link: an observer of a link sees what L5 lists
-> for a member relay. No property of the bus depends on the transport; a transport that encrypts hides
-> more, and that is outside the bus.
-> *Serves:* L5. *Verified by:* the models, whose network adversary reads and writes every link.
+> **R-ARC-7.** The bus encrypts every link itself. A link starts with a one-time key exchange, and the
+> link keys, one for each direction, are derived from its result and the bus identifier. Every frame
+> after the exchange, the hello included, is encrypted and authenticated under the link key of its
+> direction, with an explicit frame counter as the nonce, so loss and reordering by the transport do
+> not break the link. The hello signatures cover the key exchange (R-REL-1), so a party in the middle
+> that knows the bus identifier is detected before anything but control-plane objects has crossed the
+> link. A carrier that does not know the bus identifier learns nothing but volume and timing; it has
+> no objects, no rights, and no storage in the bus. The bus identifier is known to every device that
+> was ever a member; against such a party the link hides only what it could not ask for anyway
+> (R-MEM-7). A frame is not protected against repetition on the link: every object carries its own
+> protection, as on any transport. The formats are in Appendix B, Section B.4.
+> *Serves:* S15, L5. *Verified by:* Tamarin, vectors.
+> *Follows from:* A2, A10.
 
 > **R-ARC-8.** The host MUST provide storage with atomic replacement of a single record: after a power
 > loss either the whole previous version or the whole new version remains, and a corrupted record is
@@ -301,10 +306,9 @@ Layers from bottom to top: transport and adapters (outside the standard), wire f
 communication (channels, calls, streams), local interface, application profiles (outside the standard).
 
 Bus objects belong to two planes. The **control plane** consists of open signed objects: passport,
-checkpoint, root change record, sealing key claim, join request, key request, relay access, and halt
-proof. Any participant and any member relay verifies and stores them; a member relay distinguishes them
-by object kind, and no "publish" right is needed for them. An external relay stores and forwards them
-only wrapped, without reading them (Section 11.1). The **data plane** consists of encrypted channels, calls, and
+checkpoint, root change record, sealing key claim, join request, key request, and halt
+proof. Any participant and any relay verifies and stores them; a relay distinguishes them
+by object kind, and no "publish" right is needed for them. The **data plane** consists of encrypted channels, calls, and
 streams. A control-plane object never travels as a channel publication.
 
 ### 4.1. Selection Principles and Comparison with Established Systems
@@ -798,13 +802,6 @@ in.
 > bus state shows the application that the algorithm of the root key is unknown (R-API-2).
 > *Serves:* S9, L2. *Verified by:* model, Tamarin, scenario test.
 
-> **R-KEY-11.** A link key, which authenticates a member to one external relay in one relay epoch, is
-> generated by the core from the link seed that the Root issued to the member (R-REL-13), with the
-> signature algorithm of the device key, and is kept in the core's storage like a sealing key. It signs
-> nothing but the hello on an external relay link. The relay epoch secret, the link seed, and the period
-> secret of the Root are erased when the epoch they belong to has been closed at every external relay.
-> *Serves:* S14, S18. *Verified by:* Tamarin, code review.
-
 ## 9. Channels and Publications
 
 A node publishes data to a channel, and the channel itself determines how many publications are
@@ -1205,25 +1202,31 @@ stream.
 A relay stores and forwards what it cannot read; its honesty is needed only for delivery, not for
 security.
 
-A relay is either a **member relay**, a node of the bus with the relay right, or an **external relay**,
-a server that is not a member and serves many unrelated buses at once. A member relay sees the bus as a
-member does (L5). An external relay sees it only under aliases that change with every relay epoch and
-differ between relays (S18); the rules for it are in Section 11.1 and its formats in Appendix B,
-Section B.10. R-REL-3, R-REL-4, R-REL-8, R-REL-11, and R-REL-12 apply to both kinds of relay; the other
-requirements of this list apply to a member relay unless they name an external relay.
+A relay is a node of the bus with the relay right. It sees the bus as a member does (L5). There is
+no relay outside the membership: a party that only carries frames between two nodes is transport
+(R-ARC-7).
 
-> **R-REL-1.** A member relay accepts a device connection after a hello in which the device presents its
-> passport, its checkpoint, and a device key signature over the nonces of both sides and the list of
-> versions. Before the hello, and when root generations differ, the sides exchange control-plane
-> objects: the latest root change record, the checkpoint, and the device's passport. These objects are
-> self-verifying, so a node with an old passport receives a new one and repeats the hello. The relay
-> serves them to anyone who presents a passport of any generation of this bus.
-> *Serves:* S14. *Verified by:* Tamarin, model.
+> **R-REL-1.** A relay is a member whose passport is valid and carries the relay right. There is no
+> other list of relays: a device stops being a relay when its passport is revoked or reissued without
+> the right. A node accepts a link after the key exchange (R-ARC-7) and a hello in which each side
+> signs with its device key the hellos of both sides; a hello covers the key exchange, a nonce, the
+> list of versions, and whether the side carries streams on this link (R-REL-21). Before the hello,
+> and when root generations differ, the sides exchange control-plane objects: the latest root change
+> record, the checkpoint, and the device's passport. These objects are self-verifying, so a node with
+> an old passport receives a new one and repeats the hello. They are returned to whoever asks on a
+> link (R-MEM-7). A node drops every other frame from a peer whose passport is not valid under its
+> checkpoint, except the messages of an introduction (Section 7).
+> *Serves:* S4, S14. *Verified by:* Tamarin, model.
+> *Follows from:* A4, A8.
 
-> **R-REL-2.** A member relay MUST verify the Root signature on passports and checkpoints and the source
-> signature on publications. It MUST NOT store or forward anything unverified. An external relay
-> verifies what R-REL-15 lists instead.
-> *Serves:* S14, S15. *Verified by:* relay model.
+> **R-REL-2.** A relay MUST verify the Root signature on passports and checkpoints and the signature
+> of the author on every object it stores. It stores an object only if the object arrived on the link
+> of the device that signed it. Checkpoints, passports, and root change records are the exception:
+> they are taken from any link, because their order is fixed by generation and number. A relay
+> forwards without storing what it cannot verify, namely calls, replies, refusals, and chunks; their
+> recipient verifies them (R-REL-8).
+> *Serves:* S2, S14. *Verified by:* relay model.
+> *Follows from:* A7, A10.
 
 > **R-REL-3.** A relay retains publications keyed by (bus, source, channel label) according to the
 > retention depth in the header and serves them to a reader on connection in publication number order.
@@ -1232,158 +1235,60 @@ requirements of this list apply to a member relay unless they name an external r
 > with a generation not less than the held one replaces it: at equal generation it carries the same key
 > and may carry the nonce of a key request (R-CH-18). A key request (R-CH-18) is deleted once the relay
 > has forwarded to the reader a grant with the same nonce or has received a new request from the reader.
-> An external relay applies the same rules to aliases, and compares by upload counter where this
-> requirement compares generations and publication numbers (R-REL-17).
-> *Serves:* delivery. *Verified by:* relay model, external relay model, simulator.
+>
+> *Serves:* delivery. *Verified by:* relay model, simulator.
 
 > **R-REL-4.** Relay memory is divided into quotas: per bus and per source within a bus. A source that
 > exhausted its quota evicts only its own publications, and a member whose join requests fill its quota
-> evicts only its own join requests (R-JOIN-8). For an external relay, the bus is a bus alias and
-> the source is the alias that uploaded; the Root signs the limits in the ticket. The eviction order and
+> evicts only its own join requests (R-JOIN-8). The eviction order and
 > the invariant are specified in Appendix B, Section B.10.
 > *Serves:* S14. *Verified by:* model (fair-share invariant).
 
 > **R-REL-5.** A relay serves a publication only to devices for which it has seen a key grant of this
-> channel, and to the source itself. An external relay applies this rule to aliases.
+> channel, and to the source itself.
 > *Serves:* L5. *Verified by:* relay model.
 
-> **R-REL-6.** A member relay deletes what it stores for a device that is revoked under its checkpoint,
-> and accepts nothing more for or from it. A member relay that accepts a checkpoint whose `relays` list
-> does not hold its device identifier deletes everything it stores for the bus, including buffered join
-> requests, and serves the bus no more. An external relay deletes by the closing ticket instead
-> (R-REL-19).
-> *Serves:* S5. *Verified by:* relay model, external relay model.
+> **R-REL-6.** A relay deletes what it stores for a device that is revoked under its checkpoint, and
+> accepts nothing more for or from it. A relay whose own passport is revoked, or reissued without the
+> relay right, deletes everything it stores for the bus, including the join requests it holds, and
+> serves the bus no more.
+> *Serves:* S5. *Verified by:* relay model.
+> *Follows from:* A4, A11.
 
-> **R-REL-7.** A member relay stores and serves on request the latest checkpoint it knows, passports,
-> sealing key claims, and the latest root change record. These are public bus data. An external relay
-> stores them wrapped, as R-REL-18 states.
+> **R-REL-7.** A relay stores and returns on request the latest checkpoint it knows, passports,
+> sealing key claims, and the latest root change record. These are open objects of the bus.
 > *Serves:* S5, L1. *Verified by:* model.
+> *Follows from:* A15.
 
 > **R-REL-8.** A relay forwards calls, replies, and stream chunks to connected devices and does not store
 > them. It forwards a channel stream chunk as it forwards a publication of depth 0 (R-CH-12): only if
 > the chunk arrives on the link of the source it names, only to the connected readers of the channel
 > (R-REL-5), and without storing it.
 > *Serves:* S15. *Verified by:* relay model.
+> *Follows from:* A10.
 
-> **R-REL-9.** A relay holds join requests for the Root (R-JOIN-8). An external relay holds them under the
-> bus alias, wrapped (R-REL-18).
-> *Serves:* S14, S18. *Verified by:* relay model, external relay model.
+> **R-REL-9.** A relay holds join requests for the Root (R-JOIN-8).
+> *Serves:* S14. *Verified by:* relay model.
+> *Follows from:* A10.
 
-> **R-REL-10.** An external relay does not distinguish buses by content and requires no owner account.
-> Everything it needs to know about a bus alias is in the ticket of that alias, and it never learns which
-> bus an alias belongs to.
-> *Serves:* scope. *Verified by:* test: one relay, 1000 buses.
-
-> **R-REL-11.** Every property S1–S14 holds when the relay behaves arbitrarily. The delivery properties
-> (R-REL-3) require an honest relay and connectivity.
+> **R-REL-11.** Every property of Section 3.2 holds when the relay behaves arbitrarily. Delivery
+> (R-REL-3) requires an honest relay and connectivity.
 > *Serves:* S15. *Verified by:* model with a malicious relay.
+> *Follows from:* A10, A18.
 
-> **R-REL-12.** A node MAY be connected to several relays at once. The same publication arriving over
-> different paths is accepted once (R-CH-9). A node passes a newer checkpoint and a newer root change
-> record from one member relay to another (R-MEM-6), so a lagging member relay catches up without the
-> Root. An external relay takes Root-signed objects only from the root device (R-REL-18) and catches up
-> when the root device next connects; through it, members still pass newer records to each other as
-> forwarded objects.
+> **R-REL-12.** A node is connected to any number of relays at once. The same publication arriving
+> over different paths is accepted once (R-CH-9). A node passes a newer checkpoint and a newer root
+> change record from one relay to another (R-MEM-6), so a lagging relay catches up without the Root.
 > *Serves:* S12. *Verified by:* simulator.
+> *Follows from:* A15.
 
-### 11.1. External Relays
-
-An external relay sees a bus only through pseudonyms. The Root starts a new relay epoch after every
-revocation; in each epoch every member receives a secret that names everything on external relay links
-and a seed from which it generates its link keys. The relay never learns the secret, so for it the
-aliases of different relays and different epochs are unrelated random strings. This is the approach of
-directory blinding in onion services [TOR-V3], applied to storage and quotas. The formats are in
-Appendix B, Section B.10.
-
-> **R-REL-13.** The root device keeps a relay epoch number, counted from 1 within a root generation,
-> and for
-> each epoch a fresh random 32-byte relay epoch secret and a fresh random period secret, which the root
-> device never discloses. It MUST start a new epoch with every checkpoint that clears a passport bit or changes the
-> `relays` list, and MAY start one on the "rotate key epoch" time event on the root device (R-CORE-3) or
-> at the owner's request. For each epoch the root device issues to every valid member a relay access
-> object, signed by its device key and sealed to the member's latest sealing key claim: the relay epoch secret, a
-> fresh random link seed for that member, and the bus alias of each external relay of the checkpoint. It
-> issues one to a member admitted during the epoch, and issues the current one again, sealed to the new
-> key, when it receives a newer sealing key claim of a member. A member accepts a relay access object
-> only if it is signed by the device key of the root device named in its checkpoint and its epoch is
-> greater than that of the one it holds in this root generation. After a root change a member drops the
-> relay access object it holds. A member never
-> sends the relay epoch secret, its link seed, or anything derived from them in the open.
-> *Serves:* S5, S18. *Verified by:* external relay model (a new epoch follows every cleared bit and every
-> change of the `relays` list), Tamarin.
-
-> **R-REL-14.** For an external relay with identifier `RelayId`, the device aliases, the label aliases,
-> and the wrapping keys are derived from the relay epoch secret and `RelayId`; a member's link key is
-> generated from its link seed and `RelayId` (R-KEY-11); the bus alias is the hash of the period key,
-> which the Root derives from its period secret and `RelayId`. Every member computes the alias of every
-> other member and of every label it uses without asking anyone. The derivations are in Appendix B,
-> Section B.10.
-> *Serves:* S18. *Verified by:* vectors, Tamarin.
-
-> **R-REL-15.** An external relay keeps, for each bus alias, the ticket with the greatest number whose
-> period key hashes to that alias. It accepts a device link only after a relay hello that presents a
-> device alias and a link key with a proof that the pair is a leaf of the ticket's members tree, and an
-> authentication signed by that link key. It verifies no other signature and stores or forwards nothing
-> but wrapped objects from admitted aliases.
-> *Serves:* S14, S18. *Verified by:* Tamarin, external relay model.
-
-> **R-REL-16.** A member sends everything through an external relay inside a wrapped object. The relay
-> sees only its open fields: class, sender alias, target or reader alias, label alias, object kind,
-> upload counter, retention depth, and size. The body is the frame the member would send on a member
-> link, encrypted with ChaCha20-Poly1305 under a single-use key derived from the relay epoch secret,
-> `RelayId`, and a random 32-byte salt. The recipient decrypts the body and applies to the inner object
-> every check it applies on a member link; anything that fails is dropped.
-> *Serves:* S15, S18. *Verified by:* Tamarin, vectors, fuzzing.
-
-> **R-REL-17.** No open field of a wrapped object carries a number that is the same on two relays or in
-> two epochs. The upload counter starts at 1 for each uploader in each relay epoch at each relay and
-> grows by one with every stored object; it is the only order an external relay knows, so it survives a
-> reboot (R-CORE-5). An uploader MUST NOT upload, under one alias, an object older than one it has
-> already uploaded for the same channel, or for the same channel and reader: a grant of a lower key
-> generation, or a publication of a lower number. Its recipients reject such an object anyway
-> (R-CH-9); the rule keeps the relay from replacing the newer one. A blob size is rounded up to the
-> sender's padding bucket (R-CH-14).
-> *Serves:* S18. *Verified by:* Tamarin probe, vectors.
-
-> **R-REL-18.** Checkpoints, passports, root change records, and relay access objects are signed by the
-> Root and its root device. An external relay accepts them only from the alias of the root device named
-> in the ticket, and keeps the latest of each kind, per subject alias for passports and relay access
-> objects. The root device uploads every new checkpoint, passport, and root change record to every
-> external relay of the checkpoint right after it is signed, and to a relay it cannot reach at the next
-> connection: otherwise devices that meet only through that relay stay on the old checkpoint longer
-> than L1 requires. A sealing key
-> claim and a key request are kept in the slot of the alias that uploaded them, as Appendix B,
-> Section B.10 counts them. A join request from any admitted alias is stored against the quota of the
-> alias that uploaded it (R-JOIN-8) and is delivered to the root device's alias. A halt proof, and any other control-plane object a
-> member passes on, travels as a forwarded object and is not stored; a forwarded object without a target
-> goes to every connected alias of the bus alias.
-> *Serves:* S7, S14, S18. *Verified by:* external relay model.
-
-> **R-REL-19.** When a new relay epoch begins, the root device, at each external relay that remains in
-> the checkpoint: uploads under the old bus alias, for each member that stays valid, the member's new
-> relay access object addressed to the member's old alias (a bridge), and after a root change also the
-> root change record and the checkpoint of the new generation, so that a member that slept through the
-> root change can verify its bridge; registers the ticket of the new alias and uploads the control-plane
-> objects under it; and only then sends the closing ticket of the old alias. Sources upload their
-> retained publications and latest grants again under the new aliases. On a closing ticket the relay
-> deletes everything under the old alias except the bridges and the records uploaded with them, accepts
-> nothing more there except a relay hello of a listed alias that fetches its bridge, serves the records
-> with each bridge, deletes each bridge once its addressee has fetched it, and deletes the records with
-> the last bridge. A revoked device receives no bridge. A device that slept through
-> several epochs follows the bridges from alias to alias, and MAY fetch a bridge through another external
-> relay than the one it then uses. At a relay removed from the checkpoint, the closing ticket carries no
-> bridges.
-> *Serves:* S5, S18, delivery. *Verified by:* external relay model, simulator.
-
-> **R-REL-20.** Bridges under a closed alias count against that alias's `bus_bytes`. How long an operator
-> keeps a closed alias whose bridges have not all been fetched is a matter of agreement between the
-> owner and the operator, like the limits of the ticket (Appendix B, Section B.10). A member that finds
-> no bridge, or that cannot open one because it has erased the sealing key the bridge was sealed to,
-> returns through a direct link to any member or through a member relay, where it receives its current
-> relay access object as a newcomer does after admission. A device that reaches the bus only through
-> external relays has no such path until it meets a member (L10). A sleeping device does not rotate its sealing key, so the second case
-> arises only for a device that rotated keys while reachable through member links alone.
-> *Serves:* delivery (L3). *Verified by:* relay test.
+> **R-REL-21.** In its hello a node states whether it carries streams on this link. Over a link on
+> which either side does not, no chunk is sent, whether of a live or of a stored stream, and a chunk
+> that arrives on such a link is dropped. The core reports to the application that a path carries no
+> streams (R-API-4). A relay that is willing to carry messages but not streams states so on its links,
+> and so does a node on a transport too narrow for streams.
+> *Serves:* S17, delivery. *Verified by:* relay model, vectors.
+> *Follows from:* A1, A10.
 
 ## 12. Core State Machine, Interfaces, and Errors
 

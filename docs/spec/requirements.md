@@ -122,7 +122,7 @@ takes as given.
 | A10 | Confidentiality | Content is available only to the readers the sender named. The property holds against an adversary that records traffic and later obtains a quantum computer. |
 | A11 | Authenticity | A recipient determines unambiguously which device created a message. One signed object opens to the same content for every reader of it. A reply is bound to its call. |
 | A12 | Convergence | Nodes that processed the same set of records reach the same state whatever the order of processing. A proof of a contradiction propagates to all nodes. |
-| A13 | Contradiction | Two nodes that meet compare their Root records, and different records under one number halt the bus. A node that receives two different objects of one author under one number stops the author and everything that depends on it. Only the one above the author can let it act again. |
+| A13 | Contradiction | Two nodes that meet compare their Root records, and different records under one number halt the bus. A node that receives two different objects of one author under one number stops the author and everything that depends on it. A stop is lifted only by a record of the one above the author, and for the recovery key by its own record of a higher generation. |
 | A14 | Damage limit | A compromised member acts only within its rights and its quota and discloses only the data it holds. Sealing keys are replaced periodically. Every replaced key is destroyed. |
 | A18 | No dead ends | From every reachable state of an honest node every permitted operation can be completed by some sequence of input events. No order of arrival leads to a permanent refusal. The one exception is a stop by a contradiction (A13). |
 
@@ -176,7 +176,10 @@ Further terms:
 
 - **Passport.** A Root-signed record of an admitted device: its keys, rights, and the permits granted to
   it. (The equivalent of a membership certificate.)
-- **Checkpoint.** A Root-signed record of which passports are currently valid.
+- **Checkpoint.** A Root-signed record of which passports are currently valid. It names every valid
+  passport by its content, through the pages it lists.
+- **Page.** The identifiers of the valid passports of 256 passport numbers in a row. A checkpoint
+  names a page by its hash.
 - **Root change record.** A record signed by the recovery key that designates a new root key.
 - **Channel.** A numbered place to which a node publishes data. A channel is addressed by its source
   device and channel number.
@@ -420,11 +423,9 @@ representation.
 > *Serves:* S17. *Verified by:* Kani, fuzzing.
 > *Follows from:* A9.
 
-> **R-FMT-5.** Bit sets (rights, actions, the checkpoint bitmap) MUST be encoded as byte strings, not
-> as integers: rights and action sets of a fixed length, the checkpoint bitmap of a length within the
-> bounds of the format (R-MEM-14). Bit i of a set is bit i mod 8 of byte i div 8, counted from the
-> least significant bit. A bit the format does not define MUST be zero, and an object in which it is
-> not MUST be rejected.
+> **R-FMT-5.** Bit sets (rights, actions) MUST be encoded as byte strings of a fixed length, not as
+> integers. Bit i of a set is bit i mod 8 of byte i div 8, counted from the least significant bit. A
+> bit the format does not define MUST be zero, and an object in which it is not MUST be rejected.
 > *Serves:* S17. *Verified by:* vectors.
 > *Follows from:* A9.
 
@@ -441,7 +442,8 @@ representation.
 
 > **R-FMT-7.** The identifier of a signed object is SHA-256 of `body`. The signature is not part of
 > the identifier. For an object in two parts, a record with a head or an object with a header and a
-> sealed part, it is SHA-256 of the two hashes that the signature covers.
+> sealed part, it is SHA-256 of the two hashes that the signature covers. The identifier of a page of
+> a checkpoint, which is not signed, is SHA-256 of its bytes.
 > *Serves:* S8. *Verified by:* model, vectors.
 > *Follows from:* A13.
 
@@ -518,14 +520,18 @@ are derived from the requirements of Sections 6 to 11.
 The membership state is defined by three kinds of records. Passports and checkpoints are signed only by
 the Root; root change records only by the recovery key. The records depend on each other in one
 direction (A7): the root change record is verified from the bus identifier, the checkpoint from the
-root key, the passport from the checkpoint.
+root key, the passport from the checkpoint. A checkpoint names every valid passport by its content:
+it lists the identifiers of its pages, and a page lists the identifiers of the passports. Two nodes
+that hold the same checkpoint therefore hold the same membership, passport for passport, and the
+comparison of checkpoints when two nodes meet (R-MEM-6) covers the passports as well.
 
 ### 6.1. Records
 
 | Record | Author | Contents |
 | --- | --- | --- |
 | Passport | Root | Bus, root generation, passport sequence number, device key, rights, optional user-presence key, list of permits. |
-| Checkpoint | Root | Bus, root generation, checkpoint number, window start, bitmap of valid passports, next free passport number, list of open invitations. |
+| Checkpoint | Root | Bus, root generation, checkpoint number, number of the first page, identifiers of the pages, next free passport number, list of open invitations. |
+| Page | Root | The identifiers of the valid passports of 256 passport numbers in a row; an empty entry for a number without a valid passport. A page is not signed: the checkpoint names it by its identifier. |
 | Root change record | The recovery key | Bus, generation number, new root key, root device of the generation. |
 
 Passport rights: read, publish, and relay. A permit is a triple: commander, set of
@@ -540,41 +546,57 @@ corresponds to action i.
 > *Follows from:* A6.
 
 > **R-MEM-2.** A passport is valid for a verifier if it is signed by the Root of the current
-> generation, its number is not less than the window start and less than the "next free number" in the
-> verifier's checkpoint, and its bit in the bitmap is 1. A checkpoint MUST be rejected if a bit at or
-> above the "next free number" is 1, if the window start is above the "next free number", if the "next
-> free number" lies beyond the end of the bitmap, or if the window reaches beyond the largest number
-> of the format.
-> *Serves:* S4, S5. *Verified by:* model.
-> *Follows from:* A2, A7, A9.
+> generation, its number is less than the "next free number" in the verifier's checkpoint, and the
+> entry of its number in the pages of that checkpoint is the identifier of the passport (R-FMT-7).
+> Page p holds the entries of the passport numbers 256p to 256p + 255, 32 bytes each; an entry of 32
+> zero bytes, or one beyond the end of a shorter page, is empty. The checkpoint lists the identifiers
+> of its pages in order, starting with its first page; a number outside these pages has no entry. A
+> checkpoint MUST be rejected if its first page lies above the "next free number", if the "next free
+> number" lies beyond the end of its pages, or if its pages reach beyond the largest number of the
+> format. A page is a byte string of 0 to 256 entries; a node takes a page only by its identifier in a
+> checkpoint it holds or is obtaining (R-MEM-5).
+> *Serves:* S4, S5, S8. *Verified by:* model.
+> *Follows from:* A2, A7, A9, A13.
 
-> **R-MEM-3.** A passport is verified against the checkpoint the verifier holds (R-MEM-2). A passport
-> with a valid Root signature whose number is not less than the "next free number" is not valid yet:
-> the verifier keeps it in its cache apart from the valid ones and applies it in the event in which it
-> accepts the checkpoint that covers it. A device whose passport is reissued (R-MEM-4) therefore
-> passes from the old passport to the new one in one event and is at no moment treated as revoked. The
-> Root sends a new passport before the checkpoint that makes it valid. A passport that is not valid
-> for another reason is not stored. Where the cache had no room, or the frames came in another order,
-> the verifier asks for the passport once it holds the checkpoint (R-MEM-7), and a node that holds a
-> bus and no valid passport asks for its own after every checkpoint it accepts, on every link whose
-> keys are set, and again after every "reset nonces" event. The order of arrival therefore never leads
-> to a refusal that stays. When admitting a device, the Root issues the passport and the checkpoint
-> together. Passports of the previous root generation are kept apart, as candidates that give no
-> rights (R-MEM-19).
+> **R-MEM-3.** A passport is verified against the checkpoint the verifier holds and its pages
+> (R-MEM-2). A passport with a valid Root signature whose number is not less than the "next free
+> number" is not valid yet: the verifier keeps it in its cache apart from the valid ones and applies
+> it in the event in which it accepts the checkpoint that covers it. A device whose passport is
+> reissued (R-MEM-4) therefore passes from the old passport to the new one in one event and is at no
+> moment treated as revoked. The Root sends a new passport before the checkpoint that makes it valid.
+> A passport that is not valid for another reason is not stored. Where the cache had no room, or the
+> frames came in another order, the verifier asks for the passport once it holds the checkpoint
+> (R-MEM-7), and a node that holds a bus and no valid passport asks for its own after every checkpoint
+> it accepts, on every link whose keys are set, and again after every "reset nonces" event. The order
+> of arrival therefore never leads to a refusal that stays. When admitting a device, the Root issues
+> the passport and the checkpoint together. Passports of the previous root generation are kept apart,
+> as candidates that give no rights (R-MEM-19).
 > *Serves:* S4. *Verified by:* model.
 > *Follows from:* A7, A18.
 
-> **R-MEM-4.** Revocation is a new checkpoint with the bit cleared. A change of rights is a new passport
-> with a new number and a checkpoint in which the old passport's bit is cleared.
+> **R-MEM-4.** Revocation is a new checkpoint in which the entry of the passport is empty. A change of
+> rights is a new passport with a new number and a checkpoint that names it and in which the entry of
+> the old passport is empty.
 > *Serves:* S5. *Verified by:* model.
 > *Follows from:* A5, A6.
 
 > **R-MEM-5.** A node MUST accept a checkpoint if it carries the node's current root generation, is
-> signed by the Root of that generation, has a number greater than the node's own, and passes the
-> checks of R-MEM-2. A halted node accepts none (R-MEM-9). A checkpoint depends on no passport. The
-> whole checkpoint, its signature included, MUST be persisted before the node starts acting on it.
+> signed by the Root of that generation, has a number greater than the node's own, passes the checks
+> of R-MEM-2, and the node holds every page it lists. A node that receives such a checkpoint and lacks
+> some of its pages keeps it as the checkpoint it is obtaining: one at a time, and one with a higher
+> number replaces it. It asks the link the checkpoint came from for every page it lacks, by
+> identifier, and asks again whenever that checkpoint or a newer one arrives on a link and after every
+> "reset nonces" event. It accepts the checkpoint in the event in which its last page arrives. Until
+> then it acts under the checkpoint it holds, and its pair (R-MEM-6) is that of the checkpoint it
+> holds. A page whose entries did not change keeps its identifier from one checkpoint to the next, so
+> the node asks only for the pages that changed. A node sends only the checkpoint it has accepted and
+> MUST return every page of it to whoever asks (R-MEM-7): whoever gives a checkpoint can give its
+> pages, so no node is left with a checkpoint it cannot complete. A halted node accepts none
+> (R-MEM-9). A checkpoint depends on no passport. The whole checkpoint, with its signature and its
+> pages, MUST be persisted before the node starts acting on it. The checkpoint a node is obtaining is
+> not persisted.
 > *Serves:* S6. *Verified by:* model, power loss.
-> *Follows from:* A1, A2, A5, A6, A7, A15.
+> *Follows from:* A1, A2, A5, A6, A7, A15, A18.
 
 > **R-MEM-6.** The hello message, every publication, every key grant, every call, and every join
 > request carry the sender's pair (generation, checkpoint number). A recipient with a smaller pair
@@ -597,13 +619,14 @@ corresponds to action i.
 > *Serves:* S5, L1. *Verified by:* model, simulator.
 > *Follows from:* A12, A13, A18.
 
-> **R-MEM-7.** A node MUST return its own passport and checkpoint when a link requests them, and a
-> passport it holds when a link requests it by device identifier or by passport number. The checkpoint
-> shows every valid passport number, so a member learns the whole membership by asking for each
-> number. A request for a passport the node does not hold is answered "not found". Who is answered on
-> an unsigned request is defined by Appendix B (message `Get`). Other devices' passports are kept in a
-> bounded cache; on receiving a new checkpoint, passports whose bit is cleared or whose number is
-> below the window start are removed from the cache.
+> **R-MEM-7.** A node MUST return its own passport and its checkpoint when a link requests them, a
+> page of its checkpoint when a link requests it by identifier, and a passport it holds when a link
+> requests it by device identifier or by passport number. The pages show every valid passport number,
+> so a member learns the whole membership by asking for each number. A request for a passport or a
+> page the node does not hold is answered "not found". Who is answered on an unsigned request is
+> defined by Appendix B (message `Get`). Other devices' passports are kept in a bounded cache; when a
+> node accepts a new checkpoint, the passports that are no longer valid under it are removed from the
+> cache.
 > *Serves:* S5. *Verified by:* model.
 > *Follows from:* A12, A18.
 
@@ -646,20 +669,21 @@ corresponds to action i.
 > **R-MEM-12.** A node accepts an object that carries a root generation only if it is the node's
 > current generation. The two exceptions are the root change record and the halt proof of two root
 > change records (R-MEM-13). On accepting a root change record the node, in one event: moves to the
-> new generation; erases its checkpoint, the channel keys and rotation marks it holds as a source, the
-> channel keys, highest numbers, and floors it holds as a reader, the retained publications and stored
-> streams, the stopped devices, its introduction, the halt proof, the call nonce slots, the sealing
-> key claims of other devices, its pending key requests, the join requests it holds or has prepared,
-> the introduction keys it holds as an acceptor, and the readers still to be granted a key; on the
-> root device also the passport and checkpoint counters and the open invitations; keeps its own
-> passport and the passports in its cache as candidates (R-MEM-19); ends every open call, stream, and
-> fetch with one result code; and leaves the halted state. It keeps its device key and sealing keys,
-> its own channel key generations and publication numbers (R-CH-8), its subscriptions and configured
-> readers, the bus identifier with the first root key, the recovery key, and the first root device,
-> and the record. A relay erases everything it stores for the bus but the record. The node sends the
-> accepted record on all its links. The passport and checkpoint counters of the new Root start at 1. A
-> member of the previous generation is not a member of the new one until it holds a passport of the
-> new generation (R-MEM-19).
+> new generation; erases its checkpoint with its pages and the checkpoint it is obtaining, the channel
+> keys and rotation marks it holds as a source, the channel keys, highest numbers, and floors it holds
+> as a reader, the retained publications and stored streams, the stopped devices, its introduction,
+> the halt proof, the call nonce slots, the sealing key claims of other devices, its pending key
+> requests, the join requests it holds or has prepared, the introduction keys it holds as an acceptor,
+> and the readers still to be granted a key; on the root device also the passport and checkpoint
+> counters and the open invitations; keeps its own passport and the passports in its cache as
+> candidates (R-MEM-19); ends every open call, stream, and fetch with one result code; and leaves the
+> halted state. It keeps its device key and sealing keys, its own channel key generations and
+> publication numbers (R-CH-8), its subscriptions and configured readers, the bus identifier with the
+> first root key, the recovery key, and the first root device, and the record. A relay erases
+> everything it stores for the bus but the record. The node sends the accepted record on all its
+> links. The passport and checkpoint counters of the new Root start at 1. A member of the previous
+> generation is not a member of the new one until it holds a passport of the new generation
+> (R-MEM-19).
 > *Serves:* S9. *Verified by:* model.
 > *Follows from:* A1, A5, A6, A13.
 
@@ -675,18 +699,23 @@ corresponds to action i.
 > *Serves:* S8. *Verified by:* model.
 > *Follows from:* A13, A18.
 
-> **R-MEM-14.** A node MUST accept a checkpoint whose bitmap has any length the format allows
-> (Appendix B). The profile limit bounds only the bitmap that the Root itself creates. The window start
-> moves only past numbers below which all bits are cleared. To move the window, the Root reissues the
-> oldest valid passports with new numbers.
+> **R-MEM-14.** A node MUST accept a checkpoint with any number of pages the format allows (Appendix
+> B). The profile limit bounds only the pages that the Root itself creates. The first page moves only
+> past pages whose entries are all empty. To move it, the Root reissues the oldest valid passports
+> with new numbers. Every node holds all the pages of its checkpoint, 32 bytes for every passport
+> number from the first page to the highest number issued. A node whose memory does not hold the pages
+> of a checkpoint does not accept it and does not treat it as invalid: it stays at the checkpoint it
+> holds, reports this to its application (R-CORE-2), and is brought up to date like any node that is
+> behind once it has the room.
 > *Serves:* S5, S7. *Verified by:* model, Root test.
 > *Follows from:* A6, A17, A18.
 
 > **R-MEM-15.** The Root's counters MUST be persisted before the signature is released. With the
 > storage contract (R-ARC-8) the Root therefore never signs two records with one number. The counters
-> are never taken from a copy of the root device (R-MEM-18). The root device persists every passport
-> it issues, in the event that persists the checkpoint that makes it valid, and keeps it while it is
-> valid, so a passport that only the Root held is not lost in a reboot.
+> are never taken from a copy of the root device (R-MEM-18). The root device builds the pages of a
+> checkpoint from the passports it holds. It persists every passport it issues, in the event that
+> persists the checkpoint that makes it valid, and keeps it while it is valid, so a passport that only
+> the Root held is not lost in a reboot.
 > *Serves:* S8. *Verified by:* model, power loss.
 > *Follows from:* A1, A2, A6, A13, A15.
 
@@ -791,11 +820,11 @@ R-JOIN-13), so such a right would guard nothing.
 > with the introduction key. A joiner without an active code, or whose code does not verify the
 > signature, drops the message and stores nothing. In both directions the device then asks the member
 > for the open objects of the bus: the first root key with the recovery key and the first root device,
-> the latest root change record, the checkpoint, and the passport and sealing key claim of the root
-> device. It checks that the bus identifier is derived from these three (R-FMT-9), takes the current
-> root key from the root change record of the generation it was given (at generation 1 that is the
-> first root key), and accepts only objects of that generation. If the bus has moved to a higher
-> generation, the device reports to its application that the introduction is closed.
+> the latest root change record, the checkpoint with its pages, and the passport and sealing key claim
+> of the root device. It checks that the bus identifier is derived from these three (R-FMT-9), takes
+> the current root key from the root change record of the generation it was given (at generation 1
+> that is the first root key), and accepts only objects of that generation. If the bus has moved to a
+> higher generation, the device reports to its application that the introduction is closed.
 > *Serves:* S4, S9. *Verified by:* Tamarin, vectors.
 > *Follows from:* A2, A6, A7, A11.
 
@@ -1578,16 +1607,17 @@ no relay outside the membership: a party that only carries frames between two no
 > *Serves:* S4, S14. *Verified by:* Tamarin, model.
 > *Follows from:* A4, A7, A16, A18.
 
-> **R-REL-2.** A relay MUST verify the Root signature on passports and checkpoints and the signature
-> of the author on every object it stores. It stores an object only if the object arrived on the link
-> of the device that signed it. Checkpoints, passports, root change records, sealing key claims, halt
-> proofs, and device proofs are the exception: they are taken from any link, because each is verified
-> by its own signatures and ordered by its own numbers. A relay forwards without storing what it
-> cannot verify, namely calls, replies, refusals, and the chunks of call streams and of live channel
-> streams; their recipient verifies them (R-REL-8). A chunk of a stored stream it verifies under the
-> stream key in the header of the opening publication, and stores (R-STR-12). A candidate (R-MEM-19)
-> is verified by no one, so a relay does not store candidates for others: it keeps those in its own
-> passport cache, as every node does.
+> **R-REL-2.** A relay MUST verify the Root signature on passports and checkpoints, a passport also
+> against the pages of its checkpoint (R-MEM-2), and the signature of the author on every object it
+> stores. It stores an object only if the object arrived on the link of the device that signed it.
+> Checkpoints, pages, passports, root change records, sealing key claims, halt proofs, and device
+> proofs are the exception: they are taken from any link, because each is verified by its own
+> signatures and ordered by its own numbers. A relay forwards without storing what it cannot verify,
+> namely calls, replies, refusals, and the chunks of call streams and of live channel streams; their
+> recipient verifies them (R-REL-8). A chunk of a stored stream it verifies under the stream key in
+> the header of the opening publication, and stores (R-STR-12). A candidate (R-MEM-19) is verified by
+> no one, so a relay does not store candidates for others: it keeps those in its own passport cache,
+> as every node does.
 > *Serves:* S2, S14. *Verified by:* relay model.
 > *Follows from:* A2, A8, A11.
 
@@ -1641,8 +1671,8 @@ no relay outside the membership: a party that only carries frames between two no
 > *Serves:* S5. *Verified by:* relay model.
 > *Follows from:* A4, A5.
 
-> **R-REL-7.** A relay stores and returns on request the latest checkpoint it knows, passports,
-> sealing key claims, and the latest root change record. These are open objects of the bus.
+> **R-REL-7.** A relay stores and returns on request the latest checkpoint it knows with its pages,
+> passports, sealing key claims, and the latest root change record. These are open objects of the bus.
 > *Serves:* S5, L1. *Verified by:* model.
 > *Follows from:* A12.
 
@@ -1699,17 +1729,18 @@ no relay outside the membership: a party that only carries frames between two no
 > candidate (R-MEM-19), the proof of a stopped device (R-MEM-20), the result of an introduction, the
 > end of a stream or of a fetch with its reason, a channel of its own that has a new key and is empty
 > (R-CH-5), a path that carries no streams (R-REL-21), a link with no common version (R-REL-1), a
-> refusal of a relay as a hint (R-REL-4), the exhaustion of a counter (R-LIM-3), and the result of an
-> operation with its code; hand the application a secret that is carried outside the bus, namely a
-> pairing code, an invitation, the private recovery key when a bus is created, and a root change
-> record to be signed (R-API-2); and log a rejection with its rule code. There are no other outputs.
-> The core has no effect that closes a link: frames it must not accept are dropped (R-REL-1). The core
-> has at most one operation in flight with the presence key and one with the root key, because each of
-> them needs the person; an operation of the application that needs a busy one is refused with a
-> result code. Operations with the device key are executed by the host in the order the core emits
-> them (R-CORE-7); each belongs to a link, a call, a channel, or a claim, so their number is bounded
-> by the state the node holds. A failure result ends the operation that asked for the signature with a
-> result code: nothing is sent, and a number persisted for it is not used again (R-MEM-15).
+> refusal of a relay as a hint (R-REL-4), the exhaustion of a counter (R-LIM-3), a checkpoint whose
+> pages its memory does not hold (R-MEM-14), and the result of an operation with its code; hand the
+> application a secret that is carried outside the bus, namely a pairing code, an invitation, the
+> private recovery key when a bus is created, and a root change record to be signed (R-API-2); and log
+> a rejection with its rule code. There are no other outputs. The core has no effect that closes a
+> link: frames it must not accept are dropped (R-REL-1). The core has at most one operation in flight
+> with the presence key and one with the root key, because each of them needs the person; an operation
+> of the application that needs a busy one is refused with a result code. Operations with the device
+> key are executed by the host in the order the core emits them (R-CORE-7); each belongs to a link, a
+> call, a channel, or a claim, so their number is bounded by the state the node holds. A failure
+> result ends the operation that asked for the signature with a result code: nothing is sent, and a
+> number persisted for it is not used again (R-MEM-15).
 > *Serves:* R-ARC-1. *Verified by:* code review, model.
 > *Follows from:* A1, A2.
 
@@ -1722,7 +1753,8 @@ no relay outside the membership: a party that only carries frames between two no
 > The capacity of caches and the number of streams and nonce slots are determined by the size of this
 > memory. When memory is short, the core refuses new work rather than destroying existing state. The
 > memory for one frame and for the records of Table 12.1 is set aside at start; retained data,
-> streams, and caches never take it, so a valid checkpoint or proof is never refused for lack of room.
+> streams, and caches never take it, so a valid proof is never refused for lack of room, and a valid
+> checkpoint only when its pages exceed what the host passed (R-MEM-14).
 > *Serves:* S14, S17. *Verified by:* Kani, low-memory test.
 > *Follows from:* A9.
 
@@ -1739,7 +1771,7 @@ Table 12.1. Persistent state.
 | --- | --- | --- |
 | Bus identifier with the first root key, the recovery key, and the first root device | Every member | Never |
 | Root generation and the latest accepted root change record | Every member | A record of a higher generation is accepted (R-MEM-11) |
-| Checkpoint, with its signature | Every member | A newer checkpoint is accepted (R-MEM-5); a root change (R-MEM-12) |
+| Checkpoint, with its signature and its pages | Every member | A newer checkpoint is accepted (R-MEM-5); a root change (R-MEM-12) |
 | Own passport | Every member | A newer own passport is accepted. After a root change it is the node's own candidate until a passport of the new generation is accepted (R-MEM-19) |
 | Halt proof | A halted node | A root change (R-MEM-12) |
 | Stopped devices: device identifier | Every member | A root change (R-MEM-20) |
@@ -1751,7 +1783,7 @@ Table 12.1. Persistent state.
 | Per subscribed channel: highest accepted key generation and publication number, floor, depth of the latest accepted publication, and of the latest accepted grant the header, the hash of the wrapped key, and the signature (R-CH-9) | A reader | The application unsubscribes (R-CH-19); a root change (R-MEM-12) |
 | Per subscribed channel with a key: channel key | A reader | A grant of a higher key generation is accepted (R-CH-7); the application unsubscribes; the source is no longer valid (R-CH-13); a root change (R-MEM-12) |
 | Next passport number and next checkpoint number | The root device | A root change (R-MEM-12) |
-| Passports of the valid devices | The root device | The bit of the passport is cleared (R-MEM-4); a root change (R-MEM-12) |
+| Passports of the valid devices | The root device | The entry of the passport is empty in a new checkpoint (R-MEM-4); a root change (R-MEM-12) |
 | Fingerprints of the open invitations | The root device | The invitation is used or cancelled; a root change (R-JOIN-11) |
 | The introduction it holds, if it is an invitation | A device that is not yet a member | Its own passport is verified; the application withdraws it; a new one replaces it (R-JOIN-12) |
 
@@ -1809,7 +1841,8 @@ Table 12.3. Reactions of the core.
 | `Get` | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) |
 | `NotFound` | In an introduction: report it to the application as a hint; the introduction stays open (R-JOIN-12). Otherwise no change | No change | For a chunk: end the fetch with a reason (R-STR-12). Otherwise no change | Drop |
 | `Passport` | In an introduction: verify; its own valid passport makes the node a member (R-JOIN-12) | Verify; its own valid passport makes the node a member (R-MEM-3, R-MEM-19); two bodies under one number halt (R-MEM-8) | Verify and cache (R-MEM-3); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) |
-| `Checkpoint` | In an introduction: verify and keep (R-JOIN-2) | Accept if newer (R-MEM-5) and ask for its own passport (R-MEM-3); two bodies under one number halt (R-MEM-8) | Accept if newer and send on every link (R-MEM-5, R-MEM-6); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) |
+| `Checkpoint` | In an introduction: verify, ask for the pages it lacks, and keep it when it holds them all (R-JOIN-2, R-MEM-5) | If newer: ask for the pages it lacks; accept it when it holds them all, and ask for its own passport (R-MEM-5, R-MEM-3); two bodies under one number halt (R-MEM-8) | If newer: ask for the pages it lacks; accept it when it holds them all, and send it on every link (R-MEM-5, R-MEM-6); two bodies under one number halt (R-MEM-8) | Drop (R-MEM-9) |
+| `Page` | In an introduction: keep a page of the checkpoint it is obtaining; the last one completes the checkpoint (R-MEM-5). Otherwise drop | Keep a page of the checkpoint it is obtaining; the last one makes the node accept the checkpoint (R-MEM-5). Otherwise drop | Keep a page of the checkpoint it is obtaining; the last one makes the node accept the checkpoint (R-MEM-5). Otherwise drop | Drop (R-MEM-9) |
 | `RootChange` | In an introduction: verify; a generation above the one it was given closes the introduction (R-JOIN-2) | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt (R-MEM-13) | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt (R-MEM-13) | Accept a higher generation and leave the halted state (R-MEM-12); two bodies of one generation halt (R-MEM-13) |
 | `HaltProof` | With a begun root change, for two root change records: verify and prepare a record of a generation above it (R-MEM-13). Otherwise drop | Verify and halt (R-MEM-10, R-MEM-13) | Verify and halt (R-MEM-10, R-MEM-13) | For two root change records of a higher generation: verify and move to it, halted (R-MEM-13). Otherwise drop |
 | `DeviceProof` | Drop | Verify; stop the device and pass the proof on (R-MEM-20) | Verify; stop the device and pass the proof on (R-MEM-20) | Drop (R-MEM-9) |
@@ -1831,7 +1864,7 @@ Table 12.3. Reactions of the core.
 | `BusKeys` | In an introduction or a root change: check against the bus identifier (R-FMT-9, R-JOIN-2) | Drop | Drop | Drop |
 | Chunk of a call stream | Drop | Drop | Authenticate; deliver in an open stream (R-STR-2); a relay forwards over links with streams (R-STR-7) | Drop (R-MEM-9) |
 | Chunk of a channel stream | Drop | Drop | Live: accept for a stream the node holds (R-STR-9). Stored: accept a chunk it requested (R-STR-12). A relay forwards a live chunk and stores a requested one (R-STR-11, R-STR-12). A verified chunk with the number and other bytes than one the node holds stops the source (R-MEM-20) | Drop (R-MEM-9) |
-| Time event "reset nonces" | Send again what sets a link up, the request for the bus keys, and the introduction request (R-ARC-7, R-JOIN-4; Appendix B, Sections B.4 and B.11) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1); ask for its own passport (R-MEM-3) | Erase the nonce slots and the idle held nonces and end the calls in flight since the previous event (R-CALL-8); close idle call streams (R-STR-5); send again what sets a link up, an incomplete hello, pending key requests, and chunk requests without an answer (R-ARC-7, R-REL-1, R-CH-18, R-STR-12); let a pairing code it holds as an acceptor expire at the second event (R-JOIN-10); on the root device ask for candidates (R-MEM-19) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1) |
+| Time event "reset nonces" | Send again what sets a link up, the request for the bus keys, and the introduction request (R-ARC-7, R-JOIN-4; Appendix B, Sections B.4 and B.11) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1); ask for its own passport and for the pages it lacks (R-MEM-3, R-MEM-5) | Erase the nonce slots and the idle held nonces and end the calls in flight since the previous event (R-CALL-8); close idle call streams (R-STR-5); send again what sets a link up, an incomplete hello, pending key requests, chunk requests without an answer, and requests for the pages it lacks (R-ARC-7, R-REL-1, R-CH-18, R-STR-12, R-MEM-5); let a pairing code it holds as an acceptor expire at the second event (R-JOIN-10); on the root device ask for candidates (R-MEM-19) | Erase the nonce slots (R-CALL-8); send again what sets a link up and an incomplete hello (R-ARC-7, R-REL-1) |
 | Time event "rotate key epoch" | New sealing key epoch (R-KEY-5) | New sealing key epoch (R-KEY-5) | New sealing key epoch, announced with a claim (R-KEY-5, R-KEY-2); channel keys are not touched (R-CH-5) | New sealing key epoch (R-KEY-5); nothing is sent (R-MEM-9) |
 | Storage write result | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) | Success: no effect of the core; the host releases the effects that waited. Failure: stop until restart (R-CORE-7) |
 | Retained store read result | Have the host delete the object (R-CH-11) | Keep a publication the node still holds for reading (R-CH-13); have the host delete any other object (R-CH-11) | At start: passports first, then the rest; keep the object if it passes the checks of an arriving one, otherwise have the host delete it (R-CH-11). For a fetch: send the chunk to the asker or `NotFound`, or deliver it to the application (R-STR-12) | At start: keep a publication accepted before the halt for reading (R-MEM-9); have the host delete any other object |
@@ -1893,7 +1926,7 @@ Table 12.2. Operations of the local interface.
 | Member | Set the readers of an own channel; ask for a new key of an own channel | R-CH-5, R-CH-6 |
 | Member | Subscribe to a channel and unsubscribe from it; read the retained publications of a channel | R-CH-19, R-CH-11 |
 | Node that is not a member, halted node | Read the retained publications the node still holds | R-MEM-9 |
-| Member | Learn the members: ask the links for every passport that is valid in the checkpoint | R-MEM-7 |
+| Member | Learn the members: ask the links for every passport that the pages of the checkpoint name | R-MEM-7 |
 | Member | Begin a stored stream on an own channel, write to it in pieces of any size, complete it, or abandon it | R-STR-12 |
 | Member | Fetch any range of chunks of a stored stream; take the delivered chunks; cancel the fetch | R-STR-12 |
 | Member | Open a live channel stream on an own channel, write a chunk to it, end it | R-STR-8, R-STR-10 |
@@ -1907,7 +1940,7 @@ Table 12.2. Operations of the local interface.
 | Root device | Admit a candidate after a root change, with the fingerprint, rights, and permits | R-MEM-19 |
 | Root device | Change the rights and permits of a device; revoke a device | R-MEM-4 |
 | Root device | Make an invitation; cancel an invitation | R-JOIN-11 |
-| Root device | Move the window of the checkpoint | R-MEM-14 |
+| Root device | Move the first page of the checkpoint | R-MEM-14 |
 
 A root change has two operations. Begin takes the algorithm of the new root key, one that Section 8
 lists for the Root, has the host generate the key, and gives the application the root change record
@@ -2002,22 +2035,24 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Nesting depth | 4 | The deepest object: envelope, body, list, list item. An embedded signed object travels as a byte string. Confirmed by Appendix B. | Computed |
 | Items per container | 128 | Equal to the longest legitimate list of the format: the permits in a passport. | Computed |
 | Map keys | 0 .. 65535, critical 0 .. 255 | Keys up to 255 encode in one or two bytes and are given to mandatory fields. Above that keys take three bytes; optional fields go there. | Computed |
-| Extension fields of one object | up to 1024 bytes encoded | Objects travel inside others: two in a device proof, one in a refusal, one in a join request. The tightest object, the largest passport under a post-quantum root signature, leaves 1538 bytes of the frame; 1024 fits it and every embedding (Appendix B, Section B.9). | Computed |
+| Extension fields of one object | up to 1024 bytes encoded | Objects travel inside others: two in a device proof, one in a refusal, one in a join request. The tightest object, the largest passport under a post-quantum root signature, leaves 1471 bytes of the frame; 1024 fits it and every embedding (Appendix B, Section B.9). | Computed |
 | Publication data, call arguments, and call result | up to 4096 bytes | The smallest participant holds such a message in memory whole and decrypts it in place. State or a command fits with room to spare; anything larger goes as a stored stream. Cost of error: smaller would push ordinary JSON data into stored streams; larger would raise the smallest frame. | Chosen |
 | Actions per device | 64 | An action set is exactly 8 bytes, so a permit has a constant size. An application with more commands uses arguments. The set is not encoded as an integer: 64 bits do not fit the integer limit. | Chosen |
 | Device name in a join request | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. The bus keeps no name after admission. | Chosen |
 | Channel number | 0 .. 65535 | Every number belongs to the application. The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
-| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8015 bytes, about 7.8 KiB, because of the signature of the recovery key), the largest passport and checkpoint (7053 and 5326 bytes today, and 14846 and 13119 bytes with a post-quantum root signature), and a halt proof over two such checkpoints (15846 bytes, about 15.5 KiB; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
+| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8015 bytes, about 7.8 KiB, because of the signature of the recovery key), the largest passport and checkpoint (7120 and 5581 bytes today, and 14913 and 13374 bytes with a post-quantum root signature), and a halt proof over two such checkpoints (15846 bytes, about 15.5 KiB; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
 | Link record | up to 16410 bytes | The frame, 2 + 16384 bytes, the 8-byte record counter, and the 16-byte authentication tag (Appendix B, Section B.4). | Derived |
 | Introduction key | 32 bytes private, 65 bytes public | A one-time P-256 key. Guessing the private half is infeasible, so attempts are not counted. | Derived |
 | Device key fingerprint | 32 bytes; 33 with the kind byte when carried outside the bus | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
-| Checkpoint bitmap | 8 .. 4096 bytes | One bit per passport in the window. A 4 KiB bitmap leaves 12 KiB of the frame for the header and the root signature: enough for any ML-DSA signature (up to 4627 bytes, [FIPS204]) and for SLH-DSA-SHA2-128s (7856 bytes). Every node accepts every length in these bounds (R-MEM-14). | Computed |
+| Pages in a checkpoint | 1 .. 128 | The container limit. 128 identifiers take 4.3 KiB and leave 12 KiB of the frame for the header and the root signature: enough for any ML-DSA signature (up to 4627 bytes, [FIPS204]) and for SLH-DSA-SHA2-128s (7856 bytes). Every node accepts every count in these bounds (R-MEM-14). | Computed |
+| Passport numbers in a page | 256 | A page then takes at most 8192 bytes, half a frame, and 128 pages cover 32768 numbers. After a change of membership a node fetches one page and the checkpoint. A smaller page would shorten that fetch and, with it, the range of numbers a checkpoint covers. | Chosen |
+| Number of the first page | 0 .. 2^23 - 1 | The pages end at or below the largest passport number: 256 × 2^23 = 2^31. | Derived |
 | Permits in a passport | 0 .. 128 | A permit takes 53 bytes (Appendix B, Section B.9). 128 permits give the largest passport, which fits the frame also with a post-quantum root signature. Every node accepts every count in these bounds. | Computed |
 | Retention depth in a publication | 0 .. 1024 | The depth occupies two bytes of the header. Every recipient accepts every depth in these bounds and retains what its memory holds (R-CH-10). | Chosen |
 | Invitation | 69 bytes | The kind byte, the private half of the introduction key, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
 | Pairing code | 65 bytes | The kind byte, the private half of the introduction key, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
 | Fingerprint of an introduction key | 32 bytes | The labelled SHA-256 of the encoded public half, as for a device key fingerprint (Appendix B, Section B.8). | Derived |
-| Open invitations in a checkpoint | 0 .. 32 | A fingerprint takes 34 bytes in a checkpoint. The largest checkpoint with a post-quantum root signature has room in the frame for 128 of them (Appendix B, Section B.9). A quarter of that is used, so that about 3 KiB of the frame stays free for extension fields of the checkpoint. | Computed; quarter chosen |
+| Open invitations in a checkpoint | 0 .. 32 | A fingerprint takes 34 bytes in a checkpoint. The largest checkpoint with a post-quantum root signature has room in the frame for 120 of them (Appendix B, Section B.9). A quarter of that is used, so that about 3 KiB of the frame stays free for extension fields of the checkpoint. | Computed; quarter chosen |
 | Reply message | up to 256 bytes | Text for a log, not data: four lines of a terminal. With it the largest reply stays below the largest call. | Chosen |
 | Stream credit: initial, added by one chunk, and the unspent total of a direction | 1 .. 2^32 - 1 bytes | The width of the credit field in a chunk header; one quantity has one width. | Derived |
 | Chunk of a stored stream other than the last | at least 1024 bytes of ciphertext | A source cannot make readers and relays serve millions of tiny chunks: a stream of the largest chunk count then carries about 2 TiB or more. | Chosen |
@@ -2031,8 +2066,8 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 
 | Parameter | Bounds | Default | Origin | Kind |
 | --- | --- | --- | --- | --- |
-| Checkpoint bitmap length the Root creates | 64 .. 32768 bits | 4096 bits | The bounds are those of the format (Section 13.1). The default of 512 bytes covers 4096 devices of one owner. | Default chosen |
-| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7053 bytes (6.9 KiB), and 14846 bytes (14.5 KiB) with a post-quantum root signature. | Default chosen |
+| Pages of a checkpoint the Root creates | 1 .. 128 | 16 | The bounds are those of the format (Section 13.1). The default covers 4096 passport numbers, the devices of one owner; a node then holds at most 128 KiB of pages. | Default chosen |
+| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7120 bytes (7.0 KiB), and 14913 bytes (14.6 KiB) with a post-quantum root signature. | Default chosen |
 | Channel retention depth a source uses | 0 .. 1024 | 16 | Recipient and relay memory grows as depth times publication size. There is no basis for exactly 16; it is a starting value pending measurement. | Chosen |
 | Publications of one channel a recipient retains | 1 .. 1024 | 16 | A recipient accepts any depth and retains the latest publications up to this number (R-CH-10). The same starting value as the depth a source uses. | Chosen |
 | Configured readers of an own channel | 0 .. 128 | 0 | With 0 the readers are all valid members with the read right, and each is granted the key when it asks. A configured list is granted at once at every new key and is persisted until then (R-CH-5), so it has a bound: 128 is the container limit of the format (R-FMT-4). | Derived |
@@ -2273,8 +2308,10 @@ Revoking a compromised node takes effect at a given node only when that node lea
 ### 15.5. Contradictions and Halting
 
 The rule on contradictions does two jobs (S8). For the records of the Root it keeps one membership
-history: two nodes that meet compare a hash of the records they hold (R-MEM-6), so two versions
-under one number cannot stay at two connected nodes, and the node that holds both halts. The halt is
+history: two nodes that meet compare the identifiers of the root change record and of the checkpoint
+they hold (R-MEM-6), and a checkpoint names every valid passport by its content (R-MEM-2). Two
+versions of a record under one number therefore cannot stay at two connected nodes, whichever of the
+three kinds it is, and the node that holds both halts. The halt is
 bus-wide: the halt proof is forwarded on every link (R-MEM-10), which turns equivocation by the Root
 into a detectable failure rather than a silent split. The cost is availability: a halted bus
 executes no calls and accepts no membership changes until a root change record is accepted. An
@@ -2451,6 +2488,7 @@ Section 4.1:
 | D18 | The Root lives on one device; the root device changes only with a root change. | One mechanism for every loss of the Root. The Root's counters never come from a copy, so the Root cannot sign two records with one number after a restore. | A checkpoint may name a new root device: replacing hardware is cheaper, and a restored copy of the root device can halt the bus. |
 | D19 | A stream is one mechanism with three uses; a stored stream replaces a separate large-object transfer. | One chunk format, one signature scheme, and one rule for links instead of two of each. | A second transfer mechanism with its own keys, its own frames, and its own checks returns. |
 | D20 | A device declares in its hello whether a link carries streams. | A relay or a narrow transport can carry messages without carrying streams, and every node knows it before it sends a chunk. | Either every relay must carry every stream, or a relay refuses chunks one at a time and the sender learns it late. |
+| D21 | A checkpoint names every valid passport by its content, through pages that every node holds whole. | Two nodes with one checkpoint have one membership, passport for passport, so the comparison of checkpoints when nodes meet covers the passports. Whoever gives a checkpoint can give its pages, so no node waits for a third one. | A list of valid numbers: two passports under one number stay at two nodes until both reach one. A proof per passport: after every change a node needs new proofs from a node that holds the whole table. |
 
 ### A.2. Open Items
 

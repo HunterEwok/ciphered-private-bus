@@ -38,9 +38,9 @@ are covered by the test vectors of gate G2:
 - the `versions` list in `Hello` is strictly ascending;
 - the `permits` list of a passport is strictly ascending by commander, and no permit has both sets
   zero;
-- in a checkpoint, the bits of `valid_bits` at and above `next_passport_no` are zero,
-  `next_passport_no` lies between `window_start` and `window_start + 8 × length(valid_bits)`, and
-  `window_start + 8 × length(valid_bits) - 1` is at most 2^31 - 1;
+- in a checkpoint, `next_passport_no` lies between `256 × first_page` and
+  `256 × (first_page + length(pages))`, and `first_page + length(pages)` is at most 2^23;
+- the length of a page is a multiple of 32, and its hash is listed in a checkpoint;
 - the `invites` list of a checkpoint is strictly ascending in byte order;
 - the length of `data` plus `pad` in a publication is at most 4096, and every byte of `pad` is zero;
 - a publication header carries a chunk count only at depth 1 or more and only together with the
@@ -79,7 +79,7 @@ Schema conventions:
 ## C.2. Largest Instances
 
 Every field takes its largest permitted value: numbers 2^31 - 1, the publication number 2^53 - 2,
-lists of 128 items, 32 open invitations, data of 4096 bytes, names of 64 bytes, and every optional
+lists of 128 items, 128 pages, 32 open invitations, data of 4096 bytes, names of 64 bytes, and every optional
 field present. The size includes the message wrapper `{0: t, 1: bstr}` where the object travels inside
 a message. The headroom is 16384 minus the size. Extension fields are not included: an object
 carries at most 1024 bytes of them (R-FMT-14), and the headroom shows that they fit.
@@ -90,12 +90,13 @@ carries at most 1024 bytes of them (R-FMT-14), and the headroom shows that they 
 | `HaltProof`, two root change records | 15840 | 1 | 7 | 544 |
 | `Passport`, post-quantum root signature | 14913 | 4 | 128 | 1471 |
 | `Call`, signed by a post-quantum root key | 13299 | 2 | 9 | 3085 |
-| `Checkpoint`, post-quantum root signature | 13119 | 3 | 32 | 3265 |
+| `Checkpoint`, post-quantum root signature | 13374 | 3 | 128 | 3010 |
 | `RootChange` naming a key of an unknown algorithm, 4096 bytes | 12047 | 3 | 3 | 4337 |
 | `RootChange` | 8015 | 3 | 3 | 8369 |
+| `Page` | 8199 | 1 | 2 | 8185 |
 | `Passport` | 7120 | 4 | 128 | 9264 |
 | `Call` | 5506 | 2 | 9 | 10878 |
-| `Checkpoint` | 5326 | 3 | 32 | 11058 |
+| `Checkpoint` | 5581 | 3 | 128 | 10803 |
 | `Reply` | 4559 | 1 | 6 | 11825 |
 | `Publication` | 4469 | 3 | 11 | 11915 |
 | `DeviceProof`, two sealing key claims | 2827 | 2 | 7 | 13557 |
@@ -119,8 +120,8 @@ carries at most 1024 bytes of them (R-FMT-14), and the headroom shows that they 
 Sealed bodies are decoded separately, with their own depth count: reply plaintext 4395 bytes,
 publication content 4144, command 4114, and the sealed body of an introduction request 342; the depth
 is at most 2. The deepest structure of the format is the passport: triple, `rest`, permit list,
-permit, depth 4. The longest lists hold 128 items: the permits of a passport and the version list of
-`Hello`. A signed object is nested inside another object at most two levels deep: an introduction
+permit, depth 4. The longest lists hold 128 items: the permits of a passport, the pages of a checkpoint, and the
+version list of `Hello`. A signed object is nested inside another object at most two levels deep: an introduction
 request inside a join request inside its message, a sealing key claim inside `Refusal`, a head inside
 `HaltProof` or `DeviceProof`. R-FMT-4 permits two.
 
@@ -220,11 +221,13 @@ signatures, or without a root device; relay refusal code 6; a call `enc` one byt
 bound; an SLH-DSA signature in the sealed body of an introduction request and in a publication; a
 sealed introduction body without the device's signature; an 18-byte reply ciphertext; a publication
 with chunk count 0; publication content with a stream key, and with a 31-byte stream secret; a
-checkpoint with 33 invitations, one with an empty list, and one that names a root device; a join
+checkpoint with 33 invitations, one with an empty list, one that names a root device, one without
+pages, and one with a bitmap in place of the pages; a page of 8193 bytes and one with an extension
+field; a `Get` for a page without an identifier; a join
 request without an introduction request; a root change record naming algorithm 16; a passport with a
 device key of an unknown algorithm; introduction abort code 4; a key grant without the floor; and a
 float, a negative integer, a boolean, and 2^53 in an extension field. It accepts extension field 300
-in a hello, as it must. A passport with 129 permits is refused by the encoder itself.
+in a hello, as it must. A passport with 129 permits and a checkpoint with 129 pages are refused by the encoder itself.
 
 The expected output is in
 [`tools/cddl/negative-output.txt`](../../tools/cddl/negative-output.txt). These examples are the first

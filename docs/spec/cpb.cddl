@@ -10,7 +10,7 @@
 ; field is omitted when it holds the default (R-FMT-2).
 
 message = LinkInit / LinkReply / Hello / Auth / Get / NotFound
-        / PassportMsg / CheckpointMsg / RootChangeMsg / SealClaimMsg
+        / PassportMsg / CheckpointMsg / Page / RootChangeMsg / SealClaimMsg
         / JoinRequestMsg / KeyRequestMsg / RelayRefusal / HaltProof / DeviceProof
         / KeyGrantMsg / PublicationMsg / ChunkGet
         / NonceRequest / Nonce / CallMsg / Reply / Refusal
@@ -71,7 +71,8 @@ get-what = ( (1: 1, 2: device-id)         ; passport of a device
            // (1: 4, 2: device-id)         ; seal claim
            // (1: 5, 3: seq)               ; passport by number
            // (1: 6)                       ; bus keys, answered with BusKeys
-           // (1: 7) )                     ; candidates (R-MEM-19)
+           // (1: 7)                       ; candidates (R-MEM-19)
+           // (1: 9, 4: hash32) )          ; page of a checkpoint, by identifier
 NotFound = {0: 10, not-found-what, * ext}
 not-found-what = ( get-what
                  // (1: 8, 4: device-id, 5: label16, 6: pub-no, 7: seq) )  ; chunk
@@ -89,13 +90,21 @@ Passport     = [PassportHead, PassportRest, root-sig]
 PassportMsg  = {0: 4, 1: bstr .cbor Passport}
 
 CheckpointHead = {1: bus-id, 2: seq, 3: seq}
-CheckpointRest = {4: seq, 5: bstr .size (8..4096), 6: 1..2147483648,
+CheckpointRest = {4: 0..8388607, 5: [1*128 hash32], 6: 1..2147483648,
                   ? 7: [1*32 hash32], * ext}
-                                          ; 5: bits at and above field 6 are zero, and
-                                          ; field 4 + 8 * length - 1 <= 2^31 - 1;
+                                          ; 4: number of the first page; 5: identifiers of
+                                          ; the pages, in order; field 4 + the number of
+                                          ; pages <= 2^23, and field 6 lies within the
+                                          ; numbers of the pages or one above them;
                                           ; 7: open invitations, strictly ascending
 Checkpoint     = [CheckpointHead, CheckpointRest, root-sig]
 CheckpointMsg  = {0: 5, 1: bstr .cbor Checkpoint}
+Page           = {0: 20, 1: bstr .size (0..8192)}
+                                          ; 0 to 256 entries of 32 bytes: the identifiers of
+                                          ; the passports of 256 numbers in a row, 32 zero
+                                          ; bytes for a number without a valid passport;
+                                          ; no extension fields: the checkpoint names the
+                                          ; page by SHA-256 of field 1
 
 RootChangeHead = {1: bus-id, 2: 2..2147483647}
 RootChangeRest = {3: sign-key / KeyFuture, 4: device-id, * ext}

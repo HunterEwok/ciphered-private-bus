@@ -119,8 +119,10 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Relay right | `RIGHT_RELAY` | | Section 6.1 |
 | Permit | `Permit { commander, auto, confirm }` | Part of a passport | Section 6.1 |
 | Action set | `ActionSet` | 8 bytes, one bit per action | R-FMT-5 |
-| Valid passport bitmap | `valid_bits` | Checkpoint field | R-MEM-2 |
-| Window start | `window_start` | Checkpoint field | R-MEM-14 |
+| Page | `Page` | The identifiers of the valid passports of 256 passport numbers in a row; not signed, named by its hash in a checkpoint | R-MEM-2, B.3 |
+| Pages of a checkpoint | `pages` | Checkpoint field: the identifiers of the pages, in order | R-MEM-2 |
+| First page | `first_page` | Checkpoint field | R-MEM-14 |
+| Checkpoint being obtained | | A verified newer checkpoint of which the node lacks pages; the node acts under the one it holds | R-MEM-5 |
 | Next free passport number | `next_passport_no` | Checkpoint field | R-MEM-2 |
 | Root device | `root_device` | Root change record field | R-MEM-18, B.3 |
 | Open invitations | `invites` | Checkpoint field: fingerprints of the introduction keys of the open invitations | R-JOIN-11, B.3 |
@@ -220,7 +222,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Output: store, read, delete a retained object | `Out::Retained` | A retained publication, a chunk of a stored stream, or what a relay holds for others | R-CORE-2, R-CH-11 |
 | Output: host key operation | `Out::KeyOp` | Generate, export the public key, sign; a presence or root key signature needs user confirmation | R-CORE-2, R-API-3 |
 | Output: deliver to the application | `Out::Deliver` | Publication, call, reply, stream data, chunk | R-CORE-2 |
-| Output: report to the application | `Out::Report` | Membership change, join request, candidate, proof of a stopped device, result of an introduction, end of a stream or fetch, a channel of its own with a new key, a path without streams, a link with no common version, a relay refusal as a hint, exhaustion of a counter, result of an operation | R-CORE-2 |
+| Output: report to the application | `Out::Report` | Membership change, join request, candidate, proof of a stopped device, result of an introduction, end of a stream or fetch, a channel of its own with a new key, a path without streams, a link with no common version, a relay refusal as a hint, exhaustion of a counter, a checkpoint whose pages do not fit, result of an operation | R-CORE-2 |
 | Output: hand over a secret | `Out::Secret` | Pairing code, invitation, recovery key, root change record to be signed | R-CORE-2 |
 | Output: rejection with a rule code | `Out::Reject` | | R-CORE-2, R-ERR-1 |
 | State: no bus | `State::NoBus` | The node holds no passport; it may hold an introduction | R-CORE-10 |
@@ -313,7 +315,8 @@ A halted target does not answer with a refusal or a result code; it answers with
 | Pairing code length | `PAIRING_CODE_LEN` | 65 |
 | Invitation length | `INVITATION_LEN` | 69 |
 | Open invitations in a checkpoint | `INVITES_MAX` | 32 |
-| Checkpoint bitmap, bytes | `BITMAP_MAX` | 4096 |
+| Pages in a checkpoint | `PAGES_MAX` | 128 |
+| Passport numbers in a page | `PAGE_ENTRIES` | 256 |
 | Permits in a passport | `PERMITS_MAX` | 128 |
 | Retention depth in a publication | `DEPTH_MAX` | 1024 |
 | Smallest chunk of a stored stream but the last, ciphertext bytes | `STORED_CHUNK_MIN` | 1024 |
@@ -322,7 +325,7 @@ A halted target does not answer with a refusal or a result code; it answers with
 
 | Term | Identifier | Range | Default |
 | --- | --- | --- | --- |
-| Checkpoint bitmap length the Root creates | `bitmap_bits` | 64..32768 | 4096 |
+| Pages of a checkpoint the Root creates | `pages_max` | 1..128 | 16 |
 | Permits per passport the Root creates | `permits_max` | 0..128 | 32 |
 | Channel retention depth a source uses | `depth_max` | 0..1024 | 16 |
 | Publications of one channel a recipient retains | `retain_max` | 1..1024 | 16 |

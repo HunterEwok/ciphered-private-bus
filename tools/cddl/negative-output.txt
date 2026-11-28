@@ -34,6 +34,12 @@ PubContent with a stream key             rejected
 PubContent stream secret 31 bytes        rejected
 Checkpoint with 33 invitations           rejected
 Checkpoint with empty invitations        rejected
+Checkpoint with 129 pages                encoder refused
+Checkpoint without pages                 rejected
+Checkpoint with a bitmap                 rejected
+Page of 8193 bytes                       rejected
+Page with an extension field             rejected
+Get page without an identifier           rejected
 Checkpoint with a root device            rejected
 JoinRequest without a request            rejected
 RootChange with algorithm 16             rejected

@@ -1,6 +1,6 @@
 object                              bytes depth items   room  schema
 Passport                             7120     4   128   9264  ok
-Checkpoint                           5326     3    32  11058  ok
+Checkpoint                           5581     3   128  10803  ok
 RootChange                           8015     3     3   8369  ok
 RootChange, unknown algorithm       12047     3     3   4337  ok
 Call                                 5506     2     9  10878  ok
@@ -12,13 +12,14 @@ KeyRequest                            227     2     7  16157  ok
 KeyGrant                             1456     2    11  14928  ok
 Publication                          4469     3    11  11915  ok
 Passport (PQ root sig)              14913     4   128   1471  ok
-Checkpoint (PQ root sig)            13119     3    32   3265  ok
+Checkpoint (PQ root sig)            13374     3   128   3010  ok
 Call (PQ root sig)                  13299     2     9   3085  ok
 LinkInit                             1225     2     2  15159  ok
 LinkReply                            1127     1     2  15257  ok
 Hello                                 562     2   128  15822  ok
 Auth                                   70     1     2  16314  ok
-Get                                    11     1     3  16373  ok
+Get                                    40     1     3  16344  ok
+Page                                 8199     1     2   8185  ok
 NotFound                               74     1     6  16310  ok
 BusKeys                               181     2     5  16203  ok
 RelayRefusal                           40     1     3  16344  ok

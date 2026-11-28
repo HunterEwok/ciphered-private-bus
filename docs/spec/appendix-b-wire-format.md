@@ -73,13 +73,13 @@ Encoding rules common to all sections:
 - Bit i of a bit set is bit i mod 8 of byte i div 8, counted from the least significant bit (R-FMT-5).
   Bits the format does not define MUST be zero, otherwise the object is rejected: bits 3..7 of
   `Passport.rights`, bits 4..7 of the flags of a call stream chunk, bits 2..7 of the flags of a
-  channel stream chunk, and the bits of `Checkpoint.valid_bits` at and above `next_passport_no`.
+  channel stream chunk.
 - Extension fields (R-FMT-14) are allowed exactly where the schema of Appendix C writes `* ext`: in the
   body or header of every signed object, in `Hello` and `Reply`, and in the messages that are only
   hints (`Get`, `NotFound`, `ChunkGet`, `NonceRequest`, `Nonce`, `Refusal`, `RelayRefusal`,
   `IntroAbort`). A head and a sealed plaintext have none in version 1: two records are compared by
   their heads, and the size of a plaintext is fixed by the frame budget. `LinkInit`, `LinkReply`,
-  `Auth`, `HaltProof`, `DeviceProof`, and `BusKeys` have none either: each of them is checked as a
+  `Auth`, `HaltProof`, `DeviceProof`, `Page`, and `BusKeys` have none either: each of them is checked as a
   whole against something else, and a field outside that check would be covered by nothing. An
   extension field therefore always lies inside a signature or an authenticated cipher, or in a
   message that is only a hint (R-FMT-16). The extension fields of one object take at most 1024
@@ -107,6 +107,7 @@ with what a forged copy causes.
 | `RelayRefusal`, `IntroAbort` | A report to the application. The core repeats and executes nothing on them (R-JOIN-13) |
 | `HaltProof`, `DeviceProof` | Nothing: they are verified by the signatures they carry |
 | `BusKeys` | Nothing: it is checked against the bus identifier (R-FMT-9) |
+| `Page` | Nothing: it is taken only by its identifier in a signed checkpoint (R-MEM-2) |
 
 ## B.2. Message Kinds
 
@@ -133,6 +134,7 @@ A message is a map in a frame whose length field has the high bit 0 (R-FMT-12). 
 | 16 | `KeyGrant` | Channel key grant | Data |
 | 17 | `Publication` | Publication | Data |
 | 18 | `ChunkGet` | Request for a chunk of a stored stream | Data |
+| 20 | `Page` | A page of a checkpoint: the identifiers of the valid passports of 256 numbers in a row | Control |
 | 24 | `NonceRequest` | Request for a call nonce | Data |
 | 25 | `Nonce` | The target's current nonce | Data |
 | 26 | `Call` | Call | Data |
@@ -143,7 +145,7 @@ A message is a map in a frame whose length field has the high bit 0 (R-FMT-12). 
 | 42 | `IntroAbort` | Abort of an introduction, Section B.11 | Control |
 | 43 | `BusKeys` | The recovery key, the first root key, and the first root device | Control |
 
-Kinds 20..23, 29..39, and 44..255 are unassigned. Kind 19 is not a message: it names a chunk of a
+Kinds 21..23, 29..39, and 44..255 are unassigned. Kind 19 is not a message: it names a chunk of a
 channel stream inside a `DeviceProof` (Section B.3). An unknown kind is rejected with code
 `fmt/kind`.
 
@@ -182,19 +184,40 @@ fields 4–7 form `rest`.
 | 1 | `bus` | bstr(32) | 35 | |
 | 2 | `gen` | uint | ≤ 6 | |
 | 3 | `no` | uint | ≤ 6 | Checkpoint number |
-| 4 | `window_start` | uint | ≤ 6 | Passport number that bit 0 of the bitmap refers to |
-| 5 | `valid_bits` | bstr(8..4096) | ≤ 4100 | Bit i refers to passport `window_start + i` |
+| 4 | `first_page` | uint | ≤ 6 | 0..2^23 - 1. The number of the first page the checkpoint lists |
+| 5 | `pages` | array of 1..128 bstr(32) | ≤ 4355 | The identifiers of the pages `first_page`, `first_page` + 1, and so on, in order |
 | 6 | `next_passport_no` | uint | ≤ 6 | 1..2^31; one above the highest passport number issued |
 | 7 | `invites` | array of 1..32 bstr(32) | ≤ 1091 | Optional. The `KeyFingerprint` (Section B.8) of the public half of the introduction key of every open invitation (R-JOIN-11), in strictly ascending byte order. Absent when no invitation is open |
 
-A node accepts `valid_bits` of every length from 8 to 4096 bytes (R-MEM-14). A checkpoint is rejected
-if a bit for a number at or above `next_passport_no` is 1, if `window_start` is above
-`next_passport_no`, if `next_passport_no` is above `window_start + 8 × length(valid_bits)`, or if
-`window_start + 8 × length(valid_bits) - 1` exceeds 2^31 - 1 (R-MEM-2). The checkpoint has no list of
-relays: a relay is a device whose valid passport carries the relay right (R-REL-1). It does not name
-the root device either: the bus identifier and the root change record do (R-MEM-18).
+A node accepts every number of pages from 1 to 128 (R-MEM-14). A checkpoint is rejected if
+`256 × first_page` is above `next_passport_no`, if `next_passport_no` is above
+`256 × (first_page + length(pages))`, or if `first_page + length(pages)` exceeds 2^23 (R-MEM-2). The
+checkpoint has no list of relays: a relay is a device whose valid passport carries the relay right
+(R-REL-1). It does not name the root device either: the bus identifier and the root change record do
+(R-MEM-18).
 
-Largest checkpoint: 5326 bytes (5.2 KiB) with an ES256 signature.
+Largest checkpoint: 5581 bytes (5.5 KiB) with an ES256 signature.
+
+### Page (`Page`)
+
+An unsigned message, `t = 20`. Field 1 `entries` is a bstr of 0 to 8192 bytes: 0 to 256 entries of
+32 bytes each. Entry i of page p belongs to passport number `256 × p + i`. An entry is the identifier
+of the valid passport of that number (Section B.1), or 32 zero bytes when the number has none; an
+entry beyond the end of a shorter page is empty as well. The identifier of a page is
+`SHA-256(entries)`.
+
+Rules:
+
+1. A node takes a page only if its identifier is listed in the checkpoint the node holds or is
+   obtaining (R-MEM-5) and the length of `entries` is a multiple of 32. It needs no other check: the
+   signature of the checkpoint covers the identifier.
+2. A passport is valid under a checkpoint if its number is below `next_passport_no` and the entry of
+   its number is the identifier of the passport (R-MEM-2). The identifier does not cover the
+   signature, so two signatures over one passport are one passport.
+3. A page whose entries did not change keeps its identifier in the next checkpoint. A node asks, with
+   `Get`, only for the pages it does not hold.
+
+Largest page: 8199 bytes.
 
 ### Root Change Record (`RootChange`)
 
@@ -354,14 +377,15 @@ Unsigned messages. The bus is that of the link (Section B.4).
 
 | No. | Field | Type | Notes |
 | --- | --- | --- | --- |
-| 1 | `what` | uint | 1 passport of a device, 2 checkpoint, 3 latest root change record, 4 sealing key claim of a device, 5 passport by number, 6 bus keys, 7 candidates |
+| 1 | `what` | uint | 1 passport of a device, 2 checkpoint, 3 latest root change record, 4 sealing key claim of a device, 5 passport by number, 6 bus keys, 7 candidates, 9 page of a checkpoint |
 | 2 | `device` | bstr(32) | For 1 and 4 |
 | 3 | `no` | uint | For 5 |
+| 4 | `id` | bstr(32) | For 9: the identifier of the page |
 
 Rules:
 
 1. A `Get` is answered on every link, before or after the hello: with the object in its own message
-   (`Passport`, `Checkpoint`, `RootChange`, `SealClaim`, `BusKeys`), or with `NotFound`, which repeats
+   (`Passport`, `Checkpoint`, `Page`, `RootChange`, `SealClaim`, `BusKeys`), or with `NotFound`, which repeats
    the fields of the request (R-MEM-7). The objects are open, and whoever shares a link key knows the
    bus identifier or holds an introduction (Section B.4). An acceptor answers every `Get` with
    `what` = 6 that arrives under the code context of a pairing code it holds with `IntroHello` and
@@ -374,6 +398,9 @@ Rules:
    `Passport` message, followed by `NotFound` with `what` = 7.
 4. `NotFound` with `what` = 8 answers a `ChunkGet` (Section B.5) and carries the four fields of that
    request in fields 4 to 7.
+5. A node returns every page of the checkpoint it holds (R-MEM-5), and any other page it still
+   holds. It sends a checkpoint only when it holds all its pages, so the peer that receives a
+   checkpoint from it can complete it on the same link.
 
 ## B.4. Link
 
@@ -473,8 +500,8 @@ Rules:
 5. The hello is complete for a node when an `Auth` of the peer verifies over the latest hello of the
    peer and the node's own current hello, under a passport of the peer that is valid under the node's
    checkpoint. Until then the node sends and accepts on the link only `Hello`, `Auth`, `Get`,
-   `NotFound`, `Passport`, `Checkpoint`, `RootChange`, `SealClaim`, `BusKeys`, `HaltProof`,
-   `DeviceProof`, and the messages of an introduction (Section B.11); every other frame is dropped
+   `NotFound`, `Passport`, `Checkpoint`, `Page`, `RootChange`, `SealClaim`, `BusKeys`,
+   `HaltProof`, `DeviceProof`, and the messages of an introduction (Section B.11); every other frame is dropped
    (R-REL-1). When the generations or checkpoint numbers of the two hellos differ, the sides
    exchange these objects, and the side that moved sends its new hello (R-MEM-6). When the
    generations are equal and the `root_change` fields differ, and neither is zero, the two nodes
@@ -764,7 +791,8 @@ Formulas:
 | Object | Largest size now | With a post-quantum root signature (7856 bytes) | Frame of 16384 bytes |
 | --- | --- | --- | --- |
 | Passport | 7120 bytes, 7.0 KiB | 14913 bytes, 14.6 KiB | Fits |
-| Checkpoint | 5326 bytes, 5.2 KiB | 13119 bytes, 12.8 KiB | Fits |
+| Checkpoint | 5581 bytes, 5.5 KiB | 13374 bytes, 13.1 KiB | Fits |
+| Page | 8199 bytes, 8.0 KiB | unchanged | Fits |
 | Root change record | 8015 bytes, 7.8 KiB; 12047 bytes with a key of an unknown algorithm | unchanged | Fits |
 | Halt proof | 260 bytes | 15846 bytes, 15.5 KiB, for two checkpoints; 15840 bytes for two root change records | Fits |
 | Call | 5506 bytes, 5.4 KiB | 13299 bytes, 13.0 KiB, if the call is signed by the root key | Fits |
@@ -774,11 +802,12 @@ Formulas:
 | `LinkInit`, `LinkReply` | 1225 and 1127 bytes | unchanged | Fits |
 
 The most deeply nested object is the passport: triple, `rest`, permit list, permit. That is depth 4.
-The longest arrays are the 128 permits of a passport and the 128 versions of a hello.
+The longest arrays are the 128 permits of a passport, the 128 pages of a checkpoint, and the 128
+versions of a hello.
 
 The largest passport with a post-quantum root signature takes 14913 bytes with 128 permits and leaves
-1471 bytes of the frame; the largest checkpoint takes 13119 bytes with 32 open invitations and leaves
-3265 bytes. The extension fields of one object take at most 1024 bytes (R-FMT-14), which fits the
+1471 bytes of the frame; the largest checkpoint takes 13374 bytes with 128 pages and 32 open invitations and leaves
+3010 bytes. The extension fields of one object take at most 1024 bytes (R-FMT-14), which fits the
 tightest of them. An object that carries another carries the extension fields of both: a device
 proof of two sealing key claims then takes at most 2827 + 2 × 1024 = 4875 bytes, a join request
 with its introduction request 1828 + 2 × 1024 = 3876, a refusal with a claim 1522 + 2 × 1024 = 3570.
@@ -812,7 +841,7 @@ for it (R-REL-4). A relay has two local parameters per bus: `bus_bytes` for the 
 
 | What is stored | Charged to | Limit |
 | --- | --- | --- |
-| Latest checkpoint, latest root change record, passports of valid devices, one halt proof, one device proof per stopped device | The bus, outside `bus_bytes` | Bounded by the bitmap size in the checkpoint |
+| Latest checkpoint with its pages, latest root change record, passports of valid devices, one halt proof, one device proof per stopped device | The bus, outside `bus_bytes` | Bounded by the number of pages in the checkpoint |
 | Latest sealing key claim of each device | The bus, outside `bus_bytes` | One per device |
 | Publications and the chunks of their stored streams | The source | `member_bytes` |
 | Latest channel key grant per tuple (bus, source, label, reader) | The source | `member_bytes` |
@@ -821,14 +850,14 @@ for it (R-REL-4). A relay has two local parameters per bus: `bus_bytes` for the 
 | Calls, replies, refusals, nonces, chunks of call streams and of live channel streams | Not stored | |
 
 Control-plane objects are not counted in `bus_bytes` because their number is bounded by the Root, not
-by the members: a relay sees the bitmap size and knows the maximum volume in advance. A relay that
+by the members: a relay sees the number of pages and knows the maximum volume in advance. A relay that
 does not accept that volume does not serve the bus (L3).
 
 Rules:
 
 1. A relay stores an object only if it arrived on the link of the device that signed it, after the
-   hello. Checkpoints, passports, root change records, sealing key claims, halt proofs, and device
-   proofs are taken from any link: each is verified by its own signatures and ordered by its own
+   hello. Checkpoints, pages, passports, root change records, sealing key claims, halt proofs, and
+   device proofs are taken from any link: each is verified by its own signatures and ordered by its own
    numbers (R-REL-2). A candidate is verified by no one, so a relay stores none for others: it keeps
    candidates only in its own passport cache, as every node does (R-MEM-19). A chunk of a stored stream is stored only if it arrives in answer to
    the relay's own request on the link of the source and its signature verifies under the stream key
@@ -929,7 +958,7 @@ key, or another generation.
 | --- | --- | --- |
 | 1 | The joiner's application asks its core for a code and presents it. The acceptor's application reads it and gives it to its core | The owner makes an invitation on the root device; the next checkpoint lists its fingerprint. The owner places the invitation into the device |
 | 2 | A link comes up between the acceptor and the joiner. The joiner sends `Get` for the bus keys under the code context, which puts the link into that context at the acceptor (Section B.4). The acceptor sends `IntroHello`, and sends it again on every repeated `Get` for the bus keys, so a lost one arrives with the next. The joiner verifies it with its introduction key and so learns `bus` and `gen` | A link comes up between the device and any member, in the bus context: the device knows the bus identifier |
-| 3 | The device asks with `Get` for the bus keys, the latest root change record, the checkpoint, and the passport and sealing key claim of the root device, and verifies them (R-JOIN-2) | The same |
+| 3 | The device asks with `Get` for the bus keys, the latest root change record, the checkpoint and its pages, and the passport and sealing key claim of the root device, and verifies them (R-JOIN-2) | The same |
 | 4 | The device sends `IntroRequest` | The same |
 | 5 | The acceptor checks, in this order, that the signature verifies, that `gen` is its own generation, and that `intro_key` is the key of a code its application gave it; at the first check that fails it answers `IntroAbort` with that code | The same, where the third check is that the fingerprint of `intro_key` is in the `invites` of its checkpoint |
 | 6 | The acceptor puts the request into a `JoinRequest`, signs it, and sends it to the Root directly or through a relay | The same |

@@ -1,0 +1,42 @@
+{
+  "tlcInstance": "tiny_tlc",
+  "witnessInstance": "tiny_tlc",
+  "probes": [
+    "hello_loop",
+    "no_halt",
+    "accept_lower",
+    "ignore_pages",
+    "no_fingerprint",
+    "any_suite",
+    "no_stop",
+    "no_mark",
+    "no_window",
+    "accept_revoked",
+    "no_nonce",
+    "keep_slot",
+    "no_right",
+    "retry_conf",
+    "serve_partial",
+    "skip_ok",
+    "no_credit",
+    "no_count"
+  ],
+  "witnesses": [
+    "witnessBus",
+    "witnessAdmitted",
+    "witnessRootChanged",
+    "witnessHalt",
+    "witnessHello",
+    "witnessDelivered",
+    "witnessKeyTaken",
+    "witnessExecuted",
+    "witnessUnknown",
+    "witnessRelayStored",
+    "witnessChunk",
+    "witnessLive",
+    "witnessFetched"
+  ],
+  "scenarioProbes": {
+    "hello_loop": "helloLoopProbe"
+  }
+}

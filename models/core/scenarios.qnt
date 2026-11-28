@@ -2,12 +2,15 @@
 // Copyright (C) 2026 HunterEwok
 //
 // Fixed scenarios for the core model: long sequences that random simulation
-// rarely produces. The correct model must reach them with safety intact.
+// rarely produces. The correct model must reach them with safety intact
+// (module `scenarios`). A probe that random simulation rarely reaches has a
+// module of its own, where its run, named ...Probe, must end in a violation.
 
-module scenarios {
+module scen {
+  const MUT: str
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set(),
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
-              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), MUTANT = "none").* from "./core"
+              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), MUTANT = MUT, TRACK = true).* from "./core"
 
   val I = NOIN
 
@@ -309,4 +312,18 @@ module scenarios {
       .then(take("a", { ...I, row: "OpMember", op: "liveEnd", v: 2 }))
       .then(deliverChunk("a", "r", "ChanChunk", 2, 1, 3))
       .expect(nodes.get("r").rlv == Set() and safety)
+
+  // Probes that random simulation rarely reaches (R-VER-2): each run,
+  // named ...Probe, ends in a violation under its defect and is run only
+  // in the module of that probe.
+
+  // B.4 rule 4: a node that answers every equal hello never stops.
+  run helloLoopProbe =
+    linked
+      .then(deliverHello("a", "r")).then(deliverHello("a", "r"))
+      .then(deliverHello("a", "r")).then(deliverHello("a", "r"))
+      .expect(not(helloEnds))
 }
+
+module scenarios { import scen(MUT = "none").* from "./scenarios" }
+module scenarios_probe_hello_loop { import scen(MUT = "hello_loop").* from "./scenarios" }

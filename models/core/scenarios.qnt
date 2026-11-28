@@ -5,9 +5,9 @@
 // rarely produces. The correct model must reach them with safety intact.
 
 module scenarios {
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a"), COPIED = Set(),
-              MAX_GEN = 2, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
-              CACHE = 3, MAX_IK = 2, SUITES = Set(1, 2), MUTANT = "none").* from "./core"
+  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set(),
+              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, SUITES = Set(1, 2), MUTANT = "none").* from "./core"
 
   val I = NOIN
 
@@ -94,17 +94,134 @@ module scenarios {
       .then(deliverX("r", "a", "Get", 3))
       .then(deliver("a", "r", "RootChange"))
       .expect(nodes.get("r").gen == 2 and column("r", nodes.get("r")) == "NotMember")
-      .expect(oneColumn)
-      .expect(noRollback)
-      .expect(haltIsSticky)
-      .expect(haltedIsInert)
-      .expect(stopIsSticky)
-      .expect(currentGeneration)
-      .expect(onlyNamedMembers)
-      .expect(stoppedNeverValid)
-      .expect(cacheConsistent)
+      .expect(safety)
       .expect(
         val ra = nodes.get("r").own
         val na = { ...nodes.get("a"), cands: Set(ra) }
         react("a", na, { ...I, row: "OpRoot", op: "admitCand", pp: ra, key: ra.key, rights: FULL }).tags.contains("admitRefused"))
+
+  // A reader subscribes to a channel, is granted its key, and receives a
+  // publication; a second publication of depth 1 replaces it in the window
+  // (R-CH-16, R-CH-2, R-CH-9, R-CH-10, R-CH-11).
+  run channelTest =
+    init
+      .then(take("r", { ...I, row: "OpNoBus", op: "createBus" }))
+      .then(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliver("r", "a", "LinkInit"))
+      .then(deliver("a", "r", "LinkReply"))
+      .then(deliverX("a", "r", "Get", 6))
+      .then(deliver("r", "a", "IntroHello"))
+      .then(deliver("r", "a", "BusKeys"))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliverX("a", "r", "Get", 4))
+      .then(deliver("r", "a", "SealClaim"))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliver("a", "r", "IntroRequest"))
+      .expect(nodes.get("r").jq.size() == 1 and safety)
+      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))
+      .expect(nodes.get("r").rop.kind == "admit")
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .expect(nodes.get("r").cp.no == 2)
+      .then(deliver("r", "a", "Checkpoint"))
+      .expect(nodes.get("a").obt.no == 2)
+      .then(deliverPage("a", "r", "Get", 0))
+      .then(deliverPage("a", "r", "Get", 1))
+      .then(deliverPage("r", "a", "Page", 0))
+      .then(deliverPage("r", "a", "Page", 1))
+      .expect(nodes.get("a").cp.no == 2)
+      .then(deliver("r", "a", "Passport"))
+      .expect(nodes.get("a").bus)
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(take("a", { ...I, row: "LinkDown", peer: "r" }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliverCtx("r", "a", "LinkInit", BUSCTX))
+      .then(deliverCtx("a", "r", "LinkReply", BUSCTX))
+      .expect(nodes.get("r").links.get("a").ctx == BUSCTX and nodes.get("a").links.get("r").ctx == BUSCTX)
+      .then(deliverHello("a", "r"))
+      .then(deliverHello("r", "a"))
+      .then(deliverGetKey("a", "r", "r"))
+      .then(deliverPp("r", "a", "r"))
+      .then(deliverHello("r", "a"))
+      .expect(nodes.get("r").links.get("a").done and nodes.get("a").links.get("r").done)
+      .then(take("r", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
+      .then(deliver("r", "a", "KeyRequest"))
+      .expect(nodes.get("a").sch.key and nodes.get("a").sch.kg == 1)
+      .then(deliver("a", "r", "KeyGrant"))
+      .expect(nodes.get("r").rch.get("a").has)
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .expect(nodes.get("r").rch.get("a").hi == 1 and nodes.get("r").rch.get("a").ret.size() == 1)
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .expect(nodes.get("a").sch.no == 2)
+      .then(deliverNo("a", "r", 2))
+      .expect(nodes.get("r").rch.get("a").hi == 2)
+      .expect(nodes.get("r").rch.get("a").ret.size() == 1)
+      .expect(nodes.get("r").rch.get("a").floor == 2)
+      .then(deliverNo("a", "r", 1))
+      .expect(nodes.get("r").rch.get("a").hi == 2 and delivered.size() == 2)
+      .expect(safety)
+
+  // Back to the classical suite: the device left behind in generation 2
+  // changes the Root again with its classical key (allowed in the column
+  // "not a member"), and the post-quantum device, now lagging, meets it,
+  // moves to generation 3, and is not a member there (R-KEY-10, R-MEM-18).
+  run suiteBackTest =
+    init
+      .then(take("r", { ...I, row: "OpNoBus", op: "createBus" }))
+      .then(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliver("r", "a", "LinkInit"))
+      .then(deliver("a", "r", "LinkReply"))
+      .then(deliverX("a", "r", "Get", 6))
+      .then(deliver("r", "a", "IntroHello"))
+      .then(deliver("r", "a", "BusKeys"))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliverX("a", "r", "Get", 4))
+      .then(deliver("r", "a", "SealClaim"))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliver("a", "r", "IntroRequest"))
+      .expect(nodes.get("r").jq.size() == 1 and safety)
+      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))
+      .expect(nodes.get("r").rop.kind == "admit")
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .expect(nodes.get("r").cp.no == 2)
+      .then(deliver("r", "a", "Checkpoint"))
+      .expect(nodes.get("a").obt.no == 2)
+      .then(deliverPage("a", "r", "Get", 0))
+      .then(deliverPage("a", "r", "Get", 1))
+      .then(deliverPage("r", "a", "Page", 0))
+      .then(deliverPage("r", "a", "Page", 1))
+      .expect(nodes.get("a").cp.no == 2)
+      .then(deliver("r", "a", "Passport"))
+      .expect(nodes.get("a").bus)
+      .then(take("a", { ...I, row: "Start", fail: true, s: 2 }))
+      .then(take("a", { ...I, row: "OpNoBus", op: "knowBus" }))
+      .then(rootChange("a", 1))
+      .expect(nodes.get("a").gen == 2 and nodes.get("a").rk.s == 2 and column("a", nodes.get("a")) == "Member")
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliver("r", "a", "LinkInit"))
+      .then(deliver("a", "r", "LinkReply"))
+      .then(deliver("a", "r", "Hello"))
+      .then(deliverX("r", "a", "Get", 3))
+      .then(deliver("a", "r", "RootChange"))
+      .expect(nodes.get("r").gen == 2 and column("r", nodes.get("r")) == "NotMember")
+      .then(rootChange("r", 1))
+      .expect(nodes.get("r").gen == 3 and nodes.get("r").rk.s == 1 and column("r", nodes.get("r")) == "Member")
+      .then(deliverHello("r", "a"))
+      .then(deliverX("a", "r", "Get", 3))
+      .then(deliverRc("r", "a", 3))
+      .expect(nodes.get("a").gen == 3 and column("a", nodes.get("a")) == "NotMember")
+      .expect(safety)
+      .expect(
+        val pa = nodes.get("a").own
+        val nr = { ...nodes.get("r"), cands: Set(pa) }
+        react("r", nr, { ...I, row: "OpRoot", op: "admitCand", pp: pa, key: pa.key, rights: FULL }).tags.contains("admitRefused"))
 }

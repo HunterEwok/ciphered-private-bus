@@ -1,0 +1,1039 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+//
+// The core of Ciphered Private Bus as one state machine (gate G0, Section 14.3
+// of the requirements): every input of R-CORE-1 in every state of a node,
+// with the reaction of Table 12.3, an adversary, and host faults.
+//
+// What the model shows (Section 14.3, row G0):
+// 1. under every order of events the reactions keep the axioms A1..A9
+//    (invariants in `safety`; single-step properties through the monitor
+//    `broken`);
+// 2. every input has exactly one reaction in every state: the reaction of a
+//    node is one pure function `react(node, input)`, chosen by the pair (row,
+//    column) of Table 12.3; the columns are a partition of the node states
+//    (`oneColumn`), and `TABLE` lists the rules of every cell, compared with
+//    Table 12.3 by `tools/spec/check_core_table.py`;
+// 3. no state is a dead end (A10): proved from the inductive invariant, which
+//    implies that a helpful input is enabled for every permitted operation
+//    that has not completed (see README).
+//
+// Abstractions (each is stated so that a reader can judge what a green run
+// shows and what it does not):
+// - Signatures, sealing and encryption are perfect (level V1, Tamarin). An
+//   object is named by its content; two objects that differ in content are
+//   different bodies. The adversary signs only with the keys it holds: every
+//   key of the compromised device ADV, and the first device key of each
+//   device in COPIED (a copied key or a storage that rolled back).
+// - The root key is never stolen (N4). The recovery key is the owner's: the
+//   owner may sign two root change records of one generation (P8).
+// - Frames are kept with their link (sender, receiver). The adversary
+//   delivers any frame on its link, any number of times, in any order, or
+//   never, and sends from ADV anything ADV can sign. Link records are not
+//   protected against repetition (R-ARC-7), so this is the whole network
+//   adversary above the link encryption, whose secrecy and authentication
+//   Tamarin proves. A link is one per pair of devices; a new link replaces
+//   the old one.
+// - The device key operations of the host are executed in order and their
+//   result arrives with the event that asked (R-CORE-7); a failure is an
+//   input of its own (`hostKeyFail`). Operations with the root key need the
+//   person and are asynchronous: at most one in flight (R-CORE-2).
+// - Randomness is a counter (R-CORE-9): a fresh value never repeats.
+// - Pages hold PAGE passport numbers instead of 256 (Section 13.1). The page
+//   rules compare pages by content and do not read the number 256.
+module core {
+  // ---------------------------------------------------------------- parameters
+  const DEVICES: Set[str]   // honest devices, the root device of generation 1 among them
+  const ADV: str            // the compromised device: the adversary holds every key it has
+  const ROOT1: str          // root device of generation 1
+  const ROOTS: Set[str]     // devices that may become the root device of a later generation
+  const COPIED: Set[str]    // honest devices whose first device key the adversary also holds
+  const MAX_GEN: int        // highest root generation
+  const MAX_PP: int         // passport numbers per generation
+  const MAX_CP: int         // checkpoint numbers per generation
+  const PAGE: int           // passport numbers per page
+  const MAX_INC: int        // device keys (instances) per device
+  const MAX_EP: int         // sealing key epochs
+  const KEEP_EP: int        // epochs whose private keys a node keeps (R-KEY-4)
+  const CACHE: int          // passports of other devices a node caches
+  const MAX_IK: int         // introduction keys
+  const SUITES: Set[int]    // suites a new instance may have (R-KEY-10); 3 is one only it knows
+  const MUTANT: str         // "none", or the name of a deliberate defect (R-VER-2)
+
+  val ALL = DEVICES.union(Set(ADV))
+  // The key of the compromised device: its first instance, classical suite.
+  val ADVKEY = { dev: ADV, inc: 1, s: 1 }
+
+  // --------------------------------------------------------------------- types
+  // A device key: the device, its instance (R-CORE-10: a new instance has
+  // a new key), and its signature suite (R-KEY-10): 1 ECDSA P-256, 2
+  // ML-DSA-44, 3 an algorithm that only a newer core knows. A presence key
+  // belongs to its device key and has its suite.
+  type Key = { dev: str, inc: int, s: int }
+  // Rights (Appendix B, Section B.3): bit 0 read, 1 publish, 2 relay.
+  type Pp = { gen: int, v: int, no: int, key: Key, rights: int, pres: bool, cmd: Set[str] }
+  // The pages of a checkpoint are derived from `valid` (pageOf); a page is
+  // named by its entries (Appendix B, Section B.3).
+  type Cp = { gen: int, v: int, no: int, valid: Set[Pp], first: int, next: int, inv: Set[int] }
+  // A root change record: generation, variant (which record of the
+  // generation), and the device key of the root device (R-MEM-17). Its root
+  // key is (gen, v), of the suite of that device key (R-KEY-10).
+  type Rc = { gen: int, v: int, rk: Key }
+  // A halt proof: kind "pp", "cp" (records of the Root (gen, v)) or "rc".
+  type Hp = { kind: str, gen: int, v: int }
+  // A device proof: two objects of one device key under one number.
+  type Dp = { key: Key, gen: int, v: int }
+  // A sealing key claim; `sk` names the key: 1 for the one the device's core
+  // made, 2 for one the adversary made with a copied or stolen key.
+  type Claim = { key: Key, gen: int, v: int, ep: int, sk: int }
+  // An introduction request inside a join request (Appendix B, Section
+  // B.11): the introduction key, the generation it was made for, the device
+  // key, and the root epoch it is sealed to.
+  type IReq = { ik: int, gen: int, v: int, key: Key, pres: bool, ep: int }
+  type Join = { acc: Key, gen: int, v: int, cpNo: int, req: IReq }
+  // What an introduction is: "none", "code" (a pairing code this device
+  // made), "inv" (an invitation placed into it). `gen`/`v` are known once
+  // learned (always for an invitation).
+  type Intro = { kind: str, ik: int, gen: int, v: int, learned: bool }
+  // One side of a link (R-ARC-7, R-REL-1): the host raised "link up", the
+  // keys exist, the hello is complete, streams carried by this side.
+  type Link = { up: bool, init: bool, keyed: bool, ctx: int, done: bool, streams: bool, pstreams: bool }
+  // An operation of the root device waiting for the root key (R-CORE-2).
+  type Op = { kind: str, key: Key, rights: int, pres: bool, ik: int, pp: Pp }
+
+  // One message kind per row of Table 12.3 that is a frame. Unused fields
+  // keep their blank values.
+  type Msg = {
+    t: str, g: int, v: int, no: int, x: int, key: Key,
+    pp: Pp, cp: Cp, page: Set[Pp], rc: Rc, hp: Hp, dp: Dp, cl: Claim, jr: Join, ir: IReq,
+    streams: bool, cpSeen: Cp, rcV: int, ctxs: Set[int],
+  }
+  type Frame = { src: str, dst: str, m: Msg }
+
+  // An input of R-CORE-1. `row` is the row of Table 12.3; the other fields
+  // carry what the row needs.
+  type Input = { row: str, peer: str, m: Msg, init: bool, streams: bool, op: str, key: Key, rights: int, ik: int, fail: bool, jr: Join, pp: Pp, v: int, s: int }
+
+  type Node = {
+    inc: int,              // instance: the device key is { dev, inc, suite }
+    suite: int,            // signature suite of the instance (R-KEY-10, R-CORE-10)
+    bus: bool,             // holds a bus
+    gen: int,              // root generation (0 without a bus)
+    rv: int,               // variant of the root change record held for gen; 0 for generation 1; -1 none (halted by a root change proof)
+    cp: Cp, obt: Cp,       // checkpoint held, checkpoint being obtained (R-MEM-5)
+    pages: Set[Set[Pp]],   // pages held
+    own: Pp,               // own passport; a candidate when own.gen < gen (R-MEM-19)
+    cache: Set[Pp],        // passports of other devices (R-MEM-3, R-MEM-7)
+    halt: Hp,              // halt proof held; kind "" when not halted
+    stopped: Set[Key],     // stopped device keys (R-MEM-20)
+    proofs: Set[Dp],       // device proofs held
+    ep: int,               // own sealing key epoch
+    claims: Set[Claim],    // best claim known per device key
+    failed: bool,          // storage failure until restart (R-CORE-7)
+    links: str -> Link,
+    // root device (R-MEM-15, R-JOIN-9, R-JOIN-4)
+    rNext: int, rCp: int, rValid: Set[Pp], rInv: Set[int], jq: Set[Join], rop: Op, cands: Set[Pp],
+    // introductions (Section 7)
+    intro: Intro,          // as a device without a bus
+    codes: Set[int],       // pairing codes read, as an acceptor
+    fwd: Set[Join],        // join requests forwarded, as an acceptor (R-JOIN-7)
+    resets: int,           // "reset nonces" events seen by an acceptor's codes (expiry)
+    rk: Key,               // device key of the root device of the generation (R-MEM-17); its suite is the generation's (R-KEY-10)
+  }
+
+  // ------------------------------------------------------------------ blanks
+  val NOKEY: Key = { dev: "", inc: 0, s: 0 }
+  val NOPP: Pp = { gen: 0, v: 0, no: 0, key: NOKEY, rights: 0, pres: false, cmd: Set() }
+  val NOCP: Cp = { gen: 0, v: 0, no: 0, valid: Set(), first: 0, next: 1, inv: Set() }
+  val NORC: Rc = { gen: 0, v: 0, rk: NOKEY }
+  val NOHP: Hp = { kind: "", gen: 0, v: 0 }
+  val NODP: Dp = { key: NOKEY, gen: 0, v: 0 }
+  val NOCL: Claim = { key: NOKEY, gen: 0, v: 0, ep: 0, sk: 0 }
+  val NOIR: IReq = { ik: 0, gen: 0, v: 0, key: NOKEY, pres: false, ep: 0 }
+  val NOJR: Join = { acc: NOKEY, gen: 0, v: 0, cpNo: 0, req: NOIR }
+  val NOINTRO: Intro = { kind: "none", ik: 0, gen: 0, v: 0, learned: false }
+  val NOLINK: Link = { up: false, init: false, keyed: false, ctx: 0, done: false, streams: false, pstreams: false }
+  val NOOP: Op = { kind: "none", key: NOKEY, rights: 0, pres: false, ik: 0, pp: NOPP }
+  val BLANK: Msg = {
+    t: "", g: 0, v: 0, no: 0, x: 0, key: NOKEY,
+    pp: NOPP, cp: NOCP, page: Set(), rc: NORC, hp: NOHP, dp: NODP, cl: NOCL, jr: NOJR, ir: NOIR,
+    streams: false, cpSeen: NOCP, rcV: 0, ctxs: Set(),
+  }
+  pure def msg(t: str): Msg = { ...BLANK, t: t }
+  val NOIN: Input = { row: "", peer: "", m: BLANK, init: false, streams: false, op: "", key: NOKEY, rights: 0, ik: 0, fail: false, jr: NOJR, pp: NOPP, v: 0, s: 0 }
+
+  // Contexts of a link (Appendix B, Section B.4): 1 the bus, 100 + k the
+  // code context of introduction key k.
+  val BUSCTX = 1
+  pure def codeCtx(ik: int): int = 100 + ik
+
+  // Rights bits.
+  val READ = 1
+  val PUBLISH = 2
+  val RELAY = 4
+  pure def has(r: int, bit: int): bool = (r / bit) % 2 == 1
+  val FULL = 7
+
+  // ----------------------------------------------------------------- variables
+  var nodes: str -> Node
+  var net: Set[Frame]          // every frame ever sent, with its link
+  var ikNext: int              // introduction keys made so far (randomness)
+  var advIk: Set[int]          // introduction keys the adversary holds (a copied invitation, a code it read; N10)
+  var rcs: Set[Rc]             // root change records the owner signed
+  var history: Set[Cp]         // ghost: checkpoints the honest Roots issued
+  var issued: Set[Pp]          // ghost: passports the honest Roots issued
+  var named: Set[Key]          // ghost: device keys the owner named on a root device (fingerprint or invitation)
+  var broken: Set[str]         // monitor: names of violated single-step properties
+  var seen: Set[str]           // ghost: behaviours that happened (witnesses)
+
+  // ------------------------------------------------------------------- helpers
+  pure def keyOf(d: str, n: Node): Key = { dev: d, inc: n.inc, s: n.suite }
+  // The record of the generation the node holds.
+  pure def rcOf(n: Node): Rc = { gen: n.gen, v: n.rv, rk: n.rk }
+  // R-KEY-10: a core verifies the suites 1 and 2 and the suite of its own
+  // instance; the suite of a generation is that of its root key.
+  pure def knows(n: Node, s: int): bool = s == 1 or s == 2 or (s != 0 and s == n.suite)
+  pure def lexGt(g1: int, c1: int, g2: int, c2: int): bool = g1 > g2 or (g1 == g2 and c1 > c2)
+
+  // The root key that signs passports and checkpoints of (gen, v); the
+  // records of a generation are verified with the key of the root change
+  // record the node holds (R-MEM-11).
+  pure def rootDevOf(g: int, v: int, rs: Set[Rc]): str =
+    if (g == 1) ROOT1 else rs.filter(r => r.gen == g and r.v == v).fold("", (a, r) => r.rk.dev)
+
+  // Page p of a checkpoint (Appendix B, Section B.3): the passports of the
+  // numbers PAGE * p .. PAGE * p + PAGE - 1.
+  pure def pageOf(c: Cp, p: int): Set[Pp] = c.valid.filter(x => x.no / PAGE == p)
+  pure def pageNos(c: Cp): Set[int] = c.first.to((c.next - 1) / PAGE)
+  pure def pagesOf(c: Cp): Set[Set[Pp]] = pageNos(c).map(p => pageOf(c, p))
+  pure def holdsPages(n: Node, c: Cp): bool = pagesOf(c).subseteq(n.pages)
+
+  // R-MEM-2: a passport is valid under a checkpoint if the entry of its
+  // number in the pages names it. Mutant "ignore_pages": any passport of
+  // the generation below the next number.
+  pure def validIn(p: Pp, c: Cp): bool =
+    if (MUTANT == "ignore_pages") p.gen == c.gen and p.v == c.v and p.no < c.next
+    else p.gen == c.gen and p.v == c.v and c.valid.contains(p)
+
+  pure def isHalted(n: Node): bool = n.halt.kind != ""
+
+  // A device key is valid at a node: a passport of it that the node holds is
+  // valid under its checkpoint, and the key is not stopped (R-MEM-2,
+  // R-MEM-20).
+  pure def passportOf(n: Node, k: Key): Set[Pp] =
+    n.cache.union(Set(n.own)).filter(p => p.key == k and validIn(p, n.cp))
+  pure def validKey(n: Node, k: Key): bool = passportOf(n, k) != Set() and not(n.stopped.contains(k))
+
+  // Columns of Table 12.3 (R-CORE-10), plus the storage failure of R-CORE-7.
+  pure def isMember(d: str, n: Node): bool =
+    n.bus and not(isHalted(n)) and n.own.gen == n.gen and validIn(n.own, n.cp)
+      and n.own.key == keyOf(d, n) and not(n.stopped.contains(keyOf(d, n)))
+  pure def column(d: str, n: Node): str =
+    if (n.failed) "Failed"
+    else if (not(n.bus)) "NoBus"
+    else if (isHalted(n)) "Halted"
+    else if (isMember(d, n)) "Member"
+    else "NotMember"
+  // The predicates of the columns written on their own; `oneColumn` checks
+  // that exactly one holds in every reachable state.
+  pure def columns(d: str, n: Node): Set[str] =
+    (if (n.failed) Set("Failed") else Set())
+      .union(if (not(n.failed) and not(n.bus)) Set("NoBus") else Set())
+      .union(if (not(n.failed) and n.bus and isHalted(n)) Set("Halted") else Set())
+      .union(if (not(n.failed) and n.bus and not(isHalted(n)) and isMember(d, n)) Set("Member") else Set())
+      .union(if (not(n.failed) and n.bus and not(isHalted(n)) and not(isMember(d, n))) Set("NotMember") else Set())
+
+  pure def isRootDev(d: str, n: Node): bool = n.bus and n.rv >= 0 and n.rk.dev == d
+
+  // ------------------------------------------------------------- output sets
+  // Send on one link whose keys exist, or on every such link.
+  pure def sendTo(d: str, n: Node, p: str, m: Msg): Set[Frame] =
+    if (n.links.get(p).keyed) Set({ src: d, dst: p, m: m }) else Set()
+  pure def sendAll(d: str, n: Node, m: Msg): Set[Frame] =
+    ALL.exclude(Set(d)).filter(p => n.links.get(p).keyed).map(p => { src: d, dst: p, m: m })
+  pure def sendDone(d: str, n: Node, m: Msg): Set[Frame] =
+    ALL.exclude(Set(d)).filter(p => n.links.get(p).done).map(p => { src: d, dst: p, m: m })
+
+  // The result of a reaction: the new node, the frames it sends, and what it
+  // reports to the monitor.
+  type Out = { n: Node, f: Set[Frame], bad: Set[str], tags: Set[str] }
+  pure def out(n: Node, f: Set[Frame]): Out = { n: n, f: f, bad: Set(), tags: Set() }
+  pure def drop(n: Node): Out = out(n, Set())
+
+  // ------------------------------------------------------------- hello view
+  pure def hello(d: str, n: Node, p: str): Msg =
+    { ...msg("Hello"), g: n.gen, no: n.cp.no, rcV: n.rv, cpSeen: n.cp, key: keyOf(d, n),
+      streams: n.links.get(p).streams }
+
+  // ---------------------------------------------------------- state changes
+  // Halt (R-MEM-8, R-MEM-9, R-MEM-10): keep the proof, send it on every link.
+  pure def haltWith(d: str, n: Node, h: Hp): Out =
+    val n2 = { ...n, halt: h }
+    out(n2, sendAll(d, n2, { ...msg("HaltProof"), hp: h }))
+
+  // Move to a new generation (R-MEM-12): erase what belongs to the old one,
+  // keep the own passport as a candidate and the cache as candidates.
+  pure def newGen(d: str, n: Node, g: int, v: int, halted: Hp): Node =
+    { ...n, gen: g, rv: v, cp: { ...NOCP, gen: g, v: v }, obt: NOCP, pages: Set(),
+      cache: Set(), halt: halted, stopped: Set(), proofs: Set(),
+      claims: Set(), intro: NOINTRO, codes: Set(), fwd: Set(),
+      rNext: 1, rCp: 0, rValid: Set(), rInv: Set(), jq: Set(), rop: NOOP,
+      // passports of the previous generation stay as candidates (R-MEM-18)
+      cands: n.cache.union(n.cands).filter(x => x.key.dev != d),
+      links: n.links.keys().mapBy(p => { ...n.links.get(p), done: false }) }
+
+  // Accept a checkpoint whose pages the node holds (R-MEM-5, R-MEM-3).
+  pure def acceptCp(d: str, n: Node, c: Cp): Out =
+    val wasMember = isMember(d, n)
+    val n1 = { ...n, cp: c, obt: if (n.obt.no <= c.no) NOCP else n.obt,
+               pages: n.pages.filter(pg => pagesOf(c).contains(pg) or pagesOf(n.obt).contains(pg)),
+               cache: n.cache.filter(p => validIn(p, c) or (p.gen == c.gen and p.no >= c.next)) }
+    // a link whose peer is no longer valid goes back to before the hello (B.4 rule 6)
+    val n2 = { ...n1, links: n1.links.keys().mapBy(p =>
+      val l = n1.links.get(p)
+      if (l.done and not(validPeer(n1, p))) { ...l, done: false } else l) }
+    val f = sendAll(d, n2, { ...msg("Checkpoint"), cp: c })
+      .union(if (not(isMember(d, n2))) sendAll(d, n2, { ...msg("Get"), x: 1, key: keyOf(d, n2) }) else Set())
+    { ...out(n2, f), tags: if (wasMember and not(isMember(d, n2))) Set("revokedLearns") else Set() }
+
+  // A peer is valid when the node holds a valid passport of some key of it.
+  pure def validPeer(n: Node, p: str): bool =
+    n.cache.union(Set(n.own)).exists(x => x.key.dev == p and validIn(x, n.cp) and not(n.stopped.contains(x.key)))
+
+  // Stop a device key (R-MEM-20): keep the proof, send it on every link.
+  pure def stopKey(d: str, n: Node, dp: Dp): Out =
+    if (n.stopped.contains(dp.key)) drop(n)
+    else
+      val n2 = { ...n, stopped: n.stopped.union(Set(dp.key)), proofs: n.proofs.union(Set(dp)) }
+      out(n2, sendAll(d, n2, { ...msg("DeviceProof"), dp: dp }))
+
+  // ------------------------------------------------------- persistent state
+  // What survives a reboot (Table 12.1, R-CORE-5, R-CORE-6): links, the
+  // cache of other passports, the checkpoint being obtained, join requests
+  // waiting for the owner, candidates of others, pairing codes, and an
+  // operation waiting for the root key do not.
+  pure def persisted(n: Node): Node =
+    { ...n, links: n.links.keys().mapBy(p => NOLINK), cache: Set(), obt: NOCP,
+      pages: pagesOf(n.cp), jq: Set(), cands: Set(), codes: Set(), fwd: Set(), rop: NOOP,
+      intro: if (n.intro.kind == "inv") n.intro else NOINTRO, failed: false, resets: 0 }
+
+  // The node as a new instance with a new device key (R-CORE-10, R-KEY-1).
+  pure def fresh(n: Node, inc: int, suite: int): Node =
+    { ...n, inc: inc, suite: suite, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, pages: Set(), own: NOPP, cache: Set(),
+      halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false,
+      links: n.links.keys().mapBy(p => NOLINK),
+      rNext: 1, rCp: 0, rValid: Set(), rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
+      intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY }
+
+  // The own sealing key claim (R-KEY-2).
+  pure def ownClaim(d: str, n: Node): Claim = { key: keyOf(d, n), gen: n.gen, v: n.rv, ep: n.ep, sk: 1 }
+
+  // Contexts this node can use on a link (Appendix B, Section B.4, rule 1).
+  pure def contexts(n: Node): Set[int] =
+    (if (n.bus or n.intro.kind == "inv" or n.intro.learned) Set(BUSCTX) else Set())
+      .union(if (n.intro.kind == "code") Set(codeCtx(n.intro.ik)) else Set())
+      .union(n.codes.map(k => codeCtx(k)))
+  pure def pickCtx(mine: Set[int], theirs: Set[int]): int =
+    if (mine.contains(BUSCTX) and theirs.contains(BUSCTX)) BUSCTX
+    else mine.intersect(theirs).fold(0, (a, c) => if (a == 0 or c < a) c else a)
+
+  // What a node sends when the keys of a link come to exist.
+  pure def onKeyed(d: str, n: Node, p: str): Set[Frame] =
+    if (n.bus and n.links.get(p).ctx == BUSCTX) sendTo(d, n, p, hello(d, n, p))
+    else if (not(n.bus) and n.intro.kind == "code" and n.links.get(p).ctx == codeCtx(n.intro.ik))
+      if (n.intro.learned) introAsks(d, n, p) else sendTo(d, n, p, { ...msg("Get"), x: 6 })
+    else if (not(n.bus) and n.intro.kind != "none" and n.links.get(p).ctx == BUSCTX) introAsks(d, n, p)
+    else Set()
+
+  // A device with an introduction asks for the open objects and sends its
+  // request (R-JOIN-2, R-JOIN-10; Appendix B, Section B.11, steps 3, 4 and
+  // rule 4).
+  pure def introAsks(d: str, n: Node, p: str): Set[Frame] =
+    val asks = Set({ ...msg("Get"), x: 6 }, { ...msg("Get"), x: 3 }, { ...msg("Get"), x: 2 },
+                   { ...msg("Get"), x: 1, key: keyOf(d, n) })
+      .union(if (n.rk != NOKEY) Set({ ...msg("Get"), x: 4, key: n.rk }) else Set())
+    val req = introRequest(d, n)
+    asks.map(m => { src: d, dst: p, m: m })
+      .union(if (req.ik != 0) Set({ src: d, dst: p, m: { ...msg("IntroRequest"), ir: req } }) else Set())
+
+  // The introduction request, once the device knows the bus and the sealing
+  // key claim of the root device (Appendix B, Section B.11).
+  pure def introRequest(d: str, n: Node): IReq =
+    val rootClaims = n.claims.filter(c => c.key.dev == n.rk.dev and c.gen == n.intro.gen)
+    if ((n.intro.kind == "code" or n.intro.kind == "inv") and (n.intro.kind == "inv" or n.intro.learned) and rootClaims != Set())
+      { ik: n.intro.ik, gen: n.intro.gen, v: n.intro.v, key: keyOf(d, n), pres: true,
+        ep: rootClaims.fold(0, (a, c) => if (c.ep > a) c.ep else a) }
+    else NOIR
+
+  // ----------------------------------------------------------- Root actions
+  // The Root issues passports and a checkpoint together (R-MEM-3, R-MEM-4,
+  // R-MEM-14, R-MEM-15). The first page moves past pages whose entries are
+  // all empty.
+  pure def firstPage(valid: Set[Pp], nx: int): int =
+    valid.fold((nx - 1) / PAGE, (m, x) => if (x.no / PAGE < m) x.no / PAGE else m)
+  pure def rootIssue(d: str, n: Node, add: Set[Pp], remove: Set[Pp], inv: Set[int]): Out =
+    val valid = n.rValid.exclude(remove).union(add)
+    val nx = n.rNext + add.size()
+    val c = { gen: n.gen, v: n.rv, no: n.rCp + 1, valid: valid, first: firstPage(valid, nx), next: nx, inv: inv }
+    val n1 = { ...n, rNext: nx, rCp: n.rCp + 1, rValid: valid, rInv: inv,
+               pages: n.pages.union(pagesOf(c)), own: add.fold(n.own, (o, x) => if (x.key == n.own.key) x else o) }
+    val n2 = { ...n1, cp: c, cache: n1.cache.union(add).filter(x => validIn(x, c)) }
+    val f = add.fold(Set(), (acc, x) => acc.union(sendAll(d, n2, { ...msg("Passport"), pp: x })))
+      .union(sendAll(d, n2, { ...msg("Checkpoint"), cp: c }))
+    { ...out(n2, f), tags: Set("issue") }
+
+  // Whether the Root may issue now: numbers left (R-MEM-14 bounds the model).
+  pure def canIssue(n: Node, adds: int): bool = n.rCp < MAX_CP and n.rNext + adds <= MAX_PP + 1
+
+  // Complete an operation of the root device once the root key has signed
+  // (R-CORE-2).
+  pure def rootComplete(d: str, n: Node): Out =
+    val o = n.rop
+    val n0 = { ...n, rop: NOOP }
+    val p = { gen: n.gen, v: n.rv, no: n.rNext, key: o.key, rights: o.rights, pres: o.pres, cmd: Set() }
+    if (o.kind == "admit" and canIssue(n0, 1) and not(n0.stopped.contains(o.key)) and (o.key.s == n0.rk.s or MUTANT == "any_suite"))
+      rootIssue(d, { ...n0, jq: n0.jq.filter(j => j.req.key != o.key) }, Set(p), Set(), n0.rInv.exclude(Set(o.ik)))
+    else if (o.kind == "rights" and canIssue(n0, 1) and n0.rValid.contains(o.pp) and not(n0.stopped.contains(o.key)))
+      rootIssue(d, n0, Set({ ...p, key: o.pp.key, pres: o.pp.pres }), Set(o.pp), n0.rInv)
+    else if (o.kind == "revoke" and canIssue(n0, 0) and n0.rValid.contains(o.pp) and o.pp.key.dev != d)
+      rootIssue(d, n0, Set(), Set(o.pp), n0.rInv)
+    else if (o.kind == "invite" and canIssue(n0, 0))
+      rootIssue(d, n0, Set(), Set(), n0.rInv.union(Set(o.ik)))
+    else if (o.kind == "cancel" and canIssue(n0, 0))
+      rootIssue(d, n0, Set(), Set(), n0.rInv.exclude(Set(o.ik)))
+    else drop(n0)
+
+  // -------------------------------------------------------------- reactions
+  // The rules of every cell of Table 12.3, compared with the table by
+  // tools/spec/check_core_table.py. A cell not listed here is not reachable
+  // in the model's columns and is checked by `oneColumn`.
+  val COLS = Set("NoBus", "NotMember", "Member", "Halted")
+
+  // Receive a passport (R-MEM-3, R-MEM-8, R-MEM-10; Table 12.3 row Passport).
+  pure def onPassport(d: str, n: Node, p: str, x: Pp): Out =
+    val mine = x.key == keyOf(d, n)
+    val conflict = n.cache.union(Set(n.own)).exists(q => q.gen == x.gen and q.v == x.v and q.no == x.no and q != x)
+    if (x.gen != n.gen or x.v != n.rv) drop(n)
+    // R-KEY-10: nothing of a generation whose suite the core does not know,
+    // and no key of another suite than the generation's
+    else if (not(knows(n, n.rk.s)) or x.key.s != n.rk.s) drop(n)
+    else if (conflict and MUTANT != "no_halt") haltWith(d, n, { kind: "pp", gen: x.gen, v: x.v })
+    else if (mine and validIn(x, n.cp) and not(n.stopped.contains(x.key)))
+      val n2 = { ...n, own: x, bus: true, intro: NOINTRO }
+      out(n2, sendAll(d, n2, { ...msg("SealClaim"), cl: ownClaim(d, n2) })
+               .union(ALL.exclude(Set(d)).filter(q => n2.links.get(q).keyed and n2.links.get(q).ctx == BUSCTX)
+                 .map(q => { src: d, dst: q, m: hello(d, n2, q) })))
+    else if ((validIn(x, n.cp) or x.no >= n.cp.next) and (n.cache.size() < CACHE or n.cache.exists(q => q.key == x.key)))
+      drop({ ...n, cache: n.cache.filter(q => q.key != x.key or q.no > x.no).union(Set(x)) })
+    else drop(n)
+
+  // Receive a checkpoint (R-MEM-5, R-MEM-8; row Checkpoint).
+  pure def onCheckpoint(d: str, n: Node, p: str, c: Cp): Out =
+    if (c.gen != n.gen or c.v != n.rv or not(knows(n, n.rk.s))) drop(n)
+    else if (((c.no == n.cp.no and c != n.cp) or (c.no == n.obt.no and c != n.obt)) and MUTANT != "no_halt")
+      haltWith(d, n, { kind: "cp", gen: c.gen, v: c.v })
+    else if (c.no > n.cp.no or (MUTANT == "accept_lower" and c.no < n.cp.no and c.no > 0))
+      if (holdsPages(n, c)) acceptCp(d, n, c)
+      else
+        val n2 = if (c.no >= n.obt.no) { ...n, obt: c } else n
+        out(n2, pagesOf(c).exclude(n.pages).map(pg => { src: d, dst: p, m: { ...msg("Get"), x: 9, page: pg } }))
+    else drop(n)
+
+  // Receive a page (R-MEM-5; row Page).
+  pure def onPage(d: str, n: Node, p: str, pg: Set[Pp]): Out =
+    if (n.obt.no > 0 and pagesOf(n.obt).contains(pg))
+      val n2 = { ...n, pages: n.pages.union(Set(pg)) }
+      if (holdsPages(n2, n2.obt)) acceptCp(d, n2, n2.obt) else drop(n2)
+    else drop(n)
+
+  // Receive a root change record (R-MEM-11, R-MEM-12, R-MEM-13; row RootChange).
+  pure def onRootChange(d: str, n: Node, r: Rc): Out =
+    if (r.gen > n.gen)
+      val n2 = newGen(d, n, r.gen, r.v, NOHP)
+      val n3 = { ...n2, rk: r.rk, own: n.own }
+      out(n3, sendAll(d, n3, { ...msg("RootChange"), rc: r }).union(
+        ALL.exclude(Set(d)).filter(q => n3.links.get(q).keyed and n3.links.get(q).ctx == BUSCTX)
+          .map(q => { src: d, dst: q, m: hello(d, n3, q) })))
+    else if (r.gen == n.gen and n.rv > 0 and r.v != n.rv and MUTANT != "no_halt")
+      haltWith(d, n, { kind: "rc", gen: r.gen, v: 0 })
+    else drop(n)
+
+  // Receive a halt proof (R-MEM-10, R-MEM-13; Appendix B, Section B.3).
+  pure def onHaltProof(d: str, n: Node, h: Hp): Out =
+    if (h.kind == "rc" and (h.gen > n.gen or (h.gen == n.gen and not(isHalted(n) and n.halt.kind == "rc"))))
+      val n2 = { ...newGen(d, n, h.gen, -1, h), rk: NOKEY, own: n.own }
+      out(n2, sendAll(d, n2, { ...msg("HaltProof"), hp: h }))
+    else if (h.kind != "rc" and not(isHalted(n)) and h.gen == n.gen and h.v == n.rv)
+      haltWith(d, n, h)
+    else drop(n)
+
+  // Receive a sealing key claim (R-KEY-3, R-MEM-20).
+  pure def onClaim(d: str, n: Node, c: Claim): Out =
+    val known = n.claims.filter(k => k.key == c.key)
+    if (c.gen != n.gen or c.v != n.rv or not(validKey(n, c.key) or (not(isMember(d, n)) and c.key.dev == n.rk.dev))) drop(n)
+    else if (known.forall(k => c.ep > k.ep))
+      drop({ ...n, claims: n.claims.exclude(known).union(Set(c)) })
+    else if (known.exists(k => k.ep == c.ep and k.sk != c.sk))
+      stopKey(d, n, { key: c.key, gen: c.gen, v: c.v })
+    else drop(n)
+
+  // Receive a hello with its Auth (R-REL-1, R-MEM-6; Appendix B, Section B.4).
+  pure def onHello(d: str, n: Node, p: str, m: Msg): Out =
+    val l = n.links.get(p)
+    val answer = sendTo(d, n, p, hello(d, n, p))
+    val cmp =
+      (if (m.g == n.gen and m.rcV > 0 and n.rv > 0 and m.rcV != n.rv) sendTo(d, n, p, { ...msg("RootChange"), rc: rcOf(n) }) else Set())
+        .union(if (m.g == n.gen and m.no == n.cp.no and m.cpSeen != n.cp and n.cp.no > 0) sendTo(d, n, p, { ...msg("Checkpoint"), cp: n.cp }) else Set())
+        .union(if (m.g < n.gen and n.gen > 1 and n.rv > 0) sendTo(d, n, p, { ...msg("RootChange"), rc: rcOf(n) }) else Set())
+        .union(if (lexGt(n.gen, n.cp.no, m.g, m.no) and n.cp.no > 0) sendTo(d, n, p, { ...msg("Checkpoint"), cp: n.cp }) else Set())
+        .union(if (m.g == n.gen and m.no > n.cp.no) sendTo(d, n, p, { ...msg("Get"), x: 2 }) else Set())
+        .union(if (m.g > n.gen) sendTo(d, n, p, { ...msg("Get"), x: 3 }) else Set())
+    val peerKnown = validKey(n, m.key)
+    val complete = isMember(d, n) and m.g == n.gen and m.cpSeen == n.cp and peerKnown and m.key.dev == p
+    val n2 = { ...n, links: n.links.set(p, { ...l, done: complete or l.done and peerKnown, pstreams: m.streams }) }
+    val ask = if (not(peerKnown)) sendTo(d, n, p, { ...msg("Get"), x: 1, key: m.key }) else Set()
+    { ...out(n2, answer.union(cmp).union(ask)), tags: if (complete and not(l.done)) Set("helloDone") else Set() }
+
+  // A halted node answers with its proof (R-MEM-6, R-MEM-10).
+  pure def haltAnswer(d: str, n: Node, p: str, g: int): Out =
+    if (g < n.gen or (g == n.gen) or (n.halt.kind == "rc" and g <= n.gen))
+      out(n, sendTo(d, n, p, { ...msg("HaltProof"), hp: n.halt })
+        .union(if (g < n.gen and n.rv > 0) sendTo(d, n, p, { ...msg("RootChange"), rc: rcOf(n) }) else Set()))
+    else out(n, sendTo(d, n, p, { ...msg("Get"), x: 3 }))
+
+  // Answer a Get (R-MEM-7; Appendix B, Section B.3).
+  pure def onGet(d: str, n: Node, p: str, m: Msg, rootPeer: bool): Out =
+    val mine = keyOf(d, n)
+    val pps = n.cache.union(Set(n.own)).union(n.cands).filter(x => x.gen > 0)
+    val nf = sendTo(d, n, p, { ...m, t: "NotFound" })
+    if (m.x == 1)
+      val hit = pps.filter(x => x.key == m.key)
+      if (hit != Set()) out(n, hit.map(x => { src: d, dst: p, m: { ...msg("Passport"), pp: x } }).filter(f => n.links.get(p).keyed)) else out(n, nf)
+    else if (m.x == 5)
+      val hit = pps.filter(x => x.no == m.no and x.gen == n.gen)
+      if (hit != Set()) out(n, hit.map(x => { src: d, dst: p, m: { ...msg("Passport"), pp: x } }).filter(f => n.links.get(p).keyed)) else out(n, nf)
+    else if (m.x == 2) (if (n.cp.no > 0) out(n, sendTo(d, n, p, { ...msg("Checkpoint"), cp: n.cp })) else out(n, nf))
+    else if (m.x == 3) (if (n.rv > 0) out(n, sendTo(d, n, p, { ...msg("RootChange"), rc: rcOf(n) })) else out(n, nf))
+    else if (m.x == 4)
+      val hit = if (m.key == mine and n.bus) Set(ownClaim(d, n)) else n.claims.filter(c => c.key == m.key)
+      if (hit != Set()) out(n, hit.map(c => { src: d, dst: p, m: { ...msg("SealClaim"), cl: c } }).filter(f => n.links.get(p).keyed)) else out(n, nf)
+    else if (m.x == 6) (if (n.bus) out(n, sendTo(d, n, p, msg("BusKeys"))
+                                     .union(n.codes.filter(k => n.links.get(p).ctx == codeCtx(k))
+                                       .map(k => { src: d, dst: p, m: { ...msg("IntroHello"), x: k, g: n.gen, v: n.rv } })))
+                        else out(n, nf))
+    else if (m.x == 7)
+      (if (rootPeer) out(n, n.cands.union(if (n.own.gen > 0 and n.own.gen < n.gen) Set(n.own) else Set())
+                        .map(x => { src: d, dst: p, m: { ...msg("Passport"), pp: x } }).filter(f => n.links.get(p).keyed).union(nf))
+       else drop(n))
+    else if (m.x == 9) (if (n.pages.contains(m.page)) out(n, sendTo(d, n, p, { ...msg("Page"), page: m.page })) else out(n, nf))
+    else drop(n)
+
+  // ---------------------------------------------------- introduction cells
+  // A joiner verifies the acceptor's IntroHello with its code (R-JOIN-2).
+  pure def onIntroHello(d: str, n: Node, p: str, m: Msg): Out =
+    if (n.intro.kind == "code" and m.x == n.intro.ik and not(n.intro.learned))
+      val n2 = { ...n, intro: { ...n.intro, learned: true, gen: m.g, v: m.v } }
+      out(n2, introAsks(d, n2, p))
+    else drop(n)
+
+  // A device checks the bus keys against the bus identifier and learns the
+  // root device of generation 1 (R-FMT-9, R-JOIN-2). One bus in the model.
+  pure def onBusKeys(d: str, n: Node, p: str): Out =
+    if (n.intro.kind != "none" and n.rk == NOKEY and n.intro.gen == 1) drop({ ...n, rk: { dev: ROOT1, inc: 1, s: 1 } }) else drop(n)
+
+  // A device in an introduction takes the open objects of the generation it
+  // was given (R-JOIN-2; Appendix B, Section B.11, rule 1).
+  pure def introRc(d: str, n: Node, r: Rc): Out =
+    if (n.intro.kind == "none" or not(n.intro.kind == "inv" or n.intro.learned)) drop(n)
+    // a node that only knows the bus follows the newest record (R-API-2)
+    else if (r.gen > n.intro.gen and n.intro.kind == "bus") drop({ ...n, rk: r.rk, intro: { ...n.intro, gen: r.gen, v: r.v } })
+    else if (r.gen > n.intro.gen) { ...drop({ ...n, intro: NOINTRO }), tags: Set("introClosed") }
+    else if (r.gen == n.intro.gen and n.rk == NOKEY) drop({ ...n, rk: r.rk, intro: { ...n.intro, v: r.v } })
+    else drop(n)
+  pure def introCp(d: str, n: Node, p: str, c: Cp): Out =
+    if (n.intro.kind == "none" or n.intro.kind == "bus" or c.gen != n.intro.gen or c.v != n.intro.v or c.no <= n.cp.no
+        or n.rk.s != n.suite) drop(n)
+    else if (holdsPages(n, c)) out({ ...n, cp: c, gen: c.gen, rv: c.v }, sendTo(d, n, p, { ...msg("Get"), x: 1, key: keyOf(d, n) }))
+    else out({ ...n, obt: c }, pagesOf(c).exclude(n.pages).map(pg => { src: d, dst: p, m: { ...msg("Get"), x: 9, page: pg } }))
+  pure def introPage(d: str, n: Node, p: str, pg: Set[Pp]): Out =
+    if (n.intro.kind != "none" and n.obt.no > 0 and pagesOf(n.obt).contains(pg))
+      val n2 = { ...n, pages: n.pages.union(Set(pg)) }
+      if (holdsPages(n2, n2.obt)) out({ ...n2, cp: n2.obt, obt: NOCP, gen: n2.obt.gen, rv: n2.obt.v }, sendTo(d, n2, p, { ...msg("Get"), x: 1, key: keyOf(d, n2) }))
+      else drop(n2)
+    else drop(n)
+  pure def introPassport(d: str, n: Node, x: Pp): Out =
+    if (n.intro.kind != "none" and n.intro.kind != "bus" and x.key == keyOf(d, n) and n.cp.no > 0 and validIn(x, n.cp))
+      val n2 = { ...n, bus: true, own: x, intro: NOINTRO }
+      { ...out(n2, sendAll(d, n2, { ...msg("SealClaim"), cl: ownClaim(d, n2) })
+               .union(ALL.exclude(Set(d)).filter(q => n2.links.get(q).keyed and n2.links.get(q).ctx == BUSCTX)
+                 .map(q => { src: d, dst: q, m: hello(d, n2, q) }))), tags: Set("admitted") }
+    else drop(n)
+  pure def introClaim(d: str, n: Node, c: Claim): Out =
+    if (n.intro.kind != "none" and c.key.dev == n.rk.dev and c.gen == n.intro.gen and c.v == n.intro.v
+        and n.claims.forall(k => k.key != c.key or c.ep > k.ep))
+      drop({ ...n, claims: n.claims.filter(k => k.key != c.key).union(Set(c)) })
+    else drop(n)
+
+  // A member checks an introduction request and forwards it to the Root
+  // (R-JOIN-11, R-JOIN-3, R-JOIN-7). The root device as acceptor reports it
+  // without a join request (Appendix B, Section B.11, rule 7).
+  pure def onIntroRequest(d: str, n: Node, p: str, r: IReq, sigOk: bool): Out =
+    if (not(sigOk)) out(n, sendTo(d, n, p, { ...msg("IntroAbort"), x: 1 }))
+    else if (r.gen != n.gen or r.v != n.rv) out(n, sendTo(d, n, p, { ...msg("IntroAbort"), x: 2 }))
+    else if (not(n.codes.contains(r.ik) or n.cp.inv.contains(r.ik))) out(n, sendTo(d, n, p, { ...msg("IntroAbort"), x: 3 }))
+    else
+      val j = { acc: keyOf(d, n), gen: n.gen, v: n.rv, cpNo: n.cp.no, req: r }
+      if (isRootDev(d, n)) rootTakesJoin(d, n, j)
+      else if (n.fwd.contains(j)) drop(n)
+      else
+        val n2 = { ...n, fwd: n.fwd.filter(x => x.req.ik != r.ik).union(Set(j)) }
+        out(n2, sendDone(d, n2, { ...msg("JoinRequest"), jr: j, g: n.gen, no: n.cp.no }))
+
+  // The root device checks a join request and reports it (R-JOIN-11,
+  // R-JOIN-4, R-JOIN-7): a valid acceptor, a request of this generation, a
+  // device key without a valid passport, and not stopped.
+  pure def rootTakesJoin(d: str, n: Node, j: Join): Out =
+    if (j.gen == n.gen and j.v == n.rv and (validKey(n, j.acc) or j.acc.dev == d)
+        and j.req.gen == n.gen and not(validKey(n, j.req.key)) and not(n.stopped.contains(j.req.key)))
+      { ...drop({ ...n, jq: n.jq.filter(x => x.req.ik != j.req.ik or x.req.key != j.req.key).union(Set(j)) }), tags: Set("joinReported") }
+    else drop(n)
+
+  // ------------------------------------------------------------ time events
+  pure def onReset(d: str, n: Node): Out =
+    val col = column(d, n)
+    val relink = ALL.exclude(Set(d)).filter(q => n.links.get(q).up and n.links.get(q).init and not(n.links.get(q).keyed))
+      .map(q => { src: d, dst: q, m: { ...msg("LinkInit"), ctxs: contexts(n) } })
+    val rehello = if (n.bus) ALL.exclude(Set(d)).filter(q => n.links.get(q).keyed and not(n.links.get(q).done) and n.links.get(q).ctx == BUSCTX)
+      .map(q => { src: d, dst: q, m: hello(d, n, q) }) else Set()
+    val pages = if (n.obt.no > 0) n.links.keys().filter(q => n.links.get(q).keyed)
+      .fold(Set(), (acc, q) => acc.union(pagesOf(n.obt).exclude(n.pages).map(pg => { src: d, dst: q, m: { ...msg("Get"), x: 9, page: pg } }))) else Set()
+    if (col == "NoBus")
+      val intro = ALL.exclude(Set(d)).filter(q => n.links.get(q).keyed)
+        .fold(Set(), (acc, q) => acc.union(onKeyed(d, n, q)))
+      out(n, relink.union(intro).union(pages))
+    else if (col == "NotMember")
+      out(n, relink.union(rehello).union(pages).union(sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) })))
+    else if (col == "Member")
+      // a pairing code held as an acceptor expires at the second event
+      val n2 = { ...n, resets: if (n.codes != Set()) n.resets + 1 else 0 }
+      val n3 = if (n2.resets >= 2) { ...n2, codes: Set(), resets: 0 } else n2
+      val cands = if (isRootDev(d, n) and n.rNext <= 1) sendDone(d, n, { ...msg("Get"), x: 7 }) else Set()
+      out(n3, relink.union(rehello).union(pages).union(cands))
+    else out(n, relink.union(rehello))
+
+  pure def onRotate(d: str, n: Node): Out =
+    if (n.ep >= MAX_EP) { ...drop(n), tags: Set("epochExhausted") }
+    else
+      val n2 = { ...n, ep: n.ep + 1 }
+      if (column(d, n) == "Member") out(n2, sendAll(d, n2, { ...msg("SealClaim"), cl: ownClaim(d, n2) }))
+      else drop(n2)
+
+  // ------------------------------------------------------------ link cells
+  pure def onLinkUp(d: str, n: Node, p: str, init: bool, streams: bool): Out =
+    val n2 = { ...n, links: n.links.set(p, { ...NOLINK, up: true, init: init, streams: streams }) }
+    val can = n.bus or n.intro.kind != "none"
+    if (init and can) out(n2, sendTo(d, { ...n2, links: n2.links.set(p, { ...n2.links.get(p), keyed: true }) }, p,
+                            { ...msg("LinkInit"), ctxs: contexts(n2) }))
+    else drop(n2)
+
+  // LinkInit at the responder, LinkReply at the initiator: the keys exist
+  // under the context both sides can use (Appendix B, Section B.4).
+  pure def onLinkMsg(d: str, n: Node, p: str, m: Msg): Out =
+    val l = n.links.get(p)
+    val c = pickCtx(contexts(n), m.ctxs)
+    if (not(l.up) or c == 0 or (n.links.get(p).keyed and l.ctx != 0)) drop(n)
+    else if (m.t == "LinkInit" and not(l.init))
+      val n2 = { ...n, links: n.links.set(p, { ...l, keyed: true, ctx: c }) }
+      out(n2, Set({ src: d, dst: p, m: { ...msg("LinkReply"), ctxs: contexts(n) } }).union(onKeyed(d, n2, p)))
+    else if (m.t == "LinkReply" and l.init)
+      val n2 = { ...n, links: n.links.set(p, { ...l, keyed: true, ctx: c }) }
+      out(n2, onKeyed(d, n2, p))
+    else drop(n)
+
+  // ------------------------------------------------------- the reaction
+  // The reaction of node d in state n to input i: one cell of Table 12.3
+  // (R-CORE-10). It is a function: the same input in the same state gives
+  // the same output (C1, R-CORE-9).
+  pure def react(d: str, n: Node, i: Input): Out =
+    val col = column(d, n)
+    val p = i.peer
+    val m = i.m
+    val r = i.row
+    if (col == "Failed")
+      // after a storage failure every input is dropped until the restart
+      // (R-CORE-7), except reads, which change nothing
+      if (r == "Start") drop(persisted(n)) else drop(n)
+    else if (r == "Start")
+      if (i.fail) drop(fresh(n, n.inc + 1, i.s))
+      else
+        val n2 = persisted(n)
+        drop(n2)
+    else if (r == "LinkUp") onLinkUp(d, n, p, i.init, i.streams)
+    else if (r == "LinkDown") drop({ ...n, links: n.links.set(p, NOLINK) })
+    else if (r == "LinkInit") onLinkMsg(d, n, p, m)
+    else if (r == "TimeReset") onReset(d, n)
+    else if (r == "TimeRotate") onRotate(d, n)
+    else if (r == "WriteResult") (if (i.fail) drop({ ...n, failed: true }) else drop(n))
+    else if (r == "KeyResult")
+      if (n.rop.kind == "none") drop(n)
+      else if (i.fail) { ...drop({ ...n, rop: NOOP }), tags: Set("rootSignFailed") }
+      else rootComplete(d, n)
+    else if (r == "OpRead") drop(n)
+    else if (r == "OpNoBus" or r == "OpRootChange" or r == "OpMember" or r == "OpRoot") onOp(d, n, i)
+    else if (r == "RetainedRead") drop(n)
+    // frames arrive only on a link whose keys exist (R-ARC-7)
+    else if (not(n.links.get(p).keyed)) drop(n)
+    else if (col == "NoBus")
+      if (r == "Get") onGet(d, n, p, m, false)
+      else if (r == "IntroHello") onIntroHello(d, n, p, m)
+      else if (r == "BusKeys") onBusKeys(d, n, p)
+      else if (r == "RootChange") introRc(d, n, m.rc)
+      else if (r == "Checkpoint") introCp(d, n, p, m.cp)
+      else if (r == "Page") introPage(d, n, p, m.page)
+      else if (r == "Passport") introPassport(d, n, m.pp)
+      else if (r == "SealClaim") introClaim(d, n, m.cl)
+      else if (r == "IntroAbort" or r == "NotFound") { ...drop(n), tags: Set("introHint") }
+      else drop(n)
+    else if (col == "Halted")
+      if (r == "Hello") haltAnswer(d, n, p, m.g)
+      else if (r == "Get") onGet(d, n, p, m, false)
+      else if (r == "RootChange") onRootChange(d, n, m.rc)
+      else if (r == "HaltProof") (if (m.hp.kind == "rc" and m.hp.gen > n.gen) onHaltProof(d, n, m.hp) else drop(n))
+      else if (r == "JoinRequest" or r == "KeyGrant" or r == "Publication" or r == "NonceRequest" or r == "Call")
+        haltAnswer(d, n, p, if (r == "NonceRequest") n.gen else m.g)
+      else drop(n)
+    else
+      // NotMember and Member
+      val mem = col == "Member"
+      if (r == "Hello") onHello(d, n, p, m)
+      else if (r == "Get") onGet(d, n, p, m, validPeer(n, p) and p == n.rk.dev and n.links.get(p).done)
+      else if (r == "Passport") onPassport(d, n, p, m.pp)
+      else if (r == "Checkpoint") onCheckpoint(d, n, p, m.cp)
+      else if (r == "Page") onPage(d, n, p, m.page)
+      else if (r == "RootChange") onRootChange(d, n, m.rc)
+      else if (r == "HaltProof") onHaltProof(d, n, m.hp)
+      else if (r == "DeviceProof") (if (m.dp.gen == n.gen and m.dp.v == n.rv) stopKey(d, n, m.dp) else drop(n))
+      else if (r == "SealClaim") onClaim(d, n, m.cl)
+      else if (r == "IntroRequest" and mem) onIntroRequest(d, n, p, m.ir, i.fail == false)
+      else if (r == "JoinRequest" and mem and isRootDev(d, n) and n.links.get(p).done)
+        // the pair of the join request is handled as on every message that carries one (R-MEM-6)
+        if (lexGt(m.g, m.no, n.gen, n.cp.no)) out(n, sendTo(d, n, p, { ...msg("Get"), x: 2 }))
+        else rootTakesJoin(d, n, m.jr)
+      else drop(n)
+
+  // ------------------------------------------------------ application cells
+  // An operation of the application or the owner (Table 12.2). Refused
+  // operations change nothing (R-API-2).
+  pure def onOp(d: str, n: Node, i: Input): Out =
+    val col = column(d, n)
+    if (i.row == "OpNoBus")
+      if (col != "NoBus") drop(n)
+      else if (i.op == "createBus" and d == ROOT1 and n.inc == 1)
+        val own = { gen: 1, v: 0, no: 1, key: keyOf(d, n), rights: FULL, pres: true, cmd: Set() }
+        val n1 = { ...n, bus: true, gen: 1, rv: 0, rk: keyOf(d, n), intro: NOINTRO, own: own }
+        { ...rootIssue(d, n1, Set(own), Set(), Set()), tags: Set("issue", "busCreated") }
+      else if (i.op == "makeCode") drop({ ...n, intro: { kind: "code", ik: i.ik, gen: 0, v: 0, learned: false }, rk: NOKEY })
+      else if (i.op == "takeInvite" and i.s != n.suite) { ...drop(n), tags: Set("codeRefused") }
+      else if (i.op == "knowBus") drop({ ...n, intro: { kind: "bus", ik: 0, gen: 1, v: 0, learned: true }, rk: { dev: ROOT1, inc: 1, s: 1 } })
+      else if (i.op == "takeInvite") drop({ ...n, intro: { kind: "inv", ik: i.ik, gen: i.v / 10, v: i.v % 10, learned: true }, rk: NOKEY })
+      else drop(n)
+    else if (i.row == "OpRootChange")
+      // begin and complete on the device that becomes the root device: the
+      // owner signs the record with the recovery key (R-MEM-11, R-MEM-12,
+      // R-MEM-17); generation one above the highest the core knows
+      // a node without a bus that knows the bus begins it as well: a root
+      // change to the other suite runs on a new instance (R-API-2, R-KEY-10)
+      val g = if (n.bus) n.gen else n.intro.gen
+      if (col == "Failed" or (col == "NoBus" and n.intro.kind != "bus") or not(ROOTS.contains(d)) or g >= MAX_GEN) drop(n)
+      else
+        val r = { gen: g + 1, v: i.v, rk: keyOf(d, n) }
+        val o1 = onRootChange(d, n, r)
+        val n1 = { ...o1.n, halt: NOHP, bus: true, intro: NOINTRO }
+        val own = { gen: r.gen, v: r.v, no: 1, key: keyOf(d, n1), rights: FULL, pres: true, cmd: Set() }
+        val o2 = rootIssue(d, { ...n1, own: own }, Set(own), Set(), Set())
+        { ...o2, f: o1.f.union(o2.f), tags: Set("issue", "rootChanged") }
+    else if (i.row == "OpMember")
+      if (col != "Member") drop(n)
+      else if (i.op == "acceptCode" and i.s != n.suite) { ...drop(n), tags: Set("codeRefused") }
+      else if (i.op == "acceptCode") drop({ ...n, codes: n.codes.union(Set(i.ik)), resets: 0 })
+      else if (i.op == "learn")
+        out(n, n.cp.valid.filter(x => not(n.cache.contains(x)) and x != n.own)
+          .fold(Set(), (acc, x) => acc.union(sendAll(d, n, { ...msg("Get"), x: 5, no: x.no }))))
+      else drop(n)
+    else if (i.row == "OpRoot")
+      if (col != "Member" or not(isRootDev(d, n))) drop(n)
+      else if (n.rop.kind != "none") { ...drop(n), tags: Set("rootBusy") }
+      else if (i.op == "admit")
+        // a pairing code needs the fingerprint the owner gives; an open
+        // invitation stands in for it (R-JOIN-6, R-JOIN-9)
+        if (n.jq.contains(i.jr) and (n.rInv.contains(i.jr.req.ik) or i.key == i.jr.req.key or MUTANT == "no_fingerprint"))
+          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.jr.req.key, rights: i.rights, pres: i.jr.req.pres, ik: i.jr.req.ik } })
+        else { ...drop(n), tags: Set("admitRefused") }
+      else if (i.op == "decline") drop({ ...n, jq: n.jq.exclude(Set(i.jr)) })
+      else if (i.op == "admitCand")
+        if (n.cands.contains(i.pp) and i.key == i.pp.key and not(validKey(n, i.pp.key)) and (i.pp.key.s == n.rk.s or MUTANT == "any_suite"))
+          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.pp.key, rights: i.rights, pres: i.pp.pres } })
+        else { ...drop(n), tags: Set("admitRefused") }
+      else if (i.op == "rights" and n.rValid.contains(i.pp))
+        drop({ ...n, rop: { ...NOOP, kind: "rights", pp: i.pp, rights: i.rights } })
+      else if (i.op == "revoke" and n.rValid.contains(i.pp) and i.pp.key.dev != d)
+        drop({ ...n, rop: { ...NOOP, kind: "revoke", pp: i.pp } })
+      else if (i.op == "invite") drop({ ...n, rop: { ...NOOP, kind: "invite", ik: i.ik } })
+      else if (i.op == "cancel" and n.rInv.contains(i.ik)) drop({ ...n, rop: { ...NOOP, kind: "cancel", ik: i.ik } })
+      else drop(n)
+    else drop(n)
+
+  pure def rowOf(t: str): str = if (t == "LinkReply") "LinkInit" else t
+
+  // ---------------------------------------------------- monitored properties
+  // Properties of one transition of one node, from a to b.
+  pure def stepProblems(d: str, a: Node, b: Node): Set[str] =
+    // P6, R-MEM-5: (generation, checkpoint number) never decreases,
+    // including across reboots, for one device key
+    val same = a.inc == b.inc
+    Set().union(if (not(same) or not(a.bus) or lexGt(b.gen, b.cp.no, a.gen, a.cp.no) or (b.gen == a.gen and b.cp.no == a.cp.no)) Set() else Set("noRollback"))
+    // A8, R-MEM-9, R-MEM-13: only a record of a higher generation leaves a halt
+      .union(if (not(same) or not(isHalted(a)) or isHalted(b) or b.gen > a.gen) Set() else Set("haltIsSticky"))
+    // R-MEM-9: a halted node accepts no checkpoint
+      .union(if (not(same) or not(isHalted(a)) or b.gen != a.gen or b.cp == a.cp) Set() else Set("haltedIsInert"))
+    // R-MEM-19: a stop holds until the end of the generation
+      .union(if (not(same) or b.gen != a.gen or a.stopped.subseteq(b.stopped)) Set() else Set("stopIsSticky"))
+
+  // --------------------------------------------------------------- variables update
+  action commit(d: str, o: Out, extraNet: Set[Frame], extraBad: Set[str]): bool = all {
+    nodes' = nodes.set(d, o.n),
+    net' = net.union(o.f).union(extraNet),
+    broken' = broken.union(o.bad).union(extraBad).union(stepProblems(d, nodes.get(d), o.n)),
+    seen' = seen.union(o.tags),
+    history' = if (o.tags.contains("issue")) history.union(Set(o.n.cp)) else history,
+    issued' = if (o.tags.contains("issue")) issued.union(o.n.cp.valid.filter(x => x.no >= nodes.get(d).rNext or nodes.get(d).gen != o.n.gen)) else issued,
+  }
+
+  // Scenario helper: deliver a frame of kind t from src to dst.
+  action deliver(src: str, dst: str, t: str): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == t)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
+  }
+
+  action deliverX(src: str, dst: str, t: str, x: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and f.m.x == x)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
+  }
+
+  // Scenario helper: deliver a frame of kind t that carries page pn.
+  action deliverPage(src: str, dst: str, t: str, pn: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and f.m.page.exists(x => x.no / PAGE == pn))
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
+  }
+
+  // A node takes one input.
+  action take(d: str, i: Input): bool = all {
+    commit(d, react(d, nodes.get(d), i), Set(), Set()),
+    ikNext' = ikNext, advIk' = advIk, rcs' = rcs, named' = named,
+  }
+
+  // ----------------------------------------------------------- initial state
+  pure def initNode(d: str): Node = {
+    ...fresh({ inc: 1, suite: 1, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, pages: Set(), own: NOPP, cache: Set(),
+      halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false,
+      links: ALL.mapBy(p => NOLINK), rNext: 1, rCp: 0, rValid: Set(), rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
+      intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY }, 1, 1),
+  }
+
+  action init = all {
+    nodes' = DEVICES.mapBy(d => initNode(d)),
+    net' = Set(),
+    ikNext' = 0,
+    advIk' = Set(),
+    rcs' = Set(),
+    history' = Set(),
+    issued' = Set(),
+    named' = DEVICES.map(d => { dev: d, inc: 1, s: 1 }).union(Set(ADVKEY)),
+    broken' = Set(),
+    seen' = Set(),
+  }
+
+  // A root change on device d; the owner signs the record with the
+  // recovery key and thereby names the key of the new root device, and may
+  // sign two records of one generation (P8).
+  action rootChange(d: str, v: int): bool = {
+    val n = nodes.get(d)
+    val g = if (n.bus) n.gen else n.intro.gen
+    all { ROOTS.contains(d), n.bus or n.intro.kind == "bus", g < MAX_GEN, rcs.forall(r => r.gen != g + 1 or r.v != v),
+          v == 1 or rcs.exists(r => r.gen == g + 1),
+          commit(d, react(d, n, { ...NOIN, row: "OpRootChange", v: v }), Set(), Set()),
+          rcs' = rcs.union(Set({ gen: g + 1, v: v, rk: keyOf(d, n) })), ikNext' = ikNext, advIk' = advIk,
+          named' = named.union(Set(keyOf(d, n))) }
+  }
+
+  // ------------------------------------------------------------------ steps
+  // The application or the owner on device d.
+  action stepOp(d: str): bool = {
+    val n = nodes.get(d)
+    nondet o = DEVICES.oneOf()
+    nondet k = nodes.get(o).rInv.union(Set(0)).oneOf()
+    nondet j = DEVICES.oneOf()
+    nondet jr = n.jq.union(Set(NOJR)).oneOf()
+    nondet fp = DEVICES.oneOf()
+    nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
+    nondet c = n.cands.union(Set(NOPP)).oneOf()
+    nondet x = n.rValid.union(Set(NOPP)).oneOf()
+    nondet ki = n.rInv.union(Set(0)).oneOf()
+    nondet v = Set(1, 2).oneOf()
+    // the owner names a device by the fingerprint of its key (L9)
+    val fk = keyOf(fp, nodes.get(fp))
+    any {
+      take(d, { ...NOIN, row: "OpNoBus", op: "createBus" }),
+      all { ikNext < MAX_IK, commit(d, react(d, n, { ...NOIN, row: "OpNoBus", op: "makeCode", ik: ikNext + 1 }), Set(), Set()),
+            ikNext' = ikNext + 1, advIk' = advIk, rcs' = rcs, named' = named },
+      // the owner places an invitation made on a root device into the device
+      all { k != 0, take(d, { ...NOIN, row: "OpNoBus", op: "takeInvite", ik: k, v: nodes.get(o).gen * 10 + nodes.get(o).rv, s: nodes.get(o).rk.s }) },
+      // the application gives the bus keys to a node without a bus, to begin a root change (R-API-2)
+      take(d, { ...NOIN, row: "OpNoBus", op: "knowBus" }),
+      // the application of an acceptor reads a joiner's code
+      all { nodes.get(j).intro.kind == "code", take(d, { ...NOIN, row: "OpMember", op: "acceptCode", ik: nodes.get(j).intro.ik, s: nodes.get(j).suite }) },
+      take(d, { ...NOIN, row: "OpMember", op: "learn" }),
+      // the owner on the root device
+      all { jr != NOJR,
+            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights }), Set(), Set()),
+            named' = if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk)),
+            ikNext' = ikNext, advIk' = advIk, rcs' = rcs },
+      all { jr != NOJR, take(d, { ...NOIN, row: "OpRoot", op: "decline", jr: jr }) },
+      all { c != NOPP,
+            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights }), Set(), Set()),
+            named' = named.union(Set(fk)), ikNext' = ikNext, advIk' = advIk, rcs' = rcs },
+      all { x != NOPP, take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights }) },
+      all { x != NOPP, take(d, { ...NOIN, row: "OpRoot", op: "revoke", pp: x }) },
+      all { ikNext < MAX_IK, commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "invite", ik: ikNext + 1 }), Set(), Set()),
+            ikNext' = ikNext + 1, advIk' = advIk, rcs' = rcs, named' = named },
+      all { ki != 0, take(d, { ...NOIN, row: "OpRoot", op: "cancel", ik: ki }) },
+      rootChange(d, v),
+    }
+  }
+
+  // The host of device d.
+  action stepHost(d: str): bool = {
+    val n = nodes.get(d)
+    nondet p = ALL.exclude(Set(d)).oneOf()
+    nondet init = Set(true, false).oneOf()
+    nondet streams = Set(true, false).oneOf()
+    nondet su = SUITES.oneOf()
+    any {
+      take(d, { ...NOIN, row: "LinkUp", peer: p, init: init, streams: streams }),
+      all { n.links.get(p).up, take(d, { ...NOIN, row: "LinkDown", peer: p }) },
+      take(d, { ...NOIN, row: "TimeReset" }),
+      take(d, { ...NOIN, row: "TimeRotate" }),
+      all { n.rop.kind != "none", take(d, { ...NOIN, row: "KeyResult" }) },
+      all { n.rop.kind != "none", take(d, { ...NOIN, row: "KeyResult", fail: true }) },
+      // reboot, and a new instance with a new device key (R-CORE-10)
+      take(d, { ...NOIN, row: "Start" }),
+      all { n.inc < MAX_INC, take(d, { ...NOIN, row: "Start", fail: true, s: su }) },
+    }
+  }
+
+  // The adversary delivers a frame on its link, or sends from ADV.
+  def advMsgs: Set[Msg] =
+    net.map(f => f.m)
+      .union(tuples(1.to(MAX_EP), Set(1, 2)).map(t => { ...msg("SealClaim"), cl: { key: ADVKEY, gen: 0, v: 0, ep: t._1, sk: t._2 } }))
+      .union(COPIED.map(c => { ...msg("SealClaim"), cl: { key: { dev: c, inc: 1, s: 1 }, gen: 0, v: 0, ep: 1, sk: 2 } }))
+      .union(advIk.map(k => { ...msg("IntroRequest"), ir: { ik: k, gen: 0, v: 0, key: ADVKEY, pres: true, ep: 1 } }))
+      .union(Set({ ...msg("LinkInit"), ctxs: Set(BUSCTX).union(advIk.map(k => codeCtx(k))) },
+                 { ...msg("LinkReply"), ctxs: Set(BUSCTX).union(advIk.map(k => codeCtx(k))) }))
+
+  // Fill the generation fields of an object the adversary signs with the
+  // generation of the receiver: every generation is open to it.
+  pure def advFit(m: Msg, n: Node): Msg =
+    if (m.t == "SealClaim" and m.cl.gen == 0) { ...m, cl: { ...m.cl, gen: n.gen, v: n.rv } }
+    else if (m.t == "IntroRequest" and m.ir.gen == 0) { ...m, ir: { ...m.ir, gen: n.gen, v: n.rv } }
+    else m
+
+  action stepNet = {
+    nondet d = DEVICES.oneOf()
+    nondet m = advMsgs.oneOf()
+    any {
+      all { net != Set(), nondet f = net.oneOf()
+            all { DEVICES.contains(f.dst), take(f.dst, { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }) } },
+      take(d, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(d)) }),
+    }
+  }
+
+  // Host faults: a storage write fails (R-CORE-7), a power loss after the
+  // write and before the frames (R-CORE-7), a device key signature fails
+  // (R-CORE-2).
+  action stepFault = all {
+    net != Set(),
+    nondet f = net.oneOf()
+    val d = f.dst
+    all {
+      DEVICES.contains(d),
+      val i = { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }
+      val o = react(d, nodes.get(d), i)
+      any {
+        commit(d, { ...o, n: { ...nodes.get(d), failed: true }, f: Set(), tags: Set("storeFailed") }, Set(), Set()),
+        commit(d, { ...o, n: persisted(o.n), f: Set(), tags: Set("powerLoss") }, Set(), Set()),
+        commit(d, { ...o, f: Set(), tags: Set("signFailed") }, Set(), Set()),
+      },
+      ikNext' = ikNext, advIk' = advIk, rcs' = rcs, named' = named,
+    },
+  }
+
+  // The adversary reads a pairing code or copies an invitation (N10).
+  action stepLeak = {
+    nondet k = 1.to(MAX_IK).oneOf()
+    all { k <= ikNext, not(advIk.contains(k)),
+          nodes' = nodes, net' = net, broken' = broken, seen' = seen, history' = history, issued' = issued,
+          ikNext' = ikNext, advIk' = advIk.union(Set(k)), rcs' = rcs, named' = named }
+  }
+
+  action step = any {
+    nondet d = DEVICES.oneOf()
+    any { stepOp(d), stepHost(d) },
+    stepNet,
+    stepFault,
+    stepLeak,
+  }
+
+  // -------------------------------------------------------------- invariants
+  // C1, R-CORE-10: the columns of Table 12.3 are a partition of the node
+  // states, so every input meets exactly one cell.
+  val oneColumn = DEVICES.forall(d => columns(d, nodes.get(d)).size() == 1)
+
+  val noRollback = not(broken.contains("noRollback"))
+  val haltIsSticky = not(broken.contains("haltIsSticky"))
+  val haltedIsInert = not(broken.contains("haltedIsInert"))
+  val stopIsSticky = not(broken.contains("stopIsSticky"))
+
+  // A2, R-MEM-12: a node holds only records of its current generation.
+  val currentGeneration = DEVICES.forall(d =>
+    val n = nodes.get(d)
+    n.bus implies (n.cp.gen == n.gen and n.cache.forall(p => p.gen == n.gen)))
+
+  // A1, R-JOIN-5: only the Root makes a member, and only of a key the owner
+  // named. Every passport valid at any node was issued by a Root, for a key
+  // the owner named on a root device (L9).
+  val onlyNamedMembers = DEVICES.forall(d =>
+    val n = nodes.get(d)
+    n.bus implies n.cp.valid.forall(p => issued.contains(p) and named.contains(p.key)))
+
+  // A8, R-MEM-19: a stopped key is valid at no node that holds the stop, and
+  // no Root issues a passport for a key stopped at the root device.
+  val stoppedNeverValid = DEVICES.forall(d =>
+    val n = nodes.get(d)
+    n.stopped.forall(k => not(validKey(n, k))))
+
+  // R-MEM-7, R-MEM-8: a node that is not halted caches no two passports of
+  // one number.
+  val cacheConsistent = DEVICES.forall(d =>
+    val n = nodes.get(d)
+    isHalted(n) or n.cache.forall(p => n.cache.forall(q => (p.no == q.no and p.gen == q.gen and p.v == q.v) implies p == q)))
+
+  val safety = oneColumn and noRollback and haltIsSticky and haltedIsInert and stopIsSticky
+    and currentGeneration and onlyNamedMembers and stoppedNeverValid and cacheConsistent
+
+  // ------------------------------------------------- non-vacuity witnesses
+  val witnessBus = not(seen.contains("busCreated"))
+  val witnessAdmitted = not(seen.contains("admitted"))
+  val witnessRootChanged = not(seen.contains("rootChanged"))
+  val witnessHalt = DEVICES.forall(d => not(isHalted(nodes.get(d))))
+  val witnessHello = not(seen.contains("helloDone"))
+}

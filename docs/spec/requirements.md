@@ -1159,7 +1159,7 @@ has not yet consumed.
 > *Follows from:* A1.
 
 > **R-CALL-12.** A relay informs the commander that the target is unreachable with its unsigned refusal
-> (Appendix B, `RelayRefusal`, code 5). The commander treats it as a hint and does not conclude from it
+> (Appendix B, `RelayRefusal`, code 4). The commander treats it as a hint and does not conclude from it
 > that the call was not executed.
 > *Serves:* L7. *Verified by:* interface test.
 > *Follows from:* A8.

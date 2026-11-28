@@ -512,8 +512,11 @@ Rules:
    hello is chosen once for the link. Until the hello is complete the node builds its hello anew
    when its generation, its checkpoint, or its root change record changes, sends its hello and its
    `Auth` again after every "reset nonces" event, and sends a new `Auth` whenever either hello
-   changes. A node answers every hello of the peer with its own hello and `Auth`, also when its own
-   hello is complete: the peer may have lost its state of the link.
+   changes. A node answers a hello of the peer with its own hello and `Auth`, also when its own
+   hello is complete: the peer may have lost its state of the link. It answers a hello that differs
+   from the last one it received from the peer always, and a hello equal to that one at most once
+   between two "reset nonces" events, so two nodes do not answer each other without end and a lost
+   answer is given again in the next period.
 5. The hello is complete for a node when an `Auth` of the peer verifies over the latest hello of the
    peer and the node's own current hello, under a passport of the peer that is valid under the node's
    checkpoint. Until then the node sends and accepts on the link only `Hello`, `Auth`, `Get`,

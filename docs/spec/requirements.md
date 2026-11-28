@@ -274,18 +274,23 @@ The CPB standard consists of three contracts and a conformance suite, not of one
 > *Follows from:* A15.
 
 > **R-ARC-7.** The bus encrypts every link itself. A link starts with a one-time key exchange, and the
-> link keys, one for each direction, are derived from its result and the bus identifier. Every frame
-> after the exchange, the hello included, is encrypted and authenticated under the link key of its
-> direction, with an explicit frame counter as the nonce, so loss and reordering by the transport do
-> not break the link. The hello signatures cover the key exchange (R-REL-1), so a party in the middle
-> that knows the bus identifier is detected before anything but control-plane objects has crossed the
-> link. A carrier that does not know the bus identifier learns nothing but volume and timing; it has
-> no objects, no rights, and no storage in the bus. The bus identifier is known to every device that
-> was ever a member; against such a party the link hides only what it could not ask for anyway
-> (R-MEM-7). A frame is not protected against repetition on the link: every object carries its own
-> protection, as on any transport. The formats are in Appendix B, Section B.4.
+> link keys, one for each direction, are derived from its result and a value that both sides know: the
+> bus identifier, or, on the link where a joiner presents a pairing code, a value derived from the
+> code. No message names which of the two is used: a frame authenticates under one of them or is
+> dropped. The messages that set a link up are sent again on the "reset nonces" event until the link
+> is set up, so loss and reordering never leave a link hanging. Every frame after the exchange, the
+> hello included, is encrypted and authenticated under the link key of its direction, with an explicit
+> frame counter as the nonce, so loss and reordering by the transport do not break the link. The hello
+> signatures cover the key exchange (R-REL-1), so a party in the middle that knows the bus identifier
+> is detected before anything but control-plane objects has crossed the link; such a party does read
+> the hello, and so learns which device identifier answers at which address (L5). A carrier that does
+> not know the bus identifier learns nothing but volume and timing; it has no objects, no rights, and
+> no storage in the bus. The bus identifier is known to every device that was ever a member; against
+> such a party the link hides only what it could not ask for anyway (R-MEM-7). A frame is not
+> protected against repetition on the link: every object carries its own protection, as on any
+> transport. The formats are in Appendix B, Section B.4.
 > *Serves:* S15, L5. *Verified by:* Tamarin, vectors.
-> *Follows from:* A2, A8.
+> *Follows from:* A2, A8, A18.
 
 > **R-ARC-8.** The host MUST provide storage with three properties. Atomic: the records that one event
 > persists are replaced together, so after a power loss either all previous versions or all new
@@ -395,10 +400,11 @@ representation.
 > *Serves:* S17. *Verified by:* Kani, fuzzing.
 > *Follows from:* A9.
 
-> **R-FMT-5.** Bit sets (rights, actions, the checkpoint bitmap) MUST be encoded as fixed-length byte
-> strings, not as integers. Bit i of a set is bit i mod 8 of byte i div 8, counted from the least
-> significant bit. A bit the format does not define MUST be zero, and an object in which it is not
-> MUST be rejected.
+> **R-FMT-5.** Bit sets (rights, actions, the checkpoint bitmap) MUST be encoded as byte strings, not
+> as integers: rights and action sets of a fixed length, the checkpoint bitmap of a length within the
+> bounds of the format (R-MEM-14). Bit i of a set is bit i mod 8 of byte i div 8, counted from the
+> least significant bit. A bit the format does not define MUST be zero, and an object in which it is
+> not MUST be rejected.
 > *Serves:* S17. *Verified by:* vectors.
 > *Follows from:* A9.
 
@@ -413,8 +419,9 @@ representation.
 > *Serves:* S2, S4. *Verified by:* Tamarin, vectors.
 > *Follows from:* A4, A13.
 
-> **R-FMT-7.** The identifier of a signed object is SHA-256 of `body`. The signature is not part of the
-> identifier. For a record with a head, it is SHA-256 of the pair of hashes of the head and the rest.
+> **R-FMT-7.** The identifier of a signed object is SHA-256 of `body`. The signature is not part of
+> the identifier. For an object in two parts, a record with a head or an object with a header and a
+> sealed part, it is SHA-256 of the two hashes that the signature covers.
 > *Serves:* S8. *Verified by:* model, vectors.
 > *Follows from:* A13.
 
@@ -537,15 +544,17 @@ corresponds to action i.
 > *Serves:* S6. *Verified by:* model, power loss.
 > *Follows from:* A1, A2, A6, A7.
 
-> **R-MEM-6.** The hello message, every publication, every key grant, and every call carry the
-> sender's pair (generation, checkpoint number). A recipient with a smaller pair MUST request the
-> checkpoint on that link and drop the message itself: the core has no wait buffer. A recipient with a
-> larger pair MUST send its checkpoint. A node or relay that accepts a new checkpoint MUST immediately
-> send it on all its links, so dropping happens only when frames are reordered, and the loss is
-> recovered like any loss on the link. A halted node ranks its pair above every checkpoint of its
-> generation: to a sender with a pair of the same generation it MUST answer with its halt proof
+> **R-MEM-6.** The hello message, every publication, every key grant, every call, and every join
+> request carry the sender's pair (generation, checkpoint number). A recipient with a smaller pair
+> MUST request the checkpoint on that link and drop the message itself: the core has no wait buffer. A
+> recipient with a larger pair MUST send its checkpoint. A node or relay that accepts a new checkpoint
+> MUST immediately send it on all its links, so dropping happens only when frames are reordered, and
+> the loss is recovered like any loss on the link. A halted node ranks its pair above every checkpoint
+> of its generation: to a sender with a pair of the same generation it MUST answer with its halt proof
 > (R-MEM-10) in place of a checkpoint, and it does so again on every such message, so a proof that was
-> lost or dropped arrives with the next one.
+> lost or dropped arrives with the next one. It answers a nonce request, which carries no pair, in the
+> same way. A node halted by two root change records (R-MEM-13) answers so to a pair of any generation
+> not higher than its own.
 > *Serves:* S5, L1. *Verified by:* model, simulator.
 > *Follows from:* A12, A18.
 
@@ -716,15 +725,17 @@ R-JOIN-13), so such a right would guard nothing.
 > *Serves:* S4, S9. *Verified by:* Tamarin, vectors.
 > *Follows from:* A2, A6, A7, A11.
 
-> **R-JOIN-4.** The device sends an introduction request: the public half of the introduction key, a
-> body sealed to the sealing key of the root device, and the signature of the introduction key over
-> the bus identifier, the root generation, and the hash of the body. The body holds the device key, an
-> optional user-presence key, the name, and the device's own signature over these and the public half
-> of the introduction key. The member that receives the request checks the introduction (R-JOIN-13)
-> and sends the request to the Root inside a join request that it signs. The Root takes a join request
-> only from a valid member (R-MEM-2). A join request is a control-plane object, not a publication: an
-> open header (bus, root generation, acceptor, its checkpoint number) and the request. The acceptor
-> and a relay see who submitted the request but not the keys or the name in the body.
+> **R-JOIN-4.** The device sends an introduction request: an open part with the bus identifier, the
+> root generation, the public half of the introduction key, and the sealing key epoch of the root
+> device; a body sealed to the sealing key of the root device; and the signature of the introduction
+> key over all of it. The sealed body holds the device key, an optional user-presence key, the name,
+> and the device's own signature over these, the bus identifier, the root generation, and the
+> fingerprint of the introduction key (Appendix B, Section B.11). The member that receives the request
+> checks the introduction (R-JOIN-13) and sends the request to the Root inside a join request that it
+> signs. The Root takes a join request only from a valid member (R-MEM-2). A join request is a
+> control-plane object, not a publication: an open header (bus, root generation, acceptor, its
+> checkpoint number) and the request. The acceptor and a relay see who submitted the request but not
+> the keys or the name in the body.
 > *Serves:* S4. *Verified by:* model.
 > *Follows from:* A2, A10, A11.
 
@@ -742,17 +753,18 @@ R-JOIN-13), so such a right would guard nothing.
 > *Follows from:* A5.
 
 > **R-JOIN-7.** For a request introduced by a pairing code, the core of the root device admits only
-> the device key whose fingerprint the application passed to the admission. The fingerprint is 32
-> bytes and has no shorter form. The core compares it with the device key in the request and refuses a
-> mismatch. The local interface has no operation that admits such a request without a fingerprint, and
-> it does not give out the fingerprint of the key in a request, so the fingerprint cannot be taken
-> from the request. Otherwise a compromised acceptor, or anyone who has seen the code, substitutes its
-> own key for the joiner's. For a request introduced by an invitation, the introduction key stands in
-> place of the fingerprint: the owner placed it into the device. The interface gives every node the
-> fingerprint of its device key. The fingerprint is how the owner names a device to the bus. The
-> guarantee has no condition: the key that becomes a member is the key that was named on the root
-> device, whatever anyone else does. Which key the owner names is the owner's input, like the rights;
-> the bus does not know which physical device a key belongs to (L9).
+> the device key whose fingerprint the application passed to the admission. The fingerprint is the
+> 32-byte hash of the device key and has no shorter form; outside the bus it is carried after a kind
+> byte, 33 bytes (Appendix B, Section B.11). The core compares it with the device key in the request
+> and refuses a mismatch. The local interface has no operation that admits such a request without a
+> fingerprint, and it does not give out the fingerprint of the key in a request, so the fingerprint
+> cannot be taken from the request. Otherwise a compromised acceptor, or anyone who has seen the code,
+> substitutes its own key for the joiner's. For a request introduced by an invitation, the
+> introduction key stands in place of the fingerprint: the owner placed it into the device. The
+> interface gives every node the fingerprint of its device key. The fingerprint is how the owner names
+> a device to the bus. The guarantee has no condition: the key that becomes a member is the key that
+> was named on the root device, whatever anyone else does. Which key the owner names is the owner's
+> input, like the rights; the bus does not know which physical device a key belongs to (L9).
 > *Serves:* S4. *Verified by:* model, Tamarin, scenario test.
 > *Follows from:* A2, A5.
 
@@ -899,8 +911,8 @@ reader once; after that, publications are encrypted under this key and carry not
 | Key grant | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation, floor of the source, channel label, request nonce if the grant answers a key request, reader and the epoch of its sealing key, channel key commitment. |
 | Key grant | Wrapped key | Everyone; only the reader can open it | The channel key, sealed to this reader. |
 | Key grant | Signature | Everyone | Source signature over the header hash and the wrapped-key hash. |
-| Publication | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation and publication number, channel label, channel key commitment, retention depth, and, if the publication opens a stored stream, the chunk count of the stream. |
-| Publication | Content | Channel key holders only | Channel number, data, padding, and, if the publication opens a stream, the stream key and the stream secret (R-STR-8). |
+| Publication | Header | Everyone, including relays | Bus, source device, root generation and source checkpoint number, channel key generation and publication number, channel label, channel key commitment, retention depth, and, if the publication opens a stream, the stream key and, for a stored stream, the chunk count (R-STR-8). |
+| Publication | Content | Channel key holders only | Channel number, data, padding, and, if the publication opens a stream, the stream secret (R-STR-8). |
 | Publication | Signature | Everyone | Source signature over the header hash and the hash of the encrypted content. |
 
 The channel label is 16 bytes of a hash over the bus, the source device, and the channel number. A relay
@@ -909,8 +921,8 @@ distinguishes channels by it but does not know which channel it is.
 ### 9.2. Requirements
 
 > **R-CH-1.** The channel key K is 32 random bytes generated by the source for the pair (source,
-> channel). The key commitment is `HKDF(K, "cpb chan commit v1")`, 32 bytes. The commitment serves as the
-> name of the key in headers.
+> channel). The key commitment is `HKDF(K, "cpb chan commit v1" || 0x00)`, 32 bytes. The commitment
+> serves as the name of the key in headers.
 > *Serves:* S3. *Verified by:* Tamarin, vectors.
 > *Follows from:* A10.
 
@@ -1174,9 +1186,10 @@ has not yet consumed.
 > *Serves:* S10. *Verified by:* model (nondeterministic event), simulator.
 > *Follows from:* A6.
 
-> **R-CALL-9.** The reply is encrypted with a key exported from the HPKE context of this call ([RFC9180],
-> Section 5.3), with the hash of the call body as associated data. The reply carries no separate
-> signature: only the target can open the context.
+> **R-CALL-9.** The reply is encrypted with a key exported from the HPKE context of this call
+> ([RFC9180], Section 5.3), with the hash of the open fields of the reply, which include the call
+> identifier, as associated data (Appendix B, Section B.6). The reply carries no separate signature:
+> only the target can open the context.
 > *Serves:* S11. *Verified by:* Tamarin.
 > *Follows from:* A11.
 
@@ -1350,9 +1363,10 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > *Follows from:* A6, A10.
 
 > **R-STR-11.** A relay forwards the chunks of a live channel stream as R-REL-8 states, over links
-> with streams (R-REL-21). It cannot verify the chunk signature, because the stream key is inside the
-> encrypted content of the opening publication; a chunk that a relay or the network altered or made up
-> is rejected by every reader (R-STR-9, R-STR-12).
+> with streams (R-REL-21), and stores none of them. It forwards them without verifying, as it forwards
+> a call (R-REL-2): the opening publication of a live stream need not be retained, so a relay cannot
+> count on holding the stream key. A chunk that a relay or the network altered or made up is rejected
+> by every reader (R-STR-9).
 > *Serves:* S15. *Verified by:* relay model, relay test.
 > *Follows from:* A8.
 
@@ -1605,9 +1619,9 @@ Table 12.3. Reactions of the core.
 | Input | No bus | Not a member | Member | Halted |
 | --- | --- | --- | --- | --- |
 | Start with restored state | Start empty, or with the invitation it holds (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5) | Restore the state of Table 12.1 (R-CORE-5); ask the host for the retained store (R-CH-11) | Restore the state and the halt proof; stay halted (R-MEM-10); ask the host for the retained store (R-CH-11) |
-| Link up | With an introduction: exchange keys (R-ARC-7). Without one: nothing is sent | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7) |
+| Link up | With an introduction or a begun root change: exchange keys (R-ARC-7). Without either: nothing is sent | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7, R-REL-1) | Exchange keys and send the hello (R-ARC-7) |
 | Link down | Erase the link keys; an introduction stays (R-JOIN-12) | Erase the link keys | Erase the link keys; end the streams and fetches on the link with a reason (R-STR-5, R-STR-12) | Erase the link keys |
-| `LinkInit`, `LinkReply` | With a pairing code under context 2, or an invitation under context 1: complete the exchange. Otherwise no answer (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) | Complete the exchange under the bus context (R-ARC-7) |
+| `LinkInit`, `LinkReply` | With an introduction or a begun root change: complete the exchange. Otherwise no answer (R-ARC-7) | Complete the exchange (R-ARC-7) | Complete the exchange (R-ARC-7) | Complete the exchange (R-ARC-7) |
 | `Hello`, `Auth` | Drop | Verify; exchange control-plane objects with the peer; no peer completes the hello with this node (R-REL-1) | Verify (R-REL-1); compare pairs and send or ask for the checkpoint (R-MEM-6) | Same generation: answer with the halt proof (R-MEM-6). Higher generation: ask for the root change record (R-REL-1) |
 | `Get` | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) | Answer with the object if held, otherwise `NotFound` (R-MEM-7); candidates only to the root device (R-MEM-19) | Answer with the object if held, otherwise `NotFound` (R-MEM-7) |
 | `NotFound` | For its own passport, when its invitation has left the checkpoint: report the invitation closed (R-JOIN-12). Otherwise no change | No change | For a chunk: end the fetch with a reason (R-STR-12). Otherwise no change | Drop |
@@ -1617,12 +1631,12 @@ Table 12.3. Reactions of the core.
 | `HaltProof` | Drop | Verify and halt (R-MEM-10, R-MEM-13) | Verify and halt (R-MEM-10, R-MEM-13) | For two root change records of a higher generation: verify and move to it, halted (R-MEM-13). Otherwise drop |
 | `DeviceProof` | Drop | Verify; stop the device and pass the proof on (R-MEM-20) | Verify; stop the device and pass the proof on (R-MEM-20) | Drop (R-MEM-9) |
 | `SealClaim` | In an introduction: keep the claim of the root device (R-JOIN-2) | Accept a higher epoch of a valid member (R-KEY-3) | Accept a higher epoch of a valid member (R-KEY-3); two claims of one epoch stop the device (R-MEM-20) | Drop (R-MEM-9) |
-| `JoinRequest` | Drop | Drop | The root device checks and reports it (R-JOIN-13, R-JOIN-5); a relay holds it for the Root (R-JOIN-8); any other node drops it | Drop (R-MEM-9) |
+| `JoinRequest` | Drop | Drop | The root device checks and reports it (R-JOIN-13, R-JOIN-5); a relay holds it for the Root (R-JOIN-8); any other node drops it | Answer with the halt proof (R-MEM-6) |
 | `KeyRequest` | Drop | Drop | The source answers its reader with a grant (R-CH-18); a relay keeps one per reader and label (R-CH-18); any other node drops it | Drop (R-MEM-9) |
 | `KeyGrant` | Drop | Drop | Compare pairs (R-MEM-6); accept for a subscribed channel from a valid source (R-CH-19, R-CH-13); a relay stores it (R-REL-3) | Answer with the halt proof (R-MEM-6) |
 | `Publication` | Drop | Drop | Compare pairs (R-MEM-6); accept inside the window from a valid source (R-CH-9, R-CH-13); a relay retains by depth (R-REL-3); two bodies under one number stop the source (R-MEM-20) | Answer with the halt proof (R-MEM-6) |
 | `ChunkGet` | Drop | Drop | Answer with the chunk or `NotFound` to a device that is served the publication (R-STR-12, R-REL-5) | Drop (R-MEM-9) |
-| `NonceRequest` | Drop | Drop | The target answers a commander named in its passport, or the root device, with the nonce of the slot (R-CALL-7); a relay forwards (R-REL-8) | Drop (R-MEM-9) |
+| `NonceRequest` | Drop | Drop | The target answers a commander named in its passport, or the root device, with the nonce of the slot (R-CALL-7); a relay forwards (R-REL-8) | Answer with the halt proof (R-MEM-6) |
 | `Nonce` | Drop | Drop | The commander uses it for its call in flight (R-CALL-1); a relay forwards (R-REL-8) | Drop |
 | `Call` | Drop | Drop | Compare pairs (R-MEM-6); the target checks nonce, epoch, signature, and right, and executes at most once (R-CALL-4, R-CALL-5, R-CALL-13); a relay forwards (R-REL-8) | Answer with the halt proof (R-CALL-13) |
 | `Reply` | Drop | Drop | The commander authenticates it and delivers the result of its call in flight (R-CALL-9, R-CALL-10); a relay forwards (R-REL-8) | Drop |
@@ -1792,10 +1806,10 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Actions per device | 64 | An action set is exactly 8 bytes, so a permit has a constant size. An application with more commands uses arguments. The set is not encoded as an integer: 64 bits do not fit the integer limit. | Chosen |
 | Device name in a join request | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. The bus keeps no name after admission. | Chosen |
 | Channel number | 0 .. 65535 | Every number belongs to the application. The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
-| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8046 bytes, about 7.9 KiB, because of the signature of the recovery key) and the largest checkpoint (5344 bytes, about 5.2 KiB, today, and 13137 bytes, about 12.8 KiB, with a post-quantum root signature), and a halt proof over two root change records (15974 bytes, about 15.6 KiB; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
+| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a root change record (8015 bytes, about 7.8 KiB, because of the signature of the recovery key), the largest passport and checkpoint (7053 and 5326 bytes today, and 14846 and 13119 bytes with a post-quantum root signature), and a halt proof over two such checkpoints (15846 bytes, about 15.5 KiB; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 4.4 KiB, a key grant 1.4 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
 | Link record | up to 16410 bytes | The frame, 2 + 16384 bytes, the 8-byte record counter, and the 16-byte authentication tag (Appendix B, Section B.4). | Derived |
 | Introduction key | 32 bytes private, 65 bytes public | A one-time P-256 key. Guessing the private half is infeasible, so attempts are not counted. | Derived |
-| Device key fingerprint | 32 bytes | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
+| Device key fingerprint | 32 bytes; 33 with the kind byte when carried outside the bus | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
 | Checkpoint bitmap | 8 .. 4096 bytes | One bit per passport in the window. A 4 KiB bitmap leaves 12 KiB of the frame for the header and the root signature: enough for any ML-DSA signature (up to 4627 bytes, [FIPS204]) and for SLH-DSA-SHA2-128s (7856 bytes). Every node accepts every length in these bounds (R-MEM-14). | Computed |
 | Permits in a passport | 0 .. 128 | A permit takes 36 bytes (Appendix B, Section B.9). 128 permits give the largest passport, which fits the frame also with a post-quantum root signature. Every node accepts every count in these bounds. | Computed |
 | Retention depth in a publication | 0 .. 1024 | The depth occupies two bytes of the header. Every recipient accepts every depth in these bounds and retains what its memory holds (R-CH-10). | Chosen |
@@ -1809,7 +1823,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Parameter | Bounds | Default | Origin | Kind |
 | --- | --- | --- | --- | --- |
 | Checkpoint bitmap length the Root creates | 64 .. 32768 bits | 4096 bits | The bounds are those of the format (Section 13.1). The default of 512 bytes covers 4096 devices of one owner. | Default chosen |
-| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 4877 bytes (4.8 KiB), and 12670 bytes (12.4 KiB) with a post-quantum root signature. | Default chosen |
+| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7053 bytes (6.9 KiB), and 14846 bytes (14.5 KiB) with a post-quantum root signature. | Default chosen |
 | Channel retention depth a source uses | 0 .. 1024 | 16 | Recipient and relay memory grows as depth times publication size. There is no basis for exactly 16; it is a starting value pending measurement. | Chosen |
 | Publications of one channel a recipient retains | 1 .. 1024 | 16 | A recipient accepts any depth and retains the latest publications up to this number (R-CH-10). The same starting value as the depth a source uses. | Chosen |
 | Retained sealing key epochs | 2 .. 16 | 4 | Minimum 2: while a new claim propagates, senders still seal to the previous epoch. Each extra epoch extends the window in which a device compromise discloses old messages, and takes 32 bytes of storage: an X-Wing private key is a 32-byte seed; the full key is expanded from it for the duration of an operation and takes about 2.4 KiB of working memory. Four epochs tolerate a sender three rotations behind. | Lower bound computed; rest chosen |

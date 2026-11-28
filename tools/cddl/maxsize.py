@@ -89,8 +89,8 @@ intro_request = [{1: B(32), 2: SEQ, 3: P256, 4: SEQ,
                   5: B(XWING_CT + len(enc(intro_sealed)) + TAG)}, SIG]
 # data + pad <= 4096: the two-header split is the largest encoding
 pub_content = max(
-    ({1: 65535, 2: B(d), 3: B(4096 - d), 4: P256, 5: B(32)} if d < 4096
-     else {1: 65535, 2: B(4096), 4: P256, 5: B(32)}
+    ({1: 65535, 2: B(d), 3: B(4096 - d), 4: B(32)} if d < 4096
+     else {1: 65535, 2: B(4096), 4: B(32)}
      for d in range(1, 4097)),
     key=lambda m: len(enc(m)))
 command = {1: 64, 2: B(4096), 3: 1, 4: 1, 5: 2**32 - 1}
@@ -98,25 +98,28 @@ reply_plain = {1: 65535, 2: "x" * 256, 3: B(4096), 4: SEQ, 5: 2**32 - 1, 6: B(16
 
 # ---------------- objects ----------------
 pp_head = {1: B(32), 2: SEQ, 3: SEQ}
-pp_rest = {4: P256, 5: B(1), 6: P256, 7: [[B(16), B(8), B(8)]] * 128}
+pp_rest = {4: P256, 5: B(1), 6: P256, 7: [[B(32), B(8), B(8)]] * 128}
 cp_head = {1: B(32), 2: SEQ, 3: SEQ}
-cp_rest = {4: SEQ, 5: B(4096), 6: SEQ + 1, 7: B(16), 8: [B(32)] * 32}
+cp_rest = {4: SEQ, 5: B(4096), 6: SEQ + 1, 7: [B(32)] * 32}
 rc_head = {1: B(32), 2: SEQ}
-rc_rest = {3: P256}
-pub_header = {1: B(32), 2: B(16), 3: SEQ, 4: U53, 5: SEQ, 6: SEQ,
-              7: B(16), 8: B(32), 9: 1024, 10: SEQ}
-claim_body = {1: B(32), 2: B(16), 3: SEQ, 4: XWING}
+rc_rest = {3: P256, 4: B(32)}
+pub_header = {1: B(32), 2: B(32), 3: SEQ, 4: U53, 5: SEQ, 6: SEQ,
+              7: B(16), 8: B(32), 9: 1024, 10: SEQ, 11: P256}
+claim_body = {1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: XWING}
+grant_header = {1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: SEQ, 6: B(16), 7: B(32),
+                8: SEQ, 9: B(32), 10: U53, 11: B(16)}
+CHUNK_HEADER = B(62)
 
 
 def objects(root_sig):
     o = {}
     o["Passport"] = (4, [pp_head, pp_rest, root_sig])
     o["Checkpoint"] = (5, [cp_head, cp_rest, root_sig])
-    o["RootChange"] = (6, [rc_head, rc_rest, SIG, SIG_PQ])
+    o["RootChange"] = (6, [rc_head, rc_rest, SIG_PQ])
     # the new root key of an algorithm unknown to version 1 (R-KEY-10)
-    o["RootChange, unknown algorithm"] = (6, [rc_head, {3: [15, B(4096)]}, SIG, SIG_PQ])
+    o["RootChange, unknown algorithm"] = (6, [rc_head, {3: [15, B(4096)], 4: B(32)}, SIG_PQ])
     # a call may be signed by the root key (R-CALL-4)
-    call_body = {1: B(32), 2: B(32), 3: B(16), 4: B(16), 5: B(16), 6: SEQ, 7: SEQ,
+    call_body = {1: B(32), 2: B(32), 3: B(32), 4: B(32), 5: B(16), 6: SEQ, 7: SEQ,
                  8: SEQ, 9: hpke(command)}
     o["Call"] = (26, [call_body, root_sig])
     return o
@@ -124,12 +127,12 @@ def objects(root_sig):
 
 common = {
     "SealClaim": (7, [claim_body, SIG]),
-    "JoinRequest": (8, [{1: B(32), 2: B(16), 3: SEQ, 4: SEQ, 5: enc(intro_request)}, SIG]),
+    "JoinRequest": (8, [{1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: enc(intro_request)}, SIG]),
     "IntroHello": (40, [{1: B(32), 2: SEQ}, SIG]),
     "IntroRequest": (41, intro_request),
-    "KeyRequest": (9, [{1: B(32), 2: B(16), 3: B(16), 4: B(16), 5: SEQ, 6: B(16)}, SIG]),
-    "KeyGrant": (16, [{1: B(32), 2: B(16), 3: SEQ, 4: SEQ, 5: SEQ, 6: B(16), 7: B(16),
-                       8: SEQ, 9: B(32), 10: U53, 11: B(16)}, B(1168), SIG]),
+    "KeyRequest": (9, [{1: B(32), 2: B(32), 3: B(32), 4: B(16), 5: SEQ, 6: SEQ,
+                        7: B(16)}, SIG]),
+    "KeyGrant": (16, [grant_header, B(1168), SIG]),
     "Publication": (17, [pub_header, aead(pub_content), SIG]),
 }
 
@@ -139,29 +142,34 @@ def halt(kind, h, sigs):
 
 
 plain_msgs = {
-    "LinkInit": {0: 14, 1: 2, 2: XWING},
+    "LinkInit": {0: 14, 1: XWING},
     "LinkReply": {0: 15, 1: B(1120)},
     "Hello": {0: 1, 1: list(range(65408, 65536)), 2: B(16), 3: B(32), 4: SEQ, 5: SEQ,
-              6: B(16), 7: 1},
+              6: B(32), 7: 1},
     "Auth": {0: 2, 1: SIG},
     "Get": {0: 3, 1: 5, 3: SEQ},
-    "NotFound": {0: 10, 1: 8, 4: B(16), 5: B(16), 6: U53, 7: SEQ},
-    "BusKeys": {0: 43, 1: B(32), 2: P256, 3: SLH, 4: P256},
-    "RelayRefusal": {0: 11, 1: B(32), 2: 4},
-    "HaltProof(Passport, ES256)": halt(4, pp_head, [SIG]),
-    "HaltProof(Checkpoint, PQ root)": halt(5, cp_head, [SIG_PQ]),
-    "HaltProof(RootChange, K1+K2)": halt(6, rc_head, [SIG, SIG_PQ]),
+    "NotFound": {0: 10, 1: 8, 4: B(32), 5: B(16), 6: U53, 7: SEQ},
+    "BusKeys": {0: 43, 1: B(32), 2: SLH, 3: P256, 4: B(32)},
+    "RelayRefusal": {0: 11, 1: B(32), 2: 5},
+    "HaltProof(Passport, ES256)": halt(4, pp_head, SIG),
+    "HaltProof(Checkpoint, PQ root)": halt(5, cp_head, SIG_PQ),
+    "HaltProof(RootChange)": halt(6, rc_head, SIG_PQ),
     "DeviceProof(Publication)": {0: 13, 1: 17, 2: enc(pub_header), 3: B(32), 4: SIG,
                                  5: enc(pub_header), 6: B(32), 7: SIG},
+    "DeviceProof(KeyGrant)": {0: 13, 1: 16, 2: enc(grant_header), 3: B(32), 4: SIG,
+                              5: enc(grant_header), 6: B(32), 7: SIG},
+    "DeviceProof(Chunk)": {0: 13, 1: 19, 2: CHUNK_HEADER, 3: B(32), 4: SIG,
+                           5: CHUNK_HEADER, 6: B(32), 7: SIG,
+                           8: enc(pub_header), 9: B(32), 10: SIG},
     "DeviceProof(SealClaim)": {0: 13, 1: 7, 2: enc(claim_body), 4: SIG,
                                5: enc(claim_body), 7: SIG},
-    "ChunkGet": {0: 18, 1: B(16), 2: B(16), 3: U53, 4: SEQ},
-    "NonceRequest": {0: 24, 1: B(32), 2: B(16), 3: B(16)},
-    "Nonce": {0: 25, 1: B(32), 2: B(16), 3: B(16), 4: B(16)},
-    "Reply": {0: 27, 1: B(32), 2: B(16), 3: B(16), 4: B(32), 5: aead(reply_plain)},
-    "Refusal": {0: 28, 1: B(32), 2: B(16), 3: B(16), 4: B(32), 5: 1,
+    "ChunkGet": {0: 18, 1: B(32), 2: B(16), 3: U53, 4: SEQ},
+    "NonceRequest": {0: 24, 1: B(32), 2: B(32), 3: B(32)},
+    "Nonce": {0: 25, 1: B(32), 2: B(32), 3: B(32), 4: B(16)},
+    "Reply": {0: 27, 1: B(32), 2: B(32), 3: B(32), 4: B(32), 5: aead(reply_plain)},
+    "Refusal": {0: 28, 1: B(32), 2: B(32), 3: B(32), 4: B(32), 5: 1,
                 6: enc(common["SealClaim"][1])},
-    "IntroAbort": {0: 42, 1: 4},
+    "IntroAbort": {0: 42, 1: 3},
 }
 
 inner = {  # decoded on their own (R-FMT-4)

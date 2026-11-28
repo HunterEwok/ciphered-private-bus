@@ -36,22 +36,34 @@ The following constraints cannot be expressed in CDDL. They are stated as commen
 are covered by the test vectors of gate G2:
 
 - the `versions` list in `Hello` is strictly ascending;
+- the `permits` list of a passport is strictly ascending by commander, and no permit has both sets
+  zero;
+- in a checkpoint, the bits of `valid_bits` at and above `next_passport_no` are zero, and
+  `window_start + 8 × length(valid_bits) - 1` is at most 2^31 - 1;
 - the `invites` list of a checkpoint is strictly ascending in byte order;
 - the length of `data` plus `pad` in a publication is at most 4096, and every byte of `pad` is zero;
-- a publication header carries a chunk count only at depth 1 or more, and only if its content carries
-  the stream key and the stream secret;
-- the two bodies of a `DeviceProof` differ and name the same author and the same number;
+- a publication header carries a chunk count only at depth 1 or more and only together with the
+  stream key, and its content carries the stream secret exactly when the header carries the stream
+  key;
+- the credit of a reply is present exactly when the reply opens a stream whose direction from the
+  commander is ordered;
+- the two objects of a `DeviceProof` differ and name the same device, the same root generation, and
+  the same number (Appendix B, Section B.3);
 - the two hashes of a `HaltProof` differ;
-- the sizes of the chunks of a stored stream (Appendix B, Section B.7);
+- the sizes of the chunks of a stored stream and the ranges of the numbers in a chunk header
+  (Appendix B, Section B.7);
 - the unused bits of `Passport.rights` and of the `flags` byte of a chunk are zero, and exactly one of
-  the kind bits of `flags` is set.
+  the kind bits of `flags` is set;
+- the nesting depth of R-FMT-4 holds inside extension fields as well.
 
 Schema conventions:
 
 - Integers are bounded everywhere, by `u53` (0 .. 2^53 - 1), by `pub-no` (1 .. 2^53 - 1), or by `seq`
   (1 .. 2^31 - 1). Version numbers start at 1.
-- A device key signature is `sig-p256` everywhere and a root signature is `root-sig`. The general type
-  `signature` is used only for a call, which may be signed by the root key.
+- A device key signature is `sig-p256` everywhere, a root signature is `root-sig`, and a signature of
+  the recovery key is `rec-sig`. The general type `signature` is used only for a call, which may be
+  signed by the root key.
+- `* ext` stands exactly where Appendix B, Section B.1, allows extension fields.
 - Extension fields (keys 256..65535, R-FMT-14) are checked against the profile (`profile-val`), not
   admitted as `any`.
 - A choice between forms of one message is a choice of groups, so that a field of one form never
@@ -70,36 +82,38 @@ bounds them, and the headroom shows how much room they have.
 
 | Object | Bytes | Depth | Longest container | Headroom, bytes |
 | --- | --- | --- | --- | --- |
-| `HaltProof`, two root change records | 15974 | 2 | 7 | 410 |
-| `HaltProof`, two checkpoints with a post-quantum root signature | 15848 | 2 | 7 | 536 |
-| `Call`, signed by a post-quantum root key | 13265 | 2 | 9 | 3119 |
-| `Checkpoint`, post-quantum root signature | 13137 | 3 | 32 | 3247 |
-| `Passport`, post-quantum root signature | 12670 | 4 | 128 | 3714 |
-| `RootChange` naming a key of an unknown algorithm, 4096 bytes | 12078 | 3 | 4 | 4306 |
-| `RootChange` | 8046 | 3 | 4 | 8338 |
-| `Call` | 5472 | 2 | 9 | 10912 |
-| `Checkpoint` | 5344 | 3 | 32 | 11040 |
-| `Passport` | 4877 | 4 | 128 | 11507 |
-| `Reply` | 4525 | 1 | 6 | 11859 |
-| `Publication` | 4452 | 2 | 10 | 11932 |
-| `DeviceProof`, two sealing key claims | 2711 | 1 | 6 | 13673 |
-| `JoinRequest` | 1744 | 2 | 5 | 14640 |
+| `HaltProof`, two checkpoints with a post-quantum root signature | 15846 | 1 | 7 | 538 |
+| `HaltProof`, two root change records | 15840 | 1 | 7 | 544 |
+| `Passport`, post-quantum root signature | 14846 | 4 | 128 | 1538 |
+| `Call`, signed by a post-quantum root key | 13299 | 2 | 9 | 3085 |
+| `Checkpoint`, post-quantum root signature | 13119 | 3 | 32 | 3265 |
+| `RootChange` naming a key of an unknown algorithm, 4096 bytes | 12047 | 3 | 3 | 4337 |
+| `RootChange` | 8015 | 3 | 3 | 8369 |
+| `Passport` | 7053 | 4 | 128 | 9331 |
+| `Call` | 5506 | 2 | 9 | 10878 |
+| `Checkpoint` | 5326 | 3 | 32 | 11058 |
+| `Reply` | 4559 | 1 | 6 | 11825 |
+| `Publication` | 4469 | 3 | 11 | 11915 |
+| `DeviceProof`, two sealing key claims | 2757 | 1 | 6 | 13627 |
+| `JoinRequest` | 1761 | 2 | 5 | 14623 |
 | `IntroRequest` | 1608 | 3 | 5 | 14776 |
-| `Refusal` with a sealing key claim | 1465 | 1 | 7 | 14919 |
-| `KeyGrant` | 1422 | 2 | 11 | 14962 |
-| `SealClaim` | 1356 | 3 | 4 | 15028 |
-| `LinkInit` | 1227 | 2 | 3 | 15157 |
+| `Refusal` with a sealing key claim | 1522 | 1 | 7 | 14862 |
+| `KeyGrant` | 1456 | 2 | 11 | 14928 |
+| `SealClaim` | 1379 | 3 | 5 | 15005 |
+| `LinkInit` | 1225 | 2 | 2 | 15159 |
 | `LinkReply` | 1127 | 1 | 2 | 15257 |
-| `DeviceProof`, two publications | 505 | 1 | 8 | 15879 |
-| `Hello` | 475 | 2 | 128 | 15909 |
-| `HaltProof`, two passports, ES256 | 262 | 2 | 7 | 16122 |
-| `BusKeys` | 216 | 2 | 5 | 16168 |
-| `KeyRequest` | 187 | 2 | 6 | 16197 |
+| `DeviceProof`, two publications | 679 | 1 | 8 | 15705 |
+| `DeviceProof`, two chunks of a channel stream | 676 | 1 | 11 | 15708 |
+| `DeviceProof`, two key grants | 637 | 1 | 8 | 15747 |
+| `Hello` | 492 | 2 | 128 | 15892 |
+| `HaltProof`, two passports, ES256 | 260 | 1 | 7 | 16124 |
+| `KeyRequest` | 227 | 2 | 7 | 16157 |
+| `BusKeys` | 181 | 2 | 5 | 16203 |
 | `IntroHello` | 116 | 2 | 2 | 16268 |
-| Other unsigned messages: `Nonce`, `NonceRequest`, `Auth`, `NotFound`, `ChunkGet`, `RelayRefusal`, `Get`, `IntroAbort` | 6 to 93 | 1 | ≤ 6 | > 16290 |
+| Other unsigned messages: `Nonce`, `NonceRequest`, `NotFound`, `ChunkGet`, `Auth`, `RelayRefusal`, `Get`, `IntroAbort` | 6 to 127 | 1 | ≤ 6 | > 16250 |
 
 Sealed bodies are decoded separately, with their own depth count: reply plaintext 4395 bytes,
-publication content 4214, command 4114, and the sealed body of an introduction request 275; the depth
+publication content 4144, command 4114, and the sealed body of an introduction request 275; the depth
 is at most 2. The deepest structure of the format is the passport: triple, `rest`, permit list,
 permit, depth 4. The longest lists hold 128 items: the permits of a passport and the version list of
 `Hello`. A signed object is nested inside another object at most two levels deep: an introduction
@@ -113,24 +127,24 @@ link record is 16410 bytes.
 The complete script output is in
 [`tools/cddl/maxsize-output.txt`](../../tools/cddl/maxsize-output.txt).
 
-### C.2.1. Halt Proof for Two Root Change Records
+### C.2.1. The Largest Halt Proof
 
-The largest halt proof is the closest object to the frame limit. It carries one head shared by both
-records, which is the point of the proof (one number, two bodies). Layout at the largest generation,
-2^31 - 1:
+The largest halt proof is the closest object to the frame limit: the proof for two checkpoints signed
+by a post-quantum root key. It carries one head shared by both records, which is the point of the
+proof (one number, two bodies). Layout at the largest generation and number, 2^31 - 1:
 
 | Part | Bytes |
 | --- | --- |
-| Map header, `0: 12`, `1: 6` | 5 |
-| Field 2, `head` as bstr: a map of the bus and the generation, 42 bytes | 45 |
+| Map header, `0: 12`, `1: 5` | 5 |
+| Field 2, `head` as bstr: a map of the bus, the generation, and the number, 48 bytes | 51 |
 | Fields 3 and 5, two hashes of `rest` | 70 |
-| Fields 4 and 6, two lists `[K1, K2]`: 64 + 7856 bytes of signatures and 5 bytes of CBOR each | 15854 |
-| **Total** | **15974** |
+| Fields 4 and 6, two signatures of 7856 bytes with 4 bytes of CBOR each | 15720 |
+| **Total** | **15846** |
 
-The signatures alone take 15840 bytes; CBOR and fields add 134. The size does not depend on the new
-root key, because the proof carries only the hash of `rest`. The headroom therefore does not shrink if
-the Root moves to a post-quantum key. A future hybrid root signature (P-256 and SLH-DSA) on two
-checkpoints would give a proof of 15980 bytes, which also fits.
+The proof for two root change records has a head of 42 bytes and takes 15840 bytes. The size of a
+proof does not depend on the body of the records, because the proof carries only the hash of `rest`.
+A future hybrid root signature (P-256 and SLH-DSA, 7920 bytes) on two checkpoints would give a proof
+of 15974 bytes, which also fits.
 
 ## C.3. Bounds Fixed by the Schema
 
@@ -152,16 +166,16 @@ obvious from the tables of Appendix B; each is stated with its reason.
 4. **A stored stream is bounded by its chunk count.** The count is in 1 .. 2^31 - 1, because the
    4-byte chunk number is the AEAD nonce and must not repeat (R-KEY-9). Every chunk but the last
    carries at least 1024 bytes of ciphertext, so the count cannot be inflated with one-byte chunks.
-   With chunks of 16258 bytes of data a stored stream can reach 32 TiB. A reader resumes from any
+   With chunks of 16242 bytes of data a stored stream can reach almost 32 TiB. A reader resumes from any
    chunk, because a chunk is named by its number and authenticated on its own.
-5. **No root change chain.** A root change record is accepted if it is signed by K1 and K2 and its
-   generation is greater than the current one; the node moves to that generation at once. Nodes, the
-   root device, and relays keep only the latest record, and `Get` has no generation field. A chain is
-   unnecessary because every record is signed by K1 and K2, which are fixed in the bus identifier, not
-   by the previous Root. A fork of generation g (R-MEM-13) still reaches a node that skipped g,
-   because whoever saw both records sends a `HaltProof` of kind 6, and root change proofs are not
-   discarded by generation (Appendix B, Section B.3). Stolen K1 and K2 yield any generation at once
-   regardless of a chain (L6).
+5. **No root change chain.** A root change record is accepted if it is signed by the recovery key and
+   its generation is greater than the current one; the node moves to that generation at once. Nodes,
+   the root device, and relays keep only the latest record, and `Get` has no generation field. A
+   chain is unnecessary because every record is signed by the recovery key, which is fixed in the bus
+   identifier, not by the previous Root. Two records of one generation g (R-MEM-13) still reach a
+   node that skipped g, because whoever saw both sends a `HaltProof` of kind 6, which a node verifies
+   at whatever generation it is (Appendix B, Section B.3). A stolen recovery key yields any
+   generation at once regardless of a chain (L6).
 6. **No field has a default.** A field would have a default value only if the schema marked it
    `.default` ([RFC8610], Section 3.8.6). Version 1 marks none, so an absent optional field means
    "absent" and nothing else, and the check of R-FMT-2 is mechanical.
@@ -169,7 +183,7 @@ obvious from the tables of Appendix B; each is stated with its reason.
    an empty name cannot be shown to the owner. The first chunk of every stream is number 1, as in
    Section 13.1. The checkpoint number in `Hello` may be 0, which says that the node holds none.
 8. **The new root key of a root change record may have an unknown algorithm.** The record is verified
-   with K1 and K2, so a node accepts it without knowing the algorithm of the key it names (R-KEY-10).
+   with the recovery key, so a node accepts it without knowing the algorithm of the key it names (R-KEY-10).
    The schema admits algorithm identifiers 4..15 there with a key of 1 to 4096 bytes: the largest
    standardized post-quantum signature key, ML-DSA-87 [FIPS204], takes 2592 bytes, and a hybrid with a
    classical key still fits. Everywhere else an unknown algorithm identifier is rejected (R-FMT-11).
@@ -180,7 +194,8 @@ obvious from the tables of Appendix B; each is stated with its reason.
     requirements specification.
 
 The device's user-presence key and its name are covered by `IntroSealed.sig`: the signature is over
-the bus, the fingerprint of the introduction key, and `SHA-256(encode(map of fields 1..3))`, that is,
+the bus, the root generation, the fingerprint of the introduction key, and
+`SHA-256(encode(map of fields 1..3))`, that is,
 the device key, the name, and the user-presence key. The root device rebuilds this map from the
 request, and the strict CBOR profile makes the rebuild unambiguous, including when the user-presence
 key is absent.
@@ -188,19 +203,22 @@ key is absent.
 ## C.4. Negative Examples
 
 Negative examples show that the schema actually rejects something. The schema rejects: a `Get` for a
-root change record with an extra field and a `Get` for passport number 0; a command with credit for a lossy direction, one without
-credit for an ordered direction, and one that names a single mode; a code 1 refusal carrying a nonce; versions 0 and 65536 in a hello;
-a hello without the streams field; a `LinkInit` with context 3; an unknown critical field; a root
-change halt proof with one signature; a device proof of a sealing key claim carrying a content hash;
-generation 0 and a root change record of generation 1; relay refusal code 5; a call `enc` one byte
-longer than the bound; an SLH-DSA signature in the sealed body of an introduction request and in a
-publication; a sealed introduction body without the device's signature; an 18-byte reply ciphertext;
-a publication with chunk count 0; publication content with a stream key but no stream secret, and with
-a 31-byte stream secret; a checkpoint with 33 invitations, one with an empty list, and one with a
-relay list; a join request without an introduction request; a root change record naming algorithm 16;
-a passport with a device key of an unknown algorithm; introduction abort code 5; a key grant without
-the floor; and a float, a negative integer, a boolean, and 2^53 in an extension field. It accepts
-extension field 300, as it must. A passport with 129 permits is refused by the encoder itself.
+root change record with an extra field and a `Get` for passport number 0; a command with credit for a
+lossy direction, one without credit for an ordered direction, and one that names a single mode; a
+code 1 refusal carrying a nonce; versions 0 and 65536 in a hello; a hello without the streams field;
+a `LinkInit` with a context field; an extension field in `LinkInit`, `Auth`, `HaltProof`, and
+`BusKeys`; an unknown critical field; a root change halt proof with a P-256 signature; a device
+identifier of 16 bytes; a device proof of a sealing key claim carrying a content hash; generation 0,
+a sealing key claim without a generation, and a root change record of generation 1, with two
+signatures, or without a root device; relay refusal code 6; a call `enc` one byte longer than the
+bound; an SLH-DSA signature in the sealed body of an introduction request and in a publication; a
+sealed introduction body without the device's signature; an 18-byte reply ciphertext; a publication
+with chunk count 0; publication content with a stream key, and with a 31-byte stream secret; a
+checkpoint with 33 invitations, one with an empty list, and one that names a root device; a join
+request without an introduction request; a root change record naming algorithm 16; a passport with a
+device key of an unknown algorithm; introduction abort code 4; a key grant without the floor; and a
+float, a negative integer, a boolean, and 2^53 in an extension field. It accepts extension field 300
+in a hello, as it must. A passport with 129 permits is refused by the encoder itself.
 
 The expected output is in
 [`tools/cddl/negative-output.txt`](../../tools/cddl/negative-output.txt). These examples are the first

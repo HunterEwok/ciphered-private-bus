@@ -23,14 +23,15 @@ seq       = 1..2147483647                 ; passport, checkpoint, generation, ep
 pub-no    = 1..9007199254740991           ; publication number
 bus-id    = bstr .size 32
 hash32    = bstr .size 32
-device-id = bstr .size 16
+device-id = bstr .size 32             ; SHA-256 of the encoded device key
 label16   = bstr .size 16
 nonce16   = bstr .size 16
 credit    = 1..4294967295                 ; same width as the credit field of a chunk
 ext-key   = 256..65535                    ; R-FMT-14 extension zone
 ext       = (ext-key => profile-val)
 profile-val = u53 / bstr / tstr / [*128 profile-val] / {*128 (0..65535) => profile-val}
-                                          ; R-FMT-1 inside extension fields
+                                          ; R-FMT-1 inside extension fields; the nesting
+                                          ; depth of R-FMT-4 counts them
 
 KeyP256   = [1, bstr .size 65]            ; SEC1 uncompressed
 KeyXWing  = [2, bstr .size 1216]
@@ -41,18 +42,20 @@ KeyFuture = [4..15, bstr .size (1..4096)] ; new root key of an algorithm this
 sig-p256  = bstr .size 64                 ; r || s, low s (R-FMT-8)
 sig-slh   = bstr .size 7856               ; FIPS 205, 128s
 root-sig  = sig-p256 / sig-slh            ; root key: P-256 now, SLH-DSA after R-KEY-10
+rec-sig   = sig-slh                       ; recovery key (R-MEM-11)
 signature = sig-p256 / sig-slh            ; call: device, presence or root key
 version   = 1..65535
 
 ; ---------- link (B.4) ----------
-LinkInit  = {0: 14, 1: 1 / 2, 2: KeyXWing}        ; context: 1 bus, 2 pairing code
-LinkReply = {0: 15, 1: bstr .size 1120}           ; X-Wing ciphertext
+LinkInit  = {0: 14, 1: KeyXWing}                  ; one-time key; no extension fields:
+LinkReply = {0: 15, 1: bstr .size 1120}           ; X-Wing ciphertext; both are covered only
+                                                  ; through the hello signature (B.4)
 Hello = {0: 1, 1: [1*128 version], 2: nonce16, 3: bus-id, 4: seq,
          5: 0..2147483647, 6: device-id, 7: 0 / 1, * ext}
                                           ; versions strictly ascending; 5: checkpoint
                                           ; number, 0 when the node holds none;
                                           ; 7: 1 when the side carries streams
-Auth  = {0: 2, 1: sig-p256, * ext}        ; device key
+Auth  = {0: 2, 1: sig-p256}               ; device key; nothing but the signature
 
 ; ---------- control plane (B.3) ----------
 Get = {0: 3, get-what, * ext}
@@ -70,39 +73,55 @@ not-found-what = ( get-what
 PassportHead = {1: bus-id, 2: seq, 3: seq}
 PassportRest = {4: KeyP256, 5: bstr .size 1, ? 6: KeyP256,
                 ? 7: [1*128 permit], * ext}
+                                          ; 5: bits 3..7 zero; 7: strictly ascending by
+                                          ; commander, absent when empty; a permit with both
+                                          ; sets zero is rejected
 permit       = [commander: device-id, auto: bstr .size 8, confirm: bstr .size 8]
 Passport     = [PassportHead, PassportRest, root-sig]
 PassportMsg  = {0: 4, 1: bstr .cbor Passport}
 
 CheckpointHead = {1: bus-id, 2: seq, 3: seq}
 CheckpointRest = {4: seq, 5: bstr .size (8..4096), 6: 1..2147483648,
-                  7: device-id, ? 8: [1*32 hash32], * ext}
-                                          ; 8: open invitations, strictly ascending
+                  ? 7: [1*32 hash32], * ext}
+                                          ; 5: bits at and above field 6 are zero, and
+                                          ; field 4 + 8 * length - 1 <= 2^31 - 1;
+                                          ; 7: open invitations, strictly ascending
 Checkpoint     = [CheckpointHead, CheckpointRest, root-sig]
 CheckpointMsg  = {0: 5, 1: bstr .cbor Checkpoint}
 
 RootChangeHead = {1: bus-id, 2: 2..2147483647}
-RootChangeRest = {3: sign-key / KeyFuture, * ext}
-RootChange     = [RootChangeHead, RootChangeRest, sig-p256, sig-slh]  ; K1, K2
+RootChangeRest = {3: sign-key / KeyFuture, 4: device-id, * ext}
+                                          ; 3: key of the new Root; 4: its root device
+RootChange     = [RootChangeHead, RootChangeRest, rec-sig]
 RootChangeMsg  = {0: 6, 1: bstr .cbor RootChange}
 
-HaltProof = {0: 12, halt-variant, * ext}
-halt-variant = (
-    (1: 4, 2: bstr .cbor PassportHead,   3: hash32, 4: [root-sig],
-           5: hash32, 6: [root-sig])
- // (1: 5, 2: bstr .cbor CheckpointHead, 3: hash32, 4: [root-sig],
-           5: hash32, 6: [root-sig])
- // (1: 6, 2: bstr .cbor RootChangeHead, 3: hash32, 4: [sig-p256, sig-slh],
-           5: hash32, 6: [sig-p256, sig-slh]) )
+HaltProof = {0: 12, halt-variant}         ; no extension fields: every field is
+halt-variant = (                          ; covered by the two signatures
+    (1: 4, 2: bstr .cbor PassportHead,   3: hash32, 4: root-sig,
+           5: hash32, 6: root-sig)
+ // (1: 5, 2: bstr .cbor CheckpointHead, 3: hash32, 4: root-sig,
+           5: hash32, 6: root-sig)
+ // (1: 6, 2: bstr .cbor RootChangeHead, 3: hash32, 4: rec-sig,
+           5: hash32, 6: rec-sig) )
 
-DeviceProof = {0: 13, device-variant, * ext}
+DeviceProof = {0: 13, device-variant}     ; no extension fields
 device-variant = (
     (1: 17, 2: bstr .cbor PubHeader, 3: hash32, 4: sig-p256,
             5: bstr .cbor PubHeader, 6: hash32, 7: sig-p256)
+ // (1: 16, 2: bstr .cbor KeyGrantHeader, 3: hash32, 4: sig-p256,
+            5: bstr .cbor KeyGrantHeader, 6: hash32, 7: sig-p256)
  // (1: 7,  2: bstr .cbor SealClaimBody, 4: sig-p256,
-            5: bstr .cbor SealClaimBody, 7: sig-p256) )
+            5: bstr .cbor SealClaimBody, 7: sig-p256)
+ // (1: 19, 2: chunk-header, 3: hash32, 4: sig-p256,
+            5: chunk-header, 6: hash32, 7: sig-p256,
+            8: bstr .cbor PubHeader, 9: hash32, 10: sig-p256) )
+                                          ; 19: two chunks of one channel stream; 8..10 are
+                                          ; the opening publication, which names the
+                                          ; stream key
+chunk-header = bstr .size 62              ; header of a channel stream chunk (B.7)
 
-SealClaimBody = {1: bus-id, 2: device-id, 3: seq, 4: KeyXWing, * ext}
+SealClaimBody = {1: bus-id, 2: device-id, 3: seq, 4: seq, 5: KeyXWing, * ext}
+                                          ; 3: root generation, 4: epoch
 SealClaim     = [SealClaimBody, sig-p256]
 SealClaimMsg  = {0: 7, 1: bstr .cbor SealClaim}
 
@@ -112,11 +131,12 @@ JoinRequest     = [JoinRequestBody, sig-p256]
 JoinRequestMsg  = {0: 8, 1: bstr .cbor JoinRequest}
 
 KeyRequestBody = {1: bus-id, 2: device-id, 3: device-id, 4: label16, 5: seq,
-                  6: nonce16, * ext}
+                  6: seq, 7: nonce16, * ext}
+                                          ; 5: root generation, 6: the reader's epoch
 KeyRequest     = [KeyRequestBody, sig-p256]
 KeyRequestMsg  = {0: 9, 1: bstr .cbor KeyRequest}
 
-RelayRefusal = {0: 11, 1: hash32, 2: 1..4, * ext}
+RelayRefusal = {0: 11, 1: hash32, 2: 1..5, * ext}
 
 ; ---------- channels (B.5) ----------
 KeyGrantHeader = {1: bus-id, 2: device-id, 3: seq, 4: seq, 5: seq, 6: label16,
@@ -126,14 +146,16 @@ KeyGrant       = [KeyGrantHeader, bstr .size 1168, sig-p256]
 KeyGrantMsg    = {0: 16, 1: bstr .cbor KeyGrant}
 
 PubHeader = {1: bus-id, 2: device-id, 3: seq, 4: pub-no, 5: seq,
-             6: seq, 7: label16, 8: hash32, 9: 0..1024, ? 10: seq, * ext}
-                                          ; 10: chunk count of a stored stream, depth >= 1
+             6: seq, 7: label16, 8: hash32, 9: 0..1024, ? 10: seq,
+             ? 11: KeyP256, * ext}
+                                          ; 10: chunk count of a stored stream, depth >= 1,
+                                          ; only with 11; 11: stream key (R-STR-8)
 PubContent = {1: 0..65535, ? 2: bstr .size (1..4096),
               ? 3: bstr .size (1..4096),    ; pad: zero bytes, len(data) + len(pad) <= 4096
               pub-stream}
-pub-stream = ( (4: KeyP256, 5: bstr .size 32)    ; stream key and stream secret (R-STR-8)
-             // () )
-Publication    = [PubHeader, bstr .size (19..4230), sig-p256]
+pub-stream = ( (4: bstr .size 32)         ; stream secret, exactly when the header
+             // () )                      ; carries the stream key (R-STR-8)
+Publication    = [PubHeader, bstr .size (19..4160), sig-p256]
 PublicationMsg = {0: 17, 1: bstr .cbor Publication}
 
 ChunkGet = {0: 18, 1: device-id, 2: label16, 3: pub-no, 4: seq, * ext}
@@ -152,9 +174,12 @@ Call     = [CallBody, signature]
 CallMsg  = {0: 26, 1: bstr .cbor Call}
 
 Reply = {0: 27, 1: bus-id, 2: device-id, 3: device-id, 4: hash32,
-         5: bstr .size (19..4411), * ext}   ; AEAD(ReplyPlain): 3..4395 + 16
+         5: bstr .size (19..4411), * ext}   ; AEAD(ReplyPlain): 3..4395 + 16; the
+                                          ; associated data covers every other field
 ReplyPlain = {1: 0..65535, ? 2: tstr .size (1..256), ? 3: bstr .size (1..4096),
               ? (4: seq, ? 5: credit), ? 6: nonce16}
+                                          ; 5: exactly when 4 is present and the direction
+                                          ; from the commander is ordered
 
 Refusal = {0: 28, 1: bus-id, 2: device-id, 3: device-id, 4: hash32,
            refusal-code, * ext}
@@ -170,5 +195,7 @@ IntroRequestBody = {1: bus-id, 2: seq, 3: KeyP256, 4: seq,
 IntroSealed      = {1: KeyP256, 2: tstr .size (1..64), ? 3: KeyP256, 4: sig-p256}
 IntroRequest     = [IntroRequestBody, sig-p256]   ; signed by the introduction key [3]
 IntroRequestMsg  = {0: 41, 1: bstr .cbor IntroRequest}
-IntroAbort       = {0: 42, 1: 1..4, * ext}
-BusKeys          = {0: 43, 1: bus-id, 2: KeyP256, 3: KeySlh, 4: KeyP256}
+IntroAbort       = {0: 42, 1: 1..3, * ext}
+BusKeys          = {0: 43, 1: bus-id, 2: KeySlh, 3: KeyP256, 4: device-id}
+                                          ; recovery key, first root key, first root device;
+                                          ; no extension fields: checked against 1 (R-FMT-9)

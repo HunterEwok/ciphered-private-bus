@@ -8,7 +8,9 @@ Refusal code 1 with nonce                rejected
 Hello version 0                          rejected
 Hello version 65536                      rejected
 Hello without the streams field          rejected
-LinkInit context 3                       rejected
+LinkInit with a context field            rejected
+LinkInit with an extension field         rejected
+Auth with an extension field             rejected
 IntroSealed with SLH signature           rejected
 IntroSealed without signature            rejected
 Reply ct 18 bytes                        rejected
@@ -16,21 +18,27 @@ Publication with SLH signature           rejected
 Publication with chunk count 0           rejected
 Unknown critical field 9 in Hello        rejected
 Extension field 300 in Hello             accepted
-HaltProof kind 6 with one sig            rejected
+HaltProof kind 6 with a P-256 signature  rejected
+HaltProof with an extension field        rejected
+Device identifier of 16 bytes            rejected
 DeviceProof claim with content hash      rejected
 gen 0                                    rejected
+SealClaim without a generation           rejected
 RootChange of generation 1               rejected
-RelayRefusal code 5                      rejected
+RootChange with two signatures           rejected
+RootChange without a root device         rejected
+RelayRefusal code 6                      rejected
 Call enc 5251                            rejected
-PubContent stream key without secret     rejected
+PubContent with a stream key             rejected
 PubContent stream secret 31 bytes        rejected
 Checkpoint with 33 invitations           rejected
 Checkpoint with empty invitations        rejected
-Checkpoint with a relay list             rejected
+Checkpoint with a root device            rejected
 JoinRequest without a request            rejected
 RootChange with algorithm 16             rejected
 Passport with unknown key algorithm      rejected
-IntroAbort code 5                        rejected
+IntroAbort code 4                        rejected
+BusKeys with an extension field          rejected
 KeyGrant without floor                   rejected
 float in extension field                 rejected
 negative int in extension                rejected

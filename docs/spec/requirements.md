@@ -88,12 +88,58 @@ described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all 
 here. A deviation from a SHOULD is documented by the implementation.
 
 Every requirement has an identifier of the form `R-AREA-N`, the security property of Section 3 that it
-serves, and the verification method of Section 14. Requirements are written as:
+serves, and the verification method of Section 14. A requirement that follows from an axiom of
+Section 1.4 names the axiom. Requirements are written as:
 
 > **R-AREA-N.** Requirement text.
 > *Serves:* property. *Verified by:* method.
+> *Follows from:* axiom.
 
 Identifiers are stable: a removed requirement leaves a gap, and its number is not reused.
+
+### 1.4. Axioms
+
+The bus is built on the axioms below. A requirement either follows from the axioms, or defines one of
+the capabilities of Section 1.5, or fixes a choice of format or algorithm whose origin is stated. A
+requirement that follows from an axiom names it in a third line, *Follows from:*. Such a requirement
+is not changed on its own: to change it, the axiom is changed.
+
+| ID | Axiom | Statement |
+| --- | --- | --- |
+| A1 | State machine | The core is a pure state machine. Its lists of events, effects, and interface operations are closed. Every event in every state has exactly one reaction. |
+| A2 | Safety by construction | Everything the bus permits is safe. No guarantee depends on an application, a person, or the transport. |
+| A3 | Boundary | The bus contains only what the core or a peer enforces, what needs no knowledge of the purpose of the group, and what every group of devices needs. |
+| A4 | Once | One mechanism for one job. One fact in one place. |
+| A5 | Authority | There is one Root, and it lives on one device. Only K1 and K2 together stand above it. The Root signs only after the owner has confirmed. |
+| A6 | Generation | Everything signed belongs to a root generation. A past generation has no force. Numbers only grow. An action is executed at most once. |
+| A7 | Coverage | A node trusts only what a signature or an authenticated cipher covers in full. |
+| A8 | Direction | Dependencies run one way: Root, checkpoint, passport, channel key, message. The lower is verified against the upper, never the reverse. |
+| A9 | Memory | What must not be lost is persisted before the result that depends on it is released. |
+| A10 | Intermediary | A relay and a transport have no rights. A relay stores only what it received from its author and decides nothing. A carrier outside the bus sees nothing but volume and timing. |
+| A11 | Access | Only the source lets a device read. Only the Root changes who is a member. |
+| A12 | Numbers | Every size is bounded by the format, the core works in the memory it was given, and every number has a stated origin. |
+| A13 | Secrecy | Content is learned only by the readers the sender named, also against an adversary that records traffic and later obtains a quantum computer. |
+| A14 | Authenticity | A recipient knows which device created a message. A reader cannot pass its own content as the source's, and all readers of one message see the same content. |
+| A15 | Convergence | Nodes that received the same records in any order reach the same state. |
+| A16 | Contradiction | Two different objects of one author under one number stop the author and everything that rests on it. Only the one that stands above the author can bring it back. |
+| A17 | Damage limit | A compromised member does harm only within its rights and its quota, and discloses only what it still holds. |
+| A18 | Safety, not delivery | The bus guarantees that nothing bad happens. It does not guarantee that a message arrives. |
+| A19 | Reliance | The core relies on the host alone: storage without rollback and with unrecoverable erasure, randomness, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The core never sees the private device keys. |
+| A20 | Upgradability | The signature algorithm and the protocol version can be changed without creating a new bus. |
+| A21 | Compatibility | A node accepts everything the format allows. Local limits bound only what the node itself creates. |
+
+### 1.5. Capabilities
+
+The axioms say what every capability must be like. The set of capabilities is a choice, measured
+against established device buses (Section 4.1). Version 1 has five.
+
+| Capability | What it does |
+| --- | --- |
+| Group | Create a bus. Introduce a device and a bus to each other by a secret carried outside the bus in either direction. Admit the device when the owner confirms it on the root device. Revoke a device and change its rights. Enumerate the members. Change the Root. |
+| Channel | Publications with a retention depth of 0, 1, or N. The source decides who reads. |
+| Call | A command with a reply, executed at most once, by a right in the target's passport. An action of the confirmation class requires the user-presence key. |
+| Stream | A sequence of chunks under a key set by the message that opens it. Three uses: with a call, between two devices in both directions; with a publication, live, from the source to all readers; with a publication, stored, fetched by the readers. |
+| Relay | A member with the relay right that stores and forwards. A link either carries streams or does not. |
 
 ## 2. Participants and Terminology
 

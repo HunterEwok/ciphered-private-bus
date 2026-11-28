@@ -17,10 +17,10 @@ cases = {
  "Command ordered from the target without credit": ("Command", {1:1,3:2,4:1}),
  "Command with one mode": ("Command", {1:1,3:1}),
  "Refusal code 1 with nonce": ("Refusal", {0:28,1:B(32),2:B(32),3:B(32),4:B(32),5:1,7:B(16)}),
- "Hello version 0": ("Hello", {0:1,1:[0],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32)}),
- "Hello version 65536": ("Hello", {0:1,1:[65536],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32)}),
- "Hello without the streams field": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),8:B(32)}),
- "Hello without the records field": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1}),
+ "Hello version 0": ("Hello", {0:1,1:[0],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32),9:B(32)}),
+ "Hello version 65536": ("Hello", {0:1,1:[65536],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32),9:B(32)}),
+ "Hello without the streams field": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),8:B(32),9:B(32)}),
+ "Hello without the record identifiers": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1}),
  "LinkInit with a context field": ("LinkInit", {0:14,1:1,2:XWING}),
  "LinkInit with an extension field": ("LinkInit", {0:14,1:XWING,300:0}),
  "Auth with an extension field": ("Auth", {0:2,1:SIG,300:0}),
@@ -29,8 +29,8 @@ cases = {
  "Reply ct 18 bytes": ("Reply", {0:27,1:B(32),2:B(32),3:B(32),4:B(32),5:B(18)}),
  "Publication with SLH signature": ("Publication", [pub_header, B(100), SIG_PQ]),
  "Publication with chunk count 0": ("Publication", [{**pub_header, 10:0}, B(100), SIG]),
- "Unknown critical field 9 in Hello": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32),9:0}),
- "Extension field 300 in Hello": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32),300:0}),
+ "Unknown critical field 10 in Hello": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32),9:B(32),10:0}),
+ "Extension field 300 in Hello": ("Hello", {0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32),9:B(32),300:0}),
  "HaltProof kind 6 with a P-256 signature": ("HaltProof", halt(6, rc_head, SIG)),
  "HaltProof with an extension field": ("HaltProof", {**halt(4, pp_head, SIG), 300:0}),
  "Device identifier of 16 bytes": ("NonceRequest", {0:24,1:B(32),2:B(16),3:B(32)}),
@@ -65,6 +65,6 @@ def raw(rule, data):
         ip=os.path.join(d,'i.cbor'); open(ip,'wb').write(data)
         r=subprocess.run(['cddl',sp,'validate',ip],capture_output=True,text=True)
         return r.returncode==0 and not [l for l in (r.stdout+r.stderr).splitlines() if 'Unused rule' not in l]
-base={0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32)}
+base={0:1,1:[1],2:B(16),3:B(32),4:1,5:1,6:B(32),7:1,8:B(32),9:B(32)}
 for n,v in {"float in extension field":1.5,"negative int in extension":-1,"bool in extension":True,"2^53 in extension":2**53}.items():
     print(f"{n:40} {'accepted' if raw('Hello', cbor2.dumps({**base,300:v})) else 'rejected'}")

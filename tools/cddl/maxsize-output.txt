@@ -1,22 +1,22 @@
 object                              bytes depth items   room  schema
-Passport                             7053     4   128   9331  ok
+Passport                             7120     4   128   9264  ok
 Checkpoint                           5326     3    32  11058  ok
 RootChange                           8015     3     3   8369  ok
 RootChange, unknown algorithm       12047     3     3   4337  ok
 Call                                 5506     2     9  10878  ok
 SealClaim                            1379     3     5  15005  ok
-JoinRequest                          1761     2     5  14623  ok
+JoinRequest                          1828     2     5  14556  ok
 IntroHello                            116     2     2  16268  ok
-IntroRequest                         1608     3     5  14776  ok
+IntroRequest                         1675     3     5  14709  ok
 KeyRequest                            227     2     7  16157  ok
 KeyGrant                             1456     2    11  14928  ok
 Publication                          4469     3    11  11915  ok
-Passport (PQ root sig)              14846     4   128   1538  ok
+Passport (PQ root sig)              14913     4   128   1471  ok
 Checkpoint (PQ root sig)            13119     3    32   3265  ok
 Call (PQ root sig)                  13299     2     9   3085  ok
 LinkInit                             1225     2     2  15159  ok
 LinkReply                            1127     1     2  15257  ok
-Hello                                 527     2   128  15857  ok
+Hello                                 562     2   128  15822  ok
 Auth                                   70     1     2  16314  ok
 Get                                    11     1     3  16373  ok
 NotFound                               74     1     6  16310  ok
@@ -25,17 +25,17 @@ RelayRefusal                           40     1     3  16344  ok
 HaltProof(Passport, ES256)            260     1     7  16124  ok
 HaltProof(Checkpoint, PQ root)      15846     1     7    538  ok
 HaltProof(RootChange)               15840     1     7    544  ok
-DeviceProof(Publication)              679     1     8  15705  ok
-DeviceProof(KeyGrant)                 637     1     8  15747  ok
-DeviceProof(Chunk)                    676     1    11  15708  ok
-DeviceProof(SealClaim)               2757     1     6  13627  ok
+DeviceProof(Publication)              749     2     9  15635  ok
+DeviceProof(KeyGrant)                 707     2     9  15677  ok
+DeviceProof(Chunk)                    746     2    12  15638  ok
+DeviceProof(SealClaim)               2827     2     7  13557  ok
 ChunkGet                               72     1     5  16312  ok
 NonceRequest                          109     1     4  16275  ok
 Nonce                                 127     1     5  16257  ok
 Reply                                4559     1     6  11825  ok
 Refusal                              1522     1     7  14862  ok
 IntroAbort                              6     1     2  16378  ok
-IntroSealed (plaintext)               275     2     4  16109  ok
+IntroSealed (plaintext)               342     2     5  16042  ok
 PubContent (plaintext)               4144     1     4  12240  ok
 Command (plaintext)                  4114     1     5  12270  ok
 ReplyPlain (plaintext)               4395     1     6  11989  ok

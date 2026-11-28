@@ -8,7 +8,7 @@ Refusal code 1 with nonce                rejected
 Hello version 0                          rejected
 Hello version 65536                      rejected
 Hello without the streams field          rejected
-Hello without the records field          rejected
+Hello without the record identifiers     rejected
 LinkInit with a context field            rejected
 LinkInit with an extension field         rejected
 Auth with an extension field             rejected
@@ -17,7 +17,7 @@ IntroSealed without signature            rejected
 Reply ct 18 bytes                        rejected
 Publication with SLH signature           rejected
 Publication with chunk count 0           rejected
-Unknown critical field 9 in Hello        rejected
+Unknown critical field 10 in Hello       rejected
 Extension field 300 in Hello             accepted
 HaltProof kind 6 with a P-256 signature  rejected
 HaltProof with an extension field        rejected

@@ -58,8 +58,8 @@ implementations.
 | Checkpoint number | `CheckpointNo` | 1..2^31 - 1 | R-MEM-1 |
 | Sealing key epoch | `SealEpoch` | 1..2^31 - 1 | R-KEY-2 |
 | Channel key generation | `KeyGen` | 1..2^31 - 1 | R-CH-8 |
-| Publication number | `PubNo` | 1..2^53 - 1 | R-CH-8 |
-| Floor of the source | `floor` | Publication number: the lowest one the source retains, or its next number | R-CH-2 |
+| Publication number | `PubNo` | 1..2^53 - 2 | R-CH-8, R-LIM-3 |
+| Floor of the source | `floor` | 1..2^53 - 1: the lowest publication number the source retains, or its next number | R-CH-2 |
 | Reader window floor | `pub_floor` | Publication number; it only rises | R-CH-9 |
 | Retention depth | `depth` | 0..1024 | R-CH-10 |
 | Action number | `ActionNo` | 1..64 | R-CALL-3 |
@@ -110,7 +110,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Join request | `JoinRequest` | Acceptor | R-JOIN-4, B.3 |
 | Channel key request | `KeyRequest` | Reader | R-CH-18, B.3 |
 | Halt proof | `HaltProof` | Contains the signatures of two records of the Root or of the recovery key | R-MEM-10, B.3 |
-| Device proof | `DeviceProof` | Contains two signatures of one device under one number: publications, key grants, sealing key claims, or chunks of a channel stream | R-MEM-20, B.3 |
+| Device proof | `DeviceProof` | Contains the device key and two signatures of that device under one number: publications, key grants, sealing key claims, or chunks of a channel stream | R-MEM-20, B.3 |
 | Control-plane object request | `Get` | Unsigned | R-MEM-7, B.3 |
 | Answer "not held" | `NotFound` | Unsigned | B.3 |
 | Bus keys | `BusKeys` | Unsigned; verified against the bus identifier | B.11 |
@@ -136,7 +136,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Invitation | `Invitation` | 69 bytes made by the root device: the private half of an introduction key, the bus identifier, and the root generation | R-JOIN-11, B.11 |
 | Fingerprint for the admission | `AdmissionFingerprint` | 33 bytes read from the joining device and given to the root device: a kind byte and the `KeyFingerprint` of the device key | R-JOIN-7, B.11 |
 | Introduction messages | `IntroHello`, `IntroRequest`, `IntroAbort` | | B.11 |
-| Sealed part of an introduction request | `IntroSealed` | Device key, name, user-presence key, device signature; sealed to the root device | B.11 |
+| Sealed part of an introduction request | `IntroSealed` | Device key, name, user-presence key with the device key signature over it, device signature; sealed to the root device | B.11 |
 | Admission | `admit` | The owner's decision on a join request, with rights and permits | R-JOIN-5, R-JOIN-7 |
 
 ## 7. Channels and Publications
@@ -194,7 +194,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Record | `[head, rest, sig]` | A passport, checkpoint, or root change record | B.1 |
 | Message kind | field `t` | Kind number in the message map | R-FMT-12, B.2 |
 | Link key exchange | `LinkInit`, `LinkReply` | The first two messages on a link | R-ARC-7, B.4 |
-| Hello | `Hello` | The first message inside the encrypted link | R-REL-21, B.4 |
+| Hello | `Hello` | The first message inside the encrypted link. It names the root change record and the checkpoint the node holds by their identifiers | R-REL-21, R-MEM-6, B.4 |
 | Hello authentication | `Auth` | Device key signature over the key exchange and both hellos | B.4 |
 | Critical field range | `0..=255` | An unknown field rejects the object | R-FMT-14 |
 | Extension field range | `256..=65535` | An unknown field is preserved | R-FMT-14 |
@@ -220,7 +220,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Output: store, read, delete a retained object | `Out::Retained` | A retained publication, a chunk of a stored stream, or what a relay holds for others | R-CORE-2, R-CH-11 |
 | Output: host key operation | `Out::KeyOp` | Generate, export the public key, sign; a presence or root key signature needs user confirmation | R-CORE-2, R-API-3 |
 | Output: deliver to the application | `Out::Deliver` | Publication, call, reply, stream data, chunk | R-CORE-2 |
-| Output: report to the application | `Out::Report` | Membership change, join request, candidate, proof of a stopped device, result of an introduction, end of a stream or fetch, result of an operation | R-CORE-2 |
+| Output: report to the application | `Out::Report` | Membership change, join request, candidate, proof of a stopped device, result of an introduction, end of a stream or fetch, a channel of its own with a new key, a path without streams, a link with no common version, a relay refusal as a hint, exhaustion of a counter, result of an operation | R-CORE-2 |
 | Output: hand over a secret | `Out::Secret` | Pairing code, invitation, recovery key, root change record to be signed | R-CORE-2 |
 | Output: rejection with a rule code | `Out::Reject` | | R-CORE-2, R-ERR-1 |
 | State: no bus | `State::NoBus` | The node holds no passport; it may hold an introduction | R-CORE-10 |

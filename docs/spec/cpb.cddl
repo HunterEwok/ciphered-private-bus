@@ -20,7 +20,9 @@ message = LinkInit / LinkReply / Hello / Auth / Get / NotFound
 u53       = 0..9007199254740991           ; integer ceiling, 2^53 - 1
 seq       = 1..2147483647                 ; passport, checkpoint, generation, epoch,
                                           ; key generation, stream, chunk: 2^31 - 1
-pub-no    = 1..9007199254740991           ; publication number
+pub-no    = 1..9007199254740990           ; publication number; the last value of
+                                          ; the range is left for a floor (R-LIM-3)
+floor-no  = 1..9007199254740991           ; floor of a key grant
 bus-id    = bstr .size 32
 hash32    = bstr .size 32
 device-id = bstr .size 32             ; SHA-256 of the encoded device key
@@ -51,11 +53,14 @@ LinkInit  = {0: 14, 1: KeyXWing}                  ; one-time key; no extension f
 LinkReply = {0: 15, 1: bstr .size 1120}           ; X-Wing ciphertext; both are covered only
                                                   ; through the hello signature (B.4)
 Hello = {0: 1, 1: [1*128 version], 2: nonce16, 3: bus-id, 4: seq,
-         5: 0..2147483647, 6: device-id, 7: 0 / 1, 8: hash32, * ext}
+         5: 0..2147483647, 6: device-id, 7: 0 / 1, 8: hash32, 9: hash32,
+         * ext}
                                           ; versions strictly ascending; 5: checkpoint
                                           ; number, 0 when the node holds none;
                                           ; 7: 1 when the side carries streams;
-                                          ; 8: hash of the Root records held (B.4)
+                                          ; 8: identifier of the root change record held,
+                                          ; 9: identifier of the checkpoint held; 32 zero
+                                          ; bytes when the node holds none (B.4)
 Auth  = {0: 2, 1: sig-p256}               ; device key; nothing but the signature
 
 ; ---------- control plane (B.3) ----------
@@ -72,9 +77,11 @@ not-found-what = ( get-what
                  // (1: 8, 4: device-id, 5: label16, 6: pub-no, 7: seq) )  ; chunk
 
 PassportHead = {1: bus-id, 2: seq, 3: seq}
-PassportRest = {4: KeyP256, 5: bstr .size 1, ? 6: KeyP256,
+PassportRest = {4: KeyP256, 5: bstr .size 1, ? (6: KeyP256, 8: sig-p256),
                 ? 7: [1*128 permit], * ext}
-                                          ; 5: bits 3..7 zero; 7: strictly ascending by
+                                          ; 5: bits 3..7 zero; 6 and 8 together: the presence
+                                          ; key and the device key signature over it;
+                                          ; 7: strictly ascending by
                                           ; commander, absent when empty; a permit with both
                                           ; sets zero is rejected
 permit       = [commander: device-id, auto: bstr .size 8, confirm: bstr .size 8]
@@ -105,7 +112,9 @@ halt-variant = (                          ; covered by the two signatures
  // (1: 6, 2: bstr .cbor RootChangeHead, 3: hash32, 4: rec-sig,
            5: hash32, 6: rec-sig) )
 
-DeviceProof = {0: 13, device-variant}     ; no extension fields
+DeviceProof = {0: 13, device-variant, 11: KeyP256}
+                                          ; no extension fields; 11: the device key, whose
+                                          ; hash is the device identifier in the objects
 device-variant = (
     (1: 17, 2: bstr .cbor PubHeader, 3: hash32, 4: sig-p256,
             5: bstr .cbor PubHeader, 6: hash32, 7: sig-p256)
@@ -141,7 +150,7 @@ RelayRefusal = {0: 11, 1: hash32, 2: 1..5, * ext}
 
 ; ---------- channels (B.5) ----------
 KeyGrantHeader = {1: bus-id, 2: device-id, 3: seq, 4: seq, 5: seq, 6: label16,
-                  7: device-id, 8: seq, 9: hash32, 10: pub-no, ? 11: nonce16, * ext}
+                  7: device-id, 8: seq, 9: hash32, 10: floor-no, ? 11: nonce16, * ext}
                                           ; 10: floor of the source (R-CH-2)
 KeyGrant       = [KeyGrantHeader, bstr .size 1168, sig-p256]
 KeyGrantMsg    = {0: 16, 1: bstr .cbor KeyGrant}
@@ -192,8 +201,9 @@ IntroHelloBody   = {1: bus-id, 2: seq, * ext}
 IntroHello       = [IntroHelloBody, sig-p256]     ; signed by the introduction key
 IntroHelloMsg    = {0: 40, 1: bstr .cbor IntroHello}
 IntroRequestBody = {1: bus-id, 2: seq, 3: KeyP256, 4: seq,
-                    5: bstr .size (1277..1411), * ext}  ; X-Wing ct || AEAD(IntroSealed)
-IntroSealed      = {1: KeyP256, 2: tstr .size (1..64), ? 3: KeyP256, 4: sig-p256}
+                    5: bstr .size (1277..1478), * ext}  ; X-Wing ct || AEAD(IntroSealed)
+IntroSealed      = {1: KeyP256, 2: tstr .size (1..64), ? (3: KeyP256, 5: sig-p256),
+                    4: sig-p256}     ; 5: device key signature over the presence key
 IntroRequest     = [IntroRequestBody, sig-p256]   ; signed by the introduction key [3]
 IntroRequestMsg  = {0: 41, 1: bstr .cbor IntroRequest}
 IntroAbort       = {0: 42, 1: 1..3, * ext}

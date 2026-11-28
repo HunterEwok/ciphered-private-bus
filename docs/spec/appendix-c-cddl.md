@@ -48,8 +48,10 @@ are covered by the test vectors of gate G2:
   key;
 - the credit of a reply is present exactly when the reply opens a stream whose direction from the
   commander is ordered;
-- the two objects of a `DeviceProof` differ and name the same device, the same root generation, and
-  the same number (Appendix B, Section B.3);
+- the two objects of a `DeviceProof` differ and name the same root generation, the same number, and
+  the device whose identifier is the hash of the device key in the proof (Appendix B, Section B.3);
+- the two signatures over a presence key, in a passport and in the sealed body of an introduction
+  request, verify under the device key next to them;
 - the two hashes of a `HaltProof` differ;
 - the sizes of the chunks of a stored stream and the ranges of the numbers in a chunk header
   (Appendix B, Section B.7);
@@ -60,8 +62,8 @@ are covered by the test vectors of gate G2:
 
 Schema conventions:
 
-- Integers are bounded everywhere, by `u53` (0 .. 2^53 - 1), by `pub-no` (1 .. 2^53 - 1), or by `seq`
-  (1 .. 2^31 - 1). Version numbers start at 1.
+- Integers are bounded everywhere, by `u53` (0 .. 2^53 - 1), by `pub-no` (1 .. 2^53 - 2), by `floor-no`
+  (1 .. 2^53 - 1), or by `seq` (1 .. 2^31 - 1). Version numbers start at 1.
 - A device key signature is `sig-p256` everywhere, a root signature is `root-sig`, and a signature of
   the recovery key is `rec-sig`. The general type `signature` is used only for a call, which may be
   signed by the root key.
@@ -76,7 +78,7 @@ Schema conventions:
 
 ## C.2. Largest Instances
 
-Every field takes its largest permitted value: numbers 2^31 - 1, the publication number 2^53 - 1,
+Every field takes its largest permitted value: numbers 2^31 - 1, the publication number 2^53 - 2,
 lists of 128 items, 32 open invitations, data of 4096 bytes, names of 64 bytes, and every optional
 field present. The size includes the message wrapper `{0: t, 1: bstr}` where the object travels inside
 a message. The headroom is 16384 minus the size. Extension fields are not included: an object
@@ -86,28 +88,28 @@ carries at most 1024 bytes of them (R-FMT-14), and the headroom shows that they 
 | --- | --- | --- | --- | --- |
 | `HaltProof`, two checkpoints with a post-quantum root signature | 15846 | 1 | 7 | 538 |
 | `HaltProof`, two root change records | 15840 | 1 | 7 | 544 |
-| `Passport`, post-quantum root signature | 14846 | 4 | 128 | 1538 |
+| `Passport`, post-quantum root signature | 14913 | 4 | 128 | 1471 |
 | `Call`, signed by a post-quantum root key | 13299 | 2 | 9 | 3085 |
 | `Checkpoint`, post-quantum root signature | 13119 | 3 | 32 | 3265 |
 | `RootChange` naming a key of an unknown algorithm, 4096 bytes | 12047 | 3 | 3 | 4337 |
 | `RootChange` | 8015 | 3 | 3 | 8369 |
-| `Passport` | 7053 | 4 | 128 | 9331 |
+| `Passport` | 7120 | 4 | 128 | 9264 |
 | `Call` | 5506 | 2 | 9 | 10878 |
 | `Checkpoint` | 5326 | 3 | 32 | 11058 |
 | `Reply` | 4559 | 1 | 6 | 11825 |
 | `Publication` | 4469 | 3 | 11 | 11915 |
-| `DeviceProof`, two sealing key claims | 2757 | 1 | 6 | 13627 |
-| `JoinRequest` | 1761 | 2 | 5 | 14623 |
-| `IntroRequest` | 1608 | 3 | 5 | 14776 |
+| `DeviceProof`, two sealing key claims | 2827 | 2 | 7 | 13557 |
+| `JoinRequest` | 1828 | 2 | 5 | 14556 |
+| `IntroRequest` | 1675 | 3 | 5 | 14709 |
 | `Refusal` with a sealing key claim | 1522 | 1 | 7 | 14862 |
 | `KeyGrant` | 1456 | 2 | 11 | 14928 |
 | `SealClaim` | 1379 | 3 | 5 | 15005 |
 | `LinkInit` | 1225 | 2 | 2 | 15159 |
 | `LinkReply` | 1127 | 1 | 2 | 15257 |
-| `DeviceProof`, two publications | 679 | 1 | 8 | 15705 |
-| `DeviceProof`, two chunks of a channel stream | 676 | 1 | 11 | 15708 |
-| `DeviceProof`, two key grants | 637 | 1 | 8 | 15747 |
-| `Hello` | 527 | 2 | 128 | 15857 |
+| `DeviceProof`, two publications | 749 | 2 | 9 | 15635 |
+| `DeviceProof`, two chunks of a channel stream | 746 | 2 | 12 | 15638 |
+| `DeviceProof`, two key grants | 707 | 2 | 9 | 15677 |
+| `Hello` | 562 | 2 | 128 | 15822 |
 | `HaltProof`, two passports, ES256 | 260 | 1 | 7 | 16124 |
 | `KeyRequest` | 227 | 2 | 7 | 16157 |
 | `BusKeys` | 181 | 2 | 5 | 16203 |
@@ -115,7 +117,7 @@ carries at most 1024 bytes of them (R-FMT-14), and the headroom shows that they 
 | Other unsigned messages: `Nonce`, `NonceRequest`, `NotFound`, `ChunkGet`, `Auth`, `RelayRefusal`, `Get`, `IntroAbort` | 6 to 127 | 1 | ≤ 6 | > 16250 |
 
 Sealed bodies are decoded separately, with their own depth count: reply plaintext 4395 bytes,
-publication content 4144, command 4114, and the sealed body of an introduction request 275; the depth
+publication content 4144, command 4114, and the sealed body of an introduction request 342; the depth
 is at most 2. The deepest structure of the format is the passport: triple, `rest`, permit list,
 permit, depth 4. The longest lists hold 128 items: the permits of a passport and the version list of
 `Hello`. A signed object is nested inside another object at most two levels deep: an introduction
@@ -200,14 +202,16 @@ the bus, the root generation, the fingerprint of the introduction key, and
 `SHA-256(encode(map of fields 1..3))`, that is,
 the device key, the name, and the user-presence key. The root device rebuilds this map from the
 request, and the strict CBOR profile makes the rebuild unambiguous, including when the user-presence
-key is absent.
+key is absent. The user-presence key carries one more signature of the device key, over that key
+alone (`presence_sig`); the Root copies it into the passport, so the binding of the two keys is
+verified by every node that holds the passport, without the request.
 
 ## C.4. Negative Examples
 
 Negative examples show that the schema actually rejects something. The schema rejects: a `Get` for a
 root change record with an extra field and a `Get` for passport number 0; a command with credit for a
 lossy direction, one without credit for an ordered direction, and one that names a single mode; a
-code 1 refusal carrying a nonce; versions 0 and 65536 in a hello; a hello without the streams field;
+code 1 refusal carrying a nonce; versions 0 and 65536 in a hello; a hello without the streams field, and one without the identifiers of the records held;
 a `LinkInit` with a context field; an extension field in `LinkInit`, `Auth`, `HaltProof`, and
 `BusKeys`; an unknown critical field; a root change halt proof with a P-256 signature; a device
 identifier of 16 bytes; a device proof of a sealing key claim carrying a content hash; generation 0,

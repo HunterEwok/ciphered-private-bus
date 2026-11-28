@@ -326,6 +326,7 @@ A halted target does not answer with a refusal or a result code; it answers with
 | Permits per passport the Root creates | `permits_max` | 0..128 | 32 |
 | Channel retention depth a source uses | `depth_max` | 0..1024 | 16 |
 | Publications of one channel a recipient retains | `retain_max` | 1..1024 | 16 |
+| Configured readers of an own channel | `readers_max` | 0..128 | 0 |
 | Retained sealing key epochs | `seal_epochs` | 2..16 | 4 |
 | Open streams per node | `streams_max` | 0..256 | 8 |
 | Channel streams held per node | `chan_streams_max` | 0..256 | 8 |
@@ -335,4 +336,5 @@ A halted target does not answer with a refusal or a result code; it answers with
 | Content padding buckets | `pad_steps` | chosen by the source | 64, 256, 1024, 4096 |
 | Join requests kept per signing member | `join_keep` | 1..16 | 4 |
 | "Reset nonces" period | `nonce_reset_period` | set by the host | 30 s |
+| "Rotate key epoch" period | `epoch_period` | set by the host | 24 h |
 | Relay quotas | `bus_bytes`, `member_bytes` | local to the relay | none |

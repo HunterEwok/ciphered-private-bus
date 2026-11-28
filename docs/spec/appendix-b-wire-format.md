@@ -185,7 +185,8 @@ fields 4–7 form `rest`.
 | 7 | `invites` | array of 1..32 bstr(32) | ≤ 1091 | Optional. The `KeyFingerprint` (Section B.8) of the public half of the introduction key of every open invitation (R-JOIN-11), in strictly ascending byte order. Absent when no invitation is open |
 
 A node accepts `valid_bits` of every length from 8 to 4096 bytes (R-MEM-14). A checkpoint is rejected
-if a bit for a number at or above `next_passport_no` is 1, or if
+if a bit for a number at or above `next_passport_no` is 1, if `window_start` is above
+`next_passport_no`, if `next_passport_no` is above `window_start + 8 × length(valid_bits)`, or if
 `window_start + 8 × length(valid_bits) - 1` exceeds 2^31 - 1 (R-MEM-2). The checkpoint has no list of
 relays: a relay is a device whose valid passport carries the relay right (R-REL-1). It does not name
 the root device either: the bus identifier and the root change record do (R-MEM-18).

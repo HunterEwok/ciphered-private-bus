@@ -38,7 +38,8 @@ are covered by the test vectors of gate G2:
 - the `versions` list in `Hello` is strictly ascending;
 - the `permits` list of a passport is strictly ascending by commander, and no permit has both sets
   zero;
-- in a checkpoint, the bits of `valid_bits` at and above `next_passport_no` are zero, and
+- in a checkpoint, the bits of `valid_bits` at and above `next_passport_no` are zero,
+  `next_passport_no` lies between `window_start` and `window_start + 8 × length(valid_bits)`, and
   `window_start + 8 × length(valid_bits) - 1` is at most 2^31 - 1;
 - the `invites` list of a checkpoint is strictly ascending in byte order;
 - the length of `data` plus `pad` in a publication is at most 4096, and every byte of `pad` is zero;

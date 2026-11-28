@@ -66,6 +66,7 @@ module core {
   const MAX_N: int          // nonce values a target issues per device key
   const QM: int             // relay quota per member, in objects (R-REL-4)
   const QB: int             // relay quota of the bus, in objects
+  const MAX_CH: int         // chunk numbers per stream, and the chunk count of a stored stream
   const SUITES: Set[int]    // suites a new instance may have (R-KEY-10); 3 is one only it knows
   const MUTANT: str         // "none", or the name of a deliberate defect (R-VER-2)
 
@@ -119,7 +120,8 @@ module core {
   // with a key of the source it holds; `body` 2 is a publication body the
   // adversary made (R-MEM-19). The header carries the source's pair.
   type Grant = { src: Key, g: int, v: int, cpNo: int, kg: int, kid: int, floor: int, rdr: Key, ep: int }
-  type Pub = { src: Key, g: int, v: int, cpNo: int, kg: int, kid: int, no: int, depth: int, clear: bool, body: int }
+  // `sk` 1 opens a live channel stream, 2 a stored one with `cnt` chunks (R-STR-8).
+  type Pub = { src: Key, g: int, v: int, cpNo: int, kg: int, kid: int, no: int, depth: int, clear: bool, body: int, sk: int, cnt: int }
   type KReq = { rdr: Key, g: int, v: int, src: str, ep: int }
   // The own channel of a source (Table 12.1, R-CH-5, R-CH-8): key generation,
   // last publication number, key held, rotation mark, configured readers
@@ -138,19 +140,38 @@ module core {
   // Calls (Section 10.2). Actions: 1 automatic, 2 of the confirmation class
   // (R-CALL-4). `sk` is the signing key: "dev", "pres" or "root"; `body` 2
   // is a body the adversary made. A nonce request is a call with nonce 0.
-  type Call = { cmdr: Key, tgt: str, nonce: int, g: int, v: int, cpNo: int, ep: int, act: int, sk: str, body: int }
+  type Call = { cmdr: Key, tgt: str, nonce: int, g: int, v: int, cpNo: int, ep: int, act: int, sk: str, body: int,
+                sreq: bool, som: bool, sot: bool }
   // A call in flight at the commander (R-CALL-8, R-CALL-13): the call (nonce
   // 0 while it waits for one), idempotent, events seen, retries made.
   type Fl = { call: Call, idem: bool, age: int, rM: bool, rE: bool }
   // Ghost: an executed call.
   type Ex = { tgt: Key, call: Call }
 
+  // Streams (Sections 10.3, 10.4). A chunk names its stream: a call stream
+  // by the call, a channel stream by the source and the number of its
+  // opening publication. `dir` of a call chunk: 1 from the commander, 2
+  // from the target; `flag` 1 data, 2 credit, 3 end; `body` 2 is made by
+  // the adversary with a key it holds.
+  type Chunk = { id: Call, src: Key, sno: int, dir: int, no: int, flag: int, body: int }
+  // A call stream at one party: its direction, the modes, the last number
+  // sent, the highest accepted, the credit it may still use (ordered), the
+  // credit it granted and not yet seen used, and traffic since the last
+  // "reset nonces" (R-STR-2 .. R-STR-5).
+  type CS = { id: Call, peer: str, mine: int, ordOut: bool, ordIn: bool, sent: int, hiIn: int, credOut: int, credIn: int, busy: bool }
+  // A live channel stream at its source and at a reader (R-STR-9, R-STR-10).
+  type LV = { no: int, sent: int, kg: int }
+  type RLV = { src: Key, no: int, hi: int, lb: int }
+  // A fetch of a stored stream (R-STR-12), and a stored chunk at a relay.
+  type FT = { src: Key, no: int, cnt: int, got: Set[int] }
+  type SC = { src: Key, no: int, cno: int, body: int }
+
   // One message kind per row of Table 12.3 that is a frame. Unused fields
   // keep their blank values.
   type Msg = {
     t: str, g: int, v: int, no: int, x: int, key: Key,
     pp: Pp, cp: Cp, page: Set[Pp], rc: Rc, hp: Hp, dp: Dp, cl: Claim, jr: Join, ir: IReq,
-    streams: bool, cpSeen: Cp, rcV: int, ctxs: Set[int], gr: Grant, pub: Pub, kr: KReq, call: Call,
+    streams: bool, cpSeen: Cp, rcV: int, ctxs: Set[int], gr: Grant, pub: Pub, kr: KReq, call: Call, ch: Chunk,
   }
   type Frame = { src: str, dst: str, m: Msg }
 
@@ -196,6 +217,13 @@ module core {
     rw: str -> RCh,        // per source: retained publications with floor and highest number
     rq: Set[KReq],         // one key request per (reader, source) (R-CH-16)
     rj: Set[Join],         // join requests for the Root, one per (acceptor, introduction key) (R-JOIN-7)
+    // streams; none survives a reboot except a relay's stored chunks
+    cs: Set[CS],           // call streams
+    slv: Set[LV],          // own live channel streams
+    opens: Set[Pub],       // opening publications accepted (live streams it may take)
+    rlv: Set[RLV],         // live channel streams taken
+    ft: Set[FT],           // fetches of stored streams
+    rck: Set[SC],          // relay: chunks of stored streams it holds with their publication
     rk: Key,               // device key of the root device of the generation (R-MEM-17); its suite is the generation's (R-KEY-10)
   }
 
@@ -213,17 +241,22 @@ module core {
   val NOLINK: Link = { up: false, init: false, keyed: false, ctx: 0, done: false, streams: false, pstreams: false,
                        lh: BLANK, ans: false, hs: 0 }
   val NOGR: Grant = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, floor: 0, rdr: NOKEY, ep: 0 }
-  val NOPUB: Pub = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, no: 0, depth: 0, clear: false, body: 0 }
+  val NOPUB: Pub = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, no: 0, depth: 0, clear: false, body: 0, sk: 0, cnt: 0 }
   val NOKR: KReq = { rdr: NOKEY, g: 0, v: 0, src: "", ep: 0 }
   val NOSCH: SCh = { kg: 0, no: 0, key: false, mark: false, cfg: Set(), todo: Set(), ret: Set(), depth: 0 }
   val NORCH: RCh = { kg: 0, kid: 0, has: false, hi: 0, floor: 0, depth: 0, ret: Set(), last: NOGR }
-  val NOCALL: Call = { cmdr: NOKEY, tgt: "", nonce: 0, g: 0, v: 0, cpNo: 0, ep: 0, act: 0, sk: "", body: 0 }
+  val NOCALL: Call = { cmdr: NOKEY, tgt: "", nonce: 0, g: 0, v: 0, cpNo: 0, ep: 0, act: 0, sk: "", body: 0, sreq: false, som: false, sot: false }
+  val NOCH: Chunk = { id: NOCALL, src: NOKEY, sno: 0, dir: 0, no: 0, flag: 0, body: 0 }
+  val NOCS: CS = { id: NOCALL, peer: "", mine: 0, ordOut: false, ordIn: false, sent: 0, hiIn: 0, credOut: 0, credIn: 0, busy: false }
+  val NOLV: LV = { no: 0, sent: 0, kg: 0 }
+  val NORLV: RLV = { src: NOKEY, no: 0, hi: 0, lb: 0 }
+  val NOFT: FT = { src: NOKEY, no: 0, cnt: 0, got: Set() }
   val NOFL: Fl = { call: NOCALL, idem: false, age: 0, rM: false, rE: false }
   val NOOP: Op = { kind: "none", key: NOKEY, rights: 0, pres: false, ik: 0, pp: NOPP, cmd: Set() }
   val BLANK: Msg = {
     t: "", g: 0, v: 0, no: 0, x: 0, key: NOKEY,
     pp: NOPP, cp: NOCP, page: Set(), rc: NORC, hp: NOHP, dp: NODP, cl: NOCL, jr: NOJR, ir: NOIR,
-    streams: false, cpSeen: NOCP, rcV: 0, ctxs: Set(), gr: NOGR, pub: NOPUB, kr: NOKR, call: NOCALL,
+    streams: false, cpSeen: NOCP, rcV: 0, ctxs: Set(), gr: NOGR, pub: NOPUB, kr: NOKR, call: NOCALL, ch: NOCH,
   }
   pure def msg(t: str): Msg = { ...BLANK, t: t }
   val NOIN: Input = { row: "", peer: "", m: BLANK, init: false, streams: false, op: "", key: NOKEY, rights: 0, ik: 0, fail: false, jr: NOJR, pp: NOPP, v: 0, s: 0 }
@@ -338,7 +371,8 @@ module core {
   // ---------------------------------------------------------- state changes
   // Halt (R-MEM-8, R-MEM-9, R-MEM-10): keep the proof, send it on every link.
   pure def haltWith(d: str, n: Node, h: Hp): Out =
-    val n2 = { ...n, halt: h }
+    // a halt ends streams and fetches (R-STR-5, R-STR-10, R-STR-12)
+    val n2 = { ...n, halt: h, cs: Set(), slv: Set(), rlv: Set(), ft: Set() }
     out(n2, sendAll(d, n2, { ...msg("HaltProof"), hp: h }))
 
   // Move to a new generation (R-MEM-12): erase what belongs to the old one,
@@ -352,6 +386,7 @@ module core {
       rch: n.rch.keys().mapBy(c => NORCH),
       slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
       rg: Set(), rw: n.rw.keys().mapBy(c => NORCH), rq: Set(), rj: Set(),
+      cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(), rck: Set(),
       // passports of the previous generation stay as candidates (R-MEM-18)
       cands: n.cache.union(n.cands).filter(x => x.key.dev != d),
       links: n.links.keys().mapBy(p => { ...n.links.get(p), done: false }) }
@@ -392,10 +427,11 @@ module core {
   // windows start empty and nothing else changes.
   pure def storeLost(n: Node): Node =
     { ...n, sch: { ...n.sch, ret: Set() }, rch: n.rch.keys().mapBy(c => { ...n.rch.get(c), ret: Set() }),
-      rg: Set(), rw: n.rw.keys().mapBy(c => { ...n.rw.get(c), ret: Set() }), rq: Set(), rj: Set() }
+      rg: Set(), rw: n.rw.keys().mapBy(c => { ...n.rw.get(c), ret: Set() }), rq: Set(), rj: Set(), rck: Set() }
   pure def persisted(n: Node): Node =
     { ...n, links: n.links.keys().mapBy(p => NOLINK), cache: Set(), obt: NOCP,
       slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
+      cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(),
       pages: pagesOf(n.cp), jq: Set(), cands: Set(), codes: Set(), fwd: Set(), rop: NOOP,
       intro: if (n.intro.kind == "inv") n.intro else NOINTRO, failed: false, resets: 0 }
 
@@ -408,7 +444,7 @@ module core {
       intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
       sch: NOSCH, subs: Set(), rch: n.rch.keys().mapBy(c => NORCH),
       slots: n.slots.keys().mapBy(c => 0), nc: 0, held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
-      rg: Set(), rw: n.rw.keys().mapBy(c => NORCH), rq: Set(), rj: Set() }
+      rg: Set(), rw: n.rw.keys().mapBy(c => NORCH), rq: Set(), rj: Set(), cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(), rck: Set() }
 
   // The own sealing key claim (R-KEY-2).
   pure def ownClaim(d: str, n: Node): Claim = { key: keyOf(d, n), gen: n.gen, v: n.rv, ep: n.ep, sk: 1 }
@@ -611,17 +647,30 @@ module core {
       else
         val w = window(rc.ret, rc.floor, rc.hi, rc.depth, x)
         val rc2 = { ...rc, ret: w.ret, floor: w.floor, depth: w.depth, hi: if (x.no > rc.hi) x.no else rc.hi }
-        { ...out({ ...n, rch: n.rch.set(c, rc2) }, hi), dl: Set({ rdr: keyOf(d, n), g: n.gen, src: x.src, no: x.no, body: x.body }),
+        // a stored stream is opened only at depth 1 or more (R-STR-12)
+        val n2 = { ...n, rch: n.rch.set(c, rc2), opens: if (x.sk == 1) n.opens.union(Set(x)) else n.opens }
+        if (x.sk == 2 and x.depth == 0) out(n, hi) else
+        { ...out(n2, hi), dl: Set({ rdr: keyOf(d, n), g: n.gen, src: x.src, no: x.no, body: x.body }),
           tags: Set("delivered") }
+
+  // An opening publication (R-STR-8, R-STR-12): a live stream at any depth,
+  // a stored one only at depth 1 or more, complete with MAX_CH chunks.
+  pure def openStream(d: str, n: Node, sk: int, depth: int): Out =
+    if (sk == 2 and depth == 0) { ...drop(n), tags: Set("streamRefused") }
+    else
+      val o = publishWith(d, n, depth, false, sk, if (sk == 2) MAX_CH else 0)
+      if (sk == 1 and o.tags.contains("published")) { ...o, n: { ...o.n, slv: o.n.slv.union(Set({ no: o.n.sch.no, sent: 0, kg: o.n.sch.kg })) } }
+      else o
+  pure def publish(d: str, n: Node, depth: int, clear: bool): Out = publishWith(d, n, depth, clear, 0, 0)
 
   // A publication of the source (R-CH-5, R-CH-8, R-CH-10): a marked channel
   // or one without a key gets a new key first.
-  pure def publish(d: str, n: Node, depth: int, clear: bool): Out =
+  pure def publishWith(d: str, n: Node, depth: int, clear: bool, sk: int, cnt: int): Out =
     if (not(CHSRC.contains(d)) or n.sch.no >= MAX_NO or (needKey(n) and n.sch.kg >= MAX_KG)) { ...drop(n), tags: Set("pubRefused") }
     else
       val fresh = needKey(n)
       val n1 = if (fresh) newKey(n) else n
-      val x = { src: keyOf(d, n1), g: n1.gen, v: n1.rv, cpNo: n1.cp.no, kg: n1.sch.kg, kid: 1, no: n1.sch.no + 1, depth: depth, clear: clear, body: 1 }
+      val x = { src: keyOf(d, n1), g: n1.gen, v: n1.rv, cpNo: n1.cp.no, kg: n1.sch.kg, kid: 1, no: n1.sch.no + 1, depth: depth, clear: clear, body: 1, sk: sk, cnt: cnt }
       val w = window(n1.sch.ret, 0, n1.sch.no, n1.sch.depth, x)
       val n2 = { ...n1, sch: { ...n1.sch, no: x.no, ret: w.ret, depth: w.depth } }
       val o = grantTodo(d, n2)
@@ -685,9 +734,14 @@ module core {
       else if (not(callSigOk(n, c)) or n.nc >= MAX_N) out(n, hi)
       else
         val n2 = if (MUTANT == "keep_slot") n else { ...n, nc: n.nc + 1, slots: n.slots.set(c.cmdr.dev, n.nc + 1) }
-        val code = if (callRight(n2, c) or MUTANT == "no_right") 0 else 1
-        { ...out(n2, hi.union(sendTo(d, n2, p, { ...msg("Reply"), call: c, x: code, no: n2.slots.get(c.cmdr.dev) }))),
-          tags: if (code == 0) Set("executed") else Set("noRight") }
+        // right, then streams carried, then a free stream place (R-CALL-5)
+        val code = if (not(callRight(n2, c)) and MUTANT != "no_right") 1
+                   else if (c.sreq and not(withStreams(n2, p))) 3
+                   else if (c.sreq and n2.cs != Set()) 2
+                   else 0
+        val n3 = if (code == 0 and c.sreq) { ...n2, cs: n2.cs.union(Set(openCS(c, 2))) } else n2
+        { ...out(n3, hi.union(sendTo(d, n3, p, { ...msg("Reply"), call: c, x: code, no: n3.slots.get(c.cmdr.dev) }))),
+          tags: if (code == 0) Set("executed") else Set("refusedByTarget") }
 
   // The target's passport, if the commander holds it.
   pure def tgtPp(n: Node, t: str): Set[Pp] = n.cache.filter(x => x.key.dev == t and validKey(n, x.key))
@@ -695,14 +749,19 @@ module core {
 
   // Invoke an action (R-CALL-4, R-CALL-8): one call in flight per target;
   // the signing key is chosen from the target's passport.
-  pure def invoke(d: str, n: Node, t: str, act: int, idem: bool): Out =
+  // `sm` asks for a stream: 0 none, 1 both directions ordered, 2 ordered
+  // from the commander and lossy from the target (R-CALL-3, R-STR-3).
+  pure def invoke(d: str, n: Node, t: str, act: int, idem: bool, sm: int): Out =
     val tp = tgtPp(n, t)
     val named = tp.exists(x => x.cmd.contains(d))
     val sk = if (named and act == 1) "dev" else if (named and n.own.pres) "pres" else if (isRootDev(d, n)) "root" else ""
-    if (not(CALLT.contains(t)) or t == d or n.fl.get(t).call.act != 0 or tp == Set() or sk == "") { ...drop(n), tags: Set("callRefused") }
+    // a stream needs a place and a path that carries streams (R-STR-6, R-STR-7)
+    val noStream = sm != 0 and (n.cs != Set() or streamFor(d, n, t, msg("CallChunk")) == Set())
+    if (not(CALLT.contains(t)) or t == d or n.fl.get(t).call.act != 0 or tp == Set() or sk == "" or noStream) { ...drop(n), tags: Set("callRefused") }
     else
       val tk = tp.fold(NOKEY, (a, x) => x.key)
-      val c0 = { cmdr: keyOf(d, n), tgt: t, nonce: 0, g: n.gen, v: n.rv, cpNo: n.cp.no, ep: claimEp(n, tk), act: act, sk: sk, body: 1 }
+      val c0 = { cmdr: keyOf(d, n), tgt: t, nonce: 0, g: n.gen, v: n.rv, cpNo: n.cp.no, ep: claimEp(n, tk), act: act, sk: sk, body: 1,
+                 sreq: sm != 0, som: sm != 0, sot: sm == 1 }
       if (c0.ep == 0) out({ ...n, fl: n.fl.set(t, { ...NOFL, call: c0, idem: idem }) }, sendDone(d, n, { ...msg("Get"), x: 4, key: tk }))
       else if (n.held.get(t) != 0)
         val c = { ...c0, nonce: n.held.get(t) }
@@ -734,7 +793,9 @@ module core {
   pure def onReply(d: str, n: Node, m: Msg): Out =
     val t = m.call.tgt
     if (not(CALLT.contains(t)) or n.fl.get(t).call != m.call or m.call.nonce == 0 or tgtPp(n, t) == Set()) drop(n)
-    else { ...drop({ ...n, fl: n.fl.set(t, NOFL), held: n.held.set(t, m.no) }), tags: Set("replied") }
+    else
+      val n2 = { ...n, fl: n.fl.set(t, NOFL), held: n.held.set(t, m.no) }
+      { ...drop(if (m.x == 0 and m.call.sreq) { ...n2, cs: n2.cs.union(Set(openCS(m.call, 1))) } else n2), tags: Set("replied") }
 
   // Row Refusal (R-CALL-13): a hint; one automatic retry per kind, after a
   // mismatch only for an idempotent automatic call, after a stale epoch for
@@ -759,6 +820,8 @@ module core {
   pure def callsOnReset(n: Node): Out =
     val ended = n.fl.keys().filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).age >= 1)
     val n2 = { ...n, slots: n.slots.keys().mapBy(c => 0),
+               // idle call streams close (R-STR-5)
+               cs: n.cs.filter(c => c.busy).map(c => { ...c, busy: false }),
                fl: n.fl.keys().mapBy(t => if (ended.contains(t)) NOFL else if (n.fl.get(t).call.act != 0) { ...n.fl.get(t), age: 1 } else NOFL),
                held: n.held.keys().mapBy(t => if (n.fl.get(t).call.act != 0 and not(ended.contains(t))) n.held.get(t) else 0) }
     { ...drop(n2), tags: if (ended.exists(t => n.fl.get(t).call.nonce != 0)) Set("outcomeUnknown") else Set() }
@@ -767,6 +830,7 @@ module core {
   // of devices that stopped being commanders (R-CALL-7, R-CALL-8).
   pure def callsOnCp(n: Node): Node =
     { ...n, fl: n.fl.keys().mapBy(t => if (tgtPp(n, t) == Set()) NOFL else n.fl.get(t)),
+            cs: n.cs.filter(c => n.cache.exists(x => x.key.dev == c.peer and validKey(n, x.key))),
             slots: n.slots.keys().mapBy(c => if (n.cache.union(Set(n.own)).exists(x => x.key.dev == c and mayCommand(n, x.key))) n.slots.get(c) else 0) }
 
   // ----------------------------------------------------------------- relays
@@ -829,7 +893,7 @@ module core {
   pure def relayServe(d: str, n: Node, rd: Key): Set[Frame] =
     n.rg.filter(g => g.rdr == rd).fold(Set(), (acc, g) =>
       acc.union(sendTo(d, n, rd.dev, { ...msg("KeyGrant"), g: n.gen, no: n.cp.no, gr: g }))
-         .union(n.rw.get(g.src.dev).ret.filter(x => x.kg == g.kg and x.kid == g.kid)
+         .union(n.rw.get(g.src.dev).ret.filter(x => x.kg == g.kg and x.kid == g.kid and (x.sk != 2 or allChunks(n, x) or MUTANT == "serve_partial"))
            .map(x => { src: d, dst: rd.dev, m: { ...msg("Publication"), g: n.gen, no: n.cp.no, pub: x } }).filter(f => n.links.get(rd.dev).keyed)))
 
   // A relay takes a grant from the link of its source (R-REL-2, R-REL-3).
@@ -867,6 +931,8 @@ module core {
     else if (w.ret.exists(q => q.no == x.no and q != x) and MUTANT != "no_stop") stopKey(d, n, { key: x.src, gen: x.g, v: x.v })
     else if (w.ret.contains(x) or (x.no <= w.hi and x.depth == 0)) drop(n)
     else if (x.depth == 0) { ...out({ ...n, rw: n.rw.set(c, { ...w, hi: if (x.no > w.hi) x.no else w.hi, floor: x.no + 1, ret: Set() }) }, fwd) }
+    // a stored stream needs a link to the source that carries streams (R-STR-12)
+    else if (x.sk == 2 and not(withStreams(n, p))) out(n, fwd)
     else
       val rm = room(n, c, false)
       if (not(rm.ok)) { ...out(n, refusal(d, n, p, 1).union(fwd)), bad: rm.bad }
@@ -874,7 +940,8 @@ module core {
         val w1 = rm.n.rw.get(c)
         val win = window(w1.ret, w1.floor, w1.hi, w1.depth, x)
         val n2 = { ...rm.n, rw: rm.n.rw.set(c, { ...w1, ret: win.ret, floor: win.floor, depth: win.depth, hi: if (x.no > w1.hi) x.no else w1.hi }) }
-        { ...out(n2, fwd), bad: rm.bad, tags: Set("relayStored") }
+        val gets = if (x.sk == 2) 1.to(x.cnt).map(k => { src: d, dst: p, m: { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: x.no, no: k } } }) else Set()
+        { ...out(n2, fwd.filter(f => x.sk != 2).union(gets)), bad: rm.bad, tags: Set("relayStored") }
 
   // A relay keeps one key request per (reader, source), forwards it to the
   // source when connected, and serves the reader what it holds (R-CH-16).
@@ -915,6 +982,147 @@ module core {
     else { ...n, rg: n.rg.filter(g => srcValid(n, g.src) and readerKeyAny(n, g.rdr)),
                  rw: n.rw.keys().mapBy(c => if (n.cache.exists(x => x.key.dev == c and srcValid(n, x.key))) n.rw.get(c) else { ...n.rw.get(c), ret: Set() }),
                  rq: n.rq.filter(r => readerKeyAny(n, r.rdr)), rj: n.rj.filter(j => validKey(n, j.acc)) }
+
+  // ---------------------------------------------------------------- streams
+  // Chunks go only over links whose both sides carry streams (R-REL-12):
+  // to the device, or to relays on such links.
+  pure def withStreams(n: Node, p: str): bool = n.links.get(p).done and n.links.get(p).streams and n.links.get(p).pstreams
+  pure def streamFor(d: str, n: Node, t: str, m: Msg): Set[Frame] =
+    if (withStreams(n, t)) Set({ src: d, dst: t, m: m })
+    else ALL.exclude(Set(d, t)).filter(p => withStreams(n, p) and relayPeer(n, p)).map(p => { src: d, dst: p, m: m })
+  pure def callChunk(c: CS, no: int, flag: int): Msg =
+    { ...msg("CallChunk"), ch: { ...NOCH, id: c.id, dir: c.mine, no: no, flag: flag, body: 1 } }
+  // The call stream a target opens with its reply, and the commander with
+  // the reply it accepts (R-STR-1, R-STR-4): initial credit 1 per ordered
+  // direction.
+  pure def openCS(c: Call, mine: int): CS =
+    val oo = if (mine == 1) c.som else c.sot
+    val oi = if (mine == 1) c.sot else c.som
+    { id: c, peer: if (mine == 1) c.tgt else c.cmdr.dev, mine: mine, ordOut: oo, ordIn: oi, sent: 0, hiIn: 0,
+      credOut: if (oo) 1 else 0, credIn: if (oi) 1 else 0, busy: false }
+
+  // Row "Chunk of a call stream" (R-STR-2, R-STR-3, R-STR-4).
+  pure def onCallChunk(d: str, n: Node, ch: Chunk): Out =
+    val mine = n.cs.filter(c => c.id == ch.id and c.mine != ch.dir)
+    if (mine == Set()) drop(n)
+    else
+      val c = mine.fold(NOCS, (a, x) => x)
+      val rest = n.cs.exclude(Set(c))
+      val c1 = { ...c, busy: true }
+      if (ch.flag == 3) { ...drop({ ...n, cs: rest }), tags: Set("streamEnded") }
+      else if (ch.flag == 2)
+        // credit for a lossy direction, or above the bound, closes (R-STR-2)
+        if (not(c.ordOut) or c.credOut >= MAX_CH) { ...drop({ ...n, cs: rest }), tags: Set("streamBroken") }
+        else drop({ ...n, cs: rest.union(Set({ ...c1, credOut: c.credOut + 1 })) })
+      else if (c.ordIn)
+        if (ch.no <= c.hiIn) drop(n)
+        else if ((ch.no != c.hiIn + 1 and MUTANT != "skip_ok") or c.credIn == 0) { ...drop({ ...n, cs: rest }), tags: Set("streamBroken") }
+        else { ...drop({ ...n, cs: rest.union(Set({ ...c1, hiIn: ch.no, credIn: c.credIn - 1 })) }), tags: Set("chunkTaken"),
+               bad: if (ch.no != c.hiIn + 1) Set("orderBroken") else Set() }
+      else if (ch.no > c.hiIn) { ...drop({ ...n, cs: rest.union(Set({ ...c1, hiIn: ch.no })) }), tags: Set("chunkTaken") }
+      else drop(n)
+
+  // Operations on a call stream (R-STR-2, R-STR-4): write a chunk within
+  // the credit, grant credit for an ordered incoming direction, end.
+  pure def csOp(d: str, n: Node, op: str, peer: str): Out =
+    val mine = n.cs.filter(c => c.peer == peer)
+    if (mine == Set()) { ...drop(n), tags: Set("streamRefused") }
+    else
+      val c = mine.fold(NOCS, (a, x) => x)
+      val rest = n.cs.exclude(Set(c))
+      if (op == "write" and c.sent < MAX_CH and (not(c.ordOut) or c.credOut > 0 or MUTANT == "no_credit"))
+        val c2 = { ...c, sent: c.sent + 1, credOut: if (c.ordOut and c.credOut > 0) c.credOut - 1 else c.credOut, busy: true }
+        out({ ...n, cs: rest.union(Set(c2)) }, streamFor(d, n, peer, callChunk(c, c2.sent, 1)))
+      else if (op == "credit" and c.ordIn and c.credIn < MAX_CH)
+        out({ ...n, cs: rest.union(Set({ ...c, credIn: c.credIn + 1, busy: true })) }, streamFor(d, n, peer, callChunk(c, c.sent, 2)))
+      else if (op == "end") out({ ...n, cs: rest }, streamFor(d, n, peer, callChunk(c, c.sent, 3)))
+      else { ...drop(n), tags: Set("streamRefused") }
+
+  pure def chanChunk(src: Key, sno: int, no: int, flag: int): Msg =
+    { ...msg("ChanChunk"), ch: { ...NOCH, src: src, sno: sno, no: no, flag: flag, body: 1 } }
+  // Operations of a source on its live streams (R-STR-10): a chunk to the
+  // links that carry streams, an end.
+  pure def liveOp(d: str, n: Node, op: str, no: int): Out =
+    val mine = n.slv.filter(l => l.no == no)
+    if (mine == Set() or needKey(n)) { ...drop(n), tags: Set("streamRefused") }
+    else
+      val l = mine.fold(NOLV, (a, x) => x)
+      val links = ALL.exclude(Set(d)).filter(p => withStreams(n, p))
+      if (op == "write" and l.sent < MAX_CH)
+        out({ ...n, slv: n.slv.exclude(Set(l)).union(Set({ ...l, sent: l.sent + 1 })) },
+            links.map(p => { src: d, dst: p, m: chanChunk(keyOf(d, n), no, l.sent + 1, 1) }))
+      else if (op == "end") out({ ...n, slv: n.slv.exclude(Set(l)) }, links.map(p => { src: d, dst: p, m: chanChunk(keyOf(d, n), no, l.sent, 3) }))
+      else { ...drop(n), tags: Set("streamRefused") }
+  // The mark ends every live stream of the channel with a signed end (R-STR-10).
+  pure def endLive(d: str, n: Node): Out =
+    val links = ALL.exclude(Set(d)).filter(p => withStreams(n, p))
+    out({ ...n, slv: Set() }, n.slv.fold(Set(), (acc, l) => acc.union(links.map(p => { src: d, dst: p, m: chanChunk(keyOf(d, n), l.no, l.sent, 3) }))))
+
+  // Row "Chunk of a channel stream" (R-STR-9, R-STR-11, R-STR-12, R-MEM-19).
+  pure def onChanChunk(d: str, n: Node, p: str, ch: Chunk): Out =
+    val c = ch.src.dev
+    val live = n.rlv.filter(l => l.src == ch.src and l.no == ch.sno)
+    val fetch = n.ft.filter(f => f.src == ch.src and f.no == ch.sno)
+    // a relay forwards a live chunk from the link of its source to the
+    // connected readers it holds grants for (R-REL-8, R-STR-11)
+    val relayFwd = if (isRelay(d, n) and p == c and fetch == Set() and not(storedPub(n, ch.src, ch.sno)))
+        n.rg.filter(g => g.src == ch.src).map(g => g.rdr.dev).filter(q => q != d and withStreams(n, q))
+          .map(q => { src: d, dst: q, m: { ...msg("ChanChunk"), ch: ch } })
+      else Set()
+    if (not(srcValid(n, ch.src))) out(n, relayFwd)
+    else if (live != Set())
+      val l = live.fold(NORLV, (a, x) => x)
+      if (ch.no == l.hi and ch.body != l.lb and ch.flag == 1 and MUTANT != "no_stop") stopKey(d, n, { key: ch.src, gen: n.gen, v: n.rv })
+      else if (ch.flag == 3 and ch.no >= l.hi) { ...out({ ...n, rlv: n.rlv.exclude(Set(l)) }, relayFwd), tags: Set("streamEnded") }
+      else if (ch.flag == 1 and ch.no > l.hi)
+        { ...out({ ...n, rlv: n.rlv.exclude(Set(l)).union(Set({ ...l, hi: ch.no, lb: ch.body })) }, relayFwd), tags: Set("liveTaken") }
+      else out(n, relayFwd)
+    else if (fetch != Set())
+      val f = fetch.fold(NOFT, (a, x) => x)
+      // only a requested chunk within the count of the opening (R-STR-12)
+      if (ch.no < 1 or (ch.no > f.cnt and MUTANT != "no_count") or f.got.contains(ch.no) or ch.flag != 1) drop(n)
+      else
+        val f2 = { ...f, got: f.got.union(Set(ch.no)) }
+        if (f2.got == 1.to(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched"),
+                                      bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
+        else { ...drop({ ...n, ft: n.ft.exclude(Set(f)).union(Set(f2)) }), bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
+    // a relay stores a chunk of a stored stream it retains, from the link of
+    // its source, verified (R-STR-12, R-REL-2)
+    else if (isRelay(d, n) and p == c and storedPub(n, ch.src, ch.sno) and ch.flag == 1)
+      val pb = n.rw.get(c).ret.filter(x => x.src == ch.src and x.no == ch.sno).fold(NOPUB, (a, x) => x)
+      val same = n.rck.filter(k => k.src == ch.src and k.no == ch.sno and k.cno == ch.no)
+      if (ch.no < 1 or ch.no > pb.cnt) drop(n)
+      else if (same.exists(k => k.body != ch.body) and MUTANT != "no_stop") stopKey(d, n, { key: ch.src, gen: n.gen, v: n.rv })
+      else drop({ ...n, rck: n.rck.union(Set({ src: ch.src, no: ch.sno, cno: ch.no, body: ch.body })) })
+    else out(n, relayFwd)
+  pure def storedPub(n: Node, src: Key, no: int): bool =
+    n.rw.keys().contains(src.dev) and n.rw.get(src.dev).ret.exists(x => x.src == src and x.no == no and x.sk == 2)
+  // A relay serves the opening of a stored stream only with all its chunks (R-STR-12).
+  pure def allChunks(n: Node, x: Pub): bool = 1.to(x.cnt).forall(k => n.rck.exists(c => c.src == x.src and c.no == x.no and c.cno == k))
+
+  // Row ChunkGet (R-STR-12): the source while it retains the opening, a
+  // relay with the chunk; otherwise NotFound.
+  pure def onChunkGet(d: str, n: Node, p: str, ch: Chunk): Out =
+    val own = ch.src == keyOf(d, n) and n.sch.ret.exists(x => x.no == ch.sno and x.sk == 2 and ch.no >= 1 and ch.no <= x.cnt)
+    val held = n.rck.filter(k => k.src == ch.src and k.no == ch.sno and k.cno == ch.no)
+    if (not(withStreams(n, p))) drop(n)
+    else if (own) out(n, sendTo(d, n, p, chanChunk(ch.src, ch.sno, ch.no, 1)))
+    else if (held != Set()) out(n, sendTo(d, n, p, { ...chanChunk(ch.src, ch.sno, ch.no, 1), ch: { ...NOCH, src: ch.src, sno: ch.sno, no: ch.no, flag: 1, body: held.fold(1, (a, k) => k.body) } }))
+    else out(n, sendTo(d, n, p, { ...msg("NotFound"), x: 10, ch: ch }))
+
+  // Reader operations (R-STR-9, R-STR-12): take a live stream named in an
+  // accepted opening, fetch a retained stored stream, release.
+  pure def readerOp(d: str, n: Node, op: str, c: str, no: int): Out =
+    val op1 = n.opens.filter(x => x.src.dev == c and x.no == no and x.sk == 1)
+    val st = if (n.rch.keys().contains(c)) n.rch.get(c).ret.filter(x => x.no == no and x.sk == 2) else Set()
+    if (op == "take" and op1 != Set() and not(n.rlv.exists(l => l.src.dev == c and l.no == no)))
+      drop({ ...n, rlv: n.rlv.union(Set({ src: op1.fold(NOKEY, (a, x) => x.src), no: no, hi: 0, lb: 0 })) })
+    else if (op == "fetch" and st != Set() and not(n.ft.exists(f => f.src.dev == c and f.no == no)))
+      val x = st.fold(NOPUB, (a, y) => y)
+      out({ ...n, ft: n.ft.union(Set({ src: x.src, no: no, cnt: x.cnt, got: Set() })) },
+          1.to(x.cnt).fold(Set(), (acc, k) => acc.union(streamFor(d, n, c, { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: no, no: k } }))))
+    else if (op == "release") drop({ ...n, rlv: n.rlv.filter(l => l.src.dev != c or l.no != no) })
+    else { ...drop(n), tags: Set("streamRefused") }
 
   // -------------------------------------------------------------- reactions
   // The rules of every cell of Table 12.3, compared with the table by
@@ -1207,7 +1415,25 @@ module core {
   // The reaction of node d in state n to input i: one cell of Table 12.3
   // (R-CORE-10). It is a function: the same input in the same state gives
   // the same output (C1, R-CORE-9).
+  // A reaction ends with what follows in the same event from the state it
+  // leaves: a marked channel ends its live streams (R-STR-10); a fetch ends
+  // when its opening is no longer retained, a live stream when its source
+  // or subscription is gone (R-STR-9, R-STR-12); a relay holds chunks only
+  // of the stored streams it retains (R-CH-11).
   pure def react(d: str, n: Node, i: Input): Out =
+    val o = react0(d, n, i)
+    val n1 = o.n
+    val e = if (n1.sch.mark and n1.slv != Set()) endLive(d, n1) else drop(n1)
+    val n2 = e.n
+    val n3 = { ...n2,
+      ft: n2.ft.filter(f => n2.subs.contains(f.src.dev) and n2.rch.get(f.src.dev).ret.exists(x => x.no == f.no and x.src == f.src)),
+      rlv: n2.rlv.filter(l => n2.subs.contains(l.src.dev) and n2.rch.get(l.src.dev).has
+                              and n2.opens.exists(x => x.src == l.src and x.no == l.no and x.kg == n2.rch.get(l.src.dev).kg)),
+      opens: n2.opens.filter(x => n2.subs.contains(x.src.dev) and n2.rch.get(x.src.dev).has and n2.rch.get(x.src.dev).kg == x.kg),
+      rck: n2.rck.filter(c => n2.rw.keys().contains(c.src.dev) and n2.rw.get(c.src.dev).ret.exists(x => x.src == c.src and x.no == c.no and x.sk == 2)) }
+    { ...o, n: n3, f: o.f.union(e.f) }
+
+  pure def react0(d: str, n: Node, i: Input): Out =
     val col = column(d, n)
     val p = i.peer
     val m = i.m
@@ -1221,7 +1447,8 @@ module core {
       // v = 1: the retained store kept nothing (R-CH-11)
       else drop(if (i.v == 1) storeLost(persisted(n)) else persisted(n))
     else if (r == "LinkUp") onLinkUp(d, n, p, i.init, i.streams)
-    else if (r == "LinkDown") drop({ ...n, links: n.links.set(p, NOLINK) })
+    else if (r == "LinkDown")
+      drop({ ...n, links: n.links.set(p, NOLINK), cs: n.cs.filter(c => c.peer != p), ft: n.ft.filter(f => f.src.dev != p) })
     else if (r == "LinkInit") onLinkMsg(d, n, p, m)
     else if (r == "TimeReset") onReset(d, n)
     else if (r == "TimeRotate") onRotate(d, n)
@@ -1280,6 +1507,19 @@ module core {
         val o1 = onPub(d, n, p, m)
         val o2 = relayPub(d, o1.n, p, m.pub)
         { ...o2, f: o1.f.union(o2.f), dl: o1.dl, tags: o1.tags.union(o2.tags), bad: o1.bad.union(o2.bad) }
+      // chunks only on links that carry streams (R-REL-12); a relay passes a
+      // call chunk to the other party (R-STR-7)
+      else if ((r == "CallChunk" or r == "ChanChunk" or r == "ChunkGet") and not(withStreams(n, p))) drop(n)
+      else if (mem and r == "CallChunk" and m.ch.id.tgt != d and m.ch.id.cmdr.dev != d)
+        if (isRelay(d, n))
+          val t = if (m.ch.dir == 1) m.ch.id.tgt else m.ch.id.cmdr.dev
+          out(n, if (withStreams(n, t) and t != p) Set({ src: d, dst: t, m: m }) else Set())
+        else drop(n)
+      else if (mem and r == "CallChunk") onCallChunk(d, n, m.ch)
+      else if (mem and r == "ChanChunk") onChanChunk(d, n, p, m.ch)
+      else if (mem and r == "ChunkGet") onChunkGet(d, n, p, m.ch)
+      else if (mem and r == "NotFound" and m.x == 10)
+        { ...drop({ ...n, ft: n.ft.filter(f => f.src != m.ch.src or f.no != m.ch.sno) }), tags: Set("fetchEnded") }
       else if (r == "KeyRequest" and mem) onKeyRequest(d, n, p, m.kr)
       else if (r == "NonceRequest" and mem) nonceAnswer(d, n, p, m.call.cmdr)
       else if (r == "Call" and mem) onCall(d, n, p, m)
@@ -1334,7 +1574,14 @@ module core {
       // ask for a new key; change the configured readers; subscribe
       else if (i.op == "publish") publish(d, n, i.v, i.init)
       // invoke action v on target `peer`, idempotent when `init` (R-CALL-3)
-      else if (i.op == "invoke") invoke(d, n, i.peer, i.v, i.init)
+      else if (i.op == "invoke") invoke(d, n, i.peer, i.v, i.init, i.rights)
+      // streams: `v` names the opening publication of a channel stream
+      else if (i.op == "write" or i.op == "credit" or i.op == "end") csOp(d, n, i.op, i.peer)
+      else if (i.op == "liveWrite") liveOp(d, n, "write", i.v)
+      else if (i.op == "liveEnd") liveOp(d, n, "end", i.v)
+      else if (i.op == "take" or i.op == "fetch" or i.op == "release") readerOp(d, n, i.op, i.peer, i.v)
+      else if (i.op == "openLive") openStream(d, n, 1, i.v)
+      else if (i.op == "openStored") openStream(d, n, 2, i.v)
       else if (i.op == "newKey" and CHSRC.contains(d) and n.sch.key) drop({ ...n, sch: { ...n.sch, mark: true } })
       else if (i.op == "addReader" and CHSRC.contains(d))
         drop({ ...n, sch: { ...n.sch, cfg: n.sch.cfg.union(Set(i.peer)), mark: n.sch.key } })
@@ -1417,6 +1664,10 @@ module core {
       .union(if (o.f.forall(f => f.m.t != "Publication" or f.m.pub.src.dev == d or f.dst == f.m.pub.src.dev
                  or o.n.rg.exists(g => g.src == f.m.pub.src and g.rdr.dev == f.dst) or nodes.get(d).rg.exists(g => g.src == f.m.pub.src and g.rdr.dev == f.dst)))
              Set() else Set("relayServesUngranted"))
+    // P5, R-STR-10: no live chunk under a marked channel or an old key
+      .union(if (o.f.forall(f => f.m.t != "ChanChunk" or f.m.ch.flag != 1 or f.m.ch.src != keyOf(d, n)
+                 or (n.sch.key and not(n.sch.mark))))
+             Set() else Set("liveAfterMark"))
     // P12, R-CH-9: a publication reaches the application of a reader key at
     // most once in a generation
       .union(if (o.dl.forall(x => not(delivered.contains(x)) and delivered.forall(y => y.rdr != x.rdr or y.g != x.g or y.src != x.src or y.no != x.no)))
@@ -1498,6 +1749,11 @@ module core {
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Publication", peer: src, m: f.m }) }
   }
 
+  action deliverChunk(src: str, dst: str, t: str, sno: int, no: int, flag: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and f.m.ch.sno == sno and f.m.ch.no == no and f.m.ch.flag == flag)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
+  }
+
   // A node takes one input.
   action take(d: str, i: Input): bool = all {
     commit(d, react(d, nodes.get(d), i), Set(), Set()),
@@ -1512,7 +1768,7 @@ module core {
       intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
       sch: NOSCH, subs: Set(), rch: CHSRC.mapBy(c => NORCH),
       slots: ALL.mapBy(c => 0), nc: 0, held: CALLT.mapBy(t => 0), fl: CALLT.mapBy(t => NOFL),
-      rg: Set(), rw: CHSRC.mapBy(c => NORCH), rq: Set(), rj: Set() }, 1, 1),
+      rg: Set(), rw: CHSRC.mapBy(c => NORCH), rq: Set(), rj: Set(), cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(), rck: Set() }, 1, 1),
   }
 
   action init = all {
@@ -1564,6 +1820,12 @@ module core {
     nondet cs = CHSRC.oneOf()
     nondet ct = CALLT.oneOf()
     nondet act = Set(1, 2).oneOf()
+    nondet sm = Set(0, 1, 2).oneOf()
+    nondet so = Set("write", "credit", "end").oneOf()
+    nondet lo = Set("liveWrite", "liveEnd").oneOf()
+    nondet ro = Set("take", "fetch", "release").oneOf()
+    nondet oo = Set("openLive", "openStored").oneOf()
+    nondet pn = 1.to(MAX_NO).oneOf()
     // the owner names a device by the fingerprint of its key (L9)
     val fk = keyOf(fp, nodes.get(fp))
     any {
@@ -1584,7 +1846,12 @@ module core {
       all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "removeReader", peer: rd }) },
       take(d, { ...NOIN, row: "OpMember", op: "subscribe", peer: cs }),
       // calls
-      take(d, { ...NOIN, row: "OpMember", op: "invoke", peer: ct, v: act, init: clr }),
+      take(d, { ...NOIN, row: "OpMember", op: "invoke", peer: ct, v: act, init: clr, rights: sm }),
+      // streams
+      take(d, { ...NOIN, row: "OpMember", op: so, peer: rd }),
+      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: lo, v: pn }) },
+      take(d, { ...NOIN, row: "OpMember", op: ro, peer: cs, v: pn }),
+      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: oo, v: dep }) },
       take(d, { ...NOIN, row: "OpMember", op: "unsubscribe", peer: cs }),
       // the owner on the root device
       all { jr != NOJR,
@@ -1633,6 +1900,10 @@ module core {
       .union(advIk.map(k => { ...msg("IntroRequest"), ir: { ik: k, gen: 0, v: 0, key: ADVKEY, pres: true, ep: 1 } }))
       .union(advChan)
       .union(advCalls)
+      .union(ADVSRC.fold(Set(), (acc, c) =>
+         val k = if (c == ADV) ADVKEY else { dev: c, inc: 1, s: 1 }
+         acc.union(tuples(1.to(MAX_NO), 1.to(MAX_CH), Set(1, 3)).map(t =>
+           { ...msg("ChanChunk"), ch: { ...NOCH, src: k, sno: t._1, no: t._2, flag: t._3, body: 2 } }))))
       // a refusal is unsigned: any nonce for any call on the network (R-CALL-13)
       .union(net.filter(f => f.m.t == "Call").map(f => f.m.call).fold(Set(), (acc, c) =>
          acc.union(1.to(MAX_N).map(k => { ...msg("Refusal"), call: c, x: 1, no: k }))))
@@ -1651,14 +1922,14 @@ module core {
       acc.union(tuples(1.to(MAX_KG), ids, 1.to(MAX_NO + 1)).map(t =>
             { ...msg("KeyGrant"), gr: { src: k, g: 0, v: 0, cpNo: 0, kg: t._1, kid: t._2, floor: t._3, rdr: NOKEY, ep: 0 } }))
          .union(tuples(1.to(MAX_KG), ids, 1.to(MAX_NO), 0.to(MAX_DEPTH), Set(false, true)).map(t =>
-            { ...msg("Publication"), pub: { src: k, g: 0, v: 0, cpNo: 0, kg: t._1, kid: t._2, no: t._3, depth: t._4, clear: t._5, body: 2 } })))
+            { ...msg("Publication"), pub: { ...NOPUB, src: k, kg: t._1, kid: t._2, no: t._3, depth: t._4, clear: t._5, body: 2 } })))
 
   // Calls and nonce requests the adversary signs with the device and
   // presence keys it holds (R-CALL-4); filled for the receiver (advFit).
   val advCalls: Set[Msg] =
     COPIED.map(c => { dev: c, inc: 1, s: 1 }).union(Set(ADVKEY)).fold(Set(), (acc, k) =>
       acc.union(tuples(CALLT, 1.to(MAX_N), Set(1, 2), Set("dev", "pres")).map(t =>
-        { ...msg("Call"), call: { cmdr: k, tgt: t._1, nonce: t._2, g: 0, v: 0, cpNo: 0, ep: 0, act: t._3, sk: t._4, body: 2 } }))
+        { ...msg("Call"), call: { ...NOCALL, cmdr: k, tgt: t._1, nonce: t._2, act: t._3, sk: t._4, body: 2 } }))
        .union(CALLT.map(t => { ...msg("NonceRequest"), call: { ...NOCALL, cmdr: k, tgt: t } })))
 
   // Fill the generation fields of an object the adversary signs with the
@@ -1792,6 +2063,12 @@ module core {
   val callAuthentic = execd.forall(e => e.call.body == 1 or e.call.cmdr.dev == ADV or (COPIED.contains(e.call.cmdr.dev) and e.call.cmdr.inc == 1))
 
   val fairShare = not(broken.contains("fairShare"))
+  val orderBroken = not(broken.contains("orderBroken"))
+  val chunkBeyondCount = not(broken.contains("chunkBeyondCount"))
+  val liveAfterMark = not(broken.contains("liveAfterMark"))
+  // P14, R-STR-4: an ordered direction never holds more unspent credit
+  // than the bound, and a sender never runs below zero.
+  val creditBounded = DEVICES.forall(d => nodes.get(d).cs.forall(c => c.credOut >= 0 and c.credOut <= MAX_CH and c.credIn >= 0 and c.credIn <= MAX_CH))
   val relayServesUngranted = not(broken.contains("relayServesUngranted"))
   // P14, R-REL-4: a relay never holds more than the quotas.
   val quotaHolds = DEVICES.forall(d =>
@@ -1809,6 +2086,7 @@ module core {
     and grantToReaders and pubAfterRevoke and redelivered and keyOnlyReaders and pubAuthentic and windowHolds
     and execTwice and execWithoutRight and unnamedExecNothing and callAuthentic
     and fairShare and relayServesUngranted and quotaHolds and relayClean
+    and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
 
   // ------------------------------------------------- non-vacuity witnesses
   val witnessBus = not(seen.contains("busCreated"))
@@ -1821,4 +2099,7 @@ module core {
   val witnessExecuted = not(seen.contains("executed"))
   val witnessUnknown = not(seen.contains("outcomeUnknown"))
   val witnessRelayStored = not(seen.contains("relayStored"))
+  val witnessChunk = not(seen.contains("chunkTaken"))
+  val witnessLive = not(seen.contains("liveTaken"))
+  val witnessFetched = not(seen.contains("fetched"))
 }

@@ -107,24 +107,24 @@ the two lines, and a script checks it (Section 14.3).
 
 | ID | Axiom | Statement |
 | --- | --- | --- |
-| A1 | State machine | The core is a pure state machine. Its lists of events, effects, and interface operations are closed. Every event in every state has exactly one reaction. |
-| A2 | Safety by construction | Everything the bus permits is safe. No guarantee depends on an application, a person, or the transport. |
-| A3 | Boundary | The bus contains only what the core or a peer enforces, what needs no knowledge of the purpose of the group, and what every group of devices needs. |
-| A4 | Once | One mechanism for one job. One fact in one place. |
-| A5 | Authority | There is one Root, and it lives on one device. It alone decides who is a member. Only K1 and K2 together stand above it. The Root signs only after the owner has confirmed. |
-| A6 | Generation | Everything signed belongs to a root generation. A past generation has no force. Numbers only grow. An action is executed at most once. |
-| A7 | Direction | Dependencies run one way: Root, checkpoint, passport, channel key, message. The lower is verified against the upper, never the reverse. |
-| A8 | Intermediary | A relay and a transport have no rights. A relay stores only what it received from its author and decides nothing. A carrier outside the bus sees nothing but volume and timing. |
-| A9 | Numbers | Every size is bounded by the format, the core works in the memory it was given, and every number has a stated origin. |
-| A10 | Secrecy | Content is learned only by the readers the sender named, also against an adversary that records traffic and later obtains a quantum computer. |
-| A11 | Authenticity | A recipient knows which device created a message. A reader cannot pass its own content as the source's, and all readers of one message see the same content. |
-| A12 | Convergence | Nodes that received the same records in any order reach the same state. |
-| A13 | Contradiction | Two different objects of one author under one number stop the author and everything that rests on it. Only the one that stands above the author can bring it back. |
-| A14 | Damage limit | A compromised member does harm only within its rights and its quota, and discloses only what it still holds. |
-| A15 | Reliance | The core relies on the host alone: storage without rollback and with unrecoverable erasure, randomness, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The core never sees the private device keys. |
-| A16 | Upgradability | The signature algorithm and the protocol version can be changed without creating a new bus. |
-| A17 | Compatibility | A node accepts everything the format allows. Local limits bound only what the node itself creates. |
-| A18 | No dead ends | From every state of an honest node some sequence of inputs completes every operation the bus permits. No order of arrival leads to a refusal that stays. The one exception is a stop by a contradiction (A13). |
+| A1 | Determinism | The core is a deterministic state machine. The sets of input events, output effects, and interface operations are closed. For every pair (state, event) exactly one reaction is defined. |
+| A2 | Safety by construction | Every sequence of operations the bus permits preserves all its security properties. The only external source of trust is the owner's decisions on who is a member and with which rights. |
+| A3 | Boundary | The bus contains only mechanisms that the core or the node at the other end of a link enforces, that do not depend on the purpose of the group of devices, and that every group needs. |
+| A4 | Once | Every job is done by one mechanism. Every fact is defined in one place. |
+| A5 | Authority | A bus has one Root, placed on one device. Only the Root determines who is a member. The Root is replaced only by the recovery key. |
+| A6 | Generation | Every object signed by a member is bound to a root generation. Objects of past generations are invalid. Numbers strictly increase. An action is executed at most once. |
+| A7 | Direction of dependencies | The order of dependencies is: Root, checkpoint, passport, channel key, message. An object is verified only against objects above it. |
+| A8 | Intermediary | A relay and a transport cannot read, forge, or authorize the objects they carry. A relay stores only objects whose author signature it has verified. An observer outside the bus obtains only the volume and the timing of traffic. |
+| A9 | Boundedness | Every size is bounded by the format. The core works within the memory it was given. Every constant has a stated origin. Every message has exactly one byte representation. |
+| A10 | Confidentiality | Content is available only to the readers the sender named. The property holds against an adversary that records traffic and later obtains a quantum computer. |
+| A11 | Authenticity | A recipient determines unambiguously which device created a message. All readers of one message obtain the same content. A reply is bound to its call. |
+| A12 | Convergence | Nodes that processed the same set of records reach the same state whatever the order of processing. A proof of a contradiction propagates to all nodes. |
+| A13 | Contradiction | Two different objects of one author under one number stop the author and everything that depends on it. Only the one above the author can let it act again. |
+| A14 | Damage limit | A compromised member acts only within its rights and its quota and discloses only the data it holds. Keys are replaced periodically, and replaced keys are destroyed. |
+| A15 | Host assumptions | The core relies on the host alone. The host provides: atomic storage without rollback and with irreversible erasure, a source of randomness, time events, the operations on the device, presence, and root keys, and delivery of a frame whole or not at all. The private parts of these keys are not available to the core. The host obtains the person's confirmation for a signature. |
+| A16 | Upgradability | The signature algorithms of the Root and of devices and the protocol version are replaced without creating a new bus. |
+| A17 | Compatibility | A node treats as valid every object the format allows. When resources are short, a node answers with an explicit refusal and does not treat the object as invalid. |
+| A18 | No dead ends | From every reachable state of an honest node every permitted operation can be completed by some sequence of input events. No order of arrival leads to a permanent refusal. The one exception is a stop by a contradiction (A13). |
 
 ### 1.5. Capabilities
 

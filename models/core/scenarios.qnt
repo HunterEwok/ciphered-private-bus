@@ -7,7 +7,7 @@
 module scenarios {
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set(),
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
-              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, SUITES = Set(1, 2), MUTANT = "none").* from "./core"
+              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, SUITES = Set(1, 2), MUTANT = "none").* from "./core"
 
   val I = NOIN
 
@@ -224,4 +224,67 @@ module scenarios {
         val pa = nodes.get("a").own
         val nr = { ...nodes.get("r"), cands: Set(pa) }
         react("r", nr, { ...I, row: "OpRoot", op: "admitCand", pp: pa, key: pa.key, rights: FULL }).tags.contains("admitRefused"))
+
+  // The root device calls the target with the root key: nonce request,
+  // call, reply with the next nonce; a replayed call is refused and executes
+  // nothing; the next call uses the held nonce (R-CALL-5, R-CALL-6, R-CALL-13).
+  run callTest =
+    init
+      .then(take("r", { ...I, row: "OpNoBus", op: "createBus" }))
+      .then(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliver("r", "a", "LinkInit"))
+      .then(deliver("a", "r", "LinkReply"))
+      .then(deliverX("a", "r", "Get", 6))
+      .then(deliver("r", "a", "IntroHello"))
+      .then(deliver("r", "a", "BusKeys"))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliverX("a", "r", "Get", 4))
+      .then(deliver("r", "a", "SealClaim"))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliver("a", "r", "IntroRequest"))
+      .expect(nodes.get("r").jq.size() == 1 and safety)
+      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))
+      .expect(nodes.get("r").rop.kind == "admit")
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .expect(nodes.get("r").cp.no == 2)
+      .then(deliver("r", "a", "Checkpoint"))
+      .expect(nodes.get("a").obt.no == 2)
+      .then(deliverPage("a", "r", "Get", 0))
+      .then(deliverPage("a", "r", "Get", 1))
+      .then(deliverPage("r", "a", "Page", 0))
+      .then(deliverPage("r", "a", "Page", 1))
+      .expect(nodes.get("a").cp.no == 2)
+      .then(deliver("r", "a", "Passport"))
+      .expect(nodes.get("a").bus)
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(take("a", { ...I, row: "LinkDown", peer: "r" }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliverCtx("r", "a", "LinkInit", BUSCTX))
+      .then(deliverCtx("a", "r", "LinkReply", BUSCTX))
+      .expect(nodes.get("r").links.get("a").ctx == BUSCTX and nodes.get("a").links.get("r").ctx == BUSCTX)
+      .then(deliverHello("a", "r"))
+      .then(deliverHello("r", "a"))
+      .then(deliverGetKey("a", "r", "r"))
+      .then(deliverPp("r", "a", "r"))
+      .then(deliverHello("r", "a"))
+      .expect(nodes.get("r").links.get("a").done and nodes.get("a").links.get("r").done)
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .then(deliver("r", "a", "Call"))
+      .expect(execd.size() == 1)
+      .then(deliver("a", "r", "Reply"))
+      .expect(nodes.get("r").held.get("a") == 2 and nodes.get("r").fl.get("a").call.act == 0)
+      .then(deliver("r", "a", "Call"))
+      .expect(execd.size() == 1 and net.exists(f => f.m.t == "Refusal"))
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 2 }))
+      .then(deliverCallNonce("r", "a", 2))
+      .expect(execd.size() == 2)
+      .expect(safety)
 }

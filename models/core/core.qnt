@@ -61,6 +61,9 @@ module core {
   const MAX_KG: int         // channel key generations per source key
   const MAX_NO: int         // publication numbers per source key
   const MAX_DEPTH: int      // highest retention depth a source uses (R-CH-10)
+  const CALLT: Set[str]     // call targets (R-CALL-1)
+  const CMDRS: Set[str]     // devices the owner may name as commanders in a target's passport
+  const MAX_N: int          // nonce values a target issues per device key
   const SUITES: Set[int]    // suites a new instance may have (R-KEY-10); 3 is one only it knows
   const MUTANT: str         // "none", or the name of a deliberate defect (R-VER-2)
 
@@ -107,7 +110,7 @@ module core {
   type Link = { up: bool, init: bool, keyed: bool, ctx: int, done: bool, streams: bool, pstreams: bool,
                 lh: Msg, ans: bool, hs: int }
   // An operation of the root device waiting for the root key (R-CORE-2).
-  type Op = { kind: str, key: Key, rights: int, pres: bool, ik: int, pp: Pp }
+  type Op = { kind: str, key: Key, rights: int, pres: bool, ik: int, pp: Pp, cmd: Set[str] }
 
   // Channels (Section 9). A channel key is named by its generation and
   // `kid`: 1 for the key the source's core made, 2 for one the adversary made
@@ -130,12 +133,22 @@ module core {
   // Ghost: a channel key given to a reader key.
   type Got = { src: Key, kg: int, kid: int, rdr: Key }
 
+  // Calls (Section 10.2). Actions: 1 automatic, 2 of the confirmation class
+  // (R-CALL-4). `sk` is the signing key: "dev", "pres" or "root"; `body` 2
+  // is a body the adversary made. A nonce request is a call with nonce 0.
+  type Call = { cmdr: Key, tgt: str, nonce: int, g: int, v: int, cpNo: int, ep: int, act: int, sk: str, body: int }
+  // A call in flight at the commander (R-CALL-8, R-CALL-13): the call (nonce
+  // 0 while it waits for one), idempotent, events seen, retries made.
+  type Fl = { call: Call, idem: bool, age: int, rM: bool, rE: bool }
+  // Ghost: an executed call.
+  type Ex = { tgt: Key, call: Call }
+
   // One message kind per row of Table 12.3 that is a frame. Unused fields
   // keep their blank values.
   type Msg = {
     t: str, g: int, v: int, no: int, x: int, key: Key,
     pp: Pp, cp: Cp, page: Set[Pp], rc: Rc, hp: Hp, dp: Dp, cl: Claim, jr: Join, ir: IReq,
-    streams: bool, cpSeen: Cp, rcV: int, ctxs: Set[int], gr: Grant, pub: Pub, kr: KReq,
+    streams: bool, cpSeen: Cp, rcV: int, ctxs: Set[int], gr: Grant, pub: Pub, kr: KReq, call: Call,
   }
   type Frame = { src: str, dst: str, m: Msg }
 
@@ -171,6 +184,11 @@ module core {
     sch: SCh,              // own channel, at a source in CHSRC
     subs: Set[str],        // subscriptions (R-CH-17)
     rch: str -> RCh,       // per source: the subscribed channel
+    // calls (Section 10.2); slots and calls do not survive a reboot
+    slots: str -> int,     // target: nonce slot per commander device (0: none)
+    nc: int,               // target: nonces issued (stands for fresh randomness)
+    held: str -> int,      // commander: nonce held per target
+    fl: str -> Fl,         // commander: call in flight per target
     rk: Key,               // device key of the root device of the generation (R-MEM-17); its suite is the generation's (R-KEY-10)
   }
 
@@ -192,11 +210,13 @@ module core {
   val NOKR: KReq = { rdr: NOKEY, g: 0, v: 0, src: "", ep: 0 }
   val NOSCH: SCh = { kg: 0, no: 0, key: false, mark: false, cfg: Set(), todo: Set(), ret: Set(), depth: 0 }
   val NORCH: RCh = { kg: 0, kid: 0, has: false, hi: 0, floor: 0, depth: 0, ret: Set(), last: NOGR }
-  val NOOP: Op = { kind: "none", key: NOKEY, rights: 0, pres: false, ik: 0, pp: NOPP }
+  val NOCALL: Call = { cmdr: NOKEY, tgt: "", nonce: 0, g: 0, v: 0, cpNo: 0, ep: 0, act: 0, sk: "", body: 0 }
+  val NOFL: Fl = { call: NOCALL, idem: false, age: 0, rM: false, rE: false }
+  val NOOP: Op = { kind: "none", key: NOKEY, rights: 0, pres: false, ik: 0, pp: NOPP, cmd: Set() }
   val BLANK: Msg = {
     t: "", g: 0, v: 0, no: 0, x: 0, key: NOKEY,
     pp: NOPP, cp: NOCP, page: Set(), rc: NORC, hp: NOHP, dp: NODP, cl: NOCL, jr: NOJR, ir: NOIR,
-    streams: false, cpSeen: NOCP, rcV: 0, ctxs: Set(), gr: NOGR, pub: NOPUB, kr: NOKR,
+    streams: false, cpSeen: NOCP, rcV: 0, ctxs: Set(), gr: NOGR, pub: NOPUB, kr: NOKR, call: NOCALL,
   }
   pure def msg(t: str): Msg = { ...BLANK, t: t }
   val NOIN: Input = { row: "", peer: "", m: BLANK, init: false, streams: false, op: "", key: NOKEY, rights: 0, ik: 0, fail: false, jr: NOJR, pp: NOPP, v: 0, s: 0 }
@@ -222,6 +242,7 @@ module core {
   var history: Set[Cp]         // ghost: checkpoints the honest Roots issued
   var issued: Set[Pp]          // ghost: passports the honest Roots issued
   var named: Set[Key]          // ghost: device keys the owner named on a root device (fingerprint or invitation)
+  var execd: Set[Ex]           // ghost: calls executed
   var got: Set[Got]            // ghost: channel keys given to reader keys
   var delivered: Set[Dl]       // ghost: publications delivered
   var broken: Set[str]         // monitor: names of violated single-step properties
@@ -322,6 +343,7 @@ module core {
       rNext: 1, rCp: 0, rValid: Set(), rInv: Set(), jq: Set(), rop: NOOP,
       sch: { ...n.sch, key: false, mark: false, todo: Set(), ret: Set(), depth: 0 },
       rch: n.rch.keys().mapBy(c => NORCH),
+      slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
       // passports of the previous generation stay as candidates (R-MEM-18)
       cands: n.cache.union(n.cands).filter(x => x.key.dev != d),
       links: n.links.keys().mapBy(p => { ...n.links.get(p), done: false }) }
@@ -336,7 +358,8 @@ module core {
     val n2 = { ...n1, links: n1.links.keys().mapBy(p =>
       val l = n1.links.get(p)
       if (l.done and not(validPeer(n1, p))) { ...l, done: false } else l) }
-    val ch = chanOnCp(d, n, n2)
+    val ch0 = chanOnCp(d, n, n2)
+    val ch = { ...ch0, n: callsOnCp(ch0.n) }
     val f = sendAll(d, n2, { ...msg("Checkpoint"), cp: c })
       .union(if (not(isMember(d, n2))) sendAll(d, n2, { ...msg("Get"), x: 1, key: keyOf(d, n2) }) else Set())
     { ...out(ch.n, f.union(ch.f)), tags: if (wasMember and not(isMember(d, n2))) Set("revokedLearns") else Set() }
@@ -363,6 +386,7 @@ module core {
     { ...n, sch: { ...n.sch, ret: Set() }, rch: n.rch.keys().mapBy(c => { ...n.rch.get(c), ret: Set() }) }
   pure def persisted(n: Node): Node =
     { ...n, links: n.links.keys().mapBy(p => NOLINK), cache: Set(), obt: NOCP,
+      slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
       pages: pagesOf(n.cp), jq: Set(), cands: Set(), codes: Set(), fwd: Set(), rop: NOOP,
       intro: if (n.intro.kind == "inv") n.intro else NOINTRO, failed: false, resets: 0 }
 
@@ -373,7 +397,8 @@ module core {
       links: n.links.keys().mapBy(p => NOLINK),
       rNext: 1, rCp: 0, rValid: Set(), rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
       intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
-      sch: NOSCH, subs: Set(), rch: n.rch.keys().mapBy(c => NORCH) }
+      sch: NOSCH, subs: Set(), rch: n.rch.keys().mapBy(c => NORCH),
+      slots: n.slots.keys().mapBy(c => 0), nc: 0, held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL) }
 
   // The own sealing key claim (R-KEY-2).
   pure def ownClaim(d: str, n: Node): Claim = { key: keyOf(d, n), gen: n.gen, v: n.rv, ep: n.ep, sk: 1 }
@@ -440,11 +465,11 @@ module core {
   pure def rootComplete(d: str, n: Node): Out =
     val o = n.rop
     val n0 = { ...n, rop: NOOP }
-    val p = { gen: n.gen, v: n.rv, no: n.rNext, key: o.key, rights: o.rights, pres: o.pres, cmd: Set() }
+    val p = { gen: n.gen, v: n.rv, no: n.rNext, key: o.key, rights: o.rights, pres: o.pres, cmd: o.cmd }
     if (o.kind == "admit" and canIssue(n0, 1) and not(n0.stopped.contains(o.key)) and (o.key.s == n0.rk.s or MUTANT == "any_suite"))
       rootIssue(d, { ...n0, jq: n0.jq.filter(j => j.req.key != o.key) }, Set(p), Set(), n0.rInv.exclude(Set(o.ik)))
     else if (o.kind == "rights" and canIssue(n0, 1) and n0.rValid.contains(o.pp) and not(n0.stopped.contains(o.key)))
-      rootIssue(d, n0, Set({ ...p, key: o.pp.key, pres: o.pp.pres }), Set(o.pp), n0.rInv)
+      rootIssue(d, n0, Set({ ...p, key: o.pp.key, pres: o.pp.pres, cmd: o.cmd }), Set(o.pp), n0.rInv)
     else if (o.kind == "revoke" and canIssue(n0, 0) and n0.rValid.contains(o.pp) and o.pp.key.dev != d)
       rootIssue(d, n0, Set(), Set(o.pp), n0.rInv)
     else if (o.kind == "invite" and canIssue(n0, 0))
@@ -603,6 +628,135 @@ module core {
       and not(before.cache.union(Set(before.own)).exists(x => x.key.dev == c and srcValid(before, x.key))))
     out(n2, back.fold(Set(), (acc, c) => acc.union(sendDone(d, n2, keyReq(d, n2, c)))))
 
+  // ------------------------------------------------------------------ calls
+  // The owner names the commanders of a target in its passport (R-CALL-7).
+  pure def cmdFor(dev: str, v: int): Set[str] = if (CALLT.contains(dev) and v == 1) CMDRS else Set()
+  // The right of a call under the target's own passport (R-CALL-4): the
+  // root key has every right; otherwise a named commander, with the device
+  // key for an automatic action and the presence key for a confirmation one.
+  pure def callRight(n: Node, c: Call): bool =
+    if (c.sk == "root") c.cmdr.dev == n.rk.dev
+    else n.own.cmd.contains(c.cmdr.dev) and
+      (if (c.act == 1) c.sk == "dev" else c.sk == "pres" and passportOf(n, c.cmdr).exists(x => x.pres))
+  // The signature verifies (symbolically): a valid key of the generation's
+  // suite, the presence key only where the passport has one, the root key
+  // only on the root device.
+  pure def callSigOk(n: Node, c: Call): bool =
+    validKey(n, c.cmdr) and c.cmdr.s == n.rk.s
+      and (if (c.sk == "pres") passportOf(n, c.cmdr).exists(x => x.pres) else if (c.sk == "root") c.cmdr.dev == n.rk.dev else true)
+  // A target creates slots only for named commanders and the root device (R-CALL-7).
+  pure def mayCommand(n: Node, k: Key): bool = validKey(n, k) and (n.own.cmd.contains(k.dev) or k.dev == n.rk.dev)
+  pure def nonceMsg(k: Key, t: str, v: int): Msg = { ...msg("Nonce"), call: { ...NOCALL, cmdr: k, tgt: t }, x: v }
+
+  // The answer to a nonce request (R-CALL-7): the slot, created if needed.
+  pure def nonceAnswer(d: str, n: Node, p: str, k: Key): Out =
+    if (not(CALLT.contains(d)) or not(mayCommand(n, k))) drop(n)
+    else if (n.slots.get(k.dev) != 0) out(n, sendTo(d, n, p, nonceMsg(k, d, n.slots.get(k.dev))))
+    else if (n.nc >= MAX_N) drop(n)
+    else
+      val n2 = { ...n, nc: n.nc + 1, slots: n.slots.set(k.dev, n.nc + 1) }
+      out(n2, sendTo(d, n2, p, nonceMsg(k, d, n.nc + 1)))
+
+  // Row Call at the target (R-CALL-5, R-CALL-6, R-CALL-13): nonce, epoch,
+  // signature, then a fresh slot, the right, and execution at most once.
+  pure def onCall(d: str, n: Node, p: str, m: Msg): Out =
+    val c = m.call
+    if (not(CALLT.contains(d)) or c.tgt != d) drop(n)
+    else if (pairLow(n, m.g, m.no)) out(n, sendTo(d, n, p, { ...msg("Get"), x: 2 }))
+    else
+      val hi = pairHigh(d, n, p, m.g, m.no)
+      val slot = n.slots.get(c.cmdr.dev)
+      if (c.g != n.gen or c.v != n.rv) out(n, hi)
+      else if (slot == 0) { ...nonceAnswer(d, n, p, c.cmdr), f: nonceAnswer(d, n, p, c.cmdr).f.union(hi) }
+      else if (c.nonce != slot and MUTANT != "no_nonce") out(n, hi.union(sendTo(d, n, p, { ...msg("Refusal"), call: c, x: 1, no: slot })))
+      else if (not(ownEpoch(n, c.ep))) out(n, hi.union(sendTo(d, n, p, { ...msg("Refusal"), call: c, x: 2, cl: ownClaim(d, n) })))
+      else if (not(callSigOk(n, c)) or n.nc >= MAX_N) out(n, hi)
+      else
+        val n2 = if (MUTANT == "keep_slot") n else { ...n, nc: n.nc + 1, slots: n.slots.set(c.cmdr.dev, n.nc + 1) }
+        val code = if (callRight(n2, c) or MUTANT == "no_right") 0 else 1
+        { ...out(n2, hi.union(sendTo(d, n2, p, { ...msg("Reply"), call: c, x: code, no: n2.slots.get(c.cmdr.dev) }))),
+          tags: if (code == 0) Set("executed") else Set("noRight") }
+
+  // The target's passport, if the commander holds it.
+  pure def tgtPp(n: Node, t: str): Set[Pp] = n.cache.filter(x => x.key.dev == t and validKey(n, x.key))
+  pure def sendCall(d: str, n: Node, c: Call): Set[Frame] = sendDone(d, n, { ...msg("Call"), call: c, g: n.gen, no: n.cp.no })
+
+  // Invoke an action (R-CALL-4, R-CALL-8): one call in flight per target;
+  // the signing key is chosen from the target's passport.
+  pure def invoke(d: str, n: Node, t: str, act: int, idem: bool): Out =
+    val tp = tgtPp(n, t)
+    val named = tp.exists(x => x.cmd.contains(d))
+    val sk = if (named and act == 1) "dev" else if (named and n.own.pres) "pres" else if (isRootDev(d, n)) "root" else ""
+    if (not(CALLT.contains(t)) or t == d or n.fl.get(t).call.act != 0 or tp == Set() or sk == "") { ...drop(n), tags: Set("callRefused") }
+    else
+      val tk = tp.fold(NOKEY, (a, x) => x.key)
+      val c0 = { cmdr: keyOf(d, n), tgt: t, nonce: 0, g: n.gen, v: n.rv, cpNo: n.cp.no, ep: claimEp(n, tk), act: act, sk: sk, body: 1 }
+      if (c0.ep == 0) out({ ...n, fl: n.fl.set(t, { ...NOFL, call: c0, idem: idem }) }, sendDone(d, n, { ...msg("Get"), x: 4, key: tk }))
+      else if (n.held.get(t) != 0)
+        val c = { ...c0, nonce: n.held.get(t) }
+        out({ ...n, held: n.held.set(t, 0), fl: n.fl.set(t, { ...NOFL, call: c, idem: idem }) }, sendCall(d, n, c))
+      else out({ ...n, fl: n.fl.set(t, { ...NOFL, call: c0, idem: idem }) }, sendDone(d, n, { ...msg("NonceRequest"), call: c0 }))
+
+  // A call that waited for the target's sealing key claim continues (R-CALL-8).
+  pure def callsResume(d: str, n: Node): Out =
+    val ts = n.fl.keys().filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).call.ep == 0
+                                    and claimEp(n, tgtPp(n, t).fold(NOKEY, (a, x) => x.key)) > 0)
+    val n2 = { ...n, fl: n.fl.keys().mapBy(t => if (ts.contains(t)) { ...n.fl.get(t), call: { ...n.fl.get(t).call, ep: claimEp(n, tgtPp(n, t).fold(NOKEY, (a, x) => x.key)) } } else n.fl.get(t)) }
+    out(n2, ts.fold(Set(), (acc, t) => acc.union(sendDone(d, n2, { ...msg("NonceRequest"), call: n2.fl.get(t).call }))))
+
+  // Row Nonce at the commander (R-CALL-8).
+  pure def onNonce(d: str, n: Node, m: Msg): Out =
+    val t = m.call.tgt
+    if (not(CALLT.contains(t)) or m.call.cmdr != keyOf(d, n) or m.x == 0) drop(n)
+    else
+      val f = n.fl.get(t)
+      val tk = tgtPp(n, t).fold(NOKEY, (a, x) => x.key)
+      if (f.call.act != 0 and f.call.nonce == 0 and claimEp(n, tk) > 0)
+        val c = { ...f.call, nonce: m.x, ep: claimEp(n, tk) }
+        out({ ...n, fl: n.fl.set(t, { ...f, call: c }) }, sendCall(d, n, c))
+      else if (f.call.act == 0) drop({ ...n, held: n.held.set(t, m.x) })
+      else drop(n)
+
+  // Row Reply (R-CALL-9, R-CALL-10): only for the call in flight, only from
+  // a valid target.
+  pure def onReply(d: str, n: Node, m: Msg): Out =
+    val t = m.call.tgt
+    if (not(CALLT.contains(t)) or n.fl.get(t).call != m.call or m.call.nonce == 0 or tgtPp(n, t) == Set()) drop(n)
+    else { ...drop({ ...n, fl: n.fl.set(t, NOFL), held: n.held.set(t, m.no) }), tags: Set("replied") }
+
+  // Row Refusal (R-CALL-13): a hint; one automatic retry per kind, after a
+  // mismatch only for an idempotent automatic call, after a stale epoch for
+  // any automatic call with the same nonce.
+  pure def onRefusal(d: str, n: Node, m: Msg): Out =
+    val t = m.call.tgt
+    val f = if (CALLT.contains(t)) n.fl.get(t) else NOFL
+    if (not(CALLT.contains(t)) or f.call != m.call or m.call.nonce == 0) drop(n)
+    else if (m.x == 1 and f.idem and not(f.rM) and f.call.act == 1 and m.no != 0)
+      val c = { ...f.call, nonce: m.no }
+      out({ ...n, fl: n.fl.set(t, { ...f, call: c, rM: true }) }, sendCall(d, n, c))
+    else if (m.x == 2 and m.cl.key.dev == t and validKey(n, m.cl.key) and m.cl.gen == n.gen and m.cl.v == n.rv and m.cl.ep > claimEp(n, m.cl.key))
+      val n2 = { ...n, claims: n.claims.filter(k => k.key != m.cl.key).union(Set(m.cl)) }
+      if (not(f.rE) and f.call.act == 1 or MUTANT == "retry_conf" and not(f.rE))
+        val c = { ...f.call, ep: m.cl.ep }
+        out({ ...n2, fl: n2.fl.set(t, { ...f, call: c, rE: true }) }, sendCall(d, n2, c))
+      else drop(n2)
+    else drop(n)
+
+  // "Reset nonces" (R-CALL-8): slots erased; calls in flight since the
+  // previous event end, the outcome unknown if sent; idle held nonces go.
+  pure def callsOnReset(n: Node): Out =
+    val ended = n.fl.keys().filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).age >= 1)
+    val n2 = { ...n, slots: n.slots.keys().mapBy(c => 0),
+               fl: n.fl.keys().mapBy(t => if (ended.contains(t)) NOFL else if (n.fl.get(t).call.act != 0) { ...n.fl.get(t), age: 1 } else NOFL),
+               held: n.held.keys().mapBy(t => if (n.fl.get(t).call.act != 0 and not(ended.contains(t))) n.held.get(t) else 0) }
+    { ...drop(n2), tags: if (ended.exists(t => n.fl.get(t).call.nonce != 0)) Set("outcomeUnknown") else Set() }
+
+  // A checkpoint ends calls to targets no longer valid and erases the slots
+  // of devices that stopped being commanders (R-CALL-7, R-CALL-8).
+  pure def callsOnCp(n: Node): Node =
+    { ...n, fl: n.fl.keys().mapBy(t => if (tgtPp(n, t) == Set()) NOFL else n.fl.get(t)),
+            slots: n.slots.keys().mapBy(c => if (n.cache.union(Set(n.own)).exists(x => x.key.dev == c and mayCommand(n, x.key))) n.slots.get(c) else 0) }
+
   // -------------------------------------------------------------- reactions
   // The rules of every cell of Table 12.3, compared with the table by
   // tools/spec/check_core_table.py. A cell not listed here is not reachable
@@ -672,7 +826,7 @@ module core {
     val known = n.claims.filter(k => k.key == c.key)
     if (c.gen != n.gen or c.v != n.rv or not(validKey(n, c.key) or (not(isMember(d, n)) and c.key.dev == n.rk.dev))) drop(n)
     else if (known.forall(k => c.ep > k.ep))
-      drop({ ...n, claims: n.claims.exclude(known).union(Set(c)) })
+      callsResume(d, { ...n, claims: n.claims.exclude(known).union(Set(c)) })
     else if (known.exists(k => k.ep == c.ep and k.sk != c.sk))
       stopKey(d, n, { key: c.key, gen: c.gen, v: c.v })
     else drop(n)
@@ -845,14 +999,15 @@ module core {
     else if (col == "NotMember")
       // a node that does not know the suite of the root key asks for no
       // passport and no checkpoint (R-KEY-10)
-      if (knows(n, n.rk.s)) out(n, relink.union(rehello).union(pages).union(sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) })))
+      if (knows(n, n.rk.s)) out(callsOnReset(n).n, relink.union(rehello).union(pages).union(sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) })))
       else out(n, relink.union(rehello))
     else if (col == "Member")
       // a pairing code held as an acceptor expires at the second event
       val n2 = { ...n, resets: if (n.codes != Set()) n.resets + 1 else 0 }
       val n3 = if (n2.resets >= 2) { ...n2, codes: Set(), resets: 0 } else n2
       val cands = if (isRootDev(d, n) and n.rNext <= 1) sendDone(d, n, { ...msg("Get"), x: 7 }) else Set()
-      out(n3, relink.union(rehello).union(pages).union(cands).union(pendingReqs(d, n)))
+      val cr = callsOnReset(n3)
+      { ...out(cr.n, relink.union(rehello).union(pages).union(cands).union(pendingReqs(d, n))), tags: cr.tags }
     else out(n, relink.union(rehello))
 
   pure def onRotate(d: str, n: Node): Out =
@@ -952,6 +1107,11 @@ module core {
       else if (r == "DeviceProof") (if (m.dp.gen == n.gen and m.dp.v == n.rv) stopKey(d, n, m.dp) else drop(n))
       else if (r == "SealClaim") onClaim(d, n, m.cl)
       else if (r == "KeyRequest" and mem) onKeyRequest(d, n, p, m.kr)
+      else if (r == "NonceRequest" and mem) nonceAnswer(d, n, p, m.call.cmdr)
+      else if (r == "Call" and mem) onCall(d, n, p, m)
+      else if (r == "Nonce" and mem) onNonce(d, n, m)
+      else if (r == "Reply" and mem) onReply(d, n, m)
+      else if (r == "Refusal" and mem) onRefusal(d, n, m)
       else if (r == "KeyGrant" and mem) onGrant(d, n, p, m)
       else if (r == "Publication" and mem) onPub(d, n, p, m)
       else if (r == "IntroRequest" and mem) onIntroRequest(d, n, p, m.ir, i.fail == false)
@@ -999,6 +1159,8 @@ module core {
       // channels (Table 12.2): publish with depth v, clearing when `init`;
       // ask for a new key; change the configured readers; subscribe
       else if (i.op == "publish") publish(d, n, i.v, i.init)
+      // invoke action v on target `peer`, idempotent when `init` (R-CALL-3)
+      else if (i.op == "invoke") invoke(d, n, i.peer, i.v, i.init)
       else if (i.op == "newKey" and CHSRC.contains(d) and n.sch.key) drop({ ...n, sch: { ...n.sch, mark: true } })
       else if (i.op == "addReader" and CHSRC.contains(d))
         drop({ ...n, sch: { ...n.sch, cfg: n.sch.cfg.union(Set(i.peer)), mark: n.sch.key } })
@@ -1019,15 +1181,15 @@ module core {
         // a pairing code needs the fingerprint the owner gives; an open
         // invitation stands in for it (R-JOIN-6, R-JOIN-9)
         if (n.jq.contains(i.jr) and (n.rInv.contains(i.jr.req.ik) or i.key == i.jr.req.key or MUTANT == "no_fingerprint"))
-          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.jr.req.key, rights: i.rights, pres: i.jr.req.pres, ik: i.jr.req.ik } })
+          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.jr.req.key, rights: i.rights, pres: i.jr.req.pres, ik: i.jr.req.ik, cmd: cmdFor(i.jr.req.key.dev, i.v) } })
         else { ...drop(n), tags: Set("admitRefused") }
       else if (i.op == "decline") drop({ ...n, jq: n.jq.exclude(Set(i.jr)) })
       else if (i.op == "admitCand")
         if (n.cands.contains(i.pp) and i.key == i.pp.key and not(validKey(n, i.pp.key)) and (i.pp.key.s == n.rk.s or MUTANT == "any_suite"))
-          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.pp.key, rights: i.rights, pres: i.pp.pres } })
+          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.pp.key, rights: i.rights, pres: i.pp.pres, cmd: cmdFor(i.pp.key.dev, i.v) } })
         else { ...drop(n), tags: Set("admitRefused") }
       else if (i.op == "rights" and n.rValid.contains(i.pp))
-        drop({ ...n, rop: { ...NOOP, kind: "rights", pp: i.pp, rights: i.rights } })
+        drop({ ...n, rop: { ...NOOP, kind: "rights", pp: i.pp, rights: i.rights, cmd: cmdFor(i.pp.key.dev, i.v) } })
       else if (i.op == "revoke" and n.rValid.contains(i.pp) and i.pp.key.dev != d)
         drop({ ...n, rop: { ...NOOP, kind: "revoke", pp: i.pp } })
       else if (i.op == "invite") drop({ ...n, rop: { ...NOOP, kind: "invite", ik: i.ik } })
@@ -1055,6 +1217,17 @@ module core {
   pure def grantsOf(d: str, o: Out): Set[Got] =
     o.f.filter(f => f.m.t == "KeyGrant" and f.m.gr.src == keyOf(d, o.n))
       .map(f => { src: f.m.gr.src, kg: f.m.gr.kg, kid: f.m.gr.kid, rdr: f.m.gr.rdr })
+  // Calls an honest target executes in one reaction: its replies with code 0.
+  pure def execsOf(d: str, o: Out): Set[Ex] =
+    o.f.filter(f => f.m.t == "Reply" and f.m.x == 0 and f.m.call.tgt == d).map(f => { tgt: keyOf(d, o.n), call: f.m.call })
+  // Call properties of one reaction of an honest target d.
+  def callProblems(d: str, o: Out): Set[str] =
+    val ex = execsOf(d, o)
+    // P10, R-CALL-5: one nonce of a target executes at most one action
+    Set().union(if (ex.forall(e => execd.forall(x => x.tgt != e.tgt or x.call.nonce != e.call.nonce))) Set() else Set("execTwice"))
+    // A1, R-CALL-4: an executed call has the right under the target's passport
+      .union(if (ex.forall(e => callRight(o.n, e.call))) Set() else Set("execWithoutRight"))
+
   // Channel properties of one reaction of an honest node d.
   def chanProblems(d: str, o: Out): Set[str] =
     val n = o.n
@@ -1085,11 +1258,12 @@ module core {
   action commitOut(d: str, o: Out, extraNet: Set[Frame], extraBad: Set[str]): bool = all {
     nodes' = nodes.set(d, o.n),
     net' = net.union(o.f).union(extraNet),
-    broken' = broken.union(o.bad).union(extraBad).union(stepProblems(d, nodes.get(d), o.n)).union(chanProblems(d, o)),
+    broken' = broken.union(o.bad).union(extraBad).union(stepProblems(d, nodes.get(d), o.n)).union(chanProblems(d, o)).union(callProblems(d, o)),
     seen' = seen.union(o.tags),
     history' = if (o.tags.contains("issue")) history.union(Set(o.n.cp)) else history,
     issued' = if (o.tags.contains("issue")) issued.union(o.n.cp.valid.filter(x => x.no >= nodes.get(d).rNext or nodes.get(d).gen != o.n.gen)) else issued,
     got' = got.union(grantsOf(d, o)),
+    execd' = execd.union(execsOf(d, o)),
     delivered' = delivered.union(o.dl),
   }
 
@@ -1132,6 +1306,14 @@ module core {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "RootChange" and f.m.rc.gen == g)
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "RootChange", peer: src, m: f.m }) }
   }
+  action deliverCallNonce(src: str, dst: str, k: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Call" and f.m.call.nonce == k)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Call", peer: src, m: f.m }) }
+  }
+  action deliverClaim(src: str, dst: str, who: str): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "SealClaim" and f.m.cl.key.dev == who)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "SealClaim", peer: src, m: f.m }) }
+  }
   action deliverNo(src: str, dst: str, no: int): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Publication" and f.m.pub.no == no)
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Publication", peer: src, m: f.m }) }
@@ -1149,7 +1331,8 @@ module core {
       halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false,
       links: ALL.mapBy(p => NOLINK), rNext: 1, rCp: 0, rValid: Set(), rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
       intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
-      sch: NOSCH, subs: Set(), rch: CHSRC.mapBy(c => NORCH) }, 1, 1),
+      sch: NOSCH, subs: Set(), rch: CHSRC.mapBy(c => NORCH),
+      slots: ALL.mapBy(c => 0), nc: 0, held: CALLT.mapBy(t => 0), fl: CALLT.mapBy(t => NOFL) }, 1, 1),
   }
 
   action init = all {
@@ -1161,6 +1344,7 @@ module core {
     history' = Set(),
     issued' = Set(),
     got' = Set(),
+    execd' = Set(),
     delivered' = Set(),
     named' = DEVICES.map(d => { dev: d, inc: 1, s: 1 }).union(Set(ADVKEY)),
     broken' = Set(),
@@ -1198,6 +1382,8 @@ module core {
     nondet clr = Set(true, false).oneOf()
     nondet rd = ALL.exclude(Set(d)).oneOf()
     nondet cs = CHSRC.oneOf()
+    nondet ct = CALLT.oneOf()
+    nondet act = Set(1, 2).oneOf()
     // the owner names a device by the fingerprint of its key (L9)
     val fk = keyOf(fp, nodes.get(fp))
     any {
@@ -1217,17 +1403,19 @@ module core {
       all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "addReader", peer: rd }) },
       all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "removeReader", peer: rd }) },
       take(d, { ...NOIN, row: "OpMember", op: "subscribe", peer: cs }),
+      // calls
+      take(d, { ...NOIN, row: "OpMember", op: "invoke", peer: ct, v: act, init: clr }),
       take(d, { ...NOIN, row: "OpMember", op: "unsubscribe", peer: cs }),
       // the owner on the root device
       all { jr != NOJR,
-            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights }), Set(), Set()),
+            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights, v: v }), Set(), Set()),
             named' = if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk)),
             ikNext' = ikNext, advIk' = advIk, rcs' = rcs },
       all { jr != NOJR, take(d, { ...NOIN, row: "OpRoot", op: "decline", jr: jr }) },
       all { c != NOPP,
-            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights }), Set(), Set()),
+            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights, v: v }), Set(), Set()),
             named' = named.union(Set(fk)), ikNext' = ikNext, advIk' = advIk, rcs' = rcs },
-      all { x != NOPP, take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights }) },
+      all { x != NOPP, take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights, v: v }) },
       all { x != NOPP, take(d, { ...NOIN, row: "OpRoot", op: "revoke", pp: x }) },
       all { ikNext < MAX_IK, commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "invite", ik: ikNext + 1 }), Set(), Set()),
             ikNext' = ikNext + 1, advIk' = advIk, rcs' = rcs, named' = named },
@@ -1264,6 +1452,10 @@ module core {
       .union(COPIED.map(c => { ...msg("SealClaim"), cl: { key: { dev: c, inc: 1, s: 1 }, gen: 0, v: 0, ep: 1, sk: 2 } }))
       .union(advIk.map(k => { ...msg("IntroRequest"), ir: { ik: k, gen: 0, v: 0, key: ADVKEY, pres: true, ep: 1 } }))
       .union(advChan)
+      .union(advCalls)
+      // a refusal is unsigned: any nonce for any call on the network (R-CALL-13)
+      .union(net.filter(f => f.m.t == "Call").map(f => f.m.call).fold(Set(), (acc, c) =>
+         acc.union(1.to(MAX_N).map(k => { ...msg("Refusal"), call: c, x: 1, no: k }))))
       .union(Set({ ...msg("LinkInit"), ctxs: Set(BUSCTX).union(advIk.map(k => codeCtx(k))) },
                  { ...msg("LinkReply"), ctxs: Set(BUSCTX).union(advIk.map(k => codeCtx(k))) }))
 
@@ -1281,6 +1473,14 @@ module core {
          .union(tuples(1.to(MAX_KG), ids, 1.to(MAX_NO), 0.to(MAX_DEPTH), Set(false, true)).map(t =>
             { ...msg("Publication"), pub: { src: k, g: 0, v: 0, cpNo: 0, kg: t._1, kid: t._2, no: t._3, depth: t._4, clear: t._5, body: 2 } })))
 
+  // Calls and nonce requests the adversary signs with the device and
+  // presence keys it holds (R-CALL-4); filled for the receiver (advFit).
+  val advCalls: Set[Msg] =
+    COPIED.map(c => { dev: c, inc: 1, s: 1 }).union(Set(ADVKEY)).fold(Set(), (acc, k) =>
+      acc.union(tuples(CALLT, 1.to(MAX_N), Set(1, 2), Set("dev", "pres")).map(t =>
+        { ...msg("Call"), call: { cmdr: k, tgt: t._1, nonce: t._2, g: 0, v: 0, cpNo: 0, ep: 0, act: t._3, sk: t._4, body: 2 } }))
+       .union(CALLT.map(t => { ...msg("NonceRequest"), call: { ...NOCALL, cmdr: k, tgt: t } })))
+
   // Fill the generation fields of an object the adversary signs with the
   // generation of the receiver: every generation is open to it.
   pure def advFit(m: Msg, n: Node): Msg =
@@ -1288,6 +1488,8 @@ module core {
     else if (m.t == "IntroRequest" and m.ir.gen == 0) { ...m, ir: { ...m.ir, gen: n.gen, v: n.rv } }
     else if (m.t == "KeyGrant" and m.gr.g == 0)
       { ...m, g: n.gen, no: n.cp.no, gr: { ...m.gr, g: n.gen, v: n.rv, cpNo: n.cp.no, rdr: n.own.key, ep: n.ep } }
+    else if (m.t == "Call" and m.call.g == 0)
+      { ...m, g: n.gen, no: n.cp.no, call: { ...m.call, g: n.gen, v: n.rv, cpNo: n.cp.no, ep: n.ep } }
     else if (m.t == "Publication" and m.pub.g == 0)
       { ...m, g: n.gen, no: n.cp.no, pub: { ...m.pub, g: n.gen, v: n.rv, cpNo: n.cp.no } }
     else m
@@ -1327,7 +1529,7 @@ module core {
     nondet k = 1.to(MAX_IK).oneOf()
     all { k <= ikNext, not(advIk.contains(k)),
           nodes' = nodes, net' = net, broken' = broken, seen' = seen, history' = history, issued' = issued,
-          got' = got, delivered' = delivered,
+          got' = got, delivered' = delivered, execd' = execd,
           ikNext' = ikNext, advIk' = advIk.union(Set(k)), rcs' = rcs, named' = named }
   }
 
@@ -1402,9 +1604,17 @@ module core {
   // answer to a new hello, one answer to a repeat).
   val helloEnds = DEVICES.forall(d => nodes.get(d).links.keys().forall(q => nodes.get(d).links.get(q).hs <= 3))
 
+  val execTwice = not(broken.contains("execTwice"))
+  val execWithoutRight = not(broken.contains("execWithoutRight"))
+  // A1, R-CALL-7: a device the owner did not name as a commander executes
+  // nothing; a body the adversary made executes only under a key it holds.
+  val unnamedExecNothing = execd.forall(e => e.call.cmdr.dev != ADV or CMDRS.contains(ADV))
+  val callAuthentic = execd.forall(e => e.call.body == 1 or e.call.cmdr.dev == ADV or (COPIED.contains(e.call.cmdr.dev) and e.call.cmdr.inc == 1))
+
   val safety = helloEnds and oneColumn and noRollback and haltIsSticky and haltedIsInert and stopIsSticky
     and currentGeneration and onlyNamedMembers and stoppedNeverValid and cacheConsistent
     and grantToReaders and pubAfterRevoke and redelivered and keyOnlyReaders and pubAuthentic and windowHolds
+    and execTwice and execWithoutRight and unnamedExecNothing and callAuthentic
 
   // ------------------------------------------------- non-vacuity witnesses
   val witnessBus = not(seen.contains("busCreated"))
@@ -1414,4 +1624,6 @@ module core {
   val witnessHello = not(seen.contains("helloDone"))
   val witnessDelivered = not(seen.contains("delivered"))
   val witnessKeyTaken = not(seen.contains("keyTaken"))
+  val witnessExecuted = not(seen.contains("executed"))
+  val witnessUnknown = not(seen.contains("outcomeUnknown"))
 }

@@ -36,8 +36,10 @@ here. The references cited in this appendix are listed in Section 16 of the requ
   key of the suite and `Sig` a signature of the suite: 65 and 64 bytes in the classical suite, 1312
   and 2420 in the post-quantum one. The root key, the device, user-presence, stream, and
   introduction keys, and every signature but that of the recovery key are of the suite. An object
-  in which one of them has another algorithm than the root key of its generation is rejected. The
-  byte sizes in the tables are those of the classical suite; Section B.9 gives both.
+  in which one of them has another algorithm than the root key of the generation the object names is
+  rejected, as one whose signature does not verify (R-KEY-10). `first_root_key` of `BusKeys` is the
+  root key of generation 1 and is of the suite of generation 1 in every generation. The byte sizes in
+  the tables and under them are those of the classical suite; Section B.9 gives both.
 - A signature of either suite covers the same bytes. An ECDSA signature is taken over their
   SHA-256 and is carried as `r || s` with low `s` (R-FMT-8). An ML-DSA signature is `ML-DSA.Sign`
   of [FIPS204] over these bytes as the message, with the empty context string.
@@ -359,7 +361,7 @@ An envelope `[body, sig]`, signed by the acceptor, label `cpb join request v1` (
 | 2 | `acceptor` | bstr(32) | 35 | |
 | 3 | `gen` | uint | ≤ 6 | |
 | 4 | `cp_no` | uint | ≤ 6 | The acceptor's checkpoint |
-| 5 | `request` | bstr | ≤ 1671 | The encoded `IntroRequest` envelope the acceptor received (Section B.11) |
+| 5 | `request` | bstr | ≤ 1671; ≤ 12486 in the post-quantum suite | The encoded `IntroRequest` envelope the acceptor received (Section B.11) |
 
 The Root accepts a join request only of its current generation and only from a valid member; the pair
 (`gen`, `cp_no`) is handled as on every message that carries one (R-MEM-6). The join request does not
@@ -950,7 +952,7 @@ acceptor presents.
 | 40 | `IntroHello` | Acceptor to joiner, pairing code only | An envelope `[body, sig]`, signed by the introduction key, label `cpb intro hello v1`. Body: 1 `bus` bstr(32); 2 `gen` uint |
 | 41 | `IntroRequest` | Device to acceptor | An envelope `[body, sig]`, signed by the introduction key, label `cpb intro request v1`; fields below |
 | 42 | `IntroAbort` | Acceptor to device | 1 `code` uint: 1 signature invalid, 2 the bus is at another generation, 3 the introduction is not open at this acceptor |
-| 43 | `BusKeys` | Member to device | 1 `bus` bstr(32); 2 `recovery_key` Key, SLH-DSA-SHA2-128s; 3 `first_root_key` SuiteKey; 4 `first_root_device` bstr(32). The answer to `Get` with `what` = 6 |
+| 43 | `BusKeys` | Member to device | 1 `bus` bstr(32); 2 `recovery_key` Key, SLH-DSA-SHA2-128s; 3 `first_root_key` SuiteKey, of the suite of generation 1; 4 `first_root_device` bstr(32). The answer to `Get` with `what` = 6 |
 
 The `IntroRequest` body:
 
@@ -985,7 +987,7 @@ key, or another generation.
 | 2 | A link comes up between the acceptor and the joiner. The joiner sends `Get` for the bus keys under the code context, which puts the link into that context at the acceptor (Section B.4). The acceptor sends `IntroHello`, and sends it again on every repeated `Get` for the bus keys, so a lost one arrives with the next. The joiner verifies it with its introduction key and so learns `bus` and `gen` | A link comes up between the device and any member, in the bus context: the device knows the bus identifier |
 | 3 | The device asks with `Get` for the bus keys, the latest root change record, the checkpoint and its pages, and the passport and sealing key claim of the root device, and verifies them (R-JOIN-2) | The same |
 | 4 | The device sends `IntroRequest` | The same |
-| 5 | The acceptor checks, in this order, that the signature verifies, that `gen` is its own generation, and that `intro_key` is the key of a code its application gave it; at the first check that fails it answers `IntroAbort` with that code | The same, where the third check is that the fingerprint of `intro_key` is in the `invites` of its checkpoint |
+| 5 | The acceptor checks, in this order, that `gen` is its own generation, that the signature verifies, and that `intro_key` is the key of a code its application gave it; at the first check that fails it answers `IntroAbort` with that code: 2, 1, or 3. A request whose `enc` has a length outside the range of the suite is dropped as malformed | The same, where the third check is that the fingerprint of `intro_key` is in the `invites` of its checkpoint |
 | 6 | The acceptor puts the request into a `JoinRequest`, signs it, and sends it to the Root directly or through a relay | The same |
 | 7 | The core of the root device makes the checks of R-JOIN-11 and reports the request to its application. The owner admits it with the fingerprint, rights, and permits, or declines | The same, without a fingerprint |
 | 8 | The Root issues the passport and a checkpoint that admits the device. The device asks for its own passport with `Get` (rule 4), verifies it, erases the introduction, and sends its sealing key claim | The same; the checkpoint no longer lists the invitation |
@@ -997,8 +999,9 @@ key, or another generation.
    `first_root_key`, `recovery_key`, and `first_root_device` (R-FMT-9). The current root key travels
    in no message of the introduction: only a record signed by the recovery key names it. If the
    latest root change record has a higher generation than the device was given, the device reports
-   that the introduction is closed (R-JOIN-2). This is the only way a device concludes by itself that
-   an introduction is closed, and it rests on a record it has verified.
+   that the introduction is closed (R-JOIN-2), and likewise if the root key of the generation it was
+   given is not of the algorithm of its own device key. These are the only ways a device concludes by
+   itself that an introduction is closed, and both rest on a key it has verified.
 2. An `IntroHello` and an `IntroRequest` carry no fresh value. Replaying either gives the replayer only
    open objects of the bus, or a second copy of a request for the same device key, which the Root
    treats as the same request.
@@ -1028,7 +1031,7 @@ key, or another generation.
 
 ### Notes
 
-1. The checkpoint lists a fingerprint, not the public key: 32 bytes instead of 70, and the key is in
+1. The checkpoint lists a fingerprint, not the public key: 32 bytes instead of 65 or 1312, and the key is in
    every message that needs it.
 2. The rights travel in no message. The owner sets them at the admission, so nobody between the owner
    and the Root can change them.

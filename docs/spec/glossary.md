@@ -314,8 +314,8 @@ A halted target does not answer with a refusal or a result code; it answers with
 | Device name | `NAME_MAX` | 64 bytes |
 | Key fingerprint length | `FINGERPRINT_LEN` | 32 |
 | Admission fingerprint length | `ADMISSION_FINGERPRINT_LEN` | 33 |
-| Pairing code length | `PAIRING_CODE_LEN` | 65 |
-| Invitation length | `INVITATION_LEN` | 69 |
+| Pairing code length | `PAIRING_CODE_LEN` | 66 |
+| Invitation length | `INVITATION_LEN` | 70 |
 | Open invitations in a checkpoint | `INVITES_MAX` | 32 |
 | Pages in a checkpoint | `PAGES_MAX` | 128 |
 | Passport numbers in a page | `PAGE_ENTRIES` | 256 |

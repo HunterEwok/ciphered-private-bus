@@ -1,18 +1,60 @@
 Passport, 129 permits                    encoder refused
 Get root change with device              rejected
-Command lossy with credit                rejected
+Get passport by number 0                 rejected
+Command lossy from the target with credit rejected
+Command ordered from the target without credit rejected
+Command with one mode                    rejected
 Refusal code 1 with nonce                rejected
 Hello version 0                          rejected
-JoinSealed with SLH signature            rejected
-Reply ct 36 bytes                        rejected
-PairSealed ct 292 bytes                  rejected
+Hello version 65536                      rejected
+Hello without the streams field          rejected
+Hello without the record identifiers     rejected
+LinkInit with a context field            rejected
+LinkInit with an extension field         rejected
+Auth with an extension field             rejected
+IntroSealed with SLH signature           rejected
+IntroSealed without signature            rejected
+Reply ct 18 bytes                        rejected
 Publication with SLH signature           rejected
-Unknown critical field 9 in Hello        rejected
+Publication with chunk count 0           rejected
+Unknown critical field 10 in Hello       rejected
 Extension field 300 in Hello             accepted
-HaltProof kind 6 with one sig            rejected
-seg 1023                                 rejected
+HaltProof kind 6 with a P-256 signature  rejected
+HaltProof with an extension field        rejected
+Device identifier of 16 bytes            rejected
+DeviceProof claim with content hash      rejected
 gen 0                                    rejected
-Call enc 5249                            rejected
+SealClaim without a generation           rejected
+RootChange of generation 1               rejected
+RootChange with two signatures           rejected
+RootChange without a root device         rejected
+RelayRefusal code 6                      rejected
+Call enc 5251                            rejected
+PubContent with a stream key             rejected
+PubContent stream secret 31 bytes        rejected
+Checkpoint with 33 invitations           rejected
+Checkpoint with empty invitations        rejected
+Checkpoint with 129 pages                encoder refused
+Checkpoint without pages                 rejected
+Checkpoint with a bitmap                 rejected
+Page of 8193 bytes                       rejected
+Page with an extension field             rejected
+Get page without an identifier           rejected
+Checkpoint with a root device            rejected
+JoinRequest without a request            rejected
+RootChange with algorithm 16             rejected
+Passport with unknown key algorithm      rejected
+Passport with an ML-DSA key of 1311 bytes rejected
+Passport with an SLH root signature      rejected
+RootChange naming an SLH root key        rejected
+RootChange with algorithm 4 of 4096 bytes rejected
+Auth with an SLH signature               rejected
+Auth with a signature of 2419 bytes      rejected
+BusKeys with an SLH first root key       rejected
+IntroRequest enc 1479 bytes              rejected
+IntroAbort code 4                        rejected
+BusKeys with an extension field          rejected
+KeyGrant without floor                   rejected
 float in extension field                 rejected
 negative int in extension                rejected
 bool in extension                        rejected

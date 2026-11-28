@@ -10,6 +10,7 @@ import hashlib, os, subprocess, sys, tempfile
 
 SEQ = 2**31 - 1
 U53 = 2**53 - 1
+PUB = 2**53 - 2  # the largest publication number (R-LIM-3)
 FRAME = 16384
 
 
@@ -65,9 +66,14 @@ sha = lambda b: hashlib.sha256(b).digest()
 P256 = [1, B(65)]
 XWING = [2, B(1216)]
 SLH = [3, B(32)]
+MLDSA = [4, B(1312)]
 SIG = B(64)
-SIG_PQ = B(7856)
+SIG_ML = B(2420)
+SIG_SLH = B(7856)
 XWING_CT, TAG = 1120, 16
+# The signature suite of a root generation (R-KEY-10): one algorithm for
+# the root, device, presence, stream, and introduction keys.
+SUITES = {"classical": (P256, SIG), "post-quantum": (MLDSA, SIG_ML)}
 
 
 def hpke(plain):
@@ -82,85 +88,107 @@ def msg(t, obj):
     return {0: t, 1: enc(obj)}
 
 
-# ---------------- largest plaintexts ----------------
-name64 = "x" * 64
-join_sealed = {1: P256, 2: name64, 3: B(32), 4: P256, 5: SIG}
-# data + pad <= 4096: the two-header split is the largest encoding
-pub_content = max(
-    ({1: 65535, 3: B(d), 4: B(4096 - d)} if d < 4096 else {1: 65535, 3: B(4096)}
-     for d in range(1, 4097)),
-    key=lambda m: len(enc(m)))
-command = {1: 64, 2: B(4096), 3: 1, 4: 2**32 - 1}
-reply_plain = {1: 65535, 2: "x" * 256, 3: B(4096), 4: SEQ, 5: 2**32 - 1, 6: B(16)}
-
-# ---------------- objects ----------------
-pp_head = {1: B(32), 2: SEQ, 3: SEQ}
-pp_rest = {4: P256, 5: B(1), 6: P256, 7: [[B(16), B(8), B(8)]] * 128}
-cp_head = {1: B(32), 2: SEQ, 3: SEQ}
-cp_rest = {4: SEQ, 5: B(4096), 6: SEQ, 7: [B(16)] * 128, 8: B(16)}
-rc_head = {1: B(32), 2: SEQ}
-rc_rest = {3: P256}
-
-
-def objects(root_sig):
-    o = {}
-    o["Passport"] = (4, [pp_head, pp_rest, root_sig])
-    o["Checkpoint"] = (5, [cp_head, cp_rest, root_sig])
-    o["RootChange"] = (6, [rc_head, rc_rest, SIG, SIG_PQ])
-    o["RelayTicket"] = (10, [{1: B(32), 2: SEQ, 3: SEQ, 4: P256, 5: U53, 6: U53}, root_sig])
-    # a call may be signed by the root key (R-CALL-4)
-    call_body = {1: B(32), 2: B(32), 3: B(16), 4: B(16), 5: B(16), 6: SEQ, 7: SEQ,
-                 8: SEQ, 9: hpke(command)}
-    o["Call"] = (26, [call_body, root_sig])
-    return o
-
-
-common = {
-    "SealClaim": (7, [{1: B(32), 2: B(16), 3: SEQ, 4: XWING}, SIG]),
-    "JoinRequest": (8, [{1: B(32), 2: B(16), 3: SEQ, 4: SEQ, 5: SEQ,
-                         6: hpke(join_sealed)}, SIG]),
-    "KeyRequest": (9, [{1: B(32), 2: B(16), 3: B(16), 4: B(16), 5: SEQ, 6: B(16)}, SIG]),
-    "KeyGrant": (16, [{1: B(32), 2: B(16), 3: SEQ, 4: SEQ, 5: SEQ, 6: B(16), 7: B(16),
-                       8: SEQ, 9: B(32), 10: B(16)}, B(1168), SIG]),
-    "Publication": (17, [{1: B(32), 2: B(16), 3: SEQ, 4: U53, 5: SEQ, 6: SEQ,
-                          7: B(16), 8: B(32), 9: 1024,
-                          10: [(2**31 - 1) * 16346, B(32), 16346]},
-                         aead(pub_content), SIG]),
-}
-
-
 def halt(kind, h, sigs):
     return {0: 12, 1: kind, 2: enc(h), 3: B(32), 4: sigs, 5: B(32), 6: sigs}
 
 
+# ---------------- largest plaintexts, the same in both suites ----------------
+name64 = "x" * 64
+# data + pad <= 4096: the two-header split is the largest encoding
+pub_content = max(
+    ({1: 65535, 2: B(d), 3: B(4096 - d), 4: B(32)} if d < 4096
+     else {1: 65535, 2: B(4096), 4: B(32)}
+     for d in range(1, 4097)),
+    key=lambda m: len(enc(m)))
+command = {1: 64, 2: B(4096), 3: 1, 4: 1, 5: 2**32 - 1}
+reply_plain = {1: 65535, 2: "x" * 256, 3: B(4096), 4: SEQ, 5: 2**32 - 1, 6: B(16)}
+
+pp_head = {1: B(32), 2: SEQ, 3: SEQ}
+cp_head = {1: B(32), 2: SEQ, 3: SEQ}
+cp_rest = {4: 2**23 - 128, 5: [B(32)] * 128, 6: SEQ + 1, 7: [B(32)] * 32}
+rc_head = {1: B(32), 2: SEQ}
+claim_body = {1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: XWING}
+grant_header = {1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: SEQ, 6: B(16), 7: B(32),
+                8: SEQ, 9: B(32), 10: U53, 11: B(16)}
+CHUNK_HEADER = B(62)
+
+
+def build(suite):
+    """The largest instance of every object in one signature suite."""
+    KEY, S = SUITES[suite]
+    pp_rest = {4: KEY, 5: B(1), 6: KEY, 7: [[B(32), B(8), B(8)]] * 128, 8: S}
+    rc_rest = {3: KEY, 4: B(32)}
+    pub_header = {1: B(32), 2: B(32), 3: SEQ, 4: PUB, 5: SEQ, 6: SEQ,
+                  7: B(16), 8: B(32), 9: 1024, 10: SEQ, 11: KEY}
+    intro_sealed = {1: KEY, 2: name64, 3: KEY, 4: S, 5: S}
+    intro_request = [{1: B(32), 2: SEQ, 3: KEY, 4: SEQ, 5: hpke(intro_sealed)}, S]
+    call_body = {1: B(32), 2: B(32), 3: B(32), 4: B(32), 5: B(16), 6: SEQ, 7: SEQ,
+                 8: SEQ, 9: hpke(command)}
+    claim = [claim_body, S]
+    signed = {
+        "Passport": (4, [pp_head, pp_rest, S]),
+        "Checkpoint": (5, [cp_head, cp_rest, S]),
+        "RootChange": (6, [rc_head, rc_rest, SIG_SLH]),
+        "Call": (26, [call_body, S]),
+        "SealClaim": (7, claim),
+        "JoinRequest": (8, [{1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: enc(intro_request)}, S]),
+        "IntroHello": (40, [{1: B(32), 2: SEQ}, S]),
+        "IntroRequest": (41, intro_request),
+        "KeyRequest": (9, [{1: B(32), 2: B(32), 3: B(32), 4: B(16), 5: SEQ, 6: SEQ,
+                            7: B(16)}, S]),
+        "KeyGrant": (16, [grant_header, B(1168), S]),
+        "Publication": (17, [pub_header, aead(pub_content), S]),
+    }
+    plain = {
+        "Auth": {0: 2, 1: S},
+        "BusKeys": {0: 43, 1: B(32), 2: SLH, 3: KEY, 4: B(32)},
+        "HaltProof(Passport)": halt(4, pp_head, S),
+        "HaltProof(Checkpoint)": halt(5, cp_head, S),
+        "DeviceProof(Publication)": {0: 13, 11: KEY, 1: 17, 2: enc(pub_header), 3: B(32),
+                                     4: S, 5: enc(pub_header), 6: B(32), 7: S},
+        "DeviceProof(KeyGrant)": {0: 13, 11: KEY, 1: 16, 2: enc(grant_header), 3: B(32),
+                                  4: S, 5: enc(grant_header), 6: B(32), 7: S},
+        "DeviceProof(Chunk)": {0: 13, 11: KEY, 1: 19, 2: CHUNK_HEADER, 3: B(32), 4: S,
+                               5: CHUNK_HEADER, 6: B(32), 7: S,
+                               8: enc(pub_header), 9: B(32), 10: S},
+        "DeviceProof(SealClaim)": {0: 13, 11: KEY, 1: 7, 2: enc(claim_body), 4: S,
+                                   5: enc(claim_body), 7: S},
+        "Refusal": {0: 28, 1: B(32), 2: B(32), 3: B(32), 4: B(32), 5: 1, 6: enc(claim)},
+    }
+    inner = {"IntroSealed": intro_sealed}
+    return dict(signed=signed, plain=plain, inner=inner, pp_rest=pp_rest, rc_rest=rc_rest,
+                pub_header=pub_header)
+
+
+# The names the negative examples use: the classical suite.
+_c = build("classical")
+pp_rest, rc_rest, pub_header = _c["pp_rest"], _c["rc_rest"], _c["pub_header"]
+
+# ---------------- objects that carry no key and no signature of a suite ----------------
+neutral = {
+    # the new root key of an algorithm unknown to version 1 (R-KEY-10)
+    "RootChange, unknown algorithm": (6, [rc_head, {3: [15, B(4096)], 4: B(32)}, SIG_SLH]),
+}
 plain_msgs = {
-    "Hello": {0: 1, 1: list(range(1, 129)), 2: B(16), 3: B(32), 4: SEQ, 5: SEQ, 6: B(16)},
-    "Auth": {0: 2, 1: SIG},
-    "Get": {0: 3, 1: B(32), 2: 1, 3: B(16)},
-    "RelayRefusal": {0: 11, 1: B(32), 2: B(32), 3: 5},
-    "HaltProof(Passport, ES256)": halt(4, pp_head, [SIG]),
-    "HaltProof(Checkpoint, PQ root)": halt(5, cp_head, [SIG_PQ]),
-    "HaltProof(RootChange, K1+K2)": halt(6, rc_head, [SIG, SIG_PQ]),
-    "BlobGet": {0: 18, 1: B(32), 2: B(32), 3: SEQ - 1},
-    "NonceRequest": {0: 24, 1: B(32), 2: B(16), 3: B(16)},
-    "Nonce": {0: 25, 1: B(32), 2: B(16), 3: B(16), 4: B(16)},
-    "Reply": {0: 27, 1: B(32), 2: B(16), 3: B(16), 4: B(32), 5: aead(reply_plain)},
-    "Refusal": {0: 28, 1: B(32), 2: B(16), 3: B(16), 4: B(32), 5: 1,
-                6: enc(common["SealClaim"][1])},
-    "PairInit": {0: 40, 1: list(range(1, 129)), 2: B(16)},
-    "PairReply": {0: 41, 1: SEQ, 2: B(16), 3: B(32)},
-    "PairConfirm": {0: 42, 1: B(32), 2: B(32)},
-    "PairDone": {0: 45, 1: B(32)},
-    "PairSealed": {0: 43, 1: aead({1: B(32), 2: P256, 3: SLH, 4: P256, 5: SEQ})},
-    "PairAbort": {0: 44, 1: 4},
+    "LinkInit": {0: 14, 1: XWING},
+    "LinkReply": {0: 15, 1: B(1120)},
+    "Hello": {0: 1, 1: list(range(65408, 65536)), 2: B(16), 3: B(32), 4: SEQ, 5: SEQ,
+              6: B(32), 7: 1, 8: B(32), 9: B(32)},
+    "Get": {0: 3, 1: 9, 4: B(32)},
+    "Page": {0: 20, 1: B(8192)},
+    "NotFound": {0: 10, 1: 8, 4: B(32), 5: B(16), 6: PUB, 7: SEQ},
+    "RelayRefusal": {0: 11, 1: B(32), 2: 5},
+    "HaltProof(RootChange)": halt(6, rc_head, SIG_SLH),
+    "ChunkGet": {0: 18, 1: B(32), 2: B(16), 3: PUB, 4: SEQ},
+    "NonceRequest": {0: 24, 1: B(32), 2: B(32), 3: B(32)},
+    "Nonce": {0: 25, 1: B(32), 2: B(32), 3: B(32), 4: B(16)},
+    "Reply": {0: 27, 1: B(32), 2: B(32), 3: B(32), 4: B(32), 5: aead(reply_plain)},
+    "IntroAbort": {0: 42, 1: 3},
+    **{k: v for k, v in _c["plain"].items()},
 }
 
 inner = {  # decoded on their own (R-FMT-4)
-    "JoinSealed": join_sealed, "PubContent": pub_content, "Command": command,
-    "ReplyPlain": reply_plain,
-    "PairBus": {1: B(32), 2: P256, 3: SLH, 4: P256, 5: SEQ},
-    "PairDevice": {1: P256, 2: P256, 3: name64, 4: SIG},
-    "NodeInfo": {1: name64},
+    "PubContent": pub_content, "Command": command, "ReplyPlain": reply_plain,
 }
 
 SCHEMA = os.path.join(
@@ -192,19 +220,59 @@ def report(name, rule, value, wrapped=None):
     rows.append((name, size, depth(value), longest(value), FRAME - size, ok))
 
 
-for name, (t, obj) in {**objects(SIG), **common}.items():
-    report(name, name, obj, msg(t, obj))
-for name, (t, obj) in objects(SIG_PQ).items():
-    if name != "RootChange":
-        report(name + " (PQ root sig)", name, obj, msg(t, obj))
+SUITE_KEYS = set(_c["plain"])
+table = {}
+for suite in SUITES:
+    built = build(suite)
+    for name, (t, obj) in built["signed"].items():
+        report((name, suite), name, obj, msg(t, obj))
+    for name, m in built["plain"].items():
+        report((name, suite), name.split("(")[0], m)
+    for name, v in built["inner"].items():
+        report((name + " (plaintext)", suite), name, v)
+for name, (t, obj) in neutral.items():
+    report((name, None), name.split(",")[0], obj, msg(t, obj))
 for name, m in plain_msgs.items():
-    report(name, name.split("(")[0], m)
+    if name not in SUITE_KEYS:
+        report((name, None), name.split("(")[0], m)
 for name, v in inner.items():
-    report(name + " (plaintext)", name, v)
-
-print(f"{'object':34} {'bytes':>6} {'depth':>5} {'items':>5} {'room':>6}  schema")
-for name, size, dp, ln, room, ok in rows:
-    print(f"{name:34} {size:6} {dp:5} {ln:5} {room:6}  {'ok' if ok else 'FAIL'}")
+    report((name + " (plaintext)", None), name, v)
+order = []
+for (name, suite), size, dp, ln, room, ok in rows:
+    if name not in table:
+        table[name] = {}
+        order.append(name)
+    table[name][suite] = (size, dp, ln, room, ok)
+print(f"{'object':30} {'classical':>9} {'post-quantum':>12} {'depth':>5} {'items':>5} {'room':>6}  schema")
+for name in order:
+    e = table[name]
+    if None in e:
+        size, dp, ln, room, ok = e[None]
+        a, b = str(size), "same"
+    else:
+        (a, dp, ln, _, ok1), (b, _, _, room, ok2) = e["classical"], e["post-quantum"]
+        ok = ok1 and ok2
+    print(f"{name:30} {a:>9} {b:>12} {dp:5} {ln:5} {room:6}  {'ok' if ok else 'FAIL'}")
+# Extension fields: every object that carries them may carry EXT bytes of
+# them (R-FMT-14), and an object that carries others carries theirs too.
+EXT = 512
+carries = {"JoinRequest": 2, "DeviceProof(Publication)": 2, "DeviceProof(KeyGrant)": 2,
+           "DeviceProof(Chunk)": 1, "DeviceProof(SealClaim)": 2, "Refusal": 2}
+no_ext = {"LinkInit", "LinkReply", "Auth", "Page", "BusKeys", "HaltProof(Passport)",
+          "HaltProof(Checkpoint)", "HaltProof(RootChange)"}
+tight = []
+for name in order:
+    if name in no_ext or name.endswith("(plaintext)"):
+        continue
+    size = max(v[0] for v in table[name].values())
+    n = carries.get(name, 1)
+    tight.append((FRAME - size - n * EXT, name, size, n))
+room, name, size, n = min(tight)
+print(f"\nTightest with extension fields: {name}, {size} + {n} x {EXT} = {size + n * EXT} bytes, "
+      f"{room} bytes of the frame left")
+assert room >= 0, "extension fields"
+LINK = 8 + 2 + TAG  # link record: counter, frame length, tag (B.4)
+print(f"Link record: {LINK} bytes around the frame body; largest record {FRAME + LINK} bytes")
 for name, err in failures:
     print("\nFAIL", name, "\n", err[:800])
 assert all(r[2] <= 4 for r in rows), "depth"

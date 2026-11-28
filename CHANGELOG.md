@@ -13,6 +13,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - CDDL schema of the wire format (`docs/spec/cpb.cddl`) and scripts in `tools/cddl/` that
   build the largest instance of every object, validate it against the schema, and check
   negative examples.
+- Axioms and capabilities of the bus in the requirements specification; every requirement
+  names the axioms it follows from. A script, `tools/spec/check_spec.py`, checks the origin of
+  every requirement, the cross-references of the four documents, and the reaction table of the
+  core, and runs in CI.
 - Initial repository setup, licensing (`MPL-2.0` for code, `CC-BY-4.0` for specification),
   branding policy, and contributor documentation.
 - Rust Cargo workspace with a pinned toolchain, shared lints, and a placeholder `cpb`

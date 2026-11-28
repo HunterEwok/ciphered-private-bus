@@ -334,7 +334,7 @@ MUST be in the core.
 | Short event | interrupt | asynchronous | topic, no history | signal | channel, depth 0 |
 | Current state | none | none | topic, keep last | property | channel, depth 1 |
 | History of last N | none | none | topic history depth | none | channel, depth N |
-| Bulk, reliable | bulk | asynchronous | none | file descriptor passing | blob, ordered stream |
+| Bulk, reliable | bulk | asynchronous | none | file descriptor passing | stored stream, ordered stream |
 | Live stream, loss tolerated | isochronous | isochronous | best-effort topic | none | lossy stream; channel stream for many readers |
 | Device description | descriptors | Configuration ROM | participant and topic discovery | introspection | system channel "node info" |
 
@@ -389,12 +389,12 @@ representation.
 > *Serves:* S4, S9. *Verified by:* vectors, Tamarin.
 
 > **R-FMT-10.** Every signed and every sealed object MUST contain the bus identifier. An object of
-> another bus MUST be rejected before signature verification. There is one exception: a stream chunk, a
-> channel stream chunk, and a blob segment carry no bus identifier. A stream key is derived from the
-> call in which the bus is named, the keys of a channel stream come from the opening publication in
-> which the bus is named, and a blob key travels inside the content of the publication in which the bus
-> is named, so a chunk or segment of another bus neither verifies nor decrypts.
+> another bus MUST be rejected before signature verification. There is one exception: a chunk carries
+> no bus identifier. The keys of a call stream are derived from the call in which the bus is named,
+> and the keys of a channel stream travel in the content of the opening publication in which the bus
+> is named, so a chunk of another bus neither verifies nor decrypts.
 > *Serves:* S4. *Verified by:* model, test.
+> *Follows from:* A2, A11.
 
 > **R-FMT-11.** Every key is encoded as a pair `[algorithm, bytes]`. Algorithm identifiers: 1 ECDSA
 > P-256, 2 X-Wing, 3 SLH-DSA-SHA2-128s. Identifiers 4..15 are reserved for post-quantum and hybrid
@@ -403,8 +403,8 @@ representation.
 > *Serves:* L2. *Verified by:* vectors.
 
 > **R-FMT-12.** A frame is a 2-byte big-endian length followed by a body of at most 16384 bytes. The
-> body is either a message map with the kind field `t`, or a binary chunk: a stream chunk, a channel
-> stream chunk, or a blob segment. The
+> body is either a message, a map with the kind field `t`, or a chunk in binary form: a chunk of a
+> call stream or of a channel stream. The
 > most significant bit of the length field distinguishes them: 0 for a map, 1 for a binary chunk. The
 > length itself occupies the low 15 bits. The limit is the same for all participants.
 > *Serves:* S17. *Verified by:* vectors, fuzzing.
@@ -813,8 +813,8 @@ reader once; after that, publications are encrypted under this key and carry not
 | Key grant | Header | Everyone, including relays | Bus, source device, channel key generation, source checkpoint number, channel label, request nonce if the grant answers a key request, reader and the epoch of its sealing key, channel key commitment. |
 | Key grant | Wrapped key | Everyone; only the reader can open it | The channel key, sealed to this reader. |
 | Key grant | Signature | Everyone | Source signature over the header hash and the wrapped-key hash. |
-| Publication | Header | Everyone, including relays | Bus, source device, channel key generation and publication number, source checkpoint number, channel label, channel key commitment, retention depth, size, and, if present, the hash and segment size of the encrypted blob. |
-| Publication | Content | Channel key holders only | Channel number, flags, data, padding. |
+| Publication | Header | Everyone, including relays | Bus, source device, channel key generation and publication number, source checkpoint number, channel label, channel key commitment, retention depth, size, and, if the publication opens a stored stream, the chunk count of the stream. |
+| Publication | Content | Channel key holders only | Channel number, flags, data, padding, and, if the publication opens a stream, the stream key and the stream secret (R-STR-8). |
 | Publication | Signature | Everyone | Source signature over the header hash and the hash of the encrypted content. |
 
 The channel label is 16 bytes of a hash over the bus, the source device, and the channel number. A relay
@@ -834,11 +834,8 @@ distinguishes channels by it but does not know which channel it is.
 
 > **R-CH-3.** The content key is derived from K and the publication header hash. The header contains
 > the publication number, so every publication has its own key. Content is encrypted with nonce zero.
-> The blob key is 32 random bytes the source draws for each blob and carries in the encrypted content; a
-> blob segment is encrypted with a nonce equal to the segment number. The blob key is not derived from
-> the header hash because the header contains the hash of the encrypted blob, which exists only after
-> encryption.
 > *Serves:* S1. *Verified by:* Tamarin, vectors.
+> *Follows from:* A10.
 
 > **R-CH-4.** The source signature covers the header hash and the hash of the encrypted content; for a
 > grant, the header hash and the wrapped-key hash. A message without a valid signature MUST be rejected
@@ -853,7 +850,7 @@ distinguishes channels by it but does not know which channel it is.
 > own channel that has a key for rotation in the same event and persists the mark (R-CORE-5, R-CORE-7):
 > after a reboot it no longer knows whom it granted the key, so the condition cannot be recomputed.
 > While the mark is set, the source grants the marked key to no one; a grant waits for the new key.
-> Setting the mark ends every channel stream of the channel (R-STR-10).
+> Setting the mark ends every live channel stream of the channel (R-STR-10).
 > The source persists the readers still to be granted the new key until each grant is sent, so a reboot
 > between the new key and its grants does not skip them (R-CORE-5).
 > *Serves:* S5. *Verified by:* model, Tamarin.
@@ -906,7 +903,7 @@ distinguishes channels by it but does not know which channel it is.
 > "latest" is depth 1, "log of N" is depth N. The profile bounds only the depth a node uses as a source.
 > A recipient or relay MUST accept a publication of any depth the format allows; if its memory holds
 > fewer than N publications of the channel, it retains as many of the latest as it holds, and the
-> window floor follows what it retains (R-CH-9, R-CORE-4). At depth 1 or more, a publication without data and without a blob clears the
+> window floor follows what it retains (R-CH-9, R-CORE-4). At depth 1 or more, a publication without data that opens no stream clears the
 > channel at the recipient and at the relay. A clearing publication accepted in the window clears the
 > publications up to its own number, and the floor moves above it. A clearing publication and a
 > publication of depth 0 are never retained. The depth of the latest accepted publication of the channel
@@ -919,10 +916,10 @@ distinguishes channels by it but does not know which channel it is.
 > is the source or a relay, after the hello of a channel reader sends it the latest key grant of the
 > channel followed by the retained publications in number order (for a relay this is R-REL-3). State
 > thus reaches a reader also on a direct link without a relay. The source keeps its own publications in
-> memory and after its own reboot starts with an empty window. A blob is retained exactly as long as
-> its publication: when a holder stops retaining a publication, the core has the host delete its blob,
-> and when the core starts, it has the host delete every blob, because no retained publication
-> survived the reboot.
+> memory and after its own reboot starts with an empty window. The chunks of a stored stream (R-STR-12)
+> are held exactly as long as its opening publication: when a holder stops retaining the publication,
+> the core has the host delete the chunks, and when the core starts, it has the host delete every
+> stored chunk, because no retained publication survived the reboot.
 > *Serves:* S12. *Verified by:* model.
 
 > **R-CH-12.** Depth 0: a relay forwards the publication only to connected readers and does not retain
@@ -940,24 +937,6 @@ distinguishes channels by it but does not know which channel it is.
 > and the padding MUST consist of zero bytes; otherwise the publication MUST be rejected.
 > *Serves:* L5. *Verified by:* vectors.
 
-> **R-CH-15.** A blob is transferred in segments separately from the publication, in the same binary
-> frame as a stream chunk. Each segment is encrypted with the blob key, with the segment number as the
-> nonce and the last-segment flag as associated data. A reader therefore verifies each segment at once
-> and detects a truncated blob. The source encrypts the blob segment by segment into host storage as
-> the application writes it, and signs the header when the blob is complete. The hash in the header is
-> SHA-256 of the whole encrypted blob: a relay verifies the blob by it without the key and does not
-> serve it to readers before verification. The source and relays serve a blob while they retain its
-> publication, so a source publishes a blob only at depth 1 or more. A reader requests segments by
-> publication header hash and segment number, in any order. The application asks for any range of
-> segments, several ranges at once if it wants, and may cancel a request. The core delivers the verified
-> segments of a range in order. It keeps several segment requests in flight: the window is the number
-> of segments the core memory holds for this fetch, a local value that no peer sees and that is at
-> least 1. A segment that arrives ahead of its turn waits inside the window. A segment the core did not
-> request is dropped. The core requests further segments as the application takes the delivered ones,
-> so nothing accumulates beyond the window (R-CORE-4) and the application sets the pace. A holder keeps
-> no state for a fetch: it answers every request on its own.
-> *Serves:* S2. *Verified by:* vectors, fuzzing.
-
 > **R-CH-16.** Channel numbers 0..15 are reserved for the bus itself. Channel 0 is the node info: an
 > ordinary encrypted channel to which any valid member may publish. Its readers are all valid members
 > with the read right. The content of a channel 0 publication is `NodeInfo` (Appendix B, Section B.5).
@@ -968,9 +947,11 @@ distinguishes channels by it but does not know which channel it is.
 > through the local interface.
 > *Serves:* S16. *Verified by:* interface test.
 
-> **R-CH-17.** Data is up to 4096 bytes inside the publication. Larger payloads are transferred as a
-> blob. The core does not parse data and does not know its format.
+> **R-CH-17.** Data is up to 4096 bytes inside the publication. A larger payload is carried by a
+> stored stream that the publication opens (R-STR-12). The core does not parse data and does not know
+> its format.
 > *Serves:* R-ARC-2. *Verified by:* code review.
+> *Follows from:* A3, A9.
 
 > **R-CH-18.** A reader that has no valid channel key (the wrapped key is sealed to an erased epoch, the
 > key is lost, or the subscription is new) sends the source a key request: bus, source device, reader,
@@ -1071,7 +1052,8 @@ has not yet consumed.
 > *Serves:* S1, S11. *Verified by:* vectors.
 
 > **R-CALL-11.** Result codes 0..255 belong to the bus, 256..65535 to the application. Bus codes: done,
-> no right, denied by the user, bad arguments, action not served, too many streams. A target reports a
+> no right, denied by the user, bad arguments, action not served, too many streams, streams not
+> carried (R-STR-7). A target reports a
 > halted bus with a halt proof (R-MEM-10), not with a result code.
 > *Serves:* interface. *Verified by:* vectors.
 
@@ -1102,9 +1084,15 @@ has not yet consumed.
 
 ### 10.3. Stream Requirements
 
-> **R-STR-1.** A stream is opened by the reply to a call. The keys of the two directions are derived from
-> the HPKE context of this call with different labels.
+A stream is a sequence of chunks under keys set by the message that opens it. There is one stream
+mechanism with three uses. A call stream runs between the two parties of a call in both directions
+(this section). A channel stream runs from a source to the readers of a channel, either live or
+stored (Section 10.4). Chunks travel only over links with streams (R-REL-21).
+
+> **R-STR-1.** A call stream is opened by the reply to a call. The keys of the two directions are
+> derived from the HPKE context of this call with different labels.
 > *Serves:* S11. *Verified by:* Tamarin.
+> *Follows from:* A4, A11.
 
 > **R-STR-2.** A stream chunk contains: target and commander, a direction bit (from the commander or from
 > the target), the stream number, the chunk number, flags (data, credit, end), the amount of added credit
@@ -1139,59 +1127,100 @@ has not yet consumed.
 > rejected with a result code, not by tearing down existing streams.
 > *Serves:* S14. *Verified by:* model.
 
-> **R-STR-7.** A relay forwards stream chunks without modification and MAY refuse to serve streams at
-> all. It then answers a chunk with its refusal (Appendix B, `RelayRefusal`, code 4). The refusal
-> arrives on the link that carries the stream, so the sender closes its side as on "link down"
-> (R-STR-5) and reports the reason to the application. Forwarding a chunk costs a relay no more than
-> forwarding a call; the right to refuse exists because a stream has no size a quota could bound in
-> advance, and a relay may belong to a third party.
-> *Serves:* S15. *Verified by:* relay test.
+> **R-STR-7.** A relay forwards the chunks of a call stream without modification over links with
+> streams (R-REL-21) and does not store them. A call stream is opened only if the links at both of its
+> ends carry streams. The core of a commander whose link toward the target carries no streams refuses
+> the request for a stream and sends nothing. A target that receives a call requesting a stream on a
+> link without streams does not deliver the call to the application: it consumes the nonce and replies
+> with the result code "streams not carried" (R-CALL-11).
+> *Serves:* S15. *Verified by:* relay test, model.
+> *Follows from:* A1, A8.
 
 ### 10.4. Channel Stream Requirements
 
-A channel stream carries live data from one source to all readers of a channel. It rides on the
-channel: the readers, the key, and the revocation are those of the channel, and nothing is granted per
-stream.
+A channel stream carries data from one source to the readers of a channel. It rides on the channel:
+the readers and the revocation are those of the channel, and nothing is granted per stream. It has
+two uses. A live stream is pushed by the source as the data appears; a chunk may be lost, and
+nothing is stored. A stored stream is complete before it is announced; holders keep its chunks as
+long as they retain the opening publication, and a reader fetches the chunks it wants.
 
-> **R-STR-8.** A channel stream is opened by a publication in the channel, the opening publication,
-> whose content carries the public half of a one-time ECDSA P-256 signing key, the stream key, that the
-> source's core generates for this stream. The stream is named by the source, the channel label, and
-> the number of the opening publication. A chunk carries this name, the chunk number, one of the flags
-> "data" and "end", and the ciphertext. The cipher key is derived from the channel key and the header
-> hash of the opening publication; the nonce equals the chunk number, and the chunk header is associated
-> data. Every chunk is signed with the stream key over the chunk header and the hash of the ciphertext.
-> Chunk numbers start at 1 and increase by one. The private stream key and the chunk number live only in
-> the memory of the source's core: a reboot of the source ends the stream. A chunk with its header and
-> signature fits in one frame.
+> **R-STR-8.** A channel stream is opened by a publication in the channel, the opening publication.
+> Its content carries the stream key, the public half of a one-time ECDSA P-256 signing key, and the
+> stream secret, 32 random bytes; the source's core generates both for this stream. The header of the
+> opening publication states the use: for a stored stream it carries the chunk count, for a live
+> stream it carries none. The stream is named by the source, the channel label, and the number of the
+> opening publication. A chunk carries this name, the chunk number, flags, and the ciphertext. The
+> cipher key is derived from the stream secret; the nonce equals the chunk number, and the chunk
+> header is associated data. Every chunk is signed with the stream key over the chunk header and the
+> hash of the ciphertext, so a reader, who knows the cipher key, cannot pass its own chunk as the
+> source's. Chunk numbers start at 1 and increase by one. A chunk with its header and signature fits
+> in one frame. The keys of a stream depend on nothing but the content of its opening publication: the
+> source can therefore prepare the chunks of a stored stream before the header that counts them
+> exists.
 > *Serves:* S1, S2. *Verified by:* Tamarin, vectors.
+> *Follows from:* A4, A10, A11.
 
-> **R-STR-9.** A node keeps the state of a channel stream only after its application has taken the
-> stream named in an opening publication it accepted; the number of streams a node holds is bounded by
-> its memory, and taking one beyond it is refused with a result code. A chunk of a stream the node does
-> not hold is dropped and changes no state. For a stream it holds, the node MUST accept a chunk only if
-> its number is greater than the highest accepted one, the signature verifies under the stream key, and
-> the source is a valid member with the publish right (R-CH-13); it verifies the signature before it
+> **R-STR-9.** A node keeps the state of a live channel stream only after its application has taken
+> the stream named in an opening publication it accepted; the number of streams a node holds is
+> bounded by its memory, and taking one beyond it is refused with a result code, as is taking one when
+> no link to the source or to a relay carries streams. A chunk of a stream the node does not hold is
+> dropped and changes no state. For a stream it holds, the node MUST accept a chunk only if its number
+> is greater than the highest accepted one, the signature verifies under the stream key, and the
+> source is a valid member with the publish right (R-CH-13); it verifies the signature before it
 > decrypts. It delivers the data to the application with the chunk number, so the application sees
 > gaps. The node neither waits for nor requests a missing chunk. There is one mode and no credit: the
 > core holds at most one accepted chunk that the application has not yet taken, and a newer accepted
 > chunk replaces it, so a slow reader loses chunks and delays no one. A reader that accepts a retained
 > opening publication takes the stream at the chunk that arrives next.
 > *Serves:* S2, S4, S14. *Verified by:* model, Tamarin.
+> *Follows from:* A9, A11, A14.
 
-> **R-STR-10.** The source ends a channel stream with a signed "end" chunk. It MUST end every stream of
-> a channel when the channel is marked for a new key (R-CH-5), so a removed reader, who knows the
-> cipher key of the stream, reads nothing sent after its removal. A reader closes a stream it holds when
-> it accepts the "end" chunk, when it accepts a key grant of a higher generation for the channel, when
+> **R-STR-10.** A live channel stream carries the flags "data" and "end". The private stream key and
+> the chunk number live only in the memory of the source's core: a reboot of the source ends the
+> stream. The source ends a live stream with a signed "end" chunk. It MUST end every live stream of a
+> channel when the channel is marked for a new key (R-CH-5), so a removed reader, who knows the cipher
+> key of the stream, reads nothing sent after its removal. A reader closes a stream it holds when it
+> accepts the "end" chunk, when it accepts a key grant of a higher generation for the channel, when
 > the source is no longer valid under its checkpoint, when the bus halts, when the application
 > unsubscribes from the channel or releases the stream, and when the node reboots. The application
 > opens a new stream with a new opening publication under the new key.
 > *Serves:* S5, S8. *Verified by:* model.
+> *Follows from:* A6, A10.
 
-> **R-STR-11.** A relay forwards channel stream chunks as R-REL-8 states and MAY refuse to serve them,
-> as for a stream (R-STR-7). It cannot verify the chunk signature, because the stream key is inside the
+> **R-STR-11.** A relay forwards the chunks of a live channel stream as R-REL-8 states, over links
+> with streams (R-REL-21). It cannot verify the chunk signature, because the stream key is inside the
 > encrypted content of the opening publication; a chunk that a relay or the network altered or made up
-> is rejected by every reader (R-STR-9).
+> is rejected by every reader (R-STR-9, R-STR-12).
 > *Serves:* S15. *Verified by:* relay model, relay test.
+> *Follows from:* A8.
+
+> **R-STR-12.** A stored stream carries a payload larger than a publication. The source reserves the
+> number of the opening publication when the application begins the stream (R-CH-8), because the
+> chunks carry it in their name. The core cuts what the application writes into chunks, encrypts and
+> signs each, and has the host store it; when the application completes the stream, the source
+> discards the private stream key and publishes the opening publication with the chunk count in its
+> header. A stored stream is opened only at depth 1 or more: a publication whose header carries a
+> chunk count and depth 0 MUST be rejected. The source and the relays hold the chunks exactly as long
+> as they retain the opening publication (R-CH-11). A relay that accepted the opening publication on
+> the link of its source fetches the chunks over that link, as a reader does, and stores only the
+> chunks that arrive on it in answer to its requests (R-REL-2); it cannot verify them, and the reader
+> does. A reader requests a chunk by the stream name and the chunk number, in any order, over a link
+> with streams on which it accepted the opening publication. It MUST accept only a chunk that it
+> requested, whose number is not above the chunk count in the header, and whose signature verifies
+> under the stream key; it verifies the signature before it decrypts. The count is covered by the
+> source's signature on the publication, so a truncated stream is detected. The application asks for
+> any range of chunks, several ranges at once if it wants, and may cancel a request. The core delivers
+> the verified chunks of a range in order. It keeps several requests in flight: the window is the
+> number of chunks the core memory holds for this fetch, a local value that no peer sees and that is
+> at least 1. A chunk that arrives ahead of its turn waits inside the window. The core requests
+> further chunks as the application takes the delivered ones, so nothing accumulates beyond the window
+> (R-CORE-4) and the application sets the pace. A holder keeps no state for a fetch: it answers every
+> request on its own, with the chunk or with the answer that it does not hold it. A fetch ends, and
+> the core reports the reason, when the range is delivered, when the application cancels it, when the
+> link goes down, when the holder answers that it does not hold a chunk, and when the node stops
+> retaining the opening publication.
+> *Serves:* S2, S14. *Verified by:* vectors, fuzzing, model.
+> *Follows from:* A1, A4, A8, A9, A11.
 
 ## 11. Relays
 
@@ -1296,8 +1325,9 @@ no relay outside the membership: a party that only carries frames between two no
 > *Serves:* R-ARC-1. *Verified by:* code review, model.
 
 > **R-CORE-2.** The output effects of the core are: send a frame on a link; persist a record; deliver a
-> publication, a call, stream data, or a blob segment to the application; report a membership change to
-> the application; have the host delete a blob (R-CH-11); request a host operation with the device,
+> publication, a call, or stream data to the application; report a membership change to
+> the application; have the host store, read, and delete a chunk of a stored stream (R-STR-12,
+> R-CH-11); request a host operation with the device,
 > presence, or root key (the host produces a presence or root key signature only after user
 > confirmation; the result arrives as an event, and the core does not wait for it); report a rejection
 > with a rule code. There are no other outputs.
@@ -1327,8 +1357,8 @@ no relay outside the membership: a party that only carries frames between two no
 > root keys are stored by the host (R-KEY-1).
 > *Serves:* S6, S12. *Verified by:* simulator with power loss.
 
-> **R-CORE-6.** Call nonce slots, open streams, channel streams, an active pairing code, and a blob
-> fetch do not survive a reboot.
+> **R-CORE-6.** Call nonce slots, open streams, channel streams, an active pairing code, and a fetch
+> of a stored stream do not survive a reboot.
 > *Serves:* S10. *Verified by:* model.
 
 > **R-CORE-7.** For every persisted value an order is defined: the storage write is acknowledged before
@@ -1356,8 +1386,8 @@ no relay outside the membership: a party that only carries frames between two no
 > *Serves:* R-ARC-1. *Verified by:* binding tests.
 
 > **R-API-2.** The local interface gives the application these operations: publish; publish with a
-> blob written in pieces of any size (R-CH-15); fetch any range of segments of a blob and cancel the
-> fetch; read a channel;
+> stored stream written in pieces of any size (R-STR-12); fetch any range of chunks of a stored stream
+> and cancel the fetch; read a channel;
 > subscribe to a channel and unsubscribe from it (R-CH-19); set the readers of its own channel (a list of devices, or all valid members
 > with the read right; a key request from a device outside the list is not answered); ask for a new
 > key of its own channel (R-CH-5, R-CH-6); invoke an action
@@ -1365,8 +1395,8 @@ no relay outside the membership: a party that only carries frames between two no
 > mode and the initial credit, R-CALL-3); reply to a call with a result code, an optional message and
 > data (R-CALL-10), and with the target's initial credit if the reply opens the requested stream;
 > register an action handler; write to a stream, grant credit on it, end it, and read its data and the
-> credit the peer granted (R-STR-4); open a channel stream on its own channel, write a chunk to it, and
-> end it (R-STR-8); take a channel stream named in an opening publication, read its chunks with their
+> credit the peer granted (R-STR-4); open a live channel stream on its own channel, write a chunk to it, and
+> end it (R-STR-8); take a live channel stream named in an opening publication, read its chunks with their
 > numbers, and release it (R-STR-9); set the node name (the core publishes it to
 > channel 0, R-CH-16); read the bus state. The bus state is a snapshot without side effects: bus
 > identifier, root generation, checkpoint number, root device, halted flag and whether the halt is
@@ -1387,7 +1417,7 @@ no relay outside the membership: a party that only carries frames between two no
 > members with the read right. Subscribing delivers the channel's retained publications at once. With a
 > call the core delivers the key that signed it: the device key, the user-presence key, or the root key
 > (R-CALL-4). When a stream closes for any reason other than the application's own "end", the core
-> reports the reason (R-STR-2 to R-STR-7, R-STR-10). On the
+> reports the reason (R-STR-2 to R-STR-7, R-STR-10); it reports the end of a fetch likewise (R-STR-12). On the
 > root device the interface also gives the owner's operations, each confirmed through the root key
 > (R-CORE-2): answer a join request (R-JOIN-5), change the rights and permits of a device (R-MEM-4),
 > revoke a device (R-MEM-4), make an invitation with the rights and permits of the device it will
@@ -1408,10 +1438,10 @@ no relay outside the membership: a party that only carries frames between two no
 > *Serves:* S10. *Verified by:* code review, Tamarin.
 
 > **R-API-4.** The local interface is the same on every delivery path: direct link, local network, or
-> relay. Two things differ by path, and the interface reports both: a relay may refuse to serve streams
-> and channel streams (R-STR-7, R-STR-11), and through an external relay the largest stream chunk and
-> blob segment are shorter (Section 13.1).
+> relay. One thing differs by path, and the interface reports it: whether the path carries streams
+> (R-REL-21).
 > *Serves:* scope. *Verified by:* path compatibility test.
+> *Follows from:* A1, A4.
 
 ### 12.3. Errors
 
@@ -1496,8 +1526,8 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Retained sealing key epochs | 2 .. 16 | 4 | Minimum 2: while a new claim propagates, senders still seal to the previous epoch. Each extra epoch extends the window in which a device compromise discloses old messages, and takes 32 bytes of storage: an X-Wing private key is a 32-byte seed; the full key is expanded from it for the duration of an operation and takes about 2.4 KiB of working memory. Four epochs tolerate a sender three rotations behind. | Lower bound computed; rest chosen |
 | Open streams per node | 0 .. 256 | 8 | A stream takes about 128 bytes of state. 0 is allowed for devices without streams. | Chosen |
 | Channel streams held per node | 0 .. 256 | 8 | A held channel stream takes about 128 bytes of state: the stream key, the cipher key, and the highest chunk number. 0 is allowed for devices without channel streams. | Chosen |
-| Blob fetch window | 1 .. what the core memory holds | 4 segments | Each segment of the window occupies one segment of core memory. Four segments of the default size are 16 KiB, as the initial stream credit, so the link does not idle during one round trip. | Chosen |
-| Stream chunk and blob segment, including header | up to 16384 bytes | 4096 bytes | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. The source writes the blob segment size into the publication header (Appendix B, field `seg`), so readers and relays learn it without configuration, and the value can change after measurement without a format change. A segment other than the last is at least 1024 bytes of ciphertext (Appendix B, Section B.5). Starting value pending measurement. | Chosen |
+| Stored stream fetch window | 1 .. what the core memory holds | 4 chunks | Each chunk of the window occupies one chunk of core memory. Four chunks of the default size are 16 KiB, as the initial stream credit, so the link does not idle during one round trip. | Chosen |
+| Chunk, including header | up to 16384 bytes | 4096 bytes | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. The source writes the blob segment size into the publication header (Appendix B, field `seg`), so readers and relays learn it without configuration, and the value can change after measurement without a format change. A segment other than the last is at least 1024 bytes of ciphertext (Appendix B, Section B.5). Starting value pending measurement. | Chosen |
 | Initial stream credit | up to 1 MiB | 16 KiB | The recipient grants credit and must have that much memory. 64 KiB consumed all the memory of the smallest participant. 16 KiB is four chunks, so the link does not idle during one round trip. | Computed; default chosen |
 | Content padding buckets | chosen by the sender | 64, 256, 1024, 4096 | The source chooses the buckets; the recipient does not care. A factor of four leaves the relay four size classes and inflates content at most fourfold. A factor of two would give eight classes and twofold inflation. | Chosen |
 | Join requests kept per signing member | 1 .. 16 | 4 | On the member that prepared them until they are sent, and on the root device until the owner answers (Appendix B, Section B.11). A new request of a member evicts that member's oldest one. Devices are added one at a time; four leaves room for a few that wait for the owner. | Chosen |

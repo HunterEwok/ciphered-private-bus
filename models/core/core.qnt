@@ -2179,113 +2179,135 @@ module core {
   }
 
   // ------------------------------------------------------------------ steps
+  // The step is the disjunction of its branches (action step below); each
+  // branch is one operation, one host event, or one row of input frames,
+  // with only the choices it uses, so that an inductive proof checks the
+  // branches one by one and an explicit-state checker does not enumerate
+  // the product of all choices.
+
   // The application or the owner on device d.
-  action stepOp(d: str): bool = {
+  action opCreateBus(d: str): bool = take(d, { ...NOIN, row: "OpNoBus", op: "createBus" })
+  action opMakeCode(d: str): bool =
+    all { ikNext < MAX_IK, takeWith(d, { ...NOIN, row: "OpNoBus", op: "makeCode", ik: ikNext + 1 }, ikNext + 1, rcs, named) }
+  // the owner places an invitation made on a root device into the device
+  action opTakeInvite(d: str): bool = {
+    nondet o = DEVICES.oneOf()
+    nondet k = nodes.get(o).rInv.union(Set(0)).oneOf()
+    all { k != 0, take(d, { ...NOIN, row: "OpNoBus", op: "takeInvite", ik: k, v: nodes.get(o).gen * 10 + nodes.get(o).rv, s: nodes.get(o).rk.s }) } }
+  // the application gives the bus keys to a node without a bus, to begin a root change (R-API-2)
+  action opKnowBus(d: str): bool = take(d, { ...NOIN, row: "OpNoBus", op: "knowBus" })
+  // the application of an acceptor reads a joiner's code
+  action opAcceptCode(d: str): bool = {
+    nondet j = DEVICES.oneOf()
+    all { nodes.get(j).intro.kind == "code", take(d, { ...NOIN, row: "OpMember", op: "acceptCode", ik: nodes.get(j).intro.ik, s: nodes.get(j).suite }) } }
+  action opLearn(d: str): bool = take(d, { ...NOIN, row: "OpMember", op: "learn" })
+  // channels
+  action opPublish(d: str): bool = {
+    nondet dep = 0.to(MAX_DEPTH).oneOf()
+    nondet clr = Set(true, false).oneOf()
+    all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "publish", v: dep, init: clr }) } }
+  action opNewKey(d: str): bool = all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "newKey" }) }
+  action opReaders(d: str): bool = {
+    nondet rd = ALL.exclude(Set(d)).oneOf()
+    nondet ro = Set("addReader", "removeReader").oneOf()
+    all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: ro, peer: rd }) } }
+  action opSubscribe(d: str): bool = {
+    nondet cs = CHSRC.oneOf()
+    nondet so = Set("subscribe", "unsubscribe").oneOf()
+    take(d, { ...NOIN, row: "OpMember", op: so, peer: cs }) }
+  // calls
+  action opInvoke(d: str): bool = {
+    nondet ct = CALLT.oneOf()
+    nondet act = Set(1, 2).oneOf()
+    nondet clr = Set(true, false).oneOf()
+    nondet sm = Set(0, 1, 2).oneOf()
+    take(d, { ...NOIN, row: "OpMember", op: "invoke", peer: ct, v: act, init: clr, rights: sm }) }
+  // streams
+  action opStream(d: str): bool = {
+    nondet so = Set("write", "credit", "end").oneOf()
+    nondet rd = ALL.exclude(Set(d)).oneOf()
+    take(d, { ...NOIN, row: "OpMember", op: so, peer: rd }) }
+  action opLive(d: str): bool = {
+    nondet lo = Set("liveWrite", "liveEnd").oneOf()
+    nondet pn = 1.to(MAX_NO).oneOf()
+    all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: lo, v: pn }) } }
+  action opRetained(d: str): bool = {
+    nondet ro = Set("take", "fetch", "release").oneOf()
+    nondet cs = CHSRC.oneOf()
+    nondet pn = 1.to(MAX_NO).oneOf()
+    take(d, { ...NOIN, row: "OpMember", op: ro, peer: cs, v: pn }) }
+  action opOpen(d: str): bool = {
+    nondet oo = Set("openLive", "openStored").oneOf()
+    nondet dep = 0.to(MAX_DEPTH).oneOf()
+    all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: oo, v: dep }) } }
+  // the owner on the root device; the owner names a device by the
+  // fingerprint of its key (L9)
+  action opAdmit(d: str): bool = {
     val n = nodes.get(d)
-    // every branch draws only the values it uses, so that an explicit-state
-    // checker does not enumerate the product of all of them
-    any {
-      take(d, { ...NOIN, row: "OpNoBus", op: "createBus" }),
-      all { ikNext < MAX_IK, takeWith(d, { ...NOIN, row: "OpNoBus", op: "makeCode", ik: ikNext + 1 }, ikNext + 1, rcs, named) },
-      // the owner places an invitation made on a root device into the device
-      { nondet o = DEVICES.oneOf()
-        nondet k = nodes.get(o).rInv.union(Set(0)).oneOf()
-        all { k != 0, take(d, { ...NOIN, row: "OpNoBus", op: "takeInvite", ik: k, v: nodes.get(o).gen * 10 + nodes.get(o).rv, s: nodes.get(o).rk.s }) } },
-      // the application gives the bus keys to a node without a bus, to begin a root change (R-API-2)
-      take(d, { ...NOIN, row: "OpNoBus", op: "knowBus" }),
-      // the application of an acceptor reads a joiner's code
-      { nondet j = DEVICES.oneOf()
-        all { nodes.get(j).intro.kind == "code", take(d, { ...NOIN, row: "OpMember", op: "acceptCode", ik: nodes.get(j).intro.ik, s: nodes.get(j).suite }) } },
-      take(d, { ...NOIN, row: "OpMember", op: "learn" }),
-      // channels
-      { nondet dep = 0.to(MAX_DEPTH).oneOf()
-        nondet clr = Set(true, false).oneOf()
-        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "publish", v: dep, init: clr }) } },
-      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "newKey" }) },
-      { nondet rd = ALL.exclude(Set(d)).oneOf()
-        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "addReader", peer: rd }) } },
-      { nondet rd = ALL.exclude(Set(d)).oneOf()
-        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "removeReader", peer: rd }) } },
-      { nondet cs = CHSRC.oneOf()
-        take(d, { ...NOIN, row: "OpMember", op: "subscribe", peer: cs }) },
-      // calls
-      { nondet ct = CALLT.oneOf()
-        nondet act = Set(1, 2).oneOf()
-        nondet clr = Set(true, false).oneOf()
-        nondet sm = Set(0, 1, 2).oneOf()
-        take(d, { ...NOIN, row: "OpMember", op: "invoke", peer: ct, v: act, init: clr, rights: sm }) },
-      // streams
-      { nondet so = Set("write", "credit", "end").oneOf()
-        nondet rd = ALL.exclude(Set(d)).oneOf()
-        take(d, { ...NOIN, row: "OpMember", op: so, peer: rd }) },
-      { nondet lo = Set("liveWrite", "liveEnd").oneOf()
-        nondet pn = 1.to(MAX_NO).oneOf()
-        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: lo, v: pn }) } },
-      { nondet ro = Set("take", "fetch", "release").oneOf()
-        nondet cs = CHSRC.oneOf()
-        nondet pn = 1.to(MAX_NO).oneOf()
-        take(d, { ...NOIN, row: "OpMember", op: ro, peer: cs, v: pn }) },
-      { nondet oo = Set("openLive", "openStored").oneOf()
-        nondet dep = 0.to(MAX_DEPTH).oneOf()
-        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: oo, v: dep }) } },
-      { nondet cs = CHSRC.oneOf()
-        take(d, { ...NOIN, row: "OpMember", op: "unsubscribe", peer: cs }) },
-      // the owner on the root device; the owner names a device by the
-      // fingerprint of its key (L9)
-      { nondet jr = n.jq.oneOf()
-        nondet fp = DEVICES.oneOf()
-        nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
-        nondet v = Set(1, 2).oneOf()
-        val fk = keyOf(fp, nodes.get(fp))
-        all { n.jq != Set(),
-              takeWith(d, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights, v: v }, ikNext, rcs,
-                       if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk))) } },
-      { nondet jr = n.jq.oneOf()
-        all { n.jq != Set(), take(d, { ...NOIN, row: "OpRoot", op: "decline", jr: jr }) } },
-      { nondet c = n.cands.oneOf()
-        nondet fp = DEVICES.oneOf()
-        nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
-        nondet v = Set(1, 2).oneOf()
-        val fk = keyOf(fp, nodes.get(fp))
-        all { n.cands != Set(),
-              takeWith(d, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights, v: v }, ikNext, rcs,
-                       named.union(Set(fk))) } },
-      { nondet x = validPps(n.cp).oneOf()
-        nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
-        nondet v = Set(1, 2).oneOf()
-        all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights, v: v }) } },
-      { nondet x = validPps(n.cp).oneOf()
-        all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "revoke", pp: x }) } },
-      all { ikNext < MAX_IK, takeWith(d, { ...NOIN, row: "OpRoot", op: "invite", ik: ikNext + 1 }, ikNext + 1, rcs, named) },
-      { nondet ki = n.rInv.oneOf()
-        all { n.rInv != Set(), take(d, { ...NOIN, row: "OpRoot", op: "cancel", ik: ki }) } },
-      { nondet v = Set(1, 2).oneOf()
-        rootChange(d, v) },
-    }
-  }
+    nondet jr = n.jq.oneOf()
+    nondet fp = DEVICES.oneOf()
+    nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
+    nondet v = Set(1, 2).oneOf()
+    val fk = keyOf(fp, nodes.get(fp))
+    all { n.jq != Set(),
+          takeWith(d, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights, v: v }, ikNext, rcs,
+                   if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk))) } }
+  action opDecline(d: str): bool = {
+    val n = nodes.get(d)
+    nondet jr = n.jq.oneOf()
+    all { n.jq != Set(), take(d, { ...NOIN, row: "OpRoot", op: "decline", jr: jr }) } }
+  action opAdmitCand(d: str): bool = {
+    val n = nodes.get(d)
+    nondet c = n.cands.oneOf()
+    nondet fp = DEVICES.oneOf()
+    nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
+    nondet v = Set(1, 2).oneOf()
+    val fk = keyOf(fp, nodes.get(fp))
+    all { n.cands != Set(),
+          takeWith(d, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights, v: v }, ikNext, rcs,
+                   named.union(Set(fk))) } }
+  action opRights(d: str): bool = {
+    val n = nodes.get(d)
+    nondet x = validPps(n.cp).oneOf()
+    nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
+    nondet v = Set(1, 2).oneOf()
+    all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights, v: v }) } }
+  action opRevoke(d: str): bool = {
+    val n = nodes.get(d)
+    nondet x = validPps(n.cp).oneOf()
+    all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "revoke", pp: x }) } }
+  action opInvite(d: str): bool =
+    all { ikNext < MAX_IK, takeWith(d, { ...NOIN, row: "OpRoot", op: "invite", ik: ikNext + 1 }, ikNext + 1, rcs, named) }
+  action opCancel(d: str): bool = {
+    val n = nodes.get(d)
+    nondet ki = n.rInv.oneOf()
+    all { n.rInv != Set(), take(d, { ...NOIN, row: "OpRoot", op: "cancel", ik: ki }) } }
+  action opRootChange(d: str): bool = {
+    nondet v = Set(1, 2).oneOf()
+    rootChange(d, v) }
 
   // The host of device d.
-  action stepHost(d: str): bool = {
-    val n = nodes.get(d)
-    any {
-      { nondet p = ALL.exclude(Set(d)).oneOf()
-        nondet init = Set(true, false).oneOf()
-        nondet streams = Set(true, false).oneOf()
-        take(d, { ...NOIN, row: "LinkUp", peer: p, init: init, streams: streams }) },
-      { nondet p = ALL.exclude(Set(d)).oneOf()
-        all { n.links.get(p).up, take(d, { ...NOIN, row: "LinkDown", peer: p }) } },
-      take(d, { ...NOIN, row: "TimeReset" }),
-      take(d, { ...NOIN, row: "TimeRotate" }),
-      all { n.rop.kind != "none", take(d, { ...NOIN, row: "KeyResult" }) },
-      all { n.rop.kind != "none", take(d, { ...NOIN, row: "KeyResult", fail: true }) },
-      all { n.rop.kind != "none", take(d, { ...NOIN, row: "KeyResult", v: 1 }) },
-      // reboot, and a new instance with a new device key (R-CORE-10)
-      take(d, { ...NOIN, row: "Start" }),
-      take(d, { ...NOIN, row: "Start", v: 1 }),
-      { nondet su = SUITES.oneOf()
-        all { n.inc < MAX_INC, take(d, { ...NOIN, row: "Start", fail: true, s: su }) } },
-    }
-  }
+  action hostLinkUp(d: str): bool = {
+    nondet p = ALL.exclude(Set(d)).oneOf()
+    nondet init = Set(true, false).oneOf()
+    nondet streams = Set(true, false).oneOf()
+    take(d, { ...NOIN, row: "LinkUp", peer: p, init: init, streams: streams }) }
+  action hostLinkDown(d: str): bool = {
+    nondet p = ALL.exclude(Set(d)).oneOf()
+    all { nodes.get(d).links.get(p).up, take(d, { ...NOIN, row: "LinkDown", peer: p }) } }
+  action hostTime(d: str): bool = {
+    nondet r = Set("TimeReset", "TimeRotate").oneOf()
+    take(d, { ...NOIN, row: r }) }
+  action hostKeyResult(d: str): bool = {
+    nondet k = Set(0, 1, 2).oneOf()
+    all { nodes.get(d).rop.kind != "none", take(d, { ...NOIN, row: "KeyResult", fail: k == 1, v: if (k == 2) 1 else 0 }) } }
+  // reboot, and a new instance with a new device key (R-CORE-10)
+  action hostStart(d: str): bool = {
+    nondet k = Set(0, 1).oneOf()
+    take(d, { ...NOIN, row: "Start", v: k }) }
+  action hostNewInstance(d: str): bool = {
+    nondet su = SUITES.oneOf()
+    all { nodes.get(d).inc < MAX_INC, take(d, { ...NOIN, row: "Start", fail: true, s: su }) } }
 
   // The adversary delivers a frame on its link, or sends from ADV.
   def advMsgs: Set[Msg] =
@@ -2344,53 +2366,56 @@ module core {
       { ...m, g: n.gen, no: n.cp.no, pub: { ...m.pub, g: n.gen, v: n.rv, cpNo: n.cp.no } }
     else m
 
-  // A branch of the step for one input row (proofs by branch): a frame of
-  // kind t on the network is delivered to its honest receiver.
-  action deliverRow(t: str): bool = all {
-    net.exists(f => f.m.t == t and DEVICES.contains(f.dst)),
-    nondet f = net.filter(f => f.m.t == t and DEVICES.contains(f.dst)).oneOf()
-    val i = { ...NOIN, row: rowOf(t), peer: f.src, m: f.m }
-    takeOut(f.dst, i, react0(f.dst, nodes.get(f.dst), i))
-  }
+  // The kinds of frame; every frame the model sends is of one of them
+  // (framesListed), so the rows below together deliver every frame.
+  val FRAMES: Set[str] = Set("BusKeys", "Call", "CallChunk", "ChanChunk", "Checkpoint", "ChunkGet", "DeviceProof", "Get", "HaltProof", "Hello", "IntroAbort", "IntroHello", "IntroRequest", "JoinRequest", "KeyGrant", "KeyRequest", "LinkInit", "LinkReply", "Nonce", "NonceRequest", "NotFound", "Page", "Passport", "Publication", "Refusal", "RelayRefusal", "Reply", "RootChange", "SealClaim")
+  val framesListed = net.forall(f => FRAMES.contains(f.m.t)) and advMsgs.forall(m => FRAMES.contains(m.t))
 
-  action stepNet = any {
-    all { net != Set(), nondet f = net.oneOf()
-          all { DEVICES.contains(f.dst), take(f.dst, { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }) } },
-    { nondet d = DEVICES.oneOf()
-      nondet m = advMsgs.oneOf()
-      take(d, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(d)) }) },
-    // with a copied device key the adversary speaks as that device on a
-    // link whose hello authenticated that key (it opens such a link itself)
-    all { COPIED != Set(),
+  // A frame of kind t on the network reaches its honest receiver.
+  action deliverRow(t: str): bool = {
+    val fs = net.filter(f => f.m.t == t and DEVICES.contains(f.dst))
+    all { fs != Set(),
+      nondet f = fs.oneOf()
+      take(f.dst, { ...NOIN, row: rowOf(t), peer: f.src, m: f.m }) } }
+  // The adversary sends a frame of kind t from ADV.
+  action advRow(t: str): bool = {
+    val ms = advMsgs.filter(m => m.t == t)
+    all { ms != Set(),
+      nondet d = DEVICES.oneOf()
+      nondet m = ms.oneOf()
+      take(d, { ...NOIN, row: rowOf(t), peer: ADV, m: advFit(m, nodes.get(d)) }) } }
+  // With a copied device key the adversary speaks as that device on a
+  // link whose hello authenticated that key (it opens such a link itself).
+  action copiedRow(t: str): bool = {
+    val ms = advMsgs.filter(m => m.t == t)
+    all { COPIED != Set(), ms != Set(),
       nondet d = DEVICES.oneOf()
       nondet c = COPIED.oneOf()
-      nondet m = advMsgs.oneOf()
+      nondet m = ms.oneOf()
       all { c != d, nodes.get(d).links.get(c).lh.key == { dev: c, inc: 1, s: 1 },
-            take(d, { ...NOIN, row: rowOf(m.t), peer: c, m: advFit(m, nodes.get(d)) }) } },
-  }
-
-  // Host faults: a storage write fails (R-CORE-7), a power loss after the
-  // write and before the frames (R-CORE-7), a device key signature fails
-  // (R-CORE-2).
-  action stepFault = all {
-    net != Set(),
-    nondet f = net.oneOf()
-    val d = f.dst
-    all {
-      DEVICES.contains(d),
-      val i = { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }
+            take(d, { ...NOIN, row: rowOf(t), peer: c, m: advFit(m, nodes.get(d)) }) } } }
+  // Host faults while a frame of kind t is taken: a storage write fails
+  // (R-CORE-7), a power loss after the write and before the frames
+  // (R-CORE-7), a device key signature fails (R-CORE-2).
+  action faultRow(t: str): bool = {
+    val fs = net.filter(f => f.m.t == t and DEVICES.contains(f.dst))
+    all { fs != Set(),
+      nondet f = fs.oneOf()
+      val d = f.dst
+      val i = { ...NOIN, row: rowOf(t), peer: f.src, m: f.m }
       nondet o0 = Set(react0(d, nodes.get(d), i)).oneOf()
       nondet e = Set(reactEnd(d, o0)).oneOf()
       nondet n3 = Set(reactKept(e.n)).oneOf()
       nondet o = Set(reactPost(d, nodes.get(d), i, o0, e, n3)).oneOf()
-      any {
-        commit(d, { ...o, n: { ...nodes.get(d), failed: true }, f: Set(), tags: Set("storeFailed") }, Set(), Set()),
-        commit(d, { ...o, n: persisted(o.n), f: Set(), tags: Set("powerLoss") }, Set(), Set()),
-        commit(d, { ...o, f: Set(), tags: Set("signFailed") }, Set(), Set()),
-      },
-      ikNext' = ikNext, advIk' = advIk, rcs' = rcs, named' = named,
-    },
-  }
+      all {
+        any {
+          commit(d, { ...o, n: { ...nodes.get(d), failed: true }, f: Set(), tags: Set("storeFailed") }, Set(), Set()),
+          commit(d, { ...o, n: persisted(o.n), f: Set(), tags: Set("powerLoss") }, Set(), Set()),
+          commit(d, { ...o, f: Set(), tags: Set("signFailed") }, Set(), Set()),
+        },
+        ikNext' = ikNext, advIk' = advIk, rcs' = rcs, named' = named,
+      } } }
+  action stepFrame(t: str): bool = any { deliverRow(t), advRow(t), copiedRow(t), faultRow(t) }
 
   // The adversary reads a pairing code or copies an invitation (N10).
   action stepLeak = {
@@ -2401,14 +2426,129 @@ module core {
           ikNext' = ikNext, advIk' = advIk.union(Set(k)), rcs' = rcs, named' = named }
   }
 
+  // The branches of the step, named for proofs by branch.
+  action stepOpCreateBus = { nondet d = DEVICES.oneOf() opCreateBus(d) }
+  action stepOpMakeCode = { nondet d = DEVICES.oneOf() opMakeCode(d) }
+  action stepOpTakeInvite = { nondet d = DEVICES.oneOf() opTakeInvite(d) }
+  action stepOpKnowBus = { nondet d = DEVICES.oneOf() opKnowBus(d) }
+  action stepOpAcceptCode = { nondet d = DEVICES.oneOf() opAcceptCode(d) }
+  action stepOpLearn = { nondet d = DEVICES.oneOf() opLearn(d) }
+  action stepOpPublish = { nondet d = DEVICES.oneOf() opPublish(d) }
+  action stepOpNewKey = { nondet d = DEVICES.oneOf() opNewKey(d) }
+  action stepOpReaders = { nondet d = DEVICES.oneOf() opReaders(d) }
+  action stepOpSubscribe = { nondet d = DEVICES.oneOf() opSubscribe(d) }
+  action stepOpInvoke = { nondet d = DEVICES.oneOf() opInvoke(d) }
+  action stepOpStream = { nondet d = DEVICES.oneOf() opStream(d) }
+  action stepOpLive = { nondet d = DEVICES.oneOf() opLive(d) }
+  action stepOpRetained = { nondet d = DEVICES.oneOf() opRetained(d) }
+  action stepOpOpen = { nondet d = DEVICES.oneOf() opOpen(d) }
+  action stepOpAdmit = { nondet d = DEVICES.oneOf() opAdmit(d) }
+  action stepOpDecline = { nondet d = DEVICES.oneOf() opDecline(d) }
+  action stepOpAdmitCand = { nondet d = DEVICES.oneOf() opAdmitCand(d) }
+  action stepOpRights = { nondet d = DEVICES.oneOf() opRights(d) }
+  action stepOpRevoke = { nondet d = DEVICES.oneOf() opRevoke(d) }
+  action stepOpInvite = { nondet d = DEVICES.oneOf() opInvite(d) }
+  action stepOpCancel = { nondet d = DEVICES.oneOf() opCancel(d) }
+  action stepOpRootChange = { nondet d = DEVICES.oneOf() opRootChange(d) }
+  action stepHostLinkUp = { nondet d = DEVICES.oneOf() hostLinkUp(d) }
+  action stepHostLinkDown = { nondet d = DEVICES.oneOf() hostLinkDown(d) }
+  action stepHostTime = { nondet d = DEVICES.oneOf() hostTime(d) }
+  action stepHostKeyResult = { nondet d = DEVICES.oneOf() hostKeyResult(d) }
+  action stepHostStart = { nondet d = DEVICES.oneOf() hostStart(d) }
+  action stepHostNewInstance = { nondet d = DEVICES.oneOf() hostNewInstance(d) }
+  action stepRowBusKeys = stepFrame("BusKeys")
+  action stepRowCall = stepFrame("Call")
+  action stepRowCallChunk = stepFrame("CallChunk")
+  action stepRowChanChunk = stepFrame("ChanChunk")
+  action stepRowCheckpoint = stepFrame("Checkpoint")
+  action stepRowChunkGet = stepFrame("ChunkGet")
+  action stepRowDeviceProof = stepFrame("DeviceProof")
+  action stepRowGet = stepFrame("Get")
+  action stepRowHaltProof = stepFrame("HaltProof")
+  action stepRowHello = stepFrame("Hello")
+  action stepRowIntroAbort = stepFrame("IntroAbort")
+  action stepRowIntroHello = stepFrame("IntroHello")
+  action stepRowIntroRequest = stepFrame("IntroRequest")
+  action stepRowJoinRequest = stepFrame("JoinRequest")
+  action stepRowKeyGrant = stepFrame("KeyGrant")
+  action stepRowKeyRequest = stepFrame("KeyRequest")
+  action stepRowLinkInit = any { stepFrame("LinkInit"), stepFrame("LinkReply") }
+  action stepRowNonce = stepFrame("Nonce")
+  action stepRowNonceRequest = stepFrame("NonceRequest")
+  action stepRowNotFound = stepFrame("NotFound")
+  action stepRowPage = stepFrame("Page")
+  action stepRowPassport = stepFrame("Passport")
+  action stepRowPublication = stepFrame("Publication")
+  action stepRowRefusal = stepFrame("Refusal")
+  action stepRowRelayRefusal = stepFrame("RelayRefusal")
+  action stepRowReply = stepFrame("Reply")
+  action stepRowRootChange = stepFrame("RootChange")
+  action stepRowSealClaim = stepFrame("SealClaim")
+  action stepLeakBranch = stepLeak
+  action stepThiefBranch = all { THIEF, stepThief }
+
   action step = any {
-    nondet d = DEVICES.oneOf()
-    any { stepOp(d), stepHost(d) },
-    stepNet,
-    stepFault,
-    stepLeak,
-    all { THIEF, stepThief },
+    stepOpCreateBus,
+    stepOpMakeCode,
+    stepOpTakeInvite,
+    stepOpKnowBus,
+    stepOpAcceptCode,
+    stepOpLearn,
+    stepOpPublish,
+    stepOpNewKey,
+    stepOpReaders,
+    stepOpSubscribe,
+    stepOpInvoke,
+    stepOpStream,
+    stepOpLive,
+    stepOpRetained,
+    stepOpOpen,
+    stepOpAdmit,
+    stepOpDecline,
+    stepOpAdmitCand,
+    stepOpRights,
+    stepOpRevoke,
+    stepOpInvite,
+    stepOpCancel,
+    stepOpRootChange,
+    stepHostLinkUp,
+    stepHostLinkDown,
+    stepHostTime,
+    stepHostKeyResult,
+    stepHostStart,
+    stepHostNewInstance,
+    stepRowBusKeys,
+    stepRowCall,
+    stepRowCallChunk,
+    stepRowChanChunk,
+    stepRowCheckpoint,
+    stepRowChunkGet,
+    stepRowDeviceProof,
+    stepRowGet,
+    stepRowHaltProof,
+    stepRowHello,
+    stepRowIntroAbort,
+    stepRowIntroHello,
+    stepRowIntroRequest,
+    stepRowJoinRequest,
+    stepRowKeyGrant,
+    stepRowKeyRequest,
+    stepRowLinkInit,
+    stepRowNonce,
+    stepRowNonceRequest,
+    stepRowNotFound,
+    stepRowPage,
+    stepRowPassport,
+    stepRowPublication,
+    stepRowRefusal,
+    stepRowRelayRefusal,
+    stepRowReply,
+    stepRowRootChange,
+    stepRowSealClaim,
+    stepLeakBranch,
+    stepThiefBranch,
   }
+
 
   // P8: the adversary holds the root key of generation 1 and signs a
   // checkpoint of its own on top of any checkpoint of that generation it

@@ -91,9 +91,10 @@ def simulate(steps, samples, timeout):
         print(f"{'pass' if ok else 'FAIL'}  {main:28} {inv:20} {got:9} {secs:7.1f} s")
         if got == "error":
             print(out, file=sys.stderr)
-    # The scenarios of the correct model, then each probe scenario: it must
-    # pass under its defect and fail on the correct model.
-    tests = [("scenarios", "Test$", True)]
+    # The scenarios of the correct model (runs named ...Test in variant
+    # "link", ...Rr in variant "rr"), then each probe scenario: it must pass
+    # under its defect and fail on the correct model.
+    tests = [("scenarios", "Test$", True), ("scenarios_rr", "Rr$", True)]
     for p, run in scen.items():
         tests += [(f"scenarios_probe_{p}", f"^{run}$", True), ("scenarios", f"^{run}$", False)]
     for main, match, expect_pass in tests:

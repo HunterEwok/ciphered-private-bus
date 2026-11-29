@@ -545,13 +545,14 @@ module core {
                pages: Set(), links: n.links.keys().mapBy(q => { ...n.links.get(q), off: if (n.links.get(q).off.no > c.no) n.links.get(q).off else NOCP }) },
              sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) }))
   // A page arrives: taken by its hash if a checkpoint being obtained names
-  // it and there is room (STAGE, shared equally among the obtainings in
-  // variant "link"); the first obtaining that completes above the node's
-  // checkpoint is accepted.
+  // it and there is room (STAGE, shared equally among the links that are
+  // obtaining in variant "link"); the first obtaining that completes above
+  // the node's checkpoint is accepted.
   pure def onPage(d: str, n: Node, p: str, pg: Set[Ent]): Out =
     val ts = targets(n)
     val named = ts.exists(t => pagesOf(t).contains(pg))
-    val share = if (OBT == "link" and ts.size() > 0) STAGE / ts.size() else STAGE
+    val obtaining = n.links.keys().filter(q => ts.contains(n.links.get(q).off)).size()
+    val share = if (OBT == "link" and obtaining > 0) STAGE / obtaining else STAGE
     val mineT = if (OBT == "link") n.links.get(p).off else n.obt
     val used = n.pages.filter(x => pagesOf(mineT).contains(x)).size()
     if (not(named) or n.pages.contains(pg) or pagesOf(n.cp).contains(pg)) drop(n)
@@ -1269,13 +1270,14 @@ module core {
       else out(n, relayFwd)
     else if (fetch != Set())
       val f = fetch.fold(NOFT, (a, x) => x)
-      // only a requested chunk within the count of the opening (R-STR-12)
-      if (ch.no < 1 or (ch.no > f.cnt and MUTANT != "no_count") or f.got.contains(ch.no) or ch.flag != 1) drop(n)
+      // only a requested chunk within the count of the opening (R-STR-12);
+      // in the model a chunk comes only on a member's link with streams,
+      // so the adversary never reaches this test (no probe for it)
+      if (ch.no < 1 or ch.no > f.cnt or f.got.contains(ch.no) or ch.flag != 1) drop(n)
       else
         val f2 = { ...f, got: f.got.union(Set(ch.no)) }
-        if (f2.got == 1.to(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched"),
-                                      bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
-        else { ...drop({ ...n, ft: n.ft.exclude(Set(f)).union(Set(f2)) }), bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
+        if (f2.got == 1.to(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched") }
+        else drop({ ...n, ft: n.ft.exclude(Set(f)).union(Set(f2)) })
     // a relay stores a chunk of a stored stream it retains, from the link of
     // its source, verified (R-STR-12, R-REL-2)
     else if (isRelay(d, n) and p == c and storedPub(n, ch.src, ch.sno) and ch.flag == 1)
@@ -2433,7 +2435,6 @@ module core {
 
   val fairShare = not(broken.contains("fairShare"))
   val orderBroken = not(broken.contains("orderBroken"))
-  val chunkBeyondCount = not(broken.contains("chunkBeyondCount"))
   val liveAfterMark = not(broken.contains("liveAfterMark"))
   // P14, R-STR-4: an ordered direction never holds more unspent credit
   // than the bound, and a sender never runs below zero.
@@ -2503,7 +2504,7 @@ module core {
     and grantToReaders and pubAfterRevoke and redelivered and keyOnlyReaders and pubAuthentic and windowHolds
     and execTwice and execWithoutRight and unnamedExecNothing and callAuthentic
     and fairShare and relayServesUngranted and quotaHolds and relayClean
-    and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
+    and orderBroken and liveAfterMark and creditBounded
     and revokedUnaware and convergence and stopMissed and forkMissed and verifiedAgainstCp and cacheValid and pidExact and oneSuite
     and creditOverrun and confirmRetried and servedPartial
 

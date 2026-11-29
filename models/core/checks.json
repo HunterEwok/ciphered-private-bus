@@ -32,7 +32,6 @@
     "serve_partial",
     "skip_ok",
     "no_credit",
-    "no_count",
     "keep_stale"
   ],
   "witnesses": [

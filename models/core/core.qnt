@@ -12,8 +12,8 @@
 // 2. every input has exactly one reaction in every state: the reaction of a
 //    node is one pure function `react(node, input)`, chosen by the pair (row,
 //    column) of Table 12.3; the columns are a partition of the node states
-//    (`oneColumn`), and `TABLE` lists the rules of every cell, compared with
-//    Table 12.3 by `tools/spec/check_core_table.py`;
+//    (`oneColumn`), and `TABLE` in table.qnt lists the rules of every cell,
+//    compared with Table 12.3 by `tools/spec/check_core_table.py`;
 // 3. no state is a dead end (A10): proved from the inductive invariant, which
 //    implies that a helpful input is enabled for every permitted operation
 //    that has not completed (see README).

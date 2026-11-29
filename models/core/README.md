@@ -10,6 +10,7 @@ Table 12.3, an adversary on the network, and host faults. The header of
 | `core.qnt` | The model: node state, `react(node, input)`, the adversary, invariants (`safety`), monitors |
 | `instances.qnt` | Checked instances and one instance per deliberate defect (`probe_*`) |
 | `scenarios.qnt` | Fixed scenarios that random simulation rarely produces, and the probe scenarios |
+| `table.qnt` | Table 12.3 as the model implements it: the requirements of every cell, and the cells the model abstracts with the reason; `../../tools/spec/check_core_table.py` compares it with Table 12.3 and with the rows `react` dispatches on |
 | `checks.json` | Instances, probes, witnesses and scenario probes the scripts run |
 | `check.py` | Simulation, scenarios and probes |
 

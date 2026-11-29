@@ -335,7 +335,11 @@ module core {
   // Page p of the table: the entries of slots PAGE * p .. PAGE * p + PAGE - 1
   // (the page is named by its content, standing for its hash).
   pure def pageOf(c: Cp, p: int): Set[Ent] = c.tab.filter(e => e.no / PAGE == p)
-  pure def pageNos(c: Cp): Set[int] = if (c.cnt == 0) Set() else 0.to(c.cnt / PAGE)
+  // (ranges run over constant bounds, so that a symbolic checker can unfold
+  // them from any state; a count never exceeds its constant: cnt <= MAX_PP
+  // for a table, cnt <= MAX_CH for a stream, both part of the invariant)
+  pure def chunkNos(cnt: int): Set[int] = 1.to(MAX_CH).filter(k => k <= cnt)
+  pure def pageNos(c: Cp): Set[int] = if (c.cnt == 0) Set() else 0.to(MAX_PP / PAGE).filter(p => p <= c.cnt / PAGE)
   pure def pagesOf(c: Cp): Set[Set[Ent]] = pageNos(c).map(p => pageOf(c, p))
   // The pages a node has for c: staged, or equal to a page of its own table.
   pure def holdsPages(n: Node, c: Cp): bool = pagesOf(c).forall(pg => n.pages.contains(pg) or pagesOf(n.cp).contains(pg))
@@ -854,7 +858,12 @@ module core {
   pure def okKey(n: Node, k: Key, bit: int): bool =
     not(n.stopped.contains(k)) and n.cache.union(Set(n.own)).exists(q =>
       val e = entryOf(n.cp, q.no)
-      q.key == k and q.gen == n.cp.gen and e.st == 1 and (bit == 0 or has(e.rights, bit)))
+      q.key == k and q.gen == n.cp.gen and e.st == 1 and has(e.rights, bit))
+  // The same without a right.
+  pure def okKeyAny(n: Node, k: Key): bool =
+    not(n.stopped.contains(k)) and n.cache.union(Set(n.own)).exists(q =>
+      val e = entryOf(n.cp, q.no)
+      q.key == k and q.gen == n.cp.gen and e.st == 1)
   pure def chanOnCp(d: str, before: Node, n: Node): Out =
     val leaves = readerKeys(before).exists(k => not(okKey(n, k, READ)))
     val n1 = if (n.sch.key and leaves and MUTANT != "no_mark") { ...n, sch: { ...n.sch, mark: true } } else n
@@ -1004,9 +1013,9 @@ module core {
   // A checkpoint ends calls to targets no longer valid and erases the slots
   // of devices that stopped being commanders (R-CALL-7, R-CALL-8).
   pure def callsOnCp(n: Node): Node =
-    { ...n, fl: n.fl.keys().mapBy(t => if (n.cache.exists(x => x.key.dev == t and okKey(n, x.key, 0))) n.fl.get(t) else NOFL),
-            cs: n.cs.filter(c => n.cache.exists(x => x.key.dev == c.peer and okKey(n, x.key, 0))),
-            slots: n.slots.keys().mapBy(c => if (n.cache.union(Set(n.own)).exists(x => x.key.dev == c and okKey(n, x.key, 0)
+    { ...n, fl: n.fl.keys().mapBy(t => if (n.cache.exists(x => x.key.dev == t and okKeyAny(n, x.key))) n.fl.get(t) else NOFL),
+            cs: n.cs.filter(c => n.cache.exists(x => x.key.dev == c.peer and okKeyAny(n, x.key))),
+            slots: n.slots.keys().mapBy(c => if (n.cache.union(Set(n.own)).exists(x => x.key.dev == c and okKeyAny(n, x.key)
                                                    and (n.own.cmd.contains(c) or c == n.rk.dev))) n.slots.get(c) else 0) }
 
   // ----------------------------------------------------------------- relays
@@ -1116,7 +1125,7 @@ module core {
         val w1 = rm.n.rw.get(c)
         val win = window(w1.ret, w1.floor, w1.hi, w1.depth, x)
         val n2 = { ...rm.n, rw: rm.n.rw.set(c, { ...w1, ret: win.ret, floor: win.floor, depth: win.depth, hi: if (x.no > w1.hi) x.no else w1.hi }) }
-        val gets = if (x.sk == 2) 1.to(x.cnt).map(k => { src: d, dst: p, m: { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: x.no, no: k } } }) else Set()
+        val gets = if (x.sk == 2) chunkNos(x.cnt).map(k => { src: d, dst: p, m: { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: x.no, no: k } } }) else Set()
         { ...out(n2, fwd.filter(f => x.sk != 2).union(gets)), bad: rm.bad, tags: Set("relayStored") }
 
   // A relay keeps one key request per (reader, source), forwards it to the
@@ -1157,7 +1166,7 @@ module core {
     if (not(okKey(n, keyOf(d, n), RELAY)) or isHalted(n)) { ...n, rg: Set(), rw: n.rw.keys().mapBy(c => { ...n.rw.get(c), ret: Set() }), rq: Set(), rj: Set() }
     else { ...n, rg: n.rg.filter(g => okKey(n, g.src, PUBLISH) and okKey(n, g.rdr, READ)),
                  rw: n.rw.keys().mapBy(c => if (n.cache.exists(x => x.key.dev == c and okKey(n, x.key, PUBLISH))) n.rw.get(c) else { ...n.rw.get(c), ret: Set() }),
-                 rq: n.rq.filter(r => okKey(n, r.rdr, READ)), rj: n.rj.filter(j => okKey(n, j.acc, 0)) }
+                 rq: n.rq.filter(r => okKey(n, r.rdr, READ)), rj: n.rj.filter(j => okKeyAny(n, j.acc)) }
 
   // ---------------------------------------------------------------- streams
   // Chunks go only over links whose both sides carry streams (R-REL-12):
@@ -1261,7 +1270,7 @@ module core {
       if (ch.no < 1 or (ch.no > f.cnt and MUTANT != "no_count") or f.got.contains(ch.no) or ch.flag != 1) drop(n)
       else
         val f2 = { ...f, got: f.got.union(Set(ch.no)) }
-        if (f2.got == 1.to(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched"),
+        if (f2.got == chunkNos(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched"),
                                       bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
         else { ...drop({ ...n, ft: n.ft.exclude(Set(f)).union(Set(f2)) }), bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
     // a relay stores a chunk of a stored stream it retains, from the link of
@@ -1276,7 +1285,7 @@ module core {
   pure def storedPub(n: Node, src: Key, no: int): bool =
     n.rw.keys().contains(src.dev) and n.rw.get(src.dev).ret.exists(x => x.src == src and x.no == no and x.sk == 2)
   // A relay serves the opening of a stored stream only with all its chunks (R-STR-12).
-  pure def allChunks(n: Node, x: Pub): bool = 1.to(x.cnt).forall(k => n.rck.exists(c => c.src == x.src and c.no == x.no and c.cno == k))
+  pure def allChunks(n: Node, x: Pub): bool = chunkNos(x.cnt).forall(k => n.rck.exists(c => c.src == x.src and c.no == x.no and c.cno == k))
 
   // Row ChunkGet (R-STR-12): the source while it retains the opening, a
   // relay with the chunk; otherwise NotFound.
@@ -1298,7 +1307,7 @@ module core {
     else if (op == "fetch" and st != Set() and not(n.ft.exists(f => f.src.dev == c and f.no == no)))
       val x = st.fold(NOPUB, (a, y) => y)
       out({ ...n, ft: n.ft.union(Set({ src: x.src, no: no, cnt: x.cnt, got: Set() })) },
-          1.to(x.cnt).fold(Set(), (acc, k) => acc.union(streamFor(d, n, c, { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: no, no: k } }))))
+          chunkNos(x.cnt).fold(Set(), (acc, k) => acc.union(streamFor(d, n, c, { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: no, no: k } }))))
     else if (op == "release") drop({ ...n, rlv: n.rlv.filter(l => l.src.dev != c or l.no != no) })
     else { ...drop(n), tags: Set("streamRefused") }
 
@@ -1600,15 +1609,21 @@ module core {
   // of the stored streams it retains (R-CH-11).
   pure def react(d: str, n: Node, i: Input): Out =
     val o = react0(d, n, i)
-    val n1 = o.n
-    val e = if (n1.sch.mark and n1.slv != Set()) endLive(d, n1) else drop(n1)
-    val n2 = e.n
-    val n3 = { ...n2,
+    val e = reactEnd(d, o)
+    reactPost(d, n, i, o, e, reactKept(e.n))
+  // The stages of `react` after the cell's own reaction, each a function of
+  // the results before it, so that an action can bind each result once
+  // (`takeOut`; a symbolic checker then computes each once).
+  pure def reactEnd(d: str, o: Out): Out =
+    if (o.n.sch.mark and o.n.slv != Set()) endLive(d, o.n) else drop(o.n)
+  pure def reactKept(n2: Node): Node =
+    { ...n2,
       ft: n2.ft.filter(f => n2.subs.contains(f.src.dev) and n2.rch.get(f.src.dev).ret.exists(x => x.no == f.no and x.src == f.src)),
       rlv: n2.rlv.filter(l => n2.subs.contains(l.src.dev) and n2.rch.get(l.src.dev).has
                               and n2.opens.exists(x => x.src == l.src and x.no == l.no and x.kg == n2.rch.get(l.src.dev).kg)),
       opens: n2.opens.filter(x => n2.subs.contains(x.src.dev) and n2.rch.get(x.src.dev).has and n2.rch.get(x.src.dev).kg == x.kg),
       rck: n2.rck.filter(c => n2.rw.keys().contains(c.src.dev) and n2.rw.get(c.src.dev).ret.exists(x => x.src == c.src and x.no == c.no and x.sk == 2)) }
+  pure def reactPost(d: str, n: Node, i: Input, o: Out, e: Out, n3: Node): Out =
     // A8, R-MEM-19: an object that contradicts one the node holds, of the
     // same author under the same number, stops the author
     val missed = if (ALL.contains(i.peer) and n.links.get(i.peer).keyed) conflictOf(d, n, i) else NOKEY
@@ -1688,111 +1703,162 @@ module core {
   // The checkpoint a node holds or is obtaining.
   pure def target(n: Node): Cp = if (n.obt.no > n.cp.no) n.obt else n.cp
 
+  // The cell of every input row (Table 12.3), one function per row: the
+  // column decides inside it. `react0` chooses the function by the row.
   pure def react0(d: str, n: Node, i: Input): Out =
-    val col = column(d, n)
-    val p = i.peer
-    val m = i.m
     val r = i.row
-    if (col == "Failed")
-      // after a storage failure every input is dropped until the restart
-      // (R-CORE-7), except reads, which change nothing
-      if (r == "Start") drop(persisted(n)) else drop(n)
-    else if (r == "Start")
-      if (i.fail) drop(fresh(n, n.inc + 1, i.s))
-      // v = 1: the retained store kept nothing (R-CH-11)
-      else drop(if (i.v == 1) storeLost(persisted(n)) else persisted(n))
-    else if (r == "LinkUp") onLinkUp(d, n, p, i.init, i.streams)
-    else if (r == "LinkDown")
-      obtainEnds(d, { ...n, links: n.links.set(p, NOLINK), cs: n.cs.filter(c => c.peer != p), ft: n.ft.filter(f => f.src.dev != p) }, p)
-    else if (r == "LinkInit") onLinkMsg(d, n, p, m)
+    if (r == "Start") rowStart(d, n, i)
+    else if (column(d, n) == "Failed") drop(n)
+    else if (r == "LinkUp") onLinkUp(d, n, i.peer, i.init, i.streams)
+    else if (r == "LinkDown") rowLinkDown(d, n, i)
+    else if (r == "LinkInit") onLinkMsg(d, n, i.peer, i.m)
     else if (r == "TimeReset") onReset(d, n)
     else if (r == "TimeRotate") onRotate(d, n)
     else if (r == "WriteResult") (if (i.fail) drop({ ...n, failed: true }) else drop(n))
-    else if (r == "KeyResult")
-      if (n.rop.kind == "none") drop(n)
-      else if (i.fail) { ...drop({ ...n, rop: NOOP }), tags: Set("rootSignFailed") }
-      // power loss of the Root after the counters, before the signature
-      else if (i.v == 1) { ...drop(rootBurn(n)), tags: Set("rootBurned") }
-      else rootComplete(d, n)
-    else if (r == "OpRead") drop(n)
+    else if (r == "KeyResult") rowKeyResult(d, n, i)
     else if (r == "OpNoBus" or r == "OpRootChange" or r == "OpMember" or r == "OpRoot") onOp(d, n, i)
-    else if (r == "RetainedRead") drop(n)
-    // frames arrive only on a link whose keys exist (R-ARC-7)
-    else if (not(n.links.get(p).keyed)) drop(n)
-    else if (col == "NoBus")
-      if (r == "Get") onGet(d, n, p, m, false)
-      else if (r == "IntroHello") onIntroHello(d, n, p, m)
-      else if (r == "BusKeys") onBusKeys(d, n, p)
-      else if (r == "RootChange") introRc(d, n, m.rc)
-      else if (r == "Checkpoint") introCp(d, n, p, m.cp)
-      else if (r == "Page") introPage(d, n, p, m.page)
-      else if (r == "Passport") introPassport(d, n, m.pp)
-      else if (r == "SealClaim") introClaim(d, n, m.cl)
-      // a hint; on code 2 the device asks for the latest record (B.11 rule 5)
-      else if (r == "IntroAbort" and m.x == 2 and n.intro.kind != "none")
-        { ...out(n, sendTo(d, n, p, { ...msg("Get"), x: 3 })), tags: Set("introHint") }
-      else if (r == "NotFound" and m.x == 9) obtainEnds(d, n, p)
-      else if (r == "IntroAbort" or r == "NotFound") { ...drop(n), tags: Set("introHint") }
-      else if (r == "HaltProof") introHalt(d, n, m.hp)
+    else if (r == "OpRead" or r == "RetainedRead") drop(n)
+    else rowFrame(d, n, i)
+
+  // Inputs other than frames.
+  pure def rowStart(d: str, n: Node, i: Input): Out =
+    if (column(d, n) == "Failed") drop(persisted(n))
+    else if (i.fail) drop(fresh(n, n.inc + 1, i.s))
+    // v = 1: the retained store kept nothing (R-CH-11)
+    else drop(if (i.v == 1) storeLost(persisted(n)) else persisted(n))
+  pure def rowLinkDown(d: str, n: Node, i: Input): Out =
+    val p = i.peer
+    obtainEnds(d, { ...n, links: n.links.set(p, NOLINK), cs: n.cs.filter(c => c.peer != p), ft: n.ft.filter(f => f.src.dev != p) }, p)
+  pure def rowKeyResult(d: str, n: Node, i: Input): Out =
+    if (n.rop.kind == "none") drop(n)
+    else if (i.fail) { ...drop({ ...n, rop: NOOP }), tags: Set("rootSignFailed") }
+    // power loss of the Root after the counters, before the signature
+    else if (i.v == 1) { ...drop(rootBurn(n)), tags: Set("rootBurned") }
+    else rootComplete(d, n)
+
+  // A frame arrives only on a link whose keys exist (R-ARC-7); the column
+  // then chooses among the cells of its row.
+  pure def rowFrame(d: str, n: Node, i: Input): Out =
+    val col = column(d, n)
+    if (not(n.links.get(i.peer).keyed)) drop(n)
+    else if (col == "NoBus") frameNoBus(d, n, i)
+    else if (col == "Halted") frameHalted(d, n, i)
+    else frameRow(d, n, i, col == "Member")
+
+  pure def frameNoBus(d: str, n: Node, i: Input): Out =
+    val p = i.peer
+    val m = i.m
+    val r = i.row
+    if (r == "Get") onGet(d, n, p, m, false)
+    else if (r == "IntroHello") onIntroHello(d, n, p, m)
+    else if (r == "BusKeys") onBusKeys(d, n, p)
+    else if (r == "RootChange") introRc(d, n, m.rc)
+    else if (r == "Checkpoint") introCp(d, n, p, m.cp)
+    else if (r == "Page") introPage(d, n, p, m.page)
+    else if (r == "Passport") introPassport(d, n, m.pp)
+    else if (r == "SealClaim") introClaim(d, n, m.cl)
+    // a hint; on code 2 the device asks for the latest record (B.11 rule 5)
+    else if (r == "IntroAbort" and m.x == 2 and n.intro.kind != "none")
+      { ...out(n, sendTo(d, n, p, { ...msg("Get"), x: 3 })), tags: Set("introHint") }
+    else if (r == "NotFound" and m.x == 9) obtainEnds(d, n, p)
+    else if (r == "IntroAbort" or r == "NotFound") { ...drop(n), tags: Set("introHint") }
+    else if (r == "HaltProof") introHalt(d, n, m.hp)
+    else drop(n)
+
+  pure def frameHalted(d: str, n: Node, i: Input): Out =
+    val p = i.peer
+    val m = i.m
+    val r = i.row
+    if (r == "Hello") haltAnswer(d, n, p, m.g)
+    else if (r == "Get") onGet(d, n, p, m, false)
+    else if (r == "RootChange") onRootChange(d, n, m.rc)
+    else if (r == "HaltProof") (if (m.hp.kind == "rc" and m.hp.gen > n.gen) onHaltProof(d, n, m.hp) else drop(n))
+    else if (r == "JoinRequest" or r == "KeyGrant" or r == "Publication" or r == "NonceRequest" or r == "Call")
+      haltAnswer(d, n, p, if (r == "NonceRequest") n.gen else m.g)
+    else drop(n)
+
+  // NotMember and Member: one function per row, so that a branch of the
+  // step can name the cell of its row alone.
+  pure def frameRow(d: str, n: Node, i: Input, mem: bool): Out =
+    val r = i.row
+    if (r == "Hello") onHello(d, n, i.peer, i.m)
+    else if (r == "Get") onGet(d, n, i.peer, i.m, validPeer(n, i.peer) and i.peer == n.rk.dev and n.links.get(i.peer).done)
+    else if (r == "Passport") onPassport(d, n, i.peer, i.m.pp)
+    else if (r == "Checkpoint") onCheckpoint(d, n, i.peer, i.m.cp)
+    else if (r == "Page") onPage(d, n, i.peer, i.m.page)
+    else if (r == "RootChange") onRootChange(d, n, i.m.rc)
+    else if (r == "HaltProof") onHaltProof(d, n, i.m.hp)
+    else if (r == "DeviceProof") (if (i.m.dp.gen == n.gen and i.m.dp.v == n.rv) stopKey(d, n, i.m.dp) else drop(n))
+    else if (r == "SealClaim") onClaim(d, n, i.m.cl)
+    else if (r == "KeyGrant") rowKeyGrant(d, n, i, mem)
+    else if (r == "KeyRequest") rowKeyRequest(d, n, i, mem)
+    else if (r == "JoinRequest") rowJoinRequest(d, n, i, mem)
+    else if (r == "Call" or r == "NonceRequest") rowToTarget(d, n, i, mem)
+    else if (r == "Nonce" or r == "Reply" or r == "Refusal") rowToCommander(d, n, i, mem)
+    else if (r == "Publication") rowPublication(d, n, i, mem)
+    else if (r == "CallChunk" or r == "ChanChunk" or r == "ChunkGet") rowChunk(d, n, i, mem)
+    else if (r == "NotFound") rowNotFound(d, n, i, mem)
+    else if (r == "IntroRequest" and mem) onIntroRequest(d, n, i.peer, i.m.ir, i.fail == false)
+    else drop(n)
+
+  // a relay stores or forwards what is meant for others (R-REL-2, R-REL-8)
+  pure def rowKeyGrant(d: str, n: Node, i: Input, mem: bool): Out =
+    if (mem and isRelay(d, n) and i.m.gr.rdr != keyOf(d, n)) relayGrant(d, n, i.peer, i.m.gr)
+    else if (mem) onGrant(d, n, i.peer, i.m)
+    else drop(n)
+  pure def rowKeyRequest(d: str, n: Node, i: Input, mem: bool): Out =
+    if (mem and isRelay(d, n) and i.m.kr.src != d) relayKeyReq(d, n, i.peer, i.m.kr)
+    else if (mem) onKeyRequest(d, n, i.peer, i.m.kr)
+    else drop(n)
+  pure def rowJoinRequest(d: str, n: Node, i: Input, mem: bool): Out =
+    val p = i.peer
+    val m = i.m
+    if (mem and isRelay(d, n) and not(isRootDev(d, n))) relayJoin(d, n, p, m)
+    else if (mem and isRootDev(d, n) and n.links.get(p).done)
+      // the pair of the join request is handled as on every message that carries one (R-MEM-6)
+      if (lexGt(m.g, m.no, n.gen, n.cp.no)) out(n, sendTo(d, n, p, { ...msg("Get"), x: 2 }))
+      else rootTakesJoin(d, n, m.jr)
+    else drop(n)
+  pure def rowToTarget(d: str, n: Node, i: Input, mem: bool): Out =
+    if (mem and isRelay(d, n) and i.m.call.tgt != d) relayForward(d, n, i.peer, i.m.call.tgt, i.m)
+    else if (mem and i.row == "NonceRequest") nonceAnswer(d, n, i.peer, i.m.call.cmdr)
+    else if (mem) onCall(d, n, i.peer, i.m)
+    else drop(n)
+  pure def rowToCommander(d: str, n: Node, i: Input, mem: bool): Out =
+    if (mem and isRelay(d, n) and i.m.call.cmdr.dev != d) relayForward(d, n, i.peer, i.m.call.cmdr.dev, i.m)
+    else if (mem and i.row == "Nonce") onNonce(d, n, i.m)
+    else if (mem and i.row == "Reply") onReply(d, n, i.m)
+    else if (mem) onRefusal(d, n, i.m)
+    else drop(n)
+  pure def rowPublication(d: str, n: Node, i: Input, mem: bool): Out =
+    val p = i.peer
+    val m = i.m
+    if (mem and isRelay(d, n) and p == m.pub.src.dev and not(pairLow(n, m.g, m.no)))
+      val o1 = onPub(d, n, p, m)
+      val o2 = relayPub(d, o1.n, p, m.pub)
+      { ...o2, f: o1.f.union(o2.f), dl: o1.dl, tags: o1.tags.union(o2.tags), bad: o1.bad.union(o2.bad) }
+    else if (mem) onPub(d, n, p, m)
+    else drop(n)
+  // chunks only on links that carry streams (R-REL-12); a relay passes a
+  // call chunk to the other party (R-STR-7)
+  pure def rowChunk(d: str, n: Node, i: Input, mem: bool): Out =
+    val p = i.peer
+    val m = i.m
+    if (not(withStreams(n, p))) drop(n)
+    else if (mem and i.row == "CallChunk" and m.ch.id.tgt != d and m.ch.id.cmdr.dev != d)
+      if (isRelay(d, n))
+        val t = if (m.ch.dir == 1) m.ch.id.tgt else m.ch.id.cmdr.dev
+        out(n, if (withStreams(n, t) and t != p) Set({ src: d, dst: t, m: m }) else Set())
       else drop(n)
-    else if (col == "Halted")
-      if (r == "Hello") haltAnswer(d, n, p, m.g)
-      else if (r == "Get") onGet(d, n, p, m, false)
-      else if (r == "RootChange") onRootChange(d, n, m.rc)
-      else if (r == "HaltProof") (if (m.hp.kind == "rc" and m.hp.gen > n.gen) onHaltProof(d, n, m.hp) else drop(n))
-      else if (r == "JoinRequest" or r == "KeyGrant" or r == "Publication" or r == "NonceRequest" or r == "Call")
-        haltAnswer(d, n, p, if (r == "NonceRequest") n.gen else m.g)
-      else drop(n)
-    else
-      // NotMember and Member
-      val mem = col == "Member"
-      if (r == "Hello") onHello(d, n, p, m)
-      else if (r == "Get") onGet(d, n, p, m, validPeer(n, p) and p == n.rk.dev and n.links.get(p).done)
-      else if (r == "Passport") onPassport(d, n, p, m.pp)
-      else if (r == "Checkpoint") onCheckpoint(d, n, p, m.cp)
-      else if (r == "Page") onPage(d, n, p, m.page)
-      else if (r == "RootChange") onRootChange(d, n, m.rc)
-      else if (r == "HaltProof") onHaltProof(d, n, m.hp)
-      else if (r == "DeviceProof") (if (m.dp.gen == n.gen and m.dp.v == n.rv) stopKey(d, n, m.dp) else drop(n))
-      else if (r == "SealClaim") onClaim(d, n, m.cl)
-      // a relay stores or forwards what is meant for others (R-REL-2, R-REL-8)
-      else if (mem and isRelay(d, n) and r == "KeyGrant" and m.gr.rdr != keyOf(d, n)) relayGrant(d, n, p, m.gr)
-      else if (mem and isRelay(d, n) and r == "KeyRequest" and m.kr.src != d) relayKeyReq(d, n, p, m.kr)
-      else if (mem and isRelay(d, n) and r == "JoinRequest" and not(isRootDev(d, n))) relayJoin(d, n, p, m)
-      else if (mem and isRelay(d, n) and (r == "Call" or r == "NonceRequest") and m.call.tgt != d) relayForward(d, n, p, m.call.tgt, m)
-      else if (mem and isRelay(d, n) and (r == "Nonce" or r == "Reply" or r == "Refusal") and m.call.cmdr.dev != d) relayForward(d, n, p, m.call.cmdr.dev, m)
-      else if (mem and isRelay(d, n) and r == "Publication" and p == m.pub.src.dev and not(pairLow(n, m.g, m.no)))
-        val o1 = onPub(d, n, p, m)
-        val o2 = relayPub(d, o1.n, p, m.pub)
-        { ...o2, f: o1.f.union(o2.f), dl: o1.dl, tags: o1.tags.union(o2.tags), bad: o1.bad.union(o2.bad) }
-      // chunks only on links that carry streams (R-REL-12); a relay passes a
-      // call chunk to the other party (R-STR-7)
-      else if ((r == "CallChunk" or r == "ChanChunk" or r == "ChunkGet") and not(withStreams(n, p))) drop(n)
-      else if (mem and r == "CallChunk" and m.ch.id.tgt != d and m.ch.id.cmdr.dev != d)
-        if (isRelay(d, n))
-          val t = if (m.ch.dir == 1) m.ch.id.tgt else m.ch.id.cmdr.dev
-          out(n, if (withStreams(n, t) and t != p) Set({ src: d, dst: t, m: m }) else Set())
-        else drop(n)
-      else if (mem and r == "CallChunk") onCallChunk(d, n, m.ch)
-      else if (mem and r == "ChanChunk") onChanChunk(d, n, p, m.ch)
-      else if (mem and r == "ChunkGet") onChunkGet(d, n, p, m.ch)
-      else if (r == "NotFound" and m.x == 9) obtainEnds(d, n, p)
-      else if (mem and r == "NotFound" and m.x == 10)
-        { ...drop({ ...n, ft: n.ft.filter(f => f.src != m.ch.src or f.no != m.ch.sno) }), tags: Set("fetchEnded") }
-      else if (r == "KeyRequest" and mem) onKeyRequest(d, n, p, m.kr)
-      else if (r == "NonceRequest" and mem) nonceAnswer(d, n, p, m.call.cmdr)
-      else if (r == "Call" and mem) onCall(d, n, p, m)
-      else if (r == "Nonce" and mem) onNonce(d, n, m)
-      else if (r == "Reply" and mem) onReply(d, n, m)
-      else if (r == "Refusal" and mem) onRefusal(d, n, m)
-      else if (r == "KeyGrant" and mem) onGrant(d, n, p, m)
-      else if (r == "Publication" and mem) onPub(d, n, p, m)
-      else if (r == "IntroRequest" and mem) onIntroRequest(d, n, p, m.ir, i.fail == false)
-      else if (r == "JoinRequest" and mem and isRootDev(d, n) and n.links.get(p).done)
-        // the pair of the join request is handled as on every message that carries one (R-MEM-6)
-        if (lexGt(m.g, m.no, n.gen, n.cp.no)) out(n, sendTo(d, n, p, { ...msg("Get"), x: 2 }))
-        else rootTakesJoin(d, n, m.jr)
-      else drop(n)
+    else if (mem and i.row == "CallChunk") onCallChunk(d, n, m.ch)
+    else if (mem and i.row == "ChanChunk") onChanChunk(d, n, p, m.ch)
+    else if (mem) onChunkGet(d, n, p, m.ch)
+    else drop(n)
+  pure def rowNotFound(d: str, n: Node, i: Input, mem: bool): Out =
+    if (i.m.x == 9) obtainEnds(d, n, i.peer)
+    else if (mem and i.m.x == 10)
+      { ...drop({ ...n, ft: n.ft.filter(f => f.src != i.m.ch.src or f.no != i.m.ch.sno) }), tags: Set("fetchEnded") }
+    else drop(n)
 
   // ------------------------------------------------------ application cells
   // An operation of the application or the owner (Table 12.2). Refused
@@ -1943,8 +2009,12 @@ module core {
         val sent = o.f.exists(f => f.dst == q and f.m.t == "Hello")
         val changed = hello(d, before, q) != hello(d, n, q)
         if (changed) { ...l, hs: if (sent) 1 else 0 } else if (sent) { ...l, hs: l.hs + 1 } else l) }
-  action commit(d: str, o: Out, extraNet: Set[Frame], extraBad: Set[str]): bool =
-    commitOut(d, { ...o, n: countHellos(d, nodes.get(d), o) }, extraNet, extraBad)
+  action commit(d: str, o0: Out, extraNet: Set[Frame], extraBad: Set[str]): bool = {
+    // the reaction is bound once; the variables update reads it many times
+    nondet o = Set(o0).oneOf()
+    nondet o1 = Set({ ...o, n: countHellos(d, nodes.get(d), o) }).oneOf()
+    commitOut(d, o1, extraNet, extraBad)
+  }
   action commitOut(d: str, o: Out, extraNet: Set[Frame], extraBad: Set[str]): bool = all {
     nodes' = nodes.set(d, o.n),
     net' = net.union(o.f).union(extraNet),
@@ -2049,9 +2119,22 @@ module core {
   }
 
   // A node takes one input.
-  action take(d: str, i: Input): bool = all {
-    commit(d, react(d, nodes.get(d), i), Set(), Set()),
-    ikNext' = ikNext, advIk' = advIk, rcs' = rcs, named' = named,
+  action take(d: str, i: Input): bool = takeOut(d, i, react0(d, nodes.get(d), i))
+  // The stages of `react`, each result bound once (`react` composes the same
+  // functions); o0 is the reaction of the cell.
+  action takeOut(d: str, i: Input, o0: Out): bool = takeSet(d, i, o0, ikNext, rcs, named)
+  // The same, with the next values of the variables an operation of the
+  // owner changes besides the node.
+  action takeWith(d: str, i: Input, ik2: int, rcs2: Set[Rc], named2: Set[Key]): bool =
+    takeSet(d, i, react0(d, nodes.get(d), i), ik2, rcs2, named2)
+  action takeSet(d: str, i: Input, o0: Out, ik2: int, rcs2: Set[Rc], named2: Set[Key]): bool = {
+    nondet o = Set(o0).oneOf()
+    nondet e = Set(reactEnd(d, o)).oneOf()
+    nondet n3 = Set(reactKept(e.n)).oneOf()
+    all {
+      commit(d, reactPost(d, nodes.get(d), i, o, e, n3), Set(), Set()),
+      ikNext' = ik2, advIk' = advIk, rcs' = rcs2, named' = named2,
+    }
   }
 
   // ----------------------------------------------------------- initial state
@@ -2091,9 +2174,8 @@ module core {
     val g = if (n.bus) n.gen else n.intro.gen
     all { ROOTS.contains(d), n.bus or n.intro.kind == "bus", g < MAX_GEN, rcs.forall(r => r.gen != g + 1 or r.v != v),
           v == 1 or rcs.exists(r => r.gen == g + 1),
-          commit(d, react(d, n, { ...NOIN, row: "OpRootChange", v: v }), Set(), Set()),
-          rcs' = rcs.union(Set({ gen: g + 1, v: v, rk: keyOf(d, n) })), ikNext' = ikNext, advIk' = advIk,
-          named' = named.union(Set(keyOf(d, n))) }
+          takeWith(d, { ...NOIN, row: "OpRootChange", v: v }, ikNext,
+                   rcs.union(Set({ gen: g + 1, v: v, rk: keyOf(d, n) })), named.union(Set(keyOf(d, n)))) }
   }
 
   // ------------------------------------------------------------------ steps
@@ -2104,8 +2186,7 @@ module core {
     // checker does not enumerate the product of all of them
     any {
       take(d, { ...NOIN, row: "OpNoBus", op: "createBus" }),
-      all { ikNext < MAX_IK, commit(d, react(d, n, { ...NOIN, row: "OpNoBus", op: "makeCode", ik: ikNext + 1 }), Set(), Set()),
-            ikNext' = ikNext + 1, advIk' = advIk, rcs' = rcs, named' = named },
+      all { ikNext < MAX_IK, takeWith(d, { ...NOIN, row: "OpNoBus", op: "makeCode", ik: ikNext + 1 }, ikNext + 1, rcs, named) },
       // the owner places an invitation made on a root device into the device
       { nondet o = DEVICES.oneOf()
         nondet k = nodes.get(o).rInv.union(Set(0)).oneOf()
@@ -2157,9 +2238,8 @@ module core {
         nondet v = Set(1, 2).oneOf()
         val fk = keyOf(fp, nodes.get(fp))
         all { n.jq != Set(),
-              commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights, v: v }), Set(), Set()),
-              named' = if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk)),
-              ikNext' = ikNext, advIk' = advIk, rcs' = rcs } },
+              takeWith(d, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights, v: v }, ikNext, rcs,
+                       if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk))) } },
       { nondet jr = n.jq.oneOf()
         all { n.jq != Set(), take(d, { ...NOIN, row: "OpRoot", op: "decline", jr: jr }) } },
       { nondet c = n.cands.oneOf()
@@ -2168,16 +2248,15 @@ module core {
         nondet v = Set(1, 2).oneOf()
         val fk = keyOf(fp, nodes.get(fp))
         all { n.cands != Set(),
-              commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights, v: v }), Set(), Set()),
-              named' = named.union(Set(fk)), ikNext' = ikNext, advIk' = advIk, rcs' = rcs } },
+              takeWith(d, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights, v: v }, ikNext, rcs,
+                       named.union(Set(fk))) } },
       { nondet x = validPps(n.cp).oneOf()
         nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
         nondet v = Set(1, 2).oneOf()
         all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights, v: v }) } },
       { nondet x = validPps(n.cp).oneOf()
         all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "revoke", pp: x }) } },
-      all { ikNext < MAX_IK, commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "invite", ik: ikNext + 1 }), Set(), Set()),
-            ikNext' = ikNext + 1, advIk' = advIk, rcs' = rcs, named' = named },
+      all { ikNext < MAX_IK, takeWith(d, { ...NOIN, row: "OpRoot", op: "invite", ik: ikNext + 1 }, ikNext + 1, rcs, named) },
       { nondet ki = n.rInv.oneOf()
         all { n.rInv != Set(), take(d, { ...NOIN, row: "OpRoot", op: "cancel", ik: ki }) } },
       { nondet v = Set(1, 2).oneOf()
@@ -2265,6 +2344,15 @@ module core {
       { ...m, g: n.gen, no: n.cp.no, pub: { ...m.pub, g: n.gen, v: n.rv, cpNo: n.cp.no } }
     else m
 
+  // A branch of the step for one input row (proofs by branch): a frame of
+  // kind t on the network is delivered to its honest receiver.
+  action deliverRow(t: str): bool = all {
+    net.exists(f => f.m.t == t and DEVICES.contains(f.dst)),
+    nondet f = net.filter(f => f.m.t == t and DEVICES.contains(f.dst)).oneOf()
+    val i = { ...NOIN, row: rowOf(t), peer: f.src, m: f.m }
+    takeOut(f.dst, i, react0(f.dst, nodes.get(f.dst), i))
+  }
+
   action stepNet = any {
     all { net != Set(), nondet f = net.oneOf()
           all { DEVICES.contains(f.dst), take(f.dst, { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }) } },
@@ -2291,7 +2379,10 @@ module core {
     all {
       DEVICES.contains(d),
       val i = { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }
-      val o = react(d, nodes.get(d), i)
+      nondet o0 = Set(react0(d, nodes.get(d), i)).oneOf()
+      nondet e = Set(reactEnd(d, o0)).oneOf()
+      nondet n3 = Set(reactKept(e.n)).oneOf()
+      nondet o = Set(reactPost(d, nodes.get(d), i, o0, e, n3)).oneOf()
       any {
         commit(d, { ...o, n: { ...nodes.get(d), failed: true }, f: Set(), tags: Set("storeFailed") }, Set(), Set()),
         commit(d, { ...o, n: persisted(o.n), f: Set(), tags: Set("powerLoss") }, Set(), Set()),
@@ -2504,6 +2595,13 @@ module core {
     and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
     and revokedUnaware and convergence and stopMissed and forkMissed and verifiedAgainstCp and cacheValid and pidExact and oneSuite
     and creditOverrun and confirmRetried and servedPartial
+
+  // Every count stays within its constant (the ranges over constants above
+  // rely on it).
+  val countsBounded =
+    net.forall(f => f.m.cp.cnt <= MAX_PP and f.m.pub.cnt <= MAX_CH) and
+    DEVICES.forall(d => val n = nodes.get(d) and { n.cp.cnt <= MAX_PP, n.obt.cnt <= MAX_PP, n.ft.forall(x => x.cnt <= MAX_CH),
+      n.opens.forall(x => x.cnt <= MAX_CH) })
 
   // ------------------------------------------------- non-vacuity witnesses
   val witnessBus = not(seen.contains("busCreated"))

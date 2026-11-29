@@ -25,8 +25,11 @@
 //   different bodies. The adversary signs only with the keys it holds: every
 //   key of the compromised device ADV, and the first device key of each
 //   device in COPIED (a copied key or a storage that rolled back).
-// - The root key is never stolen (N4). The recovery key is the owner's: the
-//   owner may sign two root change records of one generation (P8).
+// - With THIEF the adversary also holds the root key of generation 1 (N4):
+//   such instances check the safety properties, A8 and P8, not liveness
+//   (A10 is checked with an adversary that holds no root key; see
+//   README.md). The recovery key is the owner's: the owner may sign two
+//   root change records of one generation (P8).
 // - Frames are kept with their link (sender, receiver). The adversary
 //   delivers any frame on its link, any number of times, in any order, or
 //   never, and sends from ADV anything ADV can sign. Link records are not

@@ -3,10 +3,10 @@
 //
 // Instances of the core model. The sizes are argued by roles in README.md.
 // Each instance names whether the adversary holds the root key of
-// generation 1 (THIEF, for P8). `tiny_*`
-// and `small_*` are checked by the simulator with the processed records
-// kept (TRACK), so `convergence` (A7) is checked with the rest of `safety`;
-// `*_tlc` are the exhaustive TLC instances without them. Each `probe_*`
+// generation 1 (THIEF, for P8). `tiny`, `thief` and `small` are checked by
+// the simulator with the processed records kept (TRACK), so `convergence`
+// (A7) is checked with the rest of `safety`; `tiny_tlc` is the exhaustive
+// TLC instance without them. Each `probe_*`
 // instance holds one deliberate defect and must violate `safety` (R-VER-2).
 
 module tiny {

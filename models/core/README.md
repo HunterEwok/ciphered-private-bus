@@ -1,0 +1,75 @@
+# Core model
+
+One state machine of the whole core of Ciphered Private Bus (gate G0):
+every input of R-CORE-1 in every state of a node, the reaction of
+Table 12.3, an adversary on the network, and host faults. The header of
+`core.qnt` lists the abstractions.
+
+| File | Content |
+|---|---|
+| `core.qnt` | The model: node state, `react(node, input)`, the adversary, invariants (`safety`), monitors |
+| `instances.qnt` | Checked instances and one instance per deliberate defect (`probe_*`) |
+| `scenarios.qnt` | Fixed scenarios that random simulation rarely produces, and the probe scenarios |
+| `checks.json` | Instances, probes, witnesses and scenario probes the scripts run |
+| `check.py` | Simulation, scenarios and probes |
+
+## Adversary and the assumption of each check
+
+The network adversary delivers any frame on its link, any number of times,
+in any order, or never, and sends from the compromised device `x`
+anything `x` can sign. With `COPIED` it also holds the first device key of
+an honest device.
+
+The root key of generation 1 is held by the adversary only in instances
+with `THIEF = true`. A stolen root key gives full control over the bus
+until the Root is changed (N4): the thief can revoke every device with a
+validly signed checkpoint, and it can delay a node until the honest Root's
+numbering reaches a number of the thief's choosing (rule 10', scenario
+`thiefGapDelayTest`). So the checks split as follows:
+
+| Property | Adversary |
+|---|---|
+| Safety properties in `safety`, A8, P8 (forks of the Root noticed or within the stated boundary), P5 per node | With and without the root key (`THIEF` true and false) |
+| A10, no dead ends (liveness), rules 5' and 10' | Without the root key (`THIEF = false`) |
+
+Liveness of obtaining a checkpoint (rule 5') rests on this assumption: an
+honest link that shows a pair at or above the node's target eventually
+holds the target, and the Root issues finitely many checkpoints in the
+interval considered.
+
+## Instances and their sizes
+
+Every size is the smallest that gives each role its own device.
+
+| Role | Device |
+|---|---|
+| Root device of generation 1 | `r` |
+| Member that may become the root device of a later generation; channel source; call target | `a` |
+| Third device: commander in a's passport; a member that can fall behind or be introduced | `b` |
+| Compromised device | `x` |
+
+| Instance | Root key stolen | Generations | Slots | Checkpoints | Copied keys | Records kept (A7) | Check |
+|---|---|---|---|---|---|---|---|
+| `tiny` | no | 2 | 4 | 3 | none | yes | simulation |
+| `thief` | yes | 2 | 4 | 3 | none | yes | simulation |
+| `small` | yes | 3 | 6 | 3 | `a` | yes | simulation |
+| `tiny_tlc` | no | 2 | 4 | 3 | none | no | exhaustive, TLC |
+
+Two generations are the least that contain a root change; three in `small`
+let a second change start from a generation that already had one. Four
+slots hold the three honest devices and one more admission (a device admitted
+again, or one the thief admits); six in `small` leave room for the second
+root change.
+Three checkpoint numbers give a checkpoint, its successor, and one that
+skips a number. Pages hold two slots (`PAGE = 2`), so a table has pages
+that change independently, and the room for staged pages is one table
+(`STAGE = 3`). The scenarios use six checkpoint numbers so a node can fall
+behind by more than one change.
+
+## Translation to TLA+
+
+The model's types make the intermediate representation larger than a
+single JSON string can hold. `run-tlc.ps1` therefore compiles an instance
+through `../stream-ir.js`, which writes the representation to a file, and
+prints the TLA+ module with Apalache's `parse` (`"compile": "stream"` in
+`checks.json`).

@@ -1,4 +1,5 @@
 {
+  "compile": "stream",
   "tlcInstances": [
     "tiny_link_tlc",
     "tiny_rr_tlc"

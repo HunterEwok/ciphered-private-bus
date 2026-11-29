@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+#
+# Tools pinned outside the package managers. models/run-tlc.ps1 and
+# models/core/check.py read the Apalache version from here; run-tlc.ps1
+# also names the TLC version. Change a version here and in those files
+# together.
+
+[apalache]
+version = "0.62.4"
+
+[tlc]
+version = "1.7.4"

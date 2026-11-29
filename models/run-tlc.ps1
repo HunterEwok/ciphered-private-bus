@@ -52,7 +52,7 @@ param(
     [string]$Main = "",
     [string]$Invariant = "safety",
     [string]$Temporal = "",
-    [double]$Share = 0.85,
+    [double]$Share = 0.9,
     [int]$MinFreeDiskPercent = 15,
     [int]$IntervalSeconds = 60,
     [string]$Recover = "",
@@ -211,31 +211,79 @@ function Get-FreePort {
     }
     throw "No free port for the Apalache server below $($script:NextPort)"
 }
-Say "Compiling to TLA+"
-$compileArgs = @("compile", "--target=tlaplus", "--main=$Main", "--invariant=$Invariant", "--apalache-version=$apalache")
-if ($Temporal) { $compileArgs += "--temporal=$Temporal" }
-for ($attempt = 1; $attempt -le 3; $attempt++) {
-    $port = Get-FreePort
-    Push-Location $ModelDir
-    try { $lines = @(Invoke-Native $quint ($compileArgs + @("--server-endpoint=localhost:$port", $SourceFile))) } finally { Pop-Location }
-    $start = -1; $end = -1
-    for ($i = 0; $i -lt $lines.Count; $i++) {
-        if ($start -lt 0 -and $lines[$i] -match "^-+ MODULE $Main -+$") { $start = $i }
-        if ($start -ge 0 -and $lines[$i] -match "^=+$") { $end = $i }
+# A model whose checks.json says "compile": "stream" is too large for the
+# JSON that Quint hands to the Apalache server in one string: Quint writes it
+# to a file through stream-ir.js instead, and Apalache's own command line
+# prints the TLA+ module from that file. Apalache comes from its release.
+$Stream = $Checks.compile -eq "stream"
+if ($Stream) {
+    $apaDir = Join-Path $WorkDir "apalache-$apalache"
+    $apalacheJarPath = Join-Path $apaDir "apalache\lib\apalache.jar"
+    if (-not (Test-Path $apalacheJarPath)) {
+        Say "Downloading Apalache $apalache"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $apaZip = Join-Path $WorkDir "apalache-$apalache.zip"
+        Invoke-WebRequest -Uri "https://github.com/apalache-mc/apalache/releases/download/v$apalache/apalache.zip" -OutFile $apaZip -UseBasicParsing
+        Expand-Archive -Path $apaZip -DestinationPath $apaDir -Force
+        Remove-Item $apaZip
     }
-    if ($start -ge 0 -and $end -ge 0) { break }
-    Say ("Compilation attempt {0} of 3 produced no TLA+ module {1} (exit code {2}); its output:" -f $attempt, $Main, $script:NativeExit)
-    $lines | Select-Object -Last 20 | Out-Host
-    $script:NativeErrors | Select-Object -Last 20 | Out-Host
+    $apalacheJar = Get-Item $apalacheJarPath
 }
-if ($start -lt 0 -or $end -lt 0) { throw "Compilation produced no TLA+ module $Main after 3 attempts" }
+
+Say "Compiling to TLA+"
 $spec = Join-Path $RunDir "$Main.tla"
-[System.IO.File]::WriteAllLines($spec, $lines[$start..$end])
+if ($Stream) {
+    $json = Join-Path $RunDir "$Main.qnt.json"
+    # Quint puts every module of the file into the representation, so the
+    # instance is compiled from a file of its own next to the model.
+    $text = Get-Content (Join-Path $ModelDir $SourceFile) -Raw
+    $m = [regex]::Match($text, "(?ms)^module $Main \{(?:[^\n]*\}\r?$|.*?^\})")
+    if (-not $m.Success) { throw "No module $Main in $SourceFile" }
+    $one = "_run_$Main.qnt"
+    [System.IO.File]::WriteAllText((Join-Path $ModelDir $one), $m.Value + "`n")
+    $nodeMb = [math]::Max(4096, [math]::Floor((Get-TotalMemoryBytes) / 1MB * $Share * 0.5))
+    $savedNode = $env:NODE_OPTIONS
+    $env:NODE_OPTIONS = "--require `"$(Join-Path $ModelsDir 'stream-ir.js')`" --max-old-space-size=$nodeMb"
+    $env:QJSON = $json
+    Push-Location $ModelDir
+    $streamArgs = @("compile", "--target=tlaplus", "--main=$Main", "--invariant=$Invariant")
+    if ($Temporal) { $streamArgs += "--temporal=$Temporal" }
+    try { Invoke-Native $quint ($streamArgs + @($one)) | Out-Null }
+    finally { Remove-Item $one; Pop-Location; $env:NODE_OPTIONS = $savedNode; Remove-Item Env:QJSON }
+    if ($script:NativeExit -ne 0 -or -not (Test-Path $json)) { $script:NativeErrors | Select-Object -Last 20 | Out-Host; throw "Quint wrote no intermediate representation" }
+    Say ("Intermediate representation {0} MB; Apalache prints the module" -f [math]::Round((Get-Item $json).Length / 1MB))
+    $apaHeap = [math]::Max(4, [math]::Floor((Get-TotalMemoryBytes) / 1GB * $Share * 0.5))
+    Push-Location $RunDir
+    try { Invoke-Native $Java @("-Xmx$($apaHeap)g", "-jar", $apalacheJar.FullName, "parse", "--output=$spec", $json) | Out-Null } finally { Pop-Location }
+    if ($script:NativeExit -ne 0 -or -not (Test-Path $spec)) { $script:NativeErrors | Select-Object -Last 20 | Out-Host; throw "Apalache printed no TLA+ module $Main" }
+    Remove-Item $json
+} else {
+    $compileArgs = @("compile", "--target=tlaplus", "--main=$Main", "--invariant=$Invariant", "--apalache-version=$apalache")
+    if ($Temporal) { $compileArgs += "--temporal=$Temporal" }
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $port = Get-FreePort
+        Push-Location $ModelDir
+        try { $lines = @(Invoke-Native $quint ($compileArgs + @("--server-endpoint=localhost:$port", $SourceFile))) } finally { Pop-Location }
+        $start = -1; $end = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($start -lt 0 -and $lines[$i] -match "^-+ MODULE $Main -+$") { $start = $i }
+            if ($start -ge 0 -and $lines[$i] -match "^=+$") { $end = $i }
+        }
+        if ($start -ge 0 -and $end -ge 0) { break }
+        Say ("Compilation attempt {0} of 3 produced no TLA+ module {1} (exit code {2}); its output:" -f $attempt, $Main, $script:NativeExit)
+        $lines | Select-Object -Last 20 | Out-Host
+        $script:NativeErrors | Select-Object -Last 20 | Out-Host
+    }
+    if ($start -lt 0 -or $end -lt 0) { throw "Compilation produced no TLA+ module $Main after 3 attempts" }
+    [System.IO.File]::WriteAllLines($spec, $lines[$start..$end])
+}
 
 # Apalache modules the compiled specification extends.
-$apalacheJar = Get-ChildItem -Path $env:QUINT_HOME -Recurse -Filter "apalache.jar" |
-    Where-Object { $_.FullName -like "*apalache-dist-$apalache*" } | Select-Object -First 1
-if (-not $apalacheJar) { throw "apalache.jar $apalache not found under $($env:QUINT_HOME)" }
+if (-not $Stream) {
+    $apalacheJar = Get-ChildItem -Path $env:QUINT_HOME -Recurse -Filter "apalache.jar" |
+        Where-Object { $_.FullName -like "*apalache-dist-$apalache*" } | Select-Object -First 1
+    if (-not $apalacheJar) { throw "apalache.jar $apalache not found under $($env:QUINT_HOME)" }
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::OpenRead($apalacheJar.FullName)
 try {

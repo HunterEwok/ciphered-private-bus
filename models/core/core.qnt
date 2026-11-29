@@ -2114,83 +2114,101 @@ module core {
   // The application or the owner on device d.
   action stepOp(d: str): bool = {
     val n = nodes.get(d)
-    nondet o = DEVICES.oneOf()
-    nondet k = nodes.get(o).rInv.union(Set(0)).oneOf()
-    nondet j = DEVICES.oneOf()
-    nondet jr = n.jq.union(Set(NOJR)).oneOf()
-    nondet fp = DEVICES.oneOf()
-    nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
-    nondet c = n.cands.union(Set(NOPP)).oneOf()
-    nondet x = validPps(n.cp).filter(q => isRootDev(d, n)).union(Set(NOPP)).oneOf()
-    nondet ki = n.rInv.union(Set(0)).oneOf()
-    nondet v = Set(1, 2).oneOf()
-    nondet dep = 0.to(MAX_DEPTH).oneOf()
-    nondet clr = Set(true, false).oneOf()
-    nondet rd = ALL.exclude(Set(d)).oneOf()
-    nondet cs = CHSRC.oneOf()
-    nondet ct = CALLT.oneOf()
-    nondet act = Set(1, 2).oneOf()
-    nondet sm = Set(0, 1, 2).oneOf()
-    nondet so = Set("write", "credit", "end").oneOf()
-    nondet lo = Set("liveWrite", "liveEnd").oneOf()
-    nondet ro = Set("take", "fetch", "release").oneOf()
-    nondet oo = Set("openLive", "openStored").oneOf()
-    nondet pn = 1.to(MAX_NO).oneOf()
-    // the owner names a device by the fingerprint of its key (L9)
-    val fk = keyOf(fp, nodes.get(fp))
+    // every branch draws only the values it uses, so that an explicit-state
+    // checker does not enumerate the product of all of them
     any {
       take(d, { ...NOIN, row: "OpNoBus", op: "createBus" }),
       all { ikNext < MAX_IK, commit(d, react(d, n, { ...NOIN, row: "OpNoBus", op: "makeCode", ik: ikNext + 1 }), Set(), Set()),
             ikNext' = ikNext + 1, advIk' = advIk, rcs' = rcs, named' = named },
       // the owner places an invitation made on a root device into the device
-      all { k != 0, take(d, { ...NOIN, row: "OpNoBus", op: "takeInvite", ik: k, v: nodes.get(o).gen * 10 + nodes.get(o).rv, s: nodes.get(o).rk.s }) },
+      { nondet o = DEVICES.oneOf()
+        nondet k = nodes.get(o).rInv.union(Set(0)).oneOf()
+        all { k != 0, take(d, { ...NOIN, row: "OpNoBus", op: "takeInvite", ik: k, v: nodes.get(o).gen * 10 + nodes.get(o).rv, s: nodes.get(o).rk.s }) } },
       // the application gives the bus keys to a node without a bus, to begin a root change (R-API-2)
       take(d, { ...NOIN, row: "OpNoBus", op: "knowBus" }),
       // the application of an acceptor reads a joiner's code
-      all { nodes.get(j).intro.kind == "code", take(d, { ...NOIN, row: "OpMember", op: "acceptCode", ik: nodes.get(j).intro.ik, s: nodes.get(j).suite }) },
+      { nondet j = DEVICES.oneOf()
+        all { nodes.get(j).intro.kind == "code", take(d, { ...NOIN, row: "OpMember", op: "acceptCode", ik: nodes.get(j).intro.ik, s: nodes.get(j).suite }) } },
       take(d, { ...NOIN, row: "OpMember", op: "learn" }),
       // channels
-      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "publish", v: dep, init: clr }) },
+      { nondet dep = 0.to(MAX_DEPTH).oneOf()
+        nondet clr = Set(true, false).oneOf()
+        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "publish", v: dep, init: clr }) } },
       all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "newKey" }) },
-      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "addReader", peer: rd }) },
-      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "removeReader", peer: rd }) },
-      take(d, { ...NOIN, row: "OpMember", op: "subscribe", peer: cs }),
+      { nondet rd = ALL.exclude(Set(d)).oneOf()
+        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "addReader", peer: rd }) } },
+      { nondet rd = ALL.exclude(Set(d)).oneOf()
+        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: "removeReader", peer: rd }) } },
+      { nondet cs = CHSRC.oneOf()
+        take(d, { ...NOIN, row: "OpMember", op: "subscribe", peer: cs }) },
       // calls
-      take(d, { ...NOIN, row: "OpMember", op: "invoke", peer: ct, v: act, init: clr, rights: sm }),
+      { nondet ct = CALLT.oneOf()
+        nondet act = Set(1, 2).oneOf()
+        nondet clr = Set(true, false).oneOf()
+        nondet sm = Set(0, 1, 2).oneOf()
+        take(d, { ...NOIN, row: "OpMember", op: "invoke", peer: ct, v: act, init: clr, rights: sm }) },
       // streams
-      take(d, { ...NOIN, row: "OpMember", op: so, peer: rd }),
-      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: lo, v: pn }) },
-      take(d, { ...NOIN, row: "OpMember", op: ro, peer: cs, v: pn }),
-      all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: oo, v: dep }) },
-      take(d, { ...NOIN, row: "OpMember", op: "unsubscribe", peer: cs }),
-      // the owner on the root device
-      all { jr != NOJR,
-            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights, v: v }), Set(), Set()),
-            named' = if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk)),
-            ikNext' = ikNext, advIk' = advIk, rcs' = rcs },
-      all { jr != NOJR, take(d, { ...NOIN, row: "OpRoot", op: "decline", jr: jr }) },
-      all { c != NOPP,
-            commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights, v: v }), Set(), Set()),
-            named' = named.union(Set(fk)), ikNext' = ikNext, advIk' = advIk, rcs' = rcs },
-      all { x != NOPP, take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights, v: v }) },
-      all { x != NOPP, take(d, { ...NOIN, row: "OpRoot", op: "revoke", pp: x }) },
+      { nondet so = Set("write", "credit", "end").oneOf()
+        nondet rd = ALL.exclude(Set(d)).oneOf()
+        take(d, { ...NOIN, row: "OpMember", op: so, peer: rd }) },
+      { nondet lo = Set("liveWrite", "liveEnd").oneOf()
+        nondet pn = 1.to(MAX_NO).oneOf()
+        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: lo, v: pn }) } },
+      { nondet ro = Set("take", "fetch", "release").oneOf()
+        nondet cs = CHSRC.oneOf()
+        nondet pn = 1.to(MAX_NO).oneOf()
+        take(d, { ...NOIN, row: "OpMember", op: ro, peer: cs, v: pn }) },
+      { nondet oo = Set("openLive", "openStored").oneOf()
+        nondet dep = 0.to(MAX_DEPTH).oneOf()
+        all { CHSRC.contains(d), take(d, { ...NOIN, row: "OpMember", op: oo, v: dep }) } },
+      { nondet cs = CHSRC.oneOf()
+        take(d, { ...NOIN, row: "OpMember", op: "unsubscribe", peer: cs }) },
+      // the owner on the root device; the owner names a device by the
+      // fingerprint of its key (L9)
+      { nondet jr = n.jq.oneOf()
+        nondet fp = DEVICES.oneOf()
+        nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
+        nondet v = Set(1, 2).oneOf()
+        val fk = keyOf(fp, nodes.get(fp))
+        all { n.jq != Set(),
+              commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admit", jr: jr, key: fk, rights: rights, v: v }), Set(), Set()),
+              named' = if (n.rInv.contains(jr.req.ik)) named.union(Set(jr.req.key)) else named.union(Set(fk)),
+              ikNext' = ikNext, advIk' = advIk, rcs' = rcs } },
+      { nondet jr = n.jq.oneOf()
+        all { n.jq != Set(), take(d, { ...NOIN, row: "OpRoot", op: "decline", jr: jr }) } },
+      { nondet c = n.cands.oneOf()
+        nondet fp = DEVICES.oneOf()
+        nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
+        nondet v = Set(1, 2).oneOf()
+        val fk = keyOf(fp, nodes.get(fp))
+        all { n.cands != Set(),
+              commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "admitCand", pp: c, key: fk, rights: rights, v: v }), Set(), Set()),
+              named' = named.union(Set(fk)), ikNext' = ikNext, advIk' = advIk, rcs' = rcs } },
+      { nondet x = validPps(n.cp).oneOf()
+        nondet rights = Set(FULL, PUBLISH + RELAY).oneOf()
+        nondet v = Set(1, 2).oneOf()
+        all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "rights", pp: x, rights: rights, v: v }) } },
+      { nondet x = validPps(n.cp).oneOf()
+        all { isRootDev(d, n), validPps(n.cp) != Set(), take(d, { ...NOIN, row: "OpRoot", op: "revoke", pp: x }) } },
       all { ikNext < MAX_IK, commit(d, react(d, n, { ...NOIN, row: "OpRoot", op: "invite", ik: ikNext + 1 }), Set(), Set()),
             ikNext' = ikNext + 1, advIk' = advIk, rcs' = rcs, named' = named },
-      all { ki != 0, take(d, { ...NOIN, row: "OpRoot", op: "cancel", ik: ki }) },
-      rootChange(d, v),
+      { nondet ki = n.rInv.oneOf()
+        all { n.rInv != Set(), take(d, { ...NOIN, row: "OpRoot", op: "cancel", ik: ki }) } },
+      { nondet v = Set(1, 2).oneOf()
+        rootChange(d, v) },
     }
   }
 
   // The host of device d.
   action stepHost(d: str): bool = {
     val n = nodes.get(d)
-    nondet p = ALL.exclude(Set(d)).oneOf()
-    nondet init = Set(true, false).oneOf()
-    nondet streams = Set(true, false).oneOf()
-    nondet su = SUITES.oneOf()
     any {
-      take(d, { ...NOIN, row: "LinkUp", peer: p, init: init, streams: streams }),
-      all { n.links.get(p).up, take(d, { ...NOIN, row: "LinkDown", peer: p }) },
+      { nondet p = ALL.exclude(Set(d)).oneOf()
+        nondet init = Set(true, false).oneOf()
+        nondet streams = Set(true, false).oneOf()
+        take(d, { ...NOIN, row: "LinkUp", peer: p, init: init, streams: streams }) },
+      { nondet p = ALL.exclude(Set(d)).oneOf()
+        all { n.links.get(p).up, take(d, { ...NOIN, row: "LinkDown", peer: p }) } },
       take(d, { ...NOIN, row: "TimeReset" }),
       take(d, { ...NOIN, row: "TimeRotate" }),
       all { n.rop.kind != "none", take(d, { ...NOIN, row: "KeyResult" }) },
@@ -2199,7 +2217,8 @@ module core {
       // reboot, and a new instance with a new device key (R-CORE-10)
       take(d, { ...NOIN, row: "Start" }),
       take(d, { ...NOIN, row: "Start", v: 1 }),
-      all { n.inc < MAX_INC, take(d, { ...NOIN, row: "Start", fail: true, s: su }) },
+      { nondet su = SUITES.oneOf()
+        all { n.inc < MAX_INC, take(d, { ...NOIN, row: "Start", fail: true, s: su }) } },
     }
   }
 
@@ -2260,14 +2279,12 @@ module core {
       { ...m, g: n.gen, no: n.cp.no, pub: { ...m.pub, g: n.gen, v: n.rv, cpNo: n.cp.no } }
     else m
 
-  action stepNet = {
-    nondet d = DEVICES.oneOf()
-    nondet m = advMsgs.oneOf()
-    any {
-      all { net != Set(), nondet f = net.oneOf()
-            all { DEVICES.contains(f.dst), take(f.dst, { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }) } },
-      take(d, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(d)) }),
-    }
+  action stepNet = any {
+    all { net != Set(), nondet f = net.oneOf()
+          all { DEVICES.contains(f.dst), take(f.dst, { ...NOIN, row: rowOf(f.m.t), peer: f.src, m: f.m }) } },
+    { nondet d = DEVICES.oneOf()
+      nondet m = advMsgs.oneOf()
+      take(d, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(d)) }) },
   }
 
   // Host faults: a storage write fails (R-CORE-7), a power loss after the

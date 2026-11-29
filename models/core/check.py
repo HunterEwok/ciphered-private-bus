@@ -4,8 +4,10 @@
 """Run the checks of the core model (R-VER-2, R-VER-3).
 
 Modes:
-  simulate  `safety` must hold on `tiny` and `small` (convergence included,
-            the processed records are kept there); every probe in
+  simulate  `safety` must hold on every instance under "checked" in
+            checks.json: both obtaining variants, with and without the thief
+            of the root key (convergence included, the processed records are
+            kept there); every probe in
             checks.json must violate `safety`, by the simulator or, for the
             probes under "scenarioProbes", by its fixed scenario; every
             witness must be violated (the behaviour it names is reachable);
@@ -35,7 +37,7 @@ CHECKS = json.loads((HERE / "checks.json").read_text())
 # The Apalache version is pinned with the other tools in tools/versions/versions.toml.
 _versions = HERE.parents[1] / "tools" / "versions" / "versions.toml"
 APALACHE = tomllib.loads(_versions.read_text())["apalache"]["version"] if _versions.exists() else None
-CHECKED = ["tiny", "small"]
+CHECKED = CHECKS["checked"]
 SEED = "0x5eed"
 
 
@@ -75,7 +77,7 @@ def simulate(steps, samples, timeout):
     scen = CHECKS.get("scenarioProbes", {})
     runs = [(m, "safety", "holds") for m in CHECKED]
     runs += [("probe_" + p, "safety", "violated") for p in CHECKS["probes"] if p not in scen]
-    runs += [("small", w, "violated") for w in CHECKS["witnesses"]]
+    runs += [(CHECKS["witnessInstance"], w, "violated") for w in CHECKS["witnesses"]]
     failures = 0
     for main, inv, expected in runs:
         _, out, secs = quint(
@@ -128,7 +130,7 @@ def main():
     ap.add_argument("mode", choices=["simulate", "apalache", "tlc"])
     ap.add_argument("--steps", type=int, default=None, help="trace length (simulate: 60, apalache: 5)")
     ap.add_argument("--samples", type=int, default=10000, help="traces per simulator run")
-    ap.add_argument("--main", default=None, help="instance for apalache and tlc (default tiny_tlc)")
+    ap.add_argument("--main", default=None, help="instance for apalache and tlc (default tiny_link_tlc)")
     ap.add_argument("--invariant", default="safety", help="invariant for apalache and tlc")
     ap.add_argument("--expect", choices=["holds", "violated"], default="holds",
                     help="expected outcome for apalache and tlc (violated for a probe or a witness)")

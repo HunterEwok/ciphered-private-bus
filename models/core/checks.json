@@ -1,11 +1,23 @@
 {
-  "tlcInstance": "tiny_tlc",
-  "witnessInstance": "tiny_tlc",
+  "tlcInstances": [
+    "tiny_link_tlc",
+    "tiny_rr_tlc"
+  ],
+  "tlcInstance": "tiny_link_tlc",
+  "witnessInstance": "small_link",
+  "checked": [
+    "tiny_link",
+    "tiny_rr",
+    "thief_link",
+    "thief_rr",
+    "small_link",
+    "small_rr"
+  ],
   "probes": [
     "hello_loop",
     "no_halt",
     "accept_lower",
-    "ignore_pages",
+    "ignore_ver",
     "no_fingerprint",
     "any_suite",
     "no_stop",
@@ -19,7 +31,8 @@
     "serve_partial",
     "skip_ok",
     "no_credit",
-    "no_count"
+    "no_count",
+    "keep_stale"
   ],
   "witnesses": [
     "witnessBus",
@@ -37,6 +50,22 @@
     "witnessFetched"
   ],
   "scenarioProbes": {
-    "hello_loop": "helloLoopProbe"
+    "hello_loop": "helloLoopProbe",
+    "no_halt": "noHaltProbe",
+    "accept_lower": "acceptLowerProbe",
+    "ignore_ver": "ignoreVerProbe",
+    "no_fingerprint": "noFingerprintProbe",
+    "any_suite": "anySuiteProbe",
+    "no_stop": "noStopProbe",
+    "no_mark": "noMarkProbe",
+    "no_window": "noWindowProbe",
+    "accept_revoked": "acceptRevokedProbe",
+    "no_nonce": "noNonceProbe",
+    "keep_slot": "keepSlotProbe",
+    "no_right": "noRightProbe",
+    "retry_conf": "retryConfProbe",
+    "skip_ok": "skipOkProbe",
+    "no_credit": "noCreditProbe",
+    "keep_stale": "keepStaleProbe"
   }
 }

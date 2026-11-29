@@ -9,7 +9,7 @@
 module scen {
   const MUT: str
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
-              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 5, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, OBT = "link", THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
   val I = NOIN
@@ -338,8 +338,7 @@ module scen {
       .then(deliverHello("a", "r"))
       .then(deliverHello("r", "a"))
       .then(deliverRc("r", "a", 2))
-      .then(deliverRc("a", "r", 2))
-      .expect(not(convergence))
+      .expect(not(forkMissed))
 
   run acceptLowerProbe =
     linked
@@ -351,34 +350,49 @@ module scen {
       .then(deliverCp("r", "a", 2))
       .expect(not(noRollback))
 
-  run ignorePagesProbe =
+  // Rule 1: a passport of an older version of its entry is not valid.
+  run ignoreVerProbe =
     linked
-      .then(take("r", { ...I, row: "OpRoot", op: "revoke", pp: nodes.get("a").own }))
-      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(honestRights)
       .then(deliverCp("r", "a", 3))
-      .then(deliverPg("a", "r", "Get", pageOf(nodes.get("r").cp, 1)))
-      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
       .expect(nodes.get("a").cp.no == 3)
       .expect(not(verifiedAgainstCp))
+
+  // Rule 8: the cache drops a passport whose entry moved on.
+  run keepStaleProbe =
+    linked
+      .expect(nodes.get("a").cache.exists(p => p.key.dev == "r"))
+      .then(take("r", { ...I, row: "OpRoot", op: "rights", pp: nodes.get("r").own, rights: FULL }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(deliverCp("r", "a", 3))
+      .expect(nodes.get("a").cp.no == 3)
+      .expect(not(cacheValid))
+
+  // a link of d with the adversary, keyed in every context it offers
+  action advLink(d: str): bool =
+    take(d, { ...I, row: "LinkUp", peer: "x", init: true, streams: true })
+      .then(deliverAdv(d, m => m.t == "LinkReply" and m.ctxs.contains(BUSCTX)))
 
   run noFingerprintProbe =
     linked
       .then(leak(1))
+      .then(advLink("r"))
       .then(deliverAdv("r", m => m.t == "IntroRequest"))
       .expect(nodes.get("r").jq.size() == 1)
       .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL }))
       .then(take("r", { ...I, row: "KeyResult" }))
       .expect(not(onlyNamedMembers))
 
+  // R-KEY-10: the root device of the new suite admits a candidate of the
+  // old one (the candidate is placed as in suiteChangeTest).
   run anySuiteProbe =
     suiteChanged
-      .then(deliver("r", "a", "Hello"))
-      .then(deliverX("a", "r", "Get", 7))
-      .then(deliverPp("r", "a", "r"))
-      .expect(nodes.get("a").cands.size() > 0)
-      .then(take("a", { ...I, row: "OpRoot", op: "admitCand", pp: nodes.get("a").cands.fold(NOPP, (a, x) => x), key: nodes.get("a").cands.fold(NOPP, (a, x) => x).key, rights: FULL }))
-      .then(take("a", { ...I, row: "KeyResult" }))
-      .expect(not(oneSuite))
+      .expect(
+        val ra = nodes.get("r").own
+        val na = { ...nodes.get("a"), cands: Set(ra) }
+        val o1 = react("a", na, { ...I, row: "OpRoot", op: "admitCand", pp: ra, key: ra.key, rights: FULL })
+        val o2 = react("a", o1.n, { ...I, row: "KeyResult" })
+        not(validPps(o2.n.cp).forall(p => p.key.s == o2.n.rk.s)))
 
   run subscribed =
     linked
@@ -389,6 +403,7 @@ module scen {
 
   run noStopProbe =
     subscribed
+      .then(advLink("r"))
       .then(deliverAdv("r", m => m.t == "KeyGrant" and m.gr.src.dev == "a" and m.gr.kg == 1 and m.gr.kid == 2 and m.gr.floor == 1))
       .expect(not(stopMissed))
 
@@ -397,10 +412,6 @@ module scen {
       .then(take("r", { ...I, row: "OpRoot", op: "rights", pp: nodes.get("r").own, rights: FULL - READ }))
       .then(take("r", { ...I, row: "KeyResult" }))
       .then(deliverCp("r", "a", 3))
-      .then(deliverPg("a", "r", "Get", pageOf(nodes.get("r").cp, 0)))
-      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 0)))
-      .then(deliverPg("a", "r", "Get", pageOf(nodes.get("r").cp, 1)))
-      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
       .expect(nodes.get("a").cp.no == 3)
       .expect(not(keyOnlyReaders))
 
@@ -431,8 +442,13 @@ module scen {
       .then(deliver("r", "a", "Call"))
       .expect(not(execTwice))
 
+  // the copied key of the root device a commands a with its device key
+  // (it may get a slot, being the root device, but has no right)
   run noRightProbe =
     linked
+      .then(rootChange("a", 1))
+      .expect(nodes.get("a").rk.dev == "a")
+      .then(advLink("a"))
       .then(deliverAdv("a", m => m.t == "NonceRequest" and m.call.cmdr.dev == "a"))
       .then(deliverAdv("a", m => m.t == "Call" and m.call.cmdr.dev == "a" and m.call.act == 1 and m.call.sk == "dev"
                                  and m.call.nonce == nodes.get("a").slots.get("a")))
@@ -478,21 +494,77 @@ module scen {
       .then(deliverChunk("r", "a", "CallChunk", 0, 2, 1))
       .expect(not(creditOverrun))
 
-  run noCountProbe =
-    subscribed
-      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
-      .then(deliverNo("a", "r", 1))
-      .then(take("r", { ...I, row: "OpMember", op: "fetch", peer: "a", v: 1 }))
-      .then(deliverChunk("a", "r", "ChanChunk", 1, 1, 1))
-      .then(deliverAdv("r", m => m.t == "ChanChunk" and m.ch.src.dev == "a" and m.ch.sno == 1 and m.ch.no == 3 and m.ch.flag == 1))
-      .expect(not(chunkBeyondCount))
+  // P8: forks of a thief holding the root key, seen by a node that holds
+  // the thief's checkpoint 3 when the honest Root's checkpoint 4 or 5
+  // reaches it. `honest(ops)` issues on the root device.
+  run thiefInvites =
+    linked
+      .expect(nodes.get("a").cp.tab == nodes.get("r").cp.tab)
+      .expect(nodes.get("a").cp.inv == nodes.get("r").cp.inv)
+      .then(thiefSigns(nodes.get("r").cp, 3, 4, 0, 0, 1))
+      .then(take("a", { ...I, row: "LinkUp", peer: "x", init: true, streams: false }))
+      .then(deliverAdv("a", m => m.t == "LinkReply" and m.ctxs.contains(BUSCTX)))
+      .then(deliverThief("a", 3))
+      .expect(nodes.get("a").cp.no == 3 and nodes.get("a").cp.f == 2)
+  run honestInvites =
+    take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }).then(take("r", { ...I, row: "KeyResult" }))
+  // one apart: the honest checkpoint 4 names checkpoint 3 of the honest Root
+  run forkOneApartTest =
+    thiefInvites.then(honestInvites).then(honestInvites)
+      .then(deliverCp("r", "a", 4))
+      .expect(isHalted(nodes.get("a")))
+  // two apart, the thief changed only the invitations: not noticed
+  run forkInvitesUnnoticedTest =
+    thiefInvites.then(honestInvites).then(honestInvites).then(honestInvites)
+      .expect(nodes.get("r").cp.no == 5)
+      .then(deliverCp("r", "a", 5))
+      .expect(not(isHalted(nodes.get("a"))) and nodes.get("a").cp.no == 5 and nodes.get("a").cp.f == 1)
+  // two apart, the thief revoked a slot the honest Root did not touch: noticed
+  run forkRevokeNoticedTest =
+    linked
+      .then(thiefSigns(nodes.get("r").cp, 3, 2, 2, 0, 0))
+      .then(take("a", { ...I, row: "LinkUp", peer: "x", init: true, streams: false }))
+      .then(deliverAdv("a", m => m.t == "LinkReply" and m.ctxs.contains(BUSCTX)))
+      .then(deliverThief("a", 3))
+      .then(honestInvites).then(honestInvites).then(honestInvites)
+      .then(deliverCp("r", "a", 5))
+      .then(deliverGetPg("a", "r", 1, 5))
+      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
+      .expect(isHalted(nodes.get("a")))
+  // two apart, the thief changed the rights of a slot the honest Root
+  // changed once: noticed; twice: not noticed
+  run honestRights =
+    take("r", { ...I, row: "OpRoot", op: "rights", pp: nodes.get("r").cache.fold(NOPP, (a, x) => if (x.key.dev == "a") x else a), rights: FULL })
+      .then(take("r", { ...I, row: "KeyResult" }))
+  run forkRightsOnceNoticedTest =
+    linked
+      .then(thiefSigns(nodes.get("r").cp, 3, 3, 2, READ, 0))
+      .then(take("a", { ...I, row: "LinkUp", peer: "x", init: true, streams: false }))
+      .then(deliverAdv("a", m => m.t == "LinkReply" and m.ctxs.contains(BUSCTX)))
+      .then(deliverThief("a", 3))
+      .then(honestRights).then(honestInvites).then(honestInvites)
+      .then(deliverCp("r", "a", 5))
+      .then(deliverGetPg("a", "r", 1, 5))
+      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
+      .expect(isHalted(nodes.get("a")))
+  run forkRightsTwiceUnnoticedTest =
+    linked
+      .then(thiefSigns(nodes.get("r").cp, 3, 3, 2, READ, 0))
+      .then(take("a", { ...I, row: "LinkUp", peer: "x", init: true, streams: false }))
+      .then(deliverAdv("a", m => m.t == "LinkReply" and m.ctxs.contains(BUSCTX)))
+      .then(deliverThief("a", 3))
+      .then(honestRights).then(honestRights).then(honestInvites)
+      .then(deliverCp("r", "a", 5))
+      .then(deliverGetPg("a", "r", 1, 5))
+      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
+      .expect(not(isHalted(nodes.get("a"))) and nodes.get("a").cp.f == 1)
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }
 module scenarios_probe_hello_loop { import scen(MUT = "hello_loop").* from "./scenarios" }
 module scenarios_probe_no_halt { import scen(MUT = "no_halt").* from "./scenarios" }
 module scenarios_probe_accept_lower { import scen(MUT = "accept_lower").* from "./scenarios" }
-module scenarios_probe_ignore_pages { import scen(MUT = "ignore_pages").* from "./scenarios" }
+module scenarios_probe_ignore_ver { import scen(MUT = "ignore_ver").* from "./scenarios" }
 module scenarios_probe_no_fingerprint { import scen(MUT = "no_fingerprint").* from "./scenarios" }
 module scenarios_probe_any_suite { import scen(MUT = "any_suite").* from "./scenarios" }
 module scenarios_probe_no_stop { import scen(MUT = "no_stop").* from "./scenarios" }
@@ -505,4 +577,4 @@ module scenarios_probe_no_right { import scen(MUT = "no_right").* from "./scenar
 module scenarios_probe_retry_conf { import scen(MUT = "retry_conf").* from "./scenarios" }
 module scenarios_probe_skip_ok { import scen(MUT = "skip_ok").* from "./scenarios" }
 module scenarios_probe_no_credit { import scen(MUT = "no_credit").* from "./scenarios" }
-module scenarios_probe_no_count { import scen(MUT = "no_count").* from "./scenarios" }
+module scenarios_probe_keep_stale { import scen(MUT = "keep_stale").* from "./scenarios" }

@@ -1603,16 +1603,28 @@ module core {
       rck: n2.rck.filter(c => n2.rw.keys().contains(c.src.dev) and n2.rw.get(c.src.dev).ret.exists(x => x.src == c.src and x.no == c.no and x.sk == 2)) }
     // A8, R-MEM-19: an object that contradicts one the node holds, of the
     // same author under the same number, stops the author
-    val missed = conflictOf(d, n, i)
+    val missed = if (ALL.contains(i.peer) and n.links.get(i.peer).keyed) conflictOf(d, n, i) else NOKEY
     val bad = (if (missed != NOKEY and not(n3.stopped.contains(missed)) and n3.gen == n.gen and not(isHalted(n3))) Set("stopMissed") else Set())
       // R-CALL-13: a refusal never makes an action of the confirmation
       // class run again without the user
       .union(if (i.row == "Refusal" and o.f.exists(f => f.m.t == "Call" and f.m.call.act == 2)) Set("confirmRetried") else Set())
+      // A8, rule 10, R-MEM-13: a checkpoint that shows a fork, or a second
+      // root change record of the generation, halts the node
+      .union(if (forkShown(n, i) and not(isHalted(n)) and not(isHalted(n3))) Set("forkMissed") else Set())
       // R-STR-12: a relay hands out the opening of a stored stream only
       // with every chunk of it
       .union(if (o.f.exists(f => f.m.t == "Publication" and f.m.pub.sk == 2 and f.m.pub.src.dev != d and not(allChunks(n3, f.m.pub))))
                Set("servedPartial") else Set())
     { ...o, n: { ...n3, rec: if (TRACK) recorded(n, i, o.tags, n3) else NOREC }, f: o.f.union(e.f), bad: o.bad.union(bad) }
+
+  // The input shows a fork to a node with a bus: a checkpoint of its
+  // generation and root that rule 10 names, or a root change record of its
+  // generation from another root.
+  pure def forkShown(n: Node, i: Input): bool =
+    n.bus and not(n.failed) and knows(n, n.rk.s) and (
+      (i.row == "Checkpoint" and i.m.cp.gen == n.gen and i.m.cp.v == n.rv
+         and (forkWith(n, i.m.cp) or (n.cp.no > 0 and i.m.cp.no > n.cp.no and holdsPages(n, i.m.cp) and impossible(n.cp, i.m.cp))))
+      or (i.row == "RootChange" and i.m.rc.gen == n.gen and n.rv > 0 and i.m.rc.v != n.rv))
 
   // The author an input contradicts in the state of a member, or NOKEY: a
   // grant of a key generation the reader or relay holds under another key,
@@ -1907,7 +1919,7 @@ module core {
              Set() else Set("liveAfterMark"))
     // R-VER-4: a node that has seen the checkpoint without the source
     // accepts no publication of it
-      .union(if (o.dl.forall(x => srcValid(nodes.get(d), x.src) or MUTANT == "accept_revoked")) Set() else Set("revokedPubAccepted"))
+      .union(if (o.dl.forall(x => srcValid(nodes.get(d), x.src))) Set() else Set("revokedPubAccepted"))
     // P12, R-CH-9: a publication reaches the application of a reader key at
     // most once in a generation
       .union(if (o.dl.forall(x => not(delivered.contains(x)) and delivered.forall(y => y.rdr != x.rdr or y.g != x.g or y.src != x.src or y.no != x.no)))
@@ -1994,6 +2006,11 @@ module core {
     val ms = advMsgs.filter(m => ok(advFit(m, nodes.get(dst))))
     all { ms != Set(), nondet m = ms.oneOf() take(dst, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(dst)) }) }
   }
+  // a page request of page pn of checkpoint number no
+  action deliverGetPg(src: str, dst: str, pn: int, no: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Get" and f.m.x == 9 and f.m.no == pn and f.m.cp.no == no)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Get", peer: src, m: f.m }) }
+  }
   action deliverPg(src: str, dst: str, t: str, pg: Set[Ent]): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and f.m.page == pg)
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
@@ -2003,6 +2020,10 @@ module core {
     nodes' = nodes, net' = net, broken' = broken, seen' = seen, history' = history, issued' = issued,
     got' = got, delivered' = delivered, execd' = execd,
     ikNext' = ikNext, advIk' = advIk.union(Set(k)), rcs' = rcs, named' = named }
+  action deliverThief(dst: str, no: int): bool = {
+    val fs = net.filter(f => f.src == ADV and f.dst == dst and f.m.t == "Checkpoint" and f.m.cp.f == 2 and f.m.cp.no == no)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Checkpoint", peer: ADV, m: f.m }) }
+  }
   action deliverNo(src: str, dst: str, no: int): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Publication" and f.m.pub.no == no)
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Publication", peer: src, m: f.m }) }
@@ -2279,6 +2300,9 @@ module core {
     nondet sl = 1.to(MAX_PP).oneOf()
     nondet r = Set(READ, PUBLISH + RELAY).oneOf()
     nondet ik = 1.to(MAX_IK).oneOf()
+    thiefSigns(b, no, k, sl, r, ik)
+  }
+  action thiefSigns(b: Cp, no: int, k: int, sl: int, r: int, ik: int): bool = {
     val ch = thiefCh(b, no, k, sl, r)
     val inv = if (k == 4) (if (b.inv.contains(ik)) b.inv.exclude(Set(ik)) else b.inv.union(Set(ik))) else b.inv
     val c = { gen: 1, v: 0, no: no, f: 2, pno: b.no, pf: b.f, cnt: if (ch.no > b.cnt) ch.no else b.cnt,
@@ -2400,6 +2424,7 @@ module core {
         and (isHalted(x) == isHalted(y) or x.rec.hp.forall(h => h.gen != x.gen)))))
 
   val stopMissed = not(broken.contains("stopMissed"))
+  val forkMissed = not(broken.contains("forkMissed"))
   val creditOverrun = not(broken.contains("creditOverrun"))
   val confirmRetried = not(broken.contains("confirmRetried"))
   val servedPartial = not(broken.contains("servedPartial"))
@@ -2409,6 +2434,12 @@ module core {
   val verifiedAgainstCp = DEVICES.forall(d =>
     val n = nodes.get(d)
     n.cache.union(Set(n.own)).forall(p => validIn(p, n.cp) implies (validPps(n.cp).contains(p) and p.gen == n.cp.gen)))
+
+  // Rule 8: a node caches only passports its table names as valid; one
+  // whose entry moved on to another version is dropped with the checkpoint.
+  val cacheValid = DEVICES.forall(d =>
+    val n = nodes.get(d)
+    n.bus implies n.cache.forall(p => p.gen == n.cp.gen implies validIn(p, n.cp)))
 
   // R-KEY-10: every key valid in a generation is of the suite of the root
   // key of that generation.
@@ -2422,7 +2453,7 @@ module core {
     and execTwice and execWithoutRight and unnamedExecNothing and callAuthentic
     and fairShare and relayServesUngranted and quotaHolds and relayClean
     and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
-    and revokedUnaware and convergence and stopMissed and verifiedAgainstCp and oneSuite
+    and revokedUnaware and convergence and stopMissed and forkMissed and verifiedAgainstCp and cacheValid and oneSuite
     and creditOverrun and confirmRetried and servedPartial
 
   // ------------------------------------------------- non-vacuity witnesses

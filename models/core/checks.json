@@ -66,5 +66,18 @@
     "keep_stale": "keepStaleProbe",
     "no_count": "noCountProbe",
     "serve_partial": "servePartialProbe"
+  },
+  "scenarioWitnesses": {
+    "witnessAdmitted": "witnessAdmittedTest",
+    "witnessHalt": "witnessHaltTest",
+    "witnessHello": "witnessHelloTest",
+    "witnessDelivered": "witnessDeliveredTest",
+    "witnessKeyTaken": "witnessKeyTakenTest",
+    "witnessExecuted": "witnessExecutedTest",
+    "witnessUnknown": "witnessUnknownTest",
+    "witnessRelayStored": "witnessRelayStoredTest",
+    "witnessChunk": "witnessChunkTest",
+    "witnessLive": "witnessLiveTest",
+    "witnessFetched": "witnessFetchedTest"
   }
 }

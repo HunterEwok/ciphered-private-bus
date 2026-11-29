@@ -10,7 +10,10 @@ Modes:
             kept there); every probe in
             checks.json must violate `safety`, by the simulator or, for the
             probes under "scenarioProbes", by its fixed scenario; every
-            witness must be violated (the behaviour it names is reachable);
+            witness must be violated (the behaviour it names is reachable),
+            by the simulator or, for the witnesses under
+            "scenarioWitnesses", by its fixed scenario ending in the
+            witness's negation (run with the scenarios below);
             the fixed scenarios in scenarios.qnt must pass. Seeds are fixed,
             so a run is reproducible.
   apalache  Bounded model checking of an invariant with Apalache.
@@ -77,7 +80,8 @@ def simulate(steps, samples, timeout):
     scen = CHECKS.get("scenarioProbes", {})
     runs = [(m, "safety", "holds") for m in CHECKED]
     runs += [("probe_" + p, "safety", "violated") for p in CHECKS["probes"] if p not in scen]
-    runs += [(CHECKS["witnessInstance"], w, "violated") for w in CHECKS["witnesses"]]
+    wscen = CHECKS.get("scenarioWitnesses", {})
+    runs += [(CHECKS["witnessInstance"], w, "violated") for w in CHECKS["witnesses"] if w not in wscen]
     failures = 0
     for main, inv, expected in runs:
         _, out, secs = quint(
@@ -93,6 +97,10 @@ def simulate(steps, samples, timeout):
             print(out, file=sys.stderr)
     # The scenarios of the correct model, then each probe scenario: it must
     # pass under its defect and fail on the correct model.
+    for w, run in wscen.items():
+        if w not in CHECKS["witnesses"] or not re.search(rf"\brun {run} = .*\.expect\(not\({w}\)\)", (HERE / "scenarios.qnt").read_text()):
+            print(f"FAIL  witness {w}: no scenario {run} ending in not({w})")
+            failures += 1
     tests = [("scenarios", "Test$", True)]
     for p, run in scen.items():
         tests += [(f"scenarios_probe_{p}", f"^{run}$", True), ("scenarios", f"^{run}$", False)]

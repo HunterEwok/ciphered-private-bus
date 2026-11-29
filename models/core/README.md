@@ -14,6 +14,17 @@ Table 12.3, an adversary on the network, and host faults. The header of
 | `checks.json` | Instances, probes, witnesses and scenario probes the scripts run |
 | `check.py` | Simulation, scenarios and probes |
 
+## Non-vacuity
+
+Each witness in `checks.json` names a behaviour the model must reach, so
+that `safety` does not hold only because nothing happens. Bus creation and
+root change are reached by random simulation of `small`. The others need
+long, specific sequences (pairing, a hello, a delivered message, a call,
+a stream, a call whose outcome stays unknown, a halt), so each is reached by
+a fixed scenario of the correct model in `scenarios.qnt`, named after the
+witness and ending in its negation (`"scenarioWitnesses"`); `check.py`
+runs them with the other scenarios.
+
 ## Adversary and the assumption of each check
 
 The network adversary delivers any frame on its link, any number of times,

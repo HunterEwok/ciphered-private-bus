@@ -261,6 +261,15 @@ module scen {
       .expect(execd.size() == 2)
       .expect(safety)
 
+  // A call whose reply never comes: two resets at the caller end it with the
+  // outcome unknown (R-CALL-8).
+  run unknownOutcomeTest =
+    called
+      .then(take("r", { ...I, row: "TimeReset" }))
+      .then(take("r", { ...I, row: "TimeReset" }))
+      .expect(seen.contains("outcomeUnknown") and nodes.get("r").fl.get("a").call.act == 0)
+      .expect(safety)
+
   // A call stream ordered both ways (R-STR-2, R-STR-4): a chunk within the
   // credit, the next write waits for credit, a replayed chunk is dropped,
   // the end closes the stream at the target.
@@ -718,6 +727,21 @@ module scen {
       .then(deliver("r", "a", "KeyRequest"))
       .then(deliver("a", "r", "KeyGrant"))
       .expect(not(servedPartial))
+
+  // Non-vacuity: each witness that random simulation rarely reaches is
+  // reached by a fixed scenario of the correct model (checks.json,
+  // "scenarioWitnesses").
+  run witnessAdmittedTest = pairingTest.expect(not(witnessAdmitted))
+  run witnessHaltTest = thiefTargetHaltTest.expect(not(witnessHalt))
+  run witnessHelloTest = linked3.expect(not(witnessHello))
+  run witnessDeliveredTest = channelTest.expect(not(witnessDelivered))
+  run witnessKeyTakenTest = channelTest.expect(not(witnessKeyTaken))
+  run witnessExecutedTest = callTest.expect(not(witnessExecuted))
+  run witnessUnknownTest = unknownOutcomeTest.expect(not(witnessUnknown))
+  run witnessRelayStoredTest = channelTest.expect(not(witnessRelayStored))
+  run witnessChunkTest = callStreamTest.expect(not(witnessChunk))
+  run witnessLiveTest = chanStreamTest.expect(not(witnessLive))
+  run witnessFetchedTest = chanStreamTest.expect(not(witnessFetched))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }

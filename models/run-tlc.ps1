@@ -60,7 +60,8 @@ param(
     [int]$TimeoutMinutes = 0,
     [switch]$Probes,
     [switch]$View,
-    [int]$Fp = -1
+    [int]$Fp = -1,
+    [string]$ToolsDir = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -159,6 +160,21 @@ if ($Probes) {
 # ------------------------------------------------------------------ preparation
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
+# Downloaded tools (Apalache, tla2tools.jar) live once in -ToolsDir, by
+# default cpb-tools next to the work folder, and are shared by every work
+# folder there. A copy an older run left in a sibling work folder is used
+# where it is, so nothing is downloaded twice.
+if (-not $ToolsDir) { $ToolsDir = Join-Path (Split-Path -Parent $WorkDir) "cpb-tools" }
+New-Item -ItemType Directory -Force -Path $ToolsDir | Out-Null
+$ToolsDir = (Resolve-Path $ToolsDir).Path
+function Find-Tool([string]$Rel) {
+    $places = @($ToolsDir, $WorkDir) + @(Get-ChildItem -Path (Split-Path -Parent $WorkDir) -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    foreach ($p in $places) {
+        $f = Join-Path $p $Rel
+        if (Test-Path $f) { return (Resolve-Path $f).Path }
+    }
+    return $null
+}
 
 # Quint starts Apalache with the java found on the PATH, so put the given Java
 # first on it.
@@ -168,8 +184,8 @@ if ($Java -ne "java") {
     $env:JAVA_HOME = Split-Path -Parent $javaBin
     $env:PATH = $javaBin + [System.IO.Path]::PathSeparator + $env:PATH
 }
-$env:QUINT_HOME = Join-Path $WorkDir "quint-home"
-$env:npm_config_cache = Join-Path $WorkDir "npm-cache"
+$env:QUINT_HOME = Join-Path $ToolsDir "quint-home"
+$env:npm_config_cache = Join-Path $ToolsDir "npm-cache"
 
 $quint = Join-Path $ModelsDir ("node_modules/.bin/" + $(if ($OnWindows) { "quint.cmd" } else { "quint" }))
 # Quint is installed again whenever models/package-lock.json changed since the
@@ -217,18 +233,20 @@ function Get-FreePort {
 # prints the TLA+ module from that file. Apalache comes from its release.
 $Stream = $Checks.compile -eq "stream"
 if ($Stream) {
-    $apaDir = Join-Path $WorkDir "apalache-$apalache"
-    $apalacheJarPath = Join-Path $apaDir "apalache\lib\apalache.jar"
-    if (-not (Test-Path $apalacheJarPath)) {
-        Say "Downloading Apalache $apalache (about 190 MB)"
+    $apalacheJarPath = Find-Tool "apalache-$apalache\apalache\lib\apalache.jar"
+    if (-not $apalacheJarPath) {
+        $apaDir = Join-Path $ToolsDir "apalache-$apalache"
+        $apalacheJarPath = Join-Path $apaDir "apalache\lib\apalache.jar"
+        Say "Downloading Apalache $apalache (about 190 MB) into $ToolsDir"
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         # the progress bar of Windows PowerShell 5.1 slows the download many times
         $ProgressPreference = "SilentlyContinue"
-        $apaZip = Join-Path $WorkDir "apalache-$apalache.zip"
+        $apaZip = Join-Path $ToolsDir "apalache-$apalache.zip"
         Invoke-WebRequest -Uri "https://github.com/apalache-mc/apalache/releases/download/v$apalache/apalache.zip" -OutFile $apaZip -UseBasicParsing
         Expand-Archive -Path $apaZip -DestinationPath $apaDir -Force
         Remove-Item $apaZip
     }
+    Say "Apalache: $apalacheJarPath"
     $apalacheJar = Get-Item $apalacheJarPath
 }
 
@@ -297,12 +315,15 @@ try {
 } finally { $zip.Dispose() }
 
 # TLC itself.
-$tools = Join-Path $WorkDir "tla2tools-$TlaToolsVersion.jar"
-if (-not (Test-Path $tools)) {
-    Say "Downloading tla2tools.jar $TlaToolsVersion"
+$tools = Find-Tool "tla2tools-$TlaToolsVersion.jar"
+if (-not $tools) {
+    $tools = Join-Path $ToolsDir "tla2tools-$TlaToolsVersion.jar"
+    Say "Downloading tla2tools.jar $TlaToolsVersion into $ToolsDir"
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = "SilentlyContinue"
     Invoke-WebRequest -Uri $TlaToolsUrl -OutFile $tools -UseBasicParsing
 }
+Say "TLC: $tools"
 
 $cfg = @("INIT q_init", "NEXT q_step", "INVARIANT q_inv")
 if ($Temporal) { $cfg += "PROPERTY q_temporalProps" }

@@ -603,12 +603,10 @@ module scen {
       .then(deliverGetPg("a", "r", 0, 6))
       .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 0)))
       .expect(nodes.get("a").cp.no == 6)
-  // ... but a thief of the root key holds the target out of reach: it signs
-  // checkpoint 5 on the Root's checkpoint 3 and withholds a page; the
-  // honest checkpoint 4 is lower and never moves the target, no honest link
-  // holds checkpoint 5, and node a neither moves nor halts while the Root
-  // issues nothing numbered 5 or above
-  run thiefTargetStallTest =
+  // Rule 10': a thief of the root key signs checkpoint 5 on the Root's
+  // checkpoint 3 and withholds a page; node a makes it its target; the
+  // honest checkpoint 4, range (3,4], overlaps the thief's (3,5]: a halts
+  run thiefTargetHaltTest =
     linked
       .then(rightsOp("r")).then(keyResult)
       .then(thiefSigns(nodes.get("r").cp, 5, 3, 2, READ, 0))
@@ -618,10 +616,27 @@ module scen {
       .then(deliverThief("a", 5))
       .expect(nodes.get("a").obt.no == 5 and nodes.get("a").obt.f == 2)
       .then(deliverCp("r", "a", 4))
-      .expect(nodes.get("a").obt.no == 5 and nodes.get("a").obt.f == 2 and not(isHalted(nodes.get("a"))))
+      .expect(isHalted(nodes.get("a")))
+  // the delay that remains: the thief names a previous number of its own
+  // above every honest one, range (5,6]; the honest checkpoint 4 neither
+  // overlaps nor is named, so a neither halts nor moves until the Root
+  // signs checkpoint 5, which the thief's names with another identifier
+  run thiefGapDelayTest =
+    linked
+      .then(rightsOp("r")).then(keyResult)
+      .then(thiefSignsAt(nodes.get("r").cp, 5, 6, 3, 2, READ, 0))
+      .then(rightsOp("a")).then(keyResult)
+      .then(advLink("a"))
+      .then(deliverThief("a", 6))
+      .expect(nodes.get("a").obt.no == 6 and nodes.get("a").obt.f == 2)
+      .then(deliverCp("r", "a", 4))
       .then(take("a", { ...I, row: "TimeReset" }))
       .then(take("a", { ...I, row: "TimeReset" }))
       .expect(nodes.get("a").cp.no == 2 and nodes.get("a").obt.f == 2 and not(isHalted(nodes.get("a"))))
+      .then(rightsOp("r")).then(keyResult)
+      .expect(nodes.get("r").cp.no == 5)
+      .then(deliverCp("r", "a", 5))
+      .expect(isHalted(nodes.get("a")))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }

@@ -482,13 +482,18 @@ module core {
       or (b.ver == a.ver and b != a) or (b.ver > a.ver and b.last <= a.last))
   pure def impossible(a: Cp, b: Cp): bool =
     b.cnt < a.cnt or a.tab.exists(e => impossibleEnt(e, entryOf(b, e.no)))
-  // Rule 10 for a checkpoint not obtained yet: what it shows by itself
-  // against the node's checkpoint and the ones it is obtaining.
+  // Rule 10': the range of a checkpoint is (previous number, number]; an
+  // honest Root never signs two checkpoints of a generation whose ranges
+  // overlap, nor one that names the number of another as its previous one
+  // with another identifier.
+  pure def chainClash(a: Cp, b: Cp): bool =
+    a != b and a.no > 0 and b.no > 0 and a.gen == b.gen and a.v == b.v
+      and ((a.pno < b.no and b.pno < a.no) or (b.pno == a.no and b.pf != a.f) or (a.pno == b.no and a.pf != b.f))
+  // Rule 10' for a received checkpoint: against the node's checkpoint and
+  // its target, and the slot transitions against the node's checkpoint.
   pure def forkWith(n: Node, c: Cp): bool =
-    (c.no == n.cp.no and c != n.cp)
-      or targets(n).exists(t => t.no == c.no and t != c)
-      or (n.cp.no > 0 and c.pno == n.cp.no and c.pf != n.cp.f)
-      or (n.cp.no > 0 and c.no > n.cp.no and c.pno < n.cp.no)
+    chainClash(n.cp, c)
+      or targets(n).exists(t => chainClash(t, c))
       or (n.cp.no > 0 and c.no > n.cp.no and (c.cnt < n.cp.cnt or (c.ch != NOENT and impossibleEnt(entryOf(n.cp, c.ch.no), c.ch))))
 
   // Rule 5': the node obtains one target, the highest checkpoint of its
@@ -2312,18 +2317,22 @@ module core {
   action stepThief = {
     nondet b = seenCps.oneOf()
     nondet no = Set(b.no + 1, b.no + 2).oneOf()
+    nondet pno = Set(b.no, no - 1).oneOf()
     nondet k = 1.to(4).oneOf()
     nondet sl = 1.to(MAX_PP).oneOf()
     nondet r = Set(READ, PUBLISH + RELAY).oneOf()
     nondet ik = 1.to(MAX_IK).oneOf()
-    thiefSigns(b, no, k, sl, r, ik)
+    thiefSignsAt(b, pno, no, k, sl, r, ik)
   }
-  action thiefSigns(b: Cp, no: int, k: int, sl: int, r: int, ik: int): bool = {
+  action thiefSigns(b: Cp, no: int, k: int, sl: int, r: int, ik: int): bool = thiefSignsAt(b, b.no, no, k, sl, r, ik)
+  // The thief signs checkpoint no on the table of b, naming pno as its
+  // previous one (b itself, or a number of its own making in between).
+  action thiefSignsAt(b: Cp, pno: int, no: int, k: int, sl: int, r: int, ik: int): bool = {
     val ch = thiefCh(b, no, k, sl, r)
     val inv = if (k == 4) (if (b.inv.contains(ik)) b.inv.exclude(Set(ik)) else b.inv.union(Set(ik))) else b.inv
-    val c = { gen: 1, v: 0, no: no, f: 2, pno: b.no, pf: b.f, cnt: if (ch.no > b.cnt) ch.no else b.cnt,
+    val c = { gen: 1, v: 0, no: no, f: 2, pno: pno, pf: if (pno == b.no) b.f else 2, cnt: if (ch.no > b.cnt) ch.no else b.cnt,
               tab: applyCh(b.tab, ch), ch: ch, inv: inv }
-    all { seenCps != Set(), no <= MAX_CP, ch.no <= MAX_PP, k == 4 or ch != NOENT,
+    all { seenCps != Set(), no <= MAX_CP, b.no <= pno, pno < no, ch.no <= MAX_PP, k == 4 or ch != NOENT,
           seenCps.forall(x => x.no != no or x.tab != c.tab or x.inv != c.inv or x.cnt != c.cnt or x.ch != c.ch or x.pno != c.pno or x.pf != c.pf),
           nodes' = nodes, broken' = broken, seen' = seen.union(Set("thiefSigned")), history' = history, issued' = issued,
           net' = net.union(DEVICES.map(d => { src: ADV, dst: d, m: { ...msg("Checkpoint"), g: 1, no: no, cp: c } }))

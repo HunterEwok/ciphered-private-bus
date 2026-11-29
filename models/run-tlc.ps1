@@ -263,7 +263,9 @@ if ($Stream) {
     [System.IO.File]::WriteAllText((Join-Path $ModelDir $one), $m.Value + "`n")
     $nodeMb = [math]::Max(4096, [math]::Floor((Get-TotalMemoryBytes) / 1MB * $Share * 0.5))
     $savedNode = $env:NODE_OPTIONS
-    $env:NODE_OPTIONS = "--require `"$(Join-Path $ModelsDir 'stream-ir.js')`" --max-old-space-size=$nodeMb"
+    # Node reads backslashes in NODE_OPTIONS as escapes, so pass the path with forward slashes.
+    $streamIr = (Join-Path $ModelsDir 'stream-ir.js') -replace '\\', '/'
+    $env:NODE_OPTIONS = "--require `"$streamIr`" --max-old-space-size=$nodeMb"
     $env:QJSON = $json
     Push-Location $ModelDir
     $streamArgs = @("compile", "--target=tlaplus", "--main=$Main", "--invariant=$Invariant")

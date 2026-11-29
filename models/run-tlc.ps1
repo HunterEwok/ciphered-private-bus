@@ -220,8 +220,10 @@ if ($Stream) {
     $apaDir = Join-Path $WorkDir "apalache-$apalache"
     $apalacheJarPath = Join-Path $apaDir "apalache\lib\apalache.jar"
     if (-not (Test-Path $apalacheJarPath)) {
-        Say "Downloading Apalache $apalache"
+        Say "Downloading Apalache $apalache (about 190 MB)"
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        # the progress bar of Windows PowerShell 5.1 slows the download many times
+        $ProgressPreference = "SilentlyContinue"
         $apaZip = Join-Path $WorkDir "apalache-$apalache.zip"
         Invoke-WebRequest -Uri "https://github.com/apalache-mc/apalache/releases/download/v$apalache/apalache.zip" -OutFile $apaZip -UseBasicParsing
         Expand-Archive -Path $apaZip -DestinationPath $apaDir -Force

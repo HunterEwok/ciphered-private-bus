@@ -8,7 +8,7 @@
 
 module scen {
   const MUT: str
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set(),
+  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"),
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), MUTANT = MUT, TRACK = true).* from "./core"
 
@@ -53,7 +53,7 @@ module scen {
   // on a new instance of that suite, which knows only the bus (R-KEY-10,
   // R-API-2). The classical device moves to the new generation and is not
   // a member there; its candidate is refused (R-MEM-18).
-  run suiteChangeTest =
+  run suiteChanged =
     init
       .then(take("r", { ...I, row: "OpNoBus", op: "createBus" }))
       .then(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))
@@ -96,6 +96,9 @@ module scen {
       .then(deliver("a", "r", "Hello"))
       .then(deliverX("r", "a", "Get", 3))
       .then(deliver("a", "r", "RootChange"))
+
+  run suiteChangeTest =
+    suiteChanged
       .expect(nodes.get("r").gen == 2 and column("r", nodes.get("r")) == "NotMember")
       .expect(safety)
       .expect(
@@ -237,7 +240,7 @@ module scen {
   // The root device calls the target with the root key: nonce request,
   // call, reply with the next nonce; a replayed call is refused and executes
   // nothing; the next call uses the held nonce (R-CALL-5, R-CALL-6, R-CALL-13).
-  run callTest =
+  run called =
     linked
       .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
       .then(deliverX("r", "a", "Get", 4))
@@ -245,6 +248,9 @@ module scen {
       .then(deliver("r", "a", "NonceRequest"))
       .then(deliver("a", "r", "Nonce"))
       .then(deliver("r", "a", "Call"))
+
+  run callTest =
+    called
       .expect(execd.size() == 1)
       .then(deliver("a", "r", "Reply"))
       .expect(nodes.get("r").held.get("a") == 2 and nodes.get("r").fl.get("a").call.act == 0)
@@ -323,7 +329,180 @@ module scen {
       .then(deliverHello("a", "r")).then(deliverHello("a", "r"))
       .then(deliverHello("a", "r")).then(deliverHello("a", "r"))
       .expect(not(helloEnds))
+
+  run noHaltProbe =
+    linked
+      .then(rootChange("a", 1))
+      .then(rootChange("r", 2))
+      .expect(nodes.get("a").gen == 2 and nodes.get("r").gen == 2)
+      .then(deliverHello("a", "r"))
+      .then(deliverHello("r", "a"))
+      .then(deliverRc("r", "a", 2))
+      .then(deliverRc("a", "r", 2))
+      .expect(not(convergence))
+
+  run acceptLowerProbe =
+    linked
+      .then(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .expect(nodes.get("r").cp.no == 3)
+      .then(deliverCp("r", "a", 3))
+      .expect(nodes.get("a").cp.no == 3)
+      .then(deliverCp("r", "a", 2))
+      .expect(not(noRollback))
+
+  run ignorePagesProbe =
+    linked
+      .then(take("r", { ...I, row: "OpRoot", op: "revoke", pp: nodes.get("a").own }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(deliverCp("r", "a", 3))
+      .then(deliverPg("a", "r", "Get", pageOf(nodes.get("r").cp, 1)))
+      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
+      .expect(nodes.get("a").cp.no == 3)
+      .expect(not(verifiedAgainstCp))
+
+  run noFingerprintProbe =
+    linked
+      .then(leak(1))
+      .then(deliverAdv("r", m => m.t == "IntroRequest"))
+      .expect(nodes.get("r").jq.size() == 1)
+      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .expect(not(onlyNamedMembers))
+
+  run anySuiteProbe =
+    suiteChanged
+      .then(deliver("r", "a", "Hello"))
+      .then(deliverX("a", "r", "Get", 7))
+      .then(deliverPp("r", "a", "r"))
+      .expect(nodes.get("a").cands.size() > 0)
+      .then(take("a", { ...I, row: "OpRoot", op: "admitCand", pp: nodes.get("a").cands.fold(NOPP, (a, x) => x), key: nodes.get("a").cands.fold(NOPP, (a, x) => x).key, rights: FULL }))
+      .then(take("a", { ...I, row: "KeyResult" }))
+      .expect(not(oneSuite))
+
+  run subscribed =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
+      .then(deliver("r", "a", "KeyRequest"))
+      .then(deliver("a", "r", "KeyGrant"))
+      .expect(nodes.get("r").rch.get("a").has)
+
+  run noStopProbe =
+    subscribed
+      .then(deliverAdv("r", m => m.t == "KeyGrant" and m.gr.src.dev == "a" and m.gr.kg == 1 and m.gr.kid == 2 and m.gr.floor == 1))
+      .expect(not(stopMissed))
+
+  run noMarkProbe =
+    subscribed
+      .then(take("r", { ...I, row: "OpRoot", op: "rights", pp: nodes.get("r").own, rights: FULL - READ }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(deliverCp("r", "a", 3))
+      .then(deliverPg("a", "r", "Get", pageOf(nodes.get("r").cp, 0)))
+      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 0)))
+      .then(deliverPg("a", "r", "Get", pageOf(nodes.get("r").cp, 1)))
+      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
+      .expect(nodes.get("a").cp.no == 3)
+      .expect(not(keyOnlyReaders))
+
+  run noWindowProbe =
+    subscribed
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .then(deliverNo("a", "r", 2))
+      .then(deliverNo("a", "r", 1))
+      .expect(not(redelivered and windowHolds))
+
+  run acceptRevokedProbe =
+    subscribed
+      .then(take("r", { ...I, row: "OpRoot", op: "revoke", pp: nodes.get("a").own }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .expect(not(revokedPubAccepted))
+
+  run noNonceProbe =
+    called
+      .then(deliver("r", "a", "Call"))
+      .expect(not(execTwice))
+
+  run keepSlotProbe =
+    called
+      .then(deliver("r", "a", "Call"))
+      .expect(not(execTwice))
+
+  run noRightProbe =
+    linked
+      .then(deliverAdv("a", m => m.t == "NonceRequest" and m.call.cmdr.dev == "a"))
+      .then(deliverAdv("a", m => m.t == "Call" and m.call.cmdr.dev == "a" and m.call.act == 1 and m.call.sk == "dev"
+                                 and m.call.nonce == nodes.get("a").slots.get("a")))
+      .expect(not(execWithoutRight))
+
+  run retryConfProbe =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 2 }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(take("a", { ...I, row: "TimeRotate" }))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .then(deliver("r", "a", "Call"))
+      .then(deliver("a", "r", "Refusal"))
+      .expect(not(confirmRetried))
+
+  run streamed =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, rights: 1 }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .then(deliver("r", "a", "Call"))
+      .then(deliver("a", "r", "Reply"))
+      .expect(nodes.get("r").cs.size() == 1 and nodes.get("a").cs.size() == 1)
+
+  run skipOkProbe =
+    streamed
+      .then(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))
+      .then(deliverChunk("a", "r", "CallChunk", 0, 0, 2))
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 2, 1))
+      .expect(not(orderBroken))
+
+  run noCreditProbe =
+    streamed
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 1, 1))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 2, 1))
+      .expect(not(creditOverrun))
+
+  run noCountProbe =
+    subscribed
+      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(take("r", { ...I, row: "OpMember", op: "fetch", peer: "a", v: 1 }))
+      .then(deliverChunk("a", "r", "ChanChunk", 1, 1, 1))
+      .then(deliverAdv("r", m => m.t == "ChanChunk" and m.ch.src.dev == "a" and m.ch.sno == 1 and m.ch.no == 3 and m.ch.flag == 1))
+      .expect(not(chunkBeyondCount))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }
 module scenarios_probe_hello_loop { import scen(MUT = "hello_loop").* from "./scenarios" }
+module scenarios_probe_no_halt { import scen(MUT = "no_halt").* from "./scenarios" }
+module scenarios_probe_accept_lower { import scen(MUT = "accept_lower").* from "./scenarios" }
+module scenarios_probe_ignore_pages { import scen(MUT = "ignore_pages").* from "./scenarios" }
+module scenarios_probe_no_fingerprint { import scen(MUT = "no_fingerprint").* from "./scenarios" }
+module scenarios_probe_any_suite { import scen(MUT = "any_suite").* from "./scenarios" }
+module scenarios_probe_no_stop { import scen(MUT = "no_stop").* from "./scenarios" }
+module scenarios_probe_no_mark { import scen(MUT = "no_mark").* from "./scenarios" }
+module scenarios_probe_no_window { import scen(MUT = "no_window").* from "./scenarios" }
+module scenarios_probe_accept_revoked { import scen(MUT = "accept_revoked").* from "./scenarios" }
+module scenarios_probe_no_nonce { import scen(MUT = "no_nonce").* from "./scenarios" }
+module scenarios_probe_keep_slot { import scen(MUT = "keep_slot").* from "./scenarios" }
+module scenarios_probe_no_right { import scen(MUT = "no_right").* from "./scenarios" }
+module scenarios_probe_retry_conf { import scen(MUT = "retry_conf").* from "./scenarios" }
+module scenarios_probe_skip_ok { import scen(MUT = "skip_ok").* from "./scenarios" }
+module scenarios_probe_no_credit { import scen(MUT = "no_credit").* from "./scenarios" }
+module scenarios_probe_no_count { import scen(MUT = "no_count").* from "./scenarios" }

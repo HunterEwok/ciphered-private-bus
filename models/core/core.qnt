@@ -648,11 +648,11 @@ module core {
       // a higher key generation: the key held is no longer valid (R-CH-9)
       else if (x.kg > rc.kg)
         out({ ...n, rch: n.rch.set(c, { ...rc, has: false }) }, hi.union(sendFor(d, n, c, keyReq(d, n, c))))
-      else if (not(rc.has) or x.kg != rc.kg or x.kid != rc.kid or x.no < rc.floor) out(n, hi)
+      else if (not(rc.has) or x.kg != rc.kg or x.kid != rc.kid or (x.no < rc.floor and MUTANT != "no_window")) out(n, hi)
       else if (rc.ret.exists(q => q.no == x.no and q != x) and MUTANT != "no_stop")
         val o = stopKey(d, n, { key: x.src, gen: x.g, v: x.v })
         { ...o, f: o.f.union(hi) }
-      else if (rc.ret.contains(x) or (x.no <= rc.hi and (x.depth == 0 or MUTANT == "no_window"))) out(n, hi)
+      else if (rc.ret.contains(x) or (x.no <= rc.hi and x.depth == 0)) out(n, hi)
       else
         val w = window(rc.ret, rc.floor, rc.hi, rc.depth, x)
         val rc2 = { ...rc, ret: w.ret, floor: w.floor, depth: w.depth, hi: if (x.no > rc.hi) x.no else rc.hi }
@@ -1025,7 +1025,9 @@ module core {
         else drop({ ...n, cs: rest.union(Set({ ...c1, credOut: c.credOut + 1 })) })
       else if (c.ordIn)
         if (ch.no <= c.hiIn) drop(n)
-        else if ((ch.no != c.hiIn + 1 and MUTANT != "skip_ok") or c.credIn == 0) { ...drop({ ...n, cs: rest }), tags: Set("streamBroken") }
+        // an honest sender never writes beyond the credit (P14, R-STR-4)
+        else if (c.credIn == 0) { ...drop({ ...n, cs: rest }), tags: Set("streamBroken"), bad: Set("creditOverrun") }
+        else if (ch.no != c.hiIn + 1 and MUTANT != "skip_ok") { ...drop({ ...n, cs: rest }), tags: Set("streamBroken") }
         else { ...drop({ ...n, cs: rest.union(Set({ ...c1, hiIn: ch.no, credIn: c.credIn - 1 })) }), tags: Set("chunkTaken"),
                bad: if (ch.no != c.hiIn + 1) Set("orderBroken") else Set() }
       else if (ch.no > c.hiIn) { ...drop({ ...n, cs: rest.union(Set({ ...c1, hiIn: ch.no })) }), tags: Set("chunkTaken") }
@@ -1452,7 +1454,14 @@ module core {
     // A8, R-MEM-19: an object that contradicts one the node holds, of the
     // same author under the same number, stops the author
     val missed = conflictOf(d, n, i)
-    val bad = if (missed != NOKEY and not(n3.stopped.contains(missed)) and n3.gen == n.gen and not(isHalted(n3))) Set("stopMissed") else Set()
+    val bad = (if (missed != NOKEY and not(n3.stopped.contains(missed)) and n3.gen == n.gen and not(isHalted(n3))) Set("stopMissed") else Set())
+      // R-CALL-13: a refusal never makes an action of the confirmation
+      // class run again without the user
+      .union(if (i.row == "Refusal" and o.f.exists(f => f.m.t == "Call" and f.m.call.act == 2)) Set("confirmRetried") else Set())
+      // R-STR-12: a relay hands out the opening of a stored stream only
+      // with every chunk of it
+      .union(if (o.f.exists(f => f.m.t == "Publication" and f.m.pub.sk == 2 and f.m.pub.src.dev != d and not(allChunks(n3, f.m.pub))))
+               Set("servedPartial") else Set())
     { ...o, n: { ...n3, rec: if (TRACK) recorded(n, i, o.tags, n3) else NOREC }, f: o.f.union(e.f), bad: o.bad.union(bad) }
 
   // The author an input contradicts in the state of a member, or NOKEY: a
@@ -1833,6 +1842,15 @@ module core {
     val ms = advMsgs.filter(m => ok(advFit(m, nodes.get(dst))))
     all { ms != Set(), nondet m = ms.oneOf() take(dst, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(dst)) }) }
   }
+  action deliverPg(src: str, dst: str, t: str, pg: Set[Pp]): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and f.m.page == pg)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
+  }
+  // The adversary reads pairing code or invitation k (N10).
+  action leak(k: int): bool = all {
+    nodes' = nodes, net' = net, broken' = broken, seen' = seen, history' = history, issued' = issued,
+    got' = got, delivered' = delivered, execd' = execd,
+    ikNext' = ikNext, advIk' = advIk.union(Set(k)), rcs' = rcs, named' = named }
   action deliverNo(src: str, dst: str, no: int): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Publication" and f.m.pub.no == no)
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Publication", peer: src, m: f.m }) }
@@ -1993,7 +2011,7 @@ module core {
       .union(advCalls)
       .union(ADVSRC.fold(Set(), (acc, c) =>
          val k = if (c == ADV) ADVKEY else { dev: c, inc: 1, s: 1 }
-         acc.union(tuples(1.to(MAX_NO), 1.to(MAX_CH), Set(1, 3)).map(t =>
+         acc.union(tuples(1.to(MAX_NO), 1.to(MAX_CH + 1), Set(1, 3)).map(t =>
            { ...msg("ChanChunk"), ch: { ...NOCH, src: k, sno: t._1, no: t._2, flag: t._3, body: 2 } }))))
       // a refusal is unsigned: any nonce for any call on the network (R-CALL-13)
       .union(net.filter(f => f.m.t == "Call").map(f => f.m.call).fold(Set(), (acc, c) =>
@@ -2191,6 +2209,9 @@ module core {
         and (isHalted(x) == isHalted(y) or x.rec.hp.forall(h => h.gen != x.gen)))))
 
   val stopMissed = not(broken.contains("stopMissed"))
+  val creditOverrun = not(broken.contains("creditOverrun"))
+  val confirmRetried = not(broken.contains("confirmRetried"))
+  val servedPartial = not(broken.contains("servedPartial"))
 
   // A3, R-MEM-2: a passport is verified only against the checkpoint above
   // it: a key a node takes as valid is named in the checkpoint it holds.
@@ -2211,6 +2232,7 @@ module core {
     and fairShare and relayServesUngranted and quotaHolds and relayClean
     and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
     and revokedUnaware and convergence and stopMissed and verifiedAgainstCp and oneSuite
+    and creditOverrun and confirmRetried and servedPartial
 
   // ------------------------------------------------- non-vacuity witnesses
   val witnessBus = not(seen.contains("busCreated"))

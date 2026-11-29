@@ -8,9 +8,9 @@
 
 module scen {
   const MUT: str
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"),
+  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 3, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
-              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), MUTANT = MUT, TRACK = true).* from "./core"
+              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, OBT = "link", THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
   val I = NOIN
 
@@ -39,7 +39,7 @@ module scen {
       .then(take("r", { ...I, row: "KeyResult" }))
       .expect(nodes.get("r").cp.no == 2)
       .then(deliver("r", "a", "Checkpoint"))
-      .expect(nodes.get("a").obt.no == 2)
+      .expect(targets(nodes.get("a")).exists(t => t.no == 2))
       .then(deliverPage("a", "r", "Get", 0))
       .then(deliverPage("a", "r", "Get", 1))
       .then(deliverPage("r", "a", "Page", 0))
@@ -76,7 +76,7 @@ module scen {
       .then(take("r", { ...I, row: "KeyResult" }))
       .expect(nodes.get("r").cp.no == 2)
       .then(deliver("r", "a", "Checkpoint"))
-      .expect(nodes.get("a").obt.no == 2)
+      .expect(targets(nodes.get("a")).exists(t => t.no == 2))
       .then(deliverPage("a", "r", "Get", 0))
       .then(deliverPage("a", "r", "Get", 1))
       .then(deliverPage("r", "a", "Page", 0))
@@ -133,7 +133,7 @@ module scen {
       .then(take("r", { ...I, row: "KeyResult" }))
       .expect(nodes.get("r").cp.no == 2)
       .then(deliver("r", "a", "Checkpoint"))
-      .expect(nodes.get("a").obt.no == 2)
+      .expect(targets(nodes.get("a")).exists(t => t.no == 2))
       .then(deliverPage("a", "r", "Get", 0))
       .then(deliverPage("a", "r", "Get", 1))
       .then(deliverPage("r", "a", "Page", 0))
@@ -204,7 +204,7 @@ module scen {
       .then(take("r", { ...I, row: "KeyResult" }))
       .expect(nodes.get("r").cp.no == 2)
       .then(deliver("r", "a", "Checkpoint"))
-      .expect(nodes.get("a").obt.no == 2)
+      .expect(targets(nodes.get("a")).exists(t => t.no == 2))
       .then(deliverPage("a", "r", "Get", 0))
       .then(deliverPage("a", "r", "Get", 1))
       .then(deliverPage("r", "a", "Page", 0))

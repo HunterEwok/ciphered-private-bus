@@ -1016,8 +1016,9 @@ key, or another generation.
    that differs replaces it (R-JOIN-7).
 4. A device keeps its introduction until its own passport verifies or its application withdraws it; a
    joiner also until its application asks for a new code or the device reboots. While it keeps it,
-   after every "reset nonces" event and on every link that comes up, the device asks for the sealing
-   key claim of the root device, seals its request again if the claim has a newer epoch than the one
+   after every "reset nonces" event and on every link that comes up, the device asks for the
+   checkpoint, for the pages it lacks, for the passport of the root device while it holds none, and
+   for the sealing key claim of the root device, seals its request again if the claim has a newer epoch than the one
    the request was sealed to, sends `IntroRequest`, and asks for its own passport with `Get`. It also
    asks for its passport after every checkpoint it verifies (R-JOIN-10).
 5. On `IntroAbort` or `NotFound` the device reports the code to its application and keeps the

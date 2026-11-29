@@ -52,10 +52,9 @@ module core {
   const MAX_PP: int         // slots per generation
   const MAX_CP: int         // checkpoint numbers per generation
   const PAGE: int           // slots per page of the table
-  const STAGE: int          // room for staged pages of checkpoints being obtained
-  const OBT: str            // obtaining: "link" (one per link) or "rr" (one, round robin over links)
+  const STAGE: int          // room for staged pages: the pages of one table
   const THIEF: bool         // the adversary also holds the root key of generation 1 (P8)
-  const ORDER: List[str]    // a fixed order of the devices, for the round robin of variant "rr"
+  const ORDER: List[str]    // a fixed order of the devices (encoding of passport identifiers)
   const MAX_INC: int        // device keys (instances) per device
   const MAX_EP: int         // sealing key epochs
   const KEEP_EP: int        // epochs whose private keys a node keeps (R-KEY-4)
@@ -206,10 +205,7 @@ module core {
     bus: bool,             // holds a bus
     gen: int,              // root generation (0 without a bus)
     rv: int,               // variant of the root change record held for gen; 0 for generation 1; -1 none (halted by a root change proof)
-    cp: Cp, obt: Cp,       // checkpoint held; the target being obtained (variant "rr")
-    from: str,             // variant "rr": the link whose turn it is ("" none)
-    turn: int,             // variant "rr": "reset nonces" events since the turn began
-    rr: Set[str],          // variant "rr": links that had a turn in this round
+    cp: Cp, obt: Cp,       // checkpoint held; the target being obtained (rule 5')
     pages: Set[Set[Ent]],  // staged pages, taken by hash (the room is STAGE)
     own: Pp,               // own passport; a candidate when own.gen < gen (R-MEM-19)
     cache: Set[Pp],        // passports of other devices (R-MEM-3, R-MEM-7)
@@ -440,7 +436,7 @@ module core {
   // Move to a new generation (R-MEM-12): erase what belongs to the old one,
   // keep the own passport as a candidate and the cache as candidates.
   pure def newGen(d: str, n: Node, g: int, v: int, halted: Hp): Node =
-    { ...n, gen: g, rv: v, cp: { ...NOCP, gen: g, v: v }, obt: NOCP, from: "", turn: 0, rr: Set(), pages: Set(),
+    { ...n, gen: g, rv: v, cp: { ...NOCP, gen: g, v: v }, obt: NOCP, pages: Set(),
       cache: Set(), halt: halted, stopped: Set(), proofs: Set(),
       claims: Set(), intro: NOINTRO, codes: Set(), fwd: Set(),
       rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP,
@@ -463,8 +459,7 @@ module core {
   pure def acceptCp1(d: str, n: Node, c: Cp): Out =
     val wasMember = isMember(d, n)
     val endObt = n.obt.no <= c.no
-    val n0 = { ...n, cp: c, obt: if (endObt) NOCP else n.obt, from: if (endObt) "" else n.from,
-               turn: if (endObt) 0 else n.turn, rr: if (endObt) Set() else n.rr }
+    val n0 = { ...n, cp: c, obt: if (endObt) NOCP else n.obt }
     val n1 = { ...n0, pages: n0.pages.filter(pg => targets(n0).exists(t => pagesOf(t).contains(pg))) }
     // a link whose peer is no longer valid goes back to before the hello (B.4 rule 6)
     val n2 = { ...n1, links: n1.links.keys().mapBy(p =>
@@ -496,72 +491,54 @@ module core {
       or (n.cp.no > 0 and c.no > n.cp.no and c.pno < n.cp.no)
       or (n.cp.no > 0 and c.no > n.cp.no and (c.cnt < n.cp.cnt or (c.ch != NOENT and impossibleEnt(entryOf(n.cp, c.ch.no), c.ch))))
 
-  // The checkpoints a node is obtaining: one per link that showed one above
-  // its own (variant "link"), or the one target of the turn (variant "rr").
-  pure def targets(n: Node): Set[Cp] =
-    if (OBT == "link") n.links.keys().map(q => n.links.get(q).off).filter(t => t.gen == n.cp.gen and t.no > n.cp.no and n.cp.gen > 0 or not(n.bus) and t.no > n.cp.no)
-    else if (n.from != "" and n.obt.no > n.cp.no) Set(n.obt) else Set()
-  // Ask link q for the pages of c the node lacks.
+  // Rule 5': the node obtains one target, the highest checkpoint of its
+  // generation above its own whose signature it verified.
+  pure def targets(n: Node): Set[Cp] = if (n.obt.no > n.cp.no) Set(n.obt) else Set()
+  // Ask link q for the pages of c the node lacks, by hash.
   pure def askPages(d: str, n: Node, q: str, c: Cp): Set[Frame] =
     lacks(n, c).map(k => { src: d, dst: q, m: { ...msg("Get"), x: 9, no: k, cp: c } }).filter(f => n.links.get(q).keyed)
   pure def rank(q: str): int = ORDER.indices().fold(99, (a, i) => if (ORDER[i] == q) i else a)
-  // Variant "rr": the next link to have a turn: the first in ORDER that
-  // shows a higher pair and has not had a turn in this round; a new round
-  // when every such link had one.
-  pure def nextTurn(d: str, n: Node): Out =
-    val shows = n.links.keys().filter(q => n.links.get(q).keyed and n.links.get(q).off.no > n.cp.no
-                                         and (n.links.get(q).off.gen == n.cp.gen or not(n.bus)))
-    val fresh = shows.exclude(n.rr)
-    val pool = if (fresh != Set()) fresh else shows
-    val q = pool.fold("", (a, x) => if (a == "" or rank(x) < rank(a)) x else a)
-    if (q == "") drop({ ...n, obt: NOCP, from: "", turn: 0, rr: Set() })
-    else
-      val t = n.links.get(q).off
-      val n2 = { ...n, obt: t, from: q, turn: 0, rr: (if (fresh != Set()) n.rr else Set()).union(Set(q)),
-                 pages: n.pages.filter(pg => pagesOf(t).contains(pg)) }
-      out(n2, askPages(d, n2, q, t))
-  // A checkpoint above the node's that it cannot apply by rule 3: it is
-  // obtained (rule 4, by the variant).
+  // The last pair link q showed is at or above checkpoint t: by the
+  // checkpoint it sent or by its hello.
+  pure def atOrAbove(n: Node, q: str, t: Cp): bool =
+    val l = n.links.get(q)
+    l.keyed and ((l.off.gen == t.gen and l.off.no >= t.no) or (l.lh.g == t.gen and l.lh.no >= t.no))
+  // Ask every link at or above the target for every page the node lacks.
+  pure def askAll(d: str, n: Node): Set[Frame] =
+    targets(n).fold(Set(), (acc, t) => n.links.keys().filter(q => atOrAbove(n, q, t))
+      .fold(acc, (a, q) => a.union(askPages(d, n, q, t))))
+  // A checkpoint above the node's that it cannot apply by rule 3: a higher
+  // one becomes the target, keeping the staged pages it names; the target
+  // itself from another link makes the node ask that link too; a lower one
+  // never moves the target.
   pure def obtain(d: str, n: Node, p: str, c: Cp): Out =
     val l = n.links.get(p)
     val n1 = if (c.no > l.off.no or l.off.gen != c.gen) { ...n, links: n.links.set(p, { ...l, off: c }) } else n
-    if (holdsPages(n1, c)) acceptAny(d, n1, c)
-    else if (OBT == "link") out(n1, askPages(d, n1, p, c))
-    else if (n1.from == "") nextTurn(d, n1)
-    else if (n1.from == p and c.no > n1.obt.no)
+    if (targets(n1) == Set() or c.no > n1.obt.no)
       val n2 = { ...n1, obt: c, pages: n1.pages.filter(pg => pagesOf(c).contains(pg)) }
-      out(n2, askPages(d, n2, p, c))
+      if (holdsPages(n2, c)) acceptAny(d, n2, c) else out(n2, askAll(d, n2))
+    else if (c == n1.obt) out(n1, askPages(d, n1, p, c))
     else drop(n1)
-  // The obtaining from link p ends without acceptance: the link went down
-  // or answered "not found" (variant "link": that link's obtaining;
-  // variant "rr": the turn passes on).
-  pure def obtainEnds(d: str, n: Node, p: str): Out =
-    val n1 = { ...n, links: n.links.set(p, { ...n.links.get(p), off: NOCP }) }
-    if (OBT == "rr" and n.from == p) nextTurn(d, n1) else drop(n1)
+  // A link answered "not found" or went down: the target stays; the node
+  // asks again at the next "reset nonces" event.
+  pure def obtainEnds(d: str, n: Node, p: str): Out = drop(n)
   // Acceptance as a member or as a device in an introduction.
   pure def acceptAny(d: str, n: Node, c: Cp): Out =
     if (n.bus) acceptCp(d, n, c)
-    else out({ ...n, cp: c, obt: NOCP, from: "", turn: 0, rr: Set(), gen: c.gen, rv: c.v,
+    else out({ ...n, cp: c, obt: NOCP, gen: c.gen, rv: c.v,
                pages: Set(), links: n.links.keys().mapBy(q => { ...n.links.get(q), off: if (n.links.get(q).off.no > c.no) n.links.get(q).off else NOCP }) },
              sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) }))
-  // A page arrives: taken by its hash if a checkpoint being obtained names
-  // it and there is room (STAGE, shared equally among the links that are
-  // obtaining in variant "link"); the first obtaining that completes above
-  // the node's checkpoint is accepted.
+  // A page arrives: taken if and only if the target names its hash and the
+  // node does not hold it, whichever link sent it; room one table (STAGE).
+  // The target is accepted in the event in which every page is held.
   pure def onPage(d: str, n: Node, p: str, pg: Set[Ent]): Out =
     val ts = targets(n)
     val named = ts.exists(t => pagesOf(t).contains(pg))
-    val obtaining = n.links.keys().filter(q => ts.contains(n.links.get(q).off)).size()
-    val share = if (OBT == "link" and obtaining > 0) STAGE / obtaining else STAGE
-    val mineT = if (OBT == "link") n.links.get(p).off else n.obt
-    val used = n.pages.filter(x => pagesOf(mineT).contains(x)).size()
     if (not(named) or n.pages.contains(pg) or pagesOf(n.cp).contains(pg)) drop(n)
-    else if (n.pages.size() >= STAGE or (OBT == "link" and used >= share)) { ...drop(n), tags: Set("noRoom") }
+    else if (n.pages.size() >= STAGE) { ...drop(n), tags: Set("noRoom") }
     else
-      val n2 = { ...n, pages: n.pages.union(Set(pg)), turn: if (OBT == "rr" and p == n.from) 0 else n.turn }
-      val done = ts.filter(t => holdsPages(n2, t))
-      if (done == Set()) drop(n2)
-      else acceptAny(d, n2, done.fold(NOCP, (a, t) => if (t.no > a.no) t else a))
+      val n2 = { ...n, pages: n.pages.union(Set(pg)) }
+      if (holdsPages(n2, n2.obt)) acceptAny(d, n2, n2.obt) else drop(n2)
 
   // A peer is valid when the node holds a valid passport of some key of it.
   pure def validPeer(n: Node, p: str): bool =
@@ -585,7 +562,7 @@ module core {
     { ...n, sch: { ...n.sch, ret: Set() }, rch: n.rch.keys().mapBy(c => { ...n.rch.get(c), ret: Set() }),
       rg: Set(), rw: n.rw.keys().mapBy(c => { ...n.rw.get(c), ret: Set() }), rq: Set(), rj: Set(), rck: Set() }
   pure def persisted(n: Node): Node =
-    { ...n, links: n.links.keys().mapBy(p => NOLINK), cache: Set(), obt: NOCP, from: "", turn: 0, rr: Set(),
+    { ...n, links: n.links.keys().mapBy(p => NOLINK), cache: Set(), obt: NOCP,
       slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
       cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(),
       pages: Set(), jq: Set(), cands: Set(), codes: Set(), fwd: Set(), rop: NOOP,
@@ -593,7 +570,7 @@ module core {
 
   // The node as a new instance with a new device key (R-CORE-10, R-KEY-1).
   pure def fresh(n: Node, inc: int, suite: int): Node =
-    { ...n, inc: inc, suite: suite, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, from: "", turn: 0, rr: Set(), pages: Set(), own: NOPP, cache: Set(),
+    { ...n, inc: inc, suite: suite, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, pages: Set(), own: NOPP, cache: Set(),
       halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false, rec: NOREC,
       links: n.links.keys().mapBy(p => NOLINK),
       rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
@@ -634,7 +611,7 @@ module core {
       .union(if (n.rk != NOKEY) Set({ ...msg("Get"), x: 4, key: n.rk }, { ...msg("Get"), x: 1, key: n.rk }) else Set())
     val req = introRequest(d, n)
     asks.map(m => { src: d, dst: p, m: m })
-      .union(targets(n).filter(t => OBT == "rr" or n.links.get(p).off == t).fold(Set(), (acc, t) => acc.union(askPages(d, n, p, t))))
+      .union(targets(n).filter(t => atOrAbove(n, p, t)).fold(Set(), (acc, t) => acc.union(askPages(d, n, p, t))))
       .union(if (req.ik != 0) Set({ src: d, dst: p, m: { ...msg("IntroRequest"), ir: req } }) else Set())
 
   // The introduction request, once the device knows the bus and the sealing
@@ -1547,22 +1524,14 @@ module core {
 
   // ------------------------------------------------------------ time events
   pure def onReset(d: str, n0: Node): Out =
-    val o = onReset0(d, n0)
-    if (OBT == "rr" and (o.n.bus or o.n.intro.kind != "none") and not(isHalted(o.n)) and not(o.n.failed))
-      val t = nextTurn(d, o.n)
-      { ...o, n: t.n, f: o.f.union(t.f) }
-    else o
-  pure def onReset0(d: str, n0: Node): Out =
     val n = { ...n0, links: n0.links.keys().mapBy(q => { ...n0.links.get(q), ans: false, hs: 0 }) }
     val col = column(d, n)
     val relink = ALL.exclude(Set(d)).filter(q => n.links.get(q).up and n.links.get(q).init and not(n.links.get(q).keyed))
       .map(q => { src: d, dst: q, m: { ...msg("LinkInit"), ctxs: contexts(n) } })
     val rehello = if (n.bus) ALL.exclude(Set(d)).filter(q => n.links.get(q).keyed and not(n.links.get(q).done) and n.links.get(q).ctx == BUSCTX)
       .map(q => { src: d, dst: q, m: hello(d, n, q) }) else Set()
-    // variant "link": every obtaining asks its link again; variant "rr":
-    // the turn ends at the first "reset nonces" after it began
-    val pages = if (OBT == "link") n.links.keys().filter(q => n.links.get(q).keyed and targets(n).contains(n.links.get(q).off))
-      .fold(Set(), (acc, q) => acc.union(askPages(d, n, q, n.links.get(q).off))) else Set()
+    // rule 5': every link at or above the target is asked again
+    val pages = askAll(d, n)
     if (col == "NoBus")
       val intro = ALL.exclude(Set(d)).filter(q => n.links.get(q).keyed)
         .fold(Set(), (acc, q) => acc.union(onKeyed(d, n, q)))
@@ -2072,7 +2041,7 @@ module core {
 
   // ----------------------------------------------------------- initial state
   pure def initNode(d: str): Node = {
-    ...fresh({ inc: 1, suite: 1, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, from: "", turn: 0, rr: Set(), pages: Set(), own: NOPP, cache: Set(),
+    ...fresh({ inc: 1, suite: 1, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, pages: Set(), own: NOPP, cache: Set(),
       halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false, rec: NOREC,
       links: ALL.mapBy(p => NOLINK), rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
       intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,

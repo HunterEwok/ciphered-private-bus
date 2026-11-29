@@ -5,7 +5,7 @@
 
 Modes:
   simulate  `safety` must hold on every instance under "checked" in
-            checks.json: both obtaining variants, with and without the thief
+            checks.json: with and without the thief
             of the root key (convergence included, the processed records are
             kept there); every probe in
             checks.json must violate `safety`, by the simulator or, for the
@@ -91,10 +91,9 @@ def simulate(steps, samples, timeout):
         print(f"{'pass' if ok else 'FAIL'}  {main:28} {inv:20} {got:9} {secs:7.1f} s")
         if got == "error":
             print(out, file=sys.stderr)
-    # The scenarios of the correct model (runs named ...Test in variant
-    # "link", ...Rr in variant "rr"), then each probe scenario: it must pass
-    # under its defect and fail on the correct model.
-    tests = [("scenarios", "Test$", True), ("scenarios_rr", "Rr$", True)]
+    # The scenarios of the correct model, then each probe scenario: it must
+    # pass under its defect and fail on the correct model.
+    tests = [("scenarios", "Test$", True)]
     for p, run in scen.items():
         tests += [(f"scenarios_probe_{p}", f"^{run}$", True), ("scenarios", f"^{run}$", False)]
     for main, match, expect_pass in tests:
@@ -131,7 +130,7 @@ def main():
     ap.add_argument("mode", choices=["simulate", "apalache", "tlc"])
     ap.add_argument("--steps", type=int, default=None, help="trace length (simulate: 60, apalache: 5)")
     ap.add_argument("--samples", type=int, default=10000, help="traces per simulator run")
-    ap.add_argument("--main", default=None, help="instance for apalache and tlc (default tiny_link_tlc)")
+    ap.add_argument("--main", default=None, help="instance for apalache and tlc (default tiny_tlc)")
     ap.add_argument("--invariant", default="safety", help="invariant for apalache and tlc")
     ap.add_argument("--expect", choices=["holds", "violated"], default="holds",
                     help="expected outcome for apalache and tlc (violated for a probe or a witness)")

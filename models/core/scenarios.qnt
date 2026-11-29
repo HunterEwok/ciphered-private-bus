@@ -8,10 +8,9 @@
 
 module scen {
   const MUT: str
-  const OB: str
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
-              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, OBT = OB, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
+              CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
   val I = NOIN
 
@@ -577,68 +576,69 @@ module scen {
       .expect(nodes.get("r").cp.no == 6 and nodes.get("a").cp.no == 2)
       .expect(lacks(nodes.get("a"), nodes.get("r").cp) == Set(0, 1))
       .then(advLink("a"))
-  // variant "link": a second link that shows the same checkpoint and serves
-  // nothing halves the room; node a takes page 0, refuses page 1 for lack of
-  // room, and stays at checkpoint 2 for as long as that link stays up
-  run linkRoomStallTest =
+  // Rule 5': a link that shows the target and serves nothing takes no room
+  // from the honest link: both pages of checkpoint 6 from r are taken and a
+  // accepts it
+  run replayedTargetTest =
     behind
       .then(deliverAdv("a", m => m.t == "Checkpoint" and m.cp.no == 6))
       .then(deliverCp("r", "a", 6))
       .then(deliverGetPg("a", "r", 0, 6)).then(deliverGetPg("a", "r", 1, 6))
       .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 0)))
       .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
-      .expect(nodes.get("a").cp.no == 2 and nodes.get("a").pages.size() == 1)
-      .then(take("a", { ...I, row: "TimeReset" }))
-      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
-      .expect(nodes.get("a").cp.no == 2 and nodes.get("a").pages.size() == 1)
-  // variant "rr": the adversary's link shows checkpoint 4; at every turn of
-  // the adversary the page taken from r for checkpoint 6 is dropped, so a
-  // Root that sends one page per interval between two "reset nonces" never
-  // brings node a past checkpoint 2
-  run turnLossRr =
+      .expect(nodes.get("a").cp.no == 6)
+  // a lower checkpoint shown later never moves the target: the page taken
+  // for checkpoint 6 stays across "reset nonces", and the second page,
+  // one interval later, completes it
+  run lowerKeepsTargetTest =
     behind
       .then(deliverCp("r", "a", 6))
-      .expect(nodes.get("a").from == "r")
       .then(deliverAdv("a", m => m.t == "Checkpoint" and m.cp.no == 4))
+      .expect(nodes.get("a").obt.no == 6)
       .then(deliverGetPg("a", "r", 1, 6))
       .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
-      .expect(nodes.get("a").pages.size() == 1)
       .then(take("a", { ...I, row: "TimeReset" }))
-      .expect(nodes.get("a").from == "x" and nodes.get("a").pages == Set())
       .then(take("a", { ...I, row: "TimeReset" }))
-      .expect(nodes.get("a").from == "r")
+      .expect(nodes.get("a").obt.no == 6 and nodes.get("a").pages.size() == 1)
       .then(deliverGetPg("a", "r", 0, 6))
       .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 0)))
-      .expect(nodes.get("a").pages.size() == 1)
-      .then(take("a", { ...I, row: "TimeReset" }))
-      .expect(nodes.get("a").from == "x" and nodes.get("a").pages == Set() and nodes.get("a").cp.no == 2)
-  // and both pages within one interval are enough (bounded delay)
-  run oneIntervalRr =
-    behind
-      .then(deliverCp("r", "a", 6))
-      .then(deliverAdv("a", m => m.t == "Checkpoint" and m.cp.no == 4))
-      .then(deliverGetPg("a", "r", 0, 6)).then(deliverGetPg("a", "r", 1, 6))
-      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 0)))
-      .then(deliverPg("r", "a", "Page", pageOf(nodes.get("r").cp, 1)))
       .expect(nodes.get("a").cp.no == 6)
+  // ... but a thief of the root key holds the target out of reach: it signs
+  // checkpoint 5 on the Root's checkpoint 3 and withholds a page; the
+  // honest checkpoint 4 is lower and never moves the target, no honest link
+  // holds checkpoint 5, and node a neither moves nor halts while the Root
+  // issues nothing numbered 5 or above
+  run thiefTargetStallTest =
+    linked
+      .then(rightsOp("r")).then(keyResult)
+      .then(thiefSigns(nodes.get("r").cp, 5, 3, 2, READ, 0))
+      .then(rightsOp("a")).then(keyResult)
+      .expect(nodes.get("r").cp.no == 4 and nodes.get("a").cp.no == 2)
+      .then(advLink("a"))
+      .then(deliverThief("a", 5))
+      .expect(nodes.get("a").obt.no == 5 and nodes.get("a").obt.f == 2)
+      .then(deliverCp("r", "a", 4))
+      .expect(nodes.get("a").obt.no == 5 and nodes.get("a").obt.f == 2 and not(isHalted(nodes.get("a"))))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .expect(nodes.get("a").cp.no == 2 and nodes.get("a").obt.f == 2 and not(isHalted(nodes.get("a"))))
 }
 
-module scenarios { import scen(MUT = "none", OB = "link").* from "./scenarios" }
-module scenarios_rr { import scen(MUT = "none", OB = "rr").* from "./scenarios" }
-module scenarios_probe_hello_loop { import scen(MUT = "hello_loop", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_halt { import scen(MUT = "no_halt", OB = "link").* from "./scenarios" }
-module scenarios_probe_accept_lower { import scen(MUT = "accept_lower", OB = "link").* from "./scenarios" }
-module scenarios_probe_ignore_ver { import scen(MUT = "ignore_ver", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_fingerprint { import scen(MUT = "no_fingerprint", OB = "link").* from "./scenarios" }
-module scenarios_probe_any_suite { import scen(MUT = "any_suite", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_stop { import scen(MUT = "no_stop", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_mark { import scen(MUT = "no_mark", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_window { import scen(MUT = "no_window", OB = "link").* from "./scenarios" }
-module scenarios_probe_accept_revoked { import scen(MUT = "accept_revoked", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_nonce { import scen(MUT = "no_nonce", OB = "link").* from "./scenarios" }
-module scenarios_probe_keep_slot { import scen(MUT = "keep_slot", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_right { import scen(MUT = "no_right", OB = "link").* from "./scenarios" }
-module scenarios_probe_retry_conf { import scen(MUT = "retry_conf", OB = "link").* from "./scenarios" }
-module scenarios_probe_skip_ok { import scen(MUT = "skip_ok", OB = "link").* from "./scenarios" }
-module scenarios_probe_no_credit { import scen(MUT = "no_credit", OB = "link").* from "./scenarios" }
-module scenarios_probe_keep_stale { import scen(MUT = "keep_stale", OB = "link").* from "./scenarios" }
+module scenarios { import scen(MUT = "none").* from "./scenarios" }
+module scenarios_probe_hello_loop { import scen(MUT = "hello_loop").* from "./scenarios" }
+module scenarios_probe_no_halt { import scen(MUT = "no_halt").* from "./scenarios" }
+module scenarios_probe_accept_lower { import scen(MUT = "accept_lower").* from "./scenarios" }
+module scenarios_probe_ignore_ver { import scen(MUT = "ignore_ver").* from "./scenarios" }
+module scenarios_probe_no_fingerprint { import scen(MUT = "no_fingerprint").* from "./scenarios" }
+module scenarios_probe_any_suite { import scen(MUT = "any_suite").* from "./scenarios" }
+module scenarios_probe_no_stop { import scen(MUT = "no_stop").* from "./scenarios" }
+module scenarios_probe_no_mark { import scen(MUT = "no_mark").* from "./scenarios" }
+module scenarios_probe_no_window { import scen(MUT = "no_window").* from "./scenarios" }
+module scenarios_probe_accept_revoked { import scen(MUT = "accept_revoked").* from "./scenarios" }
+module scenarios_probe_no_nonce { import scen(MUT = "no_nonce").* from "./scenarios" }
+module scenarios_probe_keep_slot { import scen(MUT = "keep_slot").* from "./scenarios" }
+module scenarios_probe_no_right { import scen(MUT = "no_right").* from "./scenarios" }
+module scenarios_probe_retry_conf { import scen(MUT = "retry_conf").* from "./scenarios" }
+module scenarios_probe_skip_ok { import scen(MUT = "skip_ok").* from "./scenarios" }
+module scenarios_probe_no_credit { import scen(MUT = "no_credit").* from "./scenarios" }
+module scenarios_probe_keep_stale { import scen(MUT = "keep_stale").* from "./scenarios" }

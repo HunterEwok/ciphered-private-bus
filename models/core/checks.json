@@ -1,18 +1,14 @@
 {
   "compile": "stream",
   "tlcInstances": [
-    "tiny_link_tlc",
-    "tiny_rr_tlc"
+    "tiny_tlc"
   ],
-  "tlcInstance": "tiny_link_tlc",
-  "witnessInstance": "small_link",
+  "tlcInstance": "tiny_tlc",
+  "witnessInstance": "small",
   "checked": [
-    "tiny_link",
-    "tiny_rr",
-    "thief_link",
-    "thief_rr",
-    "small_link",
-    "small_rr"
+    "tiny",
+    "thief",
+    "small"
   ],
   "probes": [
     "hello_loop",

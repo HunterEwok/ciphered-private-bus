@@ -495,6 +495,21 @@ module scen {
       .then(deliverChunk("r", "a", "CallChunk", 0, 2, 1))
       .expect(not(creditOverrun))
 
+  // R-STR-12: a reader fetching a stored stream of two chunks takes no
+  // chunk numbered beyond the count of the opening; the adversary sends
+  // chunk 3 as a, whose first device key it holds
+  run noCountProbe =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
+      .then(deliver("r", "a", "KeyRequest"))
+      .then(deliver("a", "r", "KeyGrant"))
+      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(take("r", { ...I, row: "OpMember", op: "fetch", peer: "a", v: 1 }))
+      .expect(nodes.get("r").ft.size() == 1 and nodes.get("r").ft.forall(f => f.cnt == 2))
+      .then(deliverAdvAs("r", "a", m => m.t == "ChanChunk" and m.ch.src.dev == "a" and m.ch.sno == 1 and m.ch.no == 3 and m.ch.flag == 1))
+      .expect(not(chunkBeyondCount))
+
   // P8: forks of a thief holding the root key, seen by a node that holds
   // the thief's checkpoint 3 when the honest Root's checkpoint 4 or 5
   // reaches it. `honest(ops)` issues on the root device.
@@ -637,6 +652,72 @@ module scen {
       .expect(nodes.get("r").cp.no == 5)
       .then(deliverCp("r", "a", 5))
       .expect(isHalted(nodes.get("a")))
+  // Three members: b is introduced like a (pairing code 2), linked to the
+  // Root, and a learns checkpoint 3 and b's passport.
+  run linked3 =
+    linked
+      .then(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))
+      .then(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliver("r", "b", "LinkInit"))
+      .then(deliver("b", "r", "LinkReply"))
+      .then(deliverX("b", "r", "Get", 6))
+      .then(deliver("r", "b", "IntroHello"))
+      .then(deliver("r", "b", "BusKeys"))
+      .then(take("b", { ...I, row: "TimeReset" }))
+      .then(deliverX("b", "r", "Get", 4))
+      .then(deliver("r", "b", "SealClaim"))
+      .then(take("b", { ...I, row: "TimeReset" }))
+      .then(deliver("b", "r", "IntroRequest"))
+      .expect(nodes.get("r").jq.size() == 1)
+      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .expect(nodes.get("r").cp.no == 3)
+      .then(deliverCp("r", "b", 3))
+      .then(deliverGetPg("b", "r", 0, 3)).then(deliverGetPg("b", "r", 1, 3))
+      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 0)))
+      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 1)))
+      .expect(nodes.get("b").cp.no == 3)
+      .then(deliverPp("r", "b", "b"))
+      .expect(nodes.get("b").bus)
+  action deliverGetClaim(src: str, dst: str, who: str): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Get" and f.m.x == 4 and f.m.key.dev == who)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Get", peer: src, m: f.m }) }
+  }
+  // R-STR-12: relay r holds a's stored publication before its chunks; the
+  // grant for reader b arrives; r must not hand out the opening yet
+  run servePartialProbe =
+    linked3
+      .then(take("r", { ...I, row: "LinkDown", peer: "b" }))
+      .then(take("b", { ...I, row: "LinkDown", peer: "r" }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))
+      .then(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliverCtx("r", "b", "LinkInit", BUSCTX))
+      .then(deliverCtx("b", "r", "LinkReply", BUSCTX))
+      .then(deliverHello("b", "r"))
+      .then(deliverHello("r", "b"))
+      .then(deliverGetKey("b", "r", "r"))
+      .then(deliverPp("r", "b", "r"))
+      .then(deliverHello("r", "b"))
+      .expect(nodes.get("r").links.get("b").done and nodes.get("b").links.get("r").done)
+      .then(deliverCp("r", "a", 3))
+      .expect(nodes.get("a").cp.no == 3)
+      .then(take("a", { ...I, row: "OpMember", op: "learn" }))
+      .then(deliverX("a", "r", "Get", 5))
+      .then(deliverPp("r", "a", "b"))
+      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .expect(nodes.get("r").rw.get("a").ret.size() == 1)
+      .then(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
+      .then(deliver("b", "r", "KeyRequest"))
+      .then(deliver("r", "a", "KeyRequest"))
+      .then(deliverClaim("b", "r", "b"))
+      .then(deliverGetClaim("a", "r", "b"))
+      .then(deliverClaim("r", "a", "b"))
+      .then(deliver("r", "a", "KeyRequest"))
+      .then(deliver("a", "r", "KeyGrant"))
+      .expect(not(servedPartial))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }
@@ -656,4 +737,6 @@ module scenarios_probe_no_right { import scen(MUT = "no_right").* from "./scenar
 module scenarios_probe_retry_conf { import scen(MUT = "retry_conf").* from "./scenarios" }
 module scenarios_probe_skip_ok { import scen(MUT = "skip_ok").* from "./scenarios" }
 module scenarios_probe_no_credit { import scen(MUT = "no_credit").* from "./scenarios" }
+module scenarios_probe_no_count { import scen(MUT = "no_count").* from "./scenarios" }
+module scenarios_probe_serve_partial { import scen(MUT = "serve_partial").* from "./scenarios" }
 module scenarios_probe_keep_stale { import scen(MUT = "keep_stale").* from "./scenarios" }

@@ -32,7 +32,9 @@
 //   root change records of one generation (P8).
 // - Frames are kept with their link (sender, receiver). The adversary
 //   delivers any frame on its link, any number of times, in any order, or
-//   never, and sends from ADV anything ADV can sign. Link records are not
+//   never, and sends from ADV anything ADV can sign; with the copied key of
+//   a device in COPIED it also sends as that device on a link whose hello
+//   authenticated that key. Link records are not
 //   protected against repetition (R-ARC-7), so this is the whole network
 //   adversary above the link encryption, whose secrecy and authentication
 //   Tamarin proves. A link is one per pair of devices; a new link replaces
@@ -1255,14 +1257,13 @@ module core {
       else out(n, relayFwd)
     else if (fetch != Set())
       val f = fetch.fold(NOFT, (a, x) => x)
-      // only a requested chunk within the count of the opening (R-STR-12);
-      // in the model a chunk comes only on a member's link with streams,
-      // so the adversary never reaches this test (no probe for it)
-      if (ch.no < 1 or ch.no > f.cnt or f.got.contains(ch.no) or ch.flag != 1) drop(n)
+      // only a requested chunk within the count of the opening (R-STR-12)
+      if (ch.no < 1 or (ch.no > f.cnt and MUTANT != "no_count") or f.got.contains(ch.no) or ch.flag != 1) drop(n)
       else
         val f2 = { ...f, got: f.got.union(Set(ch.no)) }
-        if (f2.got == 1.to(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched") }
-        else drop({ ...n, ft: n.ft.exclude(Set(f)).union(Set(f2)) })
+        if (f2.got == 1.to(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched"),
+                                      bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
+        else { ...drop({ ...n, ft: n.ft.exclude(Set(f)).union(Set(f2)) }), bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
     // a relay stores a chunk of a stored stream it retains, from the link of
     // its source, verified (R-STR-12, R-REL-2)
     else if (isRelay(d, n) and p == c and storedPub(n, ch.src, ch.sno) and ch.flag == 1)
@@ -2013,6 +2014,12 @@ module core {
     val ms = advMsgs.filter(m => ok(advFit(m, nodes.get(dst))))
     all { ms != Set(), nondet m = ms.oneOf() take(dst, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(dst)) }) }
   }
+  // a message the adversary sends as copied device c
+  action deliverAdvAs(dst: str, c: str, ok: (Msg) => bool): bool = {
+    val ms = advMsgs.filter(m => ok(advFit(m, nodes.get(dst))))
+    all { ms != Set(), nodes.get(dst).links.get(c).lh.key == { dev: c, inc: 1, s: 1 },
+          nondet m = ms.oneOf() take(dst, { ...NOIN, row: rowOf(m.t), peer: c, m: advFit(m, nodes.get(dst)) }) }
+  }
   // a page request of page pn of checkpoint number no
   action deliverGetPg(src: str, dst: str, pn: int, no: int): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Get" and f.m.x == 9 and f.m.no == pn and f.m.cp.no == no)
@@ -2264,6 +2271,14 @@ module core {
     { nondet d = DEVICES.oneOf()
       nondet m = advMsgs.oneOf()
       take(d, { ...NOIN, row: rowOf(m.t), peer: ADV, m: advFit(m, nodes.get(d)) }) },
+    // with a copied device key the adversary speaks as that device on a
+    // link whose hello authenticated that key (it opens such a link itself)
+    all { COPIED != Set(),
+      nondet d = DEVICES.oneOf()
+      nondet c = COPIED.oneOf()
+      nondet m = advMsgs.oneOf()
+      all { c != d, nodes.get(d).links.get(c).lh.key == { dev: c, inc: 1, s: 1 },
+            take(d, { ...NOIN, row: rowOf(m.t), peer: c, m: advFit(m, nodes.get(d)) }) } },
   }
 
   // Host faults: a storage write fails (R-CORE-7), a power loss after the
@@ -2416,6 +2431,7 @@ module core {
 
   val fairShare = not(broken.contains("fairShare"))
   val orderBroken = not(broken.contains("orderBroken"))
+  val chunkBeyondCount = not(broken.contains("chunkBeyondCount"))
   val liveAfterMark = not(broken.contains("liveAfterMark"))
   // P14, R-STR-4: an ordered direction never holds more unspent credit
   // than the bound, and a sender never runs below zero.
@@ -2485,7 +2501,7 @@ module core {
     and grantToReaders and pubAfterRevoke and redelivered and keyOnlyReaders and pubAuthentic and windowHolds
     and execTwice and execWithoutRight and unnamedExecNothing and callAuthentic
     and fairShare and relayServesUngranted and quotaHolds and relayClean
-    and orderBroken and liveAfterMark and creditBounded
+    and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
     and revokedUnaware and convergence and stopMissed and forkMissed and verifiedAgainstCp and cacheValid and pidExact and oneSuite
     and creditOverrun and confirmRetried and servedPartial
 

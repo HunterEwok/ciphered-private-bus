@@ -191,12 +191,13 @@ module inductive {
   // (G1 lesson): every checkpoint is a map from its key, every node's
   // checkpoint and target are indices into the honest history, the cache is
   // one flag per slot. Every state of IndInv is among the states built here.
-  val ENTCH = tuples(Set(0, 1, 2), RIGHTS, 0.to(MAX_VER), NOS0, ALLDEV, Set(0, 1))
-  pure def mkEnt(x: (int, int, int, int, str, int), g: int, v: int, s: int, burn: bool): Ent =
-    if (x._1 == 0) NOENT
-    else if (burn) { ...NOENT, st: 2, ver: 1, last: x._4 }
-    else { st: x._1, rights: x._2, ver: x._3, last: x._4,
-           pp: { gen: g, v: v, slot: s, ver: if (x._1 == 1) x._3 else x._3 - 1, dev: x._5, perm: x._6 } }
+  // An entry from one choice per field (a choice from a set of tuples makes
+  // Apalache expand one disjunct per tuple, for every key).
+  pure def mkEnt(st: int, r: int, ver: int, last: int, dev: str, perm: int, g: int, v: int, s: int, burn: bool): Ent =
+    if (st == 0) NOENT
+    else if (burn) { ...NOENT, st: 2, ver: 1, last: last }
+    else { st: st, rights: r, ver: ver, last: last,
+           pp: { gen: g, v: v, slot: s, ver: if (st == 1) ver else ver - 1, dev: dev, perm: perm } }
   action indInit = {
     // the honest history
     nondet hOn = setOfMaps(HKEYS, Set(false, true)).oneOf()
@@ -204,12 +205,18 @@ module inductive {
     nondet hCnt = setOfMaps(HKEYS, 0.to(SLOTS)).oneOf()
     nondet hCh = setOfMaps(HKEYS, 0.to(SLOTS)).oneOf()
     nondet hInv = setOfMaps(HKEYS, Set(0, 1)).oneOf()
-    nondet hEnt = setOfMaps(tuples(HKEYS, SLOTSET), ENTCH).oneOf()
-    nondet hBurn = setOfMaps(tuples(HKEYS, SLOTSET), Set(false, true)).oneOf()
-    nondet hRvPp = setOfMaps(tuples(HKEYS, SLOTSET), Set(false, true)).oneOf()
+    val HS = tuples(HKEYS, SLOTSET)
+    nondet hSt = setOfMaps(HS, Set(0, 1, 2)).oneOf()
+    nondet hRt = setOfMaps(HS, RIGHTS).oneOf()
+    nondet hVer = setOfMaps(HS, 0.to(MAX_VER)).oneOf()
+    nondet hLast = setOfMaps(HS, NOS0).oneOf()
+    nondet hDev = setOfMaps(HS, ALLDEV).oneOf()
+    nondet hPerm = setOfMaps(HS, Set(0, 1)).oneOf()
+    nondet hBurn = setOfMaps(HS, Set(false, true)).oneOf()
     val h = HKEYS.mapBy(k => if (not(hOn.get(k))) NOCP else
       { gen: k._1, v: rootVar(k._1), no: k._2, f: 1, pno: hPno.get(k), pf: 1, cnt: hCnt.get(k),
-        tab: SLOTSET.mapBy(s => mkEnt(hEnt.get((k, s)), k._1, rootVar(k._1), s, hBurn.get((k, s)))),
+        tab: SLOTSET.mapBy(s => mkEnt(hSt.get((k, s)), hRt.get((k, s)), hVer.get((k, s)), hLast.get((k, s)), hDev.get((k, s)), hPerm.get((k, s)),
+                                     k._1, rootVar(k._1), s, hBurn.get((k, s)))),
         ch: hCh.get(k), inv: hInv.get(k) })
     // the Roots
     nondet rOn = setOfMaps(GENS, Set(false, true)).oneOf()
@@ -217,12 +224,19 @@ module inductive {
     nondet rLast = setOfMaps(GENS, NOS0).oneOf()
     nondet rCnt = setOfMaps(GENS, 0.to(SLOTS)).oneOf()
     nondet rInv = setOfMaps(GENS, Set(0, 1)).oneOf()
-    nondet rEnt = setOfMaps(tuples(GENS, SLOTSET), ENTCH).oneOf()
-    nondet rBurn = setOfMaps(tuples(GENS, SLOTSET), Set(false, true)).oneOf()
+    val RS = tuples(GENS, SLOTSET)
+    nondet rSt = setOfMaps(RS, Set(0, 1, 2)).oneOf()
+    nondet rRt = setOfMaps(RS, RIGHTS).oneOf()
+    nondet rVer = setOfMaps(RS, 0.to(MAX_VER)).oneOf()
+    nondet rLst = setOfMaps(RS, NOS0).oneOf()
+    nondet rDv = setOfMaps(RS, ALLDEV).oneOf()
+    nondet rPerm = setOfMaps(RS, Set(0, 1)).oneOf()
+    nondet rBurn = setOfMaps(RS, Set(false, true)).oneOf()
     nondet rDev = setOfMaps(GENS, ROOTS).oneOf()
     val rts = GENS.mapBy(g => if (not(rOn.get(g))) NOROOT else
       { dev: if (g == 1) ROOT1 else rDev.get(g), v: rootVar(g), on: true, no: rNo.get(g), last: rLast.get(g), cnt: rCnt.get(g),
-        tab: SLOTSET.mapBy(s => mkEnt(rEnt.get((g, s)), g, rootVar(g), s, rBurn.get((g, s)))), inv: rInv.get(g),
+        tab: SLOTSET.mapBy(s => mkEnt(rSt.get((g, s)), rRt.get((g, s)), rVer.get((g, s)), rLst.get((g, s)), rDv.get((g, s)), rPerm.get((g, s)),
+                                     g, rootVar(g), s, rBurn.get((g, s)))), inv: rInv.get(g),
         stop: false, lim: 0, pno: 0 })
     // records and proofs
     nondet rc1 = setOfMaps(GENS, Set(false, true)).oneOf()
@@ -239,17 +253,20 @@ module inductive {
     nondet nStage = setOfMaps(tuples(DEVICES, PAGES), Set(false, true)).oneOf()
     nondet nHalt = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet nOwnOn = setOfMaps(DEVICES, Set(false, true)).oneOf()
-    nondet nOwn = setOfMaps(DEVICES, tuples(GENS, Set(0, 1, 2), SLOTSET, VERS, Set(0, 1))).oneOf()
+    nondet nOwnG = setOfMaps(DEVICES, GENS).oneOf()
+    nondet nOwnV = setOfMaps(DEVICES, Set(0, 1, 2)).oneOf()
+    nondet nOwnS = setOfMaps(DEVICES, SLOTSET).oneOf()
+    nondet nOwnVer = setOfMaps(DEVICES, VERS).oneOf()
+    nondet nOwnP = setOfMaps(DEVICES, Set(0, 1)).oneOf()
     nondet nCache = setOfMaps(tuples(DEVICES, SLOTSET), Set(false, true)).oneOf()
     val ns = DEVICES.mapBy(d =>
       val g = nGen.get(d)
       val rv = nRv.get(d)
       val c = if (nCp.get(d) == 0) genesis(g, rv) else h.get((g, nCp.get(d)))
       val t = if (nTgt.get(d) == 0) NOCP else h.get((g, nTgt.get(d)))
-      val o = nOwn.get(d)
       { gen: g, rv: rv, cp: c, tgt: t,
         stage: PAGES.filter(k => nStage.get((d, k))),
-        own: if (nOwnOn.get(d)) { gen: o._1, v: o._2, slot: o._3, ver: o._4, dev: d, perm: o._5 } else NOPP,
+        own: if (nOwnOn.get(d)) { gen: nOwnG.get(d), v: nOwnV.get(d), slot: nOwnS.get(d), ver: nOwnVer.get(d), dev: d, perm: nOwnP.get(d) } else NOPP,
         cache: SLOTSET.mapBy(s => if (nCache.get((d, s))) c.tab.get(s).pp else NOPP),
         halt: if (nHalt.get(d)) { kind: "rc", gen: g, v: 0 } else NOHP,
         rcp: Set(), rrc: Set(), rhp: Set() })

@@ -135,11 +135,11 @@ module membership {
   pure def max(a: int, b: int): int = if (a > b) a else b
 
   // The checkpoint named by (number, chain, key) at a node of (g, v).
-  pure def cpAt(h: (int, int) -> Cp, t: (int, int) -> Cp, g: int, v: int, no: int, f: int, k: int): Cp =
-    if (no == 0) genesis(g, v) else if (f == 1) h.get((g, no)) else t.get((no, k))
-  pure def view(h: (int, int) -> Cp, t: (int, int) -> Cp, n: Node): View =
-    { gen: n.gen, rv: n.rv, cp: cpAt(h, t, n.gen, n.rv, n.cno, n.cf, n.ck),
-      tgt: if (n.tf == 0) NOCP else cpAt(h, t, n.gen, n.rv, n.tno, n.tf, n.tk),
+  pure def cpAt(hm: (int, int) -> Cp, tm: (int, int) -> Cp, g: int, v: int, no: int, f: int, k: int): Cp =
+    if (no == 0) genesis(g, v) else if (f == 1) hm.get((g, no)) else tm.get((no, k))
+  pure def view(hm: (int, int) -> Cp, tm: (int, int) -> Cp, n: Node): View =
+    { gen: n.gen, rv: n.rv, cp: cpAt(hm, tm, n.gen, n.rv, n.cno, n.cf, n.ck),
+      tgt: if (n.tf == 0) NOCP else cpAt(hm, tm, n.gen, n.rv, n.tno, n.tf, n.tk),
       stage: n.stage, own: n.own, cache: n.cache, halt: n.halt, rcp: n.rcp, rrc: n.rrc, rhp: n.rhp }
   pure def store(w: View): Node =
     { gen: w.gen, rv: w.rv, cno: w.cp.no, cf: w.cp.f, ck: w.cp.k, tno: w.tgt.no, tf: w.tgt.f, tk: w.tgt.k,

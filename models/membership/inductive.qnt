@@ -93,10 +93,10 @@ module inductive {
   // its checkpoint's entries name, and a halt only on two root change
   // records. Only numbers and single fields of the history are read here:
   // no record is compared whole.
-  pure def nodeOk(h: (int, int) -> Cp, rts: int -> Root, rs: Set[Rc], d: str, n: Node): bool = {
-    // the two history records a node names, each looked up once
-    val c = if (HKEYS.contains((n.gen, n.cno))) h.get((n.gen, n.cno)) else NOCP
-    val t = if (HKEYS.contains((n.gen, n.tno))) h.get((n.gen, n.tno)) else NOCP
+  // The history record of generation g at number no (none at 0).
+  pure def recAt(h: (int, int) -> Cp, g: int, no: int): Cp = if (HKEYS.contains((g, no))) h.get((g, no)) else NOCP
+  // nodeCp, nodeTgt: the two history records node n names, each looked up once by the caller.
+  pure def nodeOk(rts: int -> Root, rs: Set[Rc], d: str, n: Node, nodeCp: Cp, nodeTgt: Cp): bool = {
     and {
       GENS.contains(n.gen),
       if (n.gen == 1) n.rv == 0 else Set(1, 2, -1).contains(n.rv),
@@ -106,18 +106,18 @@ module inductive {
       n.halt.kind == "rc" implies (n.halt == { kind: "rc", gen: n.gen, v: 0 } and rs.exists(r => r.gen == n.gen and r.v == 1) and rs.exists(r => r.gen == n.gen and r.v == 2)),
       n.rv == -1 implies n.halt.kind == "rc",
       n.cf == 1, n.ck == 0,
-      n.cno == 0 or (n.rv == rootVar(n.gen) and NOS.contains(n.cno) and c.f == 1),
+      n.cno == 0 or (n.rv == rootVar(n.gen) and NOS.contains(n.cno) and nodeCp.f == 1),
       n.tk == 0,
       if (n.tf == 0) n.tno == 0
-      else (n.tf == 1 and n.tno > n.cno and NOS.contains(n.tno) and n.rv == rootVar(n.gen) and t.f == 1),
+      else (n.tf == 1 and n.tno > n.cno and NOS.contains(n.tno) and n.rv == rootVar(n.gen) and nodeTgt.f == 1),
       n.halt.kind != "" implies n.tf == 0,
       n.stage.subseteq(PAGES),
       n.tf == 0 implies n.stage == Set(),
-      n.stage.forall(k => k * PAGE < t.cnt),
+      n.stage.forall(k => k * PAGE < nodeTgt.cnt),
       n.own == NOPP or (ppOk(n.own) and n.own.dev == d and n.own.gen <= n.gen),
       n.cache.keys() == SLOTSET,
       SLOTSET.forall(s => n.cache.get(s) == NOPP
-        or (n.cno > 0 and c.tab.get(s).st == 1 and c.tab.get(s).pp == n.cache.get(s))),
+        or (n.cno > 0 and nodeCp.tab.get(s).st == 1 and nodeCp.tab.get(s).pp == n.cache.get(s))),
       n.rcp == Set(), n.rrc == Set(), n.rhp == Set(),
       // the root device holds the last checkpoint it signed
       (rts.get(n.gen).on and rts.get(n.gen).dev == d and rts.get(n.gen).v == n.rv)
@@ -139,7 +139,7 @@ module inductive {
     TKEYS.forall(k => t.get(k) == NOCP),
     rts.get(1).on,
     GENS.forall(g => rootOk(h, rs, rts.get(g), g) and histOk(h, rts.get(g), g)),
-    DEVICES.forall(d => nodeOk(h, rts, rs, d, ns.get(d))),
+    DEVICES.forall(d => nodeOk(rts, rs, d, ns.get(d), recAt(h, ns.get(d).gen, ns.get(d).cno), recAt(h, ns.get(d).gen, ns.get(d).tno))),
     rcsOk(rts, rs), hpsOk(rs, hs),
     b == Set(), sn.subseteq(TAGS),
   }
@@ -225,11 +225,12 @@ module inductive {
     nondet hDev = setOfMaps(HS, ALLDEV).oneOf()
     nondet hPerm = setOfMaps(HS, Set(0, 1)).oneOf()
     nondet hBurn = setOfMaps(HS, Set(false, true)).oneOf()
-    val h = HKEYS.mapBy(k => if (not(hOn.get(k))) NOCP else
+    // bound once as a choice from one value, so that Apalache keeps it one expression
+    nondet hInit = Set(HKEYS.mapBy(k => if (not(hOn.get(k))) NOCP else
       { gen: k._1, v: rootVar(k._1), no: k._2, f: 1, pno: hPno.get(k), pf: 1, cnt: hCnt.get(k),
         tab: SLOTSET.mapBy(s => mkEnt(hSt.get((k, s)), hRt.get((k, s)), hVer.get((k, s)), hLast.get((k, s)), hDev.get((k, s)), hPerm.get((k, s)),
                                      k._1, rootVar(k._1), s, hBurn.get((k, s)))),
-        ch: hCh.get(k), inv: hInv.get(k), k: 0 })
+        ch: hCh.get(k), inv: hInv.get(k), k: 0 })).oneOf()
     // the Roots
     nondet rOn = setOfMaps(GENS, Set(false, true)).oneOf()
     nondet rNo = setOfMaps(GENS, NOS0).oneOf()
@@ -278,14 +279,14 @@ module inductive {
         tno: nTgt.get(d), tf: if (nTgt.get(d) == 0) 0 else 1, tk: 0,
         stage: PAGES.filter(k => nStage.get((d, k))),
         own: if (nOwnOn.get(d)) { gen: nOwnG.get(d), v: nOwnV.get(d), slot: nOwnS.get(d), ver: nOwnVer.get(d), dev: d, perm: nOwnP.get(d) } else NOPP,
-        cache: SLOTSET.mapBy(s => if (nCache.get((d, s)) and c > 0) h.get((g, c)).tab.get(s).pp else NOPP),
+        cache: SLOTSET.mapBy(s => if (nCache.get((d, s)) and c > 0) hInit.get((g, c)).tab.get(s).pp else NOPP),
         halt: if (nHalt.get(d)) { kind: "rc", gen: g, v: 0 } else NOHP,
         rcp: Set(), rrc: Set(), rhp: Set() })
     nondet sn = TAGS.powerset().oneOf()
     val t0 = TKEYS.mapBy(k => NOCP)
     all {
-      indInvOf(ns, rts, h, t0, rs, hs, Set(), sn),
-      nodes' = ns, roots' = rts, hist' = h, tpool' = t0, rcs' = rs, hps' = hs, broken' = Set(), seen' = sn,
+      indInvOf(ns, rts, hInit, t0, rs, hs, Set(), sn),
+      nodes' = ns, roots' = rts, hist' = hInit, tpool' = t0, rcs' = rs, hps' = hs, broken' = Set(), seen' = sn,
     }
   }
 }

@@ -113,3 +113,7 @@ order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopy
   the step split into its branches (`ind_<branch>`, one job each); the thief's branches and rule 0
   are checked to have no transition from it. `Progress` follows from it; its probes `page_lost`,
   `no_complete`, `equal_wait` violate it.
+- State: every checkpoint record exists once, in the honest history or in the thief's pool; a
+  node stores only the numbers of its checkpoint and target and where each lives (`cno`, `cf`, `ck`,
+  `tno`, `tf`, `tk`), and reads the records through `view`. The inductive invariant therefore
+  constrains numbers and single fields of the history, and looks up each record a node names once.

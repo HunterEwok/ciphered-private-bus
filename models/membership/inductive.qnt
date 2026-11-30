@@ -77,7 +77,7 @@ module inductive {
     NOS.forall(no =>
       val c = h.get((g, no))
       c == NOCP or and {
-        c.gen == g, c.v == rt.v, c.no == no, c.f == 1, c.pf == 1, 0 <= c.pno, c.pno < no,
+        c.gen == g, c.v == rt.v, c.no == no, c.f == 1, c.k == 0, c.pf == 1, 0 <= c.pno, c.pno < no,
         c.pno > 0 implies h.get((g, c.pno)) != NOCP,
         NOS.forall(j => (c.pno < j and j < no) implies h.get((g, j)) == NOCP),
         tabOk(c.tab, g, rt.v, c.cnt, no), c.cnt <= rt.cnt, 0 <= c.ch, c.ch <= SLOTS, Set(0, 1).contains(c.inv),
@@ -88,31 +88,43 @@ module inductive {
       (i < j and h.get((g, i)) != NOCP and h.get((g, j)) != NOCP) implies not(impossible(h.get((g, i)), h.get((g, j)))))),
   }
 
-  // A node: generation and variant, held checkpoint and target from the
-  // honest history, staged pages of the target, a cache of passports valid
-  // under the held checkpoint, and a halt only on two root change records.
-  pure def nodeOk(h: (int, int) -> Cp, rts: int -> Root, rs: Set[Rc], d: str, n: Node): bool = and {
-    GENS.contains(n.gen),
-    if (n.gen == 1) n.rv == 0 else Set(1, 2, -1).contains(n.rv),
-    n.rv >= 1 implies rs.exists(r => r.gen == n.gen and r.v == n.rv),
-    n.rv == 2 implies n.cp.no == 0,
-    Set("", "rc").contains(n.halt.kind),
-    n.halt.kind == "rc" implies (n.halt == { kind: "rc", gen: n.gen, v: 0 } and rs.exists(r => r.gen == n.gen and r.v == 1) and rs.exists(r => r.gen == n.gen and r.v == 2)),
-    n.rv == -1 implies n.halt.kind == "rc",
-    if (n.cp.no == 0) n.cp == genesis(n.gen, n.rv) else (n.rv == rootVar(n.gen) and n.cp == h.get((n.gen, n.cp.no)) and NOS.contains(n.cp.no)),
-    n.tgt == NOCP or (n.tgt.no > n.cp.no and NOS.contains(n.tgt.no) and n.rv == rootVar(n.gen) and n.tgt == h.get((n.gen, n.tgt.no))),
-    isHalted(n) implies n.tgt == NOCP,
-    n.stage.subseteq(PAGES),
-    n.tgt == NOCP implies n.stage == Set(),
-    n.stage.forall(k => pageNos(n.tgt).contains(k)),
-    n.own == NOPP or (ppOk(n.own) and n.own.dev == d and n.own.gen <= n.gen),
-    n.cache.keys() == SLOTSET,
-    SLOTSET.forall(s => n.cache.get(s) == NOPP or (n.cache.get(s) == n.cp.tab.get(s).pp and validIn(n.cache.get(s), n.cp))),
-    n.rcp == Set(), n.rrc == Set(), n.rhp == Set(),
-    // the root device holds the last checkpoint it signed
-    (rts.get(n.gen).on and rts.get(n.gen).dev == d and rts.get(n.gen).v == n.rv)
-      implies (n.cp == lastOf(h, rts.get(n.gen), n.gen) and n.tgt == NOCP),
+  // A node: generation and variant, the numbers of its checkpoint and target
+  // in the honest history, staged pages of the target, a cache of passports
+  // its checkpoint's entries name, and a halt only on two root change
+  // records. Only numbers and single fields of the history are read here:
+  // no record is compared whole.
+  pure def nodeOk(h: (int, int) -> Cp, rts: int -> Root, rs: Set[Rc], d: str, n: Node): bool = {
+    // the two history records a node names, each looked up once
+    val c = if (HKEYS.contains((n.gen, n.cno))) h.get((n.gen, n.cno)) else NOCP
+    val t = if (HKEYS.contains((n.gen, n.tno))) h.get((n.gen, n.tno)) else NOCP
+    and {
+      GENS.contains(n.gen),
+      if (n.gen == 1) n.rv == 0 else Set(1, 2, -1).contains(n.rv),
+      n.rv >= 1 implies rs.exists(r => r.gen == n.gen and r.v == n.rv),
+      n.rv == 2 implies n.cno == 0,
+      Set("", "rc").contains(n.halt.kind),
+      n.halt.kind == "rc" implies (n.halt == { kind: "rc", gen: n.gen, v: 0 } and rs.exists(r => r.gen == n.gen and r.v == 1) and rs.exists(r => r.gen == n.gen and r.v == 2)),
+      n.rv == -1 implies n.halt.kind == "rc",
+      n.cf == 1, n.ck == 0,
+      n.cno == 0 or (n.rv == rootVar(n.gen) and NOS.contains(n.cno) and c.f == 1),
+      n.tk == 0,
+      if (n.tf == 0) n.tno == 0
+      else (n.tf == 1 and n.tno > n.cno and NOS.contains(n.tno) and n.rv == rootVar(n.gen) and t.f == 1),
+      n.halt.kind != "" implies n.tf == 0,
+      n.stage.subseteq(PAGES),
+      n.tf == 0 implies n.stage == Set(),
+      n.stage.forall(k => k * PAGE < t.cnt),
+      n.own == NOPP or (ppOk(n.own) and n.own.dev == d and n.own.gen <= n.gen),
+      n.cache.keys() == SLOTSET,
+      SLOTSET.forall(s => n.cache.get(s) == NOPP
+        or (n.cno > 0 and c.tab.get(s).st == 1 and c.tab.get(s).pp == n.cache.get(s))),
+      n.rcp == Set(), n.rrc == Set(), n.rhp == Set(),
+      // the root device holds the last checkpoint it signed
+      (rts.get(n.gen).on and rts.get(n.gen).dev == d and rts.get(n.gen).v == n.rv)
+        implies (n.cno == rts.get(n.gen).last and n.tf == 0),
+    }
   }
+
 
   pure def rcsOk(rts: int -> Root, rs: Set[Rc]): bool =
     rs.forall(r => and {
@@ -169,13 +181,13 @@ module inductive {
   // computed in the state itself. With finitely many checkpoints the rank
   // reaches 0, the node holds L, under the fairness of these deliveries
   // (an honest link that holds L eventually delivers it and its pages).
-  pure def lacking(n: Node): Set[int] = pageNos(n.tgt).filter(k => not(holds(n, k)))
-  pure def rank(n: Node, l: Cp): int =
+  pure def lacking(n: View): Set[int] = pageNos(n.tgt).filter(k => not(holds(n, k)))
+  pure def rank(n: View, l: Cp): int =
     if (isHalted(n) or n.cp.no >= l.no) 0
     else (l.no - n.cp.no) * 10 + (if (n.tgt == l) lacking(n).size() else 9)
   val Progress = DEVICES.forall(d => progressOf(d))
   def progressOf(d: str): bool = {
-    val n = nodes.get(d)
+    val n = nv(d)
     val rt = roots.get(n.gen)
     val l = lastOf(hist, rt, n.gen)
     (rt.on and n.rv == rt.v and not(isHalted(n)) and n.cp.no < rt.last) implies (
@@ -217,7 +229,7 @@ module inductive {
       { gen: k._1, v: rootVar(k._1), no: k._2, f: 1, pno: hPno.get(k), pf: 1, cnt: hCnt.get(k),
         tab: SLOTSET.mapBy(s => mkEnt(hSt.get((k, s)), hRt.get((k, s)), hVer.get((k, s)), hLast.get((k, s)), hDev.get((k, s)), hPerm.get((k, s)),
                                      k._1, rootVar(k._1), s, hBurn.get((k, s)))),
-        ch: hCh.get(k), inv: hInv.get(k) })
+        ch: hCh.get(k), inv: hInv.get(k), k: 0 })
     // the Roots
     nondet rOn = setOfMaps(GENS, Set(false, true)).oneOf()
     nondet rNo = setOfMaps(GENS, NOS0).oneOf()
@@ -261,13 +273,12 @@ module inductive {
     nondet nCache = setOfMaps(tuples(DEVICES, SLOTSET), Set(false, true)).oneOf()
     val ns = DEVICES.mapBy(d =>
       val g = nGen.get(d)
-      val rv = nRv.get(d)
-      val c = if (nCp.get(d) == 0) genesis(g, rv) else h.get((g, nCp.get(d)))
-      val t = if (nTgt.get(d) == 0) NOCP else h.get((g, nTgt.get(d)))
-      { gen: g, rv: rv, cp: c, tgt: t,
+      val c = nCp.get(d)
+      { gen: g, rv: nRv.get(d), cno: c, cf: 1, ck: 0,
+        tno: nTgt.get(d), tf: if (nTgt.get(d) == 0) 0 else 1, tk: 0,
         stage: PAGES.filter(k => nStage.get((d, k))),
         own: if (nOwnOn.get(d)) { gen: nOwnG.get(d), v: nOwnV.get(d), slot: nOwnS.get(d), ver: nOwnVer.get(d), dev: d, perm: nOwnP.get(d) } else NOPP,
-        cache: SLOTSET.mapBy(s => if (nCache.get((d, s))) c.tab.get(s).pp else NOPP),
+        cache: SLOTSET.mapBy(s => if (nCache.get((d, s)) and c > 0) h.get((g, c)).tab.get(s).pp else NOPP),
         halt: if (nHalt.get(d)) { kind: "rc", gen: g, v: 0 } else NOHP,
         rcp: Set(), rrc: Set(), rhp: Set() })
     nondet sn = TAGS.powerset().oneOf()

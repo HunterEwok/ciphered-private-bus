@@ -64,8 +64,9 @@ module membership {
   type Ent = { st: int, rights: int, ver: int, last: int, pp: Pp }
   // A checkpoint: generation and variant, number, signer chain, the number
   // and chain of the previous signed checkpoint, slot count, the table over
-  // slots 1..SLOTS, the slot of its one change (0 none), invitations.
-  type Cp = { gen: int, v: int, no: int, f: int, pno: int, pf: int, cnt: int, tab: int -> Ent, ch: int, inv: int }
+  // slots 1..SLOTS, the slot of its one change (0 none), invitations, and
+  // its key in the thief's pool (0 for the honest Root's).
+  type Cp = { gen: int, v: int, no: int, f: int, pno: int, pf: int, cnt: int, tab: int -> Ent, ch: int, inv: int, k: int }
   // A root change record: generation, variant, root device.
   type Rc = { gen: int, v: int, rk: str }
   // A halt proof: kind "cp" (two checkpoints of (gen, v)) or "rc" (two root
@@ -79,7 +80,7 @@ module membership {
   // only the pages the new target names stay, so a staged page is always
   // the target's page of its number. This holds the room at one table by
   // construction.
-  type Node = {
+  type View = {
     gen: int,           // root generation
     rv: int,            // variant of its root change record; 0 in generation 1; -1 halted by a root change proof
     cp: Cp,             // checkpoint held
@@ -89,6 +90,18 @@ module membership {
     cache: int -> Pp,   // passports of other devices, by slot (NOPP: none)
     halt: Hp,           // halt proof held; kind "" when not halted
     rcp: Set[Cp], rrc: Set[Rc], rhp: Set[Hp],   // ghost: records processed (TRACK)
+  }
+  // A node as it is kept in the state: its checkpoint and target are named
+  // by number, chain and pool key (a checkpoint a node holds is always one
+  // of the pools, or genesis), and the reactions work on its view, where
+  // they are the records themselves. One representation for the checks,
+  // one for the rules; `view` and `store` are inverse on every node.
+  type Node = {
+    gen: int, rv: int,
+    cno: int, cf: int, ck: int,   // checkpoint held: number (0 genesis), chain, pool key
+    tno: int, tf: int, tk: int,   // target: number, chain (0 none), pool key
+    stage: Set[int], own: Pp, cache: int -> Pp, halt: Hp,
+    rcp: Set[Cp], rrc: Set[Rc], rhp: Set[Hp],
   }
   // The Root of one generation: its device and variant, whether it exists,
   // the last number used (signed or burned), the last signed number, slot
@@ -114,12 +127,23 @@ module membership {
   val NOENT: Ent = { st: 0, rights: 0, ver: 0, last: 0, pp: NOPP }
   val EMPTY: int -> Ent = SLOTSET.mapBy(s => NOENT)
   val NOCACHE: int -> Pp = SLOTSET.mapBy(s => NOPP)
-  pure def genesis(g: int, v: int): Cp = { gen: g, v: v, no: 0, f: 1, pno: 0, pf: 1, cnt: 0, tab: EMPTY, ch: 0, inv: 0 }
+  pure def genesis(g: int, v: int): Cp = { gen: g, v: v, no: 0, f: 1, pno: 0, pf: 1, cnt: 0, tab: EMPTY, ch: 0, inv: 0, k: 0 }
   // "no checkpoint" (chain 0) in the pools and as an absent target
   val NOCP: Cp = { ...genesis(0, 0), f: 0 }
   val NOHP: Hp = { kind: "", gen: 0, v: 0 }
   val NOROOT: Root = { dev: "", v: 0, on: false, no: 0, last: 0, cnt: 0, tab: EMPTY, inv: 0, stop: false, lim: 0, pno: 0 }
   pure def max(a: int, b: int): int = if (a > b) a else b
+
+  // The checkpoint named by (number, chain, key) at a node of (g, v).
+  pure def cpAt(h: (int, int) -> Cp, t: (int, int) -> Cp, g: int, v: int, no: int, f: int, k: int): Cp =
+    if (no == 0) genesis(g, v) else if (f == 1) h.get((g, no)) else t.get((no, k))
+  pure def view(h: (int, int) -> Cp, t: (int, int) -> Cp, n: Node): View =
+    { gen: n.gen, rv: n.rv, cp: cpAt(h, t, n.gen, n.rv, n.cno, n.cf, n.ck),
+      tgt: if (n.tf == 0) NOCP else cpAt(h, t, n.gen, n.rv, n.tno, n.tf, n.tk),
+      stage: n.stage, own: n.own, cache: n.cache, halt: n.halt, rcp: n.rcp, rrc: n.rrc, rhp: n.rhp }
+  pure def store(w: View): Node =
+    { gen: w.gen, rv: w.rv, cno: w.cp.no, cf: w.cp.f, ck: w.cp.k, tno: w.tgt.no, tf: w.tgt.f, tk: w.tgt.k,
+      stage: w.stage, own: w.own, cache: w.cache, halt: w.halt, rcp: w.rcp, rrc: w.rrc, rhp: w.rhp }
 
   // ---------------------------------------------------------------- variables
   var nodes: str -> Node
@@ -130,6 +154,9 @@ module membership {
   var hps: Set[Hp]            // halt proofs sent
   var broken: Set[str]        // monitor: violated single-step properties
   var seen: Set[str]          // ghost: behaviours that happened (witnesses)
+
+  // The view of node d in the current state.
+  def nv(d: str): View = view(hist, tpool, nodes.get(d))
 
   // ------------------------------------------------------------------ tables
   pure def ent(c: Cp, s: int): Ent = if (SLOTSET.contains(s)) c.tab.get(s) else NOENT
@@ -142,8 +169,8 @@ module membership {
   pure def pagesOf(c: Cp): Set[Page] = pageNos(c).map(k => pageOf(c, k))
   // A node holds page k of its target: staged, or equal to page k of its
   // own table.
-  pure def holds(n: Node, k: int): bool = n.stage.contains(k) or pageOf(n.cp, k) == pageOf(n.tgt, k)
-  pure def holdsAll(n: Node): bool = pageNos(n.tgt).forall(k => holds(n, k))
+  pure def holds(n: View, k: int): bool = n.stage.contains(k) or pageOf(n.cp, k) == pageOf(n.tgt, k)
+  pure def holdsAll(n: View): bool = pageNos(n.tgt).forall(k => holds(n, k))
   // Every checkpoint in the pools.
   pure def isIn(h: (int, int) -> Cp, t: (int, int) -> Cp, c: Cp): bool =
     c.f != 0 and c.no >= 1 and c.no <= MAX_NO
@@ -158,11 +185,11 @@ module membership {
   // Rule 2: rights come from the entry.
   pure def rightsIn(c: Cp, p: Pp): int = if (validIn(p, c)) ent(c, p.slot).rights else 0
 
-  pure def isHalted(n: Node): bool = n.halt.kind != ""
-  pure def hasTgt(n: Node): bool = n.tgt.no > n.cp.no
+  pure def isHalted(n: View): bool = n.halt.kind != ""
+  pure def hasTgt(n: View): bool = n.tgt.no > n.cp.no
   // The checkpoint a node holds or is obtaining.
-  pure def target(n: Node): Cp = if (hasTgt(n)) n.tgt else n.cp
-  pure def isMember(d: str, n: Node): bool =
+  pure def target(n: View): Cp = if (hasTgt(n)) n.tgt else n.cp
+  pure def isMember(d: str, n: View): bool =
     not(isHalted(n)) and n.own.dev == d and validIn(n.own, n.cp)
 
   // Rule 10 (iii): a slot changes from a to b in a way an honest Root cannot
@@ -179,35 +206,35 @@ module membership {
       and ((a.pno < b.no and b.pno < a.no) or (b.pno == a.no and b.pf != a.f) or (a.pno == b.no and a.pf != b.f))
   // Rule 10' for a received checkpoint: against the node's checkpoint and
   // target, and the change against the node's table.
-  pure def forkWith(n: Node, c: Cp): bool =
+  pure def forkWith(n: View, c: Cp): bool =
     chainClash(n.cp, c)
       or (hasTgt(n) and chainClash(n.tgt, c))
       or (n.cp.no > 0 and c.no > n.cp.no and (c.cnt < n.cp.cnt or (c.ch != 0 and impossibleEnt(ent(n.cp, c.ch), ent(c, c.ch)))))
   // Rule 3: c names the node's checkpoint as its previous one, and its one
   // change applied to the node's table gives its table and count.
-  pure def continues(n: Node, c: Cp): bool =
+  pure def continues(n: View, c: Cp): bool =
     c.no > n.cp.no and c.pno == n.cp.no and c.pf == n.cp.f
       and applyCh(n.cp.tab, c) == c.tab and c.cnt == max(n.cp.cnt, c.ch)
 
   // ------------------------------------------------------------- reactions
   // The result of a reaction: the node, the halt proof it sends (or NOHP),
   // and tags for the witnesses.
-  type Out = { n: Node, hp: Hp, tags: Set[str] }
-  pure def drop(n: Node): Out = { n: n, hp: NOHP, tags: Set() }
+  type Out = { n: View, hp: Hp, tags: Set[str] }
+  pure def drop(n: View): Out = { n: n, hp: NOHP, tags: Set() }
 
-  pure def haltWith(n: Node, h: Hp): Out =
+  pure def haltWith(n: View, h: Hp): Out =
     { n: { ...n, halt: h, tgt: NOCP, stage: Set() }, hp: h, tags: Set("halt") }
   pure def pruned(cache: int -> Pp, c: Cp): int -> Pp = SLOTSET.mapBy(s => if (validIn(cache.get(s), c)) cache.get(s) else NOPP)
 
   // Rule 12: a new generation starts an empty table; the own passport stays
   // as a candidate; everything of the old generation is erased.
-  pure def newGen(n: Node, g: int, v: int): Node =
+  pure def newGen(n: View, g: int, v: int): View =
     { ...n, gen: g, rv: v, cp: genesis(g, v), tgt: NOCP, stage: Set(), cache: NOCACHE, halt: NOHP }
 
   // Accept a checkpoint: halt instead on an impossible slot change (rule
   // 10 iii); end the target if not above; keep the staged pages the target
   // still names; drop cached passports that are no longer valid (rule 8).
-  pure def acceptOne(n: Node, c: Cp): Out =
+  pure def acceptOne(n: View, c: Cp): Out =
     if (impossible(n.cp, c) and MUTANT != "no_halt" and MUTANT != "skip_impossible") haltWith(n, { kind: "cp", gen: c.gen, v: c.v })
     else
       val t = if (n.tgt.no > c.no) n.tgt else NOCP
@@ -223,7 +250,7 @@ module membership {
   // the target is then accepted in the same event (a finding of this model:
   // without it the node holds every page and waits for a higher checkpoint
   // that may never come, against A10; probe `no_complete`).
-  pure def acceptCp(n: Node, c: Cp): Out =
+  pure def acceptCp(n: View, c: Cp): Out =
     val o = acceptOne(n, c)
     if (not(isHalted(o.n)) and hasTgt(o.n) and holdsAll(o.n) and MUTANT != "no_complete") acceptOne(o.n, o.n.tgt)
     else o
@@ -234,7 +261,7 @@ module membership {
   // node already holds (its table equals the held one, as after a skipped
   // number that changed only invitations) is accepted in the event that
   // sets it (amendment 5; probe `equal_wait`).
-  pure def obtain(n: Node, c: Cp): Out =
+  pure def obtain(n: View, c: Cp): Out =
     if (not(hasTgt(n)) or c.no > n.tgt.no or MUTANT == "lower_moves")
       val n2 = { ...n, tgt: c, stage: n.stage.filter(k => hasTgt(n) and pageNos(c).contains(k) and pageOf(n.tgt, k) == pageOf(c, k)) }
       if (holdsAll(n2) and not(MUTANT == "equal_wait" and n2.stage == Set())) acceptOne(n2, c) else drop(n2)
@@ -242,7 +269,7 @@ module membership {
 
   // Rules 3, 4, 5', 10': a checkpoint of the node's generation. (A Root
   // takes a checkpoint above its last signed one by rule 0, `rootForeign`.)
-  pure def onCheckpoint(n: Node, c: Cp): Out =
+  pure def onCheckpoint(n: View, c: Cp): Out =
     if ((isHalted(n) and MUTANT != "halted_accepts") or c.gen != n.gen or c.v != n.rv) drop(n)
     else if (forkWith(n, c) and MUTANT != "no_halt") haltWith(n, { kind: "cp", gen: c.gen, v: c.v })
     else if (continues(n, c)) acceptCp(n, c)
@@ -252,27 +279,27 @@ module membership {
 
   // A page is taken iff the target names it and the node does not hold it;
   // the target is accepted in the event in which the last page arrives.
-  pure def onPage(n: Node, pg: Page): Out =
+  pure def onPage(n: View, pg: Page): Out =
     if (isHalted(n) or not(hasTgt(n)) or not(pageNos(n.tgt).contains(pg.k)) or pg != pageOf(n.tgt, pg.k) or holds(n, pg.k)) drop(n)
     else
       val n2 = { ...n, stage: if (MUTANT == "page_lost") n.stage else n.stage.union(Set(pg.k)) }
       if (holdsAll(n2)) acceptOne(n2, n2.tgt) else drop(n2)
 
   // Rules 1 and 8: a passport its table names.
-  pure def onPassport(d: str, n: Node, p: Pp): Out =
+  pure def onPassport(d: str, n: View, p: Pp): Out =
     if (isHalted(n) or p.gen != n.gen or p.v != n.rv or not(validIn(p, n.cp))) drop(n)
     else if (p.dev == d) drop({ ...n, own: p })
     else drop({ ...n, cache: n.cache.set(p.slot, p) })
 
   // R-MEM-11..13: a root change record.
-  pure def onRootChange(n: Node, r: Rc): Out =
+  pure def onRootChange(n: View, r: Rc): Out =
     if (r.gen > n.gen) { ...drop(newGen(n, r.gen, r.v)), tags: Set("rootChanged") }
     else if (r.gen == n.gen and n.rv > 0 and r.v != n.rv and n.halt.kind != "rc" and MUTANT != "no_halt")
       haltWith(n, { kind: "rc", gen: r.gen, v: 0 })
     else drop(n)
 
   // R-MEM-10, R-MEM-13: a halt proof.
-  pure def onHaltProof(n: Node, h: Hp): Out =
+  pure def onHaltProof(n: View, h: Hp): Out =
     if (h.kind == "rc" and (h.gen > n.gen or (h.gen == n.gen and n.halt.kind != "rc")))
       { n: { ...newGen(n, h.gen, -1), halt: h }, hp: h, tags: Set("halt") }
     else if (h.kind == "cp" and not(isHalted(n)) and h.gen == n.gen and h.v == n.rv) haltWith(n, h)
@@ -280,7 +307,7 @@ module membership {
 
   // ------------------------------------------------------------ the monitor
   // Single-step properties of one node's change from a to b.
-  pure def stepProblems(x: Node, y: Node): Set[str] =
+  pure def stepProblems(x: View, y: View): Set[str] =
     val sg = x.gen == y.gen and x.rv == y.rv
     Set().union(if (y.gen < x.gen or (sg and y.cp.no < x.cp.no)) Set("noRollback") else Set())
       .union(if (sg and isHalted(x) and not(isHalted(y))) Set("haltIsSticky") else Set())
@@ -291,11 +318,11 @@ module membership {
       .union(if (sg and hasTgt(x) and hasTgt(y) and y.tgt.no < x.tgt.no) Set("targetNeverFalls") else Set())
 
   // Commit a reaction of node d to a record r of the pool.
-  action commit(d: str, o: Out, rec: Node => Node): bool = {
-    val a = nodes.get(d)
+  action commit(d: str, o: Out, rec: View => View): bool = {
+    val a = nv(d)
     val b = if (TRACK) rec(o.n) else o.n
     all {
-      nodes' = nodes.set(d, b),
+      nodes' = nodes.set(d, store(b)),
       hps' = if (o.hp != NOHP) hps.union(Set(o.hp)) else hps,
       broken' = broken.union(stepProblems(a, b)),
       seen' = seen.union(o.tags),
@@ -306,7 +333,7 @@ module membership {
   // ------------------------------------------------------------ deliveries
   action deliverCp(d: str, c: Cp): bool = all {
     isIn(hist, tpool, c), not(isForeign(nodes, roots, d, c)) or MUTANT == "root_adopts",
-    val a = nodes.get(d)
+    val a = nv(d)
     val o = onCheckpoint(a, c)
     // a fork the node can see must halt it (P8): forkMissed names a miss
     val missed = not(isHalted(a)) and c.gen == a.gen and c.v == a.rv and forkWith(a, c) and not(isHalted(o.n))
@@ -319,26 +346,26 @@ module membership {
   }
   action deliverPage(d: str, c: Cp, k: int): bool = all {
     isIn(hist, tpool, c), pageNos(c).contains(k),
-    commit(d, onPage(nodes.get(d), pageOf(c, k)), n => n),
+    commit(d, onPage(nv(d), pageOf(c, k)), n => n),
   }
   // A passport carries no signature: anyone may send any passport, and only
   // one that an entry names can be valid, so these are the ones delivered.
   action deliverPp(d: str, c: Cp, s: int): bool = all {
     isIn(hist, tpool, c), SLOTSET.contains(s), c.tab.get(s).pp != NOPP,
-    commit(d, onPassport(d, nodes.get(d), c.tab.get(s).pp), n => n),
+    commit(d, onPassport(d, nv(d), c.tab.get(s).pp), n => n),
   }
   action deliverRc(d: str, r: Rc): bool = all {
     rcs.contains(r),
-    commit(d, onRootChange(nodes.get(d), r), n => { ...n, rrc: n.rrc.union(Set(r)) }),
+    commit(d, onRootChange(nv(d), r), n => { ...n, rrc: n.rrc.union(Set(r)) }),
   }
   action deliverHp(d: str, h: Hp): bool = all {
     hps.contains(h),
-    commit(d, onHaltProof(nodes.get(d), h), n => { ...n, rhp: n.rhp.union(Set(h)) }),
+    commit(d, onHaltProof(nv(d), h), n => { ...n, rhp: n.rhp.union(Set(h)) }),
   }
   // Power loss of a node: the target and the staged pages are not
   // persisted; the records above the held checkpoint count as not processed.
   action restart(d: str): bool = {
-    val a = nodes.get(d)
+    val a = nv(d)
     val b = { ...a, tgt: NOCP, stage: Set(), cp: if (MUTANT == "restart_rollback") genesis(a.gen, a.rv) else a.cp,
               rcp: a.rcp.filter(c => c.gen != a.gen or c.v != a.rv or c.no <= a.cp.no) }
     commit(d, drop(b), n => n)
@@ -348,7 +375,7 @@ module membership {
   // The Root of generation g may sign while its device holds generation g
   // with its variant and is not halted.
   pure def rootLive(ns: str -> Node, rt: Root, g: int): bool =
-    rt.on and not(rt.stop) and ns.get(rt.dev).gen == g and ns.get(rt.dev).rv == rt.v and not(isHalted(ns.get(rt.dev))) and rt.no < MAX_NO
+    rt.on and not(rt.stop) and ns.get(rt.dev).gen == g and ns.get(rt.dev).rv == rt.v and ns.get(rt.dev).halt.kind == "" and rt.no < MAX_NO
   // Rule 0: at the root device of its generation, a checkpoint of the
   // generation with a number above the last one the Root signed (before it
   // stopped), other than its own proof checkpoint, cannot be its own.
@@ -364,9 +391,9 @@ module membership {
     val rt = roots.get(g)
     val tab = if (ch == 0) rt.tab else rt.tab.set(ch, e)
     val cnt = max(rt.cnt, ch)
-    val c = { gen: g, v: rt.v, no: rt.no + 1, f: 1, pno: rt.last, pf: 1, cnt: cnt, tab: tab, ch: ch, inv: inv }
+    val c = { gen: g, v: rt.v, no: rt.no + 1, f: 1, pno: rt.last, pf: 1, cnt: cnt, tab: tab, ch: ch, inv: inv, k: 0 }
     val p = if (ch == 0 or e.st != 1) NOPP else e.pp
-    val dn = nodes.get(rt.dev)
+    val dn = nv(rt.dev)
     // the root device holds what it signs (its node holds the last one it
     // signed: it never takes a higher one, rule R0)
     val dn2 = { ...dn, cp: c, tgt: NOCP, stage: Set(),
@@ -376,7 +403,7 @@ module membership {
     all {
       rootLive(nodes, rt, g),
       roots' = roots.set(g, { ...rt, no: c.no, last: c.no, cnt: cnt, tab: tab, inv: inv }),
-      nodes' = nodes.set(rt.dev, dn2),
+      nodes' = nodes.set(rt.dev, store(dn2)),
       hist' = hist.set((g, c.no), c),
       broken' = broken.union(stepProblems(dn, dn2)).union(if (hist.get((g, c.no)) != NOCP) Set("oneUnderNumber") else Set()),
       seen' = seen.union(Set("issue")),
@@ -434,12 +461,12 @@ module membership {
   // (phase 1) or after (b) (phase 2); the foreign checkpoint arriving again
   // finishes the rest, and the Root signs at most one proof (pno).
   action rootForeign(d: str, c: Cp, phase: int): bool = {
-    val n = nodes.get(d)
+    val n = nv(d)
     val g = n.gen
     val rt = roots.get(g)
     val l = if (rt.last == 0) genesis(g, rt.v) else hist.get((g, rt.last))
     val pn = max(c.no, rt.no + 1)
-    val p = { gen: g, v: rt.v, no: pn, f: 1, pno: rt.last, pf: 1, cnt: l.cnt, tab: l.tab, ch: 0, inv: l.inv }
+    val p = { gen: g, v: rt.v, no: pn, f: 1, pno: rt.last, pf: 1, cnt: l.cnt, tab: l.tab, ch: 0, inv: l.inv, k: 0 }
     // a node already halted (rule 10') changes nothing: the Root only persists "halted"
     val signs = rt.pno == 0 and phase != 1 and not(isHalted(n))
     val rt2 = { ...rt, stop: true, lim: if (rt.stop) rt.lim else rt.last,
@@ -453,7 +480,7 @@ module membership {
       not(isHalted(n)) or rt.pno == 0,
       roots' = roots.set(g, rt2),
       hist' = if (signs) hist.set((g, pn), p) else hist,
-      nodes' = nodes.set(d, n3),
+      nodes' = nodes.set(d, store(n3)),
       hps' = if (halts) hps.union(Set(h)) else hps,
       // never two checkpoints under one number from the Root (rule 0, rule 9)
       broken' = broken.union(stepProblems(n, n3)).union(if (signs and hist.get((g, pn)) != NOCP) Set("oneUnderNumber") else Set()),
@@ -471,10 +498,10 @@ module membership {
       not(rcs.exists(x => x.gen == g + 1 and x.v == 1)),
       rcs' = rcs.union(Set(r)),
       roots' = roots.set(g + 1, { ...NOROOT, dev: dev, v: 1, on: true }),
-      val a = nodes.get(dev)
+      val a = nv(dev)
       val b = if (a.gen < g + 1) newGen(a, g + 1, 1) else a
       val b2 = if (TRACK) { ...b, rrc: b.rrc.union(Set(r)) } else b
-      all { nodes' = nodes.set(dev, b2), broken' = broken.union(stepProblems(a, b2)) },
+      all { nodes' = nodes.set(dev, store(b2)), broken' = broken.union(stepProblems(a, b2)) },
       seen' = seen.union(Set("rootChanged")),
       hist' = hist, tpool' = tpool, hps' = hps,
     }
@@ -487,7 +514,7 @@ module membership {
   action thiefSigns(b: Cp, k: int, no: int, pno: int, pf: int, s: int, st: int, r: int, ver: int, last: int, dev: str, perm: int, inv: int): bool = {
     val e = { st: st, rights: r, ver: ver, last: last, pp: { gen: 1, v: 0, slot: s, ver: ver, dev: dev, perm: perm } }
     val c = { gen: 1, v: 0, no: no, f: 2, pno: pno, pf: pf, cnt: max(b.cnt, s),
-              tab: if (s == 0) b.tab else b.tab.set(s, e), ch: s, inv: inv }
+              tab: if (s == 0) b.tab else b.tab.set(s, e), ch: s, inv: inv, k: k }
     all {
       THIEF, b.gen == 1, b.v == 0, isIn(hist, tpool, b) or b == genesis(1, 0),
       1 <= no, no <= MAX_NO, 1 <= k, k <= TK, tpool.get((no, k)) == NOCP, 0 <= pno, pno < no, Set(1, 2).contains(pf), 0 <= s, s <= SLOTS,
@@ -516,8 +543,8 @@ module membership {
 
   // ------------------------------------------------------------------ init
   action init = all {
-    nodes' = DEVICES.mapBy(d => { gen: 1, rv: 0, cp: genesis(1, 0), tgt: NOCP, stage: Set(), own: NOPP, cache: NOCACHE, halt: NOHP,
-                                  rcp: Set(), rrc: Set(), rhp: Set() }),
+    nodes' = DEVICES.mapBy(d => store({ gen: 1, rv: 0, cp: genesis(1, 0), tgt: NOCP, stage: Set(), own: NOPP, cache: NOCACHE, halt: NOHP,
+                                  rcp: Set(), rrc: Set(), rhp: Set() })),
     roots' = GENS.mapBy(g => if (g == 1) { ...NOROOT, dev: ROOT1, on: true } else NOROOT),
     hist' = HKEYS.mapBy(k => NOCP), tpool' = TKEYS.mapBy(k => NOCP),
     rcs' = Set(), hps' = Set(), broken' = Set(), seen' = Set(),
@@ -587,7 +614,7 @@ module membership {
 
   // A2: a node holds only records of its generation.
   val currentGeneration = DEVICES.forall(d =>
-    val n = nodes.get(d)
+    val n = nv(d)
     n.cp.gen == n.gen and n.cp.v == n.rv and SLOTSET.forall(s => n.cache.get(s) == NOPP or (n.cache.get(s).gen == n.gen and n.cache.get(s).v == n.rv))
       and (hasTgt(n) implies (n.tgt.gen == n.gen and n.tgt.v == n.rv)))
 
@@ -595,11 +622,11 @@ module membership {
   // generation, or by the thief; without a thief, every held checkpoint is
   // the honest Root's, so every valid passport is one the Root made.
   val heldIsSigned = DEVICES.forall(d =>
-    val n = nodes.get(d)
+    val n = nv(d)
     n.cp.no > 0 implies ((n.cp.f == 1 and hist.get((n.cp.gen, n.cp.no)) == n.cp) or (THIEF and n.cp.gen == 1 and n.cp.f == 2)))
   // A1: a node that installed the second root change record of a generation
   // (a stolen recovery key) takes no checkpoint of it: nobody honest signs.
-  val otherKeyIdle = DEVICES.forall(d => nodes.get(d).rv == 2 implies nodes.get(d).cp.no == 0)
+  val otherKeyIdle = DEVICES.forall(d => nv(d).rv == 2 implies nv(d).cp.no == 0)
 
   // The honest Root never signs two checkpoints whose ranges overlap, nor a
   // slot change an honest Root cannot produce (rule 9, rule 10).
@@ -611,7 +638,7 @@ module membership {
   // P5 across nodes: a slot revoked in any honest checkpoint at or below the
   // honest checkpoint a node holds is revoked there.
   val revokedForever = DEVICES.forall(d =>
-    val n = nodes.get(d)
+    val n = nv(d)
     (n.cp.f == 1) implies HKEYS.forall(k =>
       val h = hist.get(k)
       (h.f != 0 and h.gen == n.gen and h.v == n.rv and h.no <= n.cp.no)
@@ -621,15 +648,15 @@ module membership {
   // slot; its own passport is valid or a candidate of an older generation.
   // stated without validIn, so that a defect in rule 1 cannot weaken it
   val cacheValid = DEVICES.forall(d =>
-    val n = nodes.get(d)
+    val n = nv(d)
     not(isHalted(n)) implies SLOTSET.forall(s => n.cache.get(s) == NOPP or (n.cp.tab.get(s).st == 1 and n.cache.get(s) == n.cp.tab.get(s).pp and n.cache.get(s).slot == s)))
 
   // A7: two nodes that processed the same records hold the same generation
   // and the same target, unless one halted on a contradiction the other has
   // not seen, with no halt proof of the generation among the records.
   val convergence = not(TRACK) or DEVICES.forall(a => DEVICES.forall(b =>
-    val x = nodes.get(a)
-    val y = nodes.get(b)
+    val x = nv(a)
+    val y = nv(b)
     (a != b and x.rcp == y.rcp and x.rrc == y.rrc and x.rhp == y.rhp and a != roots.get(x.gen).dev and b != roots.get(y.gen).dev) implies (
       x.gen == y.gen and (x.halt.kind == "rc") == (y.halt.kind == "rc")
         and (isHalted(x) or isHalted(y) or target(x) == target(y))
@@ -643,8 +670,8 @@ module membership {
   val witnessHalt = not(seen.contains("halt"))
   val witnessRootChanged = not(seen.contains("rootChanged"))
   val witnessBurn = not(seen.contains("burn"))
-  val witnessObtained = DEVICES.forall(d => nodes.get(d).stage == Set())
-  val witnessRevokedHeld = DEVICES.forall(d => SLOTSET.forall(s => nodes.get(d).cp.tab.get(s).st != 2))
-  val witnessMember = DEVICES.forall(d => not(isMember(d, nodes.get(d))))
+  val witnessObtained = DEVICES.forall(d => nv(d).stage == Set())
+  val witnessRevokedHeld = DEVICES.forall(d => SLOTSET.forall(s => nv(d).cp.tab.get(s).st != 2))
+  val witnessMember = DEVICES.forall(d => not(isMember(d, nv(d))))
   val witnessRootStop = not(seen.contains("rootStop"))
 }

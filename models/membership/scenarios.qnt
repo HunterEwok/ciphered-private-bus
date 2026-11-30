@@ -21,7 +21,7 @@ module scen {
     thiefSigns(if (bno == 0) genesis(1, 0) else cpOf(hist, tpool, 1, bno, bf), 1, no, pno, pf, s, st, r, ver, last, dev, 0, inv)
 
   val ok = broken == Set() and not(seen.contains("forkMissedTag"))
-  pure def at(n: Node, no: int): bool = n.cp.no == no and not(isHalted(n))
+  pure def at(n: View, no: int): bool = n.cp.no == no and not(isHalted(n))
 
   // Admission, then the checkpoints in order: each continues the held one
   // and is applied at once (rule 3); the passport is valid (rule 1).
@@ -30,7 +30,7 @@ module scen {
       .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1))
       .then(ppTo("a", 1, 3, 2)).then(ppTo("a", 1, 3, 3))
-      .expect(ok and at(nodes.get("a"), 3) and isMember("a", nodes.get("a")) and SLOTSET.filter(k => nodes.get("a").cache.get(k) != NOPP).size() == 1)
+      .expect(ok and at(nv("a"), 3) and isMember("a", nv("a")) and SLOTSET.filter(k => nv("a").cache.get(k) != NOPP).size() == 1)
 
   // Out of order: checkpoint 3 first is obtained by pages (rules 4, 5');
   // a later checkpoint 2 is lower and changes nothing.
@@ -38,13 +38,13 @@ module scen {
     init
       .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 1))
       .then(cpTo("b", 1, 3, 1))
-      .expect(nodes.get("b").tgt.no == 3 and nodes.get("b").cp.no == 0)
+      .expect(nv("b").tgt.no == 3 and nv("b").cp.no == 0)
       .then(pageTo("b", 1, 3, 1, 1))
-      .expect(nodes.get("b").cp.no == 0 and nodes.get("b").stage.size() == 1)
+      .expect(nv("b").cp.no == 0 and nv("b").stage.size() == 1)
       .then(pageTo("b", 1, 3, 1, 0))
-      .expect(at(nodes.get("b"), 3) and nodes.get("b").stage == Set())
+      .expect(at(nv("b"), 3) and nv("b").stage == Set())
       .then(cpTo("b", 1, 2, 1))
-      .expect(ok and at(nodes.get("b"), 3))
+      .expect(ok and at(nv("b"), 3))
 
   // Rule 3 in every state: while obtaining 3, checkpoint 1 continues the
   // held genesis and is applied at once; the target stays.
@@ -52,7 +52,7 @@ module scen {
     init
       .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 3, 1)).then(cpTo("a", 1, 1, 1))
-      .expect(ok and at(nodes.get("a"), 1) and nodes.get("a").tgt.no == 3)
+      .expect(ok and at(nv("a"), 1) and nv("a").tgt.no == 3)
 
   // Revocation (rule 7): b's passport is no longer valid at a, its cached
   // passport is dropped, and the entry never comes back (P5).
@@ -60,9 +60,9 @@ module scen {
     init
       .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1)).then(ppTo("a", 1, 3, 3))
-      .expect(SLOTSET.filter(k => nodes.get("a").cache.get(k) != NOPP).size() == 1)
+      .expect(SLOTSET.filter(k => nv("a").cache.get(k) != NOPP).size() == 1)
       .then(rootRevoke(1, 3)).then(cpTo("a", 1, 4, 1))
-      .expect(ok and at(nodes.get("a"), 4) and nodes.get("a").cache == NOCACHE and nodes.get("a").cp.tab.get(3).st == 2)
+      .expect(ok and at(nv("a"), 4) and nv("a").cache == NOCACHE and nv("a").cp.tab.get(3).st == 2)
 
   // A change of rights (rule 8): the cached passport of the old version is
   // dropped and the new one is taken; passport before checkpoint is
@@ -73,11 +73,11 @@ module scen {
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1)).then(ppTo("a", 1, 3, 3))
       .then(rootRights(1, 3, 1, 0))
       .then(ppTo("a", 1, 4, 3))
-      .expect(nodes.get("a").cache.get(3).ver == 1)
+      .expect(nv("a").cache.get(3).ver == 1)
       .then(cpTo("a", 1, 4, 1))
-      .expect(nodes.get("a").cache == NOCACHE)
+      .expect(nv("a").cache == NOCACHE)
       .then(ppTo("a", 1, 4, 3))
-      .expect(ok and nodes.get("a").cache.get(3).ver == 2 and rightsIn(nodes.get("a").cp, nodes.get("a").cache.get(3)) == 1)
+      .expect(ok and nv("a").cache.get(3).ver == 2 and rightsIn(nv("a").cp, nv("a").cache.get(3)) == 1)
 
   // Rule 9: a power loss of the Root burns number 2 and slot 3; the next
   // checkpoint names checkpoint 1 as its previous one and does not
@@ -89,9 +89,9 @@ module scen {
       .then(rootAdmit(1, "b", 3))
       .expect(hist.get((1, 4)).pno == 2 and hist.get((1, 4)).tab.get(3).st == 2)
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 4, 1))
-      .expect(nodes.get("a").tgt.no == 4)
+      .expect(nv("a").tgt.no == 4)
       .then(pageTo("a", 1, 4, 1, 1))
-      .expect(ok and at(nodes.get("a"), 4))
+      .expect(ok and at(nv("a"), 4))
 
   // Root change (R-MEM-12, rule 12): the old table is erased, the own
   // passport stays as a candidate; a second record of the generation (a
@@ -100,13 +100,13 @@ module scen {
     init
       .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 1)).then(cpTo("b", 1, 3, 1)).then(ppTo("b", 1, 3, 3))
-      .expect(isMember("b", nodes.get("b")))
+      .expect(isMember("b", nv("b")))
       .then(rootChange(1, "a"))
       .then(deliverRc("b", { gen: 2, v: 1, rk: "a" }))
-      .expect(nodes.get("b").gen == 2 and nodes.get("b").cp.no == 0 and nodes.get("b").own.gen == 1 and not(isMember("b", nodes.get("b"))))
+      .expect(nv("b").gen == 2 and nv("b").cp.no == 0 and nv("b").own.gen == 1 and not(isMember("b", nv("b"))))
       .then(stealRc(2))
       .then(deliverRc("b", { gen: 2, v: 2, rk: "x" }))
-      .expect(ok and nodes.get("b").halt.kind == "rc")
+      .expect(ok and nv("b").halt.kind == "rc")
 
   // ------------------------------------------------------------ the thief
   // Two checkpoints with one number halt (rule 10' i).
@@ -116,7 +116,7 @@ module scen {
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1))
       .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "x", 0))
       .then(cpTo("a", 1, 2, 2))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
 
   // Amendment 3: the thief's target 5 = (3, 5] stalls the node; the honest
   // checkpoint 4 = (3, 4] overlaps it, and the node halts when it arrives.
@@ -128,10 +128,10 @@ module scen {
       .then(thief(3, 1, 4, 3, 1, 4, 1, 3, 1, 5, "x", 0))
       .then(thief(4, 2, 5, 3, 1, 2, 1, 1, 2, 5, "a", 0))
       .then(cpTo("a", 1, 5, 2))
-      .expect(nodes.get("a").tgt.no == 5 and at(nodes.get("a"), 3))
+      .expect(nv("a").tgt.no == 5 and at(nv("a"), 3))
       .then(rootInvite(1))
       .then(cpTo("a", 1, 4, 1))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
 
   // The remaining delay (N4): the thief names a previous number above the
   // honest numbering; honest 4 = (3, 4] lies below (4, 5] and continues the
@@ -145,9 +145,9 @@ module scen {
       .then(thief(4, 2, 5, 4, 1, 2, 1, 1, 2, 5, "a", 0))
       .then(cpTo("a", 1, 5, 2))
       .then(rootInvite(1)).then(cpTo("a", 1, 4, 1))
-      .expect(at(nodes.get("a"), 4) and nodes.get("a").tgt.no == 5)
+      .expect(at(nv("a"), 4) and nv("a").tgt.no == 5)
       .then(rootInvite(1)).then(cpTo("a", 1, 5, 1))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
 
   // Rule 0 (amendment 4): the Root never accepts a checkpoint. On the
   // thief's 4 = (0, 4] it signs 4 = (1, 4] without a change and halts; a
@@ -159,11 +159,11 @@ module scen {
       .then(cpTo("a", 1, 1, 1))
       .then(thief(0, 1, 4, 0, 1, 4, 1, 3, 1, 1, "x", 1))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 4, 2), 0))
-      .expect(isHalted(nodes.get("r")) and roots.get(1).stop and hist.get((1, 4)).pno == 1 and hist.get((1, 4)).ch == 0)
+      .expect(isHalted(nv("r")) and roots.get(1).stop and hist.get((1, 4)).pno == 1 and hist.get((1, 4)).ch == 0)
       .then(cpTo("a", 1, 4, 1))
-      .expect(at(nodes.get("a"), 4) and nodes.get("a").cp.tab == hist.get((1, 1)).tab)
+      .expect(at(nv("a"), 4) and nv("a").cp.tab == hist.get((1, 1)).tab)
       .then(cpTo("a", 1, 4, 2))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
 
   // Rule 0 for a number below the Root's next one: after a burned number
   // the proof takes the next number, not N (no number used twice); the
@@ -176,7 +176,7 @@ module scen {
       .expect(hist.get((1, 4)).pno == 2 and hist.get((1, 3)) == NOCP and chainClash(hist.get((1, 4)), cpOf(hist, tpool, 1, 3, 2)))
       .then(cpTo("a", 1, 3, 2))
       .then(cpTo("a", 1, 4, 1))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
 
   // Rule 0 under power loss: after (a) only, the foreign checkpoint again
   // finishes (b) and (c); after (b), it finishes (c) with the same proof.
@@ -185,11 +185,11 @@ module scen {
       .then(rootAdmit(1, "r", 3))
       .then(thief(0, 1, 3, 1, 2, 4, 1, 3, 1, 1, "x", 1))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 1))
-      .expect(roots.get(1).stop and roots.get(1).pno == 0 and not(isHalted(nodes.get("r"))))
+      .expect(roots.get(1).stop and roots.get(1).pno == 0 and not(isHalted(nv("r"))))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 2))
-      .expect(roots.get(1).pno == 3 and not(isHalted(nodes.get("r"))))
+      .expect(roots.get(1).pno == 3 and not(isHalted(nv("r"))))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
-      .expect(ok and roots.get(1).pno == 3 and isHalted(nodes.get("r")))
+      .expect(ok and roots.get(1).pno == 3 and isHalted(nv("r")))
 
   // An honest Root restored from an older state (N4): the original signed
   // 2 (admits a) and 3 (admits b) after 1; the restored copy holds the state
@@ -204,14 +204,14 @@ module scen {
       .then(rootAdmit(1, "r", 3))
       .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 3, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
-      .expect(at(nodes.get("b"), 3) and nodes.get("b").cp.f == 2)
+      .expect(at(nv("b"), 3) and nv("b").cp.f == 2)
       .then(rootAdmit(1, "b", 1))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
-      .expect(isHalted(nodes.get("r")) and hist.get((1, 3)).pno == 2 and hist.get((1, 3)).ch == 0)
+      .expect(isHalted(nv("r")) and hist.get((1, 3)).pno == 2 and hist.get((1, 3)).ch == 0)
       .then(cpTo("b", 1, 2, 1))
-      .expect(isHalted(nodes.get("b")))
+      .expect(isHalted(nv("b")))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 3, 1)).then(cpTo("a", 1, 3, 2))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
   // Order B: the copy meets b's 3 before signing anything; the proof takes
   // number 3 with previous 1 and meets the original's 3.
   run restoredCopyMeetsFirstTest =
@@ -220,9 +220,9 @@ module scen {
       .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 3, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
-      .expect(isHalted(nodes.get("r")) and hist.get((1, 3)).pno == 1 and hist.get((1, 2)) == NOCP)
+      .expect(isHalted(nv("r")) and hist.get((1, 3)).pno == 1 and hist.get((1, 2)) == NOCP)
       .then(cpTo("b", 1, 3, 1))
-      .expect(ok and isHalted(nodes.get("b")))
+      .expect(ok and isHalted(nv("b")))
   // Order C: the copy first meets the original's 2 (from a node that has
   // not taken 3 yet); the proof takes number 2, and b, holding 3 that
   // names 2 with the other chain, halts on it.
@@ -232,9 +232,9 @@ module scen {
       .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 3, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 2, 2), 0))
-      .expect(isHalted(nodes.get("r")) and hist.get((1, 2)).pno == 1)
+      .expect(isHalted(nv("r")) and hist.get((1, 2)).pno == 1)
       .then(cpTo("b", 1, 2, 1))
-      .expect(ok and isHalted(nodes.get("b")))
+      .expect(ok and isHalted(nv("b")))
 
   // Review point: a fork and a skipped number in one run, with a power loss
   // of the node. The Root burns 2; the thief signs 3' = (1, 3] with slot 2
@@ -247,11 +247,11 @@ module scen {
       .then(rootAdmit(1, "a", 3))
       .expect(hist.get((1, 3)).pno == 1)
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 3, 1))
-      .expect(at(nodes.get("a"), 3))
+      .expect(at(nv("a"), 3))
       .then(restart("a"))
       .then(thief(1, 1, 3, 1, 1, 2, 1, 1, 1, 3, "x", 0))
       .then(cpTo("a", 1, 3, 2))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
 
   // Amendment 5: after a skipped number, a checkpoint that changed only
   // the invitations has the table the node holds; it becomes the target and
@@ -261,7 +261,7 @@ module scen {
       .then(rootAdmit(1, "r", 3)).then(rootInvite(1)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 1))
       .then(cpTo("a", 1, 3, 1))
-      .expect(ok and at(nodes.get("a"), 3) and not(hasTgt(nodes.get("a"))))
+      .expect(ok and at(nv("a"), 3) and not(hasTgt(nv("a"))))
 
   // The boundary of P8 (amendment 3, the brief's known gap): which forks two
   // nodes notice when they meet, by how far apart their checkpoints are.
@@ -277,9 +277,9 @@ module scen {
       .then(thief(0, 1, 1, 0, 1, 0, 1, 3, 1, 1, "x", 1))
       .then(rootInvite(1)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 2))
-      .expect(at(nodes.get("a"), 1) and nodes.get("a").cp.f == 2)
+      .expect(at(nv("a"), 1) and nv("a").cp.f == 2)
       .then(cpTo("a", 1, 2, 1))
-      .expect(ok and isHalted(nodes.get("a")))
+      .expect(ok and isHalted(nv("a")))
 
   // Lag 2: a holds 1'; it receives only the honest 3 = (2, 3] (b is at 3 and
   // sends what it holds). No overlap, no named previous: a obtains 3 by
@@ -294,9 +294,9 @@ module scen {
       .then(rootInvite(1)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 2))
       .then(cpTo("a", 1, 3, 1))
-      .expect(not(isHalted(nodes.get("a"))) and nodes.get("a").tgt.no == 3)
+      .expect(not(isHalted(nv("a"))) and nv("a").tgt.no == 3)
       .then(pageTo("a", 1, 3, 1, 0))
-      .expect(ok and at(nodes.get("a"), 3) and nodes.get("a").cp.f == 1)
+      .expect(ok and at(nv("a"), 3) and nv("a").cp.f == 1)
   // Lag 2 with a slot the honest Root changed twice: the thief's 2 admits x
   // in slot 2 (version 1); the honest Root admits a there (version 1) at 2
   // and changes its rights (version 2) at 3. Node a holds the thief's 2 and
@@ -309,10 +309,10 @@ module scen {
       .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "x", 0))
       .then(rootAdmit(1, "a", 3)).then(rootRights(1, 2, 1, 0)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 2))
-      .expect(at(nodes.get("a"), 2) and nodes.get("a").cp.tab.get(2).pp.dev == "x")
+      .expect(at(nv("a"), 2) and nv("a").cp.tab.get(2).pp.dev == "x")
       .then(cpTo("a", 1, 4, 1))
       .then(pageTo("a", 1, 4, 1, 0))
-      .expect(ok and at(nodes.get("a"), 4) and nodes.get("a").cp.f == 1)
+      .expect(ok and at(nv("a"), 4) and nv("a").cp.f == 1)
 
   // Probe scenarios: each passes under its defect and fails on the model.
   // ignore_ver: after a change of rights, the passport of the old version

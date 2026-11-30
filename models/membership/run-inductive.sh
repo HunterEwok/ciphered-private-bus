@@ -16,13 +16,14 @@
 # Usage: bash run-inductive.sh [-m main] [-j jobs] [-x heapGB] [-t timeout] [-o only] [commit]
 #   -m  instance (tiny_ind, small_ind; default tiny_ind)
 #   -j  jobs at once (default 4)       -x  Java heap per job in GB (default 24)
-#   -t  timeout per job (default 6h)   -o  comma-separated job names to run
+#   -t  timeout per job (default none: a job runs until it ends or is stopped by hand)
+#   -o  comma-separated job names to run
 # Tools are taken from ~/cpb-runs/cpb-tools (node, Java, apalache.jar); the
 # repository is cloned into ~/cbb-work/runs/cpb-core-model; results go to
 # ~/cpb-runs/membership-ind/<main>-<commit>/ (run.log, one .log per job).
 # NODEBIN, JAVA, APA and REPO may be set in the environment instead.
 set -u
-MAIN=tiny_ind; JOBS=4; HEAP=24; TMO=6h; ONLY=""
+MAIN=tiny_ind; JOBS=4; HEAP=24; TMO=0; ONLY=""
 while getopts "m:j:x:t:o:" o; do case $o in
   m) MAIN=$OPTARG ;; j) JOBS=$OPTARG ;; x) HEAP=$OPTARG ;; t) TMO=$OPTARG ;; o) ONLY=",$OPTARG," ;;
   *) echo "bad option"; exit 2 ;; esac; done
@@ -62,7 +63,7 @@ if [ $((JOBS * 100)) -gt $((CORES * 90)) ]; then JOBS=$((CORES * 90 / 100)); fi
 if [ $((JOBS * (HEAP + 4))) -gt $((MEMG * 90 / 100)) ]; then JOBS=$((MEMG * 90 / 100 / (HEAP + 4))); fi
 [ "$JOBS" -ge 1 ] || { echo "not enough memory for one job of ${HEAP} GB"; exit 1; }
 say "membership inductive, commit $COMMIT, instance $MAIN, model $(sha256sum "$M/membership.qnt" | cut -c1-12), inductive $(sha256sum "$M/inductive.qnt" | cut -c1-12)"
-say "jobs at once $JOBS, heap ${HEAP} GB each, timeout $TMO, cores $CORES, memory ${MEMG} GB, $(date '+%F %H:%M')"
+say "jobs at once $JOBS, heap ${HEAP} GB each, timeout $([ "$TMO" = 0 ] && echo none || echo "$TMO"), cores $CORES, memory ${MEMG} GB, $(date '+%F %H:%M')"
 
 run_job() {  # index line
   local i=$1 name main init step inv steps expect port rc out verdict

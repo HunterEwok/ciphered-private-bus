@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+//
+// Inductive invariant of the membership model without the thief of the
+// root key (R-VER-3). Apalache proves three facts, each for all reachable
+// states and not only up to a bound:
+//   1. init implies IndInv               (--init=modelInit --invariant=IndInv, 0 steps)
+//   2. IndInv and one step imply IndInv   (--init=indInit --invariant=IndInv, 1 step)
+//   3. IndInv implies safety              (--init=indInit --invariant=modelSafety, 0 steps)
+// with --step=modelStep, or branch by branch (run-inductive.ps1 -Split).
+// indInit builds an arbitrary state of the bounded types that satisfies
+// IndInv, so fact 2 starts from every such state, reachable or not.
+//
+// The adversary here holds no root key (THIEF = false): it reorders,
+// drops and replays every record, may hold the recovery key (STOLEN_RC),
+// and power fails at the Root and at every node. The variant with the
+// thief has its own invariant (thief_inductive.qnt).
+module inductive {
+  const I_MAX_GEN: int
+  const I_MAX_NO: int
+  const I_STOLEN_RC: bool
+  const I_MUTANT: str
+  import membership(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a"),
+                    MAX_GEN = I_MAX_GEN, MAX_NO = I_MAX_NO, SLOTS = 4, PAGE = 2, MAX_VER = 3, TK = 1,
+                    THIEF = false, STOLEN_RC = I_STOLEN_RC, MUTANT = I_MUTANT, TRACK = false).* from "./membership"
+
+  // ------------------------------------------------------------ bounded types
+  val VERS = 1.to(MAX_VER)
+  val NOS0 = 0.to(MAX_NO)
+  val TAGS = Set("accept", "halt", "rootChanged", "burn", "issue")
+  pure def ppOk(p: Pp): bool =
+    p == NOPP or and { GENS.contains(p.gen), Set(0, 1, 2).contains(p.v), SLOTSET.contains(p.slot), VERS.contains(p.ver),
+                       ALLDEV.contains(p.dev), Set(0, 1).contains(p.perm) }
+  // A burned slot: revoked from the start, no passport.
+  pure def burned(e: Ent): bool = e == { ...NOENT, st: 2, ver: 1, last: e.last }
+  // An entry of slot s in a table of generation g, variant v, at number no.
+  pure def entOk(e: Ent, g: int, v: int, s: int, no: int): bool =
+    e == NOENT or (burned(e) and 1 <= e.last and e.last <= no) or and {
+      Set(1, 2).contains(e.st), RIGHTS.contains(e.rights), VERS.contains(e.ver), 1 <= e.last, e.last <= no,
+      e.pp.gen == g, e.pp.v == v, e.pp.slot == s, e.pp.ver == (if (e.st == 1) e.ver else e.pp.ver),
+      e.pp.ver >= 1, e.pp.ver <= e.ver, ALLDEV.contains(e.pp.dev), Set(0, 1).contains(e.pp.perm),
+    }
+  // A table of count cnt: entries only below the count, every one present.
+  pure def tabOk(t: int -> Ent, g: int, v: int, cnt: int, no: int): bool =
+    t.keys() == SLOTSET and 0 <= cnt and cnt <= SLOTS
+      and SLOTSET.forall(s => if (s > cnt) t.get(s) == NOENT else (t.get(s) != NOENT and entOk(t.get(s), g, v, s, no)))
+  pure def rootVar(g: int): int = if (g == 1) 0 else 1
+
+  // ------------------------------------------------------------------- parts
+  // The honest Root of generation g: counters, table, and its last signed
+  // checkpoint L (genesis if none). Its table differs from L's only by slots
+  // burned after L.
+  pure def lastOf(h: (int, int) -> Cp, rt: Root, g: int): Cp = if (rt.last == 0) genesis(g, rt.v) else h.get((g, rt.last))
+  pure def rootOk(h: (int, int) -> Cp, rs: Set[Rc], rt: Root, g: int): bool =
+    if (not(rt.on)) rt == NOROOT and NOSX.forall(no => h.get((g, no)) == NOCP)
+    else and {
+      if (g == 1) rt.dev == ROOT1 else (ROOTS.contains(rt.dev) and rs.contains({ gen: g, v: 1, rk: rt.dev })),
+      rt.v == rootVar(g),
+      // without the thief no checkpoint is foreign to a Root (rule 0 never fires)
+      not(rt.stop), rt.lim == 0, rt.pno == 0,
+      0 <= rt.last, rt.last <= rt.no, rt.no <= MAX_NO, Set(0, 1).contains(rt.inv),
+      tabOk(rt.tab, g, rt.v, rt.cnt, rt.no),
+      NOSX.forall(no => no > rt.last implies h.get((g, no)) == NOCP),
+      rt.last > 0 implies h.get((g, rt.last)) != NOCP,
+      val l = lastOf(h, rt, g)
+      and {
+        l.cnt <= rt.cnt, l.inv == rt.inv,
+        SLOTSET.forall(s => rt.tab.get(s) == l.tab.get(s) or (s > l.cnt and burned(rt.tab.get(s)))),
+      },
+    }
+
+  // The honest checkpoints of generation g: each names the last one signed
+  // before it, so their ranges (pno, no] are disjoint; each entry is one the
+  // Root's table can still be reached from; and every pair is a legal
+  // succession (rule 10 never fires between two honest checkpoints).
+  pure def histOk(h: (int, int) -> Cp, rt: Root, g: int): bool = and {
+    NOS.forall(no =>
+      val c = h.get((g, no))
+      c == NOCP or and {
+        c.gen == g, c.v == rt.v, c.no == no, c.f == 1, c.pf == 1, 0 <= c.pno, c.pno < no,
+        c.pno > 0 implies h.get((g, c.pno)) != NOCP,
+        NOS.forall(j => (c.pno < j and j < no) implies h.get((g, j)) == NOCP),
+        tabOk(c.tab, g, rt.v, c.cnt, no), c.cnt <= rt.cnt, 0 <= c.ch, c.ch <= SLOTS, Set(0, 1).contains(c.inv),
+        c.ch > 0 implies c.tab.get(c.ch).last == no,
+        SLOTSET.forall(s => not(impossibleEnt(c.tab.get(s), rt.tab.get(s)))),
+      }),
+    NOS.forall(i => NOS.forall(j =>
+      (i < j and h.get((g, i)) != NOCP and h.get((g, j)) != NOCP) implies not(impossible(h.get((g, i)), h.get((g, j)))))),
+  }
+
+  // A node: generation and variant, held checkpoint and target from the
+  // honest history, staged pages of the target, a cache of passports valid
+  // under the held checkpoint, and a halt only on two root change records.
+  pure def nodeOk(h: (int, int) -> Cp, rts: int -> Root, rs: Set[Rc], d: str, n: Node): bool = and {
+    GENS.contains(n.gen),
+    if (n.gen == 1) n.rv == 0 else Set(1, 2, -1).contains(n.rv),
+    n.rv >= 1 implies rs.exists(r => r.gen == n.gen and r.v == n.rv),
+    n.rv == 2 implies n.cp.no == 0,
+    Set("", "rc").contains(n.halt.kind),
+    n.halt.kind == "rc" implies (n.halt == { kind: "rc", gen: n.gen, v: 0 } and rs.exists(r => r.gen == n.gen and r.v == 1) and rs.exists(r => r.gen == n.gen and r.v == 2)),
+    n.rv == -1 implies n.halt.kind == "rc",
+    if (n.cp.no == 0) n.cp == genesis(n.gen, n.rv) else (n.rv == rootVar(n.gen) and n.cp == h.get((n.gen, n.cp.no)) and NOS.contains(n.cp.no)),
+    n.tgt == NOCP or (n.tgt.no > n.cp.no and NOS.contains(n.tgt.no) and n.rv == rootVar(n.gen) and n.tgt == h.get((n.gen, n.tgt.no))),
+    isHalted(n) implies n.tgt == NOCP,
+    n.stage.subseteq(PAGES),
+    n.tgt == NOCP implies n.stage == Set(),
+    n.stage.forall(k => pageNos(n.tgt).contains(k)),
+    n.own == NOPP or (ppOk(n.own) and n.own.dev == d and n.own.gen <= n.gen),
+    n.cache.keys() == SLOTSET,
+    SLOTSET.forall(s => n.cache.get(s) == NOPP or (n.cache.get(s) == n.cp.tab.get(s).pp and validIn(n.cache.get(s), n.cp))),
+    n.rcp == Set(), n.rrc == Set(), n.rhp == Set(),
+    // the root device holds the last checkpoint it signed
+    (rts.get(n.gen).on and rts.get(n.gen).dev == d and rts.get(n.gen).v == n.rv)
+      implies (n.cp == lastOf(h, rts.get(n.gen), n.gen) and n.tgt == NOCP),
+  }
+
+  pure def rcsOk(rts: int -> Root, rs: Set[Rc]): bool =
+    rs.forall(r => and {
+      2 <= r.gen, r.gen <= MAX_GEN,
+      (r.v == 1 and rts.get(r.gen).on and r.rk == rts.get(r.gen).dev) or (r.v == 2 and STOLEN_RC and r.rk == ADV),
+    })
+  pure def hpsOk(rs: Set[Rc], hs: Set[Hp]): bool =
+    hs.forall(x => x.kind == "rc" and x.v == 0 and rs.exists(r => r.gen == x.gen and r.v == 1) and rs.exists(r => r.gen == x.gen and r.v == 2))
+
+  def indInvOf(ns: str -> Node, rts: int -> Root, h: (int, int) -> Cp, t: (int, int) -> Cp, rs: Set[Rc], hs: Set[Hp], b: Set[str], sn: Set[str]): bool = and {
+    ns.keys() == DEVICES, rts.keys() == GENS, h.keys() == HKEYS, t.keys() == TKEYS,
+    TKEYS.forall(k => t.get(k) == NOCP),
+    rts.get(1).on,
+    GENS.forall(g => rootOk(h, rs, rts.get(g), g) and histOk(h, rts.get(g), g)),
+    DEVICES.forall(d => nodeOk(h, rts, rs, d, ns.get(d))),
+    rcsOk(rts, rs), hpsOk(rs, hs),
+    b == Set(), sn.subseteq(TAGS),
+  }
+
+  val IndInv = indInvOf(nodes, roots, hist, tpool, rcs, hps, broken, seen)
+
+  // The model's own initial state, step and safety, under names the
+  // instances below can see.
+  action modelInit = init
+  action modelStep = step
+  val modelSafety = safety
+
+  // The branches of the step, one per obligation 2 job (run-inductive -Split).
+  action ind_stepAdmit = stepAdmit
+  action ind_stepRights = stepRights
+  action ind_stepRevoke = stepRevoke
+  action ind_stepInvite = stepInvite
+  action ind_stepBurn = stepBurn
+  action ind_stepRootChange = stepRootChange
+  action ind_stepCpH = stepCpH
+  action ind_stepCpT = stepCpT
+  action ind_stepPageH = stepPageH
+  action ind_stepPageT = stepPageT
+  action ind_stepPpH = stepPpH
+  action ind_stepPpT = stepPpT
+  action ind_stepRc = stepRc
+  action ind_stepHp = stepHp
+  action ind_stepRestart = stepRestart
+  action ind_stepRootForeign = stepRootForeign
+  action ind_stepThief = stepThief
+  action ind_stepStealRc = stepStealRc
+  action ind_stepAdvProof = stepAdvProof
+
+  // A10 for membership: a node behind the last checkpoint L its Root signed
+  // always has a helpful input, and taking it strictly lowers the rank
+  // below. The input is L itself while the target is not L, and otherwise
+  // a page of L the node lacks, both from the Root, which holds L. The
+  // reactions are pure functions, so the outcome of the helpful input is
+  // computed in the state itself. With finitely many checkpoints the rank
+  // reaches 0, the node holds L, under the fairness of these deliveries
+  // (an honest link that holds L eventually delivers it and its pages).
+  pure def lacking(n: Node): Set[int] = pageNos(n.tgt).filter(k => not(holds(n, k)))
+  pure def rank(n: Node, l: Cp): int =
+    if (isHalted(n) or n.cp.no >= l.no) 0
+    else (l.no - n.cp.no) * 10 + (if (n.tgt == l) lacking(n).size() else 9)
+  val Progress = DEVICES.forall(d => progressOf(d))
+  def progressOf(d: str): bool = {
+    val n = nodes.get(d)
+    val rt = roots.get(n.gen)
+    val l = lastOf(hist, rt, n.gen)
+    (rt.on and n.rv == rt.v and not(isHalted(n)) and n.cp.no < rt.last) implies (
+      if (n.tgt != l) rank(onCheckpoint(n, l).n, l) < rank(n, l)
+      else lacking(n).exists(k => rank(onPage(n, pageOf(l, k)).n, l) < rank(n, l)))
+  }
+  val PrA = progressOf("a")
+  val PrB = progressOf("b")
+  val PrR = progressOf("r")
+
+  // ------------------------------------------- an arbitrary state of IndInv
+  // Built from per-key choices rather than picked from powersets of records
+  // (G1 lesson): every checkpoint is a map from its key, every node's
+  // checkpoint and target are indices into the honest history, the cache is
+  // one flag per slot. Every state of IndInv is among the states built here.
+  val ENTCH = tuples(Set(0, 1, 2), RIGHTS, 0.to(MAX_VER), NOS0, ALLDEV, Set(0, 1))
+  pure def mkEnt(x: (int, int, int, int, str, int), g: int, v: int, s: int, burn: bool): Ent =
+    if (x._1 == 0) NOENT
+    else if (burn) { ...NOENT, st: 2, ver: 1, last: x._4 }
+    else { st: x._1, rights: x._2, ver: x._3, last: x._4,
+           pp: { gen: g, v: v, slot: s, ver: if (x._1 == 1) x._3 else x._3 - 1, dev: x._5, perm: x._6 } }
+  action indInit = {
+    // the honest history
+    nondet hOn = setOfMaps(HKEYS, Set(false, true)).oneOf()
+    nondet hPno = setOfMaps(HKEYS, NOS0).oneOf()
+    nondet hCnt = setOfMaps(HKEYS, 0.to(SLOTS)).oneOf()
+    nondet hCh = setOfMaps(HKEYS, 0.to(SLOTS)).oneOf()
+    nondet hInv = setOfMaps(HKEYS, Set(0, 1)).oneOf()
+    nondet hEnt = setOfMaps(tuples(HKEYS, SLOTSET), ENTCH).oneOf()
+    nondet hBurn = setOfMaps(tuples(HKEYS, SLOTSET), Set(false, true)).oneOf()
+    nondet hRvPp = setOfMaps(tuples(HKEYS, SLOTSET), Set(false, true)).oneOf()
+    val h = HKEYS.mapBy(k => if (not(hOn.get(k))) NOCP else
+      { gen: k._1, v: rootVar(k._1), no: k._2, f: 1, pno: hPno.get(k), pf: 1, cnt: hCnt.get(k),
+        tab: SLOTSET.mapBy(s => mkEnt(hEnt.get((k, s)), k._1, rootVar(k._1), s, hBurn.get((k, s)))),
+        ch: hCh.get(k), inv: hInv.get(k) })
+    // the Roots
+    nondet rOn = setOfMaps(GENS, Set(false, true)).oneOf()
+    nondet rNo = setOfMaps(GENS, NOS0).oneOf()
+    nondet rLast = setOfMaps(GENS, NOS0).oneOf()
+    nondet rCnt = setOfMaps(GENS, 0.to(SLOTS)).oneOf()
+    nondet rInv = setOfMaps(GENS, Set(0, 1)).oneOf()
+    nondet rEnt = setOfMaps(tuples(GENS, SLOTSET), ENTCH).oneOf()
+    nondet rBurn = setOfMaps(tuples(GENS, SLOTSET), Set(false, true)).oneOf()
+    nondet rDev = setOfMaps(GENS, ROOTS).oneOf()
+    val rts = GENS.mapBy(g => if (not(rOn.get(g))) NOROOT else
+      { dev: if (g == 1) ROOT1 else rDev.get(g), v: rootVar(g), on: true, no: rNo.get(g), last: rLast.get(g), cnt: rCnt.get(g),
+        tab: SLOTSET.mapBy(s => mkEnt(rEnt.get((g, s)), g, rootVar(g), s, rBurn.get((g, s)))), inv: rInv.get(g),
+        stop: false, lim: 0, pno: 0 })
+    // records and proofs
+    nondet rc1 = setOfMaps(GENS, Set(false, true)).oneOf()
+    nondet rc2 = setOfMaps(GENS, Set(false, true)).oneOf()
+    val rs = GENS.filter(g => rc1.get(g)).map(g => { gen: g, v: 1, rk: rDev.get(g) })
+      .union(GENS.filter(g => rc2.get(g)).map(g => { gen: g, v: 2, rk: ADV }))
+    nondet hpOn = setOfMaps(GENS, Set(false, true)).oneOf()
+    val hs = GENS.filter(g => hpOn.get(g)).map(g => { kind: "rc", gen: g, v: 0 })
+    // the nodes
+    nondet nGen = setOfMaps(DEVICES, GENS).oneOf()
+    nondet nRv = setOfMaps(DEVICES, Set(0, 1, 2, -1)).oneOf()
+    nondet nCp = setOfMaps(DEVICES, NOS0).oneOf()
+    nondet nTgt = setOfMaps(DEVICES, NOS0).oneOf()
+    nondet nStage = setOfMaps(tuples(DEVICES, PAGES), Set(false, true)).oneOf()
+    nondet nHalt = setOfMaps(DEVICES, Set(false, true)).oneOf()
+    nondet nOwnOn = setOfMaps(DEVICES, Set(false, true)).oneOf()
+    nondet nOwn = setOfMaps(DEVICES, tuples(GENS, Set(0, 1, 2), SLOTSET, VERS, Set(0, 1))).oneOf()
+    nondet nCache = setOfMaps(tuples(DEVICES, SLOTSET), Set(false, true)).oneOf()
+    val ns = DEVICES.mapBy(d =>
+      val g = nGen.get(d)
+      val rv = nRv.get(d)
+      val c = if (nCp.get(d) == 0) genesis(g, rv) else h.get((g, nCp.get(d)))
+      val t = if (nTgt.get(d) == 0) NOCP else h.get((g, nTgt.get(d)))
+      val o = nOwn.get(d)
+      { gen: g, rv: rv, cp: c, tgt: t,
+        stage: PAGES.filter(k => nStage.get((d, k))),
+        own: if (nOwnOn.get(d)) { gen: o._1, v: o._2, slot: o._3, ver: o._4, dev: d, perm: o._5 } else NOPP,
+        cache: SLOTSET.mapBy(s => if (nCache.get((d, s))) c.tab.get(s).pp else NOPP),
+        halt: if (nHalt.get(d)) { kind: "rc", gen: g, v: 0 } else NOHP,
+        rcp: Set(), rrc: Set(), rhp: Set() })
+    nondet sn = TAGS.powerset().oneOf()
+    val t0 = TKEYS.mapBy(k => NOCP)
+    all {
+      indInvOf(ns, rts, h, t0, rs, hs, Set(), sn),
+      nodes' = ns, roots' = rts, hist' = h, tpool' = t0, rcs' = rs, hps' = hs, broken' = Set(), seen' = sn,
+    }
+  }
+}
+
+// Probe: a page that arrives is not staged; "IndInv implies Progress" must fail.
+module probe_page_lost_ind {
+  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_MUTANT = "page_lost").* from "./inductive"
+}
+
+// The size of tiny: two generations, three numbers.
+module tiny_ind {
+  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_MUTANT = "none").* from "./inductive"
+}
+
+// The agreed size (README): three generations, numbers 0..4, four slots in
+// pages of two, versions 1..3, a stolen recovery key.
+module small_ind {
+  import inductive(I_MAX_GEN = 3, I_MAX_NO = 4, I_STOLEN_RC = true, I_MUTANT = "none").* from "./inductive"
+}
+
+// Probe: a checkpoint accepted by rule 3 that completes the target's pages
+// does not accept the target; "IndInv implies Progress" must fail.
+module probe_no_complete_ind {
+  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_MUTANT = "no_complete").* from "./inductive"
+}
+
+// Probe: a target whose pages the node already holds is not accepted when
+// it is set (amendment 5); "IndInv implies Progress" must fail.
+module probe_equal_wait_ind {
+  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_MUTANT = "equal_wait").* from "./inductive"
+}

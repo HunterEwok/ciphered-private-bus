@@ -1,0 +1,73 @@
+{
+  "tlcInstance": "tiny",
+  "witnessInstance": "small",
+  "checked": [
+    "tiny",
+    "small",
+    "thief",
+    "thief_small"
+  ],
+  "probes": [
+    "ignore_ver",
+    "no_halt",
+    "skip_impossible",
+    "no_prune",
+    "lower_moves",
+    "halted_accepts",
+    "accept_lower",
+    "restart_rollback",
+    "root_revive",
+    "root_adopts"
+  ],
+  "witnesses": [
+    "witnessAccept",
+    "witnessHalt",
+    "witnessRootChanged",
+    "witnessBurn",
+    "witnessObtained",
+    "witnessRevokedHeld",
+    "witnessMember",
+    "witnessRootStop"
+  ],
+  "scenarioProbes": {
+    "ignore_ver": "oldPassportProbe",
+    "skip_impossible": "revivedByPagesProbe"
+  },
+  "inductive": {
+    "file": "inductive.qnt",
+    "instance": "small_ind",
+    "smallInstance": "tiny_ind",
+    "steps": [
+      "stepAdmit",
+      "stepRights",
+      "stepRevoke",
+      "stepInvite",
+      "stepBurn",
+      "stepRootChange",
+      "stepCpH",
+      "stepPageH",
+      "stepPpH",
+      "stepRc",
+      "stepHp",
+      "stepRestart",
+      "stepStealRc",
+      "stepAdvProof"
+    ],
+    "disabledSteps": [
+      "stepCpT",
+      "stepPageT",
+      "stepPpT",
+      "stepThief",
+      "stepRootForeign"
+    ],
+    "parallel": 4,
+    "progressProbes": [
+      "probe_page_lost_ind",
+      "probe_no_complete_ind",
+      "probe_equal_wait_ind"
+    ]
+  },
+  "scenarioWitnesses": {
+    "witnessRootStop": "rootStopWitnessTest"
+  }
+}

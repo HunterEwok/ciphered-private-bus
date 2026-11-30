@@ -16,7 +16,8 @@
 # Usage: bash run-inductive.sh [-m main] [-j jobs] [-x heapGB] [-t timeout] [-o only] [commit]
 #   -m  instance (tiny_ind, small_ind; default tiny_ind)
 #   -j  jobs at once (default 1; more only with a clear margin of memory)
-#   -x  Java heap per job in GB (default 24)
+#   -x  Java heap per job in GB (default: all memory but 20 GB for the solver
+#       and the system, so that a job either ends or shows it does not fit here)
 #   -t  timeout per job (default none: a job runs until it ends or is stopped by hand)
 #   -o  comma-separated job names to run
 # Tools are taken from ~/cpb-runs/cpb-tools (node, Java, apalache.jar); the
@@ -24,7 +25,7 @@
 # ~/cpb-runs/membership-ind/<main>-<commit>/ (run.log, one .log per job).
 # NODEBIN, JAVA, APA and REPO may be set in the environment instead.
 set -u
-MAIN=tiny_ind; JOBS=1; HEAP=24; TMO=0; ONLY=""
+MAIN=tiny_ind; JOBS=1; HEAP=auto; TMO=0; ONLY=""
 while getopts "m:j:x:t:o:" o; do case $o in
   m) MAIN=$OPTARG ;; j) JOBS=$OPTARG ;; x) HEAP=$OPTARG ;; t) TMO=$OPTARG ;; o) ONLY=",$OPTARG," ;;
   *) echo "bad option"; exit 2 ;; esac; done
@@ -60,10 +61,13 @@ mapfile -t LIST < <(node -e '
   for (const j of o) console.log(j.join("|"));' "$M/checks.json" "$MAIN") || exit 1
 
 CORES=$(nproc); MEMG=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
+[ "$HEAP" = auto ] && HEAP=$((MEMG - 20))
 if [ $((JOBS * 100)) -gt $((CORES * 90)) ]; then JOBS=$((CORES * 90 / 100)); fi
-# a job takes its heap plus about 8 GB of solver memory outside it, and half the memory stays free
-if [ $((JOBS * (HEAP + 8))) -gt $((MEMG / 2)) ]; then JOBS=$((MEMG / 2 / (HEAP + 8))); fi
-[ "$JOBS" -ge 1 ] || { echo "not enough memory for one job of ${HEAP} GB"; exit 1; }
+# a job takes its heap plus about 8 GB of solver memory outside it; several jobs
+# run at once only if half the memory still stays free
+[ $((HEAP + 8)) -le "$MEMG" ] || { echo "not enough memory for one job of ${HEAP} GB"; exit 1; }
+if [ "$JOBS" -gt 1 ] && [ $((JOBS * (HEAP + 8))) -gt $((MEMG / 2)) ]; then JOBS=$((MEMG / 2 / (HEAP + 8))); fi
+[ "$JOBS" -ge 1 ] || JOBS=1
 say "membership inductive, commit $COMMIT, instance $MAIN, model $(sha256sum "$M/membership.qnt" | cut -c1-12), inductive $(sha256sum "$M/inductive.qnt" | cut -c1-12)"
 say "jobs at once $JOBS, heap ${HEAP} GB each, timeout $([ "$TMO" = 0 ] && echo none || echo "$TMO"), cores $CORES, memory ${MEMG} GB, $(date '+%F %H:%M')"
 

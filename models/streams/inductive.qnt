@@ -41,6 +41,8 @@ module inductive {
       x.rm == 1 implies x.held + x.rcr <= MAX_CR,
     }
 
+  pure def chunkOk(c: Chunk): bool = if (c.sent) (KINDS.contains(c.kind) and CRS.contains(c.amt)) else c == NOCHUNK
+
   def indInvOf(sd: (str, int) -> Side, r: int, pe: int -> bool, nk: int, ca: int -> CallR, dn: int -> bool,
                re: int -> ReplyR, ch: (str, int, int) -> Chunk, l: str -> bool, h: str -> bool, g: str -> bool, e: int,
                lo: bool, ln: int, lm: bool, ls: int -> int, la: int -> bool, rh: bool, rhi: int, rhe: int,
@@ -57,7 +59,7 @@ module inductive {
     KS.forall(k => re.get(k).code == 1 implies (SIDS.contains(re.get(k).sid) and CRS.contains(re.get(k).tc)
                                                 and (ca.get(k).mc == 2 implies re.get(k).tc == 0))),
     KS.forall(k => dn.get(k) implies re.get(k).code != 0),
-    CK.forall(x => if (ch.get(x).sent) (KINDS.contains(ch.get(x).kind) and CRS.contains(ch.get(x).amt)) else ch.get(x) == NOCHUNK),
+    CK.forall(x => chunkOk(ch.get(x))),
     // R-STR-6: the commander reserves one place per call awaiting its reply
     KS.forall(k => pe.get(k) implies ca.get(k).sent),
     r == KS.filter(k => pe.get(k)).size(),

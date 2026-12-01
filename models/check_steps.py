@@ -70,9 +70,14 @@ def check_model(name):
     for section, value in checks.items():
         if not isinstance(value, dict) or ("steps" not in value and "jobs" not in value):
             continue
+        # A list of jobs without "preserves Struct" jobs records extra runs, not a view proof.
+        if "steps" not in value and not any(j.get("invariant") == "structA" for j in value["jobs"]):
+            continue
         file = value.get("file", "inductive.qnt")
         proof = strip_comments((folder / file).read_text(encoding="utf-8"))
-        defined = {a: t for a, t in actions(proof).items() if re.fullmatch(r"step[A-Z]\w*", a)}
+        # A proof file names a step branch stepX, or ind_stepX when it imports
+        # the model's own stepX (run-inductive prefixes "ind_" to each listed step).
+        defined = {re.sub(r"^ind_", "", a): t for a, t in actions(proof).items() if re.fullmatch(r"(ind_)?step[A-Z]\w*", a)}
         where = f"{name}/{file} [{section}]"
         if "steps" in value:
             listed = set(value["steps"])

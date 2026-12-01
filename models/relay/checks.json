@@ -1,0 +1,79 @@
+{
+  "tlcInstance": "tiny",
+  "witnessInstance": "small",
+  "checked": [
+    "tiny",
+    "small"
+  ],
+  "probes": [
+    "no_verify",
+    "any_link",
+    "accept_revoked",
+    "keep_revoked",
+    "keep_unserved",
+    "store_depth0",
+    "serve_ungranted",
+    "evict_other",
+    "evict_newest",
+    "join_evicts_any",
+    "unfair",
+    "refuse_after_evict",
+    "grant_downgrade",
+    "no_commit_check",
+    "keep_old_gen",
+    "floor_no_purge",
+    "retain_all",
+    "req_kept",
+    "chunk_no_streams",
+    "chunk_any_link"
+  ],
+  "witnesses": [
+    "witnessOwnEvict",
+    "witnessBusEvict",
+    "witnessRefused",
+    "witnessShrink",
+    "witnessLateKept",
+    "witnessGrantReplaced",
+    "witnessProofFound",
+    "witnessOldGenPurged",
+    "witnessFloorPurged",
+    "witnessServed",
+    "witnessReqAnswered",
+    "witnessForwarded0",
+    "witnessLiveForwarded",
+    "witnessRevokedPurge",
+    "witnessUnlisted"
+  ],
+  "scenarioProbes": {
+    "unfair": "unfairProbe",
+    "join_evicts_any": "joinEvictsAnyProbe",
+    "chunk_any_link": "chunkAnyLinkProbe"
+  },
+  "scenarioWitnesses": {
+    "witnessLiveForwarded": "liveForwardWitnessTest"
+  },
+  "inductive": {
+    "file": "inductive.qnt",
+    "instance": "small_ind",
+    "smallInstance": "tiny_ind",
+    "steps": [
+      "stepHello",
+      "stepDown",
+      "stepPub",
+      "stepGrant",
+      "stepReq",
+      "stepJoin",
+      "stepServe",
+      "stepForward",
+      "stepRevoke",
+      "stepUnlist",
+      "stepReboot"
+    ],
+    "implied": [
+      "Progress"
+    ],
+    "progressProbes": [
+      "probe_refuse_early_ind"
+    ]
+  }
+}

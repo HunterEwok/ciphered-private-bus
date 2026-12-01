@@ -1,0 +1,65 @@
+{
+  "tlcInstance": "tiny",
+  "witnessInstance": "small",
+  "checked": [
+    "tiny",
+    "small"
+  ],
+  "probes": [
+    "no_fingerprint_compare",
+    "sig_key_only",
+    "keep_invite",
+    "old_invite",
+    "no_member_drop",
+    "evict_any",
+    "close_on_abort",
+    "acceptor_issues"
+  ],
+  "witnesses": [
+    "witnessAdmittedCode",
+    "witnessAdmittedInv",
+    "witnessCopyAdmitted",
+    "witnessMember",
+    "witnessEvicted",
+    "witnessClosed",
+    "witnessTampered"
+  ],
+  "inductive": {
+    "file": "inductive.qnt",
+    "instance": "small_ind",
+    "smallInstance": "tiny_ind",
+    "steps": [
+      "stepMakeCode",
+      "stepGiveCode",
+      "stepInvite",
+      "stepPlaceInv",
+      "stepCancelInv",
+      "stepSteal",
+      "stepHello",
+      "stepClaim",
+      "stepCloseRc",
+      "stepSendReq",
+      "stepAbort",
+      "stepRestart",
+      "stepDeliverPp",
+      "stepFwdH",
+      "stepFwdA",
+      "stepAdmit",
+      "stepRootChange",
+      "stepRotate"
+    ],
+    "disabledSteps": [
+      "stepBadIssue"
+    ],
+    "progressProbes": [
+      "probe_no_reseal_ind",
+      "probe_evict_new_ind"
+    ],
+    "implied": [
+      "Progress"
+    ]
+  },
+  "scenarioProbes": {
+    "evict_any": "evictAnyProbe"
+  }
+}

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 #
-# The inductive invariant of the membership model with Apalache, one job per
+# The inductive invariant of a model under models/ with Apalache, one job per
 # obligation, on a Linux machine. The jobs, from checks.json "inductive":
 #   init      init implies IndInv
 #   <branch>  IndInv and one step of that branch imply IndInv (ind_<branch>)
@@ -13,7 +13,8 @@
 # Each job runs its own Apalache server with its own heap, at low priority.
 # Every 5 minutes it prints each running job's last line and memory.
 #
-# Usage: bash run-inductive.sh [-m main] [-j jobs] [-x heapGB] [-t timeout] [-o only] [commit]
+# Usage: bash run-inductive.sh [-M model] [-m main] [-j jobs] [-x heapGB] [-t timeout] [-o only] [commit]
+#   -M  model folder under models/ (default membership)
 #   -m  instance (tiny_ind, small_ind; default tiny_ind)
 #   -j  jobs at once (default 1; more only with a clear margin of memory)
 #   -x  Java heap per job in GB (default: all memory but 20 GB for the solver
@@ -22,12 +23,12 @@
 #   -o  comma-separated job names to run
 # Tools are taken from ~/cpb-runs/cpb-tools (node, Java, apalache.jar); the
 # repository is cloned into ~/cbb-work/runs/cpb-core-model; results go to
-# ~/cpb-runs/membership-ind/<main>-<commit>/ (run.log, one .log per job).
+# ~/cpb-runs/<model>-ind/<main>-<commit>/ (run.log, one .log per job).
 # NODEBIN, JAVA, APA and REPO may be set in the environment instead.
 set -u
-MAIN=tiny_ind; JOBS=1; HEAP=auto; TMO=0; ONLY=""
-while getopts "m:j:x:t:o:" o; do case $o in
-  m) MAIN=$OPTARG ;; j) JOBS=$OPTARG ;; x) HEAP=$OPTARG ;; t) TMO=$OPTARG ;; o) ONLY=",$OPTARG," ;;
+MODEL=membership; MAIN=tiny_ind; JOBS=1; HEAP=auto; TMO=0; ONLY=""
+while getopts "M:m:j:x:t:o:" o; do case $o in
+  M) MODEL=$OPTARG ;; m) MAIN=$OPTARG ;; j) JOBS=$OPTARG ;; x) HEAP=$OPTARG ;; t) TMO=$OPTARG ;; o) ONLY=",$OPTARG," ;;
   *) echo "bad option"; exit 2 ;; esac; done
 shift $((OPTIND - 1))
 C=${1:-feat/core-model}
@@ -43,8 +44,9 @@ git -C "$REPO" fetch -q origin feat/core-model || exit 1
 git -C "$REPO" checkout -q --detach "$C" 2>/dev/null || git -C "$REPO" checkout -q --detach FETCH_HEAD || exit 1
 COMMIT=$(git -C "$REPO" rev-parse --short HEAD)
 (cd "$REPO/models" && { [ -d node_modules ] || npm ci --silent; }) || exit 1
-M=$REPO/models/membership
-W=$HOME/cpb-runs/membership-ind/$MAIN-$COMMIT
+M=$REPO/models/$MODEL
+[ -f "$M/checks.json" ] || { echo "no model $MODEL at $C"; exit 1; }
+W=$HOME/cpb-runs/$MODEL-ind/$MAIN-$COMMIT
 mkdir -p "$W" || exit 1
 LOG=$W/run.log
 say() { echo "$*" | tee -a "$LOG"; }
@@ -68,7 +70,7 @@ if [ $((JOBS * 100)) -gt $((CORES * 90)) ]; then JOBS=$((CORES * 90 / 100)); fi
 [ $((HEAP + 8)) -le "$MEMG" ] || { echo "not enough memory for one job of ${HEAP} GB"; exit 1; }
 if [ "$JOBS" -gt 1 ] && [ $((JOBS * (HEAP + 8))) -gt $((MEMG / 2)) ]; then JOBS=$((MEMG / 2 / (HEAP + 8))); fi
 [ "$JOBS" -ge 1 ] || JOBS=1
-say "membership inductive, commit $COMMIT, instance $MAIN, model $(sha256sum "$M/membership.qnt" | cut -c1-12), inductive $(sha256sum "$M/inductive.qnt" | cut -c1-12)"
+say "$MODEL inductive, commit $COMMIT, instance $MAIN, model $(sha256sum "$M/$MODEL.qnt" | cut -c1-12), inductive $(sha256sum "$M/inductive.qnt" | cut -c1-12)"
 say "jobs at once $JOBS, heap ${HEAP} GB each, timeout $([ "$TMO" = 0 ] && echo none || echo "$TMO"), cores $CORES, memory ${MEMG} GB, $(date '+%F %H:%M')"
 
 run_job() {  # index line

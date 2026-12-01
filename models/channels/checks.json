@@ -1,0 +1,84 @@
+{
+  "tlcInstance": "tiny",
+  "witnessInstance": "small",
+  "checked": [
+    "tiny",
+    "small"
+  ],
+  "probes": [
+    "no_rotate_on_remove",
+    "mark_not_persisted",
+    "grant_removed",
+    "grant_no_read",
+    "no_block_skip",
+    "gen_not_persisted",
+    "accept_old_grant",
+    "accept_without_key",
+    "refill_moves_high",
+    "high_not_persisted",
+    "no_trim",
+    "grant_marked",
+    "floor_stays",
+    "publish_before_grant",
+    "grant_list_not_persisted",
+    "add_no_rotate",
+    "src_gone_keeps",
+    "any_answer",
+    "late_depth0"
+  ],
+  "witnesses": [
+    "witnessAccept",
+    "witnessRefill",
+    "witnessLateClear",
+    "witnessClear",
+    "witnessShrink",
+    "witnessRotateAfterRemove",
+    "witnessAnswered",
+    "witnessNewKey",
+    "witnessHigherSeen",
+    "witnessJoinedOpen"
+  ],
+  "scenarioProbes": {
+    "accept_old_grant": "acceptOldGrantProbe",
+    "refill_moves_high": "refillMovesHighProbe",
+    "no_trim": "noTrimProbe",
+    "floor_stays": "floorStaysProbe",
+    "late_depth0": "lateDepth0Probe"
+  },
+  "scenarioWitnesses": {
+    "witnessRefill": "refillWitnessTest",
+    "witnessShrink": "shrinkWitnessTest",
+    "witnessLateClear": "lateClearWitnessTest"
+  },
+  "inductive": {
+    "file": "inductive.qnt",
+    "instance": "small_ind",
+    "smallInstance": "tiny_ind",
+    "steps": [
+      "stepLeave",
+      "stepJoin",
+      "stepCfgAdd",
+      "stepCfgRemove",
+      "stepRotate",
+      "stepNewKey",
+      "stepGrant",
+      "stepPublish",
+      "stepSrcReboot",
+      "stepSubscribe",
+      "stepUnsubscribe",
+      "stepRequest",
+      "stepRecvGrant",
+      "stepRecvPub",
+      "stepSrcGone",
+      "stepSrcBack",
+      "stepRdReboot"
+    ],
+    "implied": [
+      "Progress"
+    ],
+    "progressProbes": [
+      "probe_reject_equal_gen_ind",
+      "probe_answer_wrong_nonce_ind"
+    ]
+  }
+}

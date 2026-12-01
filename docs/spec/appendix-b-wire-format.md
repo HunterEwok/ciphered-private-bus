@@ -110,12 +110,12 @@ with what a forged copy causes.
 | `Hello` | Nothing: it is covered by the signature in `Auth` |
 | `Auth` | Nothing: it is a signature |
 | `Get` | The answer: an open object or `NotFound` |
-| `NotFound` | The asker asks again on another link or later. A device with an introduction keeps it (R-JOIN-10) |
-| `ChunkGet` | The answer, given only after the hello to a device the holder serves the publication to |
+| `NotFound` | The asker asks again on another link or later. A device with an introduction keeps it (R-JOIN-10); a fetch stays and the asker reports a hint (R-STR-12) |
+| `ChunkGet` | The answer, given only after the hello over a link with streams, to a device the holder serves the publication to or to a valid member with the relay right |
 | `NonceRequest`, `Nonce` | A nonce is not secret. A false one makes the next call a mismatch, which is a refusal (R-CALL-13) |
 | `Reply` | Nothing: it is authenticated by the reply key |
 | `Refusal`, code 1 | The commander verifies the signed claim it carries and, if the epoch is newer, seals the same call to the new key, once. A forged claim does not verify (R-CALL-13) |
-| `Refusal`, code 2 | The commander reports that the outcome is unknown, and repeats only a call that its application marked as idempotent, once (R-CALL-13) |
+| `Refusal`, code 2 | A call that is not marked idempotent stays in flight until its reply or the second "reset nonces" event, which ends it with an unknown outcome; a call marked idempotent is repeated once over a new nonce (R-CALL-13) |
 | `RelayRefusal`, `IntroAbort` | A report to the application. The core repeats and executes nothing on them (R-JOIN-11) |
 | `HaltProof`, `DeviceProof` | Nothing: they are verified by the signatures they carry |
 | `BusKeys` | Nothing: it is checked against the bus identifier (R-FMT-9) |
@@ -613,10 +613,12 @@ An unsigned message: a request for one chunk of a stored stream (R-STR-12).
 | 3 | `open_no` | uint | The publication number of the opening publication, 1..2^53 - 2 |
 | 4 | `chunk_no` | uint | 1..`chunks` |
 
-A holder answers on any link with streams, after the hello, to a device to which it serves the
-publication (R-REL-5; a source answers the readers of the channel): with the chunk (Section B.7), or
-with `NotFound`, `what` = 8, if it does not hold it. A reader sends a request that has no answer
-again after every "reset nonces" event (R-STR-12).
+A holder, the source or a relay, answers on any link with streams, after the hello, to a device to
+which it serves the publication and to a valid member with the relay right (R-REL-5): with the chunk
+(Section B.7), or with `NotFound`, `what` = 8, if it does not hold it. The source pushes no chunks. A
+reader or a relay sends a request that has no answer again after every "reset nonces" event; a
+`NotFound` ends only that request, which goes again on another link with streams to a holder
+(R-STR-12).
 
 ## B.6. Calls
 
@@ -891,19 +893,23 @@ Rules:
    (R-STR-12).
 2. An object that replaces its predecessor frees the predecessor first. A join request that still
    does not fit `member_bytes` evicts only join requests of that member, oldest first. Any other
-   object that does not fit evicts that member's own objects in the order of R-REL-4: stored chunks
-   and publications, then join requests, then key requests, then grants, each oldest first. The
-   publications of one channel go lowest number first, whatever their arrival, so a late publication
-   never outlives a newer one of its channel (R-CH-10, R-CH-11). The chunks of a stored stream are
-   evicted with their publication. If nothing of the member is left to
-   evict, or the object alone exceeds `member_bytes`, the object is refused.
+   object that does not fit evicts that member's own objects in the order of R-REL-4: publications
+   with their stored chunks, then join requests, then key requests, then grants, each kind oldest
+   first. Among publications, the one with the lowest arrival counter picks the channel, and the
+   publication of that channel with the lowest number goes, with its chunks; this repeats while
+   needed. Arrival counters are distinct, so the next victim is always one object. An incoming
+   publication whose storing would evict a publication of its own channel with a higher number is
+   refused, so a late publication never outlives a newer one of its channel (R-CH-10, R-CH-11). If
+   nothing of the member is left to evict, or the object alone exceeds `member_bytes`, the object is
+   refused.
 3. When storing an object would take the total of a bus above `bus_bytes`, the relay counts the
    object as stored under its signer and evicts objects of the member that occupies the most, as long
    as that member occupies more than the average of the members that have stored data; on a tie, of
    the member with the smaller identifier. That member's objects go in the full order of rule 2, with
    one exception: when the incoming object is a join request and that member is its signer, only the
    signer's other join requests go, and the join request is refused when none is left, so a join
-   request never evicts its signer's publications (R-JOIN-7). The incoming object itself is never
+   request never evicts its signer's publications (R-JOIN-7). An incoming publication that would evict
+   a publication of its own channel with a higher number is refused here as well. The incoming object itself is never
    evicted in this step: if it is all that is left of the largest member, or if no member is above the average, the object
    is refused. The relay decides the whole step before it changes anything: an object that ends
    refused evicts nothing.
@@ -1010,14 +1016,17 @@ key, or another generation.
    given is not of the algorithm of its own device key. These are the only ways a device concludes by
    itself that an introduction is closed, and both rest on a key it has verified.
 2. An `IntroHello` and an `IntroRequest` carry no fresh value. Replaying either gives the replayer only
-   open objects of the bus, or a second copy of a request for the same device key, which the Root
-   treats as the same request.
-3. An acceptor keeps the introduction key of a pairing code until it holds a valid passport whose
-   device key has the fingerprint of the code, until its application cancels the introduction, until
-   it accepts a root change record of a higher generation than the one the code was given in (the
-   introduction is then closed, rule 1), or until two "reset nonces" events pass with no frame of the
-   introduction between them. It reports the end to its application with the result: admitted,
-   cancelled, closed, or expired. It keeps the join
+   open objects of the bus, or a second copy of a request for the same device key: from the same
+   acceptor it replaces that acceptor's entry at the root device, from another acceptor it is that
+   acceptor's own entry for the same key (R-JOIN-7).
+3. An acceptor keeps the introduction key of a pairing code until its application cancels the
+   introduction, until it accepts a root change record of a higher generation than the one the code
+   was given in (the introduction is then closed, rule 1), or until two "reset nonces" events pass with
+   no frame of the introduction between them. Once it holds a valid passport whose device key has the
+   fingerprint of the code, it forwards no request of the code and reports to its application that the
+   device is admitted, but it still answers `Get` for the bus keys with `IntroHello` and `BusKeys`, so
+   a joiner that rebooted before it verified its passport learns the bus and fetches the passport
+   (R-JOIN-10). It reports the end to its application with the result: cancelled, closed, or expired. It keeps the join
    request it made: a request that equals the one it forwarded is not forwarded again, and a request
    that differs replaces it (R-JOIN-7).
 4. A device keeps its introduction until its own passport verifies or its application withdraws it; a
@@ -1032,8 +1041,9 @@ key, or another generation.
    record, which settles the matter (rule 1).
 6. The Root admits one device key per invitation. A join request whose introduction key is neither an
    open invitation nor admitted with a matching fingerprint is never admitted. The same device key
-   presented again under the same introduction is the same request, and a request for a device key
-   that already holds a valid passport is dropped.
+   presented again under the same introduction by the same acceptor is the same request, and by
+   another acceptor that acceptor's own entry for the key (R-JOIN-7); a request for a device key that
+   already holds a valid passport is dropped.
 7. If the root device itself is the acceptor, it makes the same checks and reports the request without
    a `JoinRequest` on the wire (R-JOIN-11).
 8. A halted acceptor forwards nothing (R-MEM-9). After a root change no invitation is open

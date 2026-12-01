@@ -50,9 +50,10 @@ module inductive {
   // ------------------------------------------------------------------- parts
   // The honest Root of generation g: counters, table, and its last signed
   // checkpoint L. Its table differs from L's only by slots burned after L.
-  // The Root signs checkpoint 1 with the passport of its own device in
-  // slot 1 when it is created; that slot is never revoked, and no other
-  // slot is valid for the same device (R-JOIN-7, R-JOIN-8).
+  // The first checkpoint the Root signs carries the passport of its own
+  // device (in slot 1, or later if the first slots were burned); that slot
+  // is never revoked, and no other slot is valid for the same device
+  // (R-JOIN-7, R-JOIN-8, R-API-2).
   pure def lastOf(h: (int, int) -> Cp, rt: Root, g: int): Cp = if (rt.last == 0) genesis(g, rt.v) else h.get((g, rt.last))
   pure def rootOk(h: (int, int) -> Cp, rs: Set[Rc], rt: Root, g: int): bool =
     if (not(rt.on)) rt == NOROOT and NOSX.forall(no => h.get((g, no)) == NOCP)
@@ -61,9 +62,11 @@ module inductive {
       rt.v == rootVar(g),
       // without the thief no checkpoint is foreign to a Root (rule 0 never fires)
       not(rt.stop), rt.lim == 0, rt.pno == 0,
-      1 <= rt.last, rt.last <= rt.no, rt.no <= MAX_NO, Set(0, 1).contains(rt.inv),
+      0 <= rt.last, rt.last <= rt.no, rt.no <= MAX_NO, Set(0, 1).contains(rt.inv),
       tabOk(rt.tab, g, rt.v, rt.cnt, rt.no),
-      rt.cnt >= 1, rt.tab.get(1).st == 1, rt.tab.get(1).pp.dev == rt.dev,
+      // the first checkpoint the Root signs carries its own device's passport
+      rt.last > 0 implies SLOTSET.exists(s => rt.tab.get(s).st == 1 and rt.tab.get(s).pp.dev == rt.dev),
+      g == 1 implies rt.last > 0,
       SLOTSET.forall(i => SLOTSET.forall(j =>
         (i < j and rt.tab.get(i).st == 1 and rt.tab.get(j).st == 1) implies rt.tab.get(i).pp.dev != rt.tab.get(j).pp.dev)),
       NOSX.forall(no => no > rt.last implies h.get((g, no)) == NOCP),
@@ -132,10 +135,12 @@ module inductive {
       SLOTSET.forall(s => n.cache.get(s) == NOPP
         or (n.cno > 0 and nodeCp.tab.get(s).st == 1 and nodeCp.tab.get(s).pp == n.cache.get(s))),
       n.rcp == Set(), n.rrc == Set(), n.rhp == Set(),
-      // the root device holds the last checkpoint it signed, and its own
-      // passport is the one in slot 1
+      // the root device holds the last checkpoint it signed, and, once there
+      // is one, its own passport is the one its valid slot names
       (rts.get(n.gen).on and rts.get(n.gen).dev == d and rts.get(n.gen).v == n.rv)
-        implies (n.cno == rts.get(n.gen).last and n.tf == 0 and n.own == nodeCp.tab.get(1).pp),
+        implies (n.cno == rts.get(n.gen).last and n.tf == 0
+                 and (n.cno > 0 implies SLOTSET.exists(s => nodeCp.tab.get(s).st == 1 and nodeCp.tab.get(s).pp.dev == d
+                                                           and n.own == nodeCp.tab.get(s).pp))),
     }
   }
 

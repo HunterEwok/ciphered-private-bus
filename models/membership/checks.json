@@ -88,7 +88,8 @@
   },
   "scenarioWitnesses": {
     "witnessRootStop": "rootStopWitnessTest",
-    "witnessCpHalt": "cpHaltWitnessTest"
+    "witnessCpHalt": "cpHaltWitnessTest",
+    "witnessMember": "memberWitnessTest"
   },
   "tinyTail": {
     "file": "inductive.qnt",

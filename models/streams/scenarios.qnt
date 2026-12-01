@@ -84,8 +84,8 @@ module scen {
       .then(relayAsk(1)).then(relayAsk(2)).then(relayAsk(3)).then(relayGet(1, true)).then(relayGet(2, true))
       .then(relayGet(3, true)).then(relayServe)
       .then(fetchStart).then(fetchAsk(1)).then(fetchAsk(2))
-      .then(fetchGet(2, true)).then(fetchGet(1, true)).then(fetchDeliver).then(fetchDeliver)
-      .then(fetchAsk(3)).then(fetchGet(3, true)).then(fetchDeliver)
+      .then(fetchGet(2, true)).then(fetchGet(1, true)).then(fetchDeliver(1)).then(fetchDeliver(2))
+      .then(fetchAsk(3)).then(fetchGet(3, true)).then(fetchDeliver(3))
       .expect(ok and not(fOn) and seen.contains("fetchDone"))
   run fetchDoneWitnessTest = storedTest.expect(not(witnessFetchDone))
   // A data chunk that carries an amount of credit closes the stream.
@@ -108,6 +108,35 @@ module scen {
       .expect(ok and res == 0 and not(pend.get(1)))
       .then(initWith(true, true)).then(cmdCall(2, 2, 0)).then(closeAll("T", "rootChange"))
       .expect(ok and done.get(1) and replies.get(1).code == 0)
+  // After "end" the reader does not take the stream again; a reboot of
+  // the reader forgets the live stream state.
+  run liveEndedTest = liveTest.then(liveTake(true)).fail()
+  run liveRebootTest =
+    initWith(true, true).then(liveOpen).then(liveTake(true)).then(liveSend(false)).then(liveRecv(1, true, true))
+      .then(liveRdReboot).expect(ok and not(rHold) and rHigh == 0 and rHeld == 0)
+  // A reboot of the source ends its live stream for good, even before a
+  // chunk was sent.
+  run liveReopenTest = initWith(true, true).then(liveOpen).then(liveSrcReboot).then(liveOpen).fail()
+  // A reply that opens a stream reaches the commander after its link came
+  // back without streams: the result is delivered, no side opens, the place
+  // is freed.
+  action replyLate = initWith(true, true).then(cmdCall(1, 1, 1)).then(linkNoStreams).then(tgtCall(1, 1, 1)).then(cmdReply(1))
+  run replyNoStreamsTest =
+    replyLate.expect(ok and res == 0 and not(side.get(("C", 1)).open) and seen.contains("replyNoStreams"))
+  run replyNoStreamsWitnessTest = replyNoStreamsTest.expect(not(witnessReplyNoStreams))
+  // A holder answers NotFound: only that request ends, the fetch goes on and
+  // asks again.
+  action fetchNotFound =
+    stored.then(relayAccept(1, true)).then(relayAsk(1)).then(relayAsk(2)).then(relayAsk(3)).then(relayGet(1, true))
+      .then(relayGet(2, true)).then(relayGet(3, true)).then(relayServe).then(fetchStart).then(fetchAsk(1)).then(fetchAsk(2))
+      .then(fetchLost(1, true))
+  run notFoundTest =
+    fetchNotFound.expect(ok and fOn and not(fReq.get(1)) and fReq.get(2) and seen.contains("notFoundHint"))
+      .then(fetchAsk(1)).then(fetchGet(1, true)).then(fetchDeliver(1)).expect(ok and fNext == 2)
+  run notFoundWitnessTest = notFoundTest.expect(not(witnessNotFoundHint))
+  // The link to the holder goes down: its requests end, the fetch goes on.
+  run requestLostTest = fetchNotFound.then(fetchLost(2, false)).expect(ok and fOn and not(fReq.get(2)) and seen.contains("requestLost"))
+  run requestLostWitnessTest = requestLostTest.expect(not(witnessRequestLost))
   action haltPending = initWith(true, true).then(cmdCall(2, 2, 0)).then(closeAll("C", "halt"))
 
   // Probes: each must pass under its mutant and fail on the correct model.
@@ -123,6 +152,12 @@ module scen {
   run orderedReplaceProbe =
     opened(1, 1, 1, 2).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1)).then(recv("T", 1, "C", 1, 1)).then(recv("T", 1, "C", 1, 2))
       .expect(not(orderedNoLoss))
+  // A later chunk is delivered before the next one.
+  run deliverAnyProbe = fetchNotFound.then(fetchGet(2, true)).then(fetchDeliver(2)).expect(not(fetchOrdered))
+  run notfoundEndsProbe = fetchNotFound.expect(not(hintOnly))
+  run openOnReplyProbe = replyLate.expect(not(streamsCarried))
+  // The faulty target sends credit for the commander's lossy direction.
+  run lossyCreditProbe = opened(2, 2, 0, 0).then(faulty(1, 2, 1, 1)).then(recv("C", 1, "T", 1, 1)).expect(not(noLossyCredit))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }
@@ -132,3 +167,7 @@ module scenarios_probe_no_end_reserve { import scen(MUT = "no_end_reserve").* fr
 module scenarios_probe_keep_reserved { import scen(MUT = "keep_reserved").* from "./scenarios" }
 module scenarios_probe_no_credit_check { import scen(MUT = "no_credit_check").* from "./scenarios" }
 module scenarios_probe_ordered_replace { import scen(MUT = "ordered_replace").* from "./scenarios" }
+module scenarios_probe_deliver_any { import scen(MUT = "deliver_any").* from "./scenarios" }
+module scenarios_probe_notfound_ends { import scen(MUT = "notfound_ends").* from "./scenarios" }
+module scenarios_probe_open_on_reply { import scen(MUT = "open_on_reply").* from "./scenarios" }
+module scenarios_probe_lossy_credit { import scen(MUT = "lossy_credit").* from "./scenarios" }

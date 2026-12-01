@@ -126,8 +126,19 @@ module scen {
     init.then(cmdStart("r", 2, false)).then(targetAnswer("r")).then(targetRotate).then(targetRotate).then(cmdLearn("r", 1))
       .then(targetCall("r", 1, 0, true)).then(cmdEpoch("r", 3))
       .expect(ok and call.get(("r", 1)).key == 3 and not(body.get(("r", 1, 1)).sent))
-  // An idle commander drops a Nonce answer.
-  run idleDropsNonceTest = init.then(targetAnswer("a")).expect(ok and cm.get("a").nonce == 0)
+  // An idle commander drops a Nonce answer (Table 12.3).
+  run idleDropsAnswerTest = init.then(targetAnswer("a")).then(cmdLearn("a", 1)).fail()
+  // A claim taken on its own between the first body and a mismatch retry
+  // makes the retry a mismatch retry, not an epoch retry.
+  run claimThenMismatchTest =
+    started("a", 1, true).then(targetRotate).then(cmdClaim("a", 2)).then(targetCall("a", 1, 0, true))
+      .then(targetCall("a", 1, 0, true)).then(cmdMismatch("a", 2)).then(targetCall("a", 1, 1, true))
+      .expect(ok and seen.contains("mismatchRetryExecuted") and not(seen.contains("epochRetryExecuted")))
+  // An idle commander holding the nonce of a reply forgets it at "reset
+  // nonces" (R-CALL-8).
+  run idleDropsNonceTest =
+    executed.then(cmdReply("a", 0)).expect(ok and cm.get("a").ph == 0 and cm.get("a").nonce == 2)
+      .then(cmdReset("a")).expect(ok and cm.get("a").nonce == 0)
 
   // Probes: each must pass under its mutant and fail on the correct model.
   run strictEpochProbe = claimFirst.expect(not(refusalTaken(cm.get("a"), body.get(("a", 1, 0)), 3)))

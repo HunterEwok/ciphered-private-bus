@@ -30,7 +30,12 @@
     "unsub_keeps",
     "publish_marked",
     "clear_keeps_lower",
-    "reboot_keeps_pend"
+    "reboot_keeps_pend",
+    "sub_unchecked",
+    "grant_keeps_old_window",
+    "key_not_persisted",
+    "open_unprompted",
+    "read_lost_keeps"
   ],
   "witnesses": [
     "witnessAccept",
@@ -42,7 +47,8 @@
     "witnessAnswered",
     "witnessNewKey",
     "witnessHigherSeen",
-    "witnessJoinedOpen"
+    "witnessJoinedOpen",
+    "witnessReadRegained"
   ],
   "scenarioProbes": {
     "accept_old_grant": "acceptOldGrantProbe",
@@ -52,9 +58,11 @@
     "late_depth0": "lateDepth0Probe",
     "need_cleared_any": "needClearedProbe",
     "read_unchecked": "readUncheckedProbe",
-    "clear_keeps_lower": "clearKeepsLowerProbe"
+    "clear_keeps_lower": "clearKeepsLowerProbe",
+    "grant_keeps_old_window": "grantKeepsOldWindowProbe"
   },
   "scenarioWitnesses": {
+    "witnessNewKey": "newKeyWitnessTest",
     "witnessRefill": "refillWitnessTest",
     "witnessShrink": "shrinkWitnessTest",
     "witnessLateClear": "lateClearWitnessTest"
@@ -80,14 +88,17 @@
       "stepRecvPub",
       "stepSrcGone",
       "stepSrcBack",
-      "stepRdReboot"
+      "stepRdReboot",
+      "stepRightChange",
+      "stepRdRight"
     ],
     "implied": [
       "Progress"
     ],
     "progressProbes": [
       "probe_reject_equal_gen_ind",
-      "probe_answer_wrong_nonce_ind"
+      "probe_answer_wrong_nonce_ind",
+      "probe_rotate_blocked_ind"
     ]
   }
 }

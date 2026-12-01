@@ -14,11 +14,11 @@ module inductive {
   const I_MAX_ARR: int
   const I_MAX_EV: int
   const I_MUTANT: str
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = I_MAX_ARR, MAX_EV = I_MAX_EV,
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = I_MAX_ARR, MAX_EV = I_MAX_EV,
                MUTANT = I_MUTANT).* from "./relay"
 
   val ARRS = 1.to(MAX_ARR)
-  val TAGS = Set("ownEvict", "busEvict", "refused", "busRefused", "stored", "shrink", "lateKept", "grantReplaced", "proofFound",
+  val TAGS = Set("ownEvict", "busEvict", "busTwice", "refused", "busRefused", "lateRefused", "onlyIncoming", "genPurged", "stored", "shrink", "lateKept", "grantReplaced", "proofFound",
                  "oldGenPurged", "floorPurged", "served", "reqAnswered", "forwarded0", "liveForwarded", "chunkForwarded",
                  "unsignedForwarded", "forwarded", "revokedPurge", "unlisted")
 
@@ -40,22 +40,27 @@ module inductive {
                c: int -> bool, sm: int -> bool, rv: int -> bool, ls: bool, pf: int -> bool, e: int, b: Set[str],
                sn: Set[str]): bool = and {
     0 <= a, a <= MAX_ARR, 0 <= e, e <= MAX_EV,
-    DEVS.forall(x => NOS0.contains(h.get(x)) and DEPTHS.contains(dp.get(x)) and 0.to(MAX_GEN).contains(g.get(x))
-                     and FL0.contains(f.get(x))),
+    CHS.forall(c => NOS0.contains(h.get(c)) and DEPTHS.contains(dp.get(c)) and 0.to(MAX_GEN).contains(g.get(c))
+                    and FL0.contains(f.get(c))),
     SL.forall(k => objOk(k, s.get(k), a)),
+    // rule 4 of Section B.10: arrival numbers are distinct, so the eviction
+    // order is total
+    SL.forall(x => SL.forall(y => (x != y and s.get(x).on and s.get(y).on) implies s.get(x).arr != s.get(y).arr)),
     // R-REL-4: both limits hold
     total(s) <= BUS_BYTES, DEVS.forall(x => use(s, x) <= MEMBER_BYTES),
     // R-REL-6: nothing from or for a revoked device, no link to it, and a
     // relay without the relay right holds nothing and has no link
-    SL.forall(k => s.get(k).on implies (not(rv.get(k._2)) and (k._1 == "j" or k._1 == "p" or not(rv.get(k._3))))),
+    SL.forall(k => s.get(k).on implies not(rv.get(payer(k)) or rv.get(other(k)))),
     DEVS.forall(x => c.get(x) implies (not(rv.get(x)) and ls)),
     not(ls) implies SL.forall(k => not(s.get(k).on)),
     // R-MEM-19: nothing from or for a stopped source, and no link to it
-    SL.forall(k => s.get(k).on implies not(pf.get(k._2) or (k._1 != "j" and k._1 != "p" and pf.get(k._3)))),
+    SL.forall(k => s.get(k).on implies not(pf.get(payer(k)) or pf.get(other(k)))),
     DEVS.forall(x => c.get(x) implies not(pf.get(x))),
-    // R-CH-10, R-CH-11: at most as many publications as the governing depth,
-    // none above the newest
-    DEVS.forall(x => held(s, x).size() <= dp.get(x) and held(s, x).forall(n => n <= h.get(x) and n >= f.get(x))),
+    // R-CH-9, R-CH-10, R-CH-11: at most as many publications as the governing
+    // depth, none above the newest, none below the floor, and, once the
+    // channel has a grant, none of another generation
+    CHS.forall(c => held(s, c).size() <= dp.get(c)
+                    and held(s, c).forall(n => n <= h.get(c) and n >= f.get(c) and (g.get(c) == 0 or s.get(("p", c, n)).gen == g.get(c)))),
     b == Set(), sn.subseteq(TAGS),
   }
   val IndInv = indInvOf(st, hi, dep, kg, fl, arr, conn, strm, revoked, listed, proof, ev, broken, seen)
@@ -76,19 +81,33 @@ module inductive {
   action ind_stepUnlist = stepUnlist
   action ind_stepReboot = stepReboot
 
-  // A10 for relays: an object of a member that, after the member phase
-  // has evicted the member's own objects in order, fits its own limit and
-  // stays within its equal share of the bus is stored, whatever the other
-  // members hold: the bus phase finds the victims it needs among the
-  // members above the average. `place` stores exactly when `decide` says
-  // so, given a free arrival number; the arrival counter is bounded, so a
-  // relay at the bound is outside the claim.
-  def progressOf(who: int, sz: int): bool = {
-    val s1 = memberStep(memberStep(st, who, sz, false), who, sz, false)
-    (listed and not(revoked.get(who)) and not(proof.get(who)) and arr < MAX_ARR and use(s1, who) + sz <= MEMBER_BYTES
-     and (use(s1, who) + sz) * members(s1, who, sz) <= BUS_BYTES) implies decide(st, who, sz, false).ok
+  // A10 for relays: an object of a member that may store, that fits its
+  // own limit once the member phase has evicted what it may evict (for a
+  // join request: the member's other objects leave room for it), and whose
+  // member stays within its equal share of the bus even at its limit, is
+  // stored, whatever the other members hold: the member phase finds its own
+  // victims and the bus phase finds the victims it needs among the members
+  // above the average. The premise reads only the store before the step. A
+  // replacing object frees its predecessor first; a publication is newer
+  // than every held one of its channel (a late one may be refused). `place`
+  // stores exactly when `decide` says so, given a free arrival number; the
+  // arrival counter is bounded, so a relay at the bound is outside the claim.
+  pure def min2(a: int, b: int): int = if (a < b) a else b
+  pure def nonJoin(s: (str, int, int) -> Obj, x: int): int =
+    SL.fold(0, (acc, k) => if (s.get(k).on and payer(k) == x and k._1 != "j") acc + s.get(k).size else acc)
+  def progressOf(k: (str, int, int), sz: int): bool = {
+    val pm = payer(k)
+    val s0 = st.set(k, NOOBJ)
+    val jn = k._1 == "j"
+    val ownOk = if (jn) nonJoin(s0, pm) + sz <= MEMBER_BYTES else sz <= MEMBER_BYTES
+    val capped = min2(use(s0, pm) + sz, MEMBER_BYTES)
+    (listed and not(revoked.get(pm)) and not(proof.get(pm)) and arr < MAX_ARR and ownOk
+     and capped * members(s0, pm, sz) <= BUS_BYTES) implies decide(s0, k, sz, jn).ok
   }
-  val Progress = DEVS.forall(who => SIZES.forall(sz => progressOf(who, sz)))
+  val Progress = and {
+    PSL.forall(k => held(st, k._2).forall(n => n < k._3) implies SIZES.forall(sz => progressOf(k, sz))),
+    GSL.union(QSL).union(JSL).forall(k => progressOf(k, 1)),
+  }
 
   // ------------------------------------------- an arbitrary state of IndInv
   action indInit = {
@@ -109,10 +128,10 @@ module inductive {
                               nonce: oNonce.get(k), com: oCom.get(k) }
       else if (k._1 == "q") { ...NOOBJ, on: true, arr: oArr.get(k), size: 1, nonce: oQNonce.get(k) }
       else { ...NOOBJ, on: true, arr: oArr.get(k), size: 1 })
-    nondet h = setOfMaps(DEVS, NOS0).oneOf()
-    nondet dp = setOfMaps(DEVS, DEPTHS).oneOf()
-    nondet g = setOfMaps(DEVS, 0.to(MAX_GEN)).oneOf()
-    nondet f = setOfMaps(DEVS, FL0).oneOf()
+    nondet h = setOfMaps(CHS, NOS0).oneOf()
+    nondet dp = setOfMaps(CHS, DEPTHS).oneOf()
+    nondet g = setOfMaps(CHS, 0.to(MAX_GEN)).oneOf()
+    nondet f = setOfMaps(CHS, FL0).oneOf()
     nondet a = 0.to(MAX_ARR).oneOf()
     nondet c = setOfMaps(DEVS, Set(false, true)).oneOf()
     nondet sm = setOfMaps(DEVS, Set(false, true)).oneOf()
@@ -132,3 +151,4 @@ module inductive {
 module tiny_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "none").* from "./inductive" }
 module small_ind { import inductive(I_MAX_ARR = 12, I_MAX_EV = 3, I_MUTANT = "none").* from "./inductive" }
 module probe_refuse_early_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "refuse_early").* from "./inductive" }
+module probe_member_no_evict_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "member_no_evict").* from "./inductive" }

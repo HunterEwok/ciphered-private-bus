@@ -42,7 +42,15 @@
     "amount_unchecked",
     "stale_first",
     "no_end_reserve",
-    "keep_reserved"
+    "keep_reserved",
+    "deliver_any",
+    "notfound_ends",
+    "open_on_reply",
+    "lossy_credit",
+    "live_end_keeps",
+    "retake_ended",
+    "reopen_live",
+    "close_keeps_high"
   ],
   "witnesses": [
     "witnessOpened",
@@ -60,7 +68,11 @@
     "witnessFetchDone",
     "witnessRelayServed",
     "witnessCallEnded",
-    "witnessSidClash"
+    "witnessSidClash",
+    "witnessReplyNoStreams",
+    "witnessNotFoundHint",
+    "witnessRequestLost",
+    "witnessLiveRdReboot"
   ],
   "scenarioProbes": {
     "amount_unchecked": "amountUncheckedProbe",
@@ -68,11 +80,18 @@
     "no_end_reserve": "noEndReserveProbe",
     "keep_reserved": "keepReservedProbe",
     "no_credit_check": "noCreditCheckProbe",
-    "ordered_replace": "orderedReplaceProbe"
+    "ordered_replace": "orderedReplaceProbe",
+    "deliver_any": "deliverAnyProbe",
+    "notfound_ends": "notfoundEndsProbe",
+    "open_on_reply": "openOnReplyProbe",
+    "lossy_credit": "lossyCreditProbe"
   },
   "scenarioWitnesses": {
     "witnessReplaced": "replacedWitnessTest",
-    "witnessFetchDone": "fetchDoneWitnessTest"
+    "witnessFetchDone": "fetchDoneWitnessTest",
+    "witnessReplyNoStreams": "replyNoStreamsWitnessTest",
+    "witnessNotFoundHint": "notFoundWitnessTest",
+    "witnessRequestLost": "requestLostWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",

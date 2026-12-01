@@ -101,12 +101,36 @@ module scen {
       .then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 1)).then(cpTo("b", 1, 3, 1)).then(ppTo("b", 1, 3, 3))
       .expect(isMember("b", nv("b")))
-      .then(rootChange(1, "a"))
+      .then(rootChange(2, "a")).then(rootAdmit(2, "a", 1))
+      .expect(isMember("a", nv("a")) and nv("a").cp.no == 1)
       .then(deliverRc("b", { gen: 2, v: 1, rk: "a" }))
       .expect(nv("b").gen == 2 and nv("b").cp.no == 0 and nv("b").own.gen == 1 and not(isMember("b", nv("b"))))
       .then(stealRc(2))
       .then(deliverRc("b", { gen: 2, v: 2, rk: "x" }))
       .expect(ok and nv("b").halt.kind == "rc")
+
+  // A power loss between accepting the root change record and issuing the
+  // first checkpoint (R-API-2, R-MEM-15): the burned number and slot are
+  // not used again; Complete repeated issues the root device's passport in
+  // slot 2 with checkpoint 2.
+  run rootChangePowerLossTest =
+    init
+      .then(rootChange(2, "a"))
+      .expect(ok and nv("a").gen == 2 and nv("a").cp.no == 0 and roots.get(2).last == 0)
+      .then(rootBurn(2, true)).then(restart("a")).then(rootAdmit(2, "a", 1))
+      .expect(ok and isMember("a", nv("a")) and nv("a").cp.no == 2 and nv("a").own.slot == 2
+              and hist.get((2, 2)).pno == 0)
+  // Before its own passport the Root issues nothing else.
+  run rootStartsWithOwnTest =
+    init.then(rootChange(2, "a"))
+      .then(rootAdmit(2, "b", 1)).fail()
+  // A stolen recovery key moves the root device to a generation the honest
+  // owner never made; the owner's next record skips it (R-API-2).
+  run rootSkipsStolenGenTest =
+    init.then(stealRc(2)).then(deliverRc("a", { gen: 2, v: 2, rk: "x" }))
+      .expect(nv("a").gen == 2 and nv("a").rv == 2)
+      .then(rootChange(3, "a")).then(rootAdmit(3, "a", 1))
+      .expect(ok and nv("a").gen == 3 and isMember("a", nv("a")))
 
   // ------------------------------------------------------------ the thief
   // Two checkpoints with one number halt (rule 10' i).
@@ -328,6 +352,7 @@ module scen {
 
   // rule 0 is reachable (needs the thief, so witnessed by a scenario)
   run rootStopWitnessTest = rootSeesThiefTest.expect(not(witnessRootStop))
+  run memberWitnessTest = joinInOrderTest.expect(not(witnessMember))
   run cpHaltWitnessTest = thiefSameNumberTest.expect(not(witnessCpHalt))
 
   // Rule 10' for a lower checkpoint: the node holds honest 3 = (2, 3]; the

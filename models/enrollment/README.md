@@ -65,6 +65,7 @@ introductions, requests and admissions from every state of `IndInv`, not only fr
 | `asSigned` | R-JOIN-11 | P4: an honest device's passport carries exactly the presence key and name it signed |
 | `oneInvite` | R-JOIN-9 | one invitation admits one device key |
 | `invGen` | R-JOIN-9 | A2: an invitation admits only in the generation it was made for |
+| `withdrawnClosed` | R-JOIN-9 | a withdrawn invitation never admits as an invitation |
 | `onePassport` | R-JOIN-7, rule 6 of B.11 | a device key holds at most one passport |
 | `keptIntro` | R-JOIN-10, rules 4 and 5 of B.11 | A10: an introduction ends only by a new one, the device's own passport, a root change record of a higher generation, a reboot of a joiner with a code, or the device cancelling it; never by an abort or anything else the adversary sends |
 | `ownEvict` | R-JOIN-7 | P14: a member's requests evict only its own at the root device |
@@ -97,6 +98,7 @@ Probes, each expected to violate `safety`:
 | `no_fingerprint_compare` | The root device admits a code's request without comparing the fingerprint |
 | `sig_key_only` | The root device does not verify the device's own signature |
 | `keep_invite` | An admission leaves the invitation open |
+| `withdraw_keeps` | A withdrawal leaves the invitation open |
 | `old_invite` | A root change leaves the invitations open, and they are admitted in the new generation |
 | `no_member_drop` | A request for a key that holds a valid passport is kept and admitted |
 | `evict_any` | A full queue evicts another member's request |
@@ -158,14 +160,20 @@ What a green run of this model does and does not show:
   the membership model's. Here a root change is one event that moves the generation; the passports of
   the past generation stop counting (their reissue to candidates is a membership step), and no
   invitation stays open.
-- An acceptor may lag behind the Root. Its IntroHello may carry an older generation; the device's
-  request is then dropped by the root device, and the root change record closes the introduction
-  (rule 1), so the device starts a new one. It may forward an invitation of the current generation that
-  the Root has already withdrawn or used; that request takes one of the acceptor's own places in the
-  queue until the owner declines it or a newer request of the same acceptor evicts it, and it is never
-  admitted as an invitation. For a pairing code the acceptor's generation is the Root's: a root change
-  erases the codes it holds (R-MEM-12), and it drops a code once it holds the passport of the code's
-  device (rule 3). The order of an acceptor's checks and its abort codes (step 5 of Section B.11) only
+- The honest member `a` may lag behind the Root; the root device `r` never does. An IntroHello of
+  `a` may carry an older generation: the device then takes no sealing key claim under it, so it
+  sends no request, and the root change record closes the introduction (rule 1), so the device
+  starts a new one (scenario `staleHelloTest`). `a` may forward an invitation of the current
+  generation that the Root has already withdrawn or used; that request takes one of `a`'s own places
+  in the queue until the owner declines it or a newer request of `a` evicts it, and it is never
+  admitted as an invitation. `r` forwards only an open invitation, and its IntroHello carries the
+  current generation. When `a` checks a request under a pairing code, it checks the code against the
+  generation the code was given in, which is the Root's: a root change erases the codes it holds
+  (R-MEM-12). A member that holds the passport of the code's device forwards no request under the
+  code but still answers the device's IntroHello, so a device admitted by a code that rebooted before
+  its passport verified fetches its passport (rule 3, scenario `rebootedCodeJoinerTest`); the model
+  lets the member keep the code after it answered, which only adds IntroHellos the device already
+  accepts. The order of an acceptor's checks and its abort codes (step 5 of Section B.11) only
   choose which hint the device reports; an abort is a hint the device keeps its introduction through
   (rule 5), as it does with the adversary's.
 - The acceptor's own store of join requests and its quota at a relay belong to the relay model; here a
@@ -192,7 +200,7 @@ What a green run of this model does and does not show:
 | R-JOIN-6 | for a code, the root device admits only the key whose fingerprint the owner gave | `intended`; probe `no_fingerprint_compare`; scenario `codeReadByAdversaryTest` |
 | R-JOIN-7 | the root device keeps one entry per (introduction key, device key, member), a bounded number per member; a repeat from the same member replaces its entry; a new one evicts the same member's; admitting a key drops all its entries | `forward`, `admit`; `ownEvict`, `queueBound`, `decidedOnce`; probes `evict_any`, `no_bound`, `admit_keeps_others`, `evict_new_ind`; scenarios `evictTest`, `twoAcceptorsTest` |
 | R-JOIN-7 | a request for a key that holds a valid passport is dropped | `rootOk`, `admitOk`; `onePassport`; probe `no_member_drop` |
-| R-JOIN-9 | an invitation is listed open, withdrawn by the owner, closed by the admission; none is open after a root change | `invite`, `cancelInv`, `admit`, `rootChange`; `oneInvite`, `invGen`; probes `keep_invite`, `old_invite`; scenarios `invitationTest`, `copiedInvitationTest`, `withdrawTest` |
+| R-JOIN-9 | an invitation is listed open, withdrawn by the owner, closed by the admission; none is open after a root change | `invite`, `cancelInv`, `admit`, `rootChange`; `oneInvite`, `invGen`, `withdrawnClosed`; probes `keep_invite`, `withdraw_keeps`, `old_invite`; scenarios `invitationTest`, `copiedInvitationTest`, `withdrawTest` |
 | R-JOIN-10 | the device keeps its introduction through aborts and NotFound, seals again to a newer claim, sends again, and erases the introduction when its own passport verifies; the application may cancel it | `abort`, `claim`, `sendReq`, `deliverPp`, `cancelIntro`; `keptIntro`, `ppInIntro`; probes `close_on_abort`, `pp_any`; `Progress`; probe `no_reseal_ind` |
 | R-JOIN-10 | a reboot ends a code and keeps an invitation with its generation; the claim is not kept | `restart`; `keptIntro`, `restartForgetsEp`; probes `reboot_drops_invite`, `restart_keeps_ep`; scenario `restartInviteTest` |
 | R-JOIN-2 | the device takes an IntroHello only signed with its code, and the claim only under the generation it learned | `hello`, `claim`; `genFromHolder`, `claimOfGen`; probes `hello_no_auth`, `claim_any_gen` |

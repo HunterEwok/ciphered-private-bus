@@ -30,11 +30,13 @@
 //   and root change records are the membership model's; here a root change
 //   is one event that moves the generation, and the passports of the past
 //   generation stop counting (their reissue is a membership step).
-// - An acceptor may lag behind the Root: its IntroHello may carry any
-//   generation up to the current one, and it may forward an invitation of
-//   the current generation that the Root has already cancelled or used. For
-//   a pairing code its copy of the generation is the Root's: a root change
-//   erases the codes it holds (R-MEM-12). The order of an acceptor's checks
+// - The member `a` may lag behind the Root, the root device `r` never: an
+//   IntroHello of `a` may carry any generation up to the current one (the
+//   device then takes no claim and the root change record closes its
+//   introduction), and `a` may forward an invitation of the current
+//   generation that the Root has already cancelled or used. A code is
+//   checked against the generation it was given in, the Root's: a root
+//   change erases the codes it holds (R-MEM-12). The order of an acceptor's checks
 //   and its abort codes (step 5 of Section B.11) only choose which hint the
 //   device reports; an abort changes nothing here (rule 5).
 // - The acceptor's own store of join requests and its quota at a relay
@@ -79,7 +81,7 @@ module enrollment {
   // the Root of generation `gen`, placed into `dev`); `open`: listed among
   // the open invitations of the Root's checkpoint; `used`: ghost, it has
   // admitted a key; `adv`: the adversary holds a copy (N10).
-  type Ik = { kind: str, dev: str, gen: int, open: bool, used: bool, adv: bool }
+  type Ik = { kind: str, dev: str, gen: int, open: bool, used: bool, wd: bool, adv: bool }
   // An introduction request as the Root opens it.
   type Req = { key: str, ik: int, gen: int, ep: int, pres: str, name: str }
   // A request waiting for the owner on the root device, by (introduction
@@ -91,7 +93,7 @@ module enrollment {
   type Pp = { on: bool, pres: str, name: str, ik: int, inv: bool, fp: str, via: str }
 
   val NODEV: Dev = { ik: 0, gen: 0, ep: 0, mem: false }
-  val NOIK: Ik = { kind: "", dev: "", gen: 0, open: false, used: false, adv: false }
+  val NOIK: Ik = { kind: "", dev: "", gen: 0, open: false, used: false, wd: false, adv: false }
   val NOQ: Q = { on: false, pres: "", name: "" }
   val NOPP: Pp = { on: false, pres: "", name: "", ik: 0, inv: false, fp: "", via: "" }
 
@@ -121,13 +123,15 @@ module enrollment {
   // An honest acceptor's checks (R-JOIN-11, step 5 and rule 3 of Section
   // B.11): the generation, the signature of the introduction key, and that
   // it holds the introduction: an invitation of the current generation (a
-  // lagging acceptor may still list one the Root cancelled or used), or a
+  // lagging member may still list one the Root cancelled or used; the root
+  // device lists only open ones), or a
   // code given to it in the current generation whose device does not yet
-  // hold a passport (it drops the code when it holds the matching passport).
+  // hold a passport (under a code whose device holds a passport it forwards
+  // nothing, and only answers the IntroHello, rule 3).
   def accChecks(acc: str, r: Req, honest: bool): bool = and {
     r.gen == gen, introSig(r, honest),
     val k = iks.get(r.ik)
-    if (k.kind == "inv") k.gen == gen
+    if (k.kind == "inv") k.gen == gen and (acc != "r" or k.open)
     else k.kind == "code" and codeAt.get((r.ik, acc)) == gen and not(pp.get(k.dev).on),
   }
   // What the acceptor does; the compromised member forwards anything. The
@@ -138,7 +142,7 @@ module enrollment {
     acc == BAD or MUTANT == "acc_unchecked" or and {
       r.gen == gen, introSig(r, honest),
       val k = iks.get(r.ik)
-      if (k.kind == "inv") k.gen == gen
+      if (k.kind == "inv") k.gen == gen and (acc != "r" or k.open)
       else and {
         k.kind == "code",
         if (MUTANT == "rc_keeps_code") codeAt.get((r.ik, acc)) != 0 else codeAt.get((r.ik, acc)) == gen,
@@ -254,10 +258,11 @@ module enrollment {
       dv.set(d, { ...NODEV, ik: i, gen: iks.get(i).gen }), sent, rq, pp, Set(d), Set(), Set()),
   }
   // The owner withdraws an open invitation: the next checkpoint no longer
-  // lists it (R-JOIN-9, withdraw_invitation).
+  // lists it (R-JOIN-9, withdraw_invitation). The ghost wd records the
+  // withdrawal; the mutant withdraw_keeps leaves the invitation open.
   action cancelInv(i: int): bool = all {
     iks.get(i).open,
-    commit(gen, ep, ikNext, iks.setBy(i, k => { ...k, open: false }), codeAt, dv, sent, rq, pp, Set(), Set(),
+    commit(gen, ep, ikNext, iks.setBy(i, k => { ...k, open: MUTANT == "withdraw_keeps", wd: true }), codeAt, dv, sent, rq, pp, Set(), Set(),
       Set("invWithdrawn")),
   }
   // The adversary obtains a copy of an introduction: an invitation copied on
@@ -278,8 +283,8 @@ module enrollment {
     all {
       x.ik != 0, iks.get(x.ik).kind == "code", x.gen == 0,
       if (fromAdv) iks.get(x.ik).adv or MUTANT == "hello_no_auth"
-      else (g <= gen and HACCS.exists(a => codeAt.get((x.ik, a)) != 0)),
-      keep(dv.set(d, onHello(x, g)), Set(), Set(), if (g < gen) Set("staleHello") else Set()),
+      else ((g == gen and codeAt.get((x.ik, "r")) != 0) or (g <= gen and codeAt.get((x.ik, "a")) != 0)),
+      keep(dv.set(d, onHello(x, g)), Set(), Set(), if (g < gen and not(fromAdv)) Set("staleHello") else Set()),
     }
   }
   // The device receives the sealing key claim of the root device of the
@@ -382,6 +387,7 @@ module enrollment {
       .union(if (not(asInv) and fp != k) Set("intended") else Set())
       .union(if (JOINERS.contains(k) and (q.pres != presOf(k) or q.name != k)) Set("asSigned") else Set())
       .union(if (asInv and ik.used) Set("oneInvite") else Set())
+      .union(if (asInv and ik.wd) Set("withdrawnClosed") else Set())
       .union(if (asInv and ik.gen != gen) Set("invGen") else Set())
       .union(if (pp.get(k).on) Set("onePassport") else Set())
     all {
@@ -499,6 +505,8 @@ module enrollment {
   val oneInvite = not(broken.contains("oneInvite"))
   // A2, R-JOIN-9: an invitation admits only in its own generation.
   val invGen = not(broken.contains("invGen"))
+  // R-JOIN-9: a withdrawn invitation never admits as an invitation.
+  val withdrawnClosed = not(broken.contains("withdrawnClosed"))
   // R-JOIN-7, rule 6: a device key holds at most one passport.
   val onePassport = not(broken.contains("onePassport"))
   // A10, R-JOIN-10: an introduction ends only by a new one, the device's own
@@ -539,7 +547,7 @@ module enrollment {
   val decidedOnce = RQK.forall(x => rq.get(x).on implies not(pp.get(x._2).on))
 
   val safety = and {
-    intended, asSigned, oneInvite, invGen, onePassport, keptIntro, ownEvict, acceptorChecks, claimOfGen, ppInIntro,
+    intended, asSigned, oneInvite, invGen, withdrawnClosed, onePassport, keptIntro, ownEvict, acceptorChecks, claimOfGen, ppInIntro,
     restartForgetsEp, rootOnly, advNeedsCopy, genFromHolder, queueBound, decidedOnce,
   }
 

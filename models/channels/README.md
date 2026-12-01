@@ -15,12 +15,12 @@ branch of its step. [Abstractions](#abstractions) lists every abstraction.
 
 | Instance | Devices | Keys | Numbers | Depth | Block | Requests per reader | Purpose |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `small` | `a`, `b` (late), `n` (no read right) | 3 | 5 | 0..2 | 2 | 2 | Simulator in CI, witnesses |
+| `small` | `a`, `b` (late), `n` (no read right at the start) | 3 | 5 | 0..2 | 2 | 2 | Simulator in CI, witnesses |
 | `tiny` | as `small` | 2 | 4 | 0..2 | 2 | 1 | Simulator in CI, TLC |
 | `probe_*` | as `small` | | | | | | One deliberate defect each; `safety` must fail (R-VER-2) |
 
 The initial state chooses whether the channel has configured readers or is open, so every instance
-covers both. The inductive instances `tiny_ind` and `small_ind` have the sizes of `tiny` and `small`.
+covers both. In every instance the read right of each device may change twice (`MAX_RCH` = 2: taken away and given back). The inductive instances `tiny_ind` and `small_ind` have the sizes of `tiny` and `small`.
 
 ### Why `small` is large enough
 
@@ -32,7 +32,10 @@ relates at most the following roles at the same time, and `small` holds a copy o
 - three devices: a reader that leaves while it keeps running with what it holds (`rotateOnRemove`), a
   late device that joins once and in an open channel is a reader at once (`newReaderNew`, witness
   `witnessJoinedOpen`), and a device without the read right (`grantsToReaders`, `noReadNoKey`, probes
-  `grant_no_read`, `read_unchecked`). Two readers with the read right are what `grantBeforePublish` needs: granting one
+  `grant_no_read`, `read_unchecked`). The read right of any device may be taken away and given back
+  (`MAX_RCH` = 2 changes per device): a reader that loses it erases its key and keeps its record, and
+  given it back reads under the current key (`noReadNoKey`, probe `read_lost_keeps`, witness
+  `witnessReadRegained`, scenario `readRegainedTest`). Two readers with the read right are what `grantBeforePublish` needs: granting one
   must not take the other off the list still to be granted. No property relates more than two
   readers;
 - three keys: a key, its rotation after a removal, and a second rotation, so that a grant of a lower
@@ -68,8 +71,10 @@ block or a trim. The proof covers these from every state of `IndInv`, not only f
 | `freshAnswer` | R-CH-16 | N7: the grant that ends a key request carries a floor not below the source's floor when the request was made |
 | `noMarkedPublish` | R-CH-5 | the source publishes nothing while it has no key or the mark is set |
 | `rebootDropsPend` | R-CORE-5, Table 12.1 | a reboot of a reader drops its pending key request |
+| `keyPersisted` | R-CORE-5, Table 12.1 | a reboot of the source keeps the channel key it holds |
+| `openAnswersOnly` | R-CH-5, R-CH-6 | in an open channel the source grants only in answer to a key request |
 | `retention` | R-CH-7, R-CH-9, R-CH-10, R-CH-11 | at most `depth` retained publications, all in the window and under the key held, none of depth 0, none below a retained clearing publication |
-| `noReadNoKey` | R-CH-13 | a device without the read right never holds a key |
+| `noReadNoKey` | R-CH-13, Table 12.1 | a device whose own passport has no read right holds no key, nothing retained and no pending request |
 | `srcErase` | R-CH-13 | a reader at which the source is not valid holds no key, nothing retained and no pending request |
 | `subscribedOnly` | R-CH-17 | a reader that is not subscribed holds no channel record: no key, numbers, floor, depth, request or due key |
 | `keyDue` | R-CH-9, R-CH-16 | a reader that saw a generation above the key it was last granted keeps its key due until a grant of that generation, across a replayed older grant and a reboot |
@@ -111,12 +116,19 @@ Probes, each expected to violate `safety`:
 | `publish_marked` | The source publishes while the mark is set |
 | `clear_keeps_lower` | A clearing publication keeps the lower ones |
 | `reboot_keeps_pend` | A reader's reboot keeps the pending key request |
+| `sub_unchecked` | A reader accepts a grant for a channel it has not subscribed to |
+| `grant_keeps_old_window` | A grant of a new key keeps what was retained under the old one, without the floor |
+| `key_not_persisted` | A reboot of the source loses its channel key |
+| `open_unprompted` | In an open channel the source grants without a key request |
+| `read_lost_keeps` | A reader that loses the read right keeps its key and what it retains |
 
 `accept_old_grant`, `refill_moves_high`, `no_trim`, `floor_stays`, `late_depth0`, `need_cleared_any`,
-`clear_keeps_lower` and `read_unchecked` need a specific sequence and are checked by fixed scenarios in
+`clear_keeps_lower`, `read_unchecked` and `grant_keeps_old_window` need a specific sequence and are checked by fixed scenarios in
 [`scenarios.qnt`](scenarios.qnt). `read_unchecked` removes both checks, the source's and the reader's,
 since the honest source never sends a grant the reader's own check could catch; the scenario shows that
-`noReadNoKey` then fails.
+`noReadNoKey` then fails. A new key's floor lies above every number of the old key, so the floor alone
+already empties the old window; `grant_keeps_old_window` keeps the old window and skips the floor, and
+the scenario shows that `retention` then fails.
 
 Probes of `Progress`, each expected to violate it from the inductive invariant:
 
@@ -124,10 +136,13 @@ Probes of `Progress`, each expected to violate it from the inductive invariant:
 | --- | --- |
 | `probe_reject_equal_gen_ind` | A reader rejects a grant of its own generation and key, so an answer never ends its request |
 | `probe_answer_wrong_nonce_ind` | The source answers a key request without its nonce |
+| `probe_rotate_blocked_ind` | The source cannot make a new key while the channel is marked |
 
 The witnesses show that acceptance, refill, a late clearing publication, a clearing publication, a
 shrinking depth, a rotation after a removal, an answered request, a new key accepted, a publication of
-a higher key seen, and a late member reading an open channel are reachable. The scenarios also show a
+a higher key seen by a reader holding a key, a late member reading an open channel, and a reader
+given the read right back are reachable; the witness of a new key accepted is reached by the scenario
+`newKeyTest`, the others by the simulator. The scenarios also show a
 new key emptying the window, an open channel answering a late member, the source becoming invalid
 and valid again, a late publication trimmed at once and not accepted again, a key made due by a newer
 publication staying due across a replayed older grant and a reboot until the new key's answer, and a
@@ -150,8 +165,9 @@ What a green run of this model does and does not show:
 - One source and one channel (see above). Membership is two facts: a device is a valid member with the
   read right under the source's checkpoint (it leaves once, a late device joins once), and the source
   is valid at a reader (it may stop and start being valid). The membership model proves how these
-  facts change. Which devices lack the read right is fixed for a run: a device reissued with or
-  without the right is a second device, whose arrival or removal is a join or a leave.
+  facts change. The read right of a device may change on the same device, learned by the source and
+  by the reader each at its own time (`rightChange`, `rdRight`), so the reader's record survives the
+  change as it does on a real device.
 - Whether the channel is open or has configured readers is fixed for a run and drawn at the start, so
   every instance covers both. Switching between the two (`set_readers`) goes through the same mark as
   adding or removing a configured reader, which the model covers.
@@ -174,10 +190,10 @@ What a green run of this model does and does not show:
 | R-CH-5 | the mark on a removal, a reader no longer valid, a configured reader added or removed, or the application's ask; persisted | `leave`, `cfgAdd`, `cfgRemove`, `newKey`; `rotateOnRemove`, `newReaderNew`; probes `no_rotate_on_remove`, `add_no_rotate`, `mark_not_persisted` |
 | R-CH-5 | while the mark is set the source grants and publishes nothing under the marked key | guards in `grantTo`, `publish`; `noMarkedGrant`, `noMarkedPublish`; probes `grant_marked`, `publish_marked` |
 | R-CH-5 | the new key is granted to every configured reader at once; the list is persisted | `rotate`, `toGrant`; `grantBeforePublish`; probes `publish_before_grant`, `grant_list_not_persisted` |
-| R-CH-5 | in an open channel the new key goes to each reader when its key request arrives | guard in `grantTo` (nonce of a request); scenario `openJoinTest` |
+| R-CH-5 | in an open channel the new key goes to each reader when its key request arrives | guard in `grantTo` (nonce of a request); `openAnswersOnly`; probe `open_unprompted`; scenario `openJoinTest` |
 | R-CH-5 | a new key starts a new window; holders drop what is below its floor | `rotate` (the source's window), `onGrant`; scenario `newKeyTest` |
 | R-CH-6 | an added configured reader gets only the new key; in an open channel a late member gets the current key | `newReaderNew`; probe `add_no_rotate`; witness `witnessJoinedOpen` |
-| R-CH-7 | a reader erases the previous key and its window on a grant of a higher generation | `onGrant`; `retention` |
+| R-CH-7 | a reader erases the previous key and its window on a grant of a higher generation | `onGrant`; `retention`; probe `grant_keeps_old_window` |
 | R-CH-8 | the generation and the number increase strictly; numbers reserved in blocks | `uniqueKeys`, `uniqueNumbers`; probes `gen_not_persisted`, `no_block_skip` |
 | R-CH-9 | a grant only with a generation not below the reader's; at equal generation the same key | `grantOk`; `freshness`; probe `accept_old_grant` |
 | R-CH-9 | the floor starts at the first grant's, rises with a higher grant floor and when publications leave; a reboot does not move it | `onGrant`, `onNew`, `onLate`, `rdReboot`; `windowFloor`; probe `floor_stays`; scenario `floorAfterEvictionTest` |
@@ -185,11 +201,12 @@ What a green run of this model does and does not show:
 | R-CH-9 | a publication of a higher key makes the key request due; the generation is persisted and only a grant of it ends that | `recvPub`, `onGrant`, `rdReboot`; `keyDue`; probe `need_cleared_any`; witness `witnessHigherSeen`; scenario `keyDueTest` |
 | R-CH-9 | the values survive reboots and the source's invalidity | `rdReboot`, `srcGone`; probe `high_not_persisted`; scenario `srcGoneTest` |
 | R-CH-10 | the depth of the latest publication governs; a clearing publication clears the lower ones and is retained | `onNew`, `onLate`; `retention`; probes `no_trim`, `clear_keeps_lower`; scenarios `shrinkTest`, `lateClearTest` |
-| R-CH-13 | grants only to valid members with the read right; a recipient without the right rejects; when the source is not valid, keys, window and requests are erased, the values stay | `grantsToReaders`, `noReadNoKey`, `srcErase`; probes `grant_removed`, `grant_no_read`, `read_unchecked`, `src_gone_keeps` |
-| R-CH-16 | a key request stays pending until a grant with its nonce; the answer's floor is fresh | `request`, `onGrant`; `freshAnswer`; probe `any_answer`; `Progress`; probes `reject_equal_gen_ind`, `answer_wrong_nonce_ind` |
+| R-CH-13 | grants only to valid members with the read right; a recipient without the right rejects; when the source is not valid, keys, window and requests are erased, the values stay | `grantsToReaders`, `noReadNoKey`, `srcErase`, `subscribedOnly`; probes `grant_removed`, `grant_no_read`, `read_unchecked`, `src_gone_keeps`, `sub_unchecked` |
+| R-CH-13 | a node whose own passport loses the read right erases its keys, window and requests, the values and the subscription stay; with the right again it asks anew and reads what is retained under the current key | `rightChange`, `rdRight`; `noReadNoKey`; probe `read_lost_keeps`; witness `witnessReadRegained`; scenario `readRegainedTest` |
+| R-CH-16 | a key request stays pending until a grant with its nonce, which alone ends it; the answer's floor is fresh | `request`, `onGrant`; `freshAnswer`; probe `any_answer`; scenario `unpromptedKeepsRequestTest`; `Progress`; probes `reject_equal_gen_ind`, `answer_wrong_nonce_ind`, `rotate_blocked_ind` |
 | R-CH-16 | the pending request is not persisted; a reader whose key is due asks again after a reboot | `rdReboot`; `rebootDropsPend`; probe `reboot_keeps_pend`; scenario `rebootPendTest` |
 | R-CH-17 | grants only for a subscribed channel; unsubscribing erases the key and the record | `grantOk`, `unsubscribe`; `subscribedOnly`; probe `unsub_keeps` |
-| R-CORE-5 | the source keeps its channel key across a reboot (Table 12.1) | `srcReboot` |
+| R-CORE-5 | the source keeps its channel key across a reboot (Table 12.1) | `srcReboot`; `keyPersisted`; probe `key_not_persisted` |
 
 ## Inductive invariant
 

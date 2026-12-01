@@ -20,7 +20,13 @@ abstraction.
 | Adversary | `x` | reorders, drops and replays every record; may be admitted as a member; with `THIEF` holds the root key of generation `THIEF_GEN`; with `STOLEN_RC` signs a second root change record of every later generation |
 
 The Root of generation 1 holds its own passport in slot 1 and signs checkpoint 1 when the bus is
-created; the Root of a later generation does the same when its root change completes (R-JOIN-8).
+created. A root change is two events, as Complete is (R-API-2): the root device accepts the record
+and moves to the new generation with an empty table, and later issues its own passport with the
+first checkpoint of the generation. A power loss between them may burn a number or a slot
+(R-MEM-15); the passport then takes the next slot and the checkpoint the next number, and the Root
+signs nothing else before it (scenarios `rootChangePowerLossTest`, `rootStartsWithOwnTest`). The
+owner's record may skip a generation the honest owner never made, such as one a stolen recovery key
+moved the root device to (scenario `rootSkipsStolenGenTest`).
 
 Every property relates at most the Root and two nodes at the same time:
 
@@ -45,7 +51,7 @@ inductive invariant, not only reachable ones.
 | --- | --- | --- |
 | Generations | 3 | a root change record of generation 2, then 3, and a node that skips from 1 to 3; two records of one generation (stolen recovery key) |
 | Root devices of later generations | `a`, `b` | the Roots of generations 2 and 3 on different devices, so that a device that was a Root becomes an ordinary node of the next generation |
-| Generation of the stolen root key | 1 (`thief`), 2 (`thief_small`) | a Root created with the bus, and a Root created by root change, whose first checkpoint comes with the root change |
+| Generation of the stolen root key | 1 (`thief`), 2 (`thief_small`) | a Root created with the bus, and a Root created by root change, whose first checkpoint comes in a later event |
 | Checkpoint numbers | 0..4 | a number burned by a power loss of the Root (a range with a gap); two checkpoints out of order; a fork at one number followed by two honest checkpoints, the lag of the P8 boundary |
 | Slots, page size | 4, 2 | slots of `r`, `a`, `b` and one burned slot; two pages, so that a rising target keeps one staged page and drops the other |
 | Versions | 1..3 | admission, a change of rights, and a revocation of the same slot: the illegal transitions of rule 10 (a version that falls, a higher version with a "last changed" that does not rise, a revoked entry that changes) |
@@ -72,7 +78,7 @@ is taken (the variable `broken`).
 | `currentGeneration` | A2 | a node holds only records of its generation |
 | `rcHaltErased` | R-MEM-13 | a node halted on two root change records of its generation holds none of that generation's state, whichever way it learned of them |
 | `liveRootHolds` | R-API-2, R-MEM-13 | the root device of a generation holds it with the Root's variant, is halted in it, or has moved past it |
-| `rootHasPassport` | R-JOIN-8, R-MEM-17 | the root device, while it holds its generation unhalted, holds a valid passport of its own |
+| `rootHasPassport` | R-JOIN-8, R-MEM-17, R-API-2 | the root device, once its Root has signed a checkpoint, while its Root is not stopped by rule 0 and it holds its generation unhalted, holds a valid passport of its own |
 | `oneSlotPerDevice` | R-JOIN-7 | the Root's table gives a device at most one valid slot |
 | `rootHonest` | rule 9, rule 10 | honest checkpoints never overlap and never make an illegal slot change |
 | `revokedForever` | P5 | a slot revoked at or below a node's honest checkpoint is revoked there |
@@ -105,13 +111,13 @@ and taking it lowers a rank that is 0 only when the node holds it.
 A node holding a checkpoint T = (tp, t] of a second signer of the root key (a thief, or an honest
 Root restored from an older state) halts when the first honest checkpoint H = (hp, h] that reaches
 it has hp <= t: the ranges overlap, or H names t as its previous one with another chain. When the
-node has skipped an honest number in (t, h), only the slot changes are compared, and the fork is
-not noticed when T changed only the invitations, or changed only slots that the honest Root
-changed at least twice after tp (the version and "last changed" in H are then above T's whatever
-T wrote, including a thief that kept the version). Always noticed: a revocation, a higher slot
-count, an equal version with other content, a lower version. The node then holds the honest
-table. The order of arrival does not matter: a node that holds H and is shown T compares the same
-pair (scenario `lowerForkTest`, probe `no_lower_check`). Scenarios `inviteForkLag1Test`, `inviteForkLag2Test`, `slotTwiceLag2Test`.
+node has skipped an honest number in (t, h), only the slot entries are compared, and the fork is
+not noticed when T changed only the invitations, or changed only slots whose version and "last
+changed" in H are both above T's: one honest change of the slot after tp suffices when T kept the
+version, two when T raised it. Always noticed: a revocation, a higher slot count, an equal version
+with other content, a lower version. The node then holds the honest table. The order of arrival
+does not matter: a node that holds H and is shown T compares the two whole tables, as a node that
+holds T does when it accepts H (scenario `lowerForkTest`, probe `no_lower_check`). Scenarios `inviteForkLag1Test`, `inviteForkLag2Test`, `slotTwiceLag2Test`.
 
 A restored Root halts by rule 0 as soon as it is shown a newer checkpoint of its key, in every
 order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopyMeetsLowerTest`.
@@ -127,8 +133,8 @@ order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopy
   accepted), `restart_rollback` (a power loss rolls the checkpoint back), `root_revive` (a revoked slot is changed
   again), `root_adopts` (the Root accepts a foreign checkpoint), `rc_halt_keeps` (a halt on two
   root change records keeps the generation's state), `rc_no_gen_check` (a root change completes
-  at a device that already holds the new generation), `root_no_passport` (the root device has no
-  passport of its own), `admit_twice` (a device gets a second valid slot), `restart_keeps_cache`,
+  at a device that already holds the new generation), `root_no_passport` (the Root signs checkpoints
+  without a passport of its own device), `admit_twice` (a device gets a second valid slot), `restart_keeps_cache`,
   `keep_cache_on_gen` (the cache survives a generation change), `no_lower_check` (a lower
   checkpoint is not compared for a fork), `unhalt` (a second proof lifts a halt), `sign_same_no`
   (the Root signs twice under one number). `ignore_ver`, `skip_impossible` and `no_lower_check` are
@@ -136,7 +142,7 @@ order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopy
   under the defect and fail on the model; the others by the simulator.
 - Witnesses, each a behaviour that must be reachable: `witnessAccept`, `witnessHalt`,
   `witnessRootChanged`, `witnessBurn`, `witnessObtained` (a target obtained by pages),
-  `witnessRevokedHeld`, `witnessMember`, `witnessRootStop` (scenario `rootStopWitnessTest`),
+  `witnessRevokedHeld`, `witnessMember` (scenario `memberWitnessTest`), `witnessRootStop` (scenario `rootStopWitnessTest`),
   `witnessCpHalt` (a halt by rule 10', scenario `cpHaltWitnessTest`).
 - [`inductive.qnt`](inductive.qnt): the inductive invariant without the thief, three obligations,
   the step split into its branches (`ind_<branch>`, one job each); the thief's branches and rule 0

@@ -25,11 +25,12 @@
 // - Membership is reduced to two facts the source and each reader know: a
 //   device is a valid member under the source's checkpoint (it leaves once,
 //   a late device joins once), and the source is valid at a reader (it may
-//   stop and start being valid, R-CH-13). A device without the read right
-//   has it never; each device leaves at most once and a late device joins
-//   at most once, so a device that is reissued with or without the read
-//   right is a second device. A removed device keeps running with what it
-//   holds.
+//   stop and start being valid, R-CH-13). A device's read right may be
+//   taken away and given back (R-MEM-4): the source learns it under its
+//   checkpoint and the reader under its own, each at its own time, and the
+//   reader keeps its channel record across the change (rightChange,
+//   rdRight). Each device leaves at most once and a late device joins at
+//   most once. A removed device keeps running with what it holds.
 // - Whether the channel is open or has configured readers is fixed for a
 //   run (both are drawn at the start); switching between the two goes
 //   through the same mark as adding or removing a configured reader.
@@ -49,7 +50,8 @@
 module channels {
   // ---------------------------------------------------------------- parameters
   const DEVICES: Set[str]   // devices other than the source
-  const NO_READ: Set[str]   // devices whose passport has no read right
+  const NO_READ: Set[str]   // devices whose passport has no read right at the start
+  const MAX_RCH: int        // changes of one device's read right in a run
   const LATE: Set[str]      // devices that start outside the members and may join once
   const MAX_KID: int        // keys made in a run
   const MAX_NO: int         // highest publication number
@@ -87,11 +89,12 @@ module channels {
   // the pending request (its nonce, 0 none; not persisted) and the requests
   // made so far; whether it has no valid key, and the generation of the
   // publication that made its key invalid (persisted, 0 none).
-  type Rd = { sub: bool, srcOk: bool, kid: int, lastKid: int, hiGen: int, hiNo: int, floor: int, depth: int,
+  // rr: the read right in the reader's own passport under its checkpoint.
+  type Rd = { sub: bool, srcOk: bool, rr: bool, kid: int, lastKid: int, hiGen: int, hiNo: int, floor: int, depth: int,
               pend: int, cnt: int, need: bool, needGen: int }
 
   val NOPUB: Pub = { made: false, kid: 0, depth: 0, empty: false }
-  val NORD: Rd = { sub: false, srcOk: true, kid: 0, lastKid: 0, hiGen: 0, hiNo: 0, floor: 0, depth: 0, pend: 0, cnt: 0, need: false, needGen: 0 }
+  val NORD: Rd = { sub: false, srcOk: true, rr: true, kid: 0, lastKid: 0, hiGen: 0, hiNo: 0, floor: 0, depth: 0, pend: 0, cnt: 0, need: false, needGen: 0 }
 
   // ----------------------------------------------------------------- variables
   var openCh: bool                   // the channel has no configured readers (R-CH-6); fixed in a run
@@ -103,6 +106,8 @@ module channels {
   var kidGen: int -> int             // ghost: generation of each key made
   var kidFirst: int -> int           // ghost: first publication number under each key
   var valid: str -> bool             // valid members under the source's checkpoint
+  var rr: str -> bool                // the read right under the source's checkpoint
+  var rch: str -> int                // ghost: changes of the read right so far
   var cfg: str -> bool               // configured readers (unused in an open channel)
   var addKid: str -> int             // ghost: keys made when the device was configured
   var joined: str -> bool            // ghost: a late device joined
@@ -151,7 +156,7 @@ module channels {
   def sFloor: int = minOf(srcRet, src.nextNo)
   // A reader of the channel at the source: a valid member with the read
   // right, configured unless the channel is open (R-CH-6, R-CH-13).
-  def readable(d: str): bool = valid.get(d) and not(NO_READ.contains(d)) and (openCh or cfg.get(d))
+  def readable(d: str): bool = valid.get(d) and rr.get(d) and (openCh or cfg.get(d))
   def mustRotate: bool = not(src.keyOk) or src.mark
   def grantedAny(k: int, d: str): bool = FLOORS.exists(f => NONCES.exists(n => grants.get((k, d, f, n))))
   // The nonce the source puts into the grant that answers request n.
@@ -165,7 +170,7 @@ module channels {
     val x = rd.get(d)
     val g = kidGen.get(k)
     and {
-      x.sub, x.srcOk, not(NO_READ.contains(d)) or MUTANT == "read_unchecked",
+      x.sub or MUTANT == "sub_unchecked", x.srcOk, x.rr or MUTANT == "read_unchecked",
       g > x.hiGen or (g == x.hiGen and k == x.lastKid and MUTANT != "reject_equal_gen") or MUTANT == "accept_old_grant",
     }
   }
@@ -175,16 +180,23 @@ module channels {
   // below the one that made the held key invalid gives a valid key, and with
   // the nonce of the pending request it answers it (R-CH-9, R-CH-16); an
   // older grant, replayed or answering the request before a rotation, leaves
-  // the key due. The mutant need_cleared_any lets any accepted grant do it.
+  // the key due; so does any grant that does not carry the nonce of the
+  // pending request, unprompted or answering an earlier one (R-CH-16). The
+  // mutant need_cleared_any lets any accepted grant end the request. A new
+  // key's floor lies above every number of the old key, so the floor alone
+  // already empties the old window; the mutant grant_keeps_old_window keeps
+  // the old window and skips the floor.
   type GOut = { x: Rd, r: int -> bool }
   def onGrant(d: str, k: int, f: int, n: int): GOut = {
     val x = rd.get(d)
-    val keep = if (k == x.kid) NOS.mapBy(y => ret.get((d, y))) else NONE
+    val keep = if (k == x.kid or MUTANT == "grant_keeps_old_window") NOS.mapBy(y => ret.get((d, y))) else NONE
     val fl = max(x.floor, f)
-    val ok = kidGen.get(k) >= x.needGen or MUTANT == "need_cleared_any"
-    { x: { ...x, kid: k, lastKid: k, hiGen: kidGen.get(k), floor: fl, need: if (ok) false else x.need,
-           pend: if ((n != 0 and n == x.pend and ok) or MUTANT == "any_answer") 0 else x.pend },
-      r: NOS.mapBy(y => keep.get(y) and y >= fl) }
+    val ok = kidGen.get(k) >= x.needGen
+    val answers = n != 0 and n == x.pend and ok
+    { x: { ...x, kid: k, lastKid: k, hiGen: kidGen.get(k), floor: fl,
+           need: if (answers or MUTANT == "need_cleared_any") false else x.need,
+           pend: if (answers or MUTANT == "any_answer") 0 else x.pend },
+      r: NOS.mapBy(y => keep.get(y) and (y >= fl or MUTANT == "grant_keeps_old_window")) }
   }
 
   // ------------------------------------------------------------------ commit
@@ -208,7 +220,7 @@ module channels {
     })
     all {
       openCh' = o, src' = s, srcRet' = sr, toGrant' = tg, atRot' = ar, made' = m, kidGen' = kg, kidFirst' = kf,
-      valid' = v, cfg' = c, addKid' = ak, joined' = j, pubs' = p, grants' = gr, reqs' = rq, reqFloor' = rf,
+      valid' = v, rr' = rr, rch' = rch, cfg' = c, addKid' = ak, joined' = j, pubs' = p, grants' = gr, reqs' = rq, reqFloor' = rf,
       rd' = r2, ret' = rt2,
       broken' = broken.union(bad).union(probs), seen' = seen.union(tags),
     }
@@ -259,8 +271,11 @@ module channels {
   // A new key (R-CH-5, R-CH-8): the generation rises and is persisted, the
   // mark is cleared, the window starts empty, and the configured readers are
   // to be granted it before the next publication.
+  // The source may make a new key whenever keys remain in the run; the
+  // mutant rotate_blocked forbids it while the channel is marked.
+  def rotateOk: bool = made < MAX_KID and not(MUTANT == "rotate_blocked" and src.mark)
   action rotate: bool = all {
-    made < MAX_KID,
+    rotateOk,
     val k = made + 1
     val g = src.gen + 1
     val reused = KIDS.exists(i => i <= made and kidGen.get(i) >= g)
@@ -285,9 +300,9 @@ module channels {
     not(src.mark) or MUTANT == "grant_marked",
     readable(d)
       // a device granted an earlier key that left or was removed from the configured readers
-      or (MUTANT == "grant_removed" and not(NO_READ.contains(d)) and KIDS.exists(k => k <= made and grantedAny(k, d)))
-      or ((MUTANT == "grant_no_read" or MUTANT == "read_unchecked") and NO_READ.contains(d)),
-    if (n == 0) not(openCh) else reqs.get((d, n)),
+      or (MUTANT == "grant_removed" and rr.get(d) and KIDS.exists(k => k <= made and grantedAny(k, d)))
+      or ((MUTANT == "grant_no_read" or MUTANT == "read_unchecked") and not(rr.get(d))),
+    if (n == 0) (not(openCh) or MUTANT == "open_unprompted") else reqs.get((d, n)),
   }
   action grantTo(d: str, n: int): bool = all {
     grantGuard(d, n),
@@ -295,6 +310,7 @@ module channels {
       .union(if (not(readable(d))) Set("grantsToReaders") else Set())
       .union(if (src.mark) Set("noMarkedGrant") else Set())
       .union(if (not(openCh) and src.kid <= addKid.get(d)) Set("newReaderNew") else Set())
+      .union(if (openCh and n == 0) Set("openAnswersOnly") else Set())
     srcStep(src, srcRet, toGrant.set(d, false), atRot, made, kidGen, kidFirst, valid, cfg, addKid, joined, pubs,
       grants.set((src.kid, d, sFloor, answerNonce(n)), true), bad, Set()),
   }
@@ -324,18 +340,21 @@ module channels {
   // the next block.
   action srcReboot(keepRet: bool): bool = {
     val start = if (MUTANT == "no_block_skip") max(1, src.reserved - BLOCK + 1) else src.reserved + 1
-    srcStep({ ...src, gen: if (MUTANT == "gen_not_persisted" and src.gen > 0) src.gen - 1 else src.gen,
-              mark: src.mark and MUTANT != "mark_not_persisted",
-              nextNo: max(start, 1) },
+    val s2 = { ...src, gen: if (MUTANT == "gen_not_persisted" and src.gen > 0) src.gen - 1 else src.gen,
+               keyOk: src.keyOk and MUTANT != "key_not_persisted",
+               mark: src.mark and MUTANT != "mark_not_persisted",
+               nextNo: max(start, 1) }
+    srcStep(s2,
       if (keepRet) srcRet else NONE, if (MUTANT == "grant_list_not_persisted") DEVICES.mapBy(x => false) else toGrant,
-      atRot, made, kidGen, kidFirst, valid, cfg, addKid, joined, pubs, grants, Set(), Set())
+      atRot, made, kidGen, kidFirst, valid, cfg, addKid, joined, pubs, grants,
+      if (src.keyOk and not(s2.keyOk)) Set("keyPersisted") else Set(), Set())
   }
 
   // ------------------------------------------------------------------ readers
   // The application subscribes: the reader sends a key request (R-CH-17).
   action subscribe(d: str): bool = all {
     not(rd.get(d).sub),
-    rdStep(d, { ...NORD, sub: true, srcOk: rd.get(d).srcOk, cnt: rd.get(d).cnt, need: true }, NONE, reqs, reqFloor, false,
+    rdStep(d, { ...NORD, sub: true, srcOk: rd.get(d).srcOk, rr: rd.get(d).rr, cnt: rd.get(d).cnt, need: rd.get(d).rr }, NONE, reqs, reqFloor, false,
       Set(), Set()),
   }
   // The application unsubscribes: the key and the channel record are erased.
@@ -344,7 +363,7 @@ module channels {
     rd.get(d).sub,
     if (MUTANT == "unsub_keeps")
       rdStep(d, { ...rd.get(d), sub: false }, NOS.mapBy(y => ret.get((d, y))), reqs, reqFloor, true, Set(), Set())
-    else rdStep(d, { ...NORD, srcOk: rd.get(d).srcOk, cnt: rd.get(d).cnt }, NONE, reqs, reqFloor, true, Set(), Set()),
+    else rdStep(d, { ...NORD, srcOk: rd.get(d).srcOk, rr: rd.get(d).rr, cnt: rd.get(d).cnt }, NONE, reqs, reqFloor, true, Set(), Set()),
   }
   // A reader without a valid key sends a key request; it stays pending until
   // a grant with its nonce arrives (R-CH-16).
@@ -352,7 +371,7 @@ module channels {
     val x = rd.get(d)
     val n = x.cnt + 1
     all {
-      x.sub, x.srcOk, x.need, x.pend == 0, x.cnt < MAX_REQ,
+      x.sub, x.srcOk, x.rr, x.need, x.pend == 0, x.cnt < MAX_REQ,
       rdStep(d, { ...x, pend: n, cnt: n }, NOS.mapBy(y => ret.get((d, y))), reqs.set((d, n), true),
         reqFloor.set((d, n), sFloor), false, Set(), Set()),
     }
@@ -399,7 +418,8 @@ module channels {
                       .union(if (not(w.r.get(no)) and no >= w.floor) Set("windowFloor") else Set()),
           Set(if (p.empty) "lateClear" else "refill"))
       } else if (x.sub and x.srcOk and p.kid != x.kid and kidGen.get(p.kid) > max(x.hiGen, x.needGen))
-        rdStep(d, { ...x, need: true, needGen: kidGen.get(p.kid) }, r, reqs, reqFloor, false, Set(), Set("higherSeen"))
+        rdStep(d, { ...x, need: true, needGen: kidGen.get(p.kid) }, r, reqs, reqFloor, false, Set(),
+          if (x.kid != 0) Set("higherSeen") else Set())
       else rdStep(d, x, r, reqs, reqFloor, false, Set(), Set()),
     }
   }
@@ -417,7 +437,39 @@ module channels {
   // The source is valid at the reader again: it sends its key request anew.
   action srcBack(d: str): bool = {
     val x = rd.get(d)
-    all { not(x.srcOk), rdStep(d, { ...x, srcOk: true, need: x.sub }, NOS.mapBy(y => ret.get((d, y))), reqs, reqFloor, false, Set(), Set()) }
+    all { not(x.srcOk), rdStep(d, { ...x, srcOk: true, need: x.sub and x.rr }, NOS.mapBy(y => ret.get((d, y))), reqs, reqFloor, false, Set(), Set()) }
+  }
+  // The Root reissues a device's passport with or without the read right
+  // (R-MEM-4); the source learns it under its checkpoint. Losing the right
+  // marks the channel in the same event, as a removal does (R-CH-5).
+  action rightChange(d: str): bool = {
+    val on = not(rr.get(d))
+    val s2 = { ...src, mark: src.mark or (not(on) and src.gen > 0 and MUTANT != "no_rotate_on_remove") }
+    all {
+      rch.get(d) < MAX_RCH,
+      openCh' = openCh, src' = s2, srcRet' = srcRet, toGrant' = toGrant, atRot' = atRot, made' = made, kidGen' = kidGen,
+      kidFirst' = kidFirst, valid' = valid, rr' = rr.set(d, on), rch' = rch.set(d, rch.get(d) + 1), cfg' = cfg,
+      addKid' = addKid, joined' = joined, pubs' = pubs, grants' = grants, reqs' = reqs, reqFloor' = reqFloor,
+      rd' = rd, ret' = ret, broken' = broken, seen' = seen.union(Set(if (on) "readGiven" else "readTaken")),
+    }
+  }
+  // The reader accepts the checkpoint with its reissued passport. Without
+  // the read right it erases, in the same event, its channel key, what it
+  // retains, and its pending request; the numbers, the floor and the
+  // subscription stay. With the right again it sends its key request anew
+  // (R-CH-13, R-CH-16, Table 12.1). The mutant read_lost_keeps keeps them.
+  action rdRight(d: str): bool = {
+    val x = rd.get(d)
+    val on = rr.get(d)
+    all {
+      x.rr != on,
+      if (not(on) and MUTANT != "read_lost_keeps")
+        rdStep(d, { ...x, rr: false, kid: 0, pend: 0, need: false }, NONE, reqs, reqFloor, true, Set(), Set())
+      else if (not(on))
+        rdStep(d, { ...x, rr: false }, NOS.mapBy(y => ret.get((d, y))), reqs, reqFloor, false, Set(), Set())
+      else rdStep(d, { ...x, rr: true, need: x.sub and x.srcOk }, NOS.mapBy(y => ret.get((d, y))), reqs, reqFloor, false,
+             Set(), if (x.sub and x.lastKid != 0) Set("readRegained") else Set()),
+    }
   }
   // A reboot of a reader (R-CH-9, R-CH-11, R-CORE-5, Table 12.1): the key,
   // the numbers, the floor and the generation that made the key invalid
@@ -442,11 +494,12 @@ module channels {
       toGrant' = DEVICES.mapBy(d => false), atRot' = DEVICES.mapBy(d => false),
       made' = 0, kidGen' = KIDS.mapBy(k => 0), kidFirst' = KIDS.mapBy(k => 0),
       valid' = DEVICES.mapBy(d => not(LATE.contains(d))),
+      rr' = DEVICES.mapBy(d => not(NO_READ.contains(d))), rch' = DEVICES.mapBy(d => 0),
       cfg' = DEVICES.mapBy(d => false), addKid' = DEVICES.mapBy(d => 0), joined' = DEVICES.mapBy(d => false),
       pubs' = NOS.mapBy(x => NOPUB),
       grants' = GKEYS.mapBy(x => false),
       reqs' = RKEYS.mapBy(x => false), reqFloor' = RKEYS.mapBy(x => 0),
-      rd' = DEVICES.mapBy(d => NORD),
+      rd' = DEVICES.mapBy(d => { ...NORD, rr: not(NO_READ.contains(d)) }),
       ret' = RETK.mapBy(x => false),
       broken' = Set(), seen' = Set(),
     }
@@ -473,10 +526,13 @@ module channels {
   action stepSrcGone = { nondet d = DEVICES.oneOf() srcGone(d) }
   action stepSrcBack = { nondet d = DEVICES.oneOf() srcBack(d) }
   action stepRdReboot = { nondet d = DEVICES.oneOf() nondet k = Set(false, true).oneOf() rdReboot(d, k) }
+  action stepRightChange = { nondet d = DEVICES.oneOf() rightChange(d) }
+  action stepRdRight = { nondet d = DEVICES.oneOf() rdRight(d) }
 
   action step = any {
     stepLeave, stepJoin, stepCfgAdd, stepCfgRemove, stepRotate, stepNewKey, stepGrant, stepPublish, stepSrcReboot,
     stepSubscribe, stepUnsubscribe, stepRequest, stepRecvGrant, stepRecvPub, stepSrcGone, stepSrcBack, stepRdReboot,
+    stepRightChange, stepRdRight,
   }
 
   // ---------------------------------------------------------------- invariants
@@ -494,6 +550,8 @@ module channels {
   val freshAnswer = not(broken.contains("freshAnswer"))               // N7, R-CH-16
   val noMarkedPublish = not(broken.contains("noMarkedPublish"))       // R-CH-5
   val rebootDropsPend = not(broken.contains("rebootDropsPend"))       // R-CORE-5, Table 12.1
+  val keyPersisted = not(broken.contains("keyPersisted"))             // R-CORE-5, Table 12.1
+  val openAnswersOnly = not(broken.contains("openAnswersOnly"))       // R-CH-5, R-CH-6
 
   // R-CH-9, R-CH-10, R-CH-11: a reader retains at most `depth` publications,
   // all in its window [floor, highest] and under the key it holds (R-CH-7),
@@ -507,25 +565,27 @@ module channels {
       r.forall(c => pubs.get(c).empty implies r.forall(y => y >= c)),
     }
   })
-  // R-CH-13: a device without the read right never holds a key; a reader at
-  // which the source is not valid holds no key, nothing retained, and no
-  // pending request.
-  val noReadNoKey = NO_READ.forall(d => rd.get(d).kid == 0)
+  // R-CH-13: a device whose own passport has no read right holds no key,
+  // nothing retained, and no pending request; neither does a reader at
+  // which the source is not valid.
+  val noReadNoKey = DEVICES.forall(d => not(rd.get(d).rr) implies
+    (rd.get(d).kid == 0 and rd.get(d).pend == 0 and NOS.forall(y => not(ret.get((d, y))))))
   val srcErase = DEVICES.forall(d => not(rd.get(d).srcOk) implies
     (rd.get(d).kid == 0 and rd.get(d).pend == 0 and NOS.forall(y => not(ret.get((d, y))))))
   // R-CH-17: a reader that is not subscribed holds no channel record.
   val subscribedOnly = DEVICES.forall(d => not(rd.get(d).sub) implies
-    (rd.get(d) == { ...NORD, srcOk: rd.get(d).srcOk, cnt: rd.get(d).cnt } and NOS.forall(y => not(ret.get((d, y))))))
+    (rd.get(d) == { ...NORD, srcOk: rd.get(d).srcOk, rr: rd.get(d).rr, cnt: rd.get(d).cnt } and NOS.forall(y => not(ret.get((d, y))))))
   // R-CH-9, R-CH-16: a reader that saw a generation above the key it was
-  // last granted keeps its key due until a grant of that generation.
+  // last granted keeps its key due, while it holds the read right, until a
+  // grant of that generation answers its request.
   val keyDue = DEVICES.forall(d => {
     val x = rd.get(d)
-    (x.sub and x.srcOk and x.needGen > x.hiGen) implies x.need
+    (x.sub and x.srcOk and x.rr and x.needGen > x.hiGen) implies x.need
   })
 
   val safety = freshness and windowFloor and uniqueNumbers and uniqueKeys and rotateOnRemove and grantsToReaders
     and noMarkedGrant and grantBeforePublish and newReaderNew and acceptUnderHeldKey and freshAnswer
-    and noMarkedPublish and rebootDropsPend and retention and noReadNoKey and srcErase and subscribedOnly and keyDue
+    and noMarkedPublish and rebootDropsPend and keyPersisted and openAnswersOnly and retention and noReadNoKey and srcErase and subscribedOnly and keyDue
 
   // ------------------------------------------------- non-vacuity witnesses
   // Each witness is expected to be VIOLATED: the behaviour is reachable.
@@ -539,4 +599,5 @@ module channels {
   val witnessNewKey = not(seen.contains("newKeyAccepted"))
   val witnessHigherSeen = not(seen.contains("higherSeen"))
   val witnessJoinedOpen = not(seen.contains("joinedOpenRead"))
+  val witnessReadRegained = not(seen.contains("readRegained"))
 }

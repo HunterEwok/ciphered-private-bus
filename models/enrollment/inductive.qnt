@@ -29,10 +29,10 @@ module inductive {
   // An introduction key below ikNext is made, above it untouched.
   pure def ikOk(k: Ik, i: int, n: int, g: int): bool =
     if (i > n) k == NOIK
-    else if (k.kind == "code") and { JOINERS.contains(k.dev), k.gen == 0, not(k.open), not(k.used) }
+    else if (k.kind == "code") and { JOINERS.contains(k.dev), k.gen == 0, not(k.open), not(k.used), not(k.wd) }
     else and {
       k.kind == "inv", k.dev == "" or JOINERS.contains(k.dev), 1 <= k.gen, k.gen <= g,
-      k.open implies (k.gen == g and not(k.used)),
+      k.open implies (k.gen == g and not(k.used) and not(k.wd)),
     }
   // A device's introduction: a code it made or an invitation placed into
   // it; the generation it learned is the current one or below unless the
@@ -189,8 +189,9 @@ module inductive {
     nondet kOpen = setOfMaps(IKS, Set(false, true)).oneOf()
     nondet kUsed = setOfMaps(IKS, Set(false, true)).oneOf()
     nondet kAdv = setOfMaps(IKS, Set(false, true)).oneOf()
+    nondet kWd = setOfMaps(IKS, Set(false, true)).oneOf()
     val ks = IKS.mapBy(i => if (i > n) NOIK else
-      { kind: kKind.get(i), dev: kDev.get(i), gen: kGen.get(i), open: kOpen.get(i), used: kUsed.get(i), adv: kAdv.get(i) })
+      { kind: kKind.get(i), dev: kDev.get(i), gen: kGen.get(i), open: kOpen.get(i), used: kUsed.get(i), wd: kWd.get(i), adv: kAdv.get(i) })
     nondet ca = setOfMaps(CAK, GENS0).oneOf()
     nondet dIk = setOfMaps(JOINERS, IKS0).oneOf()
     nondet dGen = setOfMaps(JOINERS, GENS0).oneOf()

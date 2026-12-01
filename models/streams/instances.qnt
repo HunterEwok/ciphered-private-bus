@@ -45,3 +45,11 @@ module probe_linkdown_keeps { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO =
 module probe_rc_keeps { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "rc_keeps").* from "./streams" }
 module probe_live_stale { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "live_stale").* from "./streams" }
 module probe_store_without_streams { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "store_without_streams").* from "./streams" }
+module probe_deliver_any { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "deliver_any").* from "./streams" }
+module probe_notfound_ends { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "notfound_ends").* from "./streams" }
+module probe_open_on_reply { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "open_on_reply").* from "./streams" }
+module probe_lossy_credit { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "lossy_credit").* from "./streams" }
+module probe_live_end_keeps { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "live_end_keeps").* from "./streams" }
+module probe_retake_ended { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "retake_ended").* from "./streams" }
+module probe_reopen_live { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "reopen_live").* from "./streams" }
+module probe_close_keeps_high { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "close_keeps_high").* from "./streams" }

@@ -9,6 +9,7 @@
     "no_fingerprint_compare",
     "sig_key_only",
     "keep_invite",
+    "withdraw_keeps",
     "old_invite",
     "no_member_drop",
     "evict_any",

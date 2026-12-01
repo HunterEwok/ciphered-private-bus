@@ -15,7 +15,7 @@ module inductive {
   const I_MAX_NO: int
   const I_MAX_REQ: int
   const I_MUTANT: str
-  import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = I_MAX_KID, MAX_NO = I_MAX_NO,
+  import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), MAX_RCH = 2, LATE = Set("b"), MAX_KID = I_MAX_KID, MAX_NO = I_MAX_NO,
                   MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = I_MAX_REQ, MUTANT = I_MUTANT).* from "./channels"
 
   // ------------------------------------------------------------ bounded types
@@ -25,7 +25,7 @@ module inductive {
   val FLOORS0 = 0.to(MAX_NO + BLOCK)
   val CNTS = 0.to(MAX_REQ)
   val TAGS = Set("joined", "rotateAfterRemove", "answered", "clear", "grant", "newKeyAccepted", "accept", "shrink",
-                 "lateClear", "refill", "higherSeen", "joinedOpenRead")
+                 "lateClear", "refill", "higherSeen", "joinedOpenRead", "readGiven", "readTaken", "readRegained")
 
   // Keys: key i has generation i, keys are made in order, and the first
   // number under each is not below the one before.
@@ -45,11 +45,11 @@ module inductive {
       p.kid < m implies no < kf.get(p.kid + 1),
     }
 
-  def rdblOf(o: bool, v: str -> bool, c: str -> bool, d: str): bool = v.get(d) and not(NO_READ.contains(d)) and (o or c.get(d))
+  def rdblOf(o: bool, v: str -> bool, rrs: str -> bool, c: str -> bool, d: str): bool = v.get(d) and rrs.get(d) and (o or c.get(d))
   def gAnyOf(gr: (int, str, int, int) -> bool, k: int, d: str): bool = FLOORS.exists(f => NONCES.exists(n => gr.get((k, d, f, n))))
 
   def indInvOf(o: bool, s: Src, sr: int -> bool, tg: str -> bool, ar: str -> bool, m: int, kg: int -> int, kf: int -> int,
-               v: str -> bool, c: str -> bool, ak: str -> int, j: str -> bool, p: int -> Pub,
+               v: str -> bool, rrs: str -> bool, rc: str -> int, c: str -> bool, ak: str -> int, j: str -> bool, p: int -> Pub,
                gr: (int, str, int, int) -> bool, rq: (str, int) -> bool, rf: (str, int) -> int,
                r: str -> Rd, rt: (str, int) -> bool, b: Set[str], sn: Set[str]): bool = {
     val sf = minOf(sr, s.nextNo)
@@ -60,6 +60,10 @@ module inductive {
       NOS.forall(no => sr.get(no) implies (p.get(no).made and p.get(no).kid == s.kid and p.get(no).depth > 0)),
       // the device sets
       DEVICES.forall(d => and {
+        0 <= rc.get(d), rc.get(d) <= MAX_RCH,
+        // a device without the read right at the start that never had it given
+        (NO_READ.contains(d) and rc.get(d) == 0) implies not(rrs.get(d)),
+        (not(NO_READ.contains(d)) and rc.get(d) == 0) implies rrs.get(d),
         (LATE.contains(d) and not(j.get(d))) implies not(v.get(d)),
         not(LATE.contains(d)) implies not(j.get(d)),
         0 <= ak.get(d), ak.get(d) <= m,
@@ -67,10 +71,10 @@ module inductive {
         ar.get(d) implies (m > 0 and (LATE.contains(d) implies j.get(d))),
         // R-CH-5: while the channel is not marked, a reader of the current
         // key is granted it or still to be
-        (m > 0 and not(o) and not(s.mark) and ar.get(d) and rdblOf(o, v, c, d)) implies (tg.get(d) or gAnyOf(gr, s.kid, d)),
+        (m > 0 and not(o) and not(s.mark) and ar.get(d) and rdblOf(o, v, rrs, c, d)) implies (tg.get(d) or gAnyOf(gr, s.kid, d)),
         // P5: a device that is no longer a reader holds the current key only
         // while the channel is marked
-        (m > 0 and gAnyOf(gr, s.kid, d) and not(rdblOf(o, v, c, d))) implies s.mark,
+        (m > 0 and gAnyOf(gr, s.kid, d) and not(rdblOf(o, v, rrs, c, d))) implies s.mark,
         // R-CH-6: a configured reader added after the current key was made
         // waits for a new key
         (not(o) and c.get(d) and 0 < s.kid and s.kid <= ak.get(d)) implies s.mark,
@@ -80,7 +84,7 @@ module inductive {
       // floor (below the next key's first), and the answer to a request
       // carries a floor not below the source's floor when it was made
       GKEYS.forall(g => gr.get(g) implies and {
-        g._1 <= m, not(NO_READ.contains(g._2)), kf.get(g._1) <= g._3, g._3 <= sf,
+        g._1 <= m, not(NO_READ.contains(g._2)) or rc.get(g._2) > 0, kf.get(g._1) <= g._3, g._3 <= sf,
         g._1 < m implies g._3 <= kf.get(g._1 + 1),
         g._4 > 0 implies (rq.get((g._2, g._4)) and g._3 >= rf.get((g._2, g._4))),
       }),
@@ -92,15 +96,18 @@ module inductive {
         and {
           CNTS.contains(x.cnt), x.pend == 0 or (x.pend == x.cnt and rq.get((d, x.pend))),
           DEPTHS.contains(x.depth), NOS0.contains(x.hiNo), x.hiNo < s.nextNo, FLOORS0.contains(x.floor),
-          not(x.sub) implies (x == { ...NORD, srcOk: x.srcOk, cnt: x.cnt } and rs == Set()),
+          not(x.sub) implies (x == { ...NORD, srcOk: x.srcOk, rr: x.rr, cnt: x.cnt } and rs == Set()),
           not(x.srcOk) implies (x.kid == 0 and x.pend == 0 and rs == Set()),
-          (x.sub and x.srcOk and x.kid == 0) implies x.need,
+          not(x.rr) implies (x.kid == 0 and x.pend == 0 and rs == Set()),
+          // the reader's own view of its right is one the source had
+          (rc.get(d) == 0) implies (x.rr == rrs.get(d)),
+          (x.sub and x.srcOk and x.rr and x.kid == 0) implies x.need,
           x.kid != 0 implies (x.kid == x.lastKid and x.floor >= kf.get(x.kid)),
           KIDS0.contains(x.lastKid), x.lastKid <= m, x.hiGen == x.lastKid,
           // the generation that made the key invalid is one the source made,
           // and the key stays due until a grant of it
-          KIDS0.contains(x.needGen), x.needGen <= m, (x.sub and x.srcOk and x.needGen > x.hiGen) implies x.need,
-          NO_READ.contains(d) implies x.lastKid == 0,
+          KIDS0.contains(x.needGen), x.needGen <= m, (x.sub and x.srcOk and x.rr and x.needGen > x.hiGen) implies x.need,
+          (NO_READ.contains(d) and rc.get(d) == 0) implies x.lastKid == 0,
           x.sub implies (x.lastKid != 0 implies x.floor >= 1),
           // what it retains: under the key it holds, in its window, at most
           // its depth, none of depth 0, none below a retained clearing one
@@ -112,7 +119,7 @@ module inductive {
       b == Set(), sn.subseteq(TAGS),
     }
   }
-  val IndInv = indInvOf(openCh, src, srcRet, toGrant, atRot, made, kidGen, kidFirst, valid, cfg, addKid, joined, pubs, grants,
+  val IndInv = indInvOf(openCh, src, srcRet, toGrant, atRot, made, kidGen, kidFirst, valid, rr, rch, cfg, addKid, joined, pubs, grants,
                         reqs, reqFloor, rd, ret, broken, seen)
 
   action modelInit = init
@@ -136,6 +143,8 @@ module inductive {
   action ind_stepSrcGone = stepSrcGone
   action ind_stepSrcBack = stepSrcBack
   action ind_stepRdReboot = stepRdReboot
+  action ind_stepRightChange = stepRightChange
+  action ind_stepRdRight = stepRdRight
 
   // A10 for channels: a reader of the channel with a pending key request
   // gets the answer. While the source must rotate (no key, or the mark), the
@@ -149,9 +158,9 @@ module inductive {
     val x = rd.get(d)
     val answer = FLOORS.exists(f => grants.get((src.kid, d, f, x.pend)) and grantOk(d, src.kid)
                                      and onGrant(d, src.kid, f, x.pend).x.pend == 0)
-    val viable = x.sub and x.srcOk and readable(d) and x.pend != 0 and (made < MAX_KID or not(mustRotate))
+    val viable = x.sub and x.srcOk and x.rr and readable(d) and x.pend != 0 and (made < MAX_KID or not(mustRotate))
     viable implies (
-      if (mustRotate) made < MAX_KID and reqs.get((d, x.pend)) and answerNonce(x.pend) == x.pend
+      if (mustRotate) rotateOk and reqs.get((d, x.pend)) and answerNonce(x.pend) == x.pend
       else if (not(FLOORS.exists(f => grants.get((src.kid, d, f, x.pend))))) grantGuard(d, x.pend) and answerNonce(x.pend) == x.pend
       else answer)
   }
@@ -173,6 +182,8 @@ module inductive {
     val kg = KIDS.mapBy(i => if (i <= m) i else 0)
     val kf = KIDS.mapBy(i => if (i <= m) kf0.get(i) else 0)
     nondet v = setOfMaps(DEVICES, Set(false, true)).oneOf()
+    nondet rrs = setOfMaps(DEVICES, Set(false, true)).oneOf()
+    nondet rc = setOfMaps(DEVICES, 0.to(MAX_RCH)).oneOf()
     nondet c = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet ak = setOfMaps(DEVICES, KIDS0).oneOf()
     nondet j = setOfMaps(DEVICES, Set(false, true)).oneOf()
@@ -186,6 +197,7 @@ module inductive {
     nondet rf = setOfMaps(RKEYS, FLOORS0).oneOf()
     nondet xSub = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet xOk = setOfMaps(DEVICES, Set(false, true)).oneOf()
+    nondet xRr = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet xKid = setOfMaps(DEVICES, KIDS0).oneOf()
     nondet xLast = setOfMaps(DEVICES, KIDS0).oneOf()
     nondet xHiNo = setOfMaps(DEVICES, NOS0).oneOf()
@@ -195,15 +207,15 @@ module inductive {
     nondet xCnt = setOfMaps(DEVICES, CNTS).oneOf()
     nondet xNeed = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet xNeedGen = setOfMaps(DEVICES, KIDS0).oneOf()
-    val r = DEVICES.mapBy(d => { sub: xSub.get(d), srcOk: xOk.get(d), kid: xKid.get(d), lastKid: xLast.get(d), hiGen: xLast.get(d),
+    val r = DEVICES.mapBy(d => { sub: xSub.get(d), srcOk: xOk.get(d), rr: xRr.get(d), kid: xKid.get(d), lastKid: xLast.get(d), hiGen: xLast.get(d),
                                  hiNo: xHiNo.get(d), floor: xFloor.get(d), depth: xDepth.get(d), pend: xPend.get(d), cnt: xCnt.get(d),
                                  need: xNeed.get(d), needGen: xNeedGen.get(d) })
     nondet rt = setOfMaps(RETK, Set(false, true)).oneOf()
     nondet sn = TAGS.powerset().oneOf()
     all {
-      indInvOf(o, s, sr, tg, ar, m, kg, kf, v, c, ak, j, p, gr, rq, rf, r, rt, Set(), sn),
+      indInvOf(o, s, sr, tg, ar, m, kg, kf, v, rrs, rc, c, ak, j, p, gr, rq, rf, r, rt, Set(), sn),
       openCh' = o, src' = s, srcRet' = sr, toGrant' = tg, atRot' = ar, made' = m, kidGen' = kg, kidFirst' = kf,
-      valid' = v, cfg' = c, addKid' = ak, joined' = j, pubs' = p, grants' = gr, reqs' = rq, reqFloor' = rf,
+      valid' = v, rr' = rrs, rch' = rc, cfg' = c, addKid' = ak, joined' = j, pubs' = p, grants' = gr, reqs' = rq, reqFloor' = rf,
       rd' = r, ret' = rt, broken' = Set(), seen' = sn,
     }
   }
@@ -226,4 +238,9 @@ module probe_reject_equal_gen_ind {
 // implies Progress" must fail.
 module probe_answer_wrong_nonce_ind {
   import inductive(I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "answer_wrong_nonce").* from "./inductive"
+}
+// Probe: the source cannot make a new key while the channel is marked, so a
+// pending request is never answered; "IndInv implies Progress" must fail.
+module probe_rotate_blocked_ind {
+  import inductive(I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "rotate_blocked").* from "./inductive"
 }

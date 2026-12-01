@@ -34,19 +34,29 @@
     "keep_stopped",
     "live_ungranted",
     "unsigned_any_link",
-    "tie_larger"
+    "tie_larger",
+    "evict_lowest_any",
+    "late_evicts",
+    "over_bus",
+    "replace_late",
+    "grant_keeps_pubs",
+    "arr_reuse"
   ],
   "witnesses": [
     "witnessOwnEvict",
     "witnessBusEvict",
+    "witnessBusTwice",
     "witnessRefused",
     "witnessBusRefused",
+    "witnessLateRefused",
+    "witnessOnlyIncoming",
     "witnessShrink",
     "witnessLateKept",
     "witnessGrantReplaced",
     "witnessProofFound",
     "witnessOldGenPurged",
     "witnessFloorPurged",
+    "witnessGenPurged",
     "witnessServed",
     "witnessReqAnswered",
     "witnessForwarded0",
@@ -64,11 +74,15 @@
     "evict_by_arrival": "evictByArrivalProbe",
     "join_bus_any": "joinBusAnyProbe",
     "no_commit_check": "noCommitCheckProbe",
-    "tie_larger": "tieLargerProbe"
+    "tie_larger": "tieLargerProbe",
+    "evict_lowest_any": "evictLowestAnyProbe",
+    "replace_late": "replaceLateProbe",
+    "req_kept": "reqKeptProbe"
   },
   "scenarioWitnesses": {
     "witnessLiveForwarded": "liveForwardWitnessTest",
-    "witnessBusRefused": "busRefusedWitnessTest"
+    "witnessBusRefused": "busRefusedWitnessTest",
+    "witnessOnlyIncoming": "onlyIncomingWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",
@@ -91,7 +105,8 @@
       "Progress"
     ],
     "progressProbes": [
-      "probe_refuse_early_ind"
+      "probe_refuse_early_ind",
+      "probe_member_no_evict_ind"
     ]
   }
 }

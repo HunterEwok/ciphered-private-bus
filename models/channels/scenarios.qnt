@@ -6,7 +6,7 @@
 
 module scen {
   const MUT: str
-  import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 6,
+  import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), MAX_RCH = 2, LATE = Set("b"), MAX_KID = 3, MAX_NO = 6,
                   MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = MUT).* from "./channels"
 
   val ok = safety
@@ -14,6 +14,31 @@ module scen {
   // A configured channel with reader a holding key 1 (floor 1).
   action ready =
     initWith(false).then(subscribe("a")).then(cfgAdd("a")).then(rotate).then(grantTo("a", 0)).then(recvGrant("a", 1, 1, 0))
+
+  // A reader that loses the read right erases its key, what it retains and
+  // its pending request; given the right back it asks anew, is granted the
+  // current key and reads the publication retained under it, published
+  // while it lacked the right (R-CH-13, R-CH-16, R-CH-11).
+  run readRegainedTest =
+    ready.then(publish(1, false)).then(recvPub("a", 1))
+      .then(rightChange("a")).then(rdRight("a"))
+      .expect(ok and rd.get("a").kid == 0 and rs(ret, "a") == Set() and rd.get("a").hiNo == 1 and rd.get("a").sub)
+      .then(rotate).then(publish(1, false))
+      .then(rightChange("a")).then(rdRight("a"))
+      .expect(ok and rd.get("a").need)
+      .then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 2, 2, 1))
+      .expect(ok and rd.get("a").kid == 2 and not(rd.get("a").need))
+      .then(recvPub("a", 2))
+      .expect(ok and rs(ret, "a") == Set(2))
+  run readRegainedWitnessTest = readRegainedTest.expect(not(witnessReadRegained))
+  // An unprompted grant does not end the key request that subscribing made
+  // due: the reader still asks and learns the fresh floor (R-CH-16, N7).
+  run unpromptedKeepsRequestTest =
+    initWith(false).then(cfgAdd("a")).then(rotate).then(grantTo("a", 0))
+      .then(publish(1, false)).then(publish(1, false)).then(subscribe("a")).then(recvGrant("a", 1, 1, 0))
+      .expect(ok and rd.get("a").kid == 1 and rd.get("a").need)
+      .then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 1, 2, 1))
+      .expect(ok and not(rd.get("a").need) and rd.get("a").floor == 2)
 
   // Refill: 1 and 2 at depth 2 arrive in the order 2, 1; the window holds both.
   run refillTest =
@@ -52,6 +77,7 @@ module scen {
     ready.then(publish(2, false)).then(recvPub("a", 1)).then(newKey).then(rotate).then(grantTo("a", 0))
       .then(recvGrant("a", 2, 2, 0))
       .expect(ok and rs(ret, "a") == Set() and rd.get("a").floor == 2 and rd.get("a").kid == 2)
+  run newKeyWitnessTest = newKeyTest.expect(not(witnessNewKey))
 
   // An open channel: a late member joins, asks, and is answered with the
   // current key; the answer ends its request.
@@ -114,6 +140,10 @@ module scen {
   run readUncheckedProbe =
     initWith(false).then(subscribe("n")).then(cfgAdd("n")).then(rotate).then(grantTo("n", 0)).then(recvGrant("n", 1, 1, 0))
       .expect(not(noReadNoKey))
+  run grantKeepsOldWindowProbe =
+    ready.then(publish(2, false)).then(recvPub("a", 1)).then(newKey).then(rotate).then(grantTo("a", 0))
+      .then(recvGrant("a", 2, 2, 0))
+      .expect(rs(ret, "a") == Set(1) and not(retention))
   run lateDepth0Probe =
     ready.then(publish(2, false)).then(publish(0, false)).then(publish(2, false))
       .then(recvPub("a", 1)).then(recvPub("a", 3)).then(recvPub("a", 2))
@@ -128,4 +158,5 @@ module scenarios_probe_floor_stays { import scen(MUT = "floor_stays").* from "./
 module scenarios_probe_late_depth0 { import scen(MUT = "late_depth0").* from "./scenarios" }
 module scenarios_probe_need_cleared_any { import scen(MUT = "need_cleared_any").* from "./scenarios" }
 module scenarios_probe_clear_keeps_lower { import scen(MUT = "clear_keeps_lower").* from "./scenarios" }
+module scenarios_probe_grant_keeps_old_window { import scen(MUT = "grant_keeps_old_window").* from "./scenarios" }
 module scenarios_probe_read_unchecked { import scen(MUT = "read_unchecked").* from "./scenarios" }

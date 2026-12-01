@@ -21,6 +21,20 @@ module scen {
   // IntroHello, the joiner learns the generation and the sealing key claim,
   // sends its request, `a` forwards it, the owner admits it with the
   // joiner's fingerprint, and the joiner's passport makes it a member.
+  // A joiner admitted by a code reboots before its own passport verifies
+  // and forgets the bus. A new code with the same device key fingerprint
+  // reaches a member that holds its passport: the member still answers with
+  // IntroHello and BusKeys, forwards nothing, and the device fetches its
+  // passport (rule 3 of Section B.11, R-JOIN-10). The Root signs nothing.
+  run rebootedCodeJoinerTest =
+    init
+      .then(makeCode("j")).then(giveCode(1, "a")).then(hello("j", 1, false)).then(claim("j", 1))
+      .then(sendReq("j")).then(fwdH("a", "j", 1, 1, 1)).then(admit(1, "j", "a", "j"))
+      .then(restart("j")).expect(dv.get("j").ik == 0 and pp.get("j").on)
+      .then(makeCode("j")).then(giveCode(2, "a")).then(hello("j", 1, false))
+      .expect(not(accOk("a", { key: "j", ik: 2, gen: 1, ep: 1, pres: "", name: "j" }, true)))
+      .then(deliverPp("j"))
+      .expect(ok and dv.get("j").mem and pp.get("j").ik == 1)
   run codeTest =
     init
       .then(makeCode("j")).then(giveCode(1, "a")).then(hello("j", 1, false)).then(claim("j", 1))
@@ -141,12 +155,23 @@ module scen {
   run restartInviteTest =
     init.then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(restart("k"))
       .expect(ok and dv.get("k").ik == 1 and dv.get("k").gen == 1 and dv.get("k").ep == 0)
-  // A lagging member tells the joiner an older generation; its request is
-  // not taken and the root change record closes the introduction.
+  // A lagging member tells the joiner an older generation; the joiner takes
+  // no claim under it, sends no request, and the root change record closes
+  // the introduction.
   run staleHelloTest =
     init.then(makeCode("j")).then(rootChange).then(giveCode(1, "a")).then(hello("j", 1, false))
       .expect(ok and dv.get("j").gen == 1 and seen.contains("staleHello"))
-      .then(closeRc("j")).expect(ok and dv.get("j").ik == 0)
+  run staleHelloNoClaimTest = staleHelloTest.then(claim("j", 1)).fail()
+  run staleHelloClosesTest =
+    staleHelloTest.then(closeRc("j")).expect(ok and dv.get("j").ik == 0)
+  // The adversary's stale IntroHello is not a lagging member's.
+  run advHelloNotStaleTest =
+    init.then(makeCode("j")).then(steal(1)).then(rootChange).then(hello("j", 1, true))
+      .expect(ok and not(seen.contains("staleHello")))
+  // The root device never forwards an invitation the owner withdrew.
+  run rootRejectsWithdrawnTest =
+    init.then(invite).then(cancelInv(1))
+      .expect(not(accOk("r", { key: "j", ik: 1, gen: 1, ep: 1, pres: "", name: "j" }, true)) and accOk("a", { key: "j", ik: 1, gen: 1, ep: 1, pres: "", name: "j" }, true))
 
   // Probe scenario: under evict_any the compromised member's request evicts
   // the honest member's (on the correct model the step is not enabled).

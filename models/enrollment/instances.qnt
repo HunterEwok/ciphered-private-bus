@@ -17,6 +17,7 @@ module small {
 module probe_no_fingerprint_compare { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "no_fingerprint_compare").* from "./enrollment" }
 module probe_sig_key_only { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "sig_key_only").* from "./enrollment" }
 module probe_keep_invite { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "keep_invite").* from "./enrollment" }
+module probe_withdraw_keeps { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "withdraw_keeps").* from "./enrollment" }
 module probe_old_invite { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "old_invite").* from "./enrollment" }
 module probe_no_member_drop { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "no_member_drop").* from "./enrollment" }
 module probe_evict_any { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "evict_any").* from "./enrollment" }

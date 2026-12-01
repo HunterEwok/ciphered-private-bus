@@ -78,6 +78,10 @@ module inductive {
         (HONEST.contains(d) and c.key != 1) implies x._3 == 0,
         HONEST.contains(d) implies y.ep <= kk.ep,
         x._3 > 0 implies bo.get((d, x._2, x._3 - 1)).sent,
+        // the first body is no retry; a retry after a stale epoch carries the
+        // nonce of the body before it
+        Set(0, 1, 2).contains(y.rk), (x._3 == 0) == (y.rk == 0),
+        y.rk == 2 implies y.nonce == bo.get((d, x._2, x._3 - 1)).nonce,
       } else (y == NOBODY and ((cur and kk.ph == 2) implies x._3 > kk.b))
     }),
     // replies: to a body whose nonce was consumed; a reply "done" means the
@@ -137,29 +141,40 @@ module inductive {
   action ind_stepView = stepView
   action ind_stepBad = stepBad
 
-  // A10 for calls: an honest commander's call in flight whose latest body
-  // carries the nonce of its slot moves on. If the target can open the body,
-  // the helpful input is that body: it is consumed and leaves a reply to be
-  // sent. If the body is sealed to an epoch the target no longer keeps, and
-  // the call may still be retried after a newer claim, the helpful input is
-  // the claim of the current epoch, which the commander takes and retries
-  // with, whether or not the claim reached it on its own first. A call in
-  // flight at the previous "reset nonces" event ends at the next one, so no
-  // call stays in flight for good (R-CALL-8). Issued nonces are bounded, so
-  // a target at the bound is outside the claim.
+  // A10 for calls: an honest commander's call in flight always has a
+  // helpful input, stated by the guards the actions themselves use.
+  // - Waiting for a nonce: the target answers a device it may hold a slot
+  //   for (answerOk), and the answer, carrying a nonce now shown, is taken
+  //   (learnOk).
+  // - Its latest body carries the nonce of its slot and an epoch the target
+  //   keeps: the body is consumed and leaves a reply to be sent.
+  // - The body is sealed to an epoch the target no longer keeps and the call
+  //   may be retried: the claim of the current epoch is taken and the call
+  //   retried with it, whether or not the claim reached it on its own first.
+  // - An idempotent call met a mismatch it may retry on: it is retried.
+  // - A reply to one of its bodies was sent: it is taken and ends the call.
+  // - A call in flight at the previous "reset nonces" event ends at the next
+  //   one, so no call stays in flight for good (R-CALL-8).
+  // Issued nonces and reset events are bounded, so a target at the bound is
+  // outside the claim.
   def progressOf(c: str): bool = {
     val k = cm.get(c)
     val i = curId(k)
     val y = body.get((c, i, k.b))
     val x = call.get((c, i))
-    val live = HONEST.contains(c) and k.ph == 2 and not(k.gone) and y.nonce == slots.get(c)
+    val hc = HONEST.contains(c) and not(k.gone)
+    val live = hc and k.ph == 2 and y.nonce == slots.get(c)
     and {
+      (hc and k.ph == 1 and allowed(c) and (slots.get(c) != 0 or issued < MAX_NONCE)) implies (answerOk(c) and learnOk(k)),
       (live and epochOk(y.ep) and issued < MAX_NONCE and rep.get((c, i, k.b)).st == 0)
         implies (owner.get(y.nonce) == c and nera.get(y.nonce) == era and not(used.get(y.nonce))
                  and callRep(c, i, k.b, 0, issued + 1).get((c, i, k.b)).st == 1),
       (live and not(epochOk(y.ep)) and not(k.tE) and x.key == 1 and k.b < 2)
-        implies (refusalTaken(k, y, tep) and epochRetry(k, x)),
-      (HONEST.contains(c) and k.ph != 0 and k.rs == 1) implies afterReset(k).ph == 0,
+        implies (refusalTaken(k, y, tep) and epochOk(tep) and epochRetry(k, x)),
+      (hc and k.ph == 2 and slots.get(c) != 0 and y.nonce != slots.get(c) and x.idem and x.key == 1 and not(k.tM) and k.b < 2)
+        implies mismatchRetry(k, x),
+      BS.forall(b => (hc and k.ph == 2 and b <= k.b and rep.get((c, i, b)).st == 2) implies replyOk(k, b, rep.get((c, i, b)))),
+      (HONEST.contains(c) and k.ph != 0 and k.rs == 1 and hev < MAX_HEV) implies afterReset(k).ph == 0,
     }
   }
   val Progress = DEVS.forall(c => progressOf(c))
@@ -205,7 +220,8 @@ module inductive {
     nondet bSent = setOfMaps(BK, Set(false, true)).oneOf()
     nondet bNonce = setOfMaps(BK, NONCES0).oneOf()
     nondet bEp = setOfMaps(BK, EPS0).oneOf()
-    val bo = BK.mapBy(x => { sent: bSent.get(x), nonce: bNonce.get(x), ep: bEp.get(x) })
+    nondet bRk = setOfMaps(BK, 0.to(2)).oneOf()
+    val bo = BK.mapBy(x => { sent: bSent.get(x), nonce: bNonce.get(x), ep: bEp.get(x), rk: bRk.get(x) })
     nondet sn = TAGS.powerset().oneOf()
     all {
       indInvOf(sl, te, is, ow, ne, er, us, sh, p, v, pv, re, ex, k, w, h, ca, bo, Set(), sn),
@@ -222,3 +238,6 @@ module probe_no_reply_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, 
 module probe_no_epoch_retry_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_epoch_retry").* from "./inductive" }
 module probe_strict_epoch_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "strict_epoch").* from "./inductive" }
 module probe_keep_in_flight_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "keep_in_flight").* from "./inductive" }
+module probe_no_answer_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_answer").* from "./inductive" }
+module probe_no_mismatch_retry_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_mismatch_retry").* from "./inductive" }
+module probe_reply_dropped_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "reply_dropped").* from "./inductive" }

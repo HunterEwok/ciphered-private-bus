@@ -27,12 +27,12 @@
     "root_key_first",
     "keep_in_flight",
     "accept_after_gone",
-    "strict_epoch",
     "epoch_first",
     "epoch_exact",
     "reboot_keeps_replies",
     "learn_idle",
-    "reset_keeps_nonce"
+    "reset_keeps_nonce",
+    "any_refusal"
   ],
   "witnesses": [
     "witnessExecuted",
@@ -93,7 +93,10 @@
       "probe_no_reply_ind",
       "probe_no_epoch_retry_ind",
       "probe_strict_epoch_ind",
-      "probe_keep_in_flight_ind"
+      "probe_keep_in_flight_ind",
+      "probe_no_answer_ind",
+      "probe_no_mismatch_retry_ind",
+      "probe_reply_dropped_ind"
     ]
   }
 }

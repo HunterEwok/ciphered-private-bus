@@ -95,8 +95,10 @@ module inductive {
   // no record is compared whole.
   // The history record of generation g at number no (none at 0).
   pure def recAt(h: (int, int) -> Cp, g: int, no: int): Cp = if (HKEYS.contains((g, no))) h.get((g, no)) else NOCP
-  // nodeCp, nodeTgt: the two history records node n names, each looked up once by the caller.
-  pure def nodeOk(rts: int -> Root, rs: Set[Rc], d: str, n: Node, nodeCp: Cp, nodeTgt: Cp): bool = {
+  // A node: the two history records it names are looked up once each.
+  pure def nodeOk(hc: (int, int) -> Cp, rts: int -> Root, rs: Set[Rc], d: str, n: Node): bool = {
+    val nodeCp = recAt(hc, n.gen, n.cno)
+    val nodeTgt = recAt(hc, n.gen, n.tno)
     and {
       GENS.contains(n.gen),
       if (n.gen == 1) n.rv == 0 else Set(1, 2, -1).contains(n.rv),
@@ -125,7 +127,6 @@ module inductive {
     }
   }
 
-
   pure def rcsOk(rts: int -> Root, rs: Set[Rc]): bool =
     rs.forall(r => and {
       2 <= r.gen, r.gen <= MAX_GEN,
@@ -139,7 +140,7 @@ module inductive {
     TKEYS.forall(k => t.get(k) == NOCP),
     rts.get(1).on,
     GENS.forall(g => rootOk(h, rs, rts.get(g), g) and histOk(h, rts.get(g), g)),
-    DEVICES.forall(d => nodeOk(rts, rs, d, ns.get(d), recAt(h, ns.get(d).gen, ns.get(d).cno), recAt(h, ns.get(d).gen, ns.get(d).tno))),
+    DEVICES.forall(d => nodeOk(h, rts, rs, d, ns.get(d))),
     rcsOk(rts, rs), hpsOk(rs, hs),
     b == Set(), sn.subseteq(TAGS),
   }
@@ -225,12 +226,11 @@ module inductive {
     nondet hDev = setOfMaps(HS, ALLDEV).oneOf()
     nondet hPerm = setOfMaps(HS, PERMS).oneOf()
     nondet hBurn = setOfMaps(HS, Set(false, true)).oneOf()
-    // bound once as a choice from one value, so that Apalache keeps it one expression
-    nondet hInit = Set(HKEYS.mapBy(k => if (not(hOn.get(k))) NOCP else
+    val hInit = HKEYS.mapBy(k => if (not(hOn.get(k))) NOCP else
       { gen: k._1, v: rootVar(k._1), no: k._2, f: 1, pno: hPno.get(k), pf: 1, cnt: hCnt.get(k),
         tab: SLOTSET.mapBy(s => mkEnt(hSt.get((k, s)), hRt.get((k, s)), hVer.get((k, s)), hLast.get((k, s)), hDev.get((k, s)), hPerm.get((k, s)),
                                      k._1, rootVar(k._1), s, hBurn.get((k, s)))),
-        ch: hCh.get(k), inv: hInv.get(k), k: 0 })).oneOf()
+        ch: hCh.get(k), inv: hInv.get(k), k: 0 })
     // the Roots
     nondet rOn = setOfMaps(GENS, Set(false, true)).oneOf()
     nondet rNo = setOfMaps(GENS, NOS0).oneOf()
@@ -272,6 +272,10 @@ module inductive {
     nondet nOwnVer = setOfMaps(DEVICES, VERS).oneOf()
     nondet nOwnP = setOfMaps(DEVICES, PERMS).oneOf()
     nondet nCache = setOfMaps(tuples(DEVICES, SLOTSET), Set(false, true)).oneOf()
+    // the cached passports drawn field by field; nodeOk ties them to the history
+    nondet nCVer = setOfMaps(tuples(DEVICES, SLOTSET), VERS).oneOf()
+    nondet nCDev = setOfMaps(tuples(DEVICES, SLOTSET), ALLDEV).oneOf()
+    nondet nCPerm = setOfMaps(tuples(DEVICES, SLOTSET), PERMS).oneOf()
     val ns = DEVICES.mapBy(d =>
       val g = nGen.get(d)
       val c = nCp.get(d)
@@ -279,7 +283,9 @@ module inductive {
         tno: nTgt.get(d), tf: if (nTgt.get(d) == 0) 0 else 1, tk: 0,
         stage: PAGES.filter(k => nStage.get((d, k))),
         own: if (nOwnOn.get(d)) { gen: nOwnG.get(d), v: nOwnV.get(d), slot: nOwnS.get(d), ver: nOwnVer.get(d), dev: d, perm: nOwnP.get(d) } else NOPP,
-        cache: SLOTSET.mapBy(s => if (nCache.get((d, s)) and c > 0) hInit.get((g, c)).tab.get(s).pp else NOPP),
+        cache: SLOTSET.mapBy(s => if (nCache.get((d, s)) and c > 0)
+                 { gen: g, v: rootVar(g), slot: s, ver: nCVer.get((d, s)), dev: nCDev.get((d, s)), perm: nCPerm.get((d, s)) }
+               else NOPP),
         halt: if (nHalt.get(d)) { kind: "rc", gen: g, v: 0 } else NOHP,
         rcp: Set(), rrc: Set(), rhp: Set() })
     nondet sn = TAGS.powerset().oneOf()

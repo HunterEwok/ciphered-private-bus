@@ -69,5 +69,101 @@
   },
   "scenarioWitnesses": {
     "witnessRootStop": "rootStopWitnessTest"
+  },
+  "tinyTail": {
+    "file": "inductive.qnt",
+    "instance": "tiny_ind",
+    "smallInstance": "tiny_ind",
+    "result": "these checks of the inductive invariant of tiny_ind hold as expected; with the other checks on the same hashes they make the proof",
+    "jobs": [
+      {
+        "name": "probe_equal_wait_ind",
+        "main": "probe_equal_wait_ind",
+        "init": "indInit",
+        "step": "modelStep",
+        "invariant": "Progress",
+        "steps": 0,
+        "expect": "violated"
+      },
+      {
+        "name": "probe_no_complete_ind",
+        "main": "probe_no_complete_ind",
+        "init": "indInit",
+        "step": "modelStep",
+        "invariant": "Progress",
+        "steps": 0,
+        "expect": "violated"
+      },
+      {
+        "name": "probe_page_lost_ind",
+        "main": "probe_page_lost_ind",
+        "init": "indInit",
+        "step": "modelStep",
+        "invariant": "Progress",
+        "steps": 0,
+        "expect": "violated"
+      },
+      {
+        "name": "Progress",
+        "main": "tiny_ind",
+        "init": "indInit",
+        "step": "modelStep",
+        "invariant": "Progress",
+        "steps": 0
+      },
+      {
+        "name": "safety",
+        "main": "tiny_ind",
+        "init": "indInit",
+        "step": "modelStep",
+        "invariant": "modelSafety",
+        "steps": 0
+      },
+      {
+        "name": "RootForeign",
+        "main": "tiny_ind",
+        "init": "indInit",
+        "step": "ind_stepRootForeign",
+        "invariant": "IndInv",
+        "steps": 1,
+        "expect": "disabled"
+      },
+      {
+        "name": "Thief",
+        "main": "tiny_ind",
+        "init": "indInit",
+        "step": "ind_stepThief",
+        "invariant": "IndInv",
+        "steps": 1,
+        "expect": "disabled"
+      },
+      {
+        "name": "PpT",
+        "main": "tiny_ind",
+        "init": "indInit",
+        "step": "ind_stepPpT",
+        "invariant": "IndInv",
+        "steps": 1,
+        "expect": "disabled"
+      },
+      {
+        "name": "PageT",
+        "main": "tiny_ind",
+        "init": "indInit",
+        "step": "ind_stepPageT",
+        "invariant": "IndInv",
+        "steps": 1,
+        "expect": "disabled"
+      },
+      {
+        "name": "CpT",
+        "main": "tiny_ind",
+        "init": "indInit",
+        "step": "ind_stepCpT",
+        "invariant": "IndInv",
+        "steps": 1,
+        "expect": "disabled"
+      }
+    ]
   }
 }

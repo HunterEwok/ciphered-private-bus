@@ -1,0 +1,86 @@
+{
+  "tlcInstance": "tiny",
+  "witnessInstance": "small",
+  "checked": [
+    "tiny",
+    "small"
+  ],
+  "probes": [
+    "no_reserve",
+    "evict",
+    "reuse_sid",
+    "overrun",
+    "reuse_no",
+    "id_only",
+    "no_dir",
+    "lossy_any",
+    "no_credit_check",
+    "ordered_any",
+    "keep_on_break",
+    "ordered_replace",
+    "reset_keeps_idle",
+    "reset_closes_busy",
+    "halt_keeps",
+    "invalid_keeps",
+    "no_end_on_mark",
+    "live_no_verify",
+    "live_any_source",
+    "accept_depth0",
+    "relay_unrequested",
+    "relay_no_verify",
+    "serve_incomplete",
+    "keep_chunks",
+    "no_window",
+    "accept_unrequested",
+    "fetch_no_verify"
+  ],
+  "witnesses": [
+    "witnessOpened",
+    "witnessTooMany",
+    "witnessNotCarried",
+    "witnessRefusedLocally",
+    "witnessCredited",
+    "witnessReplaced",
+    "witnessRuleClosed",
+    "witnessEndClosed",
+    "witnessIdleClosed",
+    "witnessLiveReplaced",
+    "witnessLiveEnded",
+    "witnessFetchDone",
+    "witnessRelayServed",
+    "witnessCallEnded",
+    "witnessSidClash"
+  ],
+  "scenarioProbes": {},
+  "scenarioWitnesses": {
+    "witnessReplaced": "replacedWitnessTest",
+    "witnessFetchDone": "fetchDoneWitnessTest"
+  },
+  "inductive": {
+    "file": "inductive.qnt",
+    "instance": "small_ind",
+    "smallInstance": "tiny_ind",
+    "steps": [
+      "stepCall",
+      "stepTgt",
+      "stepReply",
+      "stepEnd",
+      "stepSend",
+      "stepFaulty",
+      "stepRecv",
+      "stepTake",
+      "stepLinkDown",
+      "stepReset",
+      "stepClose",
+      "stepLive",
+      "stepStored",
+      "stepFetch"
+    ],
+    "implied": [
+      "Progress"
+    ],
+    "progressProbes": [
+      "probe_strict_limit_ind"
+    ]
+  }
+}

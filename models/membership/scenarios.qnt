@@ -27,7 +27,7 @@ module scen {
   // and is applied at once (rule 3); the passport is valid (rule 1).
   run joinInOrderTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 1))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1))
       .then(ppTo("a", 1, 3, 2)).then(ppTo("a", 1, 3, 3))
       .expect(ok and at(nv("a"), 3) and isMember("a", nv("a")) and SLOTSET.filter(k => nv("a").cache.get(k) != NOPP).size() == 1)
@@ -36,7 +36,7 @@ module scen {
   // a later checkpoint 2 is lower and changes nothing.
   run obtainByPagesTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 1))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("b", 1, 3, 1))
       .expect(nv("b").tgt.no == 3 and nv("b").cp.no == 0)
       .then(pageTo("b", 1, 3, 1, 1))
@@ -50,7 +50,7 @@ module scen {
   // held genesis and is applied at once; the target stays.
   run continueWhileObtainingTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 1))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 3, 1)).then(cpTo("a", 1, 1, 1))
       .expect(ok and at(nv("a"), 1) and nv("a").tgt.no == 3)
 
@@ -58,7 +58,7 @@ module scen {
   // passport is dropped, and the entry never comes back (P5).
   run revokeTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1)).then(ppTo("a", 1, 3, 3))
       .expect(SLOTSET.filter(k => nv("a").cache.get(k) != NOPP).size() == 1)
       .then(rootRevoke(1, 3)).then(cpTo("a", 1, 4, 1))
@@ -69,7 +69,7 @@ module scen {
   // refused, after it is taken (no cache of passports not valid yet).
   run rightsTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1)).then(ppTo("a", 1, 3, 3))
       .then(rootRights(1, 3, 1, 0))
       .then(ppTo("a", 1, 4, 3))
@@ -84,9 +84,9 @@ module scen {
   // continue a node at 1 by rule 3 (two slots differ), so it is obtained.
   run burnTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1))
       .then(rootBurn(1, true))
-      .then(rootAdmit(1, "b", 3))
+      .then(rootAdmit(1, "b", 1))
       .expect(hist.get((1, 4)).pno == 2 and hist.get((1, 4)).tab.get(3).st == 2)
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 4, 1))
       .expect(nv("a").tgt.no == 4)
@@ -98,7 +98,7 @@ module scen {
   // stolen recovery key) halts for good.
   run rootChangeTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 1)).then(cpTo("b", 1, 3, 1)).then(ppTo("b", 1, 3, 3))
       .expect(isMember("b", nv("b")))
       .then(rootChange(1, "a"))
@@ -112,9 +112,9 @@ module scen {
   // Two checkpoints with one number halt (rule 10' i).
   run thiefSameNumberTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1))
-      .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "x", 0))
+      .then(thief(1, 1, 2, 1, 1, 2, 1, 1, 1, 2, "x", 0))
       .then(cpTo("a", 1, 2, 2))
       .expect(ok and isHalted(nv("a")))
 
@@ -122,10 +122,10 @@ module scen {
   // checkpoint 4 = (3, 4] overlaps it, and the node halts when it arrives.
   run thiefTargetHaltTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1))
       // two slot changes on top of honest 3, so 5 does not continue 3
-      .then(thief(3, 1, 4, 3, 1, 4, 1, 3, 1, 5, "x", 0))
+      .then(thief(3, 1, 4, 3, 1, 4, 1, 1, 1, 5, "x", 0))
       .then(thief(4, 2, 5, 3, 1, 2, 1, 1, 2, 5, "a", 0))
       .then(cpTo("a", 1, 5, 2))
       .expect(nv("a").tgt.no == 5 and at(nv("a"), 3))
@@ -139,9 +139,9 @@ module scen {
   // no honest node serves until the honest Root signs 5, which overlaps.
   run thiefGapDelayTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1))
-      .then(thief(3, 1, 4, 3, 1, 4, 1, 3, 1, 5, "x", 0))
+      .then(thief(3, 1, 4, 3, 1, 4, 1, 1, 1, 5, "x", 0))
       .then(thief(4, 2, 5, 4, 1, 2, 1, 1, 2, 5, "a", 0))
       .then(cpTo("a", 1, 5, 2))
       .then(rootInvite(1)).then(cpTo("a", 1, 4, 1))
@@ -155,9 +155,9 @@ module scen {
   // the thief's arrives.
   run rootSeesThiefTest =
     init
-      .then(rootAdmit(1, "r", 3))
+      .then(rootAdmit(1, "r", 1))
       .then(cpTo("a", 1, 1, 1))
-      .then(thief(0, 1, 4, 0, 1, 4, 1, 3, 1, 1, "x", 1))
+      .then(thief(0, 1, 4, 0, 1, 4, 1, 1, 1, 1, "x", 1))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 4, 2), 0))
       .expect(isHalted(nv("r")) and roots.get(1).stop and hist.get((1, 4)).pno == 1 and hist.get((1, 4)).ch == 0)
       .then(cpTo("a", 1, 4, 1))
@@ -170,8 +170,8 @@ module scen {
   // ranges (2, 4] and (0, 3] still meet.
   run rootSeesLowerThiefTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootBurn(1, false))
-      .then(thief(0, 1, 3, 0, 1, 4, 1, 3, 1, 1, "x", 0))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootBurn(1, false))
+      .then(thief(0, 1, 3, 0, 1, 4, 1, 1, 1, 1, "x", 0))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
       .expect(hist.get((1, 4)).pno == 2 and hist.get((1, 3)) == NOCP and chainClash(hist.get((1, 4)), cpOf(hist, tpool, 1, 3, 2)))
       .then(cpTo("a", 1, 3, 2))
@@ -182,8 +182,8 @@ module scen {
   // finishes (b) and (c); after (b), it finishes (c) with the same proof.
   run rootStopPowerLossTest =
     init
-      .then(rootAdmit(1, "r", 3))
-      .then(thief(0, 1, 3, 1, 2, 4, 1, 3, 1, 1, "x", 1))
+      .then(rootAdmit(1, "r", 1))
+      .then(thief(0, 1, 3, 1, 2, 4, 1, 1, 1, 1, "x", 1))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 1))
       .expect(roots.get(1).stop and roots.get(1).pno == 0 and not(isHalted(nv("r"))))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 2))
@@ -201,8 +201,8 @@ module scen {
   // under one number, and b halts on the copy's records. Order A: the copy signs 2 first, then meets b's 3.
   run restoredCopySignsFirstTest =
     init
-      .then(rootAdmit(1, "r", 3))
-      .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 3, 1, 3, "b", 0))
+      .then(rootAdmit(1, "r", 1))
+      .then(thief(1, 1, 2, 1, 1, 2, 1, 1, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 1, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
       .expect(at(nv("b"), 3) and nv("b").cp.f == 2)
       .then(rootAdmit(1, "b", 1))
@@ -216,8 +216,8 @@ module scen {
   // number 3 with previous 1 and meets the original's 3.
   run restoredCopyMeetsFirstTest =
     init
-      .then(rootAdmit(1, "r", 3))
-      .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 3, 1, 3, "b", 0))
+      .then(rootAdmit(1, "r", 1))
+      .then(thief(1, 1, 2, 1, 1, 2, 1, 1, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 1, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
       .expect(isHalted(nv("r")) and hist.get((1, 3)).pno == 1 and hist.get((1, 2)) == NOCP)
@@ -228,8 +228,8 @@ module scen {
   // names 2 with the other chain, halts on it.
   run restoredCopyMeetsLowerTest =
     init
-      .then(rootAdmit(1, "r", 3))
-      .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 3, 1, 3, "b", 0))
+      .then(rootAdmit(1, "r", 1))
+      .then(thief(1, 1, 2, 1, 1, 2, 1, 1, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 1, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 2, 2), 0))
       .expect(isHalted(nv("r")) and hist.get((1, 2)).pno == 1)
@@ -242,9 +242,9 @@ module scen {
   // overlap, the node halts.
   run forkAndBurnTest =
     init
-      .then(rootAdmit(1, "r", 3))
+      .then(rootAdmit(1, "r", 1))
       .then(rootBurn(1, false))
-      .then(rootAdmit(1, "a", 3))
+      .then(rootAdmit(1, "a", 1))
       .expect(hist.get((1, 3)).pno == 1)
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 3, 1))
       .expect(at(nv("a"), 3))
@@ -258,7 +258,7 @@ module scen {
   // is accepted in the same event, with no page to wait for.
   run equalTargetTest =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootInvite(1)).then(rootInvite(1))
+      .then(rootAdmit(1, "r", 1)).then(rootInvite(1)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 1))
       .then(cpTo("a", 1, 3, 1))
       .expect(ok and at(nv("a"), 3) and not(hasTgt(nv("a"))))
@@ -273,8 +273,8 @@ module scen {
   // while a holds 1' with chain 2: rule 10' ii halts a.
   run inviteForkLag1Test =
     init
-      .then(rootAdmit(1, "r", 3))
-      .then(thief(0, 1, 1, 0, 1, 0, 1, 3, 1, 1, "x", 1))
+      .then(rootAdmit(1, "r", 1))
+      .then(thief(0, 1, 1, 0, 1, 0, 1, 1, 1, 1, "x", 1))
       .then(rootInvite(1)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 2))
       .expect(at(nv("a"), 1) and nv("a").cp.f == 2)
@@ -289,8 +289,8 @@ module scen {
   // the architecture confirms it.
   run inviteForkLag2Test =
     init
-      .then(rootAdmit(1, "r", 3))
-      .then(thief(0, 1, 1, 0, 1, 0, 1, 3, 1, 1, "x", 1))
+      .then(rootAdmit(1, "r", 1))
+      .then(thief(0, 1, 1, 0, 1, 0, 1, 1, 1, 1, "x", 1))
       .then(rootInvite(1)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 2))
       .then(cpTo("a", 1, 3, 1))
@@ -305,9 +305,9 @@ module scen {
   // change. The fork is not noticed; a ends on the honest table.
   run slotTwiceLag2Test =
     init
-      .then(rootAdmit(1, "r", 3))
-      .then(thief(1, 1, 2, 1, 1, 2, 1, 3, 1, 2, "x", 0))
-      .then(rootAdmit(1, "a", 3)).then(rootRights(1, 2, 1, 0)).then(rootInvite(1))
+      .then(rootAdmit(1, "r", 1))
+      .then(thief(1, 1, 2, 1, 1, 2, 1, 1, 1, 2, "x", 0))
+      .then(rootAdmit(1, "a", 1)).then(rootRights(1, 2, 1, 0)).then(rootInvite(1))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 2))
       .expect(at(nv("a"), 2) and nv("a").cp.tab.get(2).pp.dev == "x")
       .then(cpTo("a", 1, 4, 1))
@@ -319,7 +319,7 @@ module scen {
   // is still taken into the cache.
   run oldPassportProbe =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "a", 3)).then(rootAdmit(1, "b", 3))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "a", 1)).then(rootAdmit(1, "b", 1))
       .then(rootRights(1, 3, 1, 0))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1)).then(cpTo("a", 1, 4, 1))
       .then(ppTo("a", 1, 3, 3))
@@ -328,10 +328,10 @@ module scen {
   // brings back the revoked slot 2 is accepted instead of halting.
   run revivedByPagesProbe =
     init
-      .then(rootAdmit(1, "r", 3)).then(rootAdmit(1, "b", 3)).then(rootRevoke(1, 2))
+      .then(rootAdmit(1, "r", 1)).then(rootAdmit(1, "b", 1)).then(rootRevoke(1, 2))
       .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 2, 1)).then(cpTo("a", 1, 3, 1))
-      .then(thief(0, 1, 4, 0, 1, 2, 1, 3, 1, 4, "x", 0))
-      .then(thief(4, 2, 5, 4, 2, 3, 1, 3, 1, 5, "x", 0))
+      .then(thief(0, 1, 4, 0, 1, 2, 1, 1, 1, 4, "x", 0))
+      .then(thief(4, 2, 5, 4, 2, 3, 1, 1, 1, 5, "x", 0))
       .then(cpTo("a", 1, 5, 2)).then(pageTo("a", 1, 5, 2, 0)).then(pageTo("a", 1, 5, 2, 1))
       .expect(broken.contains("revokedStays"))
 

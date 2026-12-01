@@ -30,7 +30,7 @@ module inductive {
   val TAGS = Set("accept", "halt", "rootChanged", "burn", "issue")
   pure def ppOk(p: Pp): bool =
     p == NOPP or and { GENS.contains(p.gen), Set(0, 1, 2).contains(p.v), SLOTSET.contains(p.slot), VERS.contains(p.ver),
-                       ALLDEV.contains(p.dev), Set(0, 1).contains(p.perm) }
+                       ALLDEV.contains(p.dev), PERMS.contains(p.perm) }
   // A burned slot: revoked from the start, no passport.
   pure def burned(e: Ent): bool = e == { ...NOENT, st: 2, ver: 1, last: e.last }
   // An entry of slot s in a table of generation g, variant v, at number no.
@@ -38,7 +38,7 @@ module inductive {
     e == NOENT or (burned(e) and 1 <= e.last and e.last <= no) or and {
       Set(1, 2).contains(e.st), RIGHTS.contains(e.rights), VERS.contains(e.ver), 1 <= e.last, e.last <= no,
       e.pp.gen == g, e.pp.v == v, e.pp.slot == s, e.pp.ver == (if (e.st == 1) e.ver else e.pp.ver),
-      e.pp.ver >= 1, e.pp.ver <= e.ver, ALLDEV.contains(e.pp.dev), Set(0, 1).contains(e.pp.perm),
+      e.pp.ver >= 1, e.pp.ver <= e.ver, ALLDEV.contains(e.pp.dev), PERMS.contains(e.pp.perm),
     }
   // A table of count cnt: entries only below the count, every one present.
   pure def tabOk(t: int -> Ent, g: int, v: int, cnt: int, no: int): bool =
@@ -223,7 +223,7 @@ module inductive {
     nondet hVer = setOfMaps(HS, 0.to(MAX_VER)).oneOf()
     nondet hLast = setOfMaps(HS, NOS0).oneOf()
     nondet hDev = setOfMaps(HS, ALLDEV).oneOf()
-    nondet hPerm = setOfMaps(HS, Set(0, 1)).oneOf()
+    nondet hPerm = setOfMaps(HS, PERMS).oneOf()
     nondet hBurn = setOfMaps(HS, Set(false, true)).oneOf()
     // bound once as a choice from one value, so that Apalache keeps it one expression
     nondet hInit = Set(HKEYS.mapBy(k => if (not(hOn.get(k))) NOCP else
@@ -243,7 +243,7 @@ module inductive {
     nondet rVer = setOfMaps(RS, 0.to(MAX_VER)).oneOf()
     nondet rLst = setOfMaps(RS, NOS0).oneOf()
     nondet rDv = setOfMaps(RS, ALLDEV).oneOf()
-    nondet rPerm = setOfMaps(RS, Set(0, 1)).oneOf()
+    nondet rPerm = setOfMaps(RS, PERMS).oneOf()
     nondet rBurn = setOfMaps(RS, Set(false, true)).oneOf()
     nondet rDev = setOfMaps(GENS, ROOTS).oneOf()
     val rts = GENS.mapBy(g => if (not(rOn.get(g))) NOROOT else
@@ -270,7 +270,7 @@ module inductive {
     nondet nOwnV = setOfMaps(DEVICES, Set(0, 1, 2)).oneOf()
     nondet nOwnS = setOfMaps(DEVICES, SLOTSET).oneOf()
     nondet nOwnVer = setOfMaps(DEVICES, VERS).oneOf()
-    nondet nOwnP = setOfMaps(DEVICES, Set(0, 1)).oneOf()
+    nondet nOwnP = setOfMaps(DEVICES, PERMS).oneOf()
     nondet nCache = setOfMaps(tuples(DEVICES, SLOTSET), Set(false, true)).oneOf()
     val ns = DEVICES.mapBy(d =>
       val g = nGen.get(d)

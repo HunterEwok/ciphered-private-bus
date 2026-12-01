@@ -121,7 +121,12 @@ module membership {
   val NOSX = 1.to(MAX_NO + 1)
   val HKEYS = tuples(GENS, NOSX)
   val TKEYS = tuples(NOS, 1.to(TK))
-  val RIGHTS = 0.to(3)
+  // Rights and permits: no guard and no property of this model reads their
+  // value (what rights allow is checked in the channel and relay models), and
+  // a change of either bumps the version, which is what protects against an
+  // old passport. One value each keeps that event without its variants.
+  val RIGHTS = Set(1)
+  val PERMS = Set(0)
   val ALLDEV = DEVICES.union(Set(ADV))
   val NOPP: Pp = { gen: 0, v: 0, slot: 0, ver: 0, dev: "", perm: 0 }
   val NOENT: Ent = { st: 0, rights: 0, ver: 0, last: 0, pp: NOPP }
@@ -424,7 +429,7 @@ module membership {
     val rt = roots.get(g)
     val e = rt.tab.get(s)
     all {
-      SLOTSET.contains(s), e.st == 1 or (MUTANT == "root_revive" and e.pp.slot == s), e.st != 0, e.ver < MAX_VER, RIGHTS.contains(r), Set(0, 1).contains(perm),
+      SLOTSET.contains(s), e.st == 1 or (MUTANT == "root_revive" and e.pp.slot == s), e.st != 0, e.ver < MAX_VER, RIGHTS.contains(r), PERMS.contains(perm),
       issue(g, s, { st: 1, rights: r, ver: e.ver + 1, last: rt.no + 1, pp: { ...e.pp, ver: e.ver + 1, perm: perm } }, rt.inv),
     }
   }
@@ -519,7 +524,7 @@ module membership {
       THIEF, b.gen == 1, b.v == 0, isIn(hist, tpool, b) or b == genesis(1, 0),
       1 <= no, no <= MAX_NO, 1 <= k, k <= TK, tpool.get((no, k)) == NOCP, 0 <= pno, pno < no, Set(1, 2).contains(pf), 0 <= s, s <= SLOTS,
       Set(1, 2).contains(st), RIGHTS.contains(r), 1 <= ver, ver <= MAX_VER, 0 <= last, last <= MAX_NO,
-      ALLDEV.contains(dev), Set(0, 1).contains(perm), Set(0, 1).contains(inv),
+      ALLDEV.contains(dev), PERMS.contains(perm), Set(0, 1).contains(inv),
       tpool' = tpool.set((no, k), c),
       nodes' = nodes, roots' = roots, hist' = hist, rcs' = rcs, hps' = hps, broken' = broken,
       seen' = seen.union(Set("thief")),
@@ -554,7 +559,7 @@ module membership {
   // One branch per kind of event, so that each obligation of the inductive
   // proof can be checked branch by branch.
   action stepAdmit = { nondet g = GENS.oneOf() nondet dev = ALLDEV.oneOf() nondet r = RIGHTS.oneOf() rootAdmit(g, dev, r) }
-  action stepRights = { nondet g = GENS.oneOf() nondet s = SLOTSET.oneOf() nondet r = RIGHTS.oneOf() nondet p = Set(0, 1).oneOf() rootRights(g, s, r, p) }
+  action stepRights = { nondet g = GENS.oneOf() nondet s = SLOTSET.oneOf() nondet r = RIGHTS.oneOf() nondet p = PERMS.oneOf() rootRights(g, s, r, p) }
   action stepRevoke = { nondet g = GENS.oneOf() nondet s = SLOTSET.oneOf() rootRevoke(g, s) }
   action stepInvite = { nondet g = GENS.oneOf() rootInvite(g) }
   action stepBurn = { nondet g = GENS.oneOf() nondet sl = Set(false, true).oneOf() rootBurn(g, sl) }
@@ -587,7 +592,7 @@ module membership {
       nondet pno = 0.to(key._1 - 1).oneOf() nondet pf = Set(1, 2).oneOf()
       nondet s = 0.to(SLOTS).oneOf() nondet st = Set(1, 2).oneOf() nondet r = RIGHTS.oneOf()
       nondet ver = 1.to(MAX_VER).oneOf() nondet last = 0.to(MAX_NO).oneOf() nondet dev = ALLDEV.oneOf()
-      nondet perm = Set(0, 1).oneOf() nondet inv = Set(0, 1).oneOf()
+      nondet perm = PERMS.oneOf() nondet inv = Set(0, 1).oneOf()
       thiefSigns(b, key._2, key._1, pno, pf, s, st, r, ver, last, dev, perm, inv),
     }
   }

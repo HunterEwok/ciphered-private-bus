@@ -1,0 +1,88 @@
+{
+  "tlcInstance": "tiny",
+  "witnessInstance": "small",
+  "checked": [
+    "tiny",
+    "small"
+  ],
+  "probes": [
+    "no_erase",
+    "mismatch_changes",
+    "slot_for_anyone",
+    "no_right_check",
+    "presence_not_required",
+    "revoked_calls",
+    "retry_on_mismatch",
+    "retry_confirmation",
+    "retry_confirmation_mismatch",
+    "retry_twice",
+    "accept_any_epoch",
+    "reset_keeps_slots",
+    "reboot_keeps_slots",
+    "keep_revoked_slot",
+    "root_device_all_rights",
+    "consume_before_sig",
+    "reply_stale_next",
+    "reply_to_revoked",
+    "root_key_first",
+    "keep_in_flight",
+    "accept_after_gone"
+  ],
+  "witnesses": [
+    "witnessExecuted",
+    "witnessNoRight",
+    "witnessStaleView",
+    "witnessNotServed",
+    "witnessUnknown",
+    "witnessNeverSent",
+    "witnessStaleNonce",
+    "witnessStaleEpoch",
+    "witnessEpochRetryExecuted",
+    "witnessMismatchRetryExecuted",
+    "witnessLateReply",
+    "witnessReplyNoNonce",
+    "witnessForgedDropped",
+    "witnessRootKey",
+    "witnessLocalRefusal"
+  ],
+  "scenarioProbes": {
+    "retry_on_mismatch": "retryOnMismatchProbe",
+    "accept_after_gone": "acceptAfterGoneProbe"
+  },
+  "scenarioWitnesses": {
+    "witnessLateReply": "lateReplyWitnessTest",
+    "witnessEpochRetryExecuted": "epochRetryWitnessTest"
+  },
+  "inductive": {
+    "file": "inductive.qnt",
+    "instance": "small_ind",
+    "smallInstance": "tiny_ind",
+    "steps": [
+      "stepAnswer",
+      "stepCall",
+      "stepForge",
+      "stepReply",
+      "stepReset",
+      "stepRotate",
+      "stepPp",
+      "stepRevoke",
+      "stepStart",
+      "stepRefuse",
+      "stepLearn",
+      "stepCmdReply",
+      "stepMismatch",
+      "stepEpoch",
+      "stepCmdReset",
+      "stepGone",
+      "stepView",
+      "stepBad"
+    ],
+    "implied": [
+      "Progress"
+    ],
+    "progressProbes": [
+      "probe_no_reply_ind",
+      "probe_no_epoch_retry_ind"
+    ]
+  }
+}

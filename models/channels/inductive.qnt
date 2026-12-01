@@ -25,12 +25,12 @@ module inductive {
   val FLOORS0 = 0.to(MAX_NO + BLOCK)
   val CNTS = 0.to(MAX_REQ)
   val TAGS = Set("joined", "rotateAfterRemove", "answered", "clear", "grant", "newKeyAccepted", "accept", "shrink",
-                 "lateClear", "refill", "higherSeen")
+                 "lateClear", "refill", "higherSeen", "joinedOpenRead")
 
   // Keys: key i has generation i, keys are made in order, and the first
   // number under each is not below the one before.
   def keysOk(m: int, s: Src, kg: int -> int, kf: int -> int): bool = and {
-    KIDS0.contains(m), s.kid == m, s.gen == m, s.keyOk implies m > 0,
+    KIDS0.contains(m), s.kid == m, s.gen == m, s.keyOk implies m > 0, s.mark implies m > 0,
     KIDS.forall(i => if (i <= m) kg.get(i) == i and 1 <= kf.get(i) and kf.get(i) <= s.nextNo
                      else kg.get(i) == 0 and kf.get(i) == 0),
     KIDS.forall(i => KIDS.forall(j => (i < j and j <= m) implies kf.get(i) <= kf.get(j))),
@@ -97,6 +97,9 @@ module inductive {
           (x.sub and x.srcOk and x.kid == 0) implies x.need,
           x.kid != 0 implies (x.kid == x.lastKid and x.floor >= kf.get(x.kid)),
           KIDS0.contains(x.lastKid), x.lastKid <= m, x.hiGen == x.lastKid,
+          // the generation that made the key invalid is one the source made,
+          // and the key stays due until a grant of it
+          KIDS0.contains(x.needGen), x.needGen <= m, (x.sub and x.srcOk and x.needGen > x.hiGen) implies x.need,
           NO_READ.contains(d) implies x.lastKid == 0,
           x.sub implies (x.lastKid != 0 implies x.floor >= 1),
           // what it retains: under the key it holds, in its window, at most
@@ -136,9 +139,11 @@ module inductive {
 
   // A10 for channels: a reader of the channel with a pending key request
   // gets the answer. While the source must rotate (no key, or the mark), the
-  // helpful input is a new key; then the source's grant of the current key
-  // with the request's nonce; then the reader accepting that grant, which
-  // ends the request. Keys made in a run are bounded, so a reader at the
+  // helpful input is a new key, after which the source may answer the
+  // request (it was made, and the source puts its nonce in the answer); then
+  // the source's grant of the current key with the request's nonce; then the
+  // reader accepting that grant, which ends the request, since the current
+  // key's generation is not below the one that made the reader's key invalid. Keys made in a run are bounded, so a reader at the
   // bound with a source that must rotate is outside the claim.
   def progressOf(d: str): bool = {
     val x = rd.get(d)
@@ -146,7 +151,7 @@ module inductive {
                                      and onGrant(d, src.kid, f, x.pend).x.pend == 0)
     val viable = x.sub and x.srcOk and readable(d) and x.pend != 0 and (made < MAX_KID or not(mustRotate))
     viable implies (
-      if (mustRotate) made < MAX_KID
+      if (mustRotate) made < MAX_KID and reqs.get((d, x.pend)) and answerNonce(x.pend) == x.pend
       else if (not(FLOORS.exists(f => grants.get((src.kid, d, f, x.pend))))) grantGuard(d, x.pend) and answerNonce(x.pend) == x.pend
       else answer)
   }
@@ -189,9 +194,10 @@ module inductive {
     nondet xPend = setOfMaps(DEVICES, CNTS).oneOf()
     nondet xCnt = setOfMaps(DEVICES, CNTS).oneOf()
     nondet xNeed = setOfMaps(DEVICES, Set(false, true)).oneOf()
+    nondet xNeedGen = setOfMaps(DEVICES, KIDS0).oneOf()
     val r = DEVICES.mapBy(d => { sub: xSub.get(d), srcOk: xOk.get(d), kid: xKid.get(d), lastKid: xLast.get(d), hiGen: xLast.get(d),
                                  hiNo: xHiNo.get(d), floor: xFloor.get(d), depth: xDepth.get(d), pend: xPend.get(d), cnt: xCnt.get(d),
-                                 need: xNeed.get(d) })
+                                 need: xNeed.get(d), needGen: xNeedGen.get(d) })
     nondet rt = setOfMaps(RETK, Set(false, true)).oneOf()
     nondet sn = TAGS.powerset().oneOf()
     all {

@@ -39,3 +39,9 @@ module probe_fetch_no_verify { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO 
 module probe_invalid_keeps { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "invalid_keeps").* from "./streams" }
 module probe_reuse_no { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "reuse_no").* from "./streams" }
 module probe_no_dir { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "no_dir").* from "./streams" }
+module probe_end_keeps { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "end_keeps").* from "./streams" }
+module probe_open_without_streams { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "open_without_streams").* from "./streams" }
+module probe_linkdown_keeps { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "linkdown_keeps").* from "./streams" }
+module probe_rc_keeps { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "rc_keeps").* from "./streams" }
+module probe_live_stale { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "live_stale").* from "./streams" }
+module probe_store_without_streams { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "store_without_streams").* from "./streams" }

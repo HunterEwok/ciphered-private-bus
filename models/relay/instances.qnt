@@ -32,3 +32,12 @@ module probe_retain_all { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3
 module probe_req_kept { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "req_kept").* from "./relay" }
 module probe_chunk_no_streams { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "chunk_no_streams").* from "./relay" }
 module probe_chunk_any_link { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "chunk_any_link").* from "./relay" }
+module probe_relay_no_floor { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "relay_no_floor").* from "./relay" }
+module probe_relay_old_gen { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "relay_old_gen").* from "./relay" }
+module probe_evict_by_arrival { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "evict_by_arrival").* from "./relay" }
+module probe_join_bus_any { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "join_bus_any").* from "./relay" }
+module probe_accept_stopped { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "accept_stopped").* from "./relay" }
+module probe_keep_stopped { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "keep_stopped").* from "./relay" }
+module probe_live_ungranted { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "live_ungranted").* from "./relay" }
+module probe_unsigned_any_link { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "unsigned_any_link").* from "./relay" }
+module probe_tie_larger { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 5, MAX_ARR = 12, MAX_EV = 3, MUTANT = "tie_larger").* from "./relay" }

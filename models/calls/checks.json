@@ -26,7 +26,13 @@
     "reply_to_revoked",
     "root_key_first",
     "keep_in_flight",
-    "accept_after_gone"
+    "accept_after_gone",
+    "strict_epoch",
+    "epoch_first",
+    "epoch_exact",
+    "reboot_keeps_replies",
+    "learn_idle",
+    "reset_keeps_nonce"
   ],
   "witnesses": [
     "witnessExecuted",
@@ -43,11 +49,13 @@
     "witnessReplyNoNonce",
     "witnessForgedDropped",
     "witnessRootKey",
-    "witnessLocalRefusal"
+    "witnessLocalRefusal",
+    "witnessOlderEpochOpened"
   ],
   "scenarioProbes": {
     "retry_on_mismatch": "retryOnMismatchProbe",
-    "accept_after_gone": "acceptAfterGoneProbe"
+    "accept_after_gone": "acceptAfterGoneProbe",
+    "strict_epoch": "strictEpochProbe"
   },
   "scenarioWitnesses": {
     "witnessLateReply": "lateReplyWitnessTest",
@@ -72,6 +80,7 @@
       "stepCmdReply",
       "stepMismatch",
       "stepEpoch",
+      "stepClaim",
       "stepCmdReset",
       "stepGone",
       "stepView",
@@ -82,7 +91,9 @@
     ],
     "progressProbes": [
       "probe_no_reply_ind",
-      "probe_no_epoch_retry_ind"
+      "probe_no_epoch_retry_ind",
+      "probe_strict_epoch_ind",
+      "probe_keep_in_flight_ind"
     ]
   }
 }

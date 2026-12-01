@@ -25,12 +25,22 @@
     "retain_all",
     "req_kept",
     "chunk_no_streams",
-    "chunk_any_link"
+    "chunk_any_link",
+    "relay_no_floor",
+    "relay_old_gen",
+    "evict_by_arrival",
+    "join_bus_any",
+    "accept_stopped",
+    "keep_stopped",
+    "live_ungranted",
+    "unsigned_any_link",
+    "tie_larger"
   ],
   "witnesses": [
     "witnessOwnEvict",
     "witnessBusEvict",
     "witnessRefused",
+    "witnessBusRefused",
     "witnessShrink",
     "witnessLateKept",
     "witnessGrantReplaced",
@@ -41,16 +51,24 @@
     "witnessReqAnswered",
     "witnessForwarded0",
     "witnessLiveForwarded",
+    "witnessUnsignedForwarded",
     "witnessRevokedPurge",
     "witnessUnlisted"
   ],
   "scenarioProbes": {
     "unfair": "unfairProbe",
     "join_evicts_any": "joinEvictsAnyProbe",
-    "chunk_any_link": "chunkAnyLinkProbe"
+    "chunk_any_link": "chunkAnyLinkProbe",
+    "relay_no_floor": "relayNoFloorProbe",
+    "relay_old_gen": "relayOldGenProbe",
+    "evict_by_arrival": "evictByArrivalProbe",
+    "join_bus_any": "joinBusAnyProbe",
+    "no_commit_check": "noCommitCheckProbe",
+    "tie_larger": "tieLargerProbe"
   },
   "scenarioWitnesses": {
-    "witnessLiveForwarded": "liveForwardWitnessTest"
+    "witnessLiveForwarded": "liveForwardWitnessTest",
+    "witnessBusRefused": "busRefusedWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",

@@ -32,27 +32,30 @@ property relates at most the following roles at the same time, and `small` holds
   other may (`permitted`, `keyChoice`, probes `no_right_check`, `presence_not_required`). A nonce
   issued to one is another device's nonce for the other (`freshNonce`). Either can lose its rights or
   be revoked (`slotsKnown`, `noReplyToInvalid`, probes `keep_revoked_slot`, `reply_to_revoked`);
-- the root device `r`, whose passport gives its own keys only the automatic action, so that the root
-  key signs the other one, and whose device key cannot (probes `root_device_all_rights`,
-  `root_key_first`);
+- the root device `r`, with a user-presence key, whose passport gives its own keys only the automatic
+  action, so that the root key signs the other one, and whose device key cannot (probes
+  `root_device_all_rights`, `root_key_first`); a call it signs with the root key is not retried
+  (`noConfirmRetry`, scenario `rootNotRetriedTest`);
 - the dishonest device `x`, never named at the start, with its own device and user-presence keys: it
   asks for a slot it may not have, signs any action with any key it holds, and may be given a class by
   a passport change, so that the target, not the commander's rule, decides the right (probes
-  `slot_for_anyone`, `no_right_check`, `presence_not_required`, `revoked_calls`);
+  `slot_for_anyone`, `no_right_check`, `presence_not_required`). A passport change between an honest
+  commander's call and its arrival is what `revoked_calls` needs (scenario `staleViewTest`);
 - two actions, which give every pair of classes (none, automatic, confirmation) under one passport;
 - seven nonces: what a step does with a nonce depends only on whether it is the slot of the sending
   device, a value of another device, a consumed one, or one from before a reset, and seven give each of
   the three devices that can hold a slot a current and a stale value with one to spare for a retry;
-- three key epochs with two kept: the epoch a body was sealed to, a newer one the target still opens,
-  and one two steps on that makes the first stale (`epochGrows`, probe `accept_any_epoch`, scenario
-  `epochRetryTest`);
+- three key epochs with two kept: the epoch a body was sealed to, a newer one the target still opens
+  (`retainedOpens`, probe `epoch_exact`), and one two steps on that makes the first stale
+  (`epochGrows`, probes `accept_any_epoch`, `strict_epoch`, scenarios `epochRetryTest`,
+  `claimFirstTest`);
 - two calls per device, so that a body of an earlier call is replayed while a later call is in flight
   (`atMostOnce`); three bodies per call: the first and one retry after each kind of refusal
   (`oneRetryPerKind`, probe `retry_twice`);
 - two resets of the target, a reset and a reboot or two resets, so that a nonce issued between them
-  goes stale (`freshNonce`, probes `reset_keeps_slots`, `reboot_keeps_slots`); two "reset nonces"
-  events at the commanders, which is what ends a call in flight (`endsAtReset`, probe
-  `keep_in_flight`);
+  goes stale (`freshNonce`, probes `reset_keeps_slots`, `reboot_keeps_slots`), and a reboot finds a
+  reply not yet sent (`rebootDropsReplies`); two "reset nonces" events at the commanders, which is
+  what ends a call in flight (`endsAtReset`, probe `keep_in_flight`);
 - two passport changes, so that a class is taken away and given back, or a device loses its last
   right (`slotsKnown`, probe `keep_revoked_slot`).
 
@@ -72,12 +75,17 @@ sequences above, and the proof covers them from every state of `IndInv`, not onl
 | `ownerConsumes` | R-CALL-5 | a body whose signature does not verify consumes no nonce |
 | `replyNonce` | R-CALL-5 | a reply carries the value the slot holds when the reply is sent |
 | `noReplyToInvalid` | R-CALL-7 | no reply to a device that is no longer valid |
-| `noConfirmRetry` | R-CALL-13 | a confirmation-class call is never retried automatically |
+| `noConfirmRetry` | R-CALL-13, R-CORE-2 | a call signed with the user-presence key or the root key is never retried automatically |
 | `oneRetryPerKind` | R-CALL-13 | per call, at most one automatic retry per kind of open refusal |
 | `epochGrows` | R-KEY-3, R-CALL-13 | the key epoch a commander knows never goes back |
 | `keyChoice` | R-CALL-4 | the commander signs with the key its rule chooses from its copy of the passport |
 | `endsAtReset` | R-CALL-8 | a call in flight at the previous "reset nonces" event ends at this one |
 | `replyFromValid` | R-CALL-8 | a reply is accepted only from a valid target |
+| `staleOnMatch` | R-CALL-5, R-CALL-13 | "stale key epoch" answers only a body whose nonce matched the slot |
+| `retainedOpens` | R-KEY-4, R-CALL-13 | a body sealed to an epoch the target still keeps is not refused as stale |
+| `nonceInFlight` | R-CALL-8 | a commander takes a shown nonce only for a call in flight waiting for one |
+| `rebootDropsReplies` | R-CORE-6 | a reboot cancels every reply not yet sent |
+| `resetForgets` | R-CALL-8 | "reset nonces" leaves no held nonce at a commander with no call in flight |
 
 Step properties are checked by a monitor when the step is taken.
 
@@ -92,8 +100,8 @@ Probes, each expected to violate `safety`:
 | `presence_not_required` | A confirmation-class action runs under the device key |
 | `revoked_calls` | The target checks the passport it started with, not the current one |
 | `retry_on_mismatch` | The commander retries a call that is not idempotent after a mismatch |
-| `retry_confirmation` | The commander retries a confirmation-class call after a newer key claim |
-| `retry_confirmation_mismatch` | The commander retries a confirmation-class call after a mismatch |
+| `retry_confirmation` | The commander retries a call signed with the user-presence or root key after a newer key claim |
+| `retry_confirmation_mismatch` | The commander retries a call signed with the user-presence or root key after a mismatch |
 | `retry_twice` | The commander retries a call twice after the same kind of refusal |
 | `accept_any_epoch` | The commander accepts a key claim that is not newer |
 | `reset_keeps_slots` | "Reset nonces" does not erase the slots |
@@ -106,22 +114,33 @@ Probes, each expected to violate `safety`:
 | `root_key_first` | The root device signs every call with the root key |
 | `keep_in_flight` | A call in flight stays in flight past the second "reset nonces" event |
 | `accept_after_gone` | The commander keeps a call to a target that stopped being valid and accepts its reply |
+| `strict_epoch` | The commander takes a "stale key epoch" refusal only if its claim is above the epoch it knows, so a claim that arrived first leaves the call waiting |
+| `epoch_first` | The target checks the key epoch before the nonce |
+| `epoch_exact` | The target refuses a body sealed to a kept epoch that is not the latest |
+| `reboot_keeps_replies` | A reboot keeps the replies not yet sent |
+| `learn_idle` | A commander with no call in flight takes a shown nonce |
+| `reset_keeps_nonce` | "Reset nonces" keeps the nonce held by a commander with no call in flight |
 
-`retry_on_mismatch` and `accept_after_gone` need a specific sequence and are checked by the fixed
-scenarios `retryOnMismatchProbe` and `acceptAfterGoneProbe` in [`scenarios.qnt`](scenarios.qnt): each
-passes under its defect and cannot complete on the correct model. The other scenarios show a replay
+`retry_on_mismatch`, `accept_after_gone` and `strict_epoch` need a specific sequence and are checked
+by the fixed scenarios `retryOnMismatchProbe`, `acceptAfterGoneProbe` and `strictEpochProbe` in
+[`scenarios.qnt`](scenarios.qnt): each passes under its defect and cannot complete on the correct
+model. The other scenarios show a replay
 after a withheld reply that is answered with a mismatch, not retried, and still ends with the late
 reply; an idempotent call retried once after a mismatch; a retry after a stale epoch executed once; a
 confirmation-class call not retried and ending at the second "reset nonces" event; a reset making a
 held nonce stale; the root device signing with the root key only what its passport does not give it;
 a local refusal when no key may sign; a passport change between the call and its arrival answered with
-"no right"; a reply after a reboot carrying no next nonce; a call that waited for a nonce ending
-unsent; and a revoked device losing its slot and its reply.
+"no right"; a reply after "reset nonces" carrying no next nonce; a reboot cancelling a reply not yet
+sent; a call that waited for a nonce ending unsent; a revoked device losing its slot and its reply; a
+claim that reaches the commander before the refusal, after which the refusal is still taken and the
+call retried; the root device's root-key call not retried; and an idle commander forgetting a held
+nonce at "reset nonces".
 
 Non-vacuity witnesses, each expected to be violated: `witnessExecuted`, `witnessNoRight`,
 `witnessStaleView`, `witnessNotServed`, `witnessUnknown`, `witnessNeverSent`, `witnessStaleNonce`,
 `witnessStaleEpoch`, `witnessEpochRetryExecuted`, `witnessMismatchRetryExecuted`, `witnessLateReply`,
-`witnessReplyNoNonce`, `witnessForgedDropped`, `witnessRootKey`, `witnessLocalRefusal`.
+`witnessReplyNoNonce`, `witnessForgedDropped`, `witnessRootKey`, `witnessLocalRefusal`,
+`witnessOlderEpochOpened`.
 
 ## Abstractions
 
@@ -156,7 +175,7 @@ Non-vacuity witnesses, each expected to be violated: `witnessExecuted`, `witness
 | R-CALL-4 | automatic by the device key, confirmation by the user-presence or root key | `permitted`; probe `presence_not_required` |
 | R-CALL-4 | the root key has every right; the root device's other keys only the passport's | `permitted`; probe `root_device_all_rights`, scenario `rootDeviceKeyTest` |
 | R-CALL-4 | the commander's core chooses the key from the passport, and refuses if none applies | `keyChoice`; probe `root_key_first`, scenario `localRefusalTest` |
-| R-CALL-5 | check order: nonce, key epoch, signature, opening; then the slot takes a fresh value; then right and handler checks | branch order in `targetCall`; `freshNonce`, witnesses `witnessNoRight`, `witnessNotServed` |
+| R-CALL-5 | check order: nonce, key epoch, signature, opening; then the slot takes a fresh value; then right and handler checks | branch order in `targetCall`; `freshNonce`, `staleOnMatch`; probe `epoch_first`, witnesses `witnessNoRight`, `witnessNotServed` |
 | R-CALL-5 | a call that fails the signature is dropped and leaves the slot unchanged | `ownerConsumes`; probe `consume_before_sig` |
 | R-CALL-5 | one nonce executes at most one action | `freshNonce`, `atMostOnce`; probe `no_erase` |
 | R-CALL-5 | the reply carries the value the slot holds when sent; none if erased | `replyNonce`; probe `reply_stale_next`, scenario `replyAfterResetTest` |
@@ -169,20 +188,22 @@ Non-vacuity witnesses, each expected to be violated: `witnessExecuted`, `witness
 | R-CALL-7 | no reply to a device that is no longer valid | `noReplyToInvalid`; probe `reply_to_revoked`, scenario `revokedNoReplyTest` |
 | R-CALL-8 | "reset nonces" and reboot erase all slots | `freshNonce`; probes `reset_keeps_slots`, `reboot_keeps_slots` |
 | R-CALL-8 | raised from the host's uptime counter | abstraction: a nondeterministic event |
-| R-CALL-8 | a commander forgets held nonces with no call in flight | `cmdReset` |
-| R-CALL-8 | one call in flight per target; a call waits in flight for a nonce | `cmdStart` guard; phase 1 |
+| R-CALL-8 | a commander forgets held nonces with no call in flight | `resetForgets`; probe `reset_keeps_nonce`, scenario `idleDropsNonceTest` |
+| R-CALL-8 | one call in flight per target; a call waits in flight for a nonce | `cmdStart` guard; phase 1; `nonceInFlight`, probe `learn_idle` |
 | R-CALL-8 | a call in flight at the previous event ends at this one, with a code if never sent, else unknown | `endsAtReset`; probe `keep_in_flight`, scenarios `neverSentTest`, `confirmNotRetriedTest` |
 | R-CALL-8 | a call ends when its target is no longer valid; a reply only from a valid target | `replyFromValid`; probe `accept_after_gone` |
 | R-CALL-13 | two open refusals, mismatch before stale epoch | branch order in `targetCall` |
 | R-CALL-13 | refusals are unsigned and do not consume the nonce | the adversary forges them; the stale-epoch branch consumes nothing |
 | R-CALL-13 | after "stale key epoch" one automatic retry with the same nonce and the new key | `epochRetry`; scenario `epochRetryTest` |
+| R-CALL-13 | the refusal is taken if its claim is not below the known epoch and above the body's epoch | `refusalTaken`; probe `strict_epoch`, scenario `claimFirstTest` |
 | R-CALL-13 | after "nonce mismatch" no automatic retry except an idempotent call; the call stays in flight and a late reply is accepted | `atMostOnce`; probe `retry_on_mismatch`, scenarios `replayNotRetriedTest`, `idempotentRetryTest` |
 | R-CALL-13 | "no right" only after decapsulation, the nonce consumed | `freshNonce`; scenario `staleViewTest` |
 | R-CALL-13 | at most one automatic retry per kind of refusal | `oneRetryPerKind`; probe `retry_twice` |
-| R-CALL-13 | a confirmation-class action is never retried automatically | `noConfirmRetry`; probes `retry_confirmation`, `retry_confirmation_mismatch` |
+| R-CALL-13 | a call signed with the user-presence or root key is never retried automatically | `noConfirmRetry`; probes `retry_confirmation`, `retry_confirmation_mismatch`, scenario `rootNotRetriedTest` |
 | R-CALL-13 | a stale-epoch claim is accepted only signed and with a greater epoch | `epochGrows`; probe `accept_any_epoch` |
-| R-KEY-4 | the target keeps the keys of the latest epochs | `epochOk` with two kept epochs |
+| R-KEY-4 | the target keeps the keys of the latest epochs | `epochOk` with two kept epochs; `retainedOpens`; probe `epoch_exact` |
 | R-CORE-6 | nonce slots do not survive a reboot | `freshNonce`; probe `reboot_keeps_slots` |
+| R-CORE-6 | reply keys do not survive a reboot | `rebootDropsReplies`; probe `reboot_keeps_replies`, scenario `rebootNoReplyTest` |
 
 ## Inductive invariant
 
@@ -198,13 +219,15 @@ idempotent share the nonce of the first, and a confirmation-class call has one b
 body whose nonce was consumed, a reply "done" means the call was executed, and an executed honest call
 that is not idempotent consumed the nonce of its first body; a commander with a call in flight holds no
 nonce, has made as many retries as it has bodies after the first, and, while it may still retry after
-a newer claim, its latest body is sealed to the epoch it knows.
+a newer claim, its latest body is sealed to an epoch not above the one it knows.
 
 `Progress` (A10): an honest commander's call in flight whose latest body carries the nonce of its slot
 moves on. If the target can open the body, the body is consumed and leaves a reply to be sent; if the
-body is sealed to an epoch the target no longer keeps and the call may still be retried, the claim of
-the current epoch is newer than the one the commander knows and makes it retry. The probes
-`probe_no_reply_ind` and `probe_no_epoch_retry_ind` break it.
+body is sealed to an epoch the target no longer keeps and the call may still be retried, the refusal
+with the claim of the current epoch is taken, whether or not the claim reached the commander first, and
+makes it retry. A call in flight at the previous "reset nonces" event ends at the next one, so no call
+stays in flight for good. The probes `probe_no_reply_ind`, `probe_no_epoch_retry_ind`,
+`probe_strict_epoch_ind` and `probe_keep_in_flight_ind` break it.
 
 `indInit` draws every variable one key and one field at a time, so no powerset of records is built.
 

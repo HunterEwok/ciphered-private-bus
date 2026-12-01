@@ -26,10 +26,19 @@
 //   authenticated chunk that breaks a rule of R-STR-2.
 // - Bytes are units: a data chunk carries one unit, credit is counted in
 //   units, and MAX_CR stands for the largest unspent credit of the format.
-// - Membership, halt and root change are events: each closes what R-STR-5
-//   and R-STR-10 say. The channel key and its mark are the channels model's;
-//   here the mark is an event at the source and a grant of a higher
-//   generation an event at the reader.
+// - Membership, halt and root change are events. For call streams each
+//   closes what R-STR-5 says (`closeAll`, `linkDown`, `reset`). The live
+//   stream has its own events: the mark at the source ends it, and the
+//   reader's closing events of R-STR-10 (a grant of a higher generation,
+//   the source no longer valid, unsubscribe, a halt, a reboot) are one
+//   `liveClose`; a fetch ends by `fetchEnd`. The channel key and its mark
+//   are the channels model's.
+// - One commander and one target. The commander may have several calls in
+//   flight with the target at once; they stand for calls to several targets
+//   (R-CALL-8 allows one per target), each opening a stream at the
+//   commander. Whether each node's link carries streams is fixed for a run,
+//   and "link down" closes the streams at both ends at once; a link that
+//   comes back with other capabilities is a new run.
 // - One live stream and one stored stream, each named by its opening
 //   publication; a second one of a channel shares nothing with the first.
 module streams {
@@ -51,6 +60,7 @@ module streams {
   val NOS = 1.to(MAX_NO)
   val NOS0 = 0.to(MAX_NO)
   val CRS = 0.to(MAX_CR)
+  val CRS1 = 1.to(MAX_CR)    // an initial credit of an ordered direction is at least 1 (B.6)
   val CHS = 1.to(CNT)
   // Modes: 1 ordered, 2 lossy. Chunk kinds: 1 data, 2 credit, 3 end, 4 a
   // flag combination that breaks R-STR-2.
@@ -180,8 +190,10 @@ module streams {
   action cmdCall(mc: int, mt: int, cc: int): bool = all {
     not(halted.get("C")), not(gone.get("C")), nextK <= MAX_CALLS,
     val k = nextK
-    if (not(lnk.get("C")) or not(placeFree))
-      commitCall(side, res, pend, nextK + 1, calls, done, replies, chunks, lnk, halted, gone, ev, Set(), Set("refusedLocally"))
+    if (not(lnk.get("C")))
+      commitCall(side, res, pend, nextK + 1, calls, done, replies, chunks, lnk, halted, gone, ev, Set(), Set("refusedNoStreams"))
+    else if (not(placeFree))
+      commitCall(side, res, pend, nextK + 1, calls, done, replies, chunks, lnk, halted, gone, ev, Set(), Set("refusedLimit"))
     else
       commitCall(side, res + 1, pend.set(k, true), nextK + 1, calls.set(k, { sent: true, mc: mc, mt: mt, cc: if (mt == 1) cc else 0 }),
         done, replies, chunks, lnk, halted, gone, ev, Set(), Set()),
@@ -196,7 +208,7 @@ module streams {
     val c = calls.get(k)
     all {
       c.sent, not(done.get(k)), not(halted.get("T")), not(gone.get("T")),
-      if (not(lnk.get("T")))
+      if (not(lnk.get("T")) and MUTANT != "open_without_streams")
         commitCall(side, res, pend, nextK, calls, done.set(k, true), replies.set(k, { ...NOREPLY, code: 3 }), chunks, lnk, halted, gone,
           ev, Set(), Set("notCarried"))
       else if (openCount("T") >= MAX_ST and MUTANT != "evict")
@@ -240,7 +252,9 @@ module streams {
   action send(p: str, s: int, kind: int, amt: int): bool = {
     val x = side.get((p, s))
     all {
-      x.open, x.next <= MAX_NO, kind != 4, not(halted.get(p)),
+      x.open, kind != 4, not(halted.get(p)),
+      // the last number stays free for "end" (R-STR-2, R-LIM-3)
+      x.next < MAX_NO or (x.next == MAX_NO and (kind == 3 or MUTANT == "no_end_reserve")),
       kind != 1 or x.sm == 2 or x.scr >= 1 or MUTANT == "overrun",
       kind != 2 or (x.rm == 1 and amt >= 1 and x.rcr + x.held + amt <= MAX_CR),
       val y = if (kind == 3) NOSIDE
@@ -248,7 +262,8 @@ module streams {
                scr: if (kind == 1 and x.sm == 1) x.scr - 1 else x.scr, rcr: if (kind == 2) x.rcr + amt else x.rcr }
       sideStep(side.set((p, s), y), chunks.set((p, x.k, x.next), { sent: true, kind: kind, amt: if (kind == 2) amt else 0 }),
         Set().union(if (kind == 1 and x.sm == 1 and x.scr < 1) Set("creditRespected") else Set())
-             .union(if (chunks.get((p, x.k, x.next)).sent) Set("chunkNumbersUnique") else Set()), Set()),
+             .union(if (chunks.get((p, x.k, x.next)).sent) Set("chunkNumbersUnique") else Set())
+             .union(if (kind != 3 and x.next >= MAX_NO) Set("lastForEnd") else Set()), Set()),
     }
   }
   // The faulty target sends an authenticated chunk that breaks a rule: a bad
@@ -264,9 +279,14 @@ module streams {
   }
   // A side receives chunk `no` of the peer's direction. A chunk of a stream
   // it does not have, or of another call, does not authenticate and changes
-  // nothing. An authenticated chunk that breaks a rule closes the stream;
-  // ordered accepts only the next number and drops repeats, lossy accepts
-  // only a higher number and drops the rest (R-STR-2, R-STR-3, R-STR-4).
+  // nothing. The checks go in one order (R-STR-2, R-STR-3, R-STR-4): a chunk
+  // that breaks a rule of its own form (flags, credit without the credit
+  // flag, credit that adds nothing or is for a lossy direction) closes the
+  // stream; then a repeat or an older number is dropped; then a chunk that
+  // skips ahead in an ordered direction, overruns the credit, or raises the
+  // unspent credit above its bound closes the stream; "end" closes it;
+  // otherwise the chunk is accepted. The mutant stale_first drops a stale
+  // chunk before the form checks.
   action recv(p: str, s: int, from: str, k: int, no: int): bool = {
     val x = side.get((p, s))
     val c = chunks.get((from, k, no))
@@ -274,36 +294,45 @@ module streams {
     val ordered = x.rm == 1
     val skip = ordered and no > x.high + 1
     val stale = if (ordered) no <= x.high else no <= x.high and MUTANT != "lossy_any"
-    val breaks = or {
-      c.kind == 4,
-      c.kind == 2 and (x.sm == 2 or c.amt < 1 or x.scr + c.amt > MAX_CR),
+    val formRule = or { c.kind == 4, c.kind == 2 and (x.sm == 2 or c.amt < 1), c.kind != 2 and c.amt != 0 }
+    val formBad = formRule and not(c.kind != 2 and c.amt != 0 and c.kind != 4 and MUTANT == "amount_unchecked")
+    val stateBad = or {
+      c.kind == 2 and x.scr + c.amt > MAX_CR,
       c.kind == 1 and ordered and x.rcr < 1 and MUTANT != "no_credit_check",
       skip and MUTANT != "ordered_any",
     }
+    val formFirst = formBad and not(stale and MUTANT == "stale_first")
+    val closes = formFirst or (not(stale) and stateBad)
+    val y0 = { ...x, high: no, idle: false }
+    val acc = if (c.kind == 2) { ...y0, scr: x.scr + c.amt }
+      else if (ordered and MUTANT == "ordered_replace") { ...y0, rcr: x.rcr - 1, held: 1 }
+      else if (ordered) { ...y0, rcr: x.rcr - 1, held: x.held + 1 }
+      else { ...y0, held: 1 }
+    // the side after the step
+    val y = if (not(authentic)) x
+      else if (closes) (if (MUTANT == "keep_on_break") x else NOSIDE)
+      else if (stale) x
+      else if (c.kind == 3) (if (MUTANT == "end_keeps") x else NOSIDE)
+      else acc
+    val accepted = authentic and not(closes) and not(stale) and c.kind != 3
+    val bad = Set()
+      .union(if (authentic and (formRule or (not(stale) and stateBad)) and y.open) Set("breakCloses") else Set())
+      .union(if (authentic and not(closes) and not(stale) and c.kind == 3 and y.open) Set("endCloses") else Set())
+      .union(if (accepted and (k != x.k or from == p)) Set("chunkBinding") else Set())
+      .union(if (accepted and ordered and no != x.high + 1) Set("orderedInOrder") else Set())
+      .union(if (accepted and not(ordered) and no <= x.high) Set("lossyIncreasing") else Set())
+      .union(if (accepted and c.kind == 2 and x.sm == 2) Set("noLossyCredit") else Set())
+      .union(if (accepted and c.kind == 1 and ordered and x.rcr < 1) Set("creditRespected") else Set())
+      .union(if (accepted and c.kind == 1 and ordered and y.held != x.held + 1) Set("orderedNoLoss") else Set())
     all {
       c.sent, not(halted.get(p)),
-      if (not(authentic)) sideStep(side, chunks, Set(), Set())
-      else if (stale and not(breaks and c.kind == 4)) sideStep(side, chunks, Set(), Set("dropped"))
-      else if (breaks and MUTANT != "keep_on_break")
-        sideStep(side.set((p, s), NOSIDE), chunks, Set(), Set("ruleClosed"))
-      else if (c.kind == 3) sideStep(side.set((p, s), NOSIDE), chunks, Set(), Set("endClosed"))
-      else {
-        val y0 = { ...x, high: no, idle: false }
-        val y = if (c.kind == 2) { ...y0, scr: x.scr + c.amt }
-          else if (ordered) { ...y0, rcr: x.rcr - 1, held: x.held + 1 }
-          else { ...y0, held: 1 }
-        val bad = Set()
-          .union(if (k != x.k or from == p) Set("chunkBinding") else Set())
-          .union(if (ordered and no != x.high + 1) Set("orderedInOrder") else Set())
-          .union(if (not(ordered) and no <= x.high) Set("lossyIncreasing") else Set())
-          .union(if (c.kind == 2 and x.sm == 2) Set("noLossyCredit") else Set())
-          .union(if (c.kind == 1 and ordered and x.rcr < 1) Set("creditRespected") else Set())
-          .union(if (c.kind == 4 or (c.kind == 2 and (c.amt < 1 or x.scr + c.amt > MAX_CR))) Set("breakCloses") else Set())
-          .union(if (MUTANT == "ordered_replace" and c.kind == 1 and ordered and x.held > 0) Set("orderedNoLoss") else Set())
-        sideStep(side.set((p, s), if (MUTANT == "ordered_replace" and c.kind == 1 and ordered) { ...y, held: 1 } else y), chunks,
-          bad, Set("accepted").union(if (c.kind == 1 and not(ordered) and x.held > 0) Set("replaced") else Set())
-                              .union(if (c.kind == 2) Set("credited") else Set())),
-      }
+      sideStep(side.set((p, s), y), chunks, bad,
+        if (not(authentic)) Set()
+        else if (closes) Set("ruleClosed")
+        else if (stale) Set("dropped")
+        else if (c.kind == 3) Set("endClosed")
+        else Set("accepted").union(if (c.kind == 1 and not(ordered) and x.held > 0) Set("replaced") else Set())
+                            .union(if (c.kind == 2) Set("credited") else Set())),
     }
   }
   // The application takes the data delivered on a stream.
@@ -311,14 +340,19 @@ module streams {
     side.get((p, s)).held > 0,
     sideStep(side.set((p, s), { ...side.get((p, s)), held: side.get((p, s)).held - 1 }), chunks, Set(), Set()),
   }
-  // Events that close streams (R-STR-5): "link down" closes every stream;
-  // "reset nonces" at a node closes the streams with no traffic since the
-  // previous one and starts a new period for the others; a halt, a root
-  // change, the peer ceasing to be valid, and a reboot close every stream of
-  // the node (a reboot also loses the reservations).
+  // Events that close call streams (R-STR-5): "link down" closes every
+  // stream; "reset nonces" at a node closes the streams with no traffic
+  // since the previous one and starts a new period for the others. A halt,
+  // a root change, the peer ceasing to be valid, and a reboot close every
+  // stream of the node and end its calls in flight, which frees the
+  // commander's reservations (R-MEM-9, R-MEM-12, R-CALL-8, R-STR-6); a root
+  // change leaves the halted state (R-MEM-12), and the target executes no
+  // call of the previous generation.
   action linkDown: bool = all {
     ev < MAX_EV,
-    commitCall(TK.mapBy(x => NOSIDE), res, pend, nextK, calls, done, replies, chunks, lnk, halted, gone, ev + 1, Set(), Set("linkDown")),
+    val sd = if (MUTANT == "linkdown_keeps") side else TK.mapBy(x => NOSIDE)
+    commitCall(sd, res, pend, nextK, calls, done, replies, chunks, lnk, halted, gone, ev + 1,
+      if (TK.exists(x => sd.get(x).open)) Set("eventCloses") else Set(), Set("linkDown")),
   }
   action reset(p: str): bool = all {
     ev < MAX_EV,
@@ -333,10 +367,20 @@ module streams {
   action closeAll(p: str, what: str): bool = all {
     ev < MAX_EV,
     val keep = (MUTANT == "halt_keeps" and what == "halt") or (MUTANT == "invalid_keeps" and what == "peerInvalid")
-    commitCall(TK.mapBy(x => if (x._1 == p and not(keep)) NOSIDE else side.get(x)),
-      if (p == "C" and what == "reboot") 0 else res, if (p == "C" and what == "reboot") KS.mapBy(k => false) else pend, nextK,
-      calls, done, replies, chunks, lnk, halted.set(p, halted.get(p) or what == "halt"),
-      gone.set(p, gone.get(p) or what == "peerInvalid"), ev + 1, Set(), Set(what)),
+      or (MUTANT == "rc_keeps" and what == "rootChange")
+    val sd = TK.mapBy(x => if (x._1 == p and not(keep)) NOSIDE else side.get(x))
+    val endCalls = p == "C" and MUTANT != "keep_reserved"
+    // the target drops the calls of the previous generation it has not executed
+    val voided = if (p == "T" and what == "rootChange") KS.filter(k => calls.get(k).sent and not(done.get(k))) else Set()
+    val r2 = if (endCalls) 0 else res
+    val pe2 = if (endCalls) KS.mapBy(k => false) else pend
+    commitCall(sd, r2, pe2, nextK, calls,
+      KS.mapBy(k => done.get(k) or voided.contains(k)), replies, chunks, lnk,
+      halted.set(p, if (what == "rootChange") false else halted.get(p) or what == "halt"),
+      gone.set(p, gone.get(p) or what == "peerInvalid"), ev + 1,
+      Set().union(if (SIDS.exists(s => sd.get((p, s)).open)) Set("eventCloses") else Set())
+           .union(if (p == "C" and (r2 != 0 or KS.exists(k => pe2.get(k)))) Set("callsEnd") else Set()),
+      Set(what)),
   }
 
   // ======================================================= live channel stream
@@ -349,13 +393,19 @@ module streams {
   // the stream. When the channel is marked for a new key it ends every live
   // stream of the channel (R-STR-10).
   action liveSend(end: bool): bool = all {
-    lOpen, lNext <= MAX_NO, not(lMarked) or end or MUTANT == "no_end_on_mark",
+    lOpen, lNext < MAX_NO or (lNext == MAX_NO and end), not(lMarked) or end or MUTANT == "no_end_on_mark",
     commitLive(not(end), lNext + 1, lMarked, lSent.set(lNext, if (end) 2 else 1), lAfter.set(lNext, lMarked), rHold, rHigh,
       rHeld, rGot, if (lMarked and not(end)) Set("endOnMark") else Set(), Set()),
   }
+  // Setting the mark ends every live stream of the channel in the same
+  // event, with the signed "end" chunk (R-CH-5, R-STR-10); the last number
+  // is kept free for it.
   action liveMark: bool = all {
     not(lMarked),
-    commitLive(lOpen, lNext, true, lSent, lAfter, rHold, rHigh, rHeld, rGot, Set(), Set("marked")),
+    if (lOpen and MUTANT != "no_end_on_mark")
+      commitLive(false, lNext + 1, true, lSent.set(lNext, 2), lAfter.set(lNext, true), rHold, rHigh, rHeld, rGot, Set(),
+        Set("marked"))
+    else commitLive(lOpen, lNext, true, lSent, lAfter, rHold, rHigh, rHeld, rGot, Set(), Set("marked")),
   }
   // A reboot of the source loses the private stream key: the stream ends.
   action liveSrcReboot: bool = all {
@@ -376,15 +426,17 @@ module streams {
   action liveRecv(no: int, genuine: bool, srcValid: bool): bool = all {
     rHold, NOS.contains(no), genuine implies lSent.get(no) != 0,
     val okSig = (genuine or MUTANT == "live_no_verify") and (srcValid or MUTANT == "live_any_source")
-    val fresh = no > rHigh
+    val fresh = no > rHigh or MUTANT == "live_stale"
+    val bad = Set()
+      .union(if (not(genuine)) Set("liveGenuine") else Set())
+      .union(if (not(srcValid)) Set("liveFromValid") else Set())
+      .union(if (no <= rHigh) Set("liveNewer") else Set())
     if (not(okSig) or not(fresh))
       commitLive(lOpen, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, Set(), Set())
     else if (genuine and lSent.get(no) == 2)
-      commitLive(lOpen, lNext, lMarked, lSent, lAfter, false, rHigh, 0, rGot, Set(), Set("liveEnded"))
+      commitLive(lOpen, lNext, lMarked, lSent, lAfter, false, no, 0, rGot, bad, Set("liveEnded"))
     else
-      commitLive(lOpen, lNext, lMarked, lSent, lAfter, rHold, no, no, rGot.set(no, true),
-        Set().union(if (not(genuine)) Set("liveGenuine") else Set())
-             .union(if (not(srcValid)) Set("liveFromValid") else Set()),
+      commitLive(lOpen, lNext, lMarked, lSent, lAfter, rHold, no, no, rGot.set(no, true), bad,
         Set("liveAccepted").union(if (rHeld != 0) Set("liveReplaced") else Set())),
   }
   action liveRead: bool = all {
@@ -416,15 +468,16 @@ module streams {
   // rejected (R-STR-12).
   action relayAccept(depth: int, srcStreams: bool): bool = all {
     sPub, not(hPub), depth >= 0, depth <= 2,
-    if ((depth == 0 and MUTANT != "accept_depth0") or not(srcStreams))
+    if ((depth == 0 and MUTANT != "accept_depth0") or (not(srcStreams) and MUTANT != "store_without_streams"))
       commitStored(sPub, sHas, hPub, hHas, hReq, served, fReq, fGot, fNext, fOn, Set(), Set())
     else
       commitStored(sPub, sHas, true, hHas, hReq, served, fReq, fGot, fNext, fOn,
-        if (depth == 0) Set("depthNonZero") else Set(), Set()),
+        Set().union(if (depth == 0) Set("depthNonZero") else Set()).union(if (not(srcStreams)) Set("storedFromStreams") else Set()),
+        Set()),
   }
-  // The relay asks the source for a chunk it lacks, and stores only a chunk
-  // that answers its request, from the source's link, signed under the
-  // stream key (R-REL-2, R-STR-12).
+  // The relay asks a holder for a chunk it lacks, and stores only a chunk
+  // that answers its request, on a link to any holder (the source or
+  // another relay), signed under the stream key (R-REL-2, R-STR-12).
   action relayAsk(n: int): bool = all {
     hPub, not(hHas.get(n)),
     commitStored(sPub, sHas, hPub, hHas, hReq.set(n, true), served, fReq, fGot, fNext, fOn, Set(), Set()),
@@ -488,10 +541,10 @@ module streams {
   action stepCall = {
     nondet mc = MODES.oneOf()
     nondet mt = MODES.oneOf()
-    nondet cc = CRS.oneOf()
+    nondet cc = CRS1.oneOf()
     cmdCall(mc, mt, cc)
   }
-  action stepTgt = { nondet k = KS.oneOf() nondet s = SIDS.oneOf() nondet tc = CRS.oneOf() tgtCall(k, s, tc) }
+  action stepTgt = { nondet k = KS.oneOf() nondet s = SIDS.oneOf() nondet tc = CRS1.oneOf() tgtCall(k, s, tc) }
   action stepReply = nondet k = KS.oneOf() cmdReply(k)
   action stepEnd = nondet k = KS.oneOf() cmdEnd(k)
   action stepSend = {
@@ -577,11 +630,20 @@ module streams {
   val noLossyCredit = not(broken.contains("noLossyCredit"))
   val creditRespected = not(broken.contains("creditRespected"))
   val breakCloses = not(broken.contains("breakCloses"))
+  // R-STR-2, R-STR-5: "end" closes the stream; an honest sender keeps the
+  // last number for "end".
+  val endCloses = not(broken.contains("endCloses"))
+  val lastForEnd = not(broken.contains("lastForEnd"))
   // Ordered data accepted is kept until the application takes it.
   val orderedNoLoss = not(broken.contains("orderedNoLoss"))
   // R-STR-5: "reset nonces" closes exactly the streams idle since the
   // previous one; a halted node has no open stream.
   val resetOnlyIdle = not(broken.contains("resetOnlyIdle"))
+  // R-STR-5: link down, a halt, a root change, an invalid peer and a reboot
+  // leave no stream of the node open; the commander's calls in flight end
+  // with them and free their places (R-CALL-8, R-STR-6).
+  val eventCloses = not(broken.contains("eventCloses"))
+  val callsEnd = not(broken.contains("callsEnd"))
   // R-STR-2, R-KEY-9: an honest sender never uses a chunk number twice in a
   // direction of a call, so the cipher nonce never repeats.
   val chunkNumbersUnique = not(broken.contains("chunkNumbersUnique"))
@@ -600,11 +662,13 @@ module streams {
   // valid source.
   val liveGenuine = not(broken.contains("liveGenuine"))
   val liveFromValid = not(broken.contains("liveFromValid"))
+  val liveNewer = not(broken.contains("liveNewer"))
   // R-STR-12: a holder rejects a count with depth 0, the relay stores only
   // requested and verified chunks and serves the opening publication only
   // complete, and its chunks go with the publication; the reader accepts
   // only requested and verified chunks, within its window.
   val depthNonZero = not(broken.contains("depthNonZero"))
+  val storedFromStreams = not(broken.contains("storedFromStreams"))
   val relayStoresVerified = not(broken.contains("relayStoresVerified"))
   val servedComplete = not(broken.contains("servedComplete"))
   val chunksWithPub = not(hPub) implies CHS.forall(n => not(hHas.get(n)))
@@ -613,15 +677,17 @@ module streams {
 
   val safety = and {
     withinLimit, openKeepsStreams, streamsCarried, chunkBinding, orderedInOrder, lossyIncreasing, noLossyCredit,
-    creditRespected, breakCloses, orderedNoLoss, bufferBound, resetOnlyIdle, haltCloses, invalidCloses, chunkNumbersUnique, endOnMark, liveGenuine, liveFromValid, depthNonZero,
-    relayStoresVerified, servedComplete, chunksWithPub, fetchVerified, windowBound,
+    creditRespected, breakCloses, endCloses, lastForEnd, orderedNoLoss, bufferBound, resetOnlyIdle, eventCloses, callsEnd,
+    haltCloses, invalidCloses, chunkNumbersUnique, endOnMark, liveGenuine, liveFromValid, liveNewer, depthNonZero,
+    storedFromStreams, relayStoresVerified, servedComplete, chunksWithPub, fetchVerified, windowBound,
   }
 
   // ------------------------------------------------- non-vacuity witnesses
   val witnessOpened = not(seen.contains("opened"))
   val witnessTooMany = not(seen.contains("tooMany"))
   val witnessNotCarried = not(seen.contains("notCarried"))
-  val witnessRefusedLocally = not(seen.contains("refusedLocally"))
+  val witnessRefusedNoStreams = not(seen.contains("refusedNoStreams"))
+  val witnessRefusedLimit = not(seen.contains("refusedLimit"))
   val witnessCredited = not(seen.contains("credited"))
   val witnessReplaced = not(seen.contains("replaced"))
   val witnessRuleClosed = not(seen.contains("ruleClosed"))

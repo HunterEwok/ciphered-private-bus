@@ -33,3 +33,9 @@ module probe_reply_to_revoked { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN =
 module probe_root_key_first { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "root_key_first").* from "./calls" }
 module probe_keep_in_flight { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "keep_in_flight").* from "./calls" }
 module probe_accept_after_gone { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "accept_after_gone").* from "./calls" }
+module probe_strict_epoch { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "strict_epoch").* from "./calls" }
+module probe_epoch_first { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "epoch_first").* from "./calls" }
+module probe_epoch_exact { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "epoch_exact").* from "./calls" }
+module probe_reboot_keeps_replies { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "reboot_keeps_replies").* from "./calls" }
+module probe_learn_idle { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "learn_idle").* from "./calls" }
+module probe_reset_keeps_nonce { import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2, MUTANT = "reset_keeps_nonce").* from "./calls" }

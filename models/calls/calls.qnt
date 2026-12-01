@@ -62,7 +62,7 @@ module calls {
   val BAD = "x"                           // the dishonest device
   val HONEST = Set("a", "b", "r")
   val DEVS = HONEST.union(Set(BAD))
-  val PRESENCE = Set("a", "x")            // devices that hold a user-presence key
+  val PRESENCE = Set("a", "r", "x")       // devices that hold a user-presence key
   val ACTS = Set(1, 2)
   // Classes of an action under the passport: 0 no right, 1 automatic, 2
   // confirmation. Keys: 1 device key, 2 user-presence key, 3 root key, 0 none.
@@ -96,7 +96,8 @@ module calls {
   type CallR = { on: bool, act: int, idem: bool, key: int, cls: int }
   type Body = { sent: bool, nonce: int, ep: int }
   // A reply to one body: 0 none, 1 executed and not yet sent, 2 sent, 3 not
-  // sent (device no longer valid); result 0 done, 1 no right, 2 not served.
+  // sent (the device is no longer valid, or the target rebooted and lost the
+  // reply key); result 0 done, 1 no right, 2 not served.
   type Rep = { st: int, code: int, next: int }
 
   pure val IDLE: Cmd = { nonce: 0, ep: 1, next: 1, ph: 0, b: 0, tE: false, tM: false, mism: false, rs: 0, gone: false }
@@ -160,14 +161,27 @@ module calls {
 
   // The call in flight, or the latest call (ids start at 1).
   pure def curId(k: Cmd): int = if (k.next > 1) k.next - 1 else 1
-  // R-CALL-13: after a newer key claim the call in flight is retried once,
-  // unless it is of the confirmation class.
+  // R-CALL-13, R-CORE-2: after a "stale key epoch" refusal the call in
+  // flight is retried once, unless it was signed with the user-presence key
+  // or the root key, which need a new confirmation by the user.
   pure def epochRetry(k: Cmd, x: CallR): bool = and {
     k.ph == 2, k.b < 2,
     not(k.tE) or MUTANT == "retry_twice",
-    x.cls != 2 or MUTANT == "retry_confirmation",
+    x.key == 1 or MUTANT == "retry_confirmation",
     MUTANT != "no_epoch_retry",
   }
+  // R-CALL-13: a "stale key epoch" refusal for the call in flight is taken
+  // when its claim's epoch is not below the one the commander knows and is
+  // above the epoch the latest body was sealed to; the claim may have
+  // reached the commander on its own first. The mutant strict_epoch takes it
+  // only above the known epoch.
+  pure def refusalTaken(k: Cmd, y: Body, e: int): bool =
+    if (MUTANT == "strict_epoch") e > k.ep else e >= k.ep and e > y.ep
+  // R-CALL-8: what a "reset nonces" event leaves of a commander's state.
+  pure def afterReset(k: Cmd): Cmd =
+    if (k.ph == 0) (if (MUTANT == "reset_keeps_nonce") k else { ...k, nonce: 0 })
+    else if (k.rs == 1 and MUTANT != "keep_in_flight") { ...k, ph: 0, nonce: 0, mism: false }
+    else { ...k, rs: 1 }
   // The reply an executed body leaves at the target, to be sent later.
   def callRep(d: str, i: int, b: int, code: int, nxt: int): (str, int, int) -> Rep =
     if (MUTANT == "no_reply") rep else rep.set((d, i, b), { st: 1, code: code, next: nxt })
@@ -223,7 +237,8 @@ module calls {
     val tags = if (n != 0 and nera.get(n) < era) Set("staleNonce") else Set()
     if (cur == 0)
       if (allowed(d)) newSlot(d, Set(), tags) else tStep(slots, issued, owner, nera, used, shown, rep, execd, Set(), tags)
-    else if (MUTANT == "mismatch_changes") newSlot(d, Set("mismatchKeepsSlot"), tags)
+    else if (MUTANT == "mismatch_changes")
+      newSlot(d, if (issued + 1 != cur) Set("mismatchKeepsSlot") else Set(), tags)
     else tStep(slots, issued, owner, nera, used, shown.set(cur, true), rep, execd, Set(), tags)
   }
   // A body of a call arrives (R-CALL-4, R-CALL-5, R-CALL-13). The checks run
@@ -236,11 +251,16 @@ module calls {
     val cur = slots.get(d)
     all {
       y.sent,
-      if (cur == 0 or y.nonce != cur) mismatch(d, y.nonce)
-      else if (not(epochOk(y.ep)))
+      if ((cur == 0 or y.nonce != cur) and not(MUTANT == "epoch_first" and not(epochOk(y.ep)))) mismatch(d, y.nonce)
+      else if (not(epochOk(y.ep)) or (MUTANT == "epoch_exact" and y.ep != tep))
         // "Stale key epoch": the nonce is not consumed; the signed claim of
-        // the current epoch is in the open.
-        tStep(slots, issued, owner, nera, used, shown, rep, execd, Set(), Set("staleEpoch"))
+        // the current epoch is in the open. It answers only a body whose
+        // nonce matched, since it tells the commander that the nonce was not
+        // consumed, and only one sealed to an epoch the target no longer
+        // keeps (R-CALL-13, R-KEY-4).
+        tStep(slots, issued, owner, nera, used, shown, rep, execd,
+          Set().union(if (cur == 0 or y.nonce != cur) Set("staleOnMatch") else Set())
+               .union(if (y.ep > tep - RETAIN) Set("retainedOpens") else Set()), Set("staleEpoch"))
       else all {
         issued < MAX_NONCE,
         val keep = MUTANT == "no_erase"
@@ -257,6 +277,7 @@ module calls {
             .union(if (y.ep != y0.ep) Set("epochRetryExecuted") else Set())
             .union(if (y.nonce != y0.nonce) Set("mismatchRetryExecuted") else Set())
             .union(if (k.key == 3 and pp.get((d, k.act)) == 0) Set("rootKey") else Set())
+            .union(if (y.ep < tep) Set("olderEpochOpened") else Set())
         tStep(slots.set(d, nxt), if (keep) issued else nxt, if (keep) owner else owner.set(nxt, d),
           if (keep) nera else nera.set(nxt, era), used.set(y.nonce, true), shown,
           callRep(d, i, b, code, nxt),
@@ -271,7 +292,7 @@ module calls {
   action targetForge(d: str, n: int): bool = all {
     shown.get(n),
     if (slots.get(d) != n) mismatch(d, n)
-    else if (MUTANT == "consume_before_sig") newSlot(d, Set("ownerConsumes"), Set())
+    else if (MUTANT == "consume_before_sig") newSlot(d, if (issued + 1 != slots.get(d)) Set("ownerConsumes") else Set(), Set())
     else tStep(slots, issued, owner, nera, used, shown, rep, execd, Set(), Set("forgedDropped")),
   }
   // The reply to an executed body is sent with the value the slot holds now,
@@ -292,11 +313,16 @@ module calls {
     }
   }
   // "Reset nonces" (R-CALL-8) and reboot (R-CORE-6) erase every slot.
+  // A reboot also loses the reply keys of the calls whose replies are not
+  // sent yet: those replies are never sent (R-CORE-6).
   action targetReset(kind: str): bool = all {
     era < MAX_RESETS,
     val keep = (kind == "reset" and MUTANT == "reset_keeps_slots") or (kind == "reboot" and MUTANT == "reboot_keeps_slots")
-    commit(if (keep) slots else DEVS.mapBy(d => 0), tep, issued, owner, nera, era + 1, used, shown, pp, valid, ppv, rep,
-      execd, cm, vw, hev, call, body, Set(), Set(kind)),
+    val re = if (kind == "reboot" and MUTANT != "reboot_keeps_replies")
+      BK.mapBy(x => if (rep.get(x).st == 1) { ...rep.get(x), st: 3 } else rep.get(x)) else rep
+    commit(if (keep) slots else DEVS.mapBy(d => 0), tep, issued, owner, nera, era + 1, used, shown, pp, valid, ppv, re,
+      execd, cm, vw, hev, call, body,
+      if (kind == "reboot" and BK.exists(x => re.get(x).st == 1)) Set("rebootDropsReplies") else Set(), Set(kind)),
   }
   // The target's sealing key moves to the next epoch (R-KEY-5).
   action targetRotate: bool = all {
@@ -339,7 +365,10 @@ module calls {
       val bad = if (key != ruleKey(c, cl)) Set("keyChoice") else Set()
       val k1 = { ...k, next: i + 1, b: 0, tE: false, tM: false, mism: false, rs: 0 }
       if (k.nonce != 0)
-        cStep(c, { ...k1, nonce: 0, ph: 2 }, ca, body.set((c, i, 0), { sent: true, nonce: k.nonce, ep: k.ep }), bad, Set())
+        // the body's nonce travels in the open
+        commit(slots, tep, issued, owner, nera, era, used, shown.set(k.nonce, true), pp, valid, ppv, rep, execd,
+          cm.set(c, { ...k1, nonce: 0, ph: 2 }), vw, hev, ca, body.set((c, i, 0), { sent: true, nonce: k.nonce, ep: k.ep }),
+          bad, Set())
       else cStep(c, { ...k1, ph: 1 }, ca, body, bad, Set()),
     }
   }
@@ -350,13 +379,14 @@ module calls {
     cStep(c, cm.get(c), call, body, Set(), Set("localRefusal")),
   }
   // A nonce answer, which the adversary may forge with any value seen in the
-  // open. A call waiting for a nonce is sent with it.
+  // open. Only a call waiting for a nonce uses it: it is sent with it; an
+  // idle commander drops the answer (Table 12.3).
   action cmdLearn(c: str, n: int): bool = {
     val k = cm.get(c)
     val i = curId(k)
     all {
-      HONEST.contains(c), shown.get(n), not(k.gone), k.ph != 2,
-      if (k.ph == 0) cStep(c, { ...k, nonce: n }, call, body, Set(), Set())
+      HONEST.contains(c), shown.get(n), not(k.gone), k.ph == 1 or (k.ph == 0 and MUTANT == "learn_idle"),
+      if (k.ph == 0) cStep(c, { ...k, nonce: n }, call, body, Set("nonceInFlight"), Set())
       else cStep(c, { ...k, ph: 2 }, call, body.set((c, i, 0), { sent: true, nonce: n, ep: k.ep }), Set(), Set()),
     }
   }
@@ -384,38 +414,50 @@ module calls {
     val retry = and {
       k.b < 2,
       not(k.tM) or MUTANT == "retry_twice",
-      x.cls != 2 or MUTANT == "retry_confirmation_mismatch",
+      x.key == 1 or MUTANT == "retry_confirmation_mismatch",
       x.idem or MUTANT == "retry_on_mismatch",
     }
     all {
       HONEST.contains(c), shown.get(n), not(k.gone), k.ph == 2,
       if (retry)
         cStep(c, { ...k, b: k.b + 1, tM: true }, call, body.set((c, i, k.b + 1), { sent: true, nonce: n, ep: k.ep }),
-          Set().union(if (x.cls == 2) Set("noConfirmRetry") else Set())
+          Set().union(if (x.key != 1) Set("noConfirmRetry") else Set())
                .union(if (k.tM) Set("oneRetryPerKind") else Set()), Set())
       else cStep(c, { ...k, mism: true }, call, body, Set(), Set()),
     }
   }
-  // A sealing key claim of the target, carried by a "stale key epoch"
-  // refusal; the adversary replays any claim the target ever signed. It is
-  // accepted only with an epoch above the known one (R-KEY-3, R-CALL-13);
-  // then the call in flight is retried once with the same nonce and the new
-  // key, unless it is of the confirmation class.
+  // A sealing key claim of the target on its own, which the adversary
+  // replays from any the target ever signed: it is taken only with an epoch
+  // above the known one (R-KEY-3). It retries nothing.
+  action cmdClaim(c: str, e: int): bool = {
+    val k = cm.get(c)
+    all {
+      HONEST.contains(c), not(k.gone), 1 <= e, e <= tep,
+      e > k.ep or (MUTANT == "accept_any_epoch" and e != k.ep),
+      cStep(c, { ...k, ep: e }, call, body, if (e <= k.ep) Set("epochGrows") else Set(), Set()),
+    }
+  }
+  // A "stale key epoch" refusal for the call in flight, carrying a claim
+  // the adversary may pick from any the target ever signed (R-CALL-13): it
+  // is taken under `refusalTaken`; then the call in flight is retried once
+  // with the same nonce, sealed to the claim's key, unless it was signed
+  // with the user-presence key or the root key.
   action cmdEpoch(c: str, e: int): bool = {
     val k = cm.get(c)
     val i = curId(k)
     val x = call.get((c, i))
+    val y = body.get((c, i, k.b))
     val retry = epochRetry(k, x)
+    val ep2 = if (e > k.ep) e else k.ep
     all {
-      HONEST.contains(c), not(k.gone), 1 <= e, e <= tep,
-      e > k.ep or (MUTANT == "accept_any_epoch" and e != k.ep),
-      val bad = if (e <= k.ep) Set("epochGrows") else Set()
+      HONEST.contains(c), not(k.gone), k.ph == 2, 1 <= e, e <= tep, refusalTaken(k, y, e),
+      val bad = if (ep2 < k.ep) Set("epochGrows") else Set()
       if (retry)
-        cStep(c, { ...k, ep: e, b: k.b + 1, tE: true }, call,
-          body.set((c, i, k.b + 1), { sent: true, nonce: body.get((c, i, k.b)).nonce, ep: e }),
-          bad.union(if (x.cls == 2) Set("noConfirmRetry") else Set())
+        cStep(c, { ...k, ep: ep2, b: k.b + 1, tE: true }, call,
+          body.set((c, i, k.b + 1), { sent: true, nonce: y.nonce, ep: e }),
+          bad.union(if (x.key != 1) Set("noConfirmRetry") else Set())
              .union(if (k.tE) Set("oneRetryPerKind") else Set()), Set())
-      else cStep(c, { ...k, ep: e }, call, body, bad, Set()),
+      else cStep(c, { ...k, ep: ep2 }, call, body, bad, Set()),
     }
   }
   // "Reset nonces" at a commander (R-CALL-8): with no call in flight it
@@ -425,13 +467,13 @@ module calls {
   action cmdReset(c: str): bool = {
     val k = cm.get(c)
     val ends = k.ph != 0 and k.rs == 1
-    val k1 = if (k.ph == 0) { ...k, nonce: 0 }
-      else if (ends and MUTANT != "keep_in_flight") { ...k, ph: 0, nonce: 0, mism: false }
-      else { ...k, rs: 1 }
+    val k1 = afterReset(k)
     all {
       HONEST.contains(c), hev < MAX_HEV,
       commit(slots, tep, issued, owner, nera, era, used, shown, pp, valid, ppv, rep, execd, cm.set(c, k1), vw, hev + 1,
-        call, body, if (ends and MUTANT == "keep_in_flight") Set("endsAtReset") else Set(),
+        call, body,
+        Set().union(if (ends and k1.ph != 0) Set("endsAtReset") else Set())
+             .union(if (k1.ph == 0 and k1.nonce != 0) Set("resetForgets") else Set()),
         if (ends) Set(if (k.ph == 1) "neverSent" else "unknown") else Set()),
     }
   }
@@ -485,6 +527,7 @@ module calls {
   action stepCmdReply = { nondet c = HONEST.oneOf() nondet b = BS.oneOf() cmdReply(c, b) }
   action stepMismatch = { nondet c = HONEST.oneOf() nondet n = NONCES.oneOf() cmdMismatch(c, n) }
   action stepEpoch = { nondet c = HONEST.oneOf() nondet e = EPS.oneOf() cmdEpoch(c, e) }
+  action stepClaim = { nondet c = HONEST.oneOf() nondet e = EPS.oneOf() cmdClaim(c, e) }
   action stepCmdReset = nondet c = HONEST.oneOf() cmdReset(c)
   action stepGone = nondet c = HONEST.oneOf() cmdGone(c)
   action stepView = nondet c = HONEST.oneOf() cmdView(c)
@@ -497,7 +540,7 @@ module calls {
   }
   action step = any {
     stepAnswer, stepCall, stepForge, stepReply, stepReset, stepRotate, stepPp, stepRevoke, stepStart, stepRefuse,
-    stepLearn, stepCmdReply, stepMismatch, stepEpoch, stepCmdReset, stepGone, stepView, stepBad,
+    stepLearn, stepCmdReply, stepMismatch, stepEpoch, stepClaim, stepCmdReset, stepGone, stepView, stepBad,
   }
 
   // ---------------------------------------------------------------- invariants
@@ -522,8 +565,19 @@ module calls {
   val replyNonce = not(broken.contains("replyNonce"))
   // R-CALL-7: no reply to a device that is no longer valid.
   val noReplyToInvalid = not(broken.contains("noReplyToInvalid"))
-  // R-CALL-13: a confirmation-class call is never retried automatically.
+  // R-CALL-13, R-CORE-2: a call signed with the user-presence key or the
+  // root key is never retried automatically.
   val noConfirmRetry = not(broken.contains("noConfirmRetry"))
+  // R-CALL-13: "stale key epoch" answers only a body whose nonce matched;
+  // R-KEY-4: a body sealed to a kept epoch is opened.
+  val staleOnMatch = not(broken.contains("staleOnMatch"))
+  val retainedOpens = not(broken.contains("retainedOpens"))
+  // Table 12.3: a Nonce answer is used only by a call waiting for one.
+  val nonceInFlight = not(broken.contains("nonceInFlight"))
+  // R-CORE-6: a reboot of the target leaves no reply to be sent.
+  val rebootDropsReplies = not(broken.contains("rebootDropsReplies"))
+  // R-CALL-8: "reset nonces" makes an idle commander forget its nonce.
+  val resetForgets = not(broken.contains("resetForgets"))
   // R-CALL-13: per call, at most one automatic retry per kind of refusal.
   val oneRetryPerKind = not(broken.contains("oneRetryPerKind"))
   // R-KEY-3, R-CALL-13: the key epoch a commander knows never goes back.
@@ -538,7 +592,8 @@ module calls {
 
   val safety = and {
     atMostOnce, freshNonce, permitted, slotsKnown, mismatchKeepsSlot, ownerConsumes, replyNonce, noReplyToInvalid,
-    noConfirmRetry, oneRetryPerKind, epochGrows, keyChoice, endsAtReset, replyFromValid,
+    noConfirmRetry, oneRetryPerKind, epochGrows, keyChoice, endsAtReset, replyFromValid, staleOnMatch, retainedOpens,
+    nonceInFlight, rebootDropsReplies, resetForgets,
   }
 
   // ------------------------------------------------- non-vacuity witnesses
@@ -558,4 +613,5 @@ module calls {
   val witnessForgedDropped = not(seen.contains("forgedDropped"))
   val witnessRootKey = not(seen.contains("rootKey"))
   val witnessLocalRefusal = not(seen.contains("localRefusal"))
+  val witnessOlderEpochOpened = not(seen.contains("olderEpochOpened"))
 }

@@ -166,6 +166,11 @@ if ($Split) {
     $jobs += , @("IndInv and step imply IndInv", "indInit", "modelStep", "IndInv", 1, $Main)
 }
 $jobs += , @("IndInv implies safety", "indInit", "modelStep", $SafetyInv, 0, $Main)
+# Probes whose defect breaks IndInv after one step of a branch
+# ("stepProbes": probe instance and step); each passes when violated.
+foreach ($p in @($Checks.stepProbes)) {
+    if ($p) { $jobs += , @(("{0} breaks IndInv in {1}" -f $p.probe, ($p.step -replace '^step', '')), "indInit", $p.step, "IndInv", 1, $p.probe, "violated") }
+}
 # Further facts that IndInv implies ("inductive.implied" in checks.json), such
 # as the enabledness lemma behind a liveness property.
 foreach ($n in @($Checks.implied)) {
@@ -182,7 +187,7 @@ if ($Only.Count -gt 0) {
     $picked = @()
     $known = @()
     foreach ($j in $jobs) {
-        if ($Checks.jobs) { $key = $j[0] } elseif ($j[0] -like "init *") { $key = "init" } elseif ($j[3] -eq $SafetyInv) { $key = "safety" } elseif ($j[3] -ne "IndInv") { $key = $j[3] } else { $key = $j[2] -replace '^step', '' }
+        if ($Checks.jobs) { $key = $j[0] } elseif ($j.Count -gt 6 -and $j[6] -eq "violated") { $key = $j[5] } elseif ($j[0] -like "init *") { $key = "init" } elseif ($j[3] -eq $SafetyInv) { $key = "safety" } elseif ($j[3] -ne "IndInv") { $key = $j[3] } else { $key = $j[2] -replace '^step', '' }
         $known += $key
         if ($Only -contains $key) { $picked += , $j }
     }

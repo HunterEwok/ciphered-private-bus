@@ -32,13 +32,24 @@
     "keep_chunks",
     "no_window",
     "accept_unrequested",
-    "fetch_no_verify"
+    "fetch_no_verify",
+    "end_keeps",
+    "open_without_streams",
+    "linkdown_keeps",
+    "rc_keeps",
+    "live_stale",
+    "store_without_streams",
+    "amount_unchecked",
+    "stale_first",
+    "no_end_reserve",
+    "keep_reserved"
   ],
   "witnesses": [
     "witnessOpened",
     "witnessTooMany",
     "witnessNotCarried",
-    "witnessRefusedLocally",
+    "witnessRefusedNoStreams",
+    "witnessRefusedLimit",
     "witnessCredited",
     "witnessReplaced",
     "witnessRuleClosed",
@@ -51,7 +62,14 @@
     "witnessCallEnded",
     "witnessSidClash"
   ],
-  "scenarioProbes": {},
+  "scenarioProbes": {
+    "amount_unchecked": "amountUncheckedProbe",
+    "stale_first": "staleFirstProbe",
+    "no_end_reserve": "noEndReserveProbe",
+    "keep_reserved": "keepReservedProbe",
+    "no_credit_check": "noCreditCheckProbe",
+    "ordered_replace": "orderedReplaceProbe"
+  },
   "scenarioWitnesses": {
     "witnessReplaced": "replacedWitnessTest",
     "witnessFetchDone": "fetchDoneWitnessTest"

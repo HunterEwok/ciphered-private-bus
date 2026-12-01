@@ -18,28 +18,30 @@ module inductive {
                MUTANT = I_MUTANT).* from "./relay"
 
   val ARRS = 1.to(MAX_ARR)
-  val TAGS = Set("ownEvict", "busEvict", "refused", "stored", "shrink", "lateKept", "grantReplaced", "proofFound",
+  val TAGS = Set("ownEvict", "busEvict", "refused", "busRefused", "stored", "shrink", "lateKept", "grantReplaced", "proofFound",
                  "oldGenPurged", "floorPurged", "served", "reqAnswered", "forwarded0", "liveForwarded", "chunkForwarded",
-                 "forwarded", "revokedPurge", "unlisted")
+                 "unsignedForwarded", "forwarded", "revokedPurge", "unlisted")
 
   // A stored object carries the fields of its kind and nothing else.
   pure def objOk(k: (str, int, int), o: Obj, a: int): bool =
     if (not(o.on)) o == NOOBJ
     else and {
       1 <= o.arr, o.arr <= a,
-      if (k._1 == "p") (SIZES.contains(o.size) and 1 <= o.depth and o.depth <= 2 and o.gen == 0 and o.floor == 0
+      if (k._1 == "p") (SIZES.contains(o.size) and 1 <= o.depth and o.depth <= 2 and GENS.contains(o.gen) and o.floor == 0
                         and o.nonce == 0 and o.com == 0)
       else if (k._1 == "g") (o.size == 1 and o.depth == 0 and GENS.contains(o.gen) and FLOORS.contains(o.floor)
                              and NONCES.contains(o.nonce) and COMS.contains(o.com))
-      else if (k._1 == "q") (o.size == 1 and o.depth == 0 and o.gen == 0 and o.floor == 0 and NONCES.contains(o.nonce)
+      else if (k._1 == "q") (o.size == 1 and o.depth == 0 and o.gen == 0 and o.floor == 0 and NONCES1.contains(o.nonce)
                              and o.com == 0)
       else (o.size == 1 and o.depth == 0 and o.gen == 0 and o.floor == 0 and o.nonce == 0 and o.com == 0),
     }
 
-  def indInvOf(s: (str, int, int) -> Obj, h: int -> int, dp: int -> int, a: int, c: int -> bool, sm: int -> bool,
-               rv: int -> bool, ls: bool, pf: int -> bool, e: int, b: Set[str], sn: Set[str]): bool = and {
+  def indInvOf(s: (str, int, int) -> Obj, h: int -> int, dp: int -> int, g: int -> int, f: int -> int, a: int,
+               c: int -> bool, sm: int -> bool, rv: int -> bool, ls: bool, pf: int -> bool, e: int, b: Set[str],
+               sn: Set[str]): bool = and {
     0 <= a, a <= MAX_ARR, 0 <= e, e <= MAX_EV,
-    DEVS.forall(x => NOS0.contains(h.get(x)) and DEPTHS.contains(dp.get(x))),
+    DEVS.forall(x => NOS0.contains(h.get(x)) and DEPTHS.contains(dp.get(x)) and 0.to(MAX_GEN).contains(g.get(x))
+                     and FL0.contains(f.get(x))),
     SL.forall(k => objOk(k, s.get(k), a)),
     // R-REL-4: both limits hold
     total(s) <= BUS_BYTES, DEVS.forall(x => use(s, x) <= MEMBER_BYTES),
@@ -48,12 +50,15 @@ module inductive {
     SL.forall(k => s.get(k).on implies (not(rv.get(k._2)) and (k._1 == "j" or k._1 == "p" or not(rv.get(k._3))))),
     DEVS.forall(x => c.get(x) implies (not(rv.get(x)) and ls)),
     not(ls) implies SL.forall(k => not(s.get(k).on)),
+    // R-MEM-19: nothing from or for a stopped source, and no link to it
+    SL.forall(k => s.get(k).on implies not(pf.get(k._2) or (k._1 != "j" and k._1 != "p" and pf.get(k._3)))),
+    DEVS.forall(x => c.get(x) implies not(pf.get(x))),
     // R-CH-10, R-CH-11: at most as many publications as the governing depth,
     // none above the newest
-    DEVS.forall(x => held(s, x).size() <= dp.get(x) and held(s, x).forall(n => n <= h.get(x))),
+    DEVS.forall(x => held(s, x).size() <= dp.get(x) and held(s, x).forall(n => n <= h.get(x) and n >= f.get(x))),
     b == Set(), sn.subseteq(TAGS),
   }
-  val IndInv = indInvOf(st, hi, dep, arr, conn, strm, revoked, listed, proof, ev, broken, seen)
+  val IndInv = indInvOf(st, hi, dep, kg, fl, arr, conn, strm, revoked, listed, proof, ev, broken, seen)
 
   action modelInit = init
   action modelStep = step
@@ -71,14 +76,18 @@ module inductive {
   action ind_stepUnlist = stepUnlist
   action ind_stepReboot = stepReboot
 
-  // A10 for relays: an object of a member that, with the object, stays
-  // within its own limit and within its equal share of the bus is stored,
-  // whatever the other members hold: the quota step finds the victims it
-  // needs among the members above the average. The arrival counter is
-  // bounded, so a relay at the bound is outside the claim.
-  def progressOf(who: int, sz: int): bool =
-    (listed and not(revoked.get(who)) and arr < MAX_ARR and use(st, who) + sz <= MEMBER_BYTES
-     and (use(st, who) + sz) * members(st, who, sz) <= BUS_BYTES) implies decide(st, who, sz, false).ok
+  // A10 for relays: an object of a member that, after the member phase
+  // has evicted the member's own objects in order, fits its own limit and
+  // stays within its equal share of the bus is stored, whatever the other
+  // members hold: the bus phase finds the victims it needs among the
+  // members above the average. `place` stores exactly when `decide` says
+  // so, given a free arrival number; the arrival counter is bounded, so a
+  // relay at the bound is outside the claim.
+  def progressOf(who: int, sz: int): bool = {
+    val s1 = memberStep(memberStep(st, who, sz, false), who, sz, false)
+    (listed and not(revoked.get(who)) and not(proof.get(who)) and arr < MAX_ARR and use(s1, who) + sz <= MEMBER_BYTES
+     and (use(s1, who) + sz) * members(s1, who, sz) <= BUS_BYTES) implies decide(st, who, sz, false).ok
+  }
   val Progress = DEVS.forall(who => SIZES.forall(sz => progressOf(who, sz)))
 
   // ------------------------------------------- an arbitrary state of IndInv
@@ -86,20 +95,24 @@ module inductive {
     nondet on = setOfMaps(SL, Set(false, true)).oneOf()
     nondet oArr = setOfMaps(SL, ARRS).oneOf()
     nondet oSize = setOfMaps(PSL, SIZES).oneOf()
+    nondet oPGen = setOfMaps(PSL, GENS).oneOf()
     nondet oDepth = setOfMaps(PSL, 1.to(2)).oneOf()
     nondet oGen = setOfMaps(GSL, GENS).oneOf()
     nondet oFloor = setOfMaps(GSL, FLOORS).oneOf()
-    nondet oNonce = setOfMaps(GSL.union(QSL), NONCES).oneOf()
+    nondet oNonce = setOfMaps(GSL, NONCES).oneOf()
+    nondet oQNonce = setOfMaps(QSL, NONCES1).oneOf()
     nondet oCom = setOfMaps(GSL, COMS).oneOf()
     val s = SL.mapBy(k =>
       if (not(on.get(k))) NOOBJ
-      else if (k._1 == "p") { ...NOOBJ, on: true, arr: oArr.get(k), size: oSize.get(k), depth: oDepth.get(k) }
+      else if (k._1 == "p") { ...NOOBJ, on: true, arr: oArr.get(k), size: oSize.get(k), depth: oDepth.get(k), gen: oPGen.get(k) }
       else if (k._1 == "g") { ...NOOBJ, on: true, arr: oArr.get(k), size: 1, gen: oGen.get(k), floor: oFloor.get(k),
                               nonce: oNonce.get(k), com: oCom.get(k) }
-      else if (k._1 == "q") { ...NOOBJ, on: true, arr: oArr.get(k), size: 1, nonce: oNonce.get(k) }
+      else if (k._1 == "q") { ...NOOBJ, on: true, arr: oArr.get(k), size: 1, nonce: oQNonce.get(k) }
       else { ...NOOBJ, on: true, arr: oArr.get(k), size: 1 })
     nondet h = setOfMaps(DEVS, NOS0).oneOf()
     nondet dp = setOfMaps(DEVS, DEPTHS).oneOf()
+    nondet g = setOfMaps(DEVS, 0.to(MAX_GEN)).oneOf()
+    nondet f = setOfMaps(DEVS, FL0).oneOf()
     nondet a = 0.to(MAX_ARR).oneOf()
     nondet c = setOfMaps(DEVS, Set(false, true)).oneOf()
     nondet sm = setOfMaps(DEVS, Set(false, true)).oneOf()
@@ -109,8 +122,8 @@ module inductive {
     nondet e = 0.to(MAX_EV).oneOf()
     nondet sn = TAGS.powerset().oneOf()
     all {
-      indInvOf(s, h, dp, a, c, sm, rv, ls, pf, e, Set(), sn),
-      st' = s, hi' = h, dep' = dp, arr' = a, conn' = c, strm' = sm, revoked' = rv, listed' = ls, proof' = pf, ev' = e,
+      indInvOf(s, h, dp, g, f, a, c, sm, rv, ls, pf, e, Set(), sn),
+      st' = s, hi' = h, dep' = dp, kg' = g, fl' = f, arr' = a, conn' = c, strm' = sm, revoked' = rv, listed' = ls, proof' = pf, ev' = e,
       broken' = Set(), seen' = sn,
     }
   }

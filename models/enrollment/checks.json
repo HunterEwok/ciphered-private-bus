@@ -13,7 +13,18 @@
     "no_member_drop",
     "evict_any",
     "close_on_abort",
-    "acceptor_issues"
+    "acceptor_issues",
+    "acc_unchecked",
+    "rc_keeps_code",
+    "code_after_member",
+    "no_intro_sig",
+    "hello_no_auth",
+    "claim_any_gen",
+    "reboot_drops_invite",
+    "restart_keeps_ep",
+    "pp_any",
+    "no_bound",
+    "admit_keeps_others"
   ],
   "witnesses": [
     "witnessAdmittedCode",
@@ -22,7 +33,11 @@
     "witnessMember",
     "witnessEvicted",
     "witnessClosed",
-    "witnessTampered"
+    "witnessTampered",
+    "witnessReplaced",
+    "witnessDeclined",
+    "witnessWithdrawn",
+    "witnessStaleHello"
   ],
   "inductive": {
     "file": "inductive.qnt",
@@ -31,6 +46,7 @@
     "steps": [
       "stepMakeCode",
       "stepGiveCode",
+      "stepDropCode",
       "stepInvite",
       "stepPlaceInv",
       "stepCancelInv",
@@ -40,11 +56,13 @@
       "stepCloseRc",
       "stepSendReq",
       "stepAbort",
+      "stepCancelIntro",
       "stepRestart",
       "stepDeliverPp",
       "stepFwdH",
       "stepFwdA",
       "stepAdmit",
+      "stepDecline",
       "stepRootChange",
       "stepRotate"
     ],
@@ -60,6 +78,14 @@
     ]
   },
   "scenarioProbes": {
-    "evict_any": "evictAnyProbe"
+    "evict_any": "evictAnyProbe",
+    "rc_keeps_code": "rcKeepsCodeProbe",
+    "code_after_member": "codeAfterMemberProbe",
+    "admit_keeps_others": "admitKeepsOthersProbe"
+  },
+  "scenarioWitnesses": {
+    "witnessReplaced": "replacedWitnessTest",
+    "witnessDeclined": "declinedWitnessTest",
+    "witnessWithdrawn": "withdrawnWitnessTest"
   }
 }

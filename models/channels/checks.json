@@ -24,7 +24,13 @@
     "add_no_rotate",
     "src_gone_keeps",
     "any_answer",
-    "late_depth0"
+    "late_depth0",
+    "need_cleared_any",
+    "read_unchecked",
+    "unsub_keeps",
+    "publish_marked",
+    "clear_keeps_lower",
+    "reboot_keeps_pend"
   ],
   "witnesses": [
     "witnessAccept",
@@ -43,7 +49,10 @@
     "refill_moves_high": "refillMovesHighProbe",
     "no_trim": "noTrimProbe",
     "floor_stays": "floorStaysProbe",
-    "late_depth0": "lateDepth0Probe"
+    "late_depth0": "lateDepth0Probe",
+    "need_cleared_any": "needClearedProbe",
+    "read_unchecked": "readUncheckedProbe",
+    "clear_keeps_lower": "clearKeepsLowerProbe"
   },
   "scenarioWitnesses": {
     "witnessRefill": "refillWitnessTest",

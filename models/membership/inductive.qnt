@@ -13,43 +13,46 @@
 //
 // The adversary here holds no root key (THIEF = false): it reorders,
 // drops and replays every record, may hold the recovery key (STOLEN_RC),
-// and power fails at the Root and at every node. The variant with the
-// thief has its own invariant (thief_inductive.qnt).
+// and power fails at the Root and at every node. The instances with the
+// thief are checked by the simulator and by TLC only (README).
 module inductive {
   const I_MAX_GEN: int
   const I_MAX_NO: int
   const I_STOLEN_RC: bool
   const I_MUTANT: str
-  import membership(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a"),
+  import membership(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "b"),
                     MAX_GEN = I_MAX_GEN, MAX_NO = I_MAX_NO, SLOTS = 4, PAGE = 2, MAX_VER = 3, TK = 1,
-                    THIEF = false, STOLEN_RC = I_STOLEN_RC, MUTANT = I_MUTANT, TRACK = false).* from "./membership"
+                    THIEF = false, STOLEN_RC = I_STOLEN_RC, THIEF_GEN = 1, MUTANT = I_MUTANT, TRACK = false).* from "./membership"
 
   // ------------------------------------------------------------ bounded types
   val VERS = 1.to(MAX_VER)
   val NOS0 = 0.to(MAX_NO)
-  val TAGS = Set("accept", "halt", "rootChanged", "burn", "issue")
+  val TAGS = Set("accept", "halt", "rootChanged", "rcAccepted", "obtained", "burn", "issue")
   pure def ppOk(p: Pp): bool =
     p == NOPP or and { GENS.contains(p.gen), Set(0, 1, 2).contains(p.v), SLOTSET.contains(p.slot), VERS.contains(p.ver),
                        ALLDEV.contains(p.dev), PERMS.contains(p.perm) }
   // A burned slot: revoked from the start, no passport.
   pure def burned(e: Ent): bool = e == { ...NOENT, st: 2, ver: 1, last: e.last }
   // An entry of slot s in a table of generation g, variant v, at number no.
+  // A revocation raises the version and keeps the passport, so a revoked
+  // entry that is not burned names the version below its own.
   pure def entOk(e: Ent, g: int, v: int, s: int, no: int): bool =
     e == NOENT or (burned(e) and 1 <= e.last and e.last <= no) or and {
       Set(1, 2).contains(e.st), RIGHTS.contains(e.rights), VERS.contains(e.ver), 1 <= e.last, e.last <= no,
-      e.pp.gen == g, e.pp.v == v, e.pp.slot == s, e.pp.ver == (if (e.st == 1) e.ver else e.pp.ver),
-      e.pp.ver >= 1, e.pp.ver <= e.ver, ALLDEV.contains(e.pp.dev), PERMS.contains(e.pp.perm),
+      e.pp.gen == g, e.pp.v == v, e.pp.slot == s, e.pp.ver == (if (e.st == 1) e.ver else e.ver - 1),
+      e.pp.ver >= 1, ALLDEV.contains(e.pp.dev), PERMS.contains(e.pp.perm),
     }
   // A table of count cnt: entries only below the count, every one present.
   pure def tabOk(t: int -> Ent, g: int, v: int, cnt: int, no: int): bool =
     t.keys() == SLOTSET and 0 <= cnt and cnt <= SLOTS
       and SLOTSET.forall(s => if (s > cnt) t.get(s) == NOENT else (t.get(s) != NOENT and entOk(t.get(s), g, v, s, no)))
-  pure def rootVar(g: int): int = if (g == 1) 0 else 1
 
   // ------------------------------------------------------------------- parts
   // The honest Root of generation g: counters, table, and its last signed
-  // checkpoint L (genesis if none). Its table differs from L's only by slots
-  // burned after L.
+  // checkpoint L. Its table differs from L's only by slots burned after L.
+  // The Root signs checkpoint 1 with the passport of its own device in
+  // slot 1 when it is created; that slot is never revoked, and no other
+  // slot is valid for the same device (R-JOIN-7, R-JOIN-8).
   pure def lastOf(h: (int, int) -> Cp, rt: Root, g: int): Cp = if (rt.last == 0) genesis(g, rt.v) else h.get((g, rt.last))
   pure def rootOk(h: (int, int) -> Cp, rs: Set[Rc], rt: Root, g: int): bool =
     if (not(rt.on)) rt == NOROOT and NOSX.forall(no => h.get((g, no)) == NOCP)
@@ -58,8 +61,11 @@ module inductive {
       rt.v == rootVar(g),
       // without the thief no checkpoint is foreign to a Root (rule 0 never fires)
       not(rt.stop), rt.lim == 0, rt.pno == 0,
-      0 <= rt.last, rt.last <= rt.no, rt.no <= MAX_NO, Set(0, 1).contains(rt.inv),
+      1 <= rt.last, rt.last <= rt.no, rt.no <= MAX_NO, Set(0, 1).contains(rt.inv),
       tabOk(rt.tab, g, rt.v, rt.cnt, rt.no),
+      rt.cnt >= 1, rt.tab.get(1).st == 1, rt.tab.get(1).pp.dev == rt.dev,
+      SLOTSET.forall(i => SLOTSET.forall(j =>
+        (i < j and rt.tab.get(i).st == 1 and rt.tab.get(j).st == 1) implies rt.tab.get(i).pp.dev != rt.tab.get(j).pp.dev)),
       NOSX.forall(no => no > rt.last implies h.get((g, no)) == NOCP),
       rt.last > 0 implies h.get((g, rt.last)) != NOCP,
       val l = lastOf(h, rt, g)
@@ -80,7 +86,7 @@ module inductive {
         c.gen == g, c.v == rt.v, c.no == no, c.f == 1, c.k == 0, c.pf == 1, 0 <= c.pno, c.pno < no,
         c.pno > 0 implies h.get((g, c.pno)) != NOCP,
         NOS.forall(j => (c.pno < j and j < no) implies h.get((g, j)) == NOCP),
-        tabOk(c.tab, g, rt.v, c.cnt, no), c.cnt <= rt.cnt, 0 <= c.ch, c.ch <= SLOTS, Set(0, 1).contains(c.inv),
+        tabOk(c.tab, g, rt.v, c.cnt, no), 1 <= c.cnt, c.cnt <= rt.cnt, 0 <= c.ch, c.ch <= SLOTS, Set(0, 1).contains(c.inv),
         c.ch > 0 implies c.tab.get(c.ch).last == no,
         SLOTSET.forall(s => not(impossibleEnt(c.tab.get(s), rt.tab.get(s)))),
       }),
@@ -106,7 +112,9 @@ module inductive {
       n.rv == 2 implies n.cno == 0,
       Set("", "rc").contains(n.halt.kind),
       n.halt.kind == "rc" implies (n.halt == { kind: "rc", gen: n.gen, v: 0 } and rs.exists(r => r.gen == n.gen and r.v == 1) and rs.exists(r => r.gen == n.gen and r.v == 2)),
-      n.rv == -1 implies n.halt.kind == "rc",
+      // a halt on two root change records erases the generation's state
+      (n.rv == -1) == (n.halt.kind == "rc"),
+      n.halt.kind == "rc" implies (n.cno == 0 and n.cache == NOCACHE),
       n.cf == 1, n.ck == 0,
       n.cno == 0 or (n.rv == rootVar(n.gen) and NOS.contains(n.cno) and nodeCp.f == 1),
       n.tk == 0,
@@ -116,14 +124,18 @@ module inductive {
       n.stage.subseteq(PAGES),
       n.tf == 0 implies n.stage == Set(),
       n.stage.forall(k => k * PAGE < nodeTgt.cnt),
+      // a target is accepted in the event that completes its pages, so a
+      // node with a target lacks one of them (rule 5', amendment 5)
+      n.tf == 1 implies pageNos(nodeTgt).exists(k => not(n.stage.contains(k)) and pageOf(nodeCp, k) != pageOf(nodeTgt, k)),
       n.own == NOPP or (ppOk(n.own) and n.own.dev == d and n.own.gen <= n.gen),
       n.cache.keys() == SLOTSET,
       SLOTSET.forall(s => n.cache.get(s) == NOPP
         or (n.cno > 0 and nodeCp.tab.get(s).st == 1 and nodeCp.tab.get(s).pp == n.cache.get(s))),
       n.rcp == Set(), n.rrc == Set(), n.rhp == Set(),
-      // the root device holds the last checkpoint it signed
+      // the root device holds the last checkpoint it signed, and its own
+      // passport is the one in slot 1
       (rts.get(n.gen).on and rts.get(n.gen).dev == d and rts.get(n.gen).v == n.rv)
-        implies (n.cno == rts.get(n.gen).last and n.tf == 0),
+        implies (n.cno == rts.get(n.gen).last and n.tf == 0 and n.own == nodeCp.tab.get(1).pp),
     }
   }
 
@@ -141,6 +153,10 @@ module inductive {
     rts.get(1).on,
     GENS.forall(g => rootOk(h, rs, rts.get(g), g) and histOk(h, rts.get(g), g)),
     DEVICES.forall(d => nodeOk(h, rts, rs, d, ns.get(d))),
+    // the root device of a generation with a Root holds it with the Root's
+    // variant, is halted in it, or has moved past it
+    GENS.forall(g => rts.get(g).on implies (val n = ns.get(rts.get(g).dev)
+      n.gen > g or (n.gen == g and (n.rv == rts.get(g).v or n.halt.kind == "rc")))),
     rcsOk(rts, rs), hpsOk(rs, hs),
     b == Set(), sn.subseteq(TAGS),
   }
@@ -314,13 +330,13 @@ module small_ind {
 }
 
 // Probe: a checkpoint accepted by rule 3 that completes the target's pages
-// does not accept the target; "IndInv implies Progress" must fail.
+// does not accept the target; IndInv must fail after one delivery.
 module probe_no_complete_ind {
   import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_MUTANT = "no_complete").* from "./inductive"
 }
 
 // Probe: a target whose pages the node already holds is not accepted when
-// it is set (amendment 5); "IndInv implies Progress" must fail.
+// it is set (amendment 5); IndInv must fail after one delivery.
 module probe_equal_wait_ind {
   import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_MUTANT = "equal_wait").* from "./inductive"
 }

@@ -22,8 +22,9 @@ module inductive {
   val GENS0 = 0.to(MAX_GEN)
   val EPS0 = 0.to(MAX_EP)
   val IKS0 = 0.to(MAX_IK)
-  val TAGS = Set("invited", "stolen", "introClosed", "abort", "member", "evicted", "tampered", "admitted",
-                 "admittedInv", "admittedCode", "copyAdmitted", "rootChanged", "rotated")
+  val TAGS = Set("invited", "stolen", "introClosed", "abort", "member", "evicted", "replaced", "tampered", "admitted",
+                 "admittedInv", "admittedCode", "copyAdmitted", "rootChanged", "rotated", "codeCancelled", "invWithdrawn",
+                 "staleHello", "introCancelled", "declined")
 
   // An introduction key below ikNext is made, above it untouched.
   pure def ikOk(k: Ik, i: int, n: int, g: int): bool =
@@ -56,35 +57,37 @@ module inductive {
     }
   // A waiting request: an honest key's carries what that device signed and
   // was made with its introduction; the adversary's key needs a copy of the
-  // introduction.
-  pure def rqOk(ks: int -> Ik, n: int, q: Q, x: (int, str)): bool =
-    not(q.on) and q == NOQ or and {
-      ACCS.contains(q.acc), x._1 <= n,
+  // introduction; and no entry waits for a key that holds a passport.
+  pure def rqOk(ks: int -> Ik, n: int, p: str -> Pp, q: Q, x: (int, str, str)): bool =
+    (not(q.on) and q == NOQ) or and {
+      q.on, x._1 <= n, not(p.get(x._2).on),
       val k = ks.get(x._1)
       if (JOINERS.contains(x._2)) q.pres == presOf(x._2) and q.name == x._2 and k.dev == x._2
       else k.adv and PRESALL.contains(q.pres) and NAMES.contains(q.name),
     }
   // A passport: issued by the Root, under an introduction that was made;
   // as an invitation it used that invitation, otherwise the owner named its
-  // key; an honest key's carries what it signed.
+  // key, an honest one; an honest key's carries what it signed; the
+  // adversary's key came in on an invitation it holds a copy of.
   pure def ppOk(ks: int -> Ik, n: int, p: Pp, key: str): bool =
-    not(p.on) and p == NOPP or and {
-      p.via == "root", 1 <= p.ik, p.ik <= n,
+    (not(p.on) and p == NOPP) or and {
+      p.on, p.via == "root", 1 <= p.ik, p.ik <= n,
       if (p.inv) (ks.get(p.ik).kind == "inv" and ks.get(p.ik).used and not(ks.get(p.ik).open) and p.fp == "")
-      else p.fp == key,
+      else (p.fp == key and JOINERS.contains(key)),
       if (JOINERS.contains(key)) p.pres == presOf(key) and p.name == key
-      else PRESALL.contains(p.pres) and NAMES.contains(p.name),
+      else PRESALL.contains(p.pres) and NAMES.contains(p.name) and p.inv and ks.get(p.ik).adv,
     }
 
-  def indInvOf(g: int, e: int, n: int, ks: int -> Ik, ca: (int, str) -> bool, d: str -> Dev,
-               s: (str, int, int, int) -> bool, q: (int, str) -> Q, p: str -> Pp, b: Set[str], sn: Set[str]): bool = and {
+  def indInvOf(g: int, e: int, n: int, ks: int -> Ik, ca: (int, str) -> int, d: str -> Dev,
+               s: (str, int, int, int) -> bool, q: (int, str, str) -> Q, p: str -> Pp, b: Set[str], sn: Set[str]): bool = and {
     GENS.contains(g), EPS.contains(e), IKS0.contains(n),
     IKS.forall(i => ikOk(ks.get(i), i, n, g)),
-    tuples(IKS, HACCS).forall(x => ca.get(x) implies ks.get(x._1).kind == "code"),
+    // a code a member holds was given in the current generation
+    CAK.forall(x => (ca.get(x) == 0 or ca.get(x) == g) and (ca.get(x) != 0 implies (x._1 <= n and ks.get(x._1).kind == "code"))),
     JOINERS.forall(j => devOk(d.get(j), j, ks, n, g, e)),
     SNT.forall(x => s.get(x) implies sentOk(ks, n, g, e, x)),
-    RQK.forall(x => rqOk(ks, n, q.get(x), x)),
-    ACCS.forall(a => RQK.filter(x => q.get(x).on and q.get(x).acc == a).size() <= QJ),
+    RQK.forall(x => rqOk(ks, n, p, q.get(x), x)),
+    ACCS.forall(a => RQK.filter(x => x._3 == a and q.get(x).on).size() <= QJ),
     KEYS.forall(k => ppOk(ks, n, p.get(k), k)),
     b == Set(), sn.subseteq(TAGS),
   }
@@ -99,6 +102,7 @@ module inductive {
   // The branches of the step, one per obligation 2 job.
   action ind_stepMakeCode = stepMakeCode
   action ind_stepGiveCode = stepGiveCode
+  action ind_stepDropCode = stepDropCode
   action ind_stepInvite = stepInvite
   action ind_stepPlaceInv = stepPlaceInv
   action ind_stepCancelInv = stepCancelInv
@@ -108,54 +112,66 @@ module inductive {
   action ind_stepCloseRc = stepCloseRc
   action ind_stepSendReq = stepSendReq
   action ind_stepAbort = stepAbort
+  action ind_stepCancelIntro = stepCancelIntro
   action ind_stepRestart = stepRestart
   action ind_stepDeliverPp = stepDeliverPp
   action ind_stepFwdH = stepFwdH
   action ind_stepFwdA = stepFwdA
   action ind_stepAdmit = stepAdmit
+  action ind_stepDecline = stepDecline
   action ind_stepRootChange = stepRootChange
   action ind_stepRotate = stepRotate
   action ind_stepBadIssue = stepBadIssue
 
   // A10 for enrollment: a device whose introduction can still succeed has
-  // a helpful input, and taking it strictly lowers its rank. It can still
-  // succeed when it is an invitation that is open in the current
-  // generation, or a code that an honest member holds and that has given
-  // the device no generation other than the current one. (An introduction
-  // of a past generation is closed by a root change record, which the
-  // device reports; the adversary that holds a copy of an introduction can
-  // take it over, N10.) The helpful inputs, in order: an IntroHello from the
-  // honest member, the root device's current sealing key claim, the device
-  // sending its request, an honest member forwarding it, the owner
-  // admitting it with the device's fingerprint, the device's passport. The
-  // device reactions are pure functions, so their outcome is computed in
-  // the state itself; for the Root the guard of the step is checked, and
-  // its effect sets the waiting request or the passport.
+  // a helpful input, the input is enabled, and taking it strictly lowers
+  // the device's rank. It can still succeed when its passport is issued
+  // under the generation it learned, when it is an invitation that is open
+  // in the current generation, or when it is a code that an honest member
+  // holds in the current generation and that has given the device no
+  // generation other than the current one. (An introduction of a past
+  // generation is closed by a root change record, which the device reports;
+  // the adversary that holds a copy of an introduction can take it over,
+  // N10.) The helpful inputs, in order: an IntroHello from the honest
+  // member, the root device's current sealing key claim, the device sending
+  // its request, an honest member forwarding it, the owner admitting it
+  // with the device's fingerprint, the device's passport. Each outcome is
+  // computed in the state itself by the same functions the steps use.
   def viable(d: str): bool = {
     val x = dv.get(d)
-    val k = iks.get(x.ik)
-    x.ik != 0 and (if (k.kind == "inv") k.open and k.gen == gen
-                   else HACCS.exists(a => codeAt.get((x.ik, a))) and (x.gen == 0 or x.gen == gen))
+    if (x.ik == 0) false
+    else {
+      val k = iks.get(x.ik)
+      or {
+        pp.get(d).on and x.gen == gen,
+        k.kind == "inv" and k.open and k.gen == gen,
+        k.kind == "code" and HACCS.exists(a => codeAt.get((x.ik, a)) == gen) and (x.gen == 0 or x.gen == gen),
+      }
+    }
   }
-  def rank(d: str, x: Dev): int =
+  def rankOf(d: str, x: Dev, s: (str, int, int, int) -> bool, q: (int, str, str) -> Q, p: str -> Pp): int =
     if (x.mem) 0
+    else if (p.get(d).on and x.gen == gen) 1
     else if (x.gen == 0) 6
     else if (x.ep != ep) 5
-    else if (not(sent.get((d, x.ik, x.gen, x.ep)))) 4
-    else if (not(pp.get(d).on) and not(rq.get((x.ik, d)).on)) 3
-    else if (not(pp.get(d).on)) 2
-    else 1
+    else if (not(s.get((d, x.ik, x.gen, x.ep)))) 4
+    else if (not(ACCS.exists(a => q.get((x.ik, d, a)).on))) 3
+    else 2
+  def rank(d: str, x: Dev): int = rankOf(d, x, sent, rq, pp)
   def progressOf(d: str): bool = {
     val x = dv.get(d)
     val r = rank(d, x)
+    val rr = reqOf(d, x)
     viable(d) implies (
-      if (r == 6) rank(d, onHello(x, gen)) < r
-      else if (r == 5) rank(d, onClaim(x, ep)) < r
-      else if (r == 4) true   // sendReq is enabled: x.ik, x.gen, x.ep are set
-      else if (r == 3) HACCS.exists(a => accOk(a, reqOf(d, x), true) and rootOk(reqOf(d, x), true)
-                                          and not(MUTANT == "evict_new" and fullFor(a, (x.ik, d))))
-      else if (r == 2) admitOk(x.ik, d, d)
-      else rank(d, onPassport(x)) < r)
+      if (r == 6) iks.get(x.ik).kind == "code" and HACCS.exists(a => codeAt.get((x.ik, a)) != 0)
+                  and rank(d, onHello(x, gen)) < r
+      else if (r == 5) x.gen == gen and rank(d, onClaim(x, ep)) < r
+      else if (r == 4) x.gen > 0 and x.ep > 0 and rankOf(d, x, sent.set((d, x.ik, x.gen, x.ep), true), rq, pp) < r
+      else if (r == 3) HACCS.exists(a => accOk(a, rr, true) and rootOk(rr, true) and
+                         RQK.exists(ev => evOk(a, (x.ik, d, a), ev) and rankOf(d, x, sent, fwdQ(a, rr, ev), pp) < r))
+      else if (r == 2) ACCS.exists(a => admitOk(x.ik, d, a, d) and
+                         rankOf(d, x, sent, admitQ(x.ik, d, a), pp.set(d, { ...NOPP, on: true })) < r)
+      else x.ik != 0 and x.gen == gen and pp.get(d).on and not(x.mem) and rank(d, onPassport(x)) < r)
   }
   val Progress = JOINERS.forall(d => progressOf(d))
 
@@ -175,7 +191,7 @@ module inductive {
     nondet kAdv = setOfMaps(IKS, Set(false, true)).oneOf()
     val ks = IKS.mapBy(i => if (i > n) NOIK else
       { kind: kKind.get(i), dev: kDev.get(i), gen: kGen.get(i), open: kOpen.get(i), used: kUsed.get(i), adv: kAdv.get(i) })
-    nondet ca = setOfMaps(tuples(IKS, HACCS), Set(false, true)).oneOf()
+    nondet ca = setOfMaps(CAK, GENS0).oneOf()
     nondet dIk = setOfMaps(JOINERS, IKS0).oneOf()
     nondet dGen = setOfMaps(JOINERS, GENS0).oneOf()
     nondet dEp = setOfMaps(JOINERS, EPS0).oneOf()
@@ -183,10 +199,9 @@ module inductive {
     val d = JOINERS.mapBy(j => { ik: dIk.get(j), gen: dGen.get(j), ep: dEp.get(j), mem: dMem.get(j) })
     nondet s = setOfMaps(SNT, Set(false, true)).oneOf()
     nondet qOn = setOfMaps(RQK, Set(false, true)).oneOf()
-    nondet qAcc = setOfMaps(RQK, ACCS).oneOf()
     nondet qPres = setOfMaps(RQK, PRESALL).oneOf()
     nondet qName = setOfMaps(RQK, NAMES).oneOf()
-    val q = RQK.mapBy(x => if (qOn.get(x)) { on: true, acc: qAcc.get(x), pres: qPres.get(x), name: qName.get(x) } else NOQ)
+    val q = RQK.mapBy(x => if (qOn.get(x)) { on: true, pres: qPres.get(x), name: qName.get(x) } else NOQ)
     nondet pOn = setOfMaps(KEYS, Set(false, true)).oneOf()
     nondet pPres = setOfMaps(KEYS, PRESALL).oneOf()
     nondet pName = setOfMaps(KEYS, NAMES).oneOf()

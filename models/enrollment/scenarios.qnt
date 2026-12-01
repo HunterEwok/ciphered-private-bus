@@ -12,10 +12,10 @@ module scen {
   val ok = broken == Set()
   pure def fwdReq(d: str, i: int, g: int, e: int): Req = { key: d, ik: i, gen: g, ep: e, pres: presOf(d), name: d }
   // An honest device's request forwarded by `acc`; no eviction.
-  action fwdH(acc: str, d: str, i: int, g: int, e: int): bool = forward(acc, fwdReq(d, i, g, e), true, (1, "x"))
+  action fwdH(acc: str, d: str, i: int, g: int, e: int): bool = forward(acc, fwdReq(d, i, g, e), true, (1, "x", "c"))
   // A request the adversary makes.
   action fwdA(acc: str, key: str, i: int, pres: str, name: str): bool =
-    forward(acc, { key: key, ik: i, gen: gen, ep: ep, pres: pres, name: name }, false, (1, "x"))
+    forward(acc, { key: key, ik: i, gen: gen, ep: ep, pres: pres, name: name }, false, (1, "x", "c"))
 
   // A pairing code: the joiner makes it, the member `a` reads it, sends
   // IntroHello, the joiner learns the generation and the sealing key claim,
@@ -25,8 +25,8 @@ module scen {
     init
       .then(makeCode("j")).then(giveCode(1, "a")).then(hello("j", 1, false)).then(claim("j", 1))
       .then(sendReq("j")).then(fwdH("a", "j", 1, 1, 1))
-      .expect(rq.get((1, "j")).on)
-      .then(admit(1, "j", "j"))
+      .expect(rq.get((1, "j", "a")).on)
+      .then(admit(1, "j", "a", "j"))
       .expect(pp.get("j").on and not(pp.get("j").inv))
       .then(deliverPp("j"))
       .expect(ok and dv.get("j").mem and dv.get("j").ik == 0)
@@ -37,20 +37,23 @@ module scen {
   run invitationTest =
     init
       .then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 1))
-      .then(admit(1, "k", "j"))
+      .then(admit(1, "k", "a", "j"))
       .expect(ok and pp.get("k").on and pp.get("k").inv and pp.get("k").pres == "k" and not(iks.get(1).open))
 
   // N10: a copy of an invitation admits the adversary's key in place of
-  // the device it was meant for; then the invitation is closed, an honest
-  // member answers the device's own request with an abort, and nothing
-  // admits it under that invitation.
+  // the device it was meant for; then the invitation is closed. The
+  // device's own request still reaches the queue through a lagging member,
+  // and the owner cannot admit it under that invitation, only with the
+  // device's fingerprint, or decline it.
   run copiedInvitationTest =
     init
       .then(invite).then(placeInv(1, "k")).then(steal(1)).then(fwdA("c", "x", 1, "x", "k"))
-      .then(admit(1, "x", "j"))
+      .then(admit(1, "x", "c", "j"))
       .expect(ok and pp.get("x").on and seen.contains("copyAdmitted"))
-      .then(claim("k", 1)).then(sendReq("k"))
-      .expect(not(iks.get(1).open) and not(accOk("a", fwdReq("k", 1, 1, 1), true)) and not(admitOk(1, "k", "j")))
+      .then(claim("k", 1)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 1))
+      .expect(ok and not(iks.get(1).open) and rq.get((1, "k", "a")).on and not(admitOk(1, "k", "a", "j"))
+              and admitOk(1, "k", "a", "k"))
+      .then(decline(1, "k", "a")).expect(ok and not(rq.get((1, "k", "a")).on) and not(pp.get("k").on))
 
   // A code read by the compromised member: the adversary's key under the
   // code is never admitted, because the owner names the joiner's
@@ -58,14 +61,14 @@ module scen {
   run codeReadByAdversaryTest =
     init
       .then(makeCode("j")).then(giveCode(1, "c")).then(fwdA("c", "x", 1, "x", "j"))
-      .expect(rq.get((1, "x")).on and not(admitOk(1, "x", "j")) and not(admitOk(1, "x", "k")))
+      .expect(rq.get((1, "x", "c")).on and not(admitOk(1, "x", "c", "j")) and not(admitOk(1, "x", "c", "k")))
 
   // The compromised member cannot put its own presence key into a request
   // for an honest key: the device signature does not verify (R-JOIN-11).
   run tamperTest =
     init
       .then(makeCode("j")).then(giveCode(1, "c")).then(fwdA("c", "j", 1, "x", "j"))
-      .expect(ok and not(rq.get((1, "j")).on) and seen.contains("tampered"))
+      .expect(ok and not(rq.get((1, "j", "c")).on) and seen.contains("tampered"))
 
   // A request sealed to a sealing key the root device has replaced is not
   // taken; the device seals again to the new claim (R-JOIN-10).
@@ -73,9 +76,9 @@ module scen {
     init
       .then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(sendReq("k")).then(rotate)
       .then(fwdH("a", "k", 1, 1, 1))
-      .expect(not(rq.get((1, "k")).on))
+      .expect(not(rq.get((1, "k", "a")).on))
       .then(claim("k", 2)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 2))
-      .expect(ok and rq.get((1, "k")).on)
+      .expect(ok and rq.get((1, "k", "a")).on)
 
   // An abort is a hint: the introduction stays (rule 5).
   run abortTest =
@@ -100,8 +103,50 @@ module scen {
       .then(makeCode("j")).then(giveCode(1, "a")).then(hello("j", 1, false)).then(claim("j", 1))
       .then(sendReq("j")).then(fwdH("a", "j", 1, 1, 1))
       .then(invite).then(steal(2)).then(fwdA("c", "x", 2, "x", "x"))
-      .then(makeCode("k")).then(giveCode(3, "c")).then(forward("c", { key: "x", ik: 3, gen: 1, ep: 1, pres: "none", name: "x" }, false, (2, "x")))
-      .expect(ok and rq.get((1, "j")).on and rq.get((3, "x")).on and not(rq.get((2, "x")).on))
+      .then(makeCode("k")).then(giveCode(3, "c")).then(forward("c", { key: "x", ik: 3, gen: 1, ep: 1, pres: "none", name: "x" }, false, (2, "x", "c")))
+      .expect(ok and rq.get((1, "j", "a")).on and rq.get((3, "x", "c")).on and not(rq.get((2, "x", "c")).on))
+
+  // Decision on one key from two members (R-JOIN-4, R-JOIN-7): the code is
+  // given to `a` and to the root device; each forwards the request and keeps
+  // its own entry, a repeat through `a` replaces its entry; declining one
+  // entry leaves the other reported; admitting drops every entry of the key.
+  action twoEntries =
+    init
+      .then(makeCode("j")).then(giveCode(1, "a")).then(giveCode(1, "r")).then(hello("j", 1, false)).then(claim("j", 1))
+      .then(sendReq("j")).then(fwdH("a", "j", 1, 1, 1)).then(fwdH("r", "j", 1, 1, 1))
+  run twoAcceptorsTest =
+    twoEntries.then(fwdH("a", "j", 1, 1, 1))
+      .expect(ok and rq.get((1, "j", "a")).on and rq.get((1, "j", "r")).on and seen.contains("replaced"))
+      .then(decline(1, "j", "a")).expect(ok and not(rq.get((1, "j", "a")).on) and rq.get((1, "j", "r")).on)
+      .then(fwdH("a", "j", 1, 1, 1)).then(admit(1, "j", "r", "j"))
+      .expect(ok and pp.get("j").on and not(rq.get((1, "j", "a")).on) and not(rq.get((1, "j", "r")).on))
+  run replacedWitnessTest = twoAcceptorsTest.expect(not(witnessReplaced))
+  // A root change erases the codes members hold (R-MEM-12): the joiner
+  // cannot learn the new generation from them.
+  run rootChangeCodeTest =
+    init.then(makeCode("j")).then(giveCode(1, "a")).then(rootChange)
+      .expect(ok and codeAt.get((1, "a")) == 0 and not(HACCS.exists(a => codeAt.get((1, a)) != 0)))
+  // A withdrawn invitation: a lagging member still forwards the request; the
+  // owner can only decline it or admit it with the fingerprint; the device
+  // cancels its introduction.
+  run withdrawTest =
+    init.then(invite).then(placeInv(1, "k")).then(cancelInv(1)).then(claim("k", 1)).then(sendReq("k"))
+      .then(fwdH("a", "k", 1, 1, 1))
+      .expect(ok and rq.get((1, "k", "a")).on and not(admitOk(1, "k", "a", "j")))
+      .then(decline(1, "k", "a")).then(cancelIntro("k"))
+      .expect(ok and dv.get("k").ik == 0 and not(rq.get((1, "k", "a")).on))
+  run withdrawnWitnessTest = withdrawTest.expect(not(witnessWithdrawn))
+  run declinedWitnessTest = withdrawTest.expect(not(witnessDeclined))
+  // A reboot keeps an invitation and its generation and forgets the claim.
+  run restartInviteTest =
+    init.then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(restart("k"))
+      .expect(ok and dv.get("k").ik == 1 and dv.get("k").gen == 1 and dv.get("k").ep == 0)
+  // A lagging member tells the joiner an older generation; its request is
+  // not taken and the root change record closes the introduction.
+  run staleHelloTest =
+    init.then(makeCode("j")).then(rootChange).then(giveCode(1, "a")).then(hello("j", 1, false))
+      .expect(ok and dv.get("j").gen == 1 and seen.contains("staleHello"))
+      .then(closeRc("j")).expect(ok and dv.get("j").ik == 0)
 
   // Probe scenario: under evict_any the compromised member's request evicts
   // the honest member's (on the correct model the step is not enabled).
@@ -110,9 +155,27 @@ module scen {
       .then(makeCode("j")).then(giveCode(1, "a")).then(hello("j", 1, false)).then(claim("j", 1))
       .then(sendReq("j")).then(fwdH("a", "j", 1, 1, 1))
       .then(invite).then(steal(2)).then(fwdA("c", "x", 2, "x", "x"))
-      .then(makeCode("k")).then(giveCode(3, "c")).then(forward("c", { key: "x", ik: 3, gen: 1, ep: 1, pres: "none", name: "x" }, false, (1, "j")))
+      .then(makeCode("k")).then(giveCode(3, "c")).then(forward("c", { key: "x", ik: 3, gen: 1, ep: 1, pres: "none", name: "x" }, false, (1, "j", "a")))
       .expect(broken.contains("ownEvict"))
+  // Under rc_keeps_code a member forwards on a code of the past generation.
+  run rcKeepsCodeProbe =
+    init.then(makeCode("j")).then(giveCode(1, "a")).then(rootChange).then(hello("j", 2, false))
+      .then(claim("j", 1)).then(sendReq("j")).then(fwdH("a", "j", 1, 2, 1))
+      .expect(not(acceptorChecks))
+  // Under code_after_member a member keeps forwarding on the code of a
+  // device that already holds its passport.
+  run codeAfterMemberProbe =
+    init.then(makeCode("j")).then(giveCode(1, "a")).then(hello("j", 1, false)).then(claim("j", 1))
+      .then(sendReq("j")).then(fwdH("a", "j", 1, 1, 1)).then(admit(1, "j", "a", "j")).then(steal(1))
+      .then(fwdA("a", "x", 1, "x", "x"))
+      .expect(not(acceptorChecks))
+  // Under admit_keeps_others the entry of the admitted key from another
+  // member stays waiting.
+  run admitKeepsOthersProbe = twoEntries.then(admit(1, "j", "a", "j")).expect(not(decidedOnce))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }
 module scenarios_probe_evict_any { import scen(MUT = "evict_any").* from "./scenarios" }
+module scenarios_probe_rc_keeps_code { import scen(MUT = "rc_keeps_code").* from "./scenarios" }
+module scenarios_probe_code_after_member { import scen(MUT = "code_after_member").* from "./scenarios" }
+module scenarios_probe_admit_keeps_others { import scen(MUT = "admit_keeps_others").* from "./scenarios" }

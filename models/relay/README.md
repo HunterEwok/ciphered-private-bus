@@ -39,7 +39,8 @@ Every property relates at most the following roles at the same time, and `small`
   largest is above the average while a third is within its share (`fairShare`, scenario
   `fairShareTest`). A device revoked while two others keep exchanging objects needs three as well
   (`revokedPurged`). A fourth device repeats one of these roles: three members already give a largest,
-  a member above the average and one within its share, and a tie between two of them;
+  a member above the average and one within its share, and two largest members tied above the average
+  (3, 3 and 1 units with the incoming object, scenario `tieTest`);
 - three publication numbers and depths 0 to 2: a third publication at depth 2 drops the oldest, a
   newer one at depth 1 shrinks the window, an older one arrives inside the window or outside it, and a
   newest one at depth 0 empties it (`retentionHolds`, `nothingTransient`, witnesses `witnessShrink`,
@@ -50,10 +51,13 @@ Every property relates at most the following roles at the same time, and `small`
   own limit can fill the bus (rule 3), and since 5 is more than 3, a single member reaches its own limit
   first (rule 2); three members with 1, 3 and 2 units make the bus overflow by one while the first is
   within its share (`fairShare`, `evictsOnlyOwn`);
-- two generations, two floors above the first number, two nonces (none and one) and two commitments:
-  every comparison of R-REL-3 has both outcomes (`latestGrant`, `floorPurge`, `reqDeleted`,
-  `proofKept`); two introduction keys, so that a member holds two join requests and a third evicts the
-  older one (`joinsOnly`);
+- two generations, floors from the first number to one above the last, two commitments, and nonces 1
+  and 2 for key requests and 0 to 2 for grants, so that a grant answers the request, answers another
+  one, or answers none: every comparison of R-REL-3 has both outcomes (`latestGrant`, `floorPurge`,
+  `reqDeleted`, `proofKept`, `relayFloor`); two introduction keys, so that a member holds two join
+  requests and a third request of the member evicts the older one (`joinsOnly`, scenario
+  `joinOverflowTest`). Two join requests of one introduction key from two acceptors are two slots of
+  two members and never compete: each pays for its own;
 - twelve arrivals: the store holds at most five objects (the bus holds five units and each object takes
   at least one), and the rules read arrival numbers only through their order, which `indInit` draws
   freely.
@@ -65,25 +69,28 @@ them from every state of `IndInv`, not only from reachable ones.
 
 | Invariant | Requirement | Property |
 | --- | --- | --- |
-| `onlyVerified` | R-REL-2, B.10 rule 1 | an object is stored only with a valid signature, from the link of its signer after the hello |
+| `onlyVerified` | R-REL-2, B.10 rule 1 | an object is stored only with a valid signature, from the link of its signer, which is neither revoked nor stopped, while the relay serves the bus |
 | `nothingTransient` | R-REL-8, R-CH-12 | publications of depth 0 are never stored; calls, replies and chunks have no storage at all |
 | `servedOnlyGranted` | R-REL-5, R-REL-8, N5 | a channel's publications and live chunks go only to a reader with a grant of it, or to its source |
 | `revokedPurged` | R-REL-6, P5 | nothing is stored from or for a revoked device, nothing is accepted from or sent to it |
+| `stoppedPurged` | R-MEM-19 | a source proven to have signed two commitments under one generation is stopped: nothing stored from or for it, no link to it |
 | `unlistedEmpty` | R-REL-6 | a relay without the relay right stores nothing and has no link |
 | `quotasHold` | R-REL-4 | no member exceeds its limit and the bus does not exceed its own |
-| `fairShare` | R-REL-4, P14 | a member within its equal share never loses an object to another member's object |
+| `fairShare` | R-REL-4, P14, B.10 rule 3 | a member within its equal share never loses an object to another member's object; each eviction of the bus phase takes from the member that occupies the most (the smaller identifier on a tie), above the average |
 | `evictsOnlyOwn` | R-REL-4, B.10 rule 2 | a member over its own limit evicts only its own objects |
-| `evictOrder` | R-REL-4, B.10 rules 2, 3 | a member's objects go in the order publications, join requests, key requests, grants, each oldest first |
-| `joinsOnly` | R-JOIN-7 | a join request over its member's limit evicts only that member's join requests |
+| `evictOrder` | R-REL-4, B.10 rules 2, 3 | a member's objects go in the order publications, join requests, key requests, grants, each oldest first, a channel's publications lowest number first |
+| `joinsOnly` | R-JOIN-7, B.10 rule 3 | a join request evicts only join requests of its own member, in the member phase and in the bus phase |
 | `refusedNothing` | R-REL-4 | an object that ends refused evicts nothing |
 | `latestGrant` | R-REL-3 | a grant replaces the held one only with a generation not less, and not with a lower floor at equal generation |
-| `proofKept` | R-REL-3, R-MEM-19 | two commitments under one generation of a channel leave a proof against the source |
+| `proofKept` | R-REL-3, R-MEM-19 | two commitments under one generation of a channel, the held grant of the same reader included, leave a proof against the source, whatever the quotas |
 | `oldGenGone` | R-REL-3 | a grant of a higher generation than every held one deletes the lower ones of the other readers |
-| `floorPurge` | R-REL-3 | a grant that raises the floor deletes what is retained below it |
-| `retentionHolds` | R-REL-3, R-CH-10, R-CH-11 | a channel keeps at most as many publications as the depth of its newest, none above the newest |
+| `floorPurge` | R-REL-3 | a grant that raises the channel's floor deletes what is retained below it |
+| `retentionHolds` | R-REL-3, R-CH-9, R-CH-10, R-CH-11 | a channel keeps at most as many publications as the depth of its newest, none above the newest and none below its floor |
+| `relayFloor` | R-CH-9, R-REL-3 | no publication below the channel's floor, or of a generation below its highest grant, is stored |
 | `reqDeleted` | R-REL-3 | a key request is deleted once a grant with its nonce was forwarded |
 | `streamLinks` | R-REL-12 | no chunk over a link that does not carry streams |
 | `liveFromSource` | R-REL-8 | a live chunk goes on only if it arrived on the link of its source |
+| `unsignedFromSender` | R-REL-8, B.1 | an unsigned frame (a Nonce answer or a Refusal) goes on only if it arrived on the link of the device it names as its sender |
 
 Step properties are checked by a monitor when the step is taken.
 
@@ -100,31 +107,48 @@ Probes, each expected to violate `safety`:
 | `serve_ungranted` | Publications go to every connected device |
 | `evict_other` | A member over its own limit evicts another member's object |
 | `evict_newest` | A member's newest object of a kind is evicted first |
+| `evict_by_arrival` | A channel's publications are evicted in arrival order, so a late older one outlives a newer one |
+| `tie_larger` | On a tie for the largest member the larger identifier loses |
+| `join_bus_any` | On a full bus a join request evicts its own member's publications |
 | `join_evicts_any` | A join request evicts in the full order, publications first |
 | `unfair` | On a full bus the victim is the member of the oldest publication, not the largest one above the average |
 | `refuse_after_evict` | A refused object still evicts |
 | `grant_downgrade` | A grant of a lower generation or a lower floor replaces the held one |
 | `no_commit_check` | Two commitments under one generation pass without a proof |
+| `keep_stopped` | What is stored from or for a stopped source stays |
+| `accept_stopped` | Objects from and for a stopped source are accepted, and its hello completes |
 | `keep_old_gen` | A grant of a higher generation leaves the other readers' lower grants |
 | `floor_no_purge` | A grant that raises the floor leaves the publications below it |
 | `retain_all` | Retention depth is ignored |
+| `relay_no_floor` | A publication below the channel's floor is stored again |
+| `relay_old_gen` | A publication of a generation below the highest grant is stored |
 | `req_kept` | A key request stays after the grant with its nonce was forwarded |
 | `chunk_no_streams` | A chunk is sent over a link that does not carry streams |
 | `chunk_any_link` | A live chunk is forwarded from any link |
+| `live_ungranted` | A live chunk is forwarded to a reader without a grant |
+| `unsigned_any_link` | An unsigned frame is forwarded from any link |
 
-`unfair`, `join_evicts_any` and `chunk_any_link` need a specific sequence and are checked by the fixed
-scenarios `unfairProbe`, `joinEvictsAnyProbe` and `chunkAnyLinkProbe` in
-[`scenarios.qnt`](scenarios.qnt): each passes under its defect and cannot complete, or ends otherwise,
-on the correct model. The other scenarios show the largest member above the average losing its oldest
-publication while a member within its share keeps its own; a member over its limit evicting its own
-oldest publication; a join request evicting only the member's older join request; a live chunk
-forwarded to a granted reader; a request answered by a grant with its nonce; generations and
-commitments of grants; and revocation of a reader and of a source.
+`unfair`, `join_evicts_any`, `chunk_any_link`, `relay_no_floor`, `relay_old_gen`, `evict_by_arrival`,
+`join_bus_any`, `tie_larger` and `no_commit_check` need a specific sequence and are checked by the
+fixed scenarios `unfairProbe`, `joinEvictsAnyProbe`, `chunkAnyLinkProbe`, `relayNoFloorProbe`,
+`relayOldGenProbe`, `evictByArrivalProbe`, `joinBusAnyProbe`, `tieLargerProbe` and
+`noCommitCheckProbe` in [`scenarios.qnt`](scenarios.qnt): each passes under its defect and cannot
+complete, or ends otherwise, on the correct model. The other scenarios show the largest member above
+the average losing its oldest publication while a member within its share keeps its own; a tie for
+the largest member; a member over its limit evicting its own oldest publication, and a late
+publication evicted before a newer one; a join request evicting only the member's older join request,
+and on a full bus refused rather than evicting its member's publication; a live chunk forwarded to a
+granted reader and an unsigned frame forwarded from its sender's link; a request answered by a grant
+with its nonce; a higher generation deleting lower grants and stopping lower publications; a floor
+that keeps a purged publication out; two commitments stopping the source; and revocation of a reader
+and of a source. `witnessLiveForwarded` and `witnessBusRefused` are shown by the scenarios
+`liveForwardWitnessTest` and `busRefusedWitnessTest`.
 
 Non-vacuity witnesses, each expected to be violated: `witnessOwnEvict`, `witnessBusEvict`,
-`witnessRefused`, `witnessShrink`, `witnessLateKept`, `witnessGrantReplaced`, `witnessProofFound`,
+`witnessRefused`, `witnessBusRefused`, `witnessShrink`, `witnessLateKept`, `witnessGrantReplaced`, `witnessProofFound`,
 `witnessOldGenPurged`, `witnessFloorPurged`, `witnessServed`, `witnessReqAnswered`,
-`witnessForwarded0`, `witnessLiveForwarded`, `witnessRevokedPurge`, `witnessUnlisted`.
+`witnessForwarded0` (a publication of depth 0 with a connected granted reader), `witnessLiveForwarded`,
+`witnessUnsignedForwarded`, `witnessRevokedPurge`, `witnessUnlisted`.
 
 ## Abstractions
 
@@ -134,7 +158,13 @@ Non-vacuity witnesses, each expected to be violated: `witnessOwnEvict`, `witness
 - Each device is a source of one channel label and a reader of the others; a second label of one source
   shares nothing with the first. Devices are numbered, so "the smaller identifier" of rule 3 is the
   smaller number.
-- Sizes are small units; stored stream chunks travel with their publication (R-CH-11).
+- Sizes are small units. Stored stream chunks are counted and evicted with their publication (R-CH-11,
+  B.10 rule 2); how a relay fetches them on a link with streams from any holder, verified under the
+  stream key, that it serves the opening publication only when it holds them all, and how a reader
+  fetches them are the streams model's (R-STR-12).
+- A proof against a source (two commitments under one generation) is kept outside the quotas and stops
+  the source at the relay (R-MEM-19). The other kinds of proof reach the relay as proof objects, which
+  the membership model carries; here they are the same stop.
 - The relay's checkpoint is reduced to which devices are revoked and whether its own passport carries
   the relay right. Control-plane objects are stored outside `bus_bytes` and are not modelled; their
   exchange and the hello itself belong to the membership and Tamarin models.
@@ -153,28 +183,30 @@ Non-vacuity witnesses, each expected to be violated: `witnessOwnEvict`, `witness
 | R-REL-1 | the hello states whether the side carries streams | `hello`; `streamLinks` |
 | R-REL-2 | the relay verifies the author's signature on every object it stores | `onlyVerified`; probe `no_verify` |
 | R-REL-2 | it stores an object only if it arrived on the link of its signer | `onlyVerified`; probe `any_link` |
+| R-REL-2, R-CH-9 | it applies the reader's rule to what it stores: nothing below the floor, nothing of an older generation | `relayFloor`, `retentionHolds`; probes `relay_no_floor`, `relay_old_gen`; scenarios `floorTest`, `generationsTest` |
 | R-REL-2 | it forwards without storing what it cannot verify | `forward` stores nothing |
 | R-REL-3 | publications retained per channel by the depth in the header | `retentionHolds`; probe `retain_all`; witnesses `witnessShrink`, `witnessLateKept` |
 | R-REL-3 | the latest grant per (source, label, reader) | one slot per grant key |
 | R-REL-3 | a grant with a generation not less replaces the held one; at equal generation a lower floor is dropped | `latestGrant`; probe `grant_downgrade` |
-| R-REL-3 | two commitments under one generation are a proof against the source | `proofKept`; probe `no_commit_check`; scenario `generationsTest` |
+| R-REL-3, R-MEM-19 | two commitments under one generation are a proof against the source, which is then stopped | `proofKept`, `stoppedPurged`; probes `no_commit_check`, `keep_stopped`, `accept_stopped`; scenario `stopTest`; witness `witnessProofFound` |
 | R-REL-3 | a higher generation deletes the lower grants of the other readers | `oldGenGone`; probe `keep_old_gen`; scenario `generationsTest` |
 | R-REL-3 | a grant that raises the floor deletes what is retained below it | `floorPurge`; probe `floor_no_purge` |
 | R-REL-3 | served after the reader's hello and after its key request | `serve` is enabled whenever the reader is linked |
 | R-REL-3 | a key request is deleted when a grant with its nonce was forwarded or a new request arrives | `reqDeleted`; probe `req_kept`; one slot per request key; scenario `answeredTest` |
 | R-REL-4 | quotas per bus and per member; whoever signed an object pays | `quotasHold`; the slot's second field is the payer |
 | R-REL-4 | a replacing object frees its predecessor first | `place` starts from the store without the predecessor |
-| R-REL-4 | eviction of the member's own objects in the fixed order, oldest first | `evictOrder`, `evictsOnlyOwn`; probes `evict_newest`, `evict_other`; scenario `ownLimitTest` |
+| R-REL-4 | eviction of the member's own objects in the fixed order, oldest first | `evictOrder`, `evictsOnlyOwn`; probes `evict_newest`, `evict_other`, `evict_by_arrival`; scenarios `ownLimitTest`, `byNumberTest` |
 | R-REL-4 | if nothing of the member is left, the object is refused | `decide`; witness `witnessRefused` |
-| R-REL-4 | over the bus quota the member occupying most, above the average, loses objects; tie to the smaller identifier | `fairShare`; probe `unfair`; scenario `fairShareTest`; witness `witnessBusEvict` |
-| R-REL-4 | the incoming object is never evicted; refused if it is all that is left of the largest or no one is above the average | `busStep`; `Progress` |
+| R-REL-4 | over the bus quota the member occupying most, above the average, loses objects; tie to the smaller identifier | `fairShare`; probes `unfair`, `tie_larger`; scenarios `fairShareTest`, `tieTest`; witness `witnessBusEvict` |
+| R-REL-4 | the incoming object is never evicted; refused if it is all that is left of the largest or no one is above the average | `busStep`, `Progress`; scenario `joinBusTest`; witness `witnessBusRefused` |
 | R-REL-4 | the step is decided before anything changes | `refusedNothing`; probe `refuse_after_evict` |
 | R-REL-5 | publications only to granted devices and the source | `servedOnlyGranted`; probe `serve_ungranted` |
 | R-REL-6 | what is stored for a revoked device is deleted, nothing more accepted | `revokedPurged`; probes `keep_revoked`, `accept_revoked`; scenario `revokeTest` |
 | R-REL-6 | a relay without the relay right deletes everything and serves no more | `unlistedEmpty`, `revokedPurged`; probe `keep_unserved` |
 | R-REL-8 | calls, replies and stream chunks are forwarded to connected devices and not stored | `forward`, `nothingTransient` |
-| R-REL-8 | a live chunk only from its source's link, only to granted readers | `liveFromSource`, `servedOnlyGranted`; probe `chunk_any_link` |
-| R-REL-9, R-JOIN-7 | join requests held, one per (acceptor, introduction key), evicting only join requests | `joinsOnly`; probe `join_evicts_any`; scenario `joinOverflowTest` |
+| R-REL-8 | a live chunk only from its source's link, only to granted readers | `liveFromSource`, `servedOnlyGranted`; probes `chunk_any_link`, `live_ungranted` |
+| R-REL-8 | an unsigned frame only from the link of the device it names as its sender | `unsignedFromSender`; probe `unsigned_any_link`; scenario `unsignedTest`; witness `witnessUnsignedForwarded` |
+| R-REL-9, R-JOIN-7 | join requests held, one per (acceptor, introduction key), evicting only join requests | `joinsOnly`; probes `join_evicts_any`, `join_bus_any`; scenarios `joinOverflowTest`, `joinBusTest` |
 | R-REL-12 | no chunk over a link where either side carries no streams | `streamLinks`; probe `chunk_no_streams` |
 | R-CH-10 | the depth of the newest publication governs; depth 0 is never retained | `retentionHolds`, `nothingTransient`; probe `store_depth0`; witness `witnessForwarded0` |
 | R-CH-12 | depth 0 is forwarded to connected readers and not retained | `recvPub`; witness `witnessForwarded0` |
@@ -188,11 +220,13 @@ R-REL-11 (several relays, simulator) are outside this model.
 obligations as for the other models, and `IndInv` implies `Progress`. Besides the bounds of every
 variable and the monitor staying empty, `IndInv` states: a stored object carries the fields of its
 kind and an arrival number already counted; both limits hold; nothing is stored from or for a revoked
-device and no revoked device is linked; a relay without the relay right holds nothing and has no link;
-and a channel holds at most as many publications as its governing depth, none above its newest number.
+device and no revoked device is linked; the same for a stopped source; a relay without the relay right
+holds nothing and has no link; and a channel holds at most as many publications as its governing
+depth, none above its newest number and none below its floor.
 
-`Progress` (A10): an object of a member that, with the object, stays within its own limit and within
-its equal share of the bus is stored, whatever the other members hold. The probe
+`Progress` (A10): an object of a member that, after the member phase has evicted the member's own
+objects in order, fits its own limit and stays within its equal share of the bus is stored, whatever
+the other members hold. `place` stores exactly when `decide` says so, given a free arrival number. The probe
 `probe_refuse_early_ind`, whose relay refuses on a full bus without evicting, breaks it.
 
 `indInit` draws every variable one key and one field at a time, so no powerset of records is built.

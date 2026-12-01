@@ -17,7 +17,16 @@
     "accept_lower",
     "restart_rollback",
     "root_revive",
-    "root_adopts"
+    "root_adopts",
+    "rc_halt_keeps",
+    "rc_no_gen_check",
+    "root_no_passport",
+    "admit_twice",
+    "restart_keeps_cache",
+    "keep_cache_on_gen",
+    "no_lower_check",
+    "unhalt",
+    "sign_same_no"
   ],
   "witnesses": [
     "witnessAccept",
@@ -27,11 +36,13 @@
     "witnessObtained",
     "witnessRevokedHeld",
     "witnessMember",
-    "witnessRootStop"
+    "witnessRootStop",
+    "witnessCpHalt"
   ],
   "scenarioProbes": {
     "ignore_ver": "oldPassportProbe",
-    "skip_impossible": "revivedByPagesProbe"
+    "skip_impossible": "revivedByPagesProbe",
+    "no_lower_check": "noLowerCheckProbe"
   },
   "inductive": {
     "file": "inductive.qnt",
@@ -62,13 +73,22 @@
     ],
     "parallel": 4,
     "progressProbes": [
-      "probe_page_lost_ind",
-      "probe_no_complete_ind",
-      "probe_equal_wait_ind"
+      "probe_page_lost_ind"
+    ],
+    "stepProbes": [
+      {
+        "probe": "probe_no_complete_ind",
+        "step": "stepCpH"
+      },
+      {
+        "probe": "probe_equal_wait_ind",
+        "step": "stepCpH"
+      }
     ]
   },
   "scenarioWitnesses": {
-    "witnessRootStop": "rootStopWitnessTest"
+    "witnessRootStop": "rootStopWitnessTest",
+    "witnessCpHalt": "cpHaltWitnessTest"
   },
   "tinyTail": {
     "file": "inductive.qnt",
@@ -80,18 +100,18 @@
         "name": "probe_equal_wait_ind",
         "main": "probe_equal_wait_ind",
         "init": "indInit",
-        "step": "modelStep",
-        "invariant": "Progress",
-        "steps": 0,
+        "step": "ind_stepCpH",
+        "invariant": "IndInv",
+        "steps": 1,
         "expect": "violated"
       },
       {
         "name": "probe_no_complete_ind",
         "main": "probe_no_complete_ind",
         "init": "indInit",
-        "step": "modelStep",
-        "invariant": "Progress",
-        "steps": 0,
+        "step": "ind_stepCpH",
+        "invariant": "IndInv",
+        "steps": 1,
         "expect": "violated"
       },
       {

@@ -885,22 +885,26 @@ Rules:
    hello. Checkpoints, pages, passports, root change records, sealing key claims, halt proofs, and
    device proofs are taken from any link: each is verified by its own signatures and ordered by its own
    numbers (R-REL-2). A candidate is verified by no one, so a relay stores none for others: it keeps
-   candidates only in its own passport cache, as every node does (R-MEM-18). A chunk of a stored stream is stored only if it arrives in answer to
-   the relay's own request on the link of the source and its signature verifies under the stream key
+   candidates only in its own passport cache, as every node does (R-MEM-18). A chunk of a stored
+   stream is taken from any link with streams on which it answers the relay's own request, from the
+   source or from another holder, and stored only if its signature verifies under the stream key
    (R-STR-12).
 2. An object that replaces its predecessor frees the predecessor first. A join request that still
    does not fit `member_bytes` evicts only join requests of that member, oldest first. Any other
    object that does not fit evicts that member's own objects in the order of R-REL-4: stored chunks
    and publications, then join requests, then key requests, then grants, each oldest first. The
-   chunks of a stored stream are evicted with their publication. If nothing of the member is left to
+   publications of one channel go lowest number first, whatever their arrival, so a late publication
+   never outlives a newer one of its channel (R-CH-10, R-CH-11). The chunks of a stored stream are
+   evicted with their publication. If nothing of the member is left to
    evict, or the object alone exceeds `member_bytes`, the object is refused.
 3. When storing an object would take the total of a bus above `bus_bytes`, the relay counts the
    object as stored under its signer and evicts objects of the member that occupies the most, as long
    as that member occupies more than the average of the members that have stored data; on a tie, of
-   the member with the smaller identifier. Whatever the incoming object is, a join request included,
-   that member's objects go in the full order of rule 2: stored chunks and publications, then join
-   requests, then key requests, then grants, each oldest first. The incoming object itself is never evicted in this step:
-   if it is all that is left of the largest member, or if no member is above the average, the object
+   the member with the smaller identifier. That member's objects go in the full order of rule 2, with
+   one exception: when the incoming object is a join request and that member is its signer, only the
+   signer's other join requests go, and the join request is refused when none is left, so a join
+   request never evicts its signer's publications (R-JOIN-7). The incoming object itself is never
+   evicted in this step: if it is all that is left of the largest member, or if no member is above the average, the object
    is refused. The relay decides the whole step before it changes anything: an object that ends
    refused evicts nothing.
 4. Arrival order is a local counter of the relay. No clock is needed for accounting.
@@ -1009,9 +1013,11 @@ key, or another generation.
    open objects of the bus, or a second copy of a request for the same device key, which the Root
    treats as the same request.
 3. An acceptor keeps the introduction key of a pairing code until it holds a valid passport whose
-   device key has the fingerprint of the code, until its application cancels the introduction, or
-   until two "reset nonces" events pass with no frame of the introduction between them. It reports
-   the end to its application with the result: admitted, cancelled, or expired. It keeps the join
+   device key has the fingerprint of the code, until its application cancels the introduction, until
+   it accepts a root change record of a higher generation than the one the code was given in (the
+   introduction is then closed, rule 1), or until two "reset nonces" events pass with no frame of the
+   introduction between them. It reports the end to its application with the result: admitted,
+   cancelled, closed, or expired. It keeps the join
    request it made: a request that equals the one it forwarded is not forwarded again, and a request
    that differs replaces it (R-JOIN-7).
 4. A device keeps its introduction until its own passport verifies or its application withdraws it; a

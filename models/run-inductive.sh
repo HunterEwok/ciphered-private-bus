@@ -9,7 +9,8 @@
 #   <branch>  for "disabledSteps": no transition from IndInv (deadlock expected)
 #   safety    IndInv implies safety
 #   Progress  IndInv implies Progress (A10)
-#   probes    each of "progressProbes" violates Progress
+#   probes    each of "progressProbes" violates Progress, and each of
+#             "stepProbes" violates IndInv after one step of its branch
 # Each job runs its own Apalache server with its own heap, at low priority.
 # Every 5 minutes it prints each running job's last line and memory.
 #
@@ -60,6 +61,7 @@ mapfile -t LIST < <(node -e '
   o.push(["safety", m, "indInit", "modelStep", "modelSafety", 0, "holds"]);
   o.push(["Progress", m, "indInit", "modelStep", "Progress", 0, "holds"]);
   for (const p of c.progressProbes || []) o.push([p, p, "indInit", "modelStep", "Progress", 0, "violated"]);
+  for (const p of c.stepProbes || []) o.push([p.probe, p.probe, "indInit", "ind_" + p.step, "IndInv", 1, "violated"]);
   for (const j of o) console.log(j.join("|"));' "$M/checks.json" "$MAIN") || exit 1
 
 CORES=$(nproc); MEMG=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)

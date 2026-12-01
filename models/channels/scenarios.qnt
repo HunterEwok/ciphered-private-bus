@@ -66,6 +66,32 @@ module scen {
     refillTest.then(srcGone("a")).expect(ok and rd.get("a").kid == 0 and rs(ret, "a") == Set() and rd.get("a").hiNo == 2)
       .then(srcBack("a")).expect(ok and rd.get("a").need)
 
+  // A late publication that trim removes at once: 3 and 4 at depth 2, then
+  // 2; the floor moves above 2, so 2 is not accepted again.
+  run lateTrimmedTest =
+    ready.then(publish(2, false)).then(publish(2, false)).then(publish(2, false)).then(publish(2, false))
+      .then(recvPub("a", 3)).then(recvPub("a", 4)).then(recvPub("a", 2))
+      .expect(ok and rs(ret, "a") == Set(3, 4) and rd.get("a").floor == 3)
+      .then(recvPub("a", 2)).expect(ok and rs(ret, "a") == Set(3, 4) and rd.get("a").floor == 3)
+
+  // A publication of a newer generation makes the key due; a replayed grant
+  // of the held key does not end that, nor does a reboot; the answer of the
+  // new generation does.
+  action keyDue2 =
+    ready.then(newKey).then(rotate).then(grantTo("a", 0)).then(publish(2, false)).then(recvPub("a", 1))
+      .then(recvGrant("a", 1, 1, 0))
+  run keyDueTest =
+    keyDue2.expect(ok and rd.get("a").need and rd.get("a").needGen == 2 and rd.get("a").kid == 1)
+      .then(rdReboot("a", true)).expect(ok and rd.get("a").need)
+      .then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 2, 1, 1))
+      .expect(ok and rd.get("a").kid == 2 and not(rd.get("a").need) and rd.get("a").pend == 0)
+
+  // A reboot drops the pending request; the reader asks again.
+  run rebootPendTest =
+    initWith(true).then(rotate).then(join("b")).then(subscribe("b")).then(request("b")).then(rdReboot("b", true))
+      .expect(ok and rd.get("b").pend == 0 and rd.get("b").need)
+      .then(request("b")).expect(ok and rd.get("b").pend == 2)
+
   // Probe scenarios: each passes under its defect, and fails on the correct
   // model (a step is not enabled or the expectation does not hold).
   run acceptOldGrantProbe =
@@ -81,6 +107,13 @@ module scen {
     ready.then(publish(2, false)).then(publish(2, false)).then(publish(2, false))
       .then(recvPub("a", 1)).then(recvPub("a", 3)).then(recvPub("a", 2))
       .expect(rd.get("a").floor == 1 and not(windowFloor))
+  run clearKeepsLowerProbe =
+    ready.then(publish(2, false)).then(publish(2, true)).then(recvPub("a", 1)).then(recvPub("a", 2))
+      .expect(not(retention))
+  run needClearedProbe = keyDue2.expect(not(keyDue))
+  run readUncheckedProbe =
+    initWith(false).then(subscribe("n")).then(cfgAdd("n")).then(rotate).then(grantTo("n", 0)).then(recvGrant("n", 1, 1, 0))
+      .expect(not(noReadNoKey))
   run lateDepth0Probe =
     ready.then(publish(2, false)).then(publish(0, false)).then(publish(2, false))
       .then(recvPub("a", 1)).then(recvPub("a", 3)).then(recvPub("a", 2))
@@ -93,3 +126,6 @@ module scenarios_probe_refill_moves_high { import scen(MUT = "refill_moves_high"
 module scenarios_probe_no_trim { import scen(MUT = "no_trim").* from "./scenarios" }
 module scenarios_probe_floor_stays { import scen(MUT = "floor_stays").* from "./scenarios" }
 module scenarios_probe_late_depth0 { import scen(MUT = "late_depth0").* from "./scenarios" }
+module scenarios_probe_need_cleared_any { import scen(MUT = "need_cleared_any").* from "./scenarios" }
+module scenarios_probe_clear_keeps_lower { import scen(MUT = "clear_keeps_lower").* from "./scenarios" }
+module scenarios_probe_read_unchecked { import scen(MUT = "read_unchecked").* from "./scenarios" }

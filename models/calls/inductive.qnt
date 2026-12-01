@@ -26,7 +26,7 @@ module inductive {
   val NEXTS = 1.to(MAX_CALLS + 1)
   val TAGS = Set("staleNonce", "staleEpoch", "noRight", "staleView", "notServed", "executed", "epochRetryExecuted",
                  "mismatchRetryExecuted", "rootKey", "forgedDropped", "replyNoNonce", "reset", "reboot", "localRefusal",
-                 "done", "lateReply", "neverSent", "unknown")
+                 "done", "lateReply", "neverSent", "unknown", "olderEpochOpened")
 
   pure def allowedOf(p: (str, int) -> int, v: str -> bool, d: str): bool =
     d == ROOT or (v.get(d) and ACTS.exists(a => p.get((d, a)) > 0))
@@ -75,7 +75,8 @@ module inductive {
         (cur and kk.ph == 2) implies x._3 <= kk.b,
         not(cur and kk.ph == 1),
         (HONEST.contains(d) and not(c.idem)) implies y.nonce == bo.get((d, x._2, 0)).nonce,
-        (HONEST.contains(d) and c.cls == 2) implies x._3 == 0,
+        (HONEST.contains(d) and c.key != 1) implies x._3 == 0,
+        HONEST.contains(d) implies y.ep <= kk.ep,
         x._3 > 0 implies bo.get((d, x._2, x._3 - 1)).sent,
       } else (y == NOBODY and ((cur and kk.ph == 2) implies x._3 > kk.b))
     }),
@@ -104,7 +105,6 @@ module inductive {
         kk.mism implies kk.ph == 2,
         kk.ph == 2 implies kk.b == nRetries(kk),
         kk.ph == 1 implies (kk.b == 0 and not(kk.tE) and not(kk.tM)),
-        (kk.ph == 2 and not(kk.tE) and ca.get((d, i)).cls != 2) implies bo.get((d, i, kk.b)).ep == kk.ep,
         d == BAD implies kk == { ...IDLE, next: kk.next },
       }
     }),
@@ -131,6 +131,7 @@ module inductive {
   action ind_stepCmdReply = stepCmdReply
   action ind_stepMismatch = stepMismatch
   action ind_stepEpoch = stepEpoch
+  action ind_stepClaim = stepClaim
   action ind_stepCmdReset = stepCmdReset
   action ind_stepGone = stepGone
   action ind_stepView = stepView
@@ -142,8 +143,10 @@ module inductive {
   // sent. If the body is sealed to an epoch the target no longer keeps, and
   // the call may still be retried after a newer claim, the helpful input is
   // the claim of the current epoch, which the commander takes and retries
-  // with. Issued nonces are bounded, so a target at the bound is outside the
-  // claim.
+  // with, whether or not the claim reached it on its own first. A call in
+  // flight at the previous "reset nonces" event ends at the next one, so no
+  // call stays in flight for good (R-CALL-8). Issued nonces are bounded, so
+  // a target at the bound is outside the claim.
   def progressOf(c: str): bool = {
     val k = cm.get(c)
     val i = curId(k)
@@ -152,9 +155,11 @@ module inductive {
     val live = HONEST.contains(c) and k.ph == 2 and not(k.gone) and y.nonce == slots.get(c)
     and {
       (live and epochOk(y.ep) and issued < MAX_NONCE and rep.get((c, i, k.b)).st == 0)
-        implies callRep(c, i, k.b, 0, issued + 1).get((c, i, k.b)).st == 1,
-      (live and not(epochOk(y.ep)) and not(k.tE) and x.cls != 2 and k.b < 2)
-        implies (tep > k.ep and epochRetry(k, x)),
+        implies (owner.get(y.nonce) == c and nera.get(y.nonce) == era and not(used.get(y.nonce))
+                 and callRep(c, i, k.b, 0, issued + 1).get((c, i, k.b)).st == 1),
+      (live and not(epochOk(y.ep)) and not(k.tE) and x.key == 1 and k.b < 2)
+        implies (refusalTaken(k, y, tep) and epochRetry(k, x)),
+      (HONEST.contains(c) and k.ph != 0 and k.rs == 1) implies afterReset(k).ph == 0,
     }
   }
   val Progress = DEVS.forall(c => progressOf(c))
@@ -215,3 +220,5 @@ module tiny_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT =
 module small_ind { import inductive(I_MAX_NONCE = 7, I_MAX_RESETS = 2, I_MUTANT = "none").* from "./inductive" }
 module probe_no_reply_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_reply").* from "./inductive" }
 module probe_no_epoch_retry_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_epoch_retry").* from "./inductive" }
+module probe_strict_epoch_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "strict_epoch").* from "./inductive" }
+module probe_keep_in_flight_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "keep_in_flight").* from "./inductive" }

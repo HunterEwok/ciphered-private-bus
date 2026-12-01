@@ -19,18 +19,18 @@ module scen {
   // chunks are accepted in order and both wait for the application; a
   // repeat is dropped; the commander has no credit left.
   run orderedTest =
-    opened(1, 1, 0, 2).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1))
+    opened(1, 1, 1, 2).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1))
       .then(recv("T", 1, "C", 1, 1)).then(recv("T", 1, "C", 1, 2)).then(recv("T", 1, "C", 1, 1))
       .expect(ok and side.get(("T", 1)).held == 2 and side.get(("T", 1)).rcr == 0 and side.get(("C", 1)).scr == 0
               and seen.contains("dropped"))
   // An ordered number that skips ahead closes the stream.
   run skipTest =
-    opened(1, 1, 0, 2).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1)).then(recv("T", 1, "C", 1, 2))
+    opened(1, 1, 1, 2).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1)).then(recv("T", 1, "C", 1, 2))
       .expect(ok and not(side.get(("T", 1)).open) and seen.contains("ruleClosed"))
   // The target adds credit as the application takes data; the commander
   // applies it on arrival.
   run creditTest =
-    opened(1, 1, 0, 1).then(send("C", 1, 1, 1)).then(recv("T", 1, "C", 1, 1)).then(take("T", 1)).then(send("T", 1, 2, 2))
+    opened(1, 1, 1, 1).then(send("C", 1, 1, 1)).then(recv("T", 1, "C", 1, 1)).then(take("T", 1)).then(send("T", 1, 2, 2))
       .then(recv("C", 1, "T", 1, 1))
       .expect(ok and side.get(("C", 1)).scr == 2 and seen.contains("credited"))
   // Lossy both ways: a higher number replaces the chunk not taken, a lower
@@ -44,14 +44,14 @@ module scen {
   // Without streams on its own link the commander refuses and sends
   // nothing; on the target's link the target answers "not carried".
   run notCarriedTest =
-    initWith(false, true).then(cmdCall(1, 1, 0)).expect(ok and not(calls.get(1).sent) and res == 0)
-      .then(initWith(true, false)).then(cmdCall(1, 1, 0)).then(tgtCall(1, 1, 0)).then(cmdReply(1))
+    initWith(false, true).then(cmdCall(1, 1, 1)).expect(ok and not(calls.get(1).sent) and res == 0)
+      .then(initWith(true, false)).then(cmdCall(1, 1, 1)).then(tgtCall(1, 1, 1)).then(cmdReply(1))
       .expect(ok and replies.get(1).code == 3 and res == 0 and not(side.get(("C", 1)).open))
   // The commander reserves its places: with one stream open and one call
   // awaiting its reply, it refuses a third.
   run limitTest =
     opened(2, 2, 0, 0).then(cmdCall(2, 2, 0)).then(cmdCall(2, 2, 0))
-      .expect(ok and seen.contains("refusedLocally") and res == 1 and not(calls.get(3).sent))
+      .expect(ok and seen.contains("refusedLimit") and res == 1 and not(calls.get(3).sent))
   // After the commander's reboot the target still holds two streams and
   // answers "too many", closing none.
   run tooManyTest =
@@ -72,7 +72,7 @@ module scen {
     initWith(true, true).then(liveOpen).then(liveTake(true)).then(liveSend(false)).then(liveSend(false))
       .then(liveRecv(2, true, true)).then(liveRecv(1, true, true)).then(liveRecv(3, false, true))
       .expect(ok and rHigh == 2 and rHeld == 2)
-      .then(liveMark).then(liveSend(true)).then(liveRecv(3, true, true))
+      .then(liveMark).expect(ok and not(lOpen) and lSent.get(3) == 2).then(liveRecv(3, true, true))
       .expect(ok and not(rHold) and seen.contains("liveEnded"))
   // A stored stream: the relay rejects depth 0, stores only requested
   // chunks, serves when complete; the reader fetches in a window of two and
@@ -88,6 +88,47 @@ module scen {
       .then(fetchAsk(3)).then(fetchGet(3, true)).then(fetchDeliver)
       .expect(ok and not(fOn) and seen.contains("fetchDone"))
   run fetchDoneWitnessTest = storedTest.expect(not(witnessFetchDone))
+  // A data chunk that carries an amount of credit closes the stream.
+  action amountBreak = opened(1, 1, 1, 1).then(faulty(1, 1, 1, 1)).then(recv("C", 1, "T", 1, 1))
+  run amountTest = amountBreak.expect(ok and not(side.get(("C", 1)).open) and seen.contains("ruleClosed"))
+  // A chunk with an older number that breaks a rule of its form (credit for
+  // a lossy direction) closes the stream; it is not dropped as stale.
+  action staleForm =
+    opened(2, 2, 0, 0).then(send("T", 1, 1, 1)).then(send("T", 1, 1, 1)).then(recv("C", 1, "T", 1, 2))
+      .then(faulty(1, 2, 1, 1)).then(recv("C", 1, "T", 1, 1))
+  run staleFormTest = staleForm.expect(ok and not(side.get(("C", 1)).open) and seen.contains("ruleClosed"))
+  // The last chunk number stays free for "end".
+  action toLast = opened(2, 2, 0, 0).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1))
+  run lastNumberTest =
+    toLast.expect(ok and side.get(("C", 1)).next == MAX_NO).then(send("C", 1, 3, 1)).expect(ok and not(side.get(("C", 1)).open))
+  // A root change at the commander ends its call in flight and frees the
+  // place; at the target the call of the previous generation is not executed.
+  run rootChangeTest =
+    initWith(true, true).then(cmdCall(2, 2, 0)).then(closeAll("C", "rootChange"))
+      .expect(ok and res == 0 and not(pend.get(1)))
+      .then(initWith(true, true)).then(cmdCall(2, 2, 0)).then(closeAll("T", "rootChange"))
+      .expect(ok and done.get(1) and replies.get(1).code == 0)
+  action haltPending = initWith(true, true).then(cmdCall(2, 2, 0)).then(closeAll("C", "halt"))
+
+  // Probes: each must pass under its mutant and fail on the correct model.
+  run amountUncheckedProbe = amountBreak.expect(not(breakCloses))
+  run staleFirstProbe = staleForm.expect(not(breakCloses))
+  run noEndReserveProbe = toLast.then(send("C", 1, 1, 1)).expect(not(lastForEnd))
+  run keepReservedProbe = haltPending.expect(not(callsEnd))
+  // The faulty target sends a second data chunk on a credit of one.
+  run noCreditCheckProbe =
+    opened(1, 1, 1, 1).then(faulty(1, 1, 0, 1)).then(faulty(1, 1, 0, 2)).then(recv("C", 1, "T", 1, 1)).then(recv("C", 1, "T", 1, 2))
+      .expect(not(creditRespected))
+  // Two ordered chunks wait for the application; the second must not replace the first.
+  run orderedReplaceProbe =
+    opened(1, 1, 1, 2).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1)).then(recv("T", 1, "C", 1, 1)).then(recv("T", 1, "C", 1, 2))
+      .expect(not(orderedNoLoss))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }
+module scenarios_probe_amount_unchecked { import scen(MUT = "amount_unchecked").* from "./scenarios" }
+module scenarios_probe_stale_first { import scen(MUT = "stale_first").* from "./scenarios" }
+module scenarios_probe_no_end_reserve { import scen(MUT = "no_end_reserve").* from "./scenarios" }
+module scenarios_probe_keep_reserved { import scen(MUT = "keep_reserved").* from "./scenarios" }
+module scenarios_probe_no_credit_check { import scen(MUT = "no_credit_check").* from "./scenarios" }
+module scenarios_probe_ordered_replace { import scen(MUT = "ordered_replace").* from "./scenarios" }

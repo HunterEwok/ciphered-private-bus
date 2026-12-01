@@ -24,7 +24,7 @@ module inductive {
   val NEXTS = 1.to(MAX_NO + 1)
   val CALLS0 = 1.to(MAX_CALLS + 1)
   val FNEXTS = 1.to(CNT + 1)
-  val TAGS = Set("refusedLocally", "notCarried", "tooMany", "opened", "sidClash", "callEnded", "dropped", "ruleClosed",
+  val TAGS = Set("refusedNoStreams", "refusedLimit", "notCarried", "tooMany", "opened", "sidClash", "callEnded", "dropped", "ruleClosed",
                  "endClosed", "accepted", "replaced", "credited", "linkDown", "idleClosed", "halt", "rootChange",
                  "peerInvalid", "reboot", "marked", "liveEnded", "liveAccepted", "liveReplaced", "relayServed", "fetched",
                  "fetchDone", "fetchEnded")
@@ -52,13 +52,12 @@ module inductive {
     TK.forall(x => sideOk(sd.get(x))),
     CALLS0.contains(nk), 0 <= e, e <= MAX_EV,
     KS.forall(k => if (ca.get(k).sent) (k < nk and MODES.contains(ca.get(k).mc) and MODES.contains(ca.get(k).mt)
-                                        and CRS.contains(ca.get(k).cc) and (ca.get(k).mt == 2 implies ca.get(k).cc == 0))
+                                        and CRS.contains(ca.get(k).cc) and (if (ca.get(k).mt == 2) ca.get(k).cc == 0 else ca.get(k).cc >= 1))
                    else (ca.get(k) == NOCALL and not(dn.get(k)))),
     KS.forall(k => re.get(k).code == 0 implies re.get(k) == NOREPLY),
     KS.forall(k => re.get(k).code != 0 implies (dn.get(k) and Set(1, 2, 3).contains(re.get(k).code))),
     KS.forall(k => re.get(k).code == 1 implies (SIDS.contains(re.get(k).sid) and CRS.contains(re.get(k).tc)
-                                                and (ca.get(k).mc == 2 implies re.get(k).tc == 0))),
-    KS.forall(k => dn.get(k) implies re.get(k).code != 0),
+                                                and (if (ca.get(k).mc == 2) re.get(k).tc == 0 else re.get(k).tc >= 1))),
     CK.forall(x => chunkOk(ch.get(x))),
     // R-STR-6: the commander reserves one place per call awaiting its reply
     KS.forall(k => pe.get(k) implies ca.get(k).sent),
@@ -74,7 +73,8 @@ module inductive {
     }),
     SIDS.forall(s => sd.get(("C", s)).open implies {
       val x = sd.get(("C", s))
-      and { ca.get(x.k).sent, re.get(x.k).code == 1, not(pe.get(x.k)), x.sm == ca.get(x.k).mc, x.rm == ca.get(x.k).mt }
+      and { ca.get(x.k).sent, re.get(x.k).code == 1, re.get(x.k).sid == s, not(pe.get(x.k)), x.sm == ca.get(x.k).mc,
+            x.rm == ca.get(x.k).mt }
     }),
     // R-STR-5: a halted node has no open stream
     PARTIES.forall(p => (h.get(p) or g.get(p)) implies SIDS.forall(s => not(sd.get((p, s)).open))),
@@ -84,7 +84,7 @@ module inductive {
     KS.forall(k => (pe.get(k) or not(ca.get(k).sent)) implies NOS.forall(n => not(ch.get(("C", k, n)).sent))),
     TK.forall(x => sd.get(x).open implies NOS.forall(n => n >= sd.get(x).next implies not(ch.get((x._1, sd.get(x).k, n)).sent))),
     // live channel stream: types; no data chunk is sent after the mark
-    NEXTS.contains(ln), NOS0.contains(rhi), NOS0.contains(rhe),
+    NEXTS.contains(ln), NOS0.contains(rhi), NOS0.contains(rhe), lo implies ln <= MAX_NO,
     NOS.forall(n => Set(0, 1, 2).contains(ls.get(n)) and ((la.get(n) and ls.get(n) != 0) implies (lm and ls.get(n) == 2))),
     // stored channel stream: the relay's chunks go with the publication
     FNEXTS.contains(fn),

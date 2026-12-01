@@ -32,4 +32,9 @@ module probe_add_no_rotate { import channels(DEVICES = Set("a", "b", "n"), NO_RE
 module probe_src_gone_keeps { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "src_gone_keeps").* from "./channels" }
 module probe_any_answer { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "any_answer").* from "./channels" }
 module probe_late_depth0 { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "late_depth0").* from "./channels" }
-
+module probe_need_cleared_any { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "need_cleared_any").* from "./channels" }
+module probe_read_unchecked { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "read_unchecked").* from "./channels" }
+module probe_unsub_keeps { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "unsub_keeps").* from "./channels" }
+module probe_publish_marked { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "publish_marked").* from "./channels" }
+module probe_clear_keeps_lower { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "clear_keeps_lower").* from "./channels" }
+module probe_reboot_keeps_pend { import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), LATE = Set("b"), MAX_KID = 3, MAX_NO = 5, MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = 2, MUTANT = "reboot_keeps_pend").* from "./channels" }

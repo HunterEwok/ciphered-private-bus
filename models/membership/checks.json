@@ -86,6 +86,9 @@
         "probe": "probe_equal_wait_ind",
         "step": "stepCpH"
       }
+    ],
+    "implied": [
+      "Progress"
     ]
   },
   "scenarioWitnesses": {

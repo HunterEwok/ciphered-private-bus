@@ -78,6 +78,10 @@ module inductive {
         // R-CH-5: while the channel is not marked, a reader of the current
         // key is granted it or still to be
         (m > 0 and not(o) and not(s.mark) and ar.get(d) and rdblOf(o, v, rrs, c, d)) implies (tg.get(d) or gAnyOf(gr, s.kid, d)),
+        // a reader when the current key was made stays one until the
+        // channel is marked: losing the read right, the membership or the
+        // configuration marks it in the same event (R-CH-5)
+        (m > 0 and not(s.mark) and ar.get(d)) implies rdblOf(o, v, rrs, c, d),
         // P5: a device that is no longer a reader holds the current key only
         // while the channel is marked
         (m > 0 and gAnyOf(gr, s.kid, d) and not(rdblOf(o, v, rrs, c, d))) implies s.mark,

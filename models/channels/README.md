@@ -233,7 +233,8 @@ made in order and the first number under each is not below the one before, and a
 key made, below the next number, from the first number of its key and below the next key's first; the
 source retains only publications of its current key; while the channel is not marked, a reader of
 the current key in a configured channel is granted it or still to be, and only a key made and, for a
-late device, only after it joined, makes a device a reader of it; a device that is no longer a reader holds the current key only
+late device, only after it joined, makes a device a reader of it; a reader when the current key was made stays one
+until the channel is marked; a device that is no longer a reader holds the current key only
 while the channel is marked; a configured reader added after the current key was made waits for a new
 key; the source and the reader each hold a version of the device's passport that the Root made, with
 its read right; a grant is of a key made, never to a device without the read right, with a floor between the

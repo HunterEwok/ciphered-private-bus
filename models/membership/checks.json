@@ -26,7 +26,8 @@
     "keep_cache_on_gen",
     "no_lower_check",
     "unhalt",
-    "sign_same_no"
+    "sign_same_no",
+    "proof_at_n"
   ],
   "witnesses": [
     "witnessAccept",
@@ -42,7 +43,8 @@
   "scenarioProbes": {
     "ignore_ver": "oldPassportProbe",
     "skip_impossible": "revivedByPagesProbe",
-    "no_lower_check": "noLowerCheckProbe"
+    "no_lower_check": "noLowerCheckProbe",
+    "proof_at_n": "proofAtNProbe"
   },
   "inductive": {
     "file": "inductive.qnt",

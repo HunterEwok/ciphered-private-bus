@@ -80,12 +80,12 @@ module scen {
   action stored = initWith(true, true).then(makeChunk(1)).then(makeChunk(2)).then(makeChunk(3)).then(publish)
   run storedTest =
     stored.then(relayAccept(0, true)).expect(ok and not(hPub))
-      .then(relayAccept(1, true)).then(relayGet(1, true)).expect(ok and not(hHas.get(1)))
-      .then(relayAsk(1)).then(relayAsk(2)).then(relayAsk(3)).then(relayGet(1, true)).then(relayGet(2, true))
-      .then(relayGet(3, true)).then(relayServe)
+      .then(relayAccept(1, true)).then(relayGet(1, true, true, true, true)).expect(ok and not(hHas.get(1)))
+      .then(relayAsk(1)).then(relayAsk(2)).then(relayAsk(3)).then(relayGet(1, true, true, true, true)).then(relayGet(2, true, true, true, true))
+      .then(relayGet(3, true, true, true, true)).then(relayServe)
       .then(fetchStart).then(fetchAsk(1)).then(fetchAsk(2))
-      .then(fetchGet(2, true)).then(fetchGet(1, true)).then(fetchDeliver(1)).then(fetchDeliver(2))
-      .then(fetchAsk(3)).then(fetchGet(3, true)).then(fetchDeliver(3))
+      .then(fetchGet(2, true, true, true)).then(fetchGet(1, true, true, true)).then(fetchDeliver(1)).then(fetchDeliver(2))
+      .then(fetchAsk(3)).then(fetchGet(3, true, true, true)).then(fetchDeliver(3))
       .expect(ok and not(fOn) and seen.contains("fetchDone"))
   run fetchDoneWitnessTest = storedTest.expect(not(witnessFetchDone))
   // A data chunk that carries an amount of credit closes the stream.
@@ -108,9 +108,24 @@ module scen {
       .expect(ok and res == 0 and not(pend.get(1)))
       .then(initWith(true, true)).then(cmdCall(2, 2, 0)).then(closeAll("T", "rootChange"))
       .expect(ok and done.get(1) and replies.get(1).code == 0)
-  // After "end" the reader does not take the stream again; a reboot of
-  // the reader forgets the live stream state.
-  run liveEndedTest = liveTest.then(liveTake(true)).fail()
+  // Closing on "end" discards all state of the stream, as every close
+  // does: the application may take it again, starting from no number, and
+  // the stream is closed again by any closing event (R-STR-9, R-STR-10).
+  run liveEndedTest =
+    liveTest.expect(not(rHold) and rHigh == 0)
+      .then(liveTake(true)).expect(ok and rHold and rHigh == 0)
+      .then(liveClose).expect(ok and not(rHold) and rHigh == 0)
+  // A reader that takes the stream anew, after a close or after a reboot,
+  // accepts again a chunk it accepted before, as the numbers start anew on
+  // every take (N13).
+  action liveGotOne = initWith(true, true).then(liveOpen).then(liveTake(true)).then(liveSend(false)).then(liveRecv(1, true, true))
+  run liveRetakeTest =
+    liveGotOne.then(liveClose).then(liveTake(true)).then(liveRecv(1, true, true))
+      .expect(ok and rHold and rHigh == 1 and seen.contains("liveRedelivered"))
+  run liveRetakeRebootTest =
+    liveGotOne.then(liveRdReboot).then(liveTake(true)).then(liveRecv(1, true, true))
+      .expect(ok and rHold and rHigh == 1 and seen.contains("liveRedelivered"))
+  run liveRedeliveredWitnessTest = liveRetakeRebootTest.expect(not(witnessLiveRedelivered))
   run liveRebootTest =
     initWith(true, true).then(liveOpen).then(liveTake(true)).then(liveSend(false)).then(liveRecv(1, true, true))
       .then(liveRdReboot).expect(ok and not(rHold) and rHigh == 0 and rHeld == 0)
@@ -127,12 +142,12 @@ module scen {
   // A holder answers NotFound: only that request ends, the fetch goes on and
   // asks again.
   action fetchNotFound =
-    stored.then(relayAccept(1, true)).then(relayAsk(1)).then(relayAsk(2)).then(relayAsk(3)).then(relayGet(1, true))
-      .then(relayGet(2, true)).then(relayGet(3, true)).then(relayServe).then(fetchStart).then(fetchAsk(1)).then(fetchAsk(2))
+    stored.then(relayAccept(1, true)).then(relayAsk(1)).then(relayAsk(2)).then(relayAsk(3)).then(relayGet(1, true, true, true, true))
+      .then(relayGet(2, true, true, true, true)).then(relayGet(3, true, true, true, true)).then(relayServe).then(fetchStart).then(fetchAsk(1)).then(fetchAsk(2))
       .then(fetchLost(1, true))
   run notFoundTest =
     fetchNotFound.expect(ok and fOn and not(fReq.get(1)) and fReq.get(2) and seen.contains("notFoundHint"))
-      .then(fetchAsk(1)).then(fetchGet(1, true)).then(fetchDeliver(1)).expect(ok and fNext == 2)
+      .then(fetchAsk(1)).then(fetchGet(1, true, true, true)).then(fetchDeliver(1)).expect(ok and fNext == 2)
   run notFoundWitnessTest = notFoundTest.expect(not(witnessNotFoundHint))
   // The link to the holder goes down: its requests end, the fetch goes on.
   run requestLostTest = fetchNotFound.then(fetchLost(2, false)).expect(ok and fOn and not(fReq.get(2)) and seen.contains("requestLost"))
@@ -153,7 +168,7 @@ module scen {
     opened(1, 1, 1, 2).then(send("C", 1, 1, 1)).then(send("C", 1, 1, 1)).then(recv("T", 1, "C", 1, 1)).then(recv("T", 1, "C", 1, 2))
       .expect(not(orderedNoLoss))
   // A later chunk is delivered before the next one.
-  run deliverAnyProbe = fetchNotFound.then(fetchGet(2, true)).then(fetchDeliver(2)).expect(not(fetchOrdered))
+  run deliverAnyProbe = fetchNotFound.then(fetchGet(2, true, true, true)).then(fetchDeliver(2)).expect(not(fetchOrdered))
   run notfoundEndsProbe = fetchNotFound.expect(not(hintOnly))
   run openOnReplyProbe = replyLate.expect(not(streamsCarried))
   // The faulty target sends credit for the commander's lossy direction.

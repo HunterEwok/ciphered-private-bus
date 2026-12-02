@@ -116,7 +116,6 @@ module streams {
   var rHigh: int
   var rHeld: int                   // accepted chunk not taken: its number, 0 for none
   var rGot: int -> bool            // ghost: chunks the reader accepted
-  var rEnded: bool                 // the reader accepted "end": the stream is over for it
   // stored channel stream
   var sPub: bool                   // the opening publication exists, with the count
   var sHas: int -> bool            // the source holds the chunk (it made it)
@@ -148,7 +147,7 @@ module streams {
     side' = sd, res' = r, pend' = pe, nextK' = nk, calls' = ca, done' = dn, replies' = re, chunks' = ch, lnk' = l,
     halted' = h, gone' = g, ev' = e,
     lOpen' = lOpen, lNext' = lNext, lMarked' = lMarked, lSent' = lSent, lAfter' = lAfter, rHold' = rHold, rHigh' = rHigh,
-    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed, rEnded' = rEnded,
+    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed,
     sPub' = sPub, sHas' = sHas, hPub' = hPub, hHas' = hHas, hReq' = hReq, served' = served, fReq' = fReq, fGot' = fGot,
     fNext' = fNext, fOn' = fOn,
     broken' = broken.union(bad), seen' = seen.union(tags),
@@ -156,9 +155,9 @@ module streams {
   action sideStep(sd: (str, int) -> Side, ch: (str, int, int) -> Chunk, bad: Set[str], tags: Set[str]): bool =
     commitCall(sd, res, pend, nextK, calls, done, replies, ch, lnk, halted, gone, ev, bad, tags)
   action commitLive2(lo: bool, ln: int, lm: bool, ls: int -> int, la: int -> bool, rh: bool, rhi: int, rhe: int,
-                     rg: int -> bool, lu: bool, re: bool, bad: Set[str], tags: Set[str]): bool = all {
+                     rg: int -> bool, lu: bool, bad: Set[str], tags: Set[str]): bool = all {
     lOpen' = lo, lNext' = ln, lMarked' = lm, lSent' = ls, lAfter' = la, rHold' = rh, rHigh' = rhi, rHeld' = rhe, rGot' = rg,
-    lUsed' = lu, rEnded' = re,
+    lUsed' = lu,
     side' = side, res' = res, pend' = pend, nextK' = nextK, calls' = calls, done' = done, replies' = replies,
     chunks' = chunks, lnk' = lnk, halted' = halted, gone' = gone, ev' = ev,
     sPub' = sPub, sHas' = sHas, hPub' = hPub, hHas' = hHas, hReq' = hReq, served' = served, fReq' = fReq, fGot' = fGot,
@@ -167,14 +166,14 @@ module streams {
   }
   action commitLive(lo: bool, ln: int, lm: bool, ls: int -> int, la: int -> bool, rh: bool, rhi: int, rhe: int,
                     rg: int -> bool, bad: Set[str], tags: Set[str]): bool =
-    commitLive2(lo, ln, lm, ls, la, rh, rhi, rhe, rg, lUsed, rEnded, bad, tags)
+    commitLive2(lo, ln, lm, ls, la, rh, rhi, rhe, rg, lUsed, bad, tags)
   action commitStored(sp: bool, sh: int -> bool, hp: bool, hh: int -> bool, hr: int -> bool, sv: bool,
                       fr: int -> bool, fg: int -> bool, fn: int, fo: bool, bad: Set[str], tags: Set[str]): bool = all {
     sPub' = sp, sHas' = sh, hPub' = hp, hHas' = hh, hReq' = hr, served' = sv, fReq' = fr, fGot' = fg, fNext' = fn, fOn' = fo,
     side' = side, res' = res, pend' = pend, nextK' = nextK, calls' = calls, done' = done, replies' = replies,
     chunks' = chunks, lnk' = lnk, halted' = halted, gone' = gone, ev' = ev,
     lOpen' = lOpen, lNext' = lNext, lMarked' = lMarked, lSent' = lSent, lAfter' = lAfter, rHold' = rHold, rHigh' = rHigh,
-    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed, rEnded' = rEnded,
+    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed,
     broken' = broken.union(bad), seen' = seen.union(tags),
   }
 
@@ -184,7 +183,7 @@ module streams {
     done' = KS.mapBy(k => false), replies' = KS.mapBy(k => NOREPLY), chunks' = CK.mapBy(x => NOCHUNK),
     lnk' = Map("C" -> lc, "T" -> lt), halted' = Map("C" -> false, "T" -> false), gone' = Map("C" -> false, "T" -> false), ev' = 0,
     lOpen' = false, lNext' = 1, lMarked' = false, lSent' = NOS.mapBy(n => 0), lAfter' = NOS.mapBy(n => false),
-    rHold' = false, rHigh' = 0, rHeld' = 0, rGot' = NOS.mapBy(n => false), lUsed' = false, rEnded' = false,
+    rHold' = false, rHigh' = 0, rHeld' = 0, rGot' = NOS.mapBy(n => false), lUsed' = false,
     sPub' = false, sHas' = CHS.mapBy(n => false), hPub' = false, hHas' = CHS.mapBy(n => false),
     hReq' = CHS.mapBy(n => false), served' = false, fReq' = CHS.mapBy(n => false), fGot' = CHS.mapBy(n => false),
     fNext' = 1, fOn' = false,
@@ -195,17 +194,18 @@ module streams {
   // ============================================================ call streams
   // The commander invokes a call that requests a stream (R-STR-6, R-STR-7):
   // with no place free, or without streams on its link, the core refuses and
-  // sends nothing; otherwise it reserves a place.
+  // sends nothing; otherwise it reserves a place. The mutant
+  // send_without_streams sends the call without streams on its link.
   action cmdCall(mc: int, mt: int, cc: int): bool = all {
     not(halted.get("C")), not(gone.get("C")), nextK <= MAX_CALLS,
     val k = nextK
-    if (not(lnk.get("C")))
+    if (not(lnk.get("C")) and MUTANT != "send_without_streams")
       commitCall(side, res, pend, nextK + 1, calls, done, replies, chunks, lnk, halted, gone, ev, Set(), Set("refusedNoStreams"))
     else if (not(placeFree))
       commitCall(side, res, pend, nextK + 1, calls, done, replies, chunks, lnk, halted, gone, ev, Set(), Set("refusedLimit"))
     else
       commitCall(side, res + 1, pend.set(k, true), nextK + 1, calls.set(k, { sent: true, mc: mc, mt: mt, cc: if (mt == 1) cc else 0 }),
-        done, replies, chunks, lnk, halted, gone, ev, Set(), Set()),
+        done, replies, chunks, lnk, halted, gone, ev, if (not(lnk.get("C"))) Set("streamsCarried") else Set(), Set()),
   }
   // The target executes the call once (R-CALL-5): on a link without streams
   // it answers "streams not carried"; at the limit "too many streams", with
@@ -409,7 +409,7 @@ module streams {
   // once: after a reboot of the source it is over (R-STR-10).
   action liveOpen: bool = all {
     not(lOpen), lNext == 1, not(lMarked), not(lUsed) or MUTANT == "reopen_live",
-    commitLive2(true, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, true, rEnded,
+    commitLive2(true, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, true,
       if (lUsed) Set("liveOnce") else Set(), Set()),
   }
   // The source sends a data chunk, or the signed "end" chunk, which ends
@@ -437,10 +437,12 @@ module streams {
   }
   // The reader's application takes the stream named in the opening
   // publication it accepted, when a link to the source or a relay carries
-  // streams (R-STR-9); a stream whose "end" it accepted is over for it.
+  // streams (R-STR-9). Taking is an act of the application, never a
+  // reaction of the core; a stream may be taken again after any close,
+  // "end" included, since closing discards all of its state.
   action liveTake(streamsLink: bool): bool = all {
-    not(rHold), lNext > 1 or lOpen, streamsLink, not(rEnded) or MUTANT == "retake_ended",
-    commitLive(lOpen, lNext, lMarked, lSent, lAfter, true, rHigh, 0, rGot, if (rEnded) Set("liveEndedStays") else Set(), Set()),
+    not(rHold), lNext > 1 or lOpen, streamsLink,
+    commitLive(lOpen, lNext, lMarked, lSent, lAfter, true, rHigh, 0, rGot, Set(), Set()),
   }
   // A chunk reaches the reader: genuine or made up by a relay or the
   // network. It accepts only a genuine chunk with a number above the highest
@@ -459,30 +461,34 @@ module streams {
     else if (genuine and lSent.get(no) == 2) {
       // "end" closes the stream at the reader (R-STR-10)
       val keepIt = MUTANT == "live_end_keeps"
-      commitLive2(lOpen, lNext, lMarked, lSent, lAfter, keepIt, if (keepIt) no else 0, 0, rGot, lUsed, true,
+      commitLive2(lOpen, lNext, lMarked, lSent, lAfter, keepIt, if (keepIt) no else 0, 0, rGot, lUsed,
         bad.union(if (keepIt) Set("liveEndCloses") else Set()), Set("liveEnded"))
     }
     else
       commitLive(lOpen, lNext, lMarked, lSent, lAfter, rHold, no, no, rGot.set(no, true), bad,
-        Set("liveAccepted").union(if (rHeld != 0) Set("liveReplaced") else Set())),
+        Set("liveAccepted").union(if (rHeld != 0) Set("liveReplaced") else Set())
+          // a chunk accepted before the stream was taken anew (N13)
+          .union(if (rGot.get(no)) Set("liveRedelivered") else Set())),
   }
   action liveRead: bool = all {
     rHeld != 0,
     commitLive(lOpen, lNext, lMarked, lSent, lAfter, rHold, rHigh, 0, rGot, Set(), Set()),
   }
   // The reader closes the stream: a grant of a higher generation, the
-  // source no longer valid, unsubscribe or release, a halt (R-STR-10). It
+  // source no longer valid, its own passport without the read right,
+  // unsubscribe or release, a halt, a root change (R-STR-10, R-CH-13,
+  // R-MEM-12). It
   // keeps live stream state only while it holds the stream (R-STR-9).
   action liveClose: bool = all {
     rHold,
     commitLive(lOpen, lNext, lMarked, lSent, lAfter, false, if (MUTANT == "close_keeps_high") rHigh else 0, 0, rGot, Set(), Set()),
   }
   // A reboot of the reader: no live stream state survives it (R-CORE-6,
-  // Table 12.1), not even that the stream ended.
+  // Table 12.1).
   action liveRdReboot: bool = all {
-    rHold or rEnded or rHigh != 0,
+    rHold or rHigh != 0,
     commitLive2(lOpen, lNext, lMarked, lSent, lAfter, false, if (MUTANT == "close_keeps_high") rHigh else 0, 0, rGot, lUsed,
-      false, Set(), Set("liveRdReboot")),
+      Set(), Set("liveRdReboot")),
   }
 
   // ===================================================== stored channel stream
@@ -511,16 +517,25 @@ module streams {
   }
   // The relay asks a holder for a chunk it lacks, and stores only a chunk
   // that answers its request, on a link to any holder (the source or
-  // another relay), signed under the stream key (R-REL-2, R-STR-12).
+  // another relay), signed under the stream key (R-REL-2, R-STR-12). A
+  // holder answers a ChunkGet only after the hello, over a link with
+  // streams, to a device it serves the publication or to a valid member
+  // with the relay right (R-STR-12, R-REL-5, R-REL-12): `hello`, `sl` and
+  // `right` describe the answering holder's link and the requester; the
+  // mutant answer_unchecked answers without these checks.
   action relayAsk(n: int): bool = all {
     hPub, not(hHas.get(n)),
     commitStored(sPub, sHas, hPub, hHas, hReq.set(n, true), served, fReq, fGot, fNext, fOn, Set(), Set()),
   }
-  action relayGet(n: int, genuine: bool): bool = all {
-    hPub, genuine implies sHas.get(n),
+  def holderAnswers(hello: bool, sl: bool, toWhom: bool): bool = (hello and sl and toWhom) or MUTANT == "answer_unchecked"
+  def answerBad(genuine: bool, hello: bool, sl: bool, toWhom: bool): Set[str] =
+    if (genuine and not(hello and sl and toWhom)) Set("chunkGetChecked") else Set()
+  action relayGet(n: int, genuine: bool, hello: bool, sl: bool, right: bool): bool = all {
+    hPub, genuine implies (sHas.get(n) and holderAnswers(hello, sl, right)),
     if ((hReq.get(n) or MUTANT == "relay_unrequested") and (genuine or MUTANT == "relay_no_verify"))
       commitStored(sPub, sHas, hPub, hHas.set(n, true), hReq.set(n, false), served, fReq, fGot, fNext, fOn,
-        Set().union(if (not(hReq.get(n)) or not(genuine)) Set("relayStoresVerified") else Set()), Set())
+        Set().union(if (not(hReq.get(n)) or not(genuine)) Set("relayStoresVerified") else Set())
+             .union(answerBad(genuine, hello, sl, right)), Set())
     else commitStored(sPub, sHas, hPub, hHas, hReq, served, fReq, fGot, fNext, fOn, Set(), Set()),
   }
   // The relay serves the opening publication only when it holds every chunk.
@@ -550,11 +565,12 @@ module streams {
     commitStored(sPub, sHas, hPub, hHas, hReq, served, fReq.set(n, true), fGot, fNext, fOn,
       if (n >= fNext + WIN) Set("windowBound") else Set(), Set()),
   }
-  action fetchGet(n: int, genuine: bool): bool = all {
-    fOn, genuine implies (hHas.get(n) or sHas.get(n)),
+  action fetchGet(n: int, genuine: bool, hello: bool, sl: bool): bool = all {
+    fOn, genuine implies ((hHas.get(n) or sHas.get(n)) and holderAnswers(hello, sl, served)),
     if ((fReq.get(n) or MUTANT == "accept_unrequested") and (genuine or MUTANT == "fetch_no_verify"))
       commitStored(sPub, sHas, hPub, hHas, hReq, served, fReq.set(n, false), fGot.set(n, true), fNext, fOn,
-        Set().union(if (not(fReq.get(n)) or not(genuine)) Set("fetchVerified") else Set()), Set("fetched"))
+        Set().union(if (not(fReq.get(n)) or not(genuine)) Set("fetchVerified") else Set())
+             .union(answerBad(genuine, hello, sl, served)), Set("fetched"))
     else commitStored(sPub, sHas, hPub, hHas, hReq, served, fReq, fGot, fNext, fOn, Set(), Set()),
   }
   // The reader delivers accepted chunks in number order; the mutant
@@ -643,12 +659,20 @@ module streams {
   action stepPublish = publish
   action stepRelayAccept = { nondet d = 0.to(2).oneOf() nondet b = Set(false, true).oneOf() relayAccept(d, b) }
   action stepRelayAsk = nondet n = CHS.oneOf() relayAsk(n)
-  action stepRelayGet = { nondet n = CHS.oneOf() nondet g = Set(false, true).oneOf() relayGet(n, g) }
+  action stepRelayGet = {
+    nondet n = CHS.oneOf() nondet g = Set(false, true).oneOf() nondet h = Set(false, true).oneOf()
+    nondet sl = Set(false, true).oneOf() nondet r = Set(false, true).oneOf()
+    relayGet(n, g, h, sl, r)
+  }
   action stepRelayServe = relayServe
   action stepRelayDrop = relayDrop
   action stepFetchStart = fetchStart
   action stepFetchAsk = nondet n = CHS.oneOf() fetchAsk(n)
-  action stepFetchGet = { nondet n = CHS.oneOf() nondet g = Set(false, true).oneOf() fetchGet(n, g) }
+  action stepFetchGet = {
+    nondet n = CHS.oneOf() nondet g = Set(false, true).oneOf() nondet h = Set(false, true).oneOf()
+    nondet sl = Set(false, true).oneOf()
+    fetchGet(n, g, h, sl)
+  }
   action stepFetchDeliver = nondet n = CHS.oneOf() fetchDeliver(n)
   action stepFetchEnd = any { fetchEnd, { nondet n = CHS.oneOf() nondet nf = Set(false, true).oneOf() fetchLost(n, nf) } }
   action step = any {
@@ -709,10 +733,9 @@ module streams {
   // marked, so a removed reader reads nothing sent after its removal.
   val endOnMark = not(broken.contains("endOnMark")) and NOS.forall(n => (lAfter.get(n) and lSent.get(n) == 1) implies false)
                   and (lMarked implies not(lOpen))
-  // R-STR-10: a reader that accepts "end" no longer holds the stream and
-  // does not take it again; the source opens its live stream once.
+  // R-STR-10: a reader that accepts "end" no longer holds the stream; the
+  // source opens its live stream once.
   val liveEndCloses = not(broken.contains("liveEndCloses"))
-  val liveEndedStays = not(broken.contains("liveEndedStays"))
   val liveOnce = not(broken.contains("liveOnce"))
   // R-STR-9, R-CORE-6: a reader keeps live stream state only while it holds
   // the stream.
@@ -732,6 +755,10 @@ module streams {
   val servedComplete = not(broken.contains("servedComplete"))
   val chunksWithPub = not(hPub) implies CHS.forall(n => not(hHas.get(n)))
   val fetchVerified = not(broken.contains("fetchVerified"))
+  // R-STR-12, R-REL-5, R-REL-12: a holder answers a ChunkGet only after the
+  // hello, over a link with streams, to a device it serves the publication
+  // or to a valid member with the relay right.
+  val chunkGetChecked = not(broken.contains("chunkGetChecked"))
   val windowBound = not(broken.contains("windowBound"))
   // R-STR-12: the reader delivers chunks in number order; NotFound and a
   // lost link end only a request, never the fetch.
@@ -741,9 +768,9 @@ module streams {
   val safety = and {
     withinLimit, openKeepsStreams, streamsCarried, chunkBinding, orderedInOrder, lossyIncreasing, noLossyCredit,
     creditRespected, breakCloses, endCloses, lastForEnd, orderedNoLoss, bufferBound, resetOnlyIdle, eventCloses, callsEnd,
-    haltCloses, invalidCloses, chunkNumbersUnique, endOnMark, liveEndCloses, liveEndedStays, liveOnce, liveForgets, liveGenuine,
+    haltCloses, invalidCloses, chunkNumbersUnique, endOnMark, liveEndCloses, liveOnce, liveForgets, liveGenuine,
     liveFromValid, liveNewer, depthNonZero, storedFromStreams, relayStoresVerified, servedComplete, chunksWithPub, fetchVerified,
-    windowBound, fetchOrdered, hintOnly,
+    windowBound, fetchOrdered, hintOnly, chunkGetChecked,
   }
 
   // ------------------------------------------------- non-vacuity witnesses
@@ -767,4 +794,5 @@ module streams {
   val witnessNotFoundHint = not(seen.contains("notFoundHint"))
   val witnessRequestLost = not(seen.contains("requestLost"))
   val witnessLiveRdReboot = not(seen.contains("liveRdReboot"))
+  val witnessLiveRedelivered = not(seen.contains("liveRedelivered"))
 }

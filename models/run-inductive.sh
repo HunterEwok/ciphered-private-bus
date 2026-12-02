@@ -17,7 +17,8 @@
 # Usage: bash run-inductive.sh [-M model] [-m main] [-j jobs] [-x heapGB] [-t timeout] [-o only] [commit]
 #   -M  model folder under models/ (default membership)
 #   -m  instance (tiny_ind, small_ind; default tiny_ind)
-#   -j  jobs at once (default 1; more only with a clear margin of memory)
+#   -j  jobs at once (default 1; lowered so that the jobs at full heap leave
+#       16 GB free, and a job starts only while that much memory is free now)
 #   -x  Java heap per job in GB (default: all memory but 20 GB for the solver
 #       and the system, so that a job either ends or shows it does not fit here)
 #   -t  timeout per job (default none: a job runs until it ends or is stopped by hand)
@@ -67,12 +68,15 @@ mapfile -t LIST < <(node -e '
 CORES=$(nproc); MEMG=$(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo)
 [ "$HEAP" = auto ] && HEAP=$((MEMG - 20))
 if [ $((JOBS * 100)) -gt $((CORES * 90)) ]; then JOBS=$((CORES * 90 / 100)); fi
-# a job takes its heap plus about 8 GB of solver memory outside it; several jobs
-# run at once only if half the memory still stays free
+# a job takes its heap plus about 8 GB of solver memory outside it; the jobs
+# at once together, each at its full heap, leave 16 GB to the system
 [ $((HEAP + 8)) -le "$MEMG" ] || { echo "not enough memory for one job of ${HEAP} GB"; exit 1; }
-if [ "$JOBS" -gt 1 ] && [ $((JOBS * (HEAP + 8))) -gt $((MEMG / 2)) ]; then JOBS=$((MEMG / 2 / (HEAP + 8))); fi
+if [ "$JOBS" -gt 1 ] && [ $((JOBS * (HEAP + 8))) -gt $((MEMG - 16)) ]; then JOBS=$(((MEMG - 16) / (HEAP + 8))); fi
 [ "$JOBS" -ge 1 ] || JOBS=1
-say "$MODEL inductive, commit $COMMIT, instance $MAIN, model $(sha256sum "$M/$MODEL.qnt" | cut -c1-12), inductive $(sha256sum "$M/inductive.qnt" | cut -c1-12)"
+# a further job starts only while the memory free now still holds its heap and
+# solver, so a job of another user or a leftover process never pushes it into swap
+freeg() { awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo; }
+say "$MODEL inductive, commit $COMMIT, instance $MAIN, model $(node "$REPO/models/code-hash.js" "$M/$MODEL.qnt" "$M/instances.qnt"), inductive $(node "$REPO/models/code-hash.js" "$M/inductive.qnt") (code hashes, code-hash.js)"
 say "jobs at once $JOBS, heap ${HEAP} GB each, timeout $([ "$TMO" = 0 ] && echo none || echo "$TMO"), cores $CORES, memory ${MEMG} GB, $(date '+%F %H:%M')"
 
 run_job() {  # index line
@@ -112,7 +116,12 @@ for line in "${LIST[@]}"; do
   i=$((i + 1)); name=${line%%|*}
   [ -n "$ONLY" ] && [[ "$ONLY" != *",$name,"* ]] && continue
   while [ "$(jobs -rp | wc -l)" -gt "$JOBS" ]; do sleep 5; done
+  w=0
+  while [ "$(jobs -rp | wc -l)" -gt 1 ] && [ "$(freeg)" -lt $((HEAP + 8)) ]; do
+    [ $((w % 60)) -eq 0 ] && say "   waiting $(date +%H:%M): $(freeg) GB free, $name needs $((HEAP + 8)) GB"
+    w=$((w + 1)); sleep 10; done
   run_job $i "$line" &
+  sleep 30
 done
 while [ "$(jobs -rp | wc -l)" -gt 1 ]; do sleep 5; done
 say "ALL DONE $(date '+%F %H:%M'): $(grep -c '^pass' "$LOG") pass, $(grep -c '^FAIL' "$LOG") FAIL"

@@ -182,9 +182,9 @@ module scen {
       .then(cpTo("a", 1, 1, 1))
       .then(thief(0, 1, 4, 0, 1, 4, 1, 1, 1, 1, "x", 1))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 4, 2), 0))
-      .expect(isHalted(nv("r")) and roots.get(1).stop and hist.get((1, 4)).pno == 1 and hist.get((1, 4)).ch == 0)
-      .then(cpTo("a", 1, 4, 1))
-      .expect(at(nv("a"), 4) and nv("a").cp.tab == hist.get((1, 1)).tab)
+      .expect(isHalted(nv("r")) and roots.get(1).stop and hist.get((1, 5)).pno == 1 and hist.get((1, 5)).ch == 0)
+      .then(cpTo("a", 1, 5, 1))
+      .expect(at(nv("a"), 5) and nv("a").cp.tab == hist.get((1, 1)).tab)
       .then(cpTo("a", 1, 4, 2))
       .expect(ok and isHalted(nv("a")))
 
@@ -201,6 +201,28 @@ module scen {
       .then(cpTo("a", 1, 4, 1))
       .expect(ok and isHalted(nv("a")))
 
+  // Rule 0 when the thief signs, on top of the Root's last checkpoint L, a
+  // checkpoint without a change at L's next number N: that is byte for byte
+  // what the Root would sign at N, and two signatures over one body are one
+  // record. The proof takes N + 1, so it differs from the foreign one and
+  // its range (L, N + 1] contains N: a node holding the foreign one halts on
+  // it. The mutant proof_at_n signs at N and its proof is the foreign record.
+  run sameBodyThiefTest =
+    init
+      .then(cpTo("a", 1, 1, 1))
+      .then(thief(1, 1, 2, 1, 1, 0, 1, 1, 1, 0, "x", 0))
+      .then(rootForeign("r", cpOf(hist, tpool, 1, 2, 2), 0))
+      .expect(roots.get(1).pno == 3 and chainClash(hist.get((1, 3)), cpOf(hist, tpool, 1, 2, 2)))
+      .then(cpTo("a", 1, 2, 2))
+      .then(cpTo("a", 1, 3, 1))
+      .expect(ok and isHalted(nv("a")))
+  run proofAtNProbe =
+    init
+      .then(cpTo("a", 1, 1, 1))
+      .then(thief(1, 1, 2, 1, 1, 0, 1, 1, 1, 0, "x", 0))
+      .then(rootForeign("r", cpOf(hist, tpool, 1, 2, 2), 0))
+      .expect(wire(hist.get((1, roots.get(1).pno))) == wire(cpOf(hist, tpool, 1, 2, 2)))
+
   // Rule 0 under power loss: after (a) only, the foreign checkpoint again
   // finishes (b) and (c); after (b), it finishes (c) with the same proof.
   run rootStopPowerLossTest =
@@ -209,9 +231,9 @@ module scen {
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 1))
       .expect(roots.get(1).stop and roots.get(1).pno == 0 and not(isHalted(nv("r"))))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 2))
-      .expect(roots.get(1).pno == 3 and not(isHalted(nv("r"))))
+      .expect(roots.get(1).pno == 4 and not(isHalted(nv("r"))))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
-      .expect(ok and roots.get(1).pno == 3 and isHalted(nv("r")))
+      .expect(ok and roots.get(1).pno == 4 and isHalted(nv("r")))
 
   // An honest Root restored from an older state (N4): the original signed
   // 2 (admits a) and 3 (admits b) after 1; the restored copy holds the state
@@ -228,31 +250,31 @@ module scen {
       .expect(at(nv("b"), 3) and nv("b").cp.f == 2)
       .then(rootAdmit(1, "b", 1))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
-      .expect(isHalted(nv("r")) and hist.get((1, 3)).pno == 2 and hist.get((1, 3)).ch == 0)
+      .expect(isHalted(nv("r")) and hist.get((1, 4)).pno == 2 and hist.get((1, 4)).ch == 0)
       .then(cpTo("b", 1, 2, 1))
       .expect(isHalted(nv("b")))
-      .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 3, 1)).then(cpTo("a", 1, 3, 2))
+      .then(cpTo("a", 1, 1, 1)).then(cpTo("a", 1, 4, 1)).then(cpTo("a", 1, 3, 2))
       .expect(ok and isHalted(nv("a")))
   // Order B: the copy meets b's 3 before signing anything; the proof takes
-  // number 3 with previous 1 and meets the original's 3.
+  // number 4 with previous 1, and its range (1, 4] meets the original's 3.
   run restoredCopyMeetsFirstTest =
     init
       .then(thief(1, 1, 2, 1, 1, 2, 1, 1, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 1, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 3, 2), 0))
-      .expect(isHalted(nv("r")) and hist.get((1, 3)).pno == 1 and hist.get((1, 2)) == NOCP)
-      .then(cpTo("b", 1, 3, 1))
+      .expect(isHalted(nv("r")) and hist.get((1, 4)).pno == 1 and hist.get((1, 2)) == NOCP and hist.get((1, 3)) == NOCP)
+      .then(cpTo("b", 1, 4, 1))
       .expect(ok and isHalted(nv("b")))
   // Order C: the copy first meets the original's 2 (from a node that has
-  // not taken 3 yet); the proof takes number 2, and b, holding 3 that
-  // names 2 with the other chain, halts on it.
+  // not taken 3 yet); the proof takes number 3 with previous 1, and b,
+  // holding the original's 3, halts on it.
   run restoredCopyMeetsLowerTest =
     init
       .then(thief(1, 1, 2, 1, 1, 2, 1, 1, 1, 2, "a", 0)).then(thief(2, 2, 3, 2, 2, 3, 1, 1, 1, 3, "b", 0))
       .then(cpTo("b", 1, 1, 1)).then(cpTo("b", 1, 2, 2)).then(cpTo("b", 1, 3, 2))
       .then(rootForeign("r", cpOf(hist, tpool, 1, 2, 2), 0))
-      .expect(isHalted(nv("r")) and hist.get((1, 2)).pno == 1)
-      .then(cpTo("b", 1, 2, 1))
+      .expect(isHalted(nv("r")) and hist.get((1, 3)).pno == 1 and hist.get((1, 2)) == NOCP)
+      .then(cpTo("b", 1, 3, 1))
       .expect(ok and isHalted(nv("b")))
 
   // Review point: a fork and a skipped number in one run, with a power loss
@@ -379,3 +401,4 @@ module scenarios { import scen(MUT = "none").* from "./scenarios" }
 module scenarios_probe_ignore_ver { import scen(MUT = "ignore_ver").* from "./scenarios" }
 module scenarios_probe_skip_impossible { import scen(MUT = "skip_impossible").* from "./scenarios" }
 module scenarios_probe_no_lower_check { import scen(MUT = "no_lower_check").* from "./scenarios" }
+module scenarios_probe_proof_at_n { import scen(MUT = "proof_at_n").* from "./scenarios" }

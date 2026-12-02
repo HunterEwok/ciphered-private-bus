@@ -104,6 +104,7 @@ them from every state of `IndInv`, not only from reachable ones.
 | `retentionHolds` | R-REL-3, R-CH-9, R-CH-10, R-CH-11 | a channel keeps at most as many publications as the depth of its newest, none above the newest, none below its floor, and, once it holds a grant, none of another generation than its highest grant |
 | `relayFloor` | R-CH-9, R-REL-3 | no publication below the channel's floor, or of another generation than its highest grant, is accepted |
 | `reqDeleted` | R-REL-3 | a key request is deleted once a grant with its nonce was forwarded |
+| `replaceFrees` | R-REL-4 | an object that replaces its predecessor enters the quota step with the predecessor freed |
 | `streamLinks` | R-REL-12 | no chunk over a link that does not carry streams |
 | `liveFromSource` | R-REL-8 | a live chunk goes on only if it arrived on the link of its source |
 | `unsignedFromSender` | R-REL-8, B.1 | an unsigned frame (a Nonce answer or a Refusal) goes on only if it arrived on the link of the device it names as its sender |
@@ -224,7 +225,7 @@ Non-vacuity witnesses, each expected to be violated: `witnessOwnEvict`, `witness
 | R-REL-3 | served after the reader's hello and after its key request | `serve` is enabled whenever the reader is linked |
 | R-REL-3 | a key request is deleted when a grant with its nonce was forwarded or a new request arrives | `reqDeleted`; probe `req_kept`; one slot per request key; scenario `answeredTest` |
 | R-REL-4 | quotas per bus and per member; whoever signed an object pays | `quotasHold`; probe `over_bus`; `payer` of each slot |
-| R-REL-4 | a replacing object frees its predecessor first | scenario `replaceTest`; probe `replace_late` |
+| R-REL-4 | a replacing object frees its predecessor first | `replaceFrees`; scenario `replaceTest`; probe `replace_late` |
 | R-REL-4 | eviction of the member's own objects in the fixed order, oldest first; the channel of the oldest publication loses its lowest number | `evictOrder`, `oneVictim`, `evictsOnlyOwn`; probes `evict_newest`, `evict_other`, `evict_by_arrival`, `evict_lowest_any`, `arr_reuse`; scenarios `ownLimitTest`, `byNumberTest`, `twoChannelsTest` |
 | R-REL-4 | a publication that would evict a higher number of its own channel is refused | `newestKept`; probe `late_evicts`; scenarios `lateRefusedTest`, `lateBusTest`; witness `witnessLateRefused` |
 | R-REL-4 | if nothing of the member is left, the object is refused | `decide`; witness `witnessRefused` |

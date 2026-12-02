@@ -35,7 +35,9 @@
     "grant_keeps_old_window",
     "key_not_persisted",
     "open_unprompted",
-    "read_lost_keeps"
+    "read_lost_keeps",
+    "request_on_return_only",
+    "reboot_no_request"
   ],
   "witnesses": [
     "witnessAccept",
@@ -48,7 +50,8 @@
     "witnessNewKey",
     "witnessHigherSeen",
     "witnessJoinedOpen",
-    "witnessReadRegained"
+    "witnessReadRegained",
+    "witnessReissueAsks"
   ],
   "scenarioProbes": {
     "accept_old_grant": "acceptOldGrantProbe",
@@ -59,13 +62,16 @@
     "need_cleared_any": "needClearedProbe",
     "read_unchecked": "readUncheckedProbe",
     "clear_keeps_lower": "clearKeepsLowerProbe",
-    "grant_keeps_old_window": "grantKeepsOldWindowProbe"
+    "grant_keeps_old_window": "grantKeepsOldWindowProbe",
+    "request_on_return_only": "requestOnReturnOnlyProbe",
+    "reboot_no_request": "rebootNoRequestProbe"
   },
   "scenarioWitnesses": {
     "witnessNewKey": "newKeyWitnessTest",
     "witnessRefill": "refillWitnessTest",
     "witnessShrink": "shrinkWitnessTest",
-    "witnessLateClear": "lateClearWitnessTest"
+    "witnessLateClear": "lateClearWitnessTest",
+    "witnessReissueAsks": "reissueJumpWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",
@@ -90,6 +96,7 @@
       "stepSrcBack",
       "stepRdReboot",
       "stepRightChange",
+      "stepSrcRight",
       "stepRdRight"
     ],
     "implied": [

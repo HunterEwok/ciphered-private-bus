@@ -32,10 +32,13 @@ relates at most the following roles at the same time, and `small` holds a copy o
 - three devices: a reader that leaves while it keeps running with what it holds (`rotateOnRemove`), a
   late device that joins once and in an open channel is a reader at once (`newReaderNew`, witness
   `witnessJoinedOpen`), and a device without the read right (`grantsToReaders`, `noReadNoKey`, probes
-  `grant_no_read`, `read_unchecked`). The read right of any device may be taken away and given back
-  (`MAX_RCH` = 2 changes per device): a reader that loses it erases its key and keeps its record, and
-  given it back reads under the current key (`noReadNoKey`, probe `read_lost_keeps`, witness
-  `witnessReadRegained`, scenario `readRegainedTest`). Two readers with the read right are what `grantBeforePublish` needs: granting one
+  `grant_no_read`, `read_unchecked`). The Root may reissue the passport of any device twice
+  (`MAX_RCH` = 2 versions per device), with or without the read right: the right taken away and given
+  back, or kept with other permits. Two versions are what a reader needs to skip the one without the
+  right. A reader that loses the right erases its key and keeps its record, and a reader that passes to
+  a version with the right asks anew and reads under the current key (`noReadNoKey`, probes
+  `read_lost_keeps`, `request_on_return_only`, witnesses `witnessReadRegained`, `witnessReissueAsks`,
+  scenarios `readRegainedTest`, `reissueJumpTest`, `permitReissueTest`, `readerFirstTest`). Two readers with the read right are what `grantBeforePublish` needs: granting one
   must not take the other off the list still to be granted. No property relates more than two
   readers;
 - three keys: a key, its rotation after a removal, and a second rotation, so that a grant of a lower
@@ -49,7 +52,7 @@ relates at most the following roles at the same time, and `small` holds a copy o
   window, and depth 0 is never retained (`retention`, probes `no_trim`, `late_depth0`);
 - two requests per reader: one answered and one made after it, so that an old answer cannot end a newer
   request (`freshAnswer`, probe `any_answer`), or one lost in a reboot and the one made again
-  (`rebootDropsPend`, scenario `rebootPendTest`).
+  (`rebootDropsPend`, scenarios `rebootPendTest`, `rebootAsksTest`).
 
 Further devices repeat one of these roles, further keys repeat a rotation, and further numbers repeat a
 block or a trim. The proof covers these from every state of `IndInv`, not only from reachable ones.
@@ -121,9 +124,12 @@ Probes, each expected to violate `safety`:
 | `key_not_persisted` | A reboot of the source loses its channel key |
 | `open_unprompted` | In an open channel the source grants without a key request |
 | `read_lost_keeps` | A reader that loses the read right keeps its key and what it retains |
+| `request_on_return_only` | A reader asks anew only when its previous passport version lacked the read right, so one that skipped that version stays on the old key |
+| `reboot_no_request` | After a start a reader asks anew only when it holds no valid key, so a request left pending by an unprompted grant is lost with a stale floor |
 
 `accept_old_grant`, `refill_moves_high`, `no_trim`, `floor_stays`, `late_depth0`, `need_cleared_any`,
-`clear_keeps_lower`, `read_unchecked` and `grant_keeps_old_window` need a specific sequence and are checked by fixed scenarios in
+`clear_keeps_lower`, `read_unchecked`, `grant_keeps_old_window`, `request_on_return_only` and
+`reboot_no_request` need a specific sequence and are checked by fixed scenarios in
 [`scenarios.qnt`](scenarios.qnt). `read_unchecked` removes both checks, the source's and the reader's,
 since the honest source never sends a grant the reader's own check could catch; the scenario shows that
 `noReadNoKey` then fails. A new key's floor lies above every number of the old key, so the floor alone
@@ -140,13 +146,17 @@ Probes of `Progress`, each expected to violate it from the inductive invariant:
 
 The witnesses show that acceptance, refill, a late clearing publication, a clearing publication, a
 shrinking depth, a rotation after a removal, an answered request, a new key accepted, a publication of
-a higher key seen by a reader holding a key, a late member reading an open channel, and a reader
-given the read right back are reachable; the witness of a new key accepted is reached by the scenario
-`newKeyTest`, the others by the simulator. The scenarios also show a
+a higher key seen by a reader holding a key, a late member reading an open channel, a reader given
+the read right back, and a reader that holds a key and asks anew on a reissued passport are reachable.
+Four witnesses are reached by fixed scenarios ending in their negation: a new key accepted
+(`newKeyWitnessTest`), a refill (`refillWitnessTest`), a shrinking depth (`shrinkWitnessTest`) and a
+late clearing publication (`lateClearWitnessTest`), and so is the reissue (`reissueJumpWitnessTest`);
+the others are reached by the simulator. The scenarios also show a
 new key emptying the window, an open channel answering a late member, the source becoming invalid
 and valid again, a late publication trimmed at once and not accepted again, a key made due by a newer
 publication staying due across a replayed older grant and a reboot until the new key's answer, and a
-pending request lost in a reboot and made again.
+pending request lost in a reboot and made again, and a request made anew after a start by a reader
+that holds a key.
 
 A reader that accepts a grant of a new key erases the window of the old key (R-CH-7). The floor rule
 alone would remove it too: the grant of a new key carries a floor at or above the first number under
@@ -165,12 +175,18 @@ What a green run of this model does and does not show:
 - One source and one channel (see above). Membership is two facts: a device is a valid member with the
   read right under the source's checkpoint (it leaves once, a late device joins once), and the source
   is valid at a reader (it may stop and start being valid). The membership model proves how these
-  facts change. The read right of a device may change on the same device, learned by the source and
-  by the reader each at its own time (`rightChange`, `rdRight`), so the reader's record survives the
-  change as it does on a real device.
+  facts change. The Root's versions of a device's passport (`rrAt`, `rch`) are kept apart from the
+  version the source holds (`srcV`, `rr`) and the one the reader holds (`pv`, its `rr`): each learns a
+  later version on its own (`rightChange`, `srcRight`, `rdRight`), either one first, and either may skip
+  versions, since a node holds only its latest checkpoint (R-MEM-5). The reader's record survives a
+  reissue as it does on a real device.
 - Whether the channel is open or has configured readers is fixed for a run and drawn at the start, so
   every instance covers both. Switching between the two (`set_readers`) goes through the same mark as
   adding or removing a configured reader, which the model covers.
+- The key requests a reader made form a pool (`reqs`) that the source may answer at any later step. It
+  stands for the reader sending a pending request again after every "reset nonces" event (R-CH-16):
+  a request the source dropped because the reader was not yet a reader under its checkpoint is
+  answered after the source accepts the later one.
 - A key is named by its generation and a ghost identity, new for every key made. A grant carries the
   key, the reader, the floor and the nonce of the request it answers. Sealing epochs belong to the
   enrollment and core models: a grant the reader cannot open is one that never arrives, and the
@@ -201,11 +217,11 @@ What a green run of this model does and does not show:
 | R-CH-9 | a publication of a higher key makes the key request due; the generation is persisted and only a grant of it ends that | `recvPub`, `onGrant`, `rdReboot`; `keyDue`; probe `need_cleared_any`; witness `witnessHigherSeen`; scenario `keyDueTest` |
 | R-CH-9 | the values survive reboots and the source's invalidity | `rdReboot`, `srcGone`; probe `high_not_persisted`; scenario `srcGoneTest` |
 | R-CH-10 | the depth of the latest publication governs; a clearing publication clears the lower ones and is retained | `onNew`, `onLate`; `retention`; probes `no_trim`, `clear_keeps_lower`; scenarios `shrinkTest`, `lateClearTest` |
-| R-CH-13 | grants only to valid members with the read right; a recipient without the right rejects; when the source is not valid, keys, window and requests are erased, the values stay | `grantsToReaders`, `noReadNoKey`, `srcErase`, `subscribedOnly`; probes `grant_removed`, `grant_no_read`, `read_unchecked`, `src_gone_keeps`, `sub_unchecked` |
-| R-CH-13 | a node whose own passport loses the read right erases its keys, window and requests, the values and the subscription stay; with the right again it asks anew and reads what is retained under the current key | `rightChange`, `rdRight`; `noReadNoKey`; probe `read_lost_keeps`; witness `witnessReadRegained`; scenario `readRegainedTest` |
+| R-CH-13 | grants only to valid members with the read right; a recipient without the right rejects; when the source is not valid, keys, window and requests are erased, the values stay | `grantsToReaders`, `noReadNoKey`, `srcErase`; probes `grant_removed`, `grant_no_read`, `read_unchecked`, `src_gone_keeps` |
+| R-CH-13 | a node whose own passport loses the read right erases its keys, window and requests, the values and the subscription stay; on every new own passport with the read right it asks anew, keeping its key, and reads what is retained under the current key | `rightChange`, `srcRight`, `rdRight`; `noReadNoKey`; probes `read_lost_keeps`, `request_on_return_only`; witnesses `witnessReadRegained`, `witnessReissueAsks`; scenarios `readRegainedTest`, `reissueJumpTest`, `permitReissueTest`, `readerFirstTest` |
 | R-CH-16 | a key request stays pending until a grant with its nonce, which alone ends it; the answer's floor is fresh | `request`, `onGrant`; `freshAnswer`; probe `any_answer`; scenario `unpromptedKeepsRequestTest`; `Progress`; probes `reject_equal_gen_ind`, `answer_wrong_nonce_ind`, `rotate_blocked_ind` |
-| R-CH-16 | the pending request is not persisted; a reader whose key is due asks again after a reboot | `rdReboot`; `rebootDropsPend`; probe `reboot_keeps_pend`; scenario `rebootPendTest` |
-| R-CH-17 | grants only for a subscribed channel; unsubscribing erases the key and the record | `grantOk`, `unsubscribe`; `subscribedOnly`; probe `unsub_keeps` |
+| R-CH-16 | the pending request is not persisted; after a start a reader with the read right asks anew for its subscribed channel, valid key or not | `rdReboot`; `rebootDropsPend`; probes `reboot_keeps_pend`, `reboot_no_request`; scenarios `rebootPendTest`, `rebootAsksTest` |
+| R-CH-17 | grants only for a subscribed channel; unsubscribing erases the key and the record | `grantOk`, `unsubscribe`; `subscribedOnly`; probes `sub_unchecked`, `unsub_keeps` |
 | R-CORE-5 | the source keeps its channel key across a reboot (Table 12.1) | `srcReboot`; `keyPersisted`; probe `key_not_persisted` |
 
 ## Inductive invariant
@@ -219,7 +235,8 @@ source retains only publications of its current key; while the channel is not ma
 the current key in a configured channel is granted it or still to be, and only a key made and, for a
 late device, only after it joined, makes a device a reader of it; a device that is no longer a reader holds the current key only
 while the channel is marked; a configured reader added after the current key was made waits for a new
-key; a grant is of a key made, never to a device without the read right, with a floor between the
+key; the source and the reader each hold a version of the device's passport that the Root made, with
+its read right; a grant is of a key made, never to a device without the read right, with a floor between the
 first number of its key and the source's floor, and the answer to a request has a floor not below the
 source's floor when the request was made; a reader that is not subscribed holds nothing, one at which
 the source is not valid holds no key, window or request, and one that holds a key holds the key of its

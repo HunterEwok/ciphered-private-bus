@@ -241,8 +241,11 @@ module membership {
     b.cnt < a.cnt or SLOTSET.exists(s => impossibleEnt(a.tab.get(s), b.tab.get(s)))
   // Rule 10' (i), (ii): ranges (pno, no] overlap, or one names the other's
   // number as its previous one with another chain.
+  // Two checkpoints are compared on their signed fields only; the chain
+  // label `f` and the pool key `k` are not on the wire.
+  pure def wire(c: Cp): Cp = { ...c, f: 0, k: 0 }
   pure def chainClash(a: Cp, b: Cp): bool =
-    a != b and a.no > 0 and b.no > 0 and a.gen == b.gen and a.v == b.v
+    wire(a) != wire(b) and a.no > 0 and b.no > 0 and a.gen == b.gen and a.v == b.v
       and ((a.pno < b.no and b.pno < a.no) or (b.pno == a.no and b.pf != a.f) or (a.pno == b.no and a.pf != b.f))
   // Rule 10' for a received checkpoint: against the node's checkpoint and
   // target, and the change against the node's table.
@@ -253,11 +256,13 @@ module membership {
     chainClash(n.cp, c)
       or (hasTgt(n) and chainClash(n.tgt, c))
       or (n.cp.no > 0 and c.no > n.cp.no and (c.cnt < n.cp.cnt or (c.ch != 0 and impossibleEnt(ent(n.cp, c.ch), ent(c, c.ch)))))
-      // a lower checkpoint is compared with the held one on the whole table,
-      // the held one being the later, as a node holding the lower one
-      // compares the higher one when it accepts it (rule 10 iii): the order
-      // the records arrive in does not decide what is noticed
-      or (lower and c.no > 0 and c.no < n.cp.no and impossible(c, n.cp))
+      // a lower checkpoint is compared on its frame only, as its pages are
+      // never fetched (rule 5'): its slot count and its one change against
+      // the node's entry of that slot, the held one being the later (rule 10
+      // iii); whether a Root-key thief is noticed may depend on the order
+      // the records arrive in (N4)
+      or (lower and c.no > 0 and c.no < n.cp.no
+          and (c.cnt > n.cp.cnt or (c.ch != 0 and impossibleEnt(ent(c, c.ch), ent(n.cp, c.ch)))))
   // Rule 3: c names the node's checkpoint as its previous one, and its one
   // change applied to the node's table gives its table and count.
   pure def continues(n: View, c: Cp): bool =
@@ -286,7 +291,7 @@ module membership {
   // The mutant keep_cache_on_gen keeps the cache.
   pure def newGen(n: View, g: int, v: int): View =
     { ...n, gen: g, rv: v, cp: genesis(g, v), tgt: NOCP, stage: Set(), cache: if (MUTANT == "keep_cache_on_gen") n.cache else NOCACHE,
-      halt: NOHP, rcp: Set() }
+      halt: NOHP, rcp: Set(), rhp: n.rhp.filter(h => h.kind == "rc") }
 
   // Accept a checkpoint: halt instead on an impossible slot change (rule
   // 10 iii); end the target if not above; keep the staged pages the target
@@ -548,7 +553,8 @@ module membership {
   // Rule 0: the Root never accepts a checkpoint. On a foreign one with
   // number N it (a) persists "halted", (b) signs one checkpoint without a
   // change, with its last one's slot count and table, previous = its last
-  // signed, number max(N, its next number), and (c) halts its node with
+  // signed, number max(N + 1, its next number), so its number differs from N
+  // and its range contains N, and (c) halts its node with
   // the pair as a proof of rule 10' (i). A power loss may fall after (a)
   // (phase 1) or after (b) (phase 2); the foreign checkpoint arriving again
   // finishes the rest, and the Root signs at most one proof (pno).
@@ -557,7 +563,8 @@ module membership {
     val g = n.gen
     val rt = roots.get(g)
     val l = if (rt.last == 0) genesis(g, rt.v) else hist.get((g, rt.last))
-    val pn = max(c.no, rt.no + 1)
+    // the mutant proof_at_n takes max(N, next), which may sign the foreign body
+    val pn = max(if (MUTANT == "proof_at_n") c.no else c.no + 1, rt.no + 1)
     val p = { gen: g, v: rt.v, no: pn, f: 1, pno: rt.last, pf: 1, cnt: l.cnt, tab: l.tab, ch: 0, inv: l.inv, k: 0 }
     // a node already halted (rule 10') changes nothing: the Root only persists "halted"
     val signs = rt.pno == 0 and phase != 1 and not(isHalted(n))
@@ -789,7 +796,11 @@ module membership {
   // not seen, with no halt proof of the generation among the records. The
   // target, not the checkpoint, is compared: which pages a node has fetched
   // is not a record, and a node with all pages of the target holds it.
-  val convergence = not(TRACK) or DEVICES.forall(a => DEVICES.forall(b =>
+  // A7 is stated for the records of an honest Root: with a Root-key thief,
+  // a lower checkpoint is compared on its frame only, so whether a node
+  // notices the thief may depend on the order of the records (N4); the
+  // thief instances keep every other property.
+  val convergence = not(TRACK) or THIEF or DEVICES.forall(a => DEVICES.forall(b =>
     val x = nv(a)
     val y = nv(b)
     (a != b and x.rcp == y.rcp and x.rrc == y.rrc and x.rhp == y.rhp and a != roots.get(x.gen).dev and b != roots.get(y.gen).dev) implies (

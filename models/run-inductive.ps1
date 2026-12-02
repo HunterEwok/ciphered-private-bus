@@ -8,8 +8,10 @@
 # git, but not Python.
 #
 # Three obligations: init implies IndInv, IndInv and one step imply IndInv, and
-# IndInv implies safety. Apalache hands each check to one solver, which runs on
-# one core. With -Split the second obligation is checked branch by branch of
+# IndInv implies safety; with them the further facts IndInv implies
+# ("implied", such as Progress), and the probes that must break IndInv
+# ("stepProbes") or Progress ("progressProbes"). Apalache hands each check to
+# one solver, which runs on one core. With -Split the second obligation is checked branch by branch of
 # the step (the actions listed under "inductive.steps" in the model's
 # checks.json, which together are exactly the step, with those the instance
 # never enables under "inductive.disabledSteps", each checked to have no
@@ -75,11 +77,13 @@ $OnWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'
 
 function Say([string]$Text) { Write-Host ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $Text) }
 
+# Code hash (code-hash.js): comments, blank lines and line endings do not
+# count, so a change of comments keeps the hash of a checked model.
 function Get-ShortHash([string[]]$Names) {
-    $bytes = @()
-    foreach ($n in $Names) { $bytes += [System.IO.File]::ReadAllBytes((Join-Path $ModelDir $n)) }
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    return (-join ($sha.ComputeHash([byte[]]$bytes) | ForEach-Object { $_.ToString("x2") })).Substring(0, 12)
+    $paths = @($Names | ForEach-Object { Join-Path $ModelDir $_ })
+    $h = "$(& node (Join-Path $ModelsDir "code-hash.js") @paths)".Trim()
+    if ($h -notmatch '^[0-9a-f]{12}$') { throw "code-hash.js failed: $h" }
+    return $h
 }
 
 function Format-Span([TimeSpan]$T) { return "{0:%d}d {0:hh}:{0:mm}" -f $T }
@@ -170,6 +174,11 @@ $jobs += , @("IndInv implies safety", "indInit", "modelStep", $SafetyInv, 0, $Ma
 # ("stepProbes": probe instance and step); each passes when violated.
 foreach ($p in @($Checks.stepProbes)) {
     if ($p) { $jobs += , @(("{0} breaks IndInv in {1}" -f $p.probe, ($p.step -replace '^step', '')), "indInit", $p.step, "IndInv", 1, $p.probe, "violated") }
+}
+# Probes whose defect breaks Progress ("progressProbes": probe instances);
+# each passes when "IndInv implies Progress" is violated.
+foreach ($p in @($Checks.progressProbes)) {
+    if ($p) { $jobs += , @(("{0} breaks Progress" -f $p), "indInit", "modelStep", "Progress", 0, $p, "violated") }
 }
 # Further facts that IndInv implies ("inductive.implied" in checks.json), such
 # as the enabledness lemma behind a liveness property.
@@ -293,6 +302,12 @@ function Get-Verdict($C, [bool]$TimedOut) {
     return "no verdict$cause; see $($C.Log) and $($C.ServerLog)"
 }
 
+function Get-FreeGb {
+    if ($OnWindows) { return [double](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB }
+    return [double](((Get-Content /proc/meminfo | Where-Object { $_ -like "MemAvailable:*" }) -split "\s+")[1]) / 1MB
+}
+$lastWait = (Get-Date).AddHours(-1)
+
 $results = @{}
 $running = @()
 $next = 0
@@ -303,6 +318,16 @@ $lastReport = Get-Date
 try {
     while ($next -lt $jobs.Count -or $running.Count -gt 0) {
         while ($next -lt $jobs.Count -and $freeSlots.Count -gt 0) {
+            # A further check starts only while the memory free now still holds
+            # its heap and its solver, so that a process of another user never
+            # pushes the machine into swap; the first check always starts.
+            if ($running.Count -gt 0 -and (Get-FreeGb) -lt ($heapGb + 8)) {
+                if (((Get-Date) - $lastWait).TotalMinutes -ge 10) {
+                    $lastWait = Get-Date
+                    Say ("Waiting: {0:N0} GB free, the next check needs {1} GB" -f (Get-FreeGb), ($heapGb + 8))
+                }
+                break
+            }
             $c = Start-Check $next $freeSlots.Dequeue()
             Say ("Started {0}" -f $jobs[$next][0])
             $running += $c

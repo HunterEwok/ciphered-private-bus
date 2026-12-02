@@ -57,7 +57,7 @@ these sequences, and the proof covers them from every state of `IndInv`, not onl
 | --- | --- | --- |
 | `withinLimit` | R-STR-6 | open streams and the commander's reservations stay within the limit at each node |
 | `openKeepsStreams` | R-STR-6 | opening beyond the limit closes no stream |
-| `streamsCarried` | R-STR-7 | each end of a call stream opens only while its own link carries streams; a reply that opens a stream after the commander's link came back without streams opens no side |
+| `streamsCarried` | R-STR-7 | the commander sends a call that requests a stream only while its link carries streams; each end of a call stream opens only while its own link carries streams; a reply that opens a stream after the commander's link came back without streams opens no side |
 | `chunkBinding` | R-STR-1, R-STR-2 | a side accepts only chunks of its own call, sent by its peer |
 | `orderedInOrder` | R-STR-3 | an ordered direction accepts only the number one greater than the previous |
 | `lossyIncreasing` | R-STR-3 | a lossy direction accepts only a number greater than the highest accepted |
@@ -76,7 +76,6 @@ these sequences, and the proof covers them from every state of `IndInv`, not onl
 | `invalidCloses` | R-STR-5 | a node that knows its peer is no longer valid has no open stream with it |
 | `endOnMark` | R-STR-10 | no data chunk of a live stream is sent after the channel is marked, and the source no longer holds a stream of a marked channel |
 | `liveEndCloses` | R-STR-10 | a reader that accepts "end" no longer holds the stream |
-| `liveEndedStays` | R-STR-10 | a reader does not take again a stream whose "end" it accepted |
 | `liveOnce` | R-STR-10 | the source opens its live stream once; after a reboot of the source it is over |
 | `liveForgets` | R-STR-9, R-CORE-6 | a reader keeps live stream state only while it holds the stream; a reboot of the reader forgets it |
 | `liveGenuine` | R-STR-9, R-STR-11 | a reader accepts only live chunks signed under the stream key |
@@ -88,6 +87,7 @@ these sequences, and the proof covers them from every state of `IndInv`, not onl
 | `servedComplete` | R-STR-12 | a relay serves the opening publication only when it holds every chunk |
 | `chunksWithPub` | R-STR-12, R-CH-11 | a relay holds chunks only while it retains the opening publication |
 | `fetchVerified` | R-STR-12 | a reader accepts only chunks it requested and that verify |
+| `chunkGetChecked` | R-STR-12, R-REL-5, R-REL-12 | a holder answers a ChunkGet only after the hello, over a link with streams, to a device it serves the publication or to a valid member with the relay right |
 | `windowBound` | R-STR-12 | a reader's requests in flight stay within its window |
 | `fetchOrdered` | R-STR-12 | a reader delivers the chunks in number order |
 | `hintOnly` | R-STR-12, R-JOIN-10 | a NotFound for a chunk, a lost link to a holder and an invalid holder end only the requests sent to it, never the fetch |
@@ -130,6 +130,8 @@ Probes, each expected to violate `safety`:
 | `end_keeps` | An accepted "end" leaves the stream open |
 | `no_end_reserve` | An honest sender spends the last chunk number on data (scenario `noEndReserveProbe`) |
 | `open_without_streams` | The target opens a stream over a link without streams |
+| `send_without_streams` | The commander sends a call that requests a stream while its link carries no streams |
+| `answer_unchecked` | A holder answers a ChunkGet before the hello, over a link without streams, or to a requester that is neither served the publication nor a member with the relay right |
 | `linkdown_keeps` | "Link down" leaves streams open |
 | `rc_keeps` | A root change leaves the node's streams open |
 | `keep_reserved` | A halt leaves the commander's call in flight and its place reserved (scenario `keepReservedProbe`) |
@@ -138,23 +140,24 @@ Probes, each expected to violate `safety`:
 | `lossy_credit` | A credit chunk for a lossy direction is accepted (scenario `lossyCreditProbe`) |
 | `open_on_reply` | The commander opens its side on a reply that arrives after its link came back without streams (scenario `openOnReplyProbe`) |
 | `live_end_keeps` | A reader that accepts "end" keeps holding the stream |
-| `retake_ended` | A reader takes again a stream whose "end" it accepted |
 | `reopen_live` | The source opens its live stream again after a reboot |
 | `close_keeps_high` | A reader keeps the highest accepted number after it stops holding the stream |
 | `deliver_any` | A reader delivers a later chunk before the next one (scenario `deliverAnyProbe`) |
 | `notfound_ends` | A NotFound for a chunk ends the fetch (scenario `notfoundEndsProbe`) |
 
-`witnessReplaced`, `witnessFetchDone`, `witnessReplyNoStreams`, `witnessNotFoundHint` and
-`witnessRequestLost` need a specific sequence and are shown by the scenarios `replacedWitnessTest`,
-`fetchDoneWitnessTest`, `replyNoStreamsWitnessTest`, `notFoundWitnessTest` and
-`requestLostWitnessTest`. The
+`witnessReplaced`, `witnessFetchDone`, `witnessReplyNoStreams`, `witnessNotFoundHint`,
+`witnessRequestLost` and `witnessLiveRedelivered` need a specific sequence and are shown by the
+scenarios `replacedWitnessTest`,
+`fetchDoneWitnessTest`, `replyNoStreamsWitnessTest`, `notFoundWitnessTest`,
+`requestLostWitnessTest` and `liveRedeliveredWitnessTest`. The
 fixed scenarios in [`scenarios.qnt`](scenarios.qnt) show ordered data accepted in order with a
 repeat dropped; a skip closing the stream; credit granted as the application takes data; lossy data
 replaced and stale data dropped; a link without streams on either side; the commander's reservation
 and the target's "too many"; "reset nonces" closing only the idle stream; a halt; a root change that
 ends the commander's call and voids the target's; a data chunk carrying credit and an older chunk of a
 bad form, each closing the stream; the last number kept for "end"; a live stream with a stale and a
-made-up chunk, and the mark ending it with "end", after which the reader does not take it again; a
+made-up chunk, and the mark ending it with "end"; the stream taken anew after "end" and closed again;
+a take anew after a close and after a reboot, each accepting again a chunk accepted before (N13); a
 reboot of the reader forgetting the live stream; a reboot of the source ending its live stream before
 a chunk was sent; a reply that opens a stream reaching the commander after its link came back without
 streams, which delivers the result and opens no side; a stored stream fetched through a relay in a
@@ -164,7 +167,8 @@ Non-vacuity witnesses, each expected to be violated: `witnessOpened`, `witnessTo
 `witnessNotCarried`, `witnessRefusedNoStreams`, `witnessRefusedLimit`, `witnessCredited`, `witnessReplaced`,
 `witnessRuleClosed`, `witnessEndClosed`, `witnessIdleClosed`, `witnessLiveReplaced`,
 `witnessLiveEnded`, `witnessFetchDone`, `witnessRelayServed`, `witnessCallEnded`, `witnessSidClash`,
-`witnessReplyNoStreams`, `witnessNotFoundHint`, `witnessRequestLost`, `witnessLiveRdReboot`.
+`witnessReplyNoStreams`, `witnessNotFoundHint`, `witnessRequestLost`, `witnessLiveRdReboot`,
+`witnessLiveRedelivered`.
 
 ## Abstractions
 
@@ -178,10 +182,16 @@ Non-vacuity witnesses, each expected to be violated: `witnessOpened`, `witnessTo
 - Bytes are units: a data chunk carries one unit, credit is counted in units, and the largest credit
   stands for 2^32 - 1 bytes. The recipient grants credit only for room it has, so ordered data that
   waits for the application never exceeds the credit it granted.
+- Taking a live stream is an act of the application. Every close, "end" included, discards all state
+  of the stream at the reader, so on every take the highest accepted chunk number starts anew, and a
+  reader that takes the stream anew may be given again, in increasing order, chunks it was given
+  before (N13, witness `witnessLiveRedelivered`). The model lets the reader take the stream anew
+  whenever the source has opened it; the spec allows it only while the reader accepts the opening
+  publication (N13), so the model's reader takes it in more states than the spec's.
 - Membership, halt and root change are events. For call streams each closes what R-STR-5 says. The
   live stream has its own events: the mark at the source ends it with "end" in the same event, and the
   reader's closing events of R-STR-10 (a grant of a higher generation, the source no longer valid,
-  unsubscribe, a halt) are one step and a reboot of the reader another. A fetch belongs to no link and
+  its own passport without the read right, unsubscribe, a halt, a root change) are one step and a reboot of the reader another. A fetch belongs to no link and
   no holder: it ends by its own step (delivered, cancelled, the source no longer valid, a halt, the
   opening publication no longer retained), and a lost link, an invalid holder or a NotFound ends only
   a request. A holder, the source or a relay, answers a relay's chunk request as it answers a reader's
@@ -213,16 +223,18 @@ Non-vacuity witnesses, each expected to be violated: `witnessOpened`, `witnessTo
 | R-STR-5 | "end", a broken rule, link down, idle "reset nonces", halt, root change, an invalid party close a stream | `endCloses`, `eventCloses`, `resetOnlyIdle`, `haltCloses`, `invalidCloses`; probes `end_keeps`, `linkdown_keeps`, `rc_keeps`, `reset_keeps_idle`, `reset_closes_busy`, `halt_keeps`, `invalid_keeps`; witnesses `witnessEndClosed`, `witnessIdleClosed` |
 | R-STR-6 | the limit is kept by refusal, not by tearing down streams | `withinLimit`, `openKeepsStreams`; probe `evict`; witness `witnessTooMany` |
 | R-STR-6 | the commander reserves a place per call and frees it when the call ends without a stream | `withinLimit`, `callsEnd`, `Progress`; probes `no_reserve`, `keep_reserved`; scenario `rootChangeTest`; witnesses `witnessRefusedLimit`, `witnessCallEnded` |
-| R-STR-7 | a call stream opens only if both links carry streams; otherwise refused or "not carried" | `streamsCarried`; probe `open_without_streams`; scenario `notCarriedTest`; witnesses `witnessNotCarried`, `witnessRefusedNoStreams` |
+| R-STR-7 | a call stream opens only if both links carry streams; otherwise refused or "not carried" | `streamsCarried`; probes `open_without_streams`, `send_without_streams`; scenario `notCarriedTest`; witnesses `witnessNotCarried`, `witnessRefusedNoStreams` |
 | R-STR-7 | a reply that opens a stream while the commander's link carries no streams delivers the result, and the stream is closed at once, freeing the place | `streamsCarried`, `withinLimit`; probe `open_on_reply`; scenario `replyNoStreamsTest`; witness `witnessReplyNoStreams` |
 | R-STR-8 | a channel stream is opened by a publication; chunks are signed under the stream key | `liveGenuine`, `relayStoresVerified`, `fetchVerified` |
 | R-STR-9 | a reader accepts only a newer, genuine chunk from a valid source; a newer one replaces the one not taken | `liveGenuine`, `liveFromValid`, `liveNewer`; probes `live_no_verify`, `live_any_source`, `live_stale`; witness `witnessLiveReplaced` |
-| R-STR-10 | setting the mark ends every live stream in the same event; a reader closes on "end" and does not take the stream again | `endOnMark`, `liveEndCloses`, `liveEndedStays`; probes `no_end_on_mark`, `live_end_keeps`, `retake_ended`; scenarios `liveTest`, `liveEndedTest`; witness `witnessLiveEnded` |
+| R-STR-10 | setting the mark ends every live stream in the same event; a reader closes on "end", which discards all state of the stream as every close does | `endOnMark`, `liveEndCloses`; probes `no_end_on_mark`, `live_end_keeps`; scenarios `liveTest`, `liveEndedTest`; witness `witnessLiveEnded` |
 | R-STR-10 | a reboot of the source ends the live stream | `liveOnce`; probe `reopen_live`; scenario `liveReopenTest` |
 | R-STR-9, R-CORE-6 | live stream state lives only while the reader holds the stream and does not survive a reboot | `liveForgets`; probe `close_keeps_high`; scenario `liveRebootTest`; witness `witnessLiveRdReboot` |
+| N13 | a reader that takes a live stream anew, after a close or a reboot, may accept again chunks it accepted before, in increasing order | scenarios `liveRetakeTest`, `liveRetakeRebootTest`; witness `witnessLiveRedelivered` |
 | R-STR-11 | a relay forwards live chunks without verifying; a made-up chunk is rejected by the reader | `liveRecv` with a made-up chunk; `liveGenuine` |
 | R-STR-12 | a stored stream is opened only at depth 1 or more | `depthNonZero`, `storedFromStreams`; probes `accept_depth0`, `store_without_streams` |
 | R-STR-12 | a relay stores only requested chunks, from any holder, that verify under the stream key, and serves only when complete | `relayStoresVerified`, `servedComplete`; probes `relay_unrequested`, `relay_no_verify`, `serve_incomplete`; witness `witnessRelayServed` |
+| R-STR-12, R-REL-5, R-REL-12 | a holder answers a ChunkGet only after the hello, over a link with streams, to a served device or a valid member with the relay right | `relayGet`, `fetchGet`; `chunkGetChecked`; probe `answer_unchecked` |
 | R-STR-12 | holders keep the chunks exactly as long as the opening publication | `chunksWithPub`; probe `keep_chunks` |
 | R-STR-12 | a reader accepts only requested, verified chunks, within its window, and delivers them in order | `fetchVerified`, `windowBound`, `fetchOrdered`; probes `accept_unrequested`, `fetch_no_verify`, `no_window`, `deliver_any`; scenario `storedTest`; witness `witnessFetchDone` |
 | R-STR-12 | a fetch belongs to no link: a lost link, an invalid holder or a NotFound ends only its request, reported as a hint | `hintOnly`; probe `notfound_ends`; scenarios `notFoundTest`, `requestLostTest`; witnesses `witnessNotFoundHint`, `witnessRequestLost` |

@@ -1000,7 +1000,7 @@ key, or another generation.
 | 2 | A link comes up between the acceptor and the joiner. The joiner sends `Get` for the bus keys under the code context, which puts the link into that context at the acceptor (Section B.4). The acceptor sends `IntroHello`, and sends it again on every repeated `Get` for the bus keys, so a lost one arrives with the next. The joiner verifies it with its introduction key and so learns `bus` and `gen` | A link comes up between the device and any member, in the bus context: the device knows the bus identifier |
 | 3 | The device asks with `Get` for the bus keys, the latest root change record, the checkpoint and its pages, and the passport and sealing key claim of the root device, and verifies them (R-JOIN-2) | The same |
 | 4 | The device sends `IntroRequest` | The same |
-| 5 | The acceptor checks, in this order, that `gen` is its own generation, that the signature verifies, and that `intro_key` is the key of a code its application gave it; at the first check that fails it answers `IntroAbort` with that code: 2, 1, or 3. A request whose `enc` has a length outside the range of the suite is dropped as malformed | The same, where the third check is that the fingerprint of `intro_key` is in the `invites` of its checkpoint |
+| 5 | The acceptor checks, in this order, that `gen` is its own generation, that the signature verifies, and that `intro_key` is the key of a code its application gave it whose device holds no valid passport under its checkpoint; at the first check that fails it answers `IntroAbort` with that code: 2, 1, or 3. A request whose `enc` has a length outside the range of the suite is dropped as malformed | The same, where the third check is that the fingerprint of `intro_key` is in the `invites` of its checkpoint |
 | 6 | The acceptor puts the request into a `JoinRequest`, signs it, and sends it to the Root directly or through a relay | The same |
 | 7 | The core of the root device makes the checks of R-JOIN-11 and reports the request to its application. The owner admits it with the fingerprint, rights, and permits, or declines | The same, without a fingerprint |
 | 8 | The Root issues the passport and a checkpoint that admits the device. The device asks for its own passport with `Get` (rule 4), verifies it, erases the introduction, and sends its sealing key claim | The same; the checkpoint no longer lists the invitation |
@@ -1023,8 +1023,9 @@ key, or another generation.
    introduction, until it accepts a root change record of a higher generation than the one the code
    was given in (the introduction is then closed, rule 1), or until two "reset nonces" events pass with
    no frame of the introduction between them. Once it holds a valid passport whose device key has the
-   fingerprint of the code, it forwards no request of the code and reports to its application that the
-   device is admitted, but it still answers `Get` for the bus keys with `IntroHello` and `BusKeys`, so
+   fingerprint of the code, it forwards no request of the code and reports to its application, once per
+   code, that the device is admitted (the mark is kept with the code and ends with it; an acceptor given
+   a code while it already holds that passport reports in the same event), but it still answers `Get` for the bus keys with `IntroHello` and `BusKeys`, so
    a joiner that rebooted before it verified its passport learns the bus and fetches the passport
    (R-JOIN-10). It reports the end to its application with the result: cancelled, closed, or expired. It keeps the join
    request it made: a request that equals the one it forwarded is not forwarded again, and a request

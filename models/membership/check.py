@@ -6,8 +6,8 @@
 Modes:
   simulate  `safety` must hold on every instance under "checked" in
             checks.json: with and without the thief
-            of the root key (convergence included, the processed records are
-            kept there); every probe in
+            of the root key (the processed records are kept there;
+            convergence is stated for an honest Root); every probe in
             checks.json must violate `safety`, by the simulator or, for the
             probes under "scenarioProbes", by its fixed scenario; every
             witness must be violated (the behaviour it names is reachable),
@@ -24,7 +24,6 @@ hash that the results table in README.md records.
 """
 
 import argparse
-import hashlib
 import json
 import re
 import shutil
@@ -35,6 +34,8 @@ import tomllib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from code_hash import code_hash  # noqa: E402
 SPEC = "instances.qnt"
 CHECKS = json.loads((HERE / "checks.json").read_text())
 # The Apalache version is pinned with the other tools in tools/versions/versions.toml.
@@ -45,12 +46,11 @@ SEED = "0x5eed"
 
 
 def model_hash():
-    """Short SHA-256 of the model sources. A squash merge changes commit
-    hashes, so the results table identifies the checked model by this hash."""
-    h = hashlib.sha256()
-    for name in ("membership.qnt", "instances.qnt"):
-        h.update((HERE / name).read_bytes())
-    return h.hexdigest()[:12]
+    """Code hash of the model sources (code_hash.py): comments and blank lines
+    do not count, so a change of comments keeps the hash of a checked model.
+    A squash merge changes commit hashes, so the results table identifies the
+    checked model by this hash."""
+    return code_hash([HERE / name for name in ("membership.qnt", "instances.qnt")])
 
 
 def quint(args, timeout):

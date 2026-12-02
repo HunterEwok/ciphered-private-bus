@@ -159,7 +159,7 @@ module scen {
   run tieLargerProbe = tie.expect(not(fairShare))
   run noCommitCheckProbe = equivocated.expect(not(proofKept))
   run reqKeptProbe = answered.expect(not(reqDeleted))
-  run replaceLateProbe = replaced.expect(not(st.get(("p", 1, 1)).on))
+  run replaceLateProbe = replaced.expect(not(replaceFrees))
 }
 
 module scenarios { import scen(MUT = "none").* from "./scenarios" }

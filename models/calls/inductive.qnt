@@ -142,17 +142,30 @@ module inductive {
   action ind_stepBad = stepBad
 
   // A10 for calls: an honest commander's call in flight always has a
-  // helpful input, stated by the guards the actions themselves use.
+  // helpful input. Each conjunct names a situation of the call and states
+  // that the actions that move it on are enabled, with the facts their
+  // guards need that only the inductive invariant gives (the latest body
+  // was sent, the slot holds a nonce of the commander's own of this era and
+  // not yet used, a retry is still allowed because the latest body counts
+  // the retries made, a reply is to a body that was sent and consumed).
   // - Waiting for a nonce: the target answers a device it may hold a slot
-  //   for (answerOk), and the answer, carrying a nonce now shown, is taken
-  //   (learnOk).
+  //   for, the answer is taken, and the nonce in the slot is the
+  //   commander's own, of this era, unused, so the body sent with it is
+  //   accepted.
   // - Its latest body carries the nonce of its slot and an epoch the target
-  //   keeps: the body is consumed and leaves a reply to be sent.
-  // - The body is sealed to an epoch the target no longer keeps and the call
-  //   may be retried: the claim of the current epoch is taken and the call
-  //   retried with it, whether or not the claim reached it on its own first.
-  // - An idempotent call met a mismatch it may retry on: it is retried.
-  // - A reply to one of its bodies was sent: it is taken and ends the call.
+  //   keeps: the body was sent and is consumed, leaving a reply to be sent.
+  // - Its latest body carries the nonce of its slot and is sealed to an
+  //   epoch the target no longer keeps, the call is automatic and not yet
+  //   retried for the epoch: the body was sent, the target refuses it with
+  //   the claim of the current epoch, the claim is taken and the call
+  //   retried with it.
+  // - Its latest body carries another nonce than the slot's, the call is
+  //   idempotent and automatic and not yet retried for a mismatch: the body
+  //   was sent, the target refuses it with the slot's nonce in the open
+  //   (making a slot when there is none), and the call is retried with it.
+  // - A reply to one of its bodies is pending or sent while the commander
+  //   is valid: it was made for a body that was sent and consumed, it is
+  //   sent, and it is taken, which ends the call.
   // - A call in flight at the previous "reset nonces" event ends at the next
   //   one, so no call stays in flight for good (R-CALL-8).
   // Issued nonces and reset events are bounded, so a target at the bound is
@@ -163,17 +176,22 @@ module inductive {
     val y = body.get((c, i, k.b))
     val x = call.get((c, i))
     val hc = HONEST.contains(c) and not(k.gone)
-    val live = hc and k.ph == 2 and y.nonce == slots.get(c)
+    val sl = slots.get(c)
+    val fresh = owner.get(sl) == c and nera.get(sl) == era and not(used.get(sl))
     and {
-      (hc and k.ph == 1 and allowed(c) and (slots.get(c) != 0 or issued < MAX_NONCE)) implies (answerOk(c) and learnOk(k)),
-      (live and epochOk(y.ep) and issued < MAX_NONCE and rep.get((c, i, k.b)).st == 0)
-        implies (owner.get(y.nonce) == c and nera.get(y.nonce) == era and not(used.get(y.nonce))
-                 and callRep(c, i, k.b, 0, issued + 1).get((c, i, k.b)).st == 1),
-      (live and not(epochOk(y.ep)) and not(k.tE) and x.key == 1 and k.b < 2)
-        implies (refusalTaken(k, y, tep) and epochOk(tep) and epochRetry(k, x)),
-      (hc and k.ph == 2 and slots.get(c) != 0 and y.nonce != slots.get(c) and x.idem and x.key == 1 and not(k.tM) and k.b < 2)
-        implies mismatchRetry(k, x),
-      BS.forall(b => (hc and k.ph == 2 and b <= k.b and rep.get((c, i, b)).st == 2) implies replyOk(k, b, rep.get((c, i, b)))),
+      (hc and k.ph == 1 and allowed(c) and (sl != 0 or issued < MAX_NONCE))
+        implies (answerOk(c) and learnOk(k) and (sl != 0 implies fresh)),
+      (hc and k.ph == 2 and y.nonce == sl and epochOk(y.ep) and issued < MAX_NONCE and rep.get((c, i, k.b)).st == 0)
+        implies (y.sent and sl != 0 and fresh and callRep(c, i, k.b, 0, issued + 1).get((c, i, k.b)).st == 1),
+      (hc and k.ph == 2 and y.nonce == sl and not(epochOk(y.ep)) and not(k.tE) and x.key == 1)
+        implies (y.sent and sl != 0 and refusalTaken(k, y, tep) and epochOk(tep) and epochRetry(k, x)),
+      (hc and k.ph == 2 and y.nonce != sl and x.idem and x.key == 1 and not(k.tM) and (sl != 0 or (allowed(c) and issued < MAX_NONCE)))
+        implies (y.sent and mismatchRetry(k, x)),
+      BS.forall(b => {
+        val r = rep.get((c, i, b))
+        (hc and k.ph == 2 and b <= k.b and (r.st == 1 or r.st == 2) and valid.get(c))
+          implies (body.get((c, i, b)).sent and used.get(body.get((c, i, b)).nonce) and replyOk(k, b, { ...r, st: 2 }))
+      }),
       (HONEST.contains(c) and k.ph != 0 and k.rs == 1 and hev < MAX_HEV) implies afterReset(k).ph == 0,
     }
   }

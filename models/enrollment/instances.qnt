@@ -28,6 +28,8 @@ module probe_rc_keeps_code { import enrollment(JOINERS = Set("j", "k"), PRESENCE
 module probe_code_after_member { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "code_after_member").* from "./enrollment" }
 module probe_no_intro_sig { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "no_intro_sig").* from "./enrollment" }
 module probe_hello_no_auth { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "hello_no_auth").* from "./enrollment" }
+module probe_close_any_gen { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "close_any_gen").* from "./enrollment" }
+module probe_old_epoch { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "old_epoch").* from "./enrollment" }
 module probe_claim_any_gen { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "claim_any_gen").* from "./enrollment" }
 module probe_reboot_drops_invite { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "reboot_drops_invite").* from "./enrollment" }
 module probe_restart_keeps_ep { import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 2, MUTANT = "restart_keeps_ep").* from "./enrollment" }

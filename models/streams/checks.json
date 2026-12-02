@@ -48,9 +48,10 @@
     "open_on_reply",
     "lossy_credit",
     "live_end_keeps",
-    "retake_ended",
     "reopen_live",
-    "close_keeps_high"
+    "close_keeps_high",
+    "send_without_streams",
+    "answer_unchecked"
   ],
   "witnesses": [
     "witnessOpened",
@@ -72,7 +73,8 @@
     "witnessReplyNoStreams",
     "witnessNotFoundHint",
     "witnessRequestLost",
-    "witnessLiveRdReboot"
+    "witnessLiveRdReboot",
+    "witnessLiveRedelivered"
   ],
   "scenarioProbes": {
     "amount_unchecked": "amountUncheckedProbe",
@@ -91,7 +93,8 @@
     "witnessFetchDone": "fetchDoneWitnessTest",
     "witnessReplyNoStreams": "replyNoStreamsWitnessTest",
     "witnessNotFoundHint": "notFoundWitnessTest",
-    "witnessRequestLost": "requestLostWitnessTest"
+    "witnessRequestLost": "requestLostWitnessTest",
+    "witnessLiveRedelivered": "liveRedeliveredWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",

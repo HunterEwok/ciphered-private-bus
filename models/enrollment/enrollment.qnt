@@ -154,7 +154,7 @@ module enrollment {
   // ones are destroyed, A9), both signatures, and a key that holds no valid
   // passport. The mutant no_intro_sig skips the introduction signature.
   def rootOk(r: Req, honest: bool): bool = and {
-    r.gen == gen, r.ep == ep, introSig(r, honest) or MUTANT == "no_intro_sig", devSig(r, honest),
+    r.gen == gen, r.ep == ep or MUTANT == "old_epoch", introSig(r, honest) or MUTANT == "no_intro_sig", devSig(r, honest),
     not(pp.get(r.key).on) or MUTANT == "no_member_drop",
   }
   // Admission of a waiting request: as an invitation when its key is open
@@ -284,7 +284,8 @@ module enrollment {
       x.ik != 0, iks.get(x.ik).kind == "code", x.gen == 0,
       if (fromAdv) iks.get(x.ik).adv or MUTANT == "hello_no_auth"
       else ((g == gen and codeAt.get((x.ik, "r")) != 0) or (g <= gen and codeAt.get((x.ik, "a")) != 0)),
-      keep(dv.set(d, onHello(x, g)), Set(), Set(), if (g < gen and not(fromAdv)) Set("staleHello") else Set()),
+      keep(dv.set(d, onHello(x, g)), Set(), if (fromAdv and not(iks.get(x.ik).adv)) Set("helloSigned") else Set(),
+        if (g < gen and not(fromAdv)) Set("staleHello") else Set()),
     }
   }
   // The device receives the sealing key claim of the root device of the
@@ -299,10 +300,14 @@ module enrollment {
     }
   }
   // A verified root change record of a higher generation closes the
-  // introduction (R-JOIN-2, rule 1).
+  // introduction (R-JOIN-2, rule 1); the monitor closeOnlyHigher names a
+  // close on a record that is not higher (mutant close_any_gen).
   action closeRc(d: str): bool = {
     val x = dv.get(d)
-    all { x.ik != 0, x.gen > 0, x.gen < gen, keep(dv.set(d, NODEV), Set(d), Set(), Set("introClosed")) }
+    all {
+      x.ik != 0, x.gen > 0, x.gen < gen or MUTANT == "close_any_gen",
+      keep(dv.set(d, NODEV), Set(d), if (x.gen >= gen) Set("closeOnlyHigher") else Set(), Set("introClosed")),
+    }
   }
   // The device sends its request, sealed to the newest claim it holds.
   action sendReq(d: str): bool = {
@@ -364,7 +369,8 @@ module enrollment {
         val q2 = fwdQ(acc, r, ev)
         val gone = RQK.filter(x => rq.get(x).on and not(q2.get(x).on))
         commit(gen, ep, ikNext, iks, codeAt, dv, sent, q2, pp, Set(),
-          bad.union(if (gone.exists(x => x._3 != acc)) Set("ownEvict") else Set()),
+          bad.union(if (gone.exists(x => x._3 != acc)) Set("ownEvict") else Set())
+            .union(if (r.ep != ep) Set("sealedToCurrent") else Set()),
           if (gone != Set()) Set("evicted") else if (rq.get(key).on) Set("replaced") else Set()),
       }
       else commit(gen, ep, ikNext, iks, codeAt, dv, sent, rq, pp, Set(), bad,
@@ -528,12 +534,21 @@ module enrollment {
   // Table 12.1: a reboot keeps an invitation and its generation, not the
   // sealing key claim.
   val restartForgetsEp = not(broken.contains("restartForgetsEp"))
+  // R-JOIN-2, rule 1: only a root change record of a higher generation
+  // closes an introduction.
+  val closeOnlyHigher = not(broken.contains("closeOnlyHigher"))
+  // R-JOIN-3, R-JOIN-11: a request enters the root device's queue only
+  // sealed to its current sealing epoch.
+  val sealedToCurrent = not(broken.contains("sealedToCurrent"))
+  // R-JOIN-2: a device takes an IntroHello from the adversary only when the
+  // adversary holds a copy of its code, at every generation.
+  val helloSigned = not(broken.contains("helloSigned"))
   // A1, R-JOIN-5: every passport is issued by the Root.
   val rootOnly = KEYS.forall(k => pp.get(k).on implies pp.get(k).via == "root")
   // N10, R-JOIN-11: the adversary's own key holds a passport only through
-  // a copy of the introduction it was admitted under.
+  // a copy of the invitation it was admitted under.
   val advNeedsCopy = (pp.get(ADV).on and pp.get(ADV).via == "root") implies
-    (IKS.contains(pp.get(ADV).ik) and iks.get(pp.get(ADV).ik).adv)
+    (pp.get(ADV).inv and IKS.contains(pp.get(ADV).ik) and iks.get(pp.get(ADV).ik).adv)
   // R-JOIN-2: a joiner holds a generation above the Root's only from the
   // adversary that holds a copy of its code.
   val genFromHolder = JOINERS.forall(j => {
@@ -548,7 +563,8 @@ module enrollment {
 
   val safety = and {
     intended, asSigned, oneInvite, invGen, withdrawnClosed, onePassport, keptIntro, ownEvict, acceptorChecks, claimOfGen, ppInIntro,
-    restartForgetsEp, rootOnly, advNeedsCopy, genFromHolder, queueBound, decidedOnce,
+    restartForgetsEp, closeOnlyHigher, sealedToCurrent, helloSigned, rootOnly, advNeedsCopy, genFromHolder, queueBound,
+    decidedOnce,
   }
 
   // ------------------------------------------------- non-vacuity witnesses

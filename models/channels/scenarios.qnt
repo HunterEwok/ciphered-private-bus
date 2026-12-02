@@ -21,16 +21,71 @@ module scen {
   // while it lacked the right (R-CH-13, R-CH-16, R-CH-11).
   run readRegainedTest =
     ready.then(publish(1, false)).then(recvPub("a", 1))
-      .then(rightChange("a")).then(rdRight("a"))
+      .then(rightChange("a", false)).then(srcRight("a", 1)).then(rdRight("a", 1))
       .expect(ok and rd.get("a").kid == 0 and rs(ret, "a") == Set() and rd.get("a").hiNo == 1 and rd.get("a").sub)
       .then(rotate).then(publish(1, false))
-      .then(rightChange("a")).then(rdRight("a"))
+      .then(rightChange("a", true)).then(srcRight("a", 2)).then(rdRight("a", 2))
       .expect(ok and rd.get("a").need)
       .then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 2, 2, 1))
       .expect(ok and rd.get("a").kid == 2 and not(rd.get("a").need))
       .then(recvPub("a", 2))
       .expect(ok and rs(ret, "a") == Set(2))
   run readRegainedWitnessTest = readRegainedTest.expect(not(witnessReadRegained))
+  // The reader skips the version without the right (R-MEM-5): the right is
+  // taken (version 1) and given back (version 2) while it is away, the source
+  // rotates in between, and the reader passes from version 0 to 2 in one
+  // event. It sends its key request anew although it never saw the loss, and
+  // is granted the current key (R-CH-13, R-CH-16). The mutant
+  // request_on_return_only asks only after a version without the right and
+  // leaves the reader on the old key with nothing due.
+  run reissueJumpTest =
+    ready.then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 1, 1, 1))
+      .then(publish(1, false)).then(recvPub("a", 1))
+      .then(rightChange("a", false)).then(srcRight("a", 1)).then(rotate).then(publish(1, false))
+      .then(rightChange("a", true)).then(srcRight("a", 2)).then(rdRight("a", 2))
+      .expect(ok and rd.get("a").kid == 1 and rd.get("a").need)
+      .then(request("a")).then(grantTo("a", 2)).then(recvGrant("a", 2, 2, 2))
+      .expect(ok and rd.get("a").kid == 2 and not(rd.get("a").need))
+  run reissueJumpWitnessTest = reissueJumpTest.expect(not(witnessReissueAsks))
+  run requestOnReturnOnlyProbe =
+    ready.then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 1, 1, 1))
+      .then(publish(1, false)).then(recvPub("a", 1))
+      .then(rightChange("a", false)).then(srcRight("a", 1)).then(rotate).then(publish(1, false))
+      .then(rightChange("a", true)).then(srcRight("a", 2)).then(rdRight("a", 2))
+      .expect(rd.get("a").kid == 1 and not(rd.get("a").need) and src.kid == 2)
+  // A reissue that changes only permits: the reader asks anew and the
+  // source answers with the key the reader holds; nothing rotates.
+  run permitReissueTest =
+    ready.then(rightChange("a", true)).then(srcRight("a", 1)).then(rdRight("a", 1))
+      .expect(ok and rd.get("a").need and rd.get("a").kid == 1)
+      .then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 1, 1, 1))
+      .expect(ok and rd.get("a").kid == 1 and not(rd.get("a").need) and made == 1 and not(src.mark))
+  // The reader learns its reissue before the source: its request stays
+  // pending, the source does not answer under a checkpoint where the reader
+  // has no right, and answers once it accepts the later version.
+  run readerFirstTest =
+    ready.then(rightChange("a", false)).then(srcRight("a", 1)).then(rotate)
+      .then(rightChange("a", true)).then(rdRight("a", 2)).then(request("a"))
+      .expect(ok and rd.get("a").pend == 1 and not(grantGuard("a", 1)))
+      .then(srcRight("a", 2)).then(grantTo("a", 1)).then(recvGrant("a", 2, 1, 1))
+      .expect(ok and rd.get("a").kid == 2 and rd.get("a").pend == 0)
+  // After a start the reader asks anew while it holds the read right, valid
+  // key or not (R-CH-16): a request left pending by an unprompted grant is
+  // made again, so the reader learns the fresh floor. The mutant
+  // reboot_no_request asks only without a valid key and leaves the floor
+  // stale.
+  run rebootAsksTest =
+    initWith(false).then(cfgAdd("a")).then(rotate).then(grantTo("a", 0))
+      .then(publish(1, false)).then(publish(1, false)).then(subscribe("a")).then(recvGrant("a", 1, 1, 0))
+      .then(rdReboot("a", true))
+      .expect(ok and rd.get("a").kid == 1 and rd.get("a").need and rd.get("a").pend == 0)
+      .then(request("a")).then(grantTo("a", 1)).then(recvGrant("a", 1, 2, 1))
+      .expect(ok and rd.get("a").floor == 2 and not(rd.get("a").need))
+  run rebootNoRequestProbe =
+    initWith(false).then(cfgAdd("a")).then(rotate).then(grantTo("a", 0))
+      .then(publish(1, false)).then(publish(1, false)).then(subscribe("a")).then(recvGrant("a", 1, 1, 0))
+      .then(rdReboot("a", true))
+      .expect(rd.get("a").kid == 1 and not(rd.get("a").need) and rd.get("a").floor == 1)
   // An unprompted grant does not end the key request that subscribing made
   // due: the reader still asks and learns the fresh floor (R-CH-16, N7).
   run unpromptedKeepsRequestTest =
@@ -160,3 +215,5 @@ module scenarios_probe_need_cleared_any { import scen(MUT = "need_cleared_any").
 module scenarios_probe_clear_keeps_lower { import scen(MUT = "clear_keeps_lower").* from "./scenarios" }
 module scenarios_probe_grant_keeps_old_window { import scen(MUT = "grant_keeps_old_window").* from "./scenarios" }
 module scenarios_probe_read_unchecked { import scen(MUT = "read_unchecked").* from "./scenarios" }
+module scenarios_probe_request_on_return_only { import scen(MUT = "request_on_return_only").* from "./scenarios" }
+module scenarios_probe_reboot_no_request { import scen(MUT = "reboot_no_request").* from "./scenarios" }

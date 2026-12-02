@@ -97,13 +97,14 @@ function Get-FreeDiskPercent([string]$Path) {
     return [math]::Round(100.0 * $drive.AvailableFreeSpace / $drive.TotalSize, 1)
 }
 
-function Get-ModelHash {
-    $bytes = [System.IO.File]::ReadAllBytes((Join-Path $ModelDir "$Model.qnt")) +
-             [System.IO.File]::ReadAllBytes((Join-Path $ModelDir "instances.qnt"))
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $hex = -join ($sha.ComputeHash($bytes) | ForEach-Object { $_.ToString("x2") })
-    return $hex.Substring(0, 12)
+# Code hash (code-hash.js): comments, blank lines and line endings do not
+# count, so a change of comments keeps the hash of a checked model.
+function Get-CodeHash([string[]]$Paths) {
+    $h = "$(& node (Join-Path $ModelsDir "code-hash.js") @Paths)".Trim()
+    if ($h -notmatch '^[0-9a-f]{12}$') { throw "code-hash.js failed: $h" }
+    return $h
 }
+function Get-ModelHash { return Get-CodeHash @((Join-Path $ModelDir "$Model.qnt"), (Join-Path $ModelDir "instances.qnt")) }
 
 function Format-Count([int64]$N) { return $N.ToString("N0", [System.Globalization.CultureInfo]::InvariantCulture) }
 
@@ -332,9 +333,7 @@ if ($Temporal) { $cfg += "PROPERTY q_temporalProps" }
 $viewLine = @()
 if ($View) {
     $cfg += "VIEW $($Checks.view.operator)"
-    $vsha = [System.Security.Cryptography.SHA256]::Create()
-    $vhash = (-join ($vsha.ComputeHash([System.IO.File]::ReadAllBytes((Join-Path $ModelDir $SourceFile))) |
-        ForEach-Object { $_.ToString("x2") })).Substring(0, 12)
+    $vhash = Get-CodeHash @((Join-Path $ModelDir $SourceFile))
     $viewLine = @("view: $SourceFile $vhash, operator $($Checks.view.operator)")
     Say "View $SourceFile $vhash, operator $($Checks.view.operator)"
 }

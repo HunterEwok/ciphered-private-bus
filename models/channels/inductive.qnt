@@ -25,7 +25,8 @@ module inductive {
   val FLOORS0 = 0.to(MAX_NO + BLOCK)
   val CNTS = 0.to(MAX_REQ)
   val TAGS = Set("joined", "rotateAfterRemove", "answered", "clear", "grant", "newKeyAccepted", "accept", "shrink",
-                 "lateClear", "refill", "higherSeen", "joinedOpenRead", "readGiven", "readTaken", "readRegained")
+                 "lateClear", "refill", "higherSeen", "joinedOpenRead", "readGiven", "readTaken", "readRegained",
+                 "reissueAsks")
 
   // Keys: key i has generation i, keys are made in order, and the first
   // number under each is not below the one before.
@@ -49,7 +50,7 @@ module inductive {
   def gAnyOf(gr: (int, str, int, int) -> bool, k: int, d: str): bool = FLOORS.exists(f => NONCES.exists(n => gr.get((k, d, f, n))))
 
   def indInvOf(o: bool, s: Src, sr: int -> bool, tg: str -> bool, ar: str -> bool, m: int, kg: int -> int, kf: int -> int,
-               v: str -> bool, rrs: str -> bool, rc: str -> int, c: str -> bool, ak: str -> int, j: str -> bool, p: int -> Pub,
+               v: str -> bool, rrs: str -> bool, sv: str -> int, rc: str -> int, ra: (str, int) -> bool, c: str -> bool, ak: str -> int, j: str -> bool, p: int -> Pub,
                gr: (int, str, int, int) -> bool, rq: (str, int) -> bool, rf: (str, int) -> int,
                r: str -> Rd, rt: (str, int) -> bool, b: Set[str], sn: Set[str]): bool = {
     val sf = minOf(sr, s.nextNo)
@@ -61,6 +62,11 @@ module inductive {
       // the device sets
       DEVICES.forall(d => and {
         0 <= rc.get(d), rc.get(d) <= MAX_RCH,
+        // the versions of the passport: the first one as at the start, none
+        // above the latest; the source holds one of them
+        ra.get((d, 0)) == not(NO_READ.contains(d)),
+        0.to(MAX_RCH).forall(w => w > rc.get(d) implies not(ra.get((d, w)))),
+        0 <= sv.get(d), sv.get(d) <= rc.get(d), rrs.get(d) == ra.get((d, sv.get(d))),
         // a device without the read right at the start that never had it given
         (NO_READ.contains(d) and rc.get(d) == 0) implies not(rrs.get(d)),
         (not(NO_READ.contains(d)) and rc.get(d) == 0) implies rrs.get(d),
@@ -96,11 +102,11 @@ module inductive {
         and {
           CNTS.contains(x.cnt), x.pend == 0 or (x.pend == x.cnt and rq.get((d, x.pend))),
           DEPTHS.contains(x.depth), NOS0.contains(x.hiNo), x.hiNo < s.nextNo, FLOORS0.contains(x.floor),
-          not(x.sub) implies (x == { ...NORD, srcOk: x.srcOk, rr: x.rr, cnt: x.cnt } and rs == Set()),
+          not(x.sub) implies (x == { ...NORD, srcOk: x.srcOk, rr: x.rr, pv: x.pv, cnt: x.cnt } and rs == Set()),
           not(x.srcOk) implies (x.kid == 0 and x.pend == 0 and rs == Set()),
           not(x.rr) implies (x.kid == 0 and x.pend == 0 and rs == Set()),
-          // the reader's own view of its right is one the source had
-          (rc.get(d) == 0) implies (x.rr == rrs.get(d)),
+          // the reader's own view of its right is a version the Root made
+          0 <= x.pv, x.pv <= rc.get(d), x.rr == ra.get((d, x.pv)),
           (x.sub and x.srcOk and x.rr and x.kid == 0) implies x.need,
           x.kid != 0 implies (x.kid == x.lastKid and x.floor >= kf.get(x.kid)),
           KIDS0.contains(x.lastKid), x.lastKid <= m, x.hiGen == x.lastKid,
@@ -119,7 +125,7 @@ module inductive {
       b == Set(), sn.subseteq(TAGS),
     }
   }
-  val IndInv = indInvOf(openCh, src, srcRet, toGrant, atRot, made, kidGen, kidFirst, valid, rr, rch, cfg, addKid, joined, pubs, grants,
+  val IndInv = indInvOf(openCh, src, srcRet, toGrant, atRot, made, kidGen, kidFirst, valid, rr, srcV, rch, rrAt, cfg, addKid, joined, pubs, grants,
                         reqs, reqFloor, rd, ret, broken, seen)
 
   action modelInit = init
@@ -144,6 +150,7 @@ module inductive {
   action ind_stepSrcBack = stepSrcBack
   action ind_stepRdReboot = stepRdReboot
   action ind_stepRightChange = stepRightChange
+  action ind_stepSrcRight = stepSrcRight
   action ind_stepRdRight = stepRdRight
 
   // A10 for channels: a reader of the channel with a pending key request
@@ -184,6 +191,8 @@ module inductive {
     nondet v = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet rrs = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet rc = setOfMaps(DEVICES, 0.to(MAX_RCH)).oneOf()
+    nondet sv = setOfMaps(DEVICES, 0.to(MAX_RCH)).oneOf()
+    nondet ra = setOfMaps(RRK, Set(false, true)).oneOf()
     nondet c = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet ak = setOfMaps(DEVICES, KIDS0).oneOf()
     nondet j = setOfMaps(DEVICES, Set(false, true)).oneOf()
@@ -198,6 +207,7 @@ module inductive {
     nondet xSub = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet xOk = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet xRr = setOfMaps(DEVICES, Set(false, true)).oneOf()
+    nondet xPv = setOfMaps(DEVICES, 0.to(MAX_RCH)).oneOf()
     nondet xKid = setOfMaps(DEVICES, KIDS0).oneOf()
     nondet xLast = setOfMaps(DEVICES, KIDS0).oneOf()
     nondet xHiNo = setOfMaps(DEVICES, NOS0).oneOf()
@@ -207,15 +217,15 @@ module inductive {
     nondet xCnt = setOfMaps(DEVICES, CNTS).oneOf()
     nondet xNeed = setOfMaps(DEVICES, Set(false, true)).oneOf()
     nondet xNeedGen = setOfMaps(DEVICES, KIDS0).oneOf()
-    val r = DEVICES.mapBy(d => { sub: xSub.get(d), srcOk: xOk.get(d), rr: xRr.get(d), kid: xKid.get(d), lastKid: xLast.get(d), hiGen: xLast.get(d),
+    val r = DEVICES.mapBy(d => { sub: xSub.get(d), srcOk: xOk.get(d), rr: xRr.get(d), pv: xPv.get(d), kid: xKid.get(d), lastKid: xLast.get(d), hiGen: xLast.get(d),
                                  hiNo: xHiNo.get(d), floor: xFloor.get(d), depth: xDepth.get(d), pend: xPend.get(d), cnt: xCnt.get(d),
                                  need: xNeed.get(d), needGen: xNeedGen.get(d) })
     nondet rt = setOfMaps(RETK, Set(false, true)).oneOf()
     nondet sn = TAGS.powerset().oneOf()
     all {
-      indInvOf(o, s, sr, tg, ar, m, kg, kf, v, rrs, rc, c, ak, j, p, gr, rq, rf, r, rt, Set(), sn),
+      indInvOf(o, s, sr, tg, ar, m, kg, kf, v, rrs, sv, rc, ra, c, ak, j, p, gr, rq, rf, r, rt, Set(), sn),
       openCh' = o, src' = s, srcRet' = sr, toGrant' = tg, atRot' = ar, made' = m, kidGen' = kg, kidFirst' = kf,
-      valid' = v, rr' = rrs, rch' = rc, cfg' = c, addKid' = ak, joined' = j, pubs' = p, grants' = gr, reqs' = rq, reqFloor' = rf,
+      valid' = v, rr' = rrs, srcV' = sv, rch' = rc, rrAt' = ra, cfg' = c, addKid' = ak, joined' = j, pubs' = p, grants' = gr, reqs' = rq, reqFloor' = rf,
       rd' = r, ret' = rt, broken' = Set(), seen' = sn,
     }
   }

@@ -73,6 +73,9 @@ introductions, requests and admissions from every state of `IndInv`, not only fr
 | `claimOfGen` | R-JOIN-2 | a device takes the sealing key claim only under the generation it learned |
 | `ppInIntro` | R-JOIN-10, Table 12.3 | a device takes its own passport only in an introduction, under the generation it learned |
 | `restartForgetsEp` | Table 12.1 | a reboot keeps an invitation and its generation and forgets the sealing key claim |
+| `closeOnlyHigher` | R-JOIN-2, rule 1 of B.11 | only a root change record of a higher generation closes an introduction (step monitor) |
+| `sealedToCurrent` | R-JOIN-3, R-JOIN-11 | a request enters the root device's queue only sealed to its current sealing epoch (step monitor) |
+| `helloSigned` | R-JOIN-2 | a device takes an IntroHello from the adversary only when the adversary holds a copy of its code, at every generation (step monitor) |
 | `rootOnly` | R-JOIN-5 | A1: every passport is issued by the Root |
 | `advNeedsCopy` | R-JOIN-11, N10 | the adversary's own key holds a passport only through a copy of the invitation it was admitted under |
 | `genFromHolder` | R-JOIN-2 | a joiner holds a generation above the Root's only from the adversary holding a copy of its code |
@@ -109,6 +112,8 @@ Probes, each expected to violate `safety`:
 | `code_after_member` | A member keeps forwarding on a code after its device holds a passport |
 | `no_intro_sig` | The root device does not verify the introduction key's signature |
 | `hello_no_auth` | The device takes an IntroHello the adversary makes without its code |
+| `close_any_gen` | A root change record that is not higher closes the introduction |
+| `old_epoch` | The root device takes a request sealed to a sealing epoch it has replaced |
 | `claim_any_gen` | The device takes a sealing key claim under a generation other than the one it learned |
 | `reboot_drops_invite` | A reboot ends an invitation |
 | `restart_keeps_ep` | A reboot keeps the sealing key claim |
@@ -138,8 +143,11 @@ invitation (N10) after which the device's own request can only be declined or ad
 fingerprint, a code read by the compromised member, a tampered request, sealing again after the root
 device replaces its key, an abort, a root change, eviction, one request from two members declined
 once and admitted once, the codes erased by a root change, a withdrawn invitation and a cancelled
-introduction, a reboot keeping an invitation, and an IntroHello of an older generation followed by
-the root change record.
+introduction, a reboot keeping an invitation, an IntroHello of an older generation followed by
+the root change record, an older IntroHello from the adversary holding a copy that is not counted as
+a lagging member's (`advHelloNotStaleTest`), the root device refusing to forward a withdrawn
+invitation that a lagging member still forwards (`rootRejectsWithdrawnTest`), and a device admitted by a code that reboots before it verifies its
+passport and recovers with a new code (`rebootedCodeJoinerTest`).
 
 ## Abstractions
 
@@ -193,8 +201,8 @@ What a green run of this model does and does not show:
 | R-JOIN-1 | a joiner has at most one active code; a new code cancels the previous one | `makeCode` replaces the introduction; `keptIntro` allows only this replacement |
 | R-JOIN-1 | an introduction key is one-time, of one suite; an invitation carries the algorithm | abstraction: one suite, keys named by number |
 | R-JOIN-2 | the device learns the bus from the other side: the invitation, or an IntroHello signed with the code | `hello` (code), `placeInv` (invitation) |
-| R-JOIN-2 | a higher generation closes the introduction | `closeRc`; witness `witnessClosed`; scenario `rootChangeTest` |
-| R-JOIN-3 | the request is signed by the introduction key; the body is sealed to the root device's sealing key; the member forwards it in a join request | `introSig`, `rootOk` (epoch), `forward`; scenario `resealTest` |
+| R-JOIN-2 | a higher generation closes the introduction | `closeRc`; `closeOnlyHigher`; probe `close_any_gen`; witness `witnessClosed`; scenario `rootChangeTest` |
+| R-JOIN-3 | the request is signed by the introduction key; the body is sealed to the root device's sealing key; the member forwards it in a join request | `introSig`, `rootOk` (epoch), `forward`; `sealedToCurrent`; probe `old_epoch`; scenario `resealTest` |
 | R-JOIN-4 | a passport is issued only after the owner admits on the root device; declining signs nothing and leaves the other members' entries of the key | `rootOnly`, `decidedOnce`; probes `acceptor_issues`, `admit_keeps_others`; `admit` is the only issuing step, `decline` signs nothing; scenario `twoAcceptorsTest` |
 | R-JOIN-5 | no sequence of messages without a Root signature makes a member; an acceptor cannot issue a passport | `rootOnly`; probe `acceptor_issues` |
 | R-JOIN-6 | for a code, the root device admits only the key whose fingerprint the owner gave | `intended`; probe `no_fingerprint_compare`; scenario `codeReadByAdversaryTest` |
@@ -203,9 +211,9 @@ What a green run of this model does and does not show:
 | R-JOIN-9 | an invitation is listed open, withdrawn by the owner, closed by the admission; none is open after a root change | `invite`, `cancelInv`, `admit`, `rootChange`; `oneInvite`, `invGen`, `withdrawnClosed`; probes `keep_invite`, `withdraw_keeps`, `old_invite`; scenarios `invitationTest`, `copiedInvitationTest`, `withdrawTest` |
 | R-JOIN-10 | the device keeps its introduction through aborts and NotFound, seals again to a newer claim, sends again, and erases the introduction when its own passport verifies; the application may cancel it | `abort`, `claim`, `sendReq`, `deliverPp`, `cancelIntro`; `keptIntro`, `ppInIntro`; probes `close_on_abort`, `pp_any`; `Progress`; probe `no_reseal_ind` |
 | R-JOIN-10 | a reboot ends a code and keeps an invitation with its generation; the claim is not kept | `restart`; `keptIntro`, `restartForgetsEp`; probes `reboot_drops_invite`, `restart_keeps_ep`; scenario `restartInviteTest` |
-| R-JOIN-2 | the device takes an IntroHello only signed with its code, and the claim only under the generation it learned | `hello`, `claim`; `genFromHolder`, `claimOfGen`; probes `hello_no_auth`, `claim_any_gen` |
+| R-JOIN-2 | the device takes an IntroHello only signed with its code, and the claim only under the generation it learned | `hello`, `claim`; `helloSigned`, `genFromHolder`, `claimOfGen`; probes `hello_no_auth`, `claim_any_gen` |
 | R-JOIN-11 | the member checks the generation, the introduction key's signature, and that it holds the introduction; the root device checks both signatures | `accChecks`, `accOk`, `rootOk`, `devSig`; `acceptorChecks`, `asSigned`, `advNeedsCopy`; probes `acc_unchecked`, `sig_key_only`, `no_intro_sig`; scenario `tamperTest` |
-| R-MEM-12, rule 3 of B.11 | a root change erases the codes a member holds; a member drops a code once it holds the passport of its device | `rootChange`, `accOk`; `acceptorChecks`; probes `rc_keeps_code`, `code_after_member`; scenario `rootChangeCodeTest` |
+| R-MEM-12, rule 3 of B.11 | a root change erases the codes a member holds; a member that holds the passport of a code's device forwards no request of the code and still answers its IntroHello | `rootChange`, `accOk`, `hello`; `acceptorChecks`; probes `rc_keeps_code`, `code_after_member`; scenarios `rootChangeCodeTest`, `rebootedCodeJoinerTest` |
 | N10 | a copy of an invitation can be admitted in place of the device it was meant for | witness `witnessCopyAdmitted`; scenario `copiedInvitationTest` |
 
 ## Inductive invariant

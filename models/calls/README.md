@@ -226,17 +226,24 @@ that is not idempotent consumed the nonce of its first body; a commander with a 
 nonce, has made as many retries as it has bodies after the first, and, while it may still retry after
 a newer claim, its latest body is sealed to an epoch not above the one it knows.
 
-`Progress` (A10) is stated with the guards the actions themselves use: an honest commander's call in
-flight always has a helpful input. Waiting for a nonce, the target answers it (`answerOk`) and the
-answer is taken (`learnOk`). If the latest body carries the nonce of its slot and the target can open
-it, the body is consumed and leaves a reply to be sent; if the body is sealed to an epoch the target no
-longer keeps and the call may still be retried, the refusal with the claim of the current epoch is
-taken, whether or not the claim reached the commander first, and makes it retry. An idempotent call
-that met a mismatch it may retry on is retried (`mismatchRetry`). A reply sent to one of its bodies is
-taken and ends the call (`replyOk`). A call in flight at the previous "reset nonces" event ends at the
-next one, so no call stays in flight for good. The probes `probe_no_reply_ind`,
-`probe_no_epoch_retry_ind`, `probe_strict_epoch_ind`, `probe_keep_in_flight_ind`, `probe_no_answer_ind`,
-`probe_no_mismatch_retry_ind` and `probe_reply_dropped_ind` break it.
+`Progress` (A10): an honest commander's call in flight always has a helpful input. Each conjunct
+names a situation of the call by what the commander and the target hold, not by the guards of the
+actions that move it on, and states that those actions are enabled together with the facts their
+guards need that only `IndInv` gives: the latest body was sent, the slot holds a nonce of the
+commander's own, of this era, not yet used, a retry is still allowed because the latest body counts the
+retries made, and a reply is to a body that was sent and consumed. Waiting for a nonce, the target
+answers (`answerOk`), the answer is taken (`learnOk`), and the nonce in the slot is one the target will
+accept. If the latest body carries the nonce of its slot and the target can open it, the body is
+consumed and leaves a reply to be sent. If it carries the slot's nonce and is sealed to an epoch the
+target no longer keeps, an automatic call not yet retried for the epoch is refused with the claim of
+the current epoch, which is taken, whether or not the claim reached the commander first, and makes it
+retry. If it carries another nonce than the slot's, an idempotent automatic call not yet retried for a
+mismatch is refused with the slot's nonce in the open, the target making a slot when there is none,
+and is retried (`mismatchRetry`). A reply pending or sent for one of its bodies while the commander is
+valid is sent (`targetReply`) and taken, which ends the call (`replyOk`). A call in flight at the
+previous "reset nonces" event ends at the next one, so no call stays in flight for good. The probes
+`probe_no_reply_ind`, `probe_no_epoch_retry_ind`, `probe_strict_epoch_ind`, `probe_keep_in_flight_ind`,
+`probe_no_answer_ind`, `probe_no_mismatch_retry_ind` and `probe_reply_dropped_ind` break it.
 
 `indInit` draws every variable one key and one field at a time, so no powerset of records is built.
 

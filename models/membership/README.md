@@ -83,7 +83,7 @@ is taken (the variable `broken`).
 | `rootHonest` | rule 9, rule 10 | honest checkpoints never overlap and never make an illegal slot change |
 | `revokedForever` | P5 | a slot revoked at or below a node's honest checkpoint is revoked there |
 | `cacheValid` | rule 1, rule 8 | a node caches only the passport its entry names, one per slot |
-| `convergence` | A7 | two nodes that processed the same records hold the same target |
+| `convergence` | A7 | two nodes that processed the same records of an honest Root hold the same target |
 
 `Progress` (A10) is checked as "the inductive invariant implies Progress": a node behind the last
 checkpoint its Root signed always has a helpful input (that checkpoint, or a page of it it lacks),
@@ -94,11 +94,14 @@ and taking it lowers a rank that is 0 only when the node holds it.
 - **Rule 0 (amendments 4 and 6).** The Root never accepts a checkpoint. At the root device, a
   checkpoint of its generation above the last number the Root signed is foreign: the Root persists
   "halted", signs one checkpoint without a change (its last one's table and slot count, previous =
-  its last, number = the larger of the foreign number and its next one) and halts its node with
-  the pair, an ordinary proof of rule 10'. A power loss after "halted" or after the signature is
+  its last, number = the larger of the foreign number plus one and its next one) and halts its node
+  with the pair, an ordinary proof of rule 10' (i): its number differs from the foreign one, so the
+  two bodies differ even when the foreign one has no change, and its range contains the foreign
+  number. Checkpoints are compared on their signed fields only. A power loss after "halted" or after the signature is
   finished by the next arrival; the Root signs at most one such checkpoint. If its node is already
   halted by rule 10', the Root only persists "halted". Scenarios `rootSeesThiefTest`,
-  `rootSeesLowerThiefTest`, `rootStopPowerLossTest`; probe `root_adopts`.
+  `rootSeesLowerThiefTest`, `rootStopPowerLossTest`, `sameBodyThiefTest`; probes `root_adopts`,
+  `proof_at_n`.
 - **Acceptance of the target is a state condition (amendment 5).** The target is accepted in the
   first event after which the node holds every page of it: when the target is set or rises, when a
   page is taken, and when rule 3 accepts a checkpoint. A target whose table equals the held one is
@@ -113,11 +116,15 @@ Root restored from an older state) halts when the first honest checkpoint H = (h
 it has hp <= t: the ranges overlap, or H names t as its previous one with another chain. When the
 node has skipped an honest number in (t, h), only the slot entries are compared, and the fork is
 not noticed when T changed only the invitations, or changed only slots whose version and "last
-changed" in H are both above T's: one honest change of the slot after tp suffices when T kept the
+changed" in H are both above T's: one honest change of the slot after t suffices when T kept the
 version, two when T raised it. Always noticed: a revocation, a higher slot count, an equal version
-with other content, a lower version. The node then holds the honest table. The order of arrival
-does not matter: a node that holds H and is shown T compares the two whole tables, as a node that
-holds T does when it accepts H (scenario `lowerForkTest`, probe `no_lower_check`). Scenarios `inviteForkLag1Test`, `inviteForkLag2Test`, `slotTwiceLag2Test`.
+with other content, a lower version. The node then holds the honest table. A node that holds H
+and is shown the lower T compares only T's frame, which carries its slot count and its one change
+but not its table: a higher slot count, or a change of one slot that an honest Root cannot make
+after T's entry, halts it (scenario `lowerForkTest`, probe `no_lower_check`); the whole tables are
+compared only when a target is accepted. Whether the node notices T may therefore depend on the
+order in which T and H reach it; this lies inside N4, so A7 (`convergence`) is checked for the
+records of an honest Root, and the instances with the root-key thief check every other property. Scenarios `inviteForkLag1Test`, `inviteForkLag2Test`, `slotTwiceLag2Test`.
 
 A restored Root halts by rule 0 as soon as it is shown a newer checkpoint of its key, in every
 order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopyMeetsLowerTest`.
@@ -137,8 +144,10 @@ order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopy
   without a passport of its own device), `admit_twice` (a device gets a second valid slot), `restart_keeps_cache`,
   `keep_cache_on_gen` (the cache survives a generation change), `no_lower_check` (a lower
   checkpoint is not compared for a fork), `unhalt` (a second proof lifts a halt), `sign_same_no`
-  (the Root signs twice under one number). `ignore_ver`, `skip_impossible` and `no_lower_check` are
-  found by fixed scenarios (`oldPassportProbe`, `revivedByPagesProbe`, `noLowerCheckProbe`) that pass
+  (the Root signs twice under one number), `proof_at_n` (the Root's proof checkpoint takes the
+  foreign number, so it may be the foreign record itself). `ignore_ver`, `skip_impossible`,
+  `no_lower_check` and `proof_at_n` are found by fixed scenarios (`oldPassportProbe`,
+  `revivedByPagesProbe`, `noLowerCheckProbe`, `proofAtNProbe`) that pass
   under the defect and fail on the model; the others by the simulator.
 - Witnesses, each a behaviour that must be reachable: `witnessAccept`, `witnessHalt`,
   `witnessRootChanged`, `witnessBurn`, `witnessObtained` (a target obtained by pages),

@@ -276,7 +276,7 @@ module relay {
       .union(if (not(d.ok)) Set("refused") else Set())
       .union(if (not(d.ok) and not(d.late) and memberOk) Set("busRefused") else Set())
       .union(if (not(d.ok) and d.late and d.fits) Set("lateRefused") else Set())
-      .union(if (not(d.ok) and memberOk and largest(d.s, m, z) == m and use(d.s, m) == 0 and above(d.s, m, z, m))
+      .union(if (not(d.ok) and not(d.late) and memberOk and largest(d.s, m, z) == m and use(d.s, m) == 0 and above(d.s, m, z, m))
              Set("onlyIncoming") else Set())
   }
 
@@ -318,6 +318,8 @@ module relay {
     // the evictions happen only if the object is stored
     val applied = d.ok or MUTANT == "refuse_after_evict"
     val bad2 = bad.union(if (applied) evictBad(s1, d, k, o.size, k._1 == "j") else Set())
+      // R-REL-4: a replacing object enters the quota step with its predecessor freed
+      .union(if (s1.get(k).on) Set("replaceFrees") else Set())
       .union(if (not(d.ok) and applied and gone(st, d.s) != Set()) Set("refusedNothing") else Set())
     // the mutant arr_reuse stores without advancing the arrival counter
     val a2 = if (MUTANT == "arr_reuse") arr else arr + 1
@@ -693,6 +695,8 @@ module relay {
   // R-REL-3: a key request is deleted once a grant with its nonce has been
   // forwarded.
   val reqDeleted = not(broken.contains("reqDeleted"))
+  // R-REL-4: an object that replaces its predecessor frees it first.
+  val replaceFrees = not(broken.contains("replaceFrees"))
   // R-REL-12: no chunk over a link that does not carry streams.
   val streamLinks = not(broken.contains("streamLinks"))
   // R-REL-8: a live chunk only from the link of its source; an unsigned
@@ -703,7 +707,7 @@ module relay {
   val safety = and {
     onlyVerified, nothingTransient, servedOnlyGranted, revokedPurged, stoppedPurged, unlistedEmpty, quotasHold, fairShare,
     evictOrder, oneVictim, newestKept, joinsOnly, refusedNothing, latestGrant, proofKept, oldGenGone, floorPurge, evictsOnlyOwn,
-    retentionHolds, relayFloor, reqDeleted, streamLinks, liveFromSource, unsignedFromSender,
+    retentionHolds, relayFloor, reqDeleted, streamLinks, liveFromSource, unsignedFromSender, replaceFrees,
   }
 
   // ------------------------------------------------- non-vacuity witnesses

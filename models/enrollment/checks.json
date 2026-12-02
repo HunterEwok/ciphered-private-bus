@@ -25,7 +25,9 @@
     "restart_keeps_ep",
     "pp_any",
     "no_bound",
-    "admit_keeps_others"
+    "admit_keeps_others",
+    "close_any_gen",
+    "old_epoch"
   ],
   "witnesses": [
     "witnessAdmittedCode",

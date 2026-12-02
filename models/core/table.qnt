@@ -99,7 +99,6 @@ module table {
     ("Call", "Halted") -> Set("R-CALL-13"),
     ("Reply", "NoBus") -> Set(),
     ("Reply", "NotMember") -> Set(),
-    ("Reply", "Member") -> Set("R-CALL-10", "R-CALL-9", "R-REL-8"),
     ("Reply", "Halted") -> Set(),
     ("Refusal", "NoBus") -> Set(),
     ("Refusal", "NotMember") -> Set(),
@@ -135,7 +134,7 @@ module table {
     ("ChanChunk", "Halted") -> Set("R-MEM-9"),
     ("TimeReset", "NoBus") -> Set("R-API-2", "R-ARC-7", "R-JOIN-10", "R-JOIN-3"),
     ("TimeReset", "NotMember") -> Set("R-ARC-7", "R-CALL-8", "R-KEY-10", "R-MEM-3", "R-MEM-5", "R-REL-1"),
-    ("TimeReset", "Member") -> Set("R-ARC-7", "R-CALL-8", "R-CH-16", "R-JOIN-8", "R-MEM-18", "R-MEM-5", "R-REL-1", "R-STR-12", "R-STR-5"),
+    ("TimeReset", "Member") -> Set("R-ARC-7", "R-CALL-8", "R-CH-16", "R-MEM-18", "R-MEM-5", "R-REL-1", "R-STR-12", "R-STR-5"),
     ("TimeReset", "Halted") -> Set("R-ARC-7", "R-CALL-8", "R-REL-1"),
     ("TimeRotate", "NoBus") -> Set("R-KEY-5"),
     ("TimeRotate", "NotMember") -> Set("R-KEY-5"),
@@ -169,6 +168,7 @@ module table {
   )
 
   pure val ABSTRACT: (str, str) -> str = Map(
+    ("Reply", "Member") -> "a reply that opens a stream opens it without checking that a link toward the target carries streams (R-STR-7); the streams model checks that reaction",
     ("RetainedRead", "NoBus") -> "the retained store is abstracted: a start says only whether it kept anything",
     ("RetainedRead", "NotMember") -> "the retained store is abstracted: a start says only whether it kept anything",
     ("RetainedRead", "Member") -> "the retained store is abstracted: a start says only whether it kept anything",

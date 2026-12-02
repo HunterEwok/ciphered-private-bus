@@ -51,7 +51,9 @@
     "reopen_live",
     "close_keeps_high",
     "send_without_streams",
-    "answer_unchecked"
+    "answer_unchecked",
+    "open_depth0",
+    "take_unretained"
   ],
   "witnesses": [
     "witnessOpened",
@@ -74,7 +76,9 @@
     "witnessNotFoundHint",
     "witnessRequestLost",
     "witnessLiveRdReboot",
-    "witnessLiveRedelivered"
+    "witnessLiveRedelivered",
+    "witnessOpenRefusedDepth0",
+    "witnessHeldSurvives"
   ],
   "scenarioProbes": {
     "amount_unchecked": "amountUncheckedProbe",

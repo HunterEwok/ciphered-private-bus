@@ -29,6 +29,8 @@ module probe_no_end_on_mark { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO =
 module probe_live_no_verify { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "live_no_verify").* from "./streams" }
 module probe_live_any_source { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "live_any_source").* from "./streams" }
 module probe_accept_depth0 { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "accept_depth0").* from "./streams" }
+module probe_open_depth0 { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "open_depth0").* from "./streams" }
+module probe_take_unretained { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "take_unretained").* from "./streams" }
 module probe_relay_unrequested { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "relay_unrequested").* from "./streams" }
 module probe_relay_no_verify { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "relay_no_verify").* from "./streams" }
 module probe_serve_incomplete { import streams(MAX_ST = 2, MAX_CALLS = 3, MAX_NO = 4, MAX_CR = 2, MAX_EV = 3, CNT = 3, WIN = 2, MUTANT = "serve_incomplete").* from "./streams" }

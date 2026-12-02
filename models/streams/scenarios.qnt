@@ -69,7 +69,7 @@ module scen {
   // A live stream: a stale chunk is dropped, a made-up one rejected; after
   // the mark the source sends only "end", which closes the reader's stream.
   run liveTest =
-    initWith(true, true).then(liveOpen).then(liveTake(true)).then(liveSend(false)).then(liveSend(false))
+    initWith(true, true).then(liveOpen).then(liveAccept).then(liveTake(true)).then(liveSend(false)).then(liveSend(false))
       .then(liveRecv(2, true, true)).then(liveRecv(1, true, true)).then(liveRecv(3, false, true))
       .expect(ok and rHigh == 2 and rHeld == 2)
       .then(liveMark).expect(ok and not(lOpen) and lSent.get(3) == 2).then(liveRecv(3, true, true))
@@ -118,16 +118,39 @@ module scen {
   // A reader that takes the stream anew, after a close or after a reboot,
   // accepts again a chunk it accepted before, as the numbers start anew on
   // every take (N13).
-  action liveGotOne = initWith(true, true).then(liveOpen).then(liveTake(true)).then(liveSend(false)).then(liveRecv(1, true, true))
+  action liveGotOne = initWith(true, true).then(liveOpen).then(liveAccept).then(liveTake(true)).then(liveSend(false)).then(liveRecv(1, true, true))
   run liveRetakeTest =
     liveGotOne.then(liveClose).then(liveTake(true)).then(liveRecv(1, true, true))
       .expect(ok and rHold and rHigh == 1 and seen.contains("liveRedelivered"))
   run liveRetakeRebootTest =
-    liveGotOne.then(liveRdReboot).then(liveTake(true)).then(liveRecv(1, true, true))
+    liveGotOne.then(liveRdReboot).then(liveTake(true)).fail()
+  run liveRetakeRebootRefillTest =
+    liveGotOne.then(liveRdReboot).then(liveAccept).then(liveTake(true)).then(liveRecv(1, true, true))
       .expect(ok and rHold and rHigh == 1 and seen.contains("liveRedelivered"))
-  run liveRedeliveredWitnessTest = liveRetakeRebootTest.expect(not(witnessLiveRedelivered))
+  run liveRedeliveredWitnessTest = liveRetakeRebootRefillTest.expect(not(witnessLiveRedelivered))
+  // A live stream opens only with depth 1 or more: depth 0 is refused and
+  // changes nothing (R-STR-8).
+  run liveOpenDepth0Test =
+    initWith(true, true).then(liveOpenAt(0)).expect(ok and not(lOpen) and not(lUsed) and op == NOOP)
+      .then(liveOpenAt(1)).expect(ok and lOpen and op.d == 1)
+  run openRefusedWitnessTest = liveOpenDepth0Test.expect(not(witnessOpenRefusedDepth0))
+  // The reader takes the stream only while it retains the opening
+  // publication: not before accepting it, not after it left the window,
+  // nor after a start until it is accepted again; once it left the window
+  // it is never accepted again (R-STR-9, R-CH-9).
+  run liveTakeUnacceptedTest = initWith(true, true).then(liveOpen).then(liveTake(true)).fail()
+  run liveTakeAfterLeaveTest = initWith(true, true).then(liveOpen).then(liveAccept).then(liveLeave).then(liveTake(true)).fail()
+  run liveAcceptAfterLeaveTest = initWith(true, true).then(liveOpen).then(liveAccept).then(liveLeave).then(liveAccept).fail()
+  // A held stream stays open when its opening publication leaves the
+  // window; it closes only by R-STR-10, and is not taken again.
+  run liveHeldSurvivesTest =
+    initWith(true, true).then(liveOpen).then(liveAccept).then(liveTake(true)).then(liveLeave)
+      .expect(ok and rHold and op.below).then(liveSend(false)).then(liveRecv(1, true, true)).expect(ok and rHigh == 1)
+      .then(liveClose).then(liveTake(true)).fail()
+  run heldSurvivesWitnessTest =
+    initWith(true, true).then(liveOpen).then(liveAccept).then(liveTake(true)).then(liveLeave).expect(not(witnessHeldSurvives))
   run liveRebootTest =
-    initWith(true, true).then(liveOpen).then(liveTake(true)).then(liveSend(false)).then(liveRecv(1, true, true))
+    initWith(true, true).then(liveOpen).then(liveAccept).then(liveTake(true)).then(liveSend(false)).then(liveRecv(1, true, true))
       .then(liveRdReboot).expect(ok and not(rHold) and rHigh == 0 and rHeld == 0)
   // A reboot of the source ends its live stream for good, even before a
   // chunk was sent.

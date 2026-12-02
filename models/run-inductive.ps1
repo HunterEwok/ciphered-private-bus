@@ -143,6 +143,12 @@ if (-not $jar) {
     if (-not $jar) { throw "apalache.jar $apalache not found under $($env:QUINT_HOME)" }
 }
 
+# A step branch is checked through its alias "ind_<branch>" when the
+# inductive file defines one (the alias may group several actions), else by
+# its own name.
+$IndText = Get-Content (Join-Path $ModelDir $File) -Raw
+function Get-StepAction([string]$S) { if ($IndText -match "(?m)^\s*action\s+ind_$S\b") { return "ind_$S" } return $S }
+
 # The checks. Each is (name, init, step, invariant, steps, instance).
 if ($Checks.jobs) {
     # A section that lists its checks itself ("jobs": name, init, step,
@@ -159,12 +165,12 @@ if ($Checks.jobs) {
 $jobs = @(, @("init implies IndInv", "modelInit", "modelStep", "IndInv", 0, $Main))
 if ($Split) {
     foreach ($s in $Checks.steps) {
-        $jobs += , @(("IndInv and {0} imply IndInv" -f ($s -replace '^step', '')), "indInit", $s, "IndInv", 1, $Main)
+        $jobs += , @(("IndInv and {0} imply IndInv" -f ($s -replace '^step', '')), "indInit", (Get-StepAction $s), "IndInv", 1, $Main)
     }
     # Branches the instance never enables ("disabledSteps"): the check passes
     # when no state of IndInv enables the branch.
     foreach ($s in @($Checks.disabledSteps)) {
-        if ($s) { $jobs += , @(("{0} has no transition from IndInv" -f ($s -replace '^step', '')), "indInit", $s, "IndInv", 1, $Main, "disabled") }
+        if ($s) { $jobs += , @(("{0} has no transition from IndInv" -f ($s -replace '^step', '')), "indInit", (Get-StepAction $s), "IndInv", 1, $Main, "disabled") }
     }
 } else {
     $jobs += , @("IndInv and step imply IndInv", "indInit", "modelStep", "IndInv", 1, $Main)
@@ -173,7 +179,7 @@ $jobs += , @("IndInv implies safety", "indInit", "modelStep", $SafetyInv, 0, $Ma
 # Probes whose defect breaks IndInv after one step of a branch
 # ("stepProbes": probe instance and step); each passes when violated.
 foreach ($p in @($Checks.stepProbes)) {
-    if ($p) { $jobs += , @(("{0} breaks IndInv in {1}" -f $p.probe, ($p.step -replace '^step', '')), "indInit", $p.step, "IndInv", 1, $p.probe, "violated") }
+    if ($p) { $jobs += , @(("{0} breaks IndInv in {1}" -f $p.probe, ($p.step -replace '^step', '')), "indInit", (Get-StepAction $p.step), "IndInv", 1, $p.probe, "violated") }
 }
 # Probes whose defect breaks Progress ("progressProbes": probe instances);
 # each passes when "IndInv implies Progress" is violated.
@@ -196,7 +202,7 @@ if ($Only.Count -gt 0) {
     $picked = @()
     $known = @()
     foreach ($j in $jobs) {
-        if ($Checks.jobs) { $key = $j[0] } elseif ($j.Count -gt 6 -and $j[6] -eq "violated") { $key = $j[5] } elseif ($j[0] -like "init *") { $key = "init" } elseif ($j[3] -eq $SafetyInv) { $key = "safety" } elseif ($j[3] -ne "IndInv") { $key = $j[3] } else { $key = $j[2] -replace '^step', '' }
+        if ($Checks.jobs) { $key = $j[0] } elseif ($j.Count -gt 6 -and $j[6] -eq "violated") { $key = $j[5] } elseif ($j[0] -like "init *") { $key = "init" } elseif ($j[3] -eq $SafetyInv) { $key = "safety" } elseif ($j[3] -ne "IndInv") { $key = $j[3] } else { $key = $j[2] -replace '^(ind_)?step', '' }
         $known += $key
         if ($Only -contains $key) { $picked += , $j }
     }
@@ -256,7 +262,7 @@ function Get-FreePort {
 function Start-Check([int]$Index, [int]$Slot) {
     $j = $jobs[$Index]
     $p = Get-FreePort
-    $tag = "{0:d2}-{1}" -f ($Index + 1), ($j[2] -replace '^step', '')
+    $tag = "{0:d2}-{1}" -f ($Index + 1), ($j[2] -replace '^(ind_)?step', '')
     $serverLog = Join-Path $RunDir "$tag-server.log"
     $sargs = $compat + @("-Xmx${heapGb}g", "-jar", "`"$($jar.FullName)`"", "server", "--port=$p")
     $server = Start-Process -FilePath $Java -ArgumentList $sargs -WorkingDirectory $RunDir -PassThru -NoNewWindow `

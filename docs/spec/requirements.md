@@ -271,7 +271,7 @@ specification.
 | N10 | An introduction is a bearer secret until the owner confirms. Whoever holds a copy of an invitation can ask to be admitted in place of the device it was meant for; the bus cannot tell a copy from the original. The root device shows the owner every request before anything is signed. Whoever reads a pairing code before the intended member can take the device into a bus of its own; that admits nobody to the owner's bus, and the device reports to its application the identifier of the bus it joined. |
 | N11 | A valid member can send, and repeat what others sent, as fast as its links allow. What it can occupy is bounded: at a relay by its quota (R-REL-4), at a reader by the channels that reader subscribed to (R-CH-17), at a target by one nonce slot (R-CALL-7), at a source by one grant for each key request it is shown (R-CH-16). The bus does not limit its rate; the remedy is revocation. |
 | N12 | Rights have no expiry. The bus has no clock (R-ARC-10), so a right holds until the Root revokes the device or reissues its passport. An application that wants a right to end at a certain time revokes it at that time. |
-| N13 | A node keeps the highest accepted chunk number of a live channel stream only while it holds the stream (R-STR-9). A reader that takes the stream anew, after it closed the stream or after a start, can be given authentic chunks of that stream that it was given before, in increasing order of their numbers. This is possible only while the reader accepts the opening publication: for a publication of depth 0 until the next start of the core, otherwise while the publication is at or above the floor (R-CH-9). The bus has no clock (R-ARC-10) and does not bound the age of a chunk. |
+| N13 | A node keeps the highest accepted chunk number of a live channel stream only while it holds the stream (R-STR-9). A reader that takes the stream anew, after it closed the stream or after a start, can be given authentic chunks of that stream that it was given before, in increasing order of their numbers. This is possible only while the reader retains the opening publication; after a start that lost the store, it accepts that publication again only while its number is at or above the floor (R-CH-9). The bus has no clock (R-ARC-10) and does not bound the age of a chunk. |
 
 ## 4. Architecture
 
@@ -1604,14 +1604,17 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > (R-MEM-19). Chunk numbers start at 1 and increase by one. A chunk with its header and signature fits
 > in one frame. The stream key and the stream secret are made before the opening publication: the
 > source can therefore prepare the chunks of a stored stream before the header that counts them
-> exists.
+> exists. The opening publication of a channel stream, live or stored, has depth 1 or more: the
+> source's core refuses to open a stream with depth 0, with a result code.
 > *Serves:* P1, P2. *Verified by:* Tamarin, vectors.
 > *Follows from:* A5, A6, C4.
 
 > **R-STR-9.** A node keeps the state of a live channel stream only after its application has taken
-> the stream named in an opening publication it accepted; the number of streams a node holds is
-> bounded by its memory, and taking one beyond it is refused with a result code, as is taking one when
-> no link to the source or to a relay carries streams. A chunk of a stream the node does not hold is
+> the stream named in an opening publication it retains (R-CH-9); the number of streams a node holds
+> is bounded by its memory, and taking one beyond it is refused with a result code, as is taking a
+> stream whose opening publication the node does not retain, and taking one when no link to the source
+> or to a relay carries streams. A stream the node holds does not depend on its opening publication
+> staying retained: it closes only by R-STR-10. A chunk of a stream the node does not hold is
 > dropped and changes no state. For a stream it holds, the node MUST accept a chunk only if its number
 > is greater than the highest accepted one, the signature verifies under the stream key, and the
 > source is a valid member with the publish right (R-CH-13); it verifies the signature before it
@@ -1638,8 +1641,8 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 
 > **R-STR-11.** A relay forwards the chunks of a live channel stream as R-REL-8 states, over links
 > with streams (R-REL-12), and stores none of them. It forwards them without verifying, as it forwards
-> a call (R-REL-2): the opening publication of a live stream need not be retained, so a relay cannot
-> count on holding the stream key. A chunk that a relay or the network altered or made up is rejected
+> a call (R-REL-2): a relay may hold fewer publications of the channel than the depth (R-CH-10), so
+> it cannot count on holding the opening publication and its stream key. A chunk that a relay or the network altered or made up is rejected
 > by every reader (R-STR-9).
 > *Serves:* P15. *Verified by:* relay model, relay test.
 > *Follows from:* A4.
@@ -2051,8 +2054,8 @@ Table 12.2. Operations of the local interface.
 | Member | Learn the members: ask the links for every passport that the pages of the checkpoint name | R-MEM-7 |
 | Member | Begin a stored stream on an own channel, write to it in pieces of any size, complete it, or abandon it | R-STR-12 |
 | Member | Fetch any range of chunks of a stored stream; take the delivered chunks; cancel the fetch | R-STR-12 |
-| Member | Open a live channel stream on an own channel, write a chunk to it, end it | R-STR-8, R-STR-10 |
-| Member | Take a live channel stream named in an opening publication, take the chunks delivered from it with their numbers, release it | R-STR-9 |
+| Member | Open a live channel stream on an own channel, with a depth of 1 or more, write a chunk to it, end it | R-STR-8, R-STR-10 |
+| Member | Take a live channel stream named in an opening publication it retains, take the chunks delivered from it with their numbers, release it | R-STR-9 |
 | Member | Register an action handler | R-CALL-11 |
 | Member | Invoke an action, with a flag stating whether it is idempotent and optionally a request for a stream with the mode of each direction and the initial credit | R-CALL-3, R-CALL-4, R-CALL-13 |
 | Member | Reply to a call with a result code, an optional message and data, and, if it opens the requested stream, the initial credit | R-CALL-10, R-STR-4 |

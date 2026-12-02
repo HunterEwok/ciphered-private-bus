@@ -28,7 +28,7 @@ module inductive {
                  "endClosed", "accepted", "replaced", "credited", "linkDown", "idleClosed", "halt", "rootChange",
                  "peerInvalid", "reboot", "marked", "liveEnded", "liveAccepted", "liveReplaced", "relayServed", "fetched",
                  "fetchDone", "fetchEnded", "linkLost", "replyNoStreams", "liveRdReboot", "notFoundHint", "requestLost",
-                 "liveRedelivered")
+                 "liveRedelivered", "openRefusedDepth0", "opAccepted", "opLeft", "heldSurvives")
 
   // A side of a call stream: closed is the empty side; an open one has its
   // fields in range, and in an ordered receive direction what waits for the
@@ -47,7 +47,7 @@ module inductive {
   def indInvOf(sd: (str, int) -> Side, r: int, pe: int -> bool, nk: int, ca: int -> CallR, dn: int -> bool,
                re: int -> ReplyR, ch: (str, int, int) -> Chunk, l: str -> bool, h: str -> bool, g: str -> bool, e: int,
                lo: bool, ln: int, lm: bool, ls: int -> int, la: int -> bool, rh: bool, rhi: int, rhe: int,
-               rg: int -> bool, lu: bool, sp: bool, sh: int -> bool, hp: bool, hh: int -> bool, hr: int -> bool, sv: bool,
+               rg: int -> bool, lu: bool, o: Op, sp: bool, sh: int -> bool, hp: bool, hh: int -> bool, hr: int -> bool, sv: bool,
                fr: int -> bool, fg: int -> bool, fn: int, fo: bool, b: Set[str], sn: Set[str]): bool = and {
     // call streams: types
     TK.forall(x => sideOk(sd.get(x))),
@@ -87,6 +87,9 @@ module inductive {
     // live channel stream: types; no data chunk is sent after the mark
     NEXTS.contains(ln), NOS0.contains(rhi), NOS0.contains(rhe), lo implies ln <= MAX_NO,
     (lo or ln > 1) implies lu, lm implies not(lo), not(rh) implies (rhi == 0 and rhe == 0),
+    // the live opening publication: depth 1 once opened, retained only if
+    // opened and not below the floor
+    if (lu) o.d == 1 else o == NOOP, o.ret implies not(o.below),
     NOS.forall(n => Set(0, 1, 2).contains(ls.get(n)) and ((la.get(n) and ls.get(n) != 0) implies (lm and ls.get(n) == 2))),
     // stored channel stream: the relay's chunks go with the publication
     FNEXTS.contains(fn),
@@ -95,7 +98,7 @@ module inductive {
     b == Set(), sn.subseteq(TAGS),
   }
   val IndInv = indInvOf(side, res, pend, nextK, calls, done, replies, chunks, lnk, halted, gone, ev, lOpen, lNext, lMarked, lSent,
-                        lAfter, rHold, rHigh, rHeld, rGot, lUsed, sPub, sHas, hPub, hHas, hReq, served, fReq, fGot, fNext, fOn,
+                        lAfter, rHold, rHigh, rHeld, rGot, lUsed, op, sPub, sHas, hPub, hHas, hReq, served, fReq, fGot, fNext, fOn,
                         broken, seen)
 
   action modelInit = init
@@ -173,6 +176,10 @@ module inductive {
     nondet rhe = NOS0.oneOf()
     nondet rg = setOfMaps(NOS, Set(false, true)).oneOf()
     nondet lu = Set(false, true).oneOf()
+    nondet od = DEPTHS.oneOf()
+    nondet ort = Set(false, true).oneOf()
+    nondet obl = Set(false, true).oneOf()
+    val o = { d: od, ret: ort, below: obl }
     nondet sp = Set(false, true).oneOf()
     nondet sh = setOfMaps(CHS, Set(false, true)).oneOf()
     nondet hp = Set(false, true).oneOf()
@@ -185,11 +192,11 @@ module inductive {
     nondet fo = Set(false, true).oneOf()
     nondet sn = TAGS.powerset().oneOf()
     all {
-      indInvOf(sd, r, pe, nk, ca, dn, re, ch, l, h, g, e, lo, ln, lm, ls, la, rh, rhi, rhe, rg, lu, sp, sh, hp, hh, hr, sv, fr, fg,
+      indInvOf(sd, r, pe, nk, ca, dn, re, ch, l, h, g, e, lo, ln, lm, ls, la, rh, rhi, rhe, rg, lu, o, sp, sh, hp, hh, hr, sv, fr, fg,
                fn, fo, Set(), sn),
       side' = sd, res' = r, pend' = pe, nextK' = nk, calls' = ca, done' = dn, replies' = re, chunks' = ch, lnk' = l,
       halted' = h, gone' = g, ev' = e, lOpen' = lo, lNext' = ln, lMarked' = lm, lSent' = ls, lAfter' = la, rHold' = rh, rHigh' = rhi,
-      rHeld' = rhe, rGot' = rg, lUsed' = lu, sPub' = sp, sHas' = sh, hPub' = hp, hHas' = hh, hReq' = hr, served' = sv, fReq' = fr,
+      rHeld' = rhe, rGot' = rg, lUsed' = lu, op' = o, sPub' = sp, sHas' = sh, hPub' = hp, hHas' = hh, hReq' = hr, served' = sv, fReq' = fr,
       fGot' = fg, fNext' = fn, fOn' = fo, broken' = Set(), seen' = sn,
     }
   }

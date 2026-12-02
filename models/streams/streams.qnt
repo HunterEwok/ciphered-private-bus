@@ -62,6 +62,9 @@ module streams {
   val KS = 1.to(MAX_CALLS)
   val NOS = 1.to(MAX_NO)
   val NOS0 = 0.to(MAX_NO)
+  // depths of a live opening publication: 0 is refused (R-STR-8), and 1
+  // stands for any depth of 1 or more
+  val DEPTHS = Set(0, 1)
   val CRS = 0.to(MAX_CR)
   val CRS1 = 1.to(MAX_CR)    // an initial credit of an ordered direction is at least 1 (B.6)
   val CHS = 1.to(CNT)
@@ -89,6 +92,11 @@ module streams {
   type ReplyR = { code: int, sid: int, tc: int }
   pure val NOREPLY: ReplyR = { code: 0, sid: 0, tc: 0 }
   type Chunk = { sent: bool, kind: int, amt: int }
+  // The opening publication of the live stream: its depth (0 before the
+  // source opens the stream), whether the reader retains it in the window
+  // of the channel (R-CH-9), and whether it is below the reader's floor, so
+  // that it is never accepted again.
+  type Op = { d: int, ret: bool, below: bool }
   pure val NOCHUNK: Chunk = { sent: false, kind: 1, amt: 0 }
 
   // ----------------------------------------------------------------- variables
@@ -116,6 +124,7 @@ module streams {
   var rHigh: int
   var rHeld: int                   // accepted chunk not taken: its number, 0 for none
   var rGot: int -> bool            // ghost: chunks the reader accepted
+  var op: Op                       // the live opening publication at the reader
   // stored channel stream
   var sPub: bool                   // the opening publication exists, with the count
   var sHas: int -> bool            // the source holds the chunk (it made it)
@@ -132,6 +141,8 @@ module streams {
   var broken: Set[str]
   var seen: Set[str]
 
+  val NOOP: Op = { d: 0, ret: false, below: false }
+
   // ------------------------------------------------------------------ helpers
   def openCount(p: str): int = SIDS.filter(s => side.get((p, s)).open).size()
   // The commander has a free place for a call that requests a stream: its
@@ -147,7 +158,7 @@ module streams {
     side' = sd, res' = r, pend' = pe, nextK' = nk, calls' = ca, done' = dn, replies' = re, chunks' = ch, lnk' = l,
     halted' = h, gone' = g, ev' = e,
     lOpen' = lOpen, lNext' = lNext, lMarked' = lMarked, lSent' = lSent, lAfter' = lAfter, rHold' = rHold, rHigh' = rHigh,
-    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed,
+    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed, op' = op,
     sPub' = sPub, sHas' = sHas, hPub' = hPub, hHas' = hHas, hReq' = hReq, served' = served, fReq' = fReq, fGot' = fGot,
     fNext' = fNext, fOn' = fOn,
     broken' = broken.union(bad), seen' = seen.union(tags),
@@ -155,9 +166,12 @@ module streams {
   action sideStep(sd: (str, int) -> Side, ch: (str, int, int) -> Chunk, bad: Set[str], tags: Set[str]): bool =
     commitCall(sd, res, pend, nextK, calls, done, replies, ch, lnk, halted, gone, ev, bad, tags)
   action commitLive2(lo: bool, ln: int, lm: bool, ls: int -> int, la: int -> bool, rh: bool, rhi: int, rhe: int,
-                     rg: int -> bool, lu: bool, bad: Set[str], tags: Set[str]): bool = all {
+                     rg: int -> bool, lu: bool, bad: Set[str], tags: Set[str]): bool =
+    commitLiveOp(lo, ln, lm, ls, la, rh, rhi, rhe, rg, lu, op, bad, tags)
+  action commitLiveOp(lo: bool, ln: int, lm: bool, ls: int -> int, la: int -> bool, rh: bool, rhi: int, rhe: int,
+                      rg: int -> bool, lu: bool, o: Op, bad: Set[str], tags: Set[str]): bool = all {
     lOpen' = lo, lNext' = ln, lMarked' = lm, lSent' = ls, lAfter' = la, rHold' = rh, rHigh' = rhi, rHeld' = rhe, rGot' = rg,
-    lUsed' = lu,
+    lUsed' = lu, op' = o,
     side' = side, res' = res, pend' = pend, nextK' = nextK, calls' = calls, done' = done, replies' = replies,
     chunks' = chunks, lnk' = lnk, halted' = halted, gone' = gone, ev' = ev,
     sPub' = sPub, sHas' = sHas, hPub' = hPub, hHas' = hHas, hReq' = hReq, served' = served, fReq' = fReq, fGot' = fGot,
@@ -173,7 +187,7 @@ module streams {
     side' = side, res' = res, pend' = pend, nextK' = nextK, calls' = calls, done' = done, replies' = replies,
     chunks' = chunks, lnk' = lnk, halted' = halted, gone' = gone, ev' = ev,
     lOpen' = lOpen, lNext' = lNext, lMarked' = lMarked, lSent' = lSent, lAfter' = lAfter, rHold' = rHold, rHigh' = rHigh,
-    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed,
+    rHeld' = rHeld, rGot' = rGot, lUsed' = lUsed, op' = op,
     broken' = broken.union(bad), seen' = seen.union(tags),
   }
 
@@ -183,7 +197,7 @@ module streams {
     done' = KS.mapBy(k => false), replies' = KS.mapBy(k => NOREPLY), chunks' = CK.mapBy(x => NOCHUNK),
     lnk' = Map("C" -> lc, "T" -> lt), halted' = Map("C" -> false, "T" -> false), gone' = Map("C" -> false, "T" -> false), ev' = 0,
     lOpen' = false, lNext' = 1, lMarked' = false, lSent' = NOS.mapBy(n => 0), lAfter' = NOS.mapBy(n => false),
-    rHold' = false, rHigh' = 0, rHeld' = 0, rGot' = NOS.mapBy(n => false), lUsed' = false,
+    rHold' = false, rHigh' = 0, rHeld' = 0, rGot' = NOS.mapBy(n => false), lUsed' = false, op' = NOOP,
     sPub' = false, sHas' = CHS.mapBy(n => false), hPub' = false, hHas' = CHS.mapBy(n => false),
     hReq' = CHS.mapBy(n => false), served' = false, fReq' = CHS.mapBy(n => false), fGot' = CHS.mapBy(n => false),
     fNext' = 1, fOn' = false,
@@ -406,11 +420,34 @@ module streams {
 
   // ======================================================= live channel stream
   // The source opens a live stream with an opening publication (R-STR-8),
-  // once: after a reboot of the source it is over (R-STR-10).
-  action liveOpen: bool = all {
-    not(lOpen), lNext == 1, not(lMarked), not(lUsed) or MUTANT == "reopen_live",
-    commitLive2(true, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, true,
-      if (lUsed) Set("liveOnce") else Set(), Set()),
+  // once: after a reboot of the source it is over (R-STR-10). The opening
+  // publication has depth 1 or more: the core refuses depth 0 with a result
+  // code and changes nothing (R-STR-8).
+  action liveOpenAt(d: int): bool = all {
+    not(lOpen), lNext == 1, not(lMarked), not(lUsed) or MUTANT == "reopen_live", DEPTHS.contains(d),
+    if (d == 0 and MUTANT != "open_depth0")
+      commitLive2(lOpen, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, lUsed, Set(), Set("openRefusedDepth0"))
+    else
+      commitLiveOp(true, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, true, { ...NOOP, d: d },
+        Set().union(if (lUsed) Set("liveOnce") else Set()).union(if (d == 0) Set("openDepth") else Set()), Set()),
+  }
+  action liveOpen: bool = liveOpenAt(1)
+  // The reader accepts the opening publication, as a new one or, after a
+  // start lost its store, as a missing one: only while its number is at or
+  // above the floor (R-CH-9). A publication of depth 0 is never retained and
+  // its acceptance raises the floor above it (R-CH-10).
+  action liveAccept: bool = all {
+    lUsed, not(op.ret), not(op.below),
+    commitLiveOp(lOpen, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, lUsed,
+      if (op.d == 0) { ...op, below: true } else { ...op, ret: true }, Set(), Set("opAccepted")),
+  }
+  // Newer publications of the channel push the opening publication out of
+  // the window: the floor rises above it and it is never accepted again
+  // (R-CH-9). A stream the reader holds stays open (R-STR-9).
+  action liveLeave: bool = all {
+    lUsed, not(op.below),
+    commitLiveOp(lOpen, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, lUsed, { ...op, ret: false, below: true },
+      Set(), Set("opLeft").union(if (rHold) Set("heldSurvives") else Set())),
   }
   // The source sends a data chunk, or the signed "end" chunk, which ends
   // the stream. When the channel is marked for a new key it ends every live
@@ -436,13 +473,16 @@ module streams {
     commitLive(false, lNext, lMarked, lSent, lAfter, rHold, rHigh, rHeld, rGot, Set(), Set()),
   }
   // The reader's application takes the stream named in the opening
-  // publication it accepted, when a link to the source or a relay carries
+  // publication it retains, when a link to the source or a relay carries
   // streams (R-STR-9). Taking is an act of the application, never a
   // reaction of the core; a stream may be taken again after any close,
-  // "end" included, since closing discards all of its state.
+  // "end" included, since closing discards all of its state, as long as the
+  // opening publication is retained. The mutant take_unretained takes it
+  // after the publication left the window.
   action liveTake(streamsLink: bool): bool = all {
-    not(rHold), lNext > 1 or lOpen, streamsLink,
-    commitLive(lOpen, lNext, lMarked, lSent, lAfter, true, rHigh, 0, rGot, Set(), Set()),
+    not(rHold), lNext > 1 or lOpen, streamsLink, op.ret or (MUTANT == "take_unretained" and lUsed),
+    commitLive(lOpen, lNext, lMarked, lSent, lAfter, true, rHigh, 0, rGot,
+      if (op.ret) Set() else Set("takeRetained"), Set()),
   }
   // A chunk reaches the reader: genuine or made up by a relay or the
   // network. It accepts only a genuine chunk with a number above the highest
@@ -486,9 +526,9 @@ module streams {
   // A reboot of the reader: no live stream state survives it (R-CORE-6,
   // Table 12.1).
   action liveRdReboot: bool = all {
-    rHold or rHigh != 0,
-    commitLive2(lOpen, lNext, lMarked, lSent, lAfter, false, if (MUTANT == "close_keeps_high") rHigh else 0, 0, rGot, lUsed,
-      Set(), Set("liveRdReboot")),
+    rHold or rHigh != 0 or op.ret,
+    commitLiveOp(lOpen, lNext, lMarked, lSent, lAfter, false, if (MUTANT == "close_keeps_high") rHigh else 0, 0, rGot, lUsed,
+      { ...op, ret: false }, Set(), Set("liveRdReboot")),
   }
 
   // ===================================================== stored channel stream
@@ -642,7 +682,7 @@ module streams {
     nondet what = Set("halt", "rootChange", "peerInvalid", "reboot").oneOf()
     closeAll(p, what)
   }
-  action stepLiveOpen = liveOpen
+  action stepLiveOpen = any { nondet d = DEPTHS.oneOf() liveOpenAt(d), liveAccept, liveLeave }
   action stepLiveSend = nondet e = Set(false, true).oneOf() liveSend(e)
   action stepLiveMark = liveMark
   action stepLiveSrcReboot = liveSrcReboot
@@ -737,6 +777,10 @@ module streams {
   // source opens its live stream once.
   val liveEndCloses = not(broken.contains("liveEndCloses"))
   val liveOnce = not(broken.contains("liveOnce"))
+  // R-STR-8: a live stream is opened only with depth 1 or more. R-STR-9: the
+  // reader takes a stream only while it retains its opening publication.
+  val openDepth = not(broken.contains("openDepth"))
+  val takeRetained = not(broken.contains("takeRetained"))
   // R-STR-9, R-CORE-6: a reader keeps live stream state only while it holds
   // the stream.
   val liveForgets = not(rHold) implies (rHigh == 0 and rHeld == 0)
@@ -768,7 +812,7 @@ module streams {
   val safety = and {
     withinLimit, openKeepsStreams, streamsCarried, chunkBinding, orderedInOrder, lossyIncreasing, noLossyCredit,
     creditRespected, breakCloses, endCloses, lastForEnd, orderedNoLoss, bufferBound, resetOnlyIdle, eventCloses, callsEnd,
-    haltCloses, invalidCloses, chunkNumbersUnique, endOnMark, liveEndCloses, liveOnce, liveForgets, liveGenuine,
+    haltCloses, invalidCloses, chunkNumbersUnique, endOnMark, liveEndCloses, liveOnce, openDepth, takeRetained, liveForgets, liveGenuine,
     liveFromValid, liveNewer, depthNonZero, storedFromStreams, relayStoresVerified, servedComplete, chunksWithPub, fetchVerified,
     windowBound, fetchOrdered, hintOnly, chunkGetChecked,
   }
@@ -795,4 +839,6 @@ module streams {
   val witnessRequestLost = not(seen.contains("requestLost"))
   val witnessLiveRdReboot = not(seen.contains("liveRdReboot"))
   val witnessLiveRedelivered = not(seen.contains("liveRedelivered"))
+  val witnessOpenRefusedDepth0 = not(seen.contains("openRefusedDepth0"))
+  val witnessHeldSurvives = not(seen.contains("heldSurvives"))
 }

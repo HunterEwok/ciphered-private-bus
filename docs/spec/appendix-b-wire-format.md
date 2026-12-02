@@ -577,7 +577,7 @@ A triple `[header, content, sig]`, signed by the source, label `cpb publication 
 | 8 | `commit` | bstr(32) | 35 | |
 | 9 | `depth` | uint | ≤ 4 | 0..1024 |
 | 10 | `chunks` | uint | ≤ 6 | Optional: the publication opens a stored stream of this many chunks, 1..2^31 - 1 (R-STR-12). A publication with this field and `depth` = 0, or with this field and without field 11, is rejected |
-| 11 | `stream_key` | SuiteKey | 70 | Optional: the publication opens a channel stream, and this is the public half of its stream key (R-STR-8) |
+| 11 | `stream_key` | SuiteKey | 70 | Optional: the publication opens a channel stream, and this is the public half of its stream key (R-STR-8). A publication with this field and `depth` = 0 is rejected |
 
 `content` is the ChaCha20-Poly1305 ciphertext with an all-zero nonce and associated data
 `SHA-256(encode(header))`. The plaintext:

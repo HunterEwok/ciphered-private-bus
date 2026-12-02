@@ -1241,8 +1241,8 @@ distinguishes channels by it but does not know which channel it is.
 > data that opens no stream clears the channel: a recipient that accepts it deletes the retained
 > publications of the channel with lower numbers and raises the floor to its number. The clearing
 > publication itself is retained like any other, and the source applies the same to what it retains
-> itself. A publication of depth 0 without data that opens no stream is delivered as an empty
-> publication and clears nothing. A holder serves retained publications in number order (R-CH-11), so
+> itself. A publication of depth 0 without data is delivered as an empty publication and clears
+> nothing. A holder serves retained publications in number order (R-CH-11), so
 > a reader that receives publications which a later one clears ends in the same state as a reader that
 > was connected all along. A relay does not know that a publication clears, because the absence of
 > data is inside the ciphertext, and it does not need to: it retains by depth alone.
@@ -1605,7 +1605,8 @@ long as they retain the opening publication, and a reader fetches the chunks it 
 > in one frame. The stream key and the stream secret are made before the opening publication: the
 > source can therefore prepare the chunks of a stored stream before the header that counts them
 > exists. The opening publication of a channel stream, live or stored, has depth 1 or more: the
-> source's core refuses to open a stream with depth 0, with a result code.
+> source's core refuses to open a stream with depth 0, with a result code, and a publication of depth
+> 0 that carries a stream key is rejected as malformed (Appendix B, Section B.5).
 > *Serves:* P1, P2. *Verified by:* Tamarin, vectors.
 > *Follows from:* A5, A6, C4.
 

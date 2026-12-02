@@ -90,7 +90,8 @@
     "deliver_any": "deliverAnyProbe",
     "notfound_ends": "notfoundEndsProbe",
     "open_on_reply": "openOnReplyProbe",
-    "lossy_credit": "lossyCreditProbe"
+    "lossy_credit": "lossyCreditProbe",
+    "live_stale": "liveStaleProbe"
   },
   "scenarioWitnesses": {
     "witnessReplaced": "replacedWitnessTest",
@@ -98,7 +99,8 @@
     "witnessReplyNoStreams": "replyNoStreamsWitnessTest",
     "witnessNotFoundHint": "notFoundWitnessTest",
     "witnessRequestLost": "requestLostWitnessTest",
-    "witnessLiveRedelivered": "liveRedeliveredWitnessTest"
+    "witnessLiveRedelivered": "liveRedeliveredWitnessTest",
+    "witnessLiveReplaced": "liveReplacedWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",

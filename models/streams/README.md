@@ -137,7 +137,7 @@ Probes, each expected to violate `safety`:
 | `linkdown_keeps` | "Link down" leaves streams open |
 | `rc_keeps` | A root change leaves the node's streams open |
 | `keep_reserved` | A halt leaves the commander's call in flight and its place reserved (scenario `keepReservedProbe`) |
-| `live_stale` | A reader accepts a live chunk with a number not above the highest accepted |
+| `live_stale` | A reader accepts a live chunk with a number not above the highest accepted (scenario `liveStaleProbe`) |
 | `store_without_streams` | The relay accepts a stored stream's opening publication on a link without streams |
 | `lossy_credit` | A credit chunk for a lossy direction is accepted (scenario `lossyCreditProbe`) |
 | `open_on_reply` | The commander opens its side on a reply that arrives after its link came back without streams (scenario `openOnReplyProbe`) |
@@ -150,10 +150,10 @@ Probes, each expected to violate `safety`:
 | `notfound_ends` | A NotFound for a chunk ends the fetch (scenario `notfoundEndsProbe`) |
 
 `witnessReplaced`, `witnessFetchDone`, `witnessReplyNoStreams`, `witnessNotFoundHint`,
-`witnessRequestLost` and `witnessLiveRedelivered` need a specific sequence and are shown by the
-scenarios `replacedWitnessTest`,
+`witnessRequestLost`, `witnessLiveRedelivered` and `witnessLiveReplaced` need a specific sequence
+and are shown by the scenarios `replacedWitnessTest`,
 `fetchDoneWitnessTest`, `replyNoStreamsWitnessTest`, `notFoundWitnessTest`,
-`requestLostWitnessTest` and `liveRedeliveredWitnessTest`; the scenarios `openRefusedWitnessTest`
+`requestLostWitnessTest`, `liveRedeliveredWitnessTest` and `liveReplacedWitnessTest`; the scenarios `openRefusedWitnessTest`
 and `heldSurvivesWitnessTest` show two more. The
 fixed scenarios in [`scenarios.qnt`](scenarios.qnt) show ordered data accepted in order with a
 repeat dropped; a skip closing the stream; credit granted as the application takes data; lossy data

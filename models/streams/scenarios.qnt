@@ -127,6 +127,9 @@ module scen {
   run liveRetakeRebootRefillTest =
     liveGotOne.then(liveRdReboot).then(liveAccept).then(liveTake(true)).then(liveRecv(1, true, true))
       .expect(ok and rHold and rHigh == 1 and seen.contains("liveRedelivered"))
+  run liveReplacedWitnessTest = liveGotOne.then(liveSend(false)).then(liveRecv(2, true, true)).expect(not(witnessLiveReplaced))
+  // A reader that accepts a chunk at or below the highest accepted number.
+  run liveStaleProbe = liveGotOne.then(liveRecv(1, true, true)).expect(not(liveNewer))
   run liveRedeliveredWitnessTest = liveRetakeRebootRefillTest.expect(not(witnessLiveRedelivered))
   // A live stream opens only with depth 1 or more: depth 0 is refused and
   // changes nothing (R-STR-8).
@@ -207,5 +210,6 @@ module scenarios_probe_no_credit_check { import scen(MUT = "no_credit_check").* 
 module scenarios_probe_ordered_replace { import scen(MUT = "ordered_replace").* from "./scenarios" }
 module scenarios_probe_deliver_any { import scen(MUT = "deliver_any").* from "./scenarios" }
 module scenarios_probe_notfound_ends { import scen(MUT = "notfound_ends").* from "./scenarios" }
+module scenarios_probe_live_stale { import scen(MUT = "live_stale").* from "./scenarios" }
 module scenarios_probe_open_on_reply { import scen(MUT = "open_on_reply").* from "./scenarios" }
 module scenarios_probe_lossy_credit { import scen(MUT = "lossy_credit").* from "./scenarios" }

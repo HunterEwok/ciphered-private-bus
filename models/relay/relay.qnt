@@ -157,12 +157,15 @@ module relay {
   // requests for a join request.
   pure def cand(s: (str, int, int) -> Obj, x: int, joins: bool, k: (str, int, int)): bool =
     s.get(k).on and payer(k) == x and (not(joins) or k._1 == "j")
-  // The next victim among member x's objects, or NOKEY if it has none.
-  pure def victim(s: (str, int, int) -> Obj, x: int, joins: bool): (str, int, int) =
-    SL.fold(NOKEY, (b, k) =>
-      if (not(cand(s, x, joins, k))) b
-      else if (b == NOKEY) k
-      else if (evictsFirst(s, k, b)) k else b)
+  // Member x's objects without its next victim, the first candidate in the
+  // order the relay applies (the store unchanged if x has no candidate). The
+  // order is total on candidates, so at most one is first. Written per slot,
+  // so that no step of a solver holds a victim as a symbolic key.
+  pure def firstBy(s: (str, int, int) -> Obj, x: int, joins: bool, k: (str, int, int)): bool =
+    cand(s, x, joins, k) and SL.forall(y => not(cand(s, x, joins, y)) or y == k or evictsFirst(s, k, y))
+  pure def evictFirst(s: (str, int, int) -> Obj, x: int, joins: bool): (str, int, int) -> Obj =
+    SL.mapBy(k => if (firstBy(s, x, joins, k)) NOOBJ else s.get(k))
+  pure def hasCand(s: (str, int, int) -> Obj, x: int, joins: bool): bool = SL.exists(k => cand(s, x, joins, k))
   // k is the first of member x's candidates in the order of rule 2.
   pure def isFirst(s: (str, int, int) -> Obj, x: int, joins: bool, k: (str, int, int)): bool =
     cand(s, x, joins, k) and SL.forall(y => not(cand(s, x, joins, y)) or y == k or before(s, k, y))
@@ -184,9 +187,9 @@ module relay {
   pure def memberStep(s: (str, int, int) -> Obj, m: int, z: int, joins: bool): (str, int, int) -> Obj =
     if (use(s, m) + z <= MEMBER_BYTES or MUTANT == "member_no_evict") s
     else {
-      val v = victim(s, m, joins)
-      val w = if (MUTANT == "evict_other" and not(joins)) victim(s, if (m == 1) 2 else 1, false) else NOKEY
-      if (w != NOKEY) s.set(w, NOOBJ) else if (v == NOKEY) s else s.set(v, NOOBJ)
+      val o = if (m == 1) 2 else 1
+      if (MUTANT == "evict_other" and not(joins) and hasCand(s, o, false)) evictFirst(s, o, false)
+      else evictFirst(s, m, joins)
     }
   // Rule 3: while the bus is over its limit, the member that occupies the
   // most loses its objects in the full order, as long as it is above the
@@ -198,8 +201,7 @@ module relay {
     if (total(s) + z <= BUS_BYTES or MUTANT == "refuse_early") s
     else {
       val l = if (MUTANT == "unfair") oldestSrc(s) else largest(s, m, z)
-      val v = if (l == 0) NOKEY else victim(s, l, joins and l == m and MUTANT != "join_bus_any")
-      if ((above(s, m, z, l) or MUTANT == "unfair") and v != NOKEY) s.set(v, NOOBJ) else s
+      if (above(s, m, z, l) or MUTANT == "unfair") evictFirst(s, l, joins and l == m and MUTANT != "join_bus_any") else s
     }
   // The whole quota step for the incoming object k of size z, decided before
   // anything changes (rules 2 and 3). Two victims per rule are enough: every

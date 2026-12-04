@@ -560,6 +560,21 @@ module lenr {
       .then(lk(deliverIr("b", "r", 3))).expect(ok)
       .expect(nodes.get("r").jq.filter(j => j.acc.dev == "r").map(j => j.req.ik) == Set(2, 3))
 
+  // E5 (open): the codes an acceptor holds expire together at its second
+  // reset; the enrollment model drops one code per step.
+  run codesExpireTest =
+    linkInitAction
+      .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" }))).expect(ok)
+      .then(lk(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))).expect(ok)
+      .expect(nodes.get("r").codes.size() == 2)
+      .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "TimeReset" })))
+      .expect(nodes.get("r").codes == Set())
+      .expect(not(ok))
+
   // Probe no_fingerprint: the owner names another device's fingerprint for
   // a pairing code and the Root admits the request anyway. Caught (E8): the
   // projection reads the fingerprint from the core's ghost fp.
@@ -661,6 +676,26 @@ module link_enr_scen_probe_no_fingerprint {
               L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "no_fingerprint", E_QJ = 2, E_MAX_EP = 4,
+              L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
+              L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
+              L_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2")).* from "./link_enrollment"
+}
+
+module link_enr_scen_probe_erased_epoch {
+  import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "erased_epoch", E_QJ = 2, E_MAX_EP = 4,
+              L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
+              L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
+              L_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2")).* from "./link_enrollment"
+}
+
+module link_enr_scen_probe_shared_queue {
+  import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "shared_queue", E_QJ = 2, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
               L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
               L_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2")).* from "./link_enrollment"

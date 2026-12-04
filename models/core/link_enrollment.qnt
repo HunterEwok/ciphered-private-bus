@@ -314,10 +314,8 @@ module lenr {
       else if (ropP.kind == "admit" and kname(ropP.key) == k and rik != 0) {
         val asInv = E::asInvOf(prev.iks.get(rik), g)
         { on: true, pres: presName(ropP.key, ropP.pres), name: k, ik: rik, inv: asInv,
-          // OPEN (E8): the core keeps no record of the fingerprint the owner
-          // named (it is checked when the owner gives the admission and not
-          // stored), so the projection takes the admitted key's own
-          fp: if (asInv) "" else k, via: "root" }
+          // the key whose fingerprint the owner gave (the core's ghost fp)
+          fp: if (asInv) "" else kname(ropP.fp), via: "root" }
       }
       else E::NOPP
     })
@@ -378,6 +376,11 @@ module lenr {
   action lk(a: bool): bool = all { a, ePrev' = proj, ropPrev' = rootOp(nodes), ePrev2' = ePrev, madeMem' = made, repPrev' = repOf(nodes) }
 
   // ------------------------------------------------------------ scenarios
+  // Scenario helper: deliver an introduction request for code ik.
+  action deliverIr(src: str, dst: str, ik: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "IntroRequest" and f.m.ir.ik == ik)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "IntroRequest", peer: src, m: f.m }) }
+  }
   // Scenario helper: deliver a checkpoint that lists invitation ik.
   action deliverCpInv(src: str, dst: str, ik: int): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Checkpoint" and f.m.cp.inv.contains(ik))
@@ -416,8 +419,8 @@ module lenr {
       .then(lk(deliver("r", "a", "Passport"))).expect(ok)
       .expect(proj.dv.get("a1").mem)
 
-  // E2 (open): the root device keeps a request sealed to a sealing epoch it
-  // has replaced.
+  // E2: the root device refuses a request sealed to a sealing epoch whose
+  // key it no longer holds.
   run oldEpochTest =
     linkInitAction
       .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" }))).expect(ok)
@@ -436,9 +439,8 @@ module lenr {
       .then(lk(take("a", { ...I, row: "TimeReset" }))).expect(ok)
       .then(lk(take("r", { ...I, row: "TimeRotate" }))).expect(ok)
       .expect(nodes.get("r").ep == 2)
-      .then(lk(deliver("a", "r", "IntroRequest")))
-      .expect(nodes.get("r").jq != Set())
-      .expect(not(ok))
+      .then(lk(deliver("a", "r", "IntroRequest"))).expect(ok)
+      .expect(nodes.get("r").jq == Set())
 
   // A device is introduced by an invitation of the root device and admitted
   // without a fingerprint.
@@ -474,11 +476,9 @@ module lenr {
       .then(lk(deliver("r", "a", "Passport"))).expect(ok)
       .expect(proj.dv.get("a1").mem)
 
-  // E1 (open): the same introduction request reaches the Root through two
+  // E1: the same introduction request reaches the Root through two
   // acceptors, the root device itself and the member a; the Root keeps one
-  // entry per (code, device key), so the request through a replaces the one
-  // through the root device. The enrollment model keeps one entry per
-  // acceptor.
+  // entry per acceptor, as the enrollment model does.
   run sharedQueueTest =
     pairingTest
       .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))).expect(ok)
@@ -509,14 +509,12 @@ module lenr {
       .then(lk(deliver("a", "b", "LinkInit"))).expect(ok)
       .then(lk(deliver("b", "a", "LinkReply"))).expect(ok)
       .then(lk(deliver("b", "a", "IntroRequest"))).expect(ok)
-      .then(lk(deliver("a", "r", "JoinRequest")))
-      .expect(nodes.get("r").jq.filter(j => j.req.key.dev == "b").map(j => j.acc.dev) == Set("a"))
-      .expect(not(ok))
+      .then(lk(deliver("a", "r", "JoinRequest"))).expect(ok)
+      .expect(nodes.get("r").jq.filter(j => j.req.key.dev == "b").map(j => j.acc.dev) == Set("a", "r"))
 
-  // E1, second half (open): the Root's queue has no bound per acceptor. Two
-  // devices introduced by invitations reach the Root through the root
-  // device; with QJ = 1 (instance link_enr_scen_qj1) the enrollment model
-  // keeps one entry of that acceptor, the core keeps both.
+  // E1, the bound: three requests reach the Root through the root device
+  // (QJ = 2): the third evicts the oldest one of that acceptor, in the core
+  // as in the enrollment model.
   run queueBoundTest =
     linkInitAction
       .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" }))).expect(ok)
@@ -547,13 +545,24 @@ module lenr {
       .then(lk(deliverX("b", "r", "Get", 4))).expect(ok)
       .then(lk(deliver("r", "b", "SealClaim"))).expect(ok)
       .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
-      .then(lk(deliver("b", "r", "IntroRequest")))
+      .then(lk(deliver("b", "r", "IntroRequest"))).expect(ok)
       .expect(nodes.get("r").jq.filter(j => j.acc.dev == "r").size() == 2)
-      .expect(if (E_QJ == 1) not(ok) else ok)
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 3 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "takeInvite", ik: 3, v: 10, s: 1 }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 6))).expect(ok)
+      .then(lk(deliver("r", "b", "BusKeys"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 4))).expect(ok)
+      .then(lk(deliver("r", "b", "SealClaim"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliverIr("b", "r", 3))).expect(ok)
+      .expect(nodes.get("r").jq.filter(j => j.acc.dev == "r").map(j => j.req.ik) == Set(2, 3))
 
   // Probe no_fingerprint: the owner names another device's fingerprint for
-  // a pairing code and the Root admits the request anyway. OPEN (E8): not
-  // caught, the fingerprint is not in the core's state.
+  // a pairing code and the Root admits the request anyway. Caught (E8): the
+  // projection reads the fingerprint from the core's ghost fp.
   run noFingerprintProbe =
     linkInitAction
       .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" })))
@@ -575,7 +584,7 @@ module lenr {
       .then(lk(take("r", { ...I, row: "KeyResult" })))
       .expect(issued.exists(x => x.key.dev == "a"))
       .expect(proj.pp.get("a1").on)
-      .expect(ok)
+      .expect(not(ok))
 
   // E7: a Root that has not learned the owner's root change signs an
   // invitation of the old generation; it admits only into the old
@@ -640,7 +649,7 @@ module link_enr_tiny {
 module link_enr_scen {
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
               L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
-              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+              L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", E_QJ = 2, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
               L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
@@ -650,19 +659,8 @@ module link_enr_scen {
 module link_enr_scen_probe_no_fingerprint {
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
               L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
-              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+              L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "no_fingerprint", E_QJ = 2, E_MAX_EP = 4,
-              L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
-              L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
-              L_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2")).* from "./link_enrollment"
-}
-
-// Scenario queueBoundTest: one entry per acceptor (QJ = 1).
-module link_enr_scen_qj1 {
-  import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
-              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
-              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", E_QJ = 1, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
               L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
               L_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2")).* from "./link_enrollment"

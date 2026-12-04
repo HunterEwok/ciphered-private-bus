@@ -166,20 +166,31 @@ module lscen {
     else Set({ ...x, nodes: x.nodes.set(d, M::store(o.n)), hps: if (o.hp != M::NOHP) x.hps.union(Set(o.hp)) else x.hps })
   pure def mPool(x: MS): Set[M::Cp] =
     x.hist.keys().map(k => x.hist.get(k)).union(x.tpool.keys().map(k => x.tpool.get(k))).filter(c => c.f != 0)
-  pure def mDeliveries(x: MS, d: str): Set[MS] =
+  // the deliveries of node d by the kind of object (a checkpoint, a page, a
+  // passport, a root change record, a halt proof)
+  pure def mDelCp(x: MS, d: str): Set[MS] =
     val a = mv(x, d)
     val cps = mPool(x).filter(c => M::isIn(x.hist, x.tpool, c) and not(M::isForeign(x.nodes, x.roots, d, c)))
-    val byCp = cps.fold(Set(), (acc, c) =>
+    cps.fold(Set(), (acc, c) =>
       val o = M::onCheckpoint(a, c)
       val missed = not(M::isHalted(a)) and c.gen == a.gen and c.v == a.rv and M::forkWithRule(a, c, true) and not(M::isHalted(o.n))
       if (missed) acc else acc.union(mCommit(x, d, o)))
-    val byPage = mPool(x).fold(Set(), (acc, c) =>
+  pure def mDelPage(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    mPool(x).fold(Set(), (acc, c) =>
       M::pageNos(c).fold(acc, (acc2, k) => acc2.union(mCommit(x, d, M::onPage(a, M::pageOf(c, k))))))
-    val byPp = mPool(x).fold(Set(), (acc, c) =>
+  pure def mDelPp(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    mPool(x).fold(Set(), (acc, c) =>
       M::SLOTSET.filter(s => c.tab.get(s).pp != M::NOPP).fold(acc, (acc2, s) => acc2.union(mCommit(x, d, M::onPassport(d, a, c.tab.get(s).pp)))))
-    val byRc = x.rcs.fold(Set(), (acc, r) => acc.union(mCommit(x, d, M::onRootChange(a, r))))
-    val byHp = x.hps.fold(Set(), (acc, h) => acc.union(mCommit(x, d, M::onHaltProof(a, h))))
-    byCp.union(byPage).union(byPp).union(byRc).union(byHp)
+  pure def mDelRc(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    x.rcs.fold(Set(), (acc, r) => acc.union(mCommit(x, d, M::onRootChange(a, r))))
+  pure def mDelHp(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    x.hps.fold(Set(), (acc, h) => acc.union(mCommit(x, d, M::onHaltProof(a, h))))
+  pure def mDeliveries(x: MS, d: str): Set[MS] =
+    mDelCp(x, d).union(mDelPage(x, d)).union(mDelPp(x, d)).union(mDelRc(x, d)).union(mDelHp(x, d))
   pure def mRestart(x: MS, d: str): Set[MS] =
     val a = mv(x, d)
     val rt = x.roots.get(a.gen)
@@ -348,6 +359,23 @@ module lscen {
   pure def oblPp(x: MS, y: MS, fs: Set[Frame]): bool =
     x == y or fs.filter(f => f.m.t == "Passport" and DEVICES.contains(f.dst)).exists(f =>
       M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(x, m, pPp(f.m.pp)).contains(y)))
+  // The obligations of the branches are written out per branch by
+  // make_link_obligations.py: a frame of kind K (delivered, sent by the
+  // adversary, or sent with a copied key) is a delivery of an object of that
+  // kind, and a checkpoint at the root device may also be rule 0; a host
+  // fault while a frame is taken may also restart the node (a power loss
+  // keeps only what was persisted).
+  // the owner's root change: the record, then possibly the first checkpoint
+  // of the new Root
+  pure def oblOpRootChange(x: MS, y: MS): bool =
+    x == y or M::GENS.exists(g => M::ROOTS.exists(dev =>
+      mRootChange(x, g, dev).exists(z => z == y or mRoot(z, g).contains(y))))
+  // a key result at the root device: a signature of the Root (issue, burn,
+  // invitation) or rule 0
+  pure def oblKeyResult(x: MS, y: MS): bool =
+    x == y or M::GENS.exists(g => mRoot(x, g).contains(y)) or mRootForeigns(x).contains(y)
+  pure def oblStart(x: MS, y: MS): bool = x == y or M::DEVICES.exists(d => mRestart(x, d).contains(y))
+  pure def oblThief(x: MS, y: MS): bool = x == y or mThief(x, y)
   action linkStep = all {
     step,
     mPrev' = proj,
@@ -698,6 +726,64 @@ module lscen {
       .then(lk(deliverRc("r", "a", 2))).expect(linkOk)
       .expect(not(forkMissed))
 
+  // R-MEM-13: a sees the Root's record of variant 2 of its own generation
+  // itself: it halts as one that receives the proof does, with the
+  // generation's state erased, and sends the proof on
+  run twoRecords =
+    linked
+      .then(lk(rootChange("a", 1))).expect(linkOk)
+      .then(lk(rootChange("r", 2))).expect(linkOk)
+      .then(lk(deliverHello("a", "r"))).expect(linkOk)
+      .then(lk(deliverHello("r", "a"))).expect(linkOk)
+      .then(lk(deliverRc("r", "a", 2))).expect(linkOk)
+  run rcHaltTest =
+    twoRecords
+      .expect(nodes.get("a").halt.kind == "rc" and nodes.get("a").rv == -1 and nodes.get("a").cp.no == 0 and nodes.get("a").cache == Set())
+      .expect(net.exists(f => f.src == "a" and f.m.t == "HaltProof" and f.m.hp.kind == "rc"))
+  run rcHaltKeepsProbe = twoRecords.expect(not(rcHaltErased))
+
+  // R-JOIN-7: the same introduction request reaches the Root through two
+  // acceptors, the root device itself and the member a; the Root keeps one
+  // entry per acceptor
+  action deliverCpInv(src: str, dst: str, ik: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Checkpoint" and f.m.cp.inv.contains(ik))
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Checkpoint", peer: src, m: f.m }) }
+  }
+  run twoAcceptors =
+    pairingTest
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))).expect(linkOk)
+      .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(linkOk)
+      .then(lk(deliverCpInv("r", "a", 2))).expect(linkOk)
+      .expect(nodes.get("a").cp.inv.contains(2))
+      .then(lk(deliverHello("r", "a"))).expect(linkOk)
+      .then(lk(deliverGetKey("a", "r", "r"))).expect(linkOk)
+      .then(lk(deliverPp("r", "a", "r"))).expect(linkOk)
+      .then(lk(deliverHello("r", "a"))).expect(linkOk)
+      .then(lk(deliverHello("a", "r"))).expect(linkOk)
+      .expect(nodes.get("a").links.get("r").done and nodes.get("r").links.get("a").done)
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "takeInvite", ik: 2, v: 10, s: 1 }))).expect(linkOk)
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))).expect(linkOk)
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))).expect(linkOk)
+      .then(lk(deliver("r", "b", "LinkInit"))).expect(linkOk)
+      .then(lk(deliver("b", "r", "LinkReply"))).expect(linkOk)
+      .then(lk(deliverX("b", "r", "Get", 6))).expect(linkOk)
+      .then(lk(deliver("r", "b", "BusKeys"))).expect(linkOk)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(linkOk)
+      .then(lk(deliverX("b", "r", "Get", 4))).expect(linkOk)
+      .then(lk(deliver("r", "b", "SealClaim"))).expect(linkOk)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(linkOk)
+      .then(lk(deliver("b", "r", "IntroRequest"))).expect(linkOk)
+      .expect(nodes.get("r").jq.exists(j => j.req.key.dev == "b" and j.acc.dev == "r"))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))).expect(linkOk)
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "a", init: false, streams: true }))).expect(linkOk)
+      .then(lk(deliver("a", "b", "LinkInit"))).expect(linkOk)
+      .then(lk(deliver("b", "a", "LinkReply"))).expect(linkOk)
+      .then(lk(deliver("b", "a", "IntroRequest"))).expect(linkOk)
+      .then(lk(deliver("a", "r", "JoinRequest"))).expect(linkOk)
+  run twoAcceptorsTest =
+    twoAcceptors.expect(nodes.get("r").jq.filter(j => j.req.key.dev == "b").map(j => j.acc.dev) == Set("r", "a"))
+  run sharedQueueProbe = twoAcceptors.expect(not(ownEvict))
+
   run acceptLowerProbe =
     linked
       .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))).expect(linkOk)
@@ -1041,7 +1127,7 @@ module lscen {
       .expect(not(haltedIsInert))
   // Three members: b is introduced like a (pairing code 2), linked to the
   // Root, and a learns checkpoint 3 and b's passport.
-  run linked3 =
+  run introB =
     linked
       .then(lk(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))).expect(linkOk)
       .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))).expect(linkOk)
@@ -1056,6 +1142,16 @@ module lscen {
       .then(lk(deliverX("b", "r", "Get", 4))).expect(linkOk)
       .then(lk(deliver("r", "b", "SealClaim"))).expect(linkOk)
       .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(linkOk)
+  // R-KEY-4: the root device rotates its sealing epoch (one kept) before
+  // b's request, sealed to the erased epoch, arrives: it is not taken
+  run erasedEpoch =
+    introB
+      .then(lk(take("r", { ...I, row: "TimeRotate" }))).expect(linkOk)
+      .then(lk(deliver("b", "r", "IntroRequest"))).expect(linkOk)
+  run erasedEpochTest = erasedEpoch.expect(nodes.get("r").jq == Set())
+  run erasedEpochProbe = erasedEpoch.expect(not(joinHeldEpoch))
+  run linked3 =
+    introB
       .then(lk(deliver("b", "r", "IntroRequest"))).expect(linkOk)
       .expect(nodes.get("r").jq.size() == 1)
       .then(lk(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL }))).expect(linkOk)
@@ -1145,3 +1241,6 @@ module link_scenarios_probe_serve_partial { import lscen(MUT = "serve_partial").
 module link_scenarios_probe_keep_stale { import lscen(MUT = "keep_stale").* from "./link_scenarios" }
 module link_scenarios_probe_root_adopts { import lscen(MUT = "root_adopts").* from "./link_scenarios" }
 module link_scenarios_probe_halted_signs { import lscen(MUT = "halted_signs").* from "./link_scenarios" }
+module link_scenarios_probe_rc_halt_keeps { import lscen(MUT = "rc_halt_keeps").* from "./link_scenarios" }
+module link_scenarios_probe_erased_epoch { import lscen(MUT = "erased_epoch").* from "./link_scenarios" }
+module link_scenarios_probe_shared_queue { import lscen(MUT = "shared_queue").* from "./link_scenarios" }

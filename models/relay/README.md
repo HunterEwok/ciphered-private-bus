@@ -70,7 +70,7 @@ Every property relates at most the following roles at the same time, and `small`
   meets a grant of the other (`relayFloor`, `retentionHolds`, scenarios `newGenTest`, `genPurgeTest`);
 - three introduction keys, so that a member holds two join requests and a third request of the member
   evicts the older one, not the member's publication (`joinsOnly`, scenario `joinOverflowTest`). Two
-  join requests of one introduction key from two acceptors are two slots of two members and never
+  join requests of one introduction key from two acceptors are two keys of two members and never
   compete: each pays for its own;
 - twelve arrivals: the store holds at most four objects (the bus holds four units and each object takes
   at least one), and the rules read arrival numbers only through their order, which `indInit` draws
@@ -205,6 +205,11 @@ Non-vacuity witnesses, each expected to be violated: `witnessOwnEvict`, `witness
   stream chunks and publications of depth 0 are another, for the readers of a channel.
 - A reboot takes back the retained store; revocation has already deleted what no longer passes the
   checks, so a reboot only drops the links.
+- The store is a table of `BUS_BYTES` entries, each empty or holding one object with its key. Every
+  object takes at least one unit and the store stays within the bus limit, so the table holds every
+  store the relay can have. Which entry holds an object means nothing: every rule reads an object by
+  its key, kind and arrival number, a replacing object takes its predecessor's entry, and a new one
+  takes the first empty entry.
 
 ## Requirement coverage
 
@@ -217,14 +222,14 @@ Non-vacuity witnesses, each expected to be violated: `witnessOwnEvict`, `witness
 | R-REL-2, R-CH-9 | it applies the reader's rule to what it stores: nothing below the floor, nothing of another generation than the grant it holds | `relayFloor`, `retentionHolds`; probes `relay_no_floor`, `relay_old_gen`, `grant_keeps_pubs`; scenarios `floorTest`, `generationsTest`, `newGenTest`, `genPurgeTest`; witness `witnessGenPurged` |
 | R-REL-2 | it forwards without storing what it cannot verify | `forward` stores nothing |
 | R-REL-3 | publications retained per channel by the depth in the header | `retentionHolds`; probe `retain_all`; witnesses `witnessShrink`, `witnessLateKept` |
-| R-REL-3 | the latest grant per (source, label, reader) | one slot per grant key |
+| R-REL-3 | the latest grant per (source, label, reader) | one object per key (`IndInv`); a replacing grant takes its predecessor's entry |
 | R-REL-3 | a grant with a generation not less replaces the held one; at equal generation a lower floor is dropped | `latestGrant`; probe `grant_downgrade` |
 | R-REL-3, R-MEM-19 | two commitments under one generation are a proof against the source, which is then stopped | `proofKept`, `stoppedPurged`; probes `no_commit_check`, `keep_stopped`, `accept_stopped`; scenario `stopTest`; witness `witnessProofFound` |
 | R-REL-3 | a higher generation deletes the lower grants of the other readers | `oldGenGone`; probe `keep_old_gen`; scenario `generationsTest` |
 | R-REL-3 | a grant that raises the floor deletes what is retained below it | `floorPurge`; probe `floor_no_purge` |
 | R-REL-3 | served after the reader's hello and after its key request | `serve` is enabled whenever the reader is linked |
-| R-REL-3 | a key request is deleted when a grant with its nonce was forwarded or a new request arrives | `reqDeleted`; probe `req_kept`; one slot per request key; scenario `answeredTest` |
-| R-REL-4 | quotas per bus and per member; whoever signed an object pays | `quotasHold`; probe `over_bus`; `payer` of each slot |
+| R-REL-3 | a key request is deleted when a grant with its nonce was forwarded or a new request arrives | `reqDeleted`; probe `req_kept`; one object per key; scenario `answeredTest` |
+| R-REL-4 | quotas per bus and per member; whoever signed an object pays | `quotasHold`; probe `over_bus`; `payer` of each key |
 | R-REL-4 | a replacing object frees its predecessor first | `replaceFrees`; scenario `replaceTest`; probe `replace_late` |
 | R-REL-4 | eviction of the member's own objects in the fixed order, oldest first; the channel of the oldest publication loses its lowest number | `evictOrder`, `oneVictim`, `evictsOnlyOwn`; probes `evict_newest`, `evict_other`, `evict_by_arrival`, `evict_lowest_any`, `arr_reuse`; scenarios `ownLimitTest`, `byNumberTest`, `twoChannelsTest` |
 | R-REL-4 | a publication that would evict a higher number of its own channel is refused | `newestKept`; probe `late_evicts`; scenarios `lateRefusedTest`, `lateBusTest`; witness `witnessLateRefused` |
@@ -251,8 +256,9 @@ R-REL-11 (several relays, simulator) are outside this model.
 
 [`inductive.qnt`](inductive.qnt) holds an inductive invariant `IndInv`; Apalache proves the same three
 obligations as for the other models, and `IndInv` implies `Progress`. Besides the bounds of every
-variable and the monitor staying empty, `IndInv` states: a stored object carries the fields of its
-kind and an arrival number already counted; arrival numbers are distinct; both limits hold; nothing is
+variable and the monitor staying empty, `IndInv` states: an empty entry holds nothing, a stored object carries a
+key and the fields of its kind and an arrival number already counted; no two objects share a key and
+arrival numbers are distinct; both limits hold; nothing is
 stored from or for a revoked device and no revoked device is linked; the same for a stopped source; a
 relay without the relay right holds nothing and has no link; and a channel holds at most as many
 publications as its governing depth, none above its newest number, none below its floor and, once it
@@ -268,7 +274,7 @@ held one of their channel (a late one may be refused), grants, key requests and 
 replacing object frees its predecessor first. `place` stores exactly when `decide` says so, given a
 free arrival number.
 
-`indInit` draws every variable one key and one field at a time, so no powerset of records is built.
+`indInit` draws every variable one entry and one field at a time, so no powerset of records is built.
 
 ## Running
 

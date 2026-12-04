@@ -85,3 +85,23 @@ single JSON string can hold. `run-tlc.ps1` therefore compiles an instance
 through `../stream-ir.js`, which writes the representation to a file, and
 prints the TLA+ module with Apalache's `parse` (`"compile": "stream"` in
 `checks.json`).
+
+## Link to the small models
+
+`link_membership.qnt` maps a state of the core to a state of the
+membership model (`proj`) and checks every step of the core with the
+monitor `linkMembership`: the pair of projected states is a stutter or one
+step of the membership model, computed from that model's own reactions,
+with none of its single-step properties broken. The core is not changed;
+the link runs the core's `init` and `step` with auxiliary variables of
+its own. The header of `link_membership.qnt` states every choice of the
+projection. `link_instances.qnt` holds the link at the sizes of the
+core's instances, each also with the second root change record of a
+generation taken as the honest line (`_v2`). `make_link_scenarios.py`
+writes `link_scenarios.qnt`: every scenario and probe of the core with
+the monitor checked after each step.
+
+A probe is caught by the link when its defect changes the state: the
+probe `ignore_ver` changes only how its own property reads a passport in
+`ignoreVerProbe`, and the link catches the same defect in `keepStaleProbe`,
+where it leaves a stale passport in a cache.

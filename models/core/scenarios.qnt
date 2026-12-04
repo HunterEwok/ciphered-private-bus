@@ -351,6 +351,64 @@ module scen {
       .then(deliverRc("r", "a", 2))
       .expect(not(forkMissed))
 
+  // R-MEM-13: a sees the Root's record of variant 2 of its own generation
+  // itself: it halts as one that receives the proof does, with the
+  // generation's state erased, and sends the proof on
+  run twoRecords =
+    linked
+      .then(rootChange("a", 1))
+      .then(rootChange("r", 2))
+      .then(deliverHello("a", "r"))
+      .then(deliverHello("r", "a"))
+      .then(deliverRc("r", "a", 2))
+  run rcHaltTest =
+    twoRecords
+      .expect(nodes.get("a").halt.kind == "rc" and nodes.get("a").rv == -1 and nodes.get("a").cp.no == 0 and nodes.get("a").cache == Set())
+      .expect(net.exists(f => f.src == "a" and f.m.t == "HaltProof" and f.m.hp.kind == "rc"))
+  run rcHaltKeepsProbe = twoRecords.expect(not(rcHaltErased))
+
+  // R-JOIN-7: the same introduction request reaches the Root through two
+  // acceptors, the root device itself and the member a; the Root keeps one
+  // entry per acceptor
+  action deliverCpInv(src: str, dst: str, ik: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Checkpoint" and f.m.cp.inv.contains(ik))
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Checkpoint", peer: src, m: f.m }) }
+  }
+  run twoAcceptors =
+    pairingTest
+      .then(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(deliverCpInv("r", "a", 2))
+      .expect(nodes.get("a").cp.inv.contains(2))
+      .then(deliverHello("r", "a"))
+      .then(deliverGetKey("a", "r", "r"))
+      .then(deliverPp("r", "a", "r"))
+      .then(deliverHello("r", "a"))
+      .then(deliverHello("a", "r"))
+      .expect(nodes.get("a").links.get("r").done and nodes.get("r").links.get("a").done)
+      .then(take("b", { ...I, row: "OpNoBus", op: "takeInvite", ik: 2, v: 10, s: 1 }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))
+      .then(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliver("r", "b", "LinkInit"))
+      .then(deliver("b", "r", "LinkReply"))
+      .then(deliverX("b", "r", "Get", 6))
+      .then(deliver("r", "b", "BusKeys"))
+      .then(take("b", { ...I, row: "TimeReset" }))
+      .then(deliverX("b", "r", "Get", 4))
+      .then(deliver("r", "b", "SealClaim"))
+      .then(take("b", { ...I, row: "TimeReset" }))
+      .then(deliver("b", "r", "IntroRequest"))
+      .expect(nodes.get("r").jq.exists(j => j.req.key.dev == "b" and j.acc.dev == "r"))
+      .then(take("a", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))
+      .then(take("b", { ...I, row: "LinkUp", peer: "a", init: false, streams: true }))
+      .then(deliver("a", "b", "LinkInit"))
+      .then(deliver("b", "a", "LinkReply"))
+      .then(deliver("b", "a", "IntroRequest"))
+      .then(deliver("a", "r", "JoinRequest"))
+  run twoAcceptorsTest =
+    twoAcceptors.expect(nodes.get("r").jq.filter(j => j.req.key.dev == "b").map(j => j.acc.dev) == Set("r", "a"))
+  run sharedQueueProbe = twoAcceptors.expect(not(ownEvict))
+
   run acceptLowerProbe =
     linked
       .then(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))
@@ -695,7 +753,7 @@ module scen {
       .expect(not(haltedIsInert))
   // Three members: b is introduced like a (pairing code 2), linked to the
   // Root, and a learns checkpoint 3 and b's passport.
-  run linked3 =
+  run introB =
     linked
       .then(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))
       .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))
@@ -710,6 +768,16 @@ module scen {
       .then(deliverX("b", "r", "Get", 4))
       .then(deliver("r", "b", "SealClaim"))
       .then(take("b", { ...I, row: "TimeReset" }))
+  // R-KEY-4: the root device rotates its sealing epoch (one kept) before
+  // b's request, sealed to the erased epoch, arrives: it is not taken
+  run erasedEpoch =
+    introB
+      .then(take("r", { ...I, row: "TimeRotate" }))
+      .then(deliver("b", "r", "IntroRequest"))
+  run erasedEpochTest = erasedEpoch.expect(nodes.get("r").jq == Set())
+  run erasedEpochProbe = erasedEpoch.expect(not(joinHeldEpoch))
+  run linked3 =
+    introB
       .then(deliver("b", "r", "IntroRequest"))
       .expect(nodes.get("r").jq.size() == 1)
       .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL }))
@@ -799,3 +867,6 @@ module scenarios_probe_serve_partial { import scen(MUT = "serve_partial").* from
 module scenarios_probe_keep_stale { import scen(MUT = "keep_stale").* from "./scenarios" }
 module scenarios_probe_root_adopts { import scen(MUT = "root_adopts").* from "./scenarios" }
 module scenarios_probe_halted_signs { import scen(MUT = "halted_signs").* from "./scenarios" }
+module scenarios_probe_rc_halt_keeps { import scen(MUT = "rc_halt_keeps").* from "./scenarios" }
+module scenarios_probe_erased_epoch { import scen(MUT = "erased_epoch").* from "./scenarios" }
+module scenarios_probe_shared_queue { import scen(MUT = "shared_queue").* from "./scenarios" }

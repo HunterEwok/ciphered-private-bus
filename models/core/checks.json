@@ -31,7 +31,10 @@
     "no_count",
     "keep_stale",
     "root_adopts",
-    "halted_signs"
+    "halted_signs",
+    "rc_halt_keeps",
+    "erased_epoch",
+    "shared_queue"
   ],
   "witnesses": [
     "witnessBus",
@@ -69,7 +72,10 @@
     "no_count": "noCountProbe",
     "serve_partial": "servePartialProbe",
     "root_adopts": "rootAdoptsProbe",
-    "halted_signs": "haltedSignsProbe"
+    "halted_signs": "haltedSignsProbe",
+    "rc_halt_keeps": "rcHaltKeepsProbe",
+    "erased_epoch": "erasedEpochProbe",
+    "shared_queue": "sharedQueueProbe"
   },
   "scenarioWitnesses": {
     "witnessAdmitted": "witnessAdmittedTest",

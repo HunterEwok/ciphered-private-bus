@@ -332,6 +332,68 @@ module lch {
   pure def search(xs: Set[ChS], t: OB): Set[ChS] =
     1.to(C_DEPTH).fold(xs, (s, i) => toward(s, t)).filter(y => obsOf(y) == t).map(y => eager(y))
 
+  // ------------------------------------------------- the fixed order
+  // The one-step obligations (step 2) cannot search: from a channels state
+  // x and the projection t of the core state after a step, `canon` applies
+  // a fixed order of channels steps that t asks for, and the obligation is
+  // that one of its results shows t. The belief-set monitor above checks in
+  // the scenarios that the fixed order finds what the search finds
+  // (`linkChannelsFixed`). Each stage keeps its input when its step does
+  // not apply, so a stage that t does not ask for changes nothing.
+  pure def first(xs: Set[ChS], dflt: ChS): ChS = xs.fold(dflt, (a, y) => y)
+  pure def keepOr(x: ChS, ys: Set[ChS]): ChS = first(ys, x)
+  // the Root's new passport versions, in order
+  pure def stRoot(x: ChS, t: OB): ChS =
+    RDS.fold(x, (y, d) => VS.fold(y, (z, v) =>
+      if (v > z.rch.get(d) and v <= t.rch.get(d)) keepOr(z, cRightChange(z, d, t.rrAt.get((d, v)))) else z))
+  // the source learns members and versions: joins, new versions, departures
+  pure def stSrcEnv(x: ChS, t: OB): ChS =
+    RDS.fold(x, (y, d) => {
+      val y1 = if (not(y.valid.get(d)) and t.valid.get(d)) keepOr(y, cJoin(y, d)) else y
+      val y2 = if (t.valid.get(d) and t.srcV.get(d) > y1.srcV.get(d)) keepOr(y1, cSrcRight(y1, d, t.srcV.get(d))) else y1
+      val y3 = if (y2.valid.get(d) and not(t.valid.get(d))) keepOr(y2, cLeave(y2, d)) else y2
+      val y4 = if (not(y3.cfg.get(d)) and t.cfg.get(d)) keepOr(y3, cCfgAdd(y3, d)) else y3
+      if (y4.cfg.get(d) and not(t.cfg.get(d))) keepOr(y4, cCfgRemove(y4, d)) else y4
+    })
+  // the nonce of a grant to d: the pending request of d, if any
+  pure def nonceFor(x: ChS, d: str): int = if (x.rd.get(d).pend != 0) x.rd.get(d).pend else 0
+  pure def stGrants(x: ChS, t: OB): ChS =
+    RDS.fold(x, (y, d) =>
+      if (t.grants.exists(g => g._2 == d and g._1 == y.src.kid and g._3 == sFloorOf(y)) and not(grantedIn(y, y.src.kid, d) and
+          C::FLOORS.exists(f => C::NONCES.exists(n => y.grants.get((y.src.kid, d, f, n)) and f == sFloorOf(y)))))
+        keepOr(y, cGrant(y, d, nonceFor(y, d)).union(cGrant(y, d, 0)))
+      else y)
+  pure def stPublish(x: ChS, t: OB): ChS =
+    val no = x.src.nextNo
+    if (no <= L_MAX_NO and t.src.nextNo > no) keepOr(x, cPublish(x, t.pubs.get(no).depth, t.pubs.get(no).empty)) else x
+  // the source: a mark (a departure the channels model does not see), a
+  // reboot that lost what it retains, a rotation, then grants and the
+  // publication in either order
+  pure def stSrc(x: ChS, t: OB): Set[ChS] =
+    val x1 = if (t.src.mark and not(x.src.mark)) keepOr(x, cNewKey(x)) else x
+    val x2 = if (x1.src.gen == t.src.gen and t.src.nextNo == x1.src.nextNo and C::anyOf(x1.srcRet) and not(C::anyOf(t.srcRet)))
+               keepOr(x1, cSrcReboot(x1, false)) else x1
+    val x3 = if (t.src.gen > x2.src.gen) keepOr(x2, cRotate(x2)) else x2
+    Set(stPublish(stGrants(x3, t), t), stGrants(stPublish(x3, t), t))
+  // a reader: its own new version, the source's validity, then one step
+  // of its own (any of them; the core reacts to one input)
+  pure def stRdEnv(x: ChS, t: OB): ChS =
+    RDS.fold(x, (y, d) => {
+      val o = t.rd.get(d)
+      val y1 = if (o.pv > y.rd.get(d).pv) keepOr(y, cRdRight(y, d, o.pv)) else y
+      val y2 = if (y1.rd.get(d).srcOk and not(o.srcOk)) keepOr(y1, cSrcGone(y1, d)) else y1
+      if (not(y2.rd.get(d).srcOk) and o.srcOk) keepOr(y2, cSrcBack(y2, d)) else y2
+    })
+  pure def rdOne(x: ChS): Set[ChS] =
+    Set(x).union(RDS.fold(Set(), (acc, d) => acc
+      .union(cSubscribe(x, d)).union(cUnsubscribe(x, d)).union(cRdReboot(x, d, false)).union(cRdReboot(x, d, true))
+      .union(C::NOS.fold(Set(), (s2, no) => s2.union(cRecvPub(x, d, no))))
+      .union(C::GKEYS.filter(g => g._2 == d and x.grants.get(g)).fold(Set(), (s2, g) => s2.union(cRecvGrant(x, d, g._1, g._3, g._4))))))
+  pure def canon(x: ChS, t: OB): Set[ChS] =
+    stSrc(stSrcEnv(stRoot(x, t), t), t).fold(Set(), (acc, y) => acc.union(rdOne(stRdEnv(y, t))))
+      .filter(y => obsOf(y) == t).map(y => eager(y))
+  pure def fixedOk(x: ChS, t: OB): bool = obsOf(x) == t or canon(x, t) != Set()
+
   // ------------------------------------------------- the projection
   pure def slotOf(iss: Set[Pp], d: str): int = iss.filter(p => p.key.dev == d and p.gen == 1).fold(0, (a, p) => p.no)
   pure def entIn(iss: Set[Pp], c: Cp, d: str): Ent = if (slotOf(iss, d) == 0) NOENT else entryOf(c, slotOf(iss, d))
@@ -387,6 +449,8 @@ module lch {
   pure def nextBel(b: Set[ChS], t: OB): Set[ChS] = if (b.exists(x => obsOf(x) == t)) b.filter(x => obsOf(x) == t) else search(b, t)
   def belNow: Set[ChS] = nextBel(cBel, proj)
   val linkChannels = belNow != Set()
+  // the fixed order finds a successor from some state of the set
+  val linkChannelsFixed = cBel.exists(x => fixedOk(x, proj))
 
   action linkInitAction = all { init, cBel' = Set(csInit(C_OPEN)), pubMem' = C::NOS.mapBy(q => C::NOPUB) }
   action lk(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, pubMem' = proj.pubs }
@@ -394,7 +458,7 @@ module lch {
 
   // ------------------------------------------------------------ scenarios
   val I = NOIN
-  val ok = linkChannels
+  val ok = linkChannels and linkChannelsFixed
   // The root device admits `a` (the source) and both link.
   run linked =
     linkInitAction
@@ -503,7 +567,7 @@ module lch {
       .then(lk(take("a", { ...I, row: "OpMember", op: "newKey" }))).expect(ok)
       .then(lk(take("a", { ...I, row: "OpMember", op: "publish", v: 1 })))
       .expect(nodes.get("a").sch.kg == 2)
-  run configuredTest = configured.expect(ok)
+  run configuredCfg = configured.expect(ok)
   // The search is bounded (C_DEPTH): a core event that needs a longer
   // sequence of channels steps is reported, not passed. With C_DEPTH 2 the
   // last publication of `configured` is reported.

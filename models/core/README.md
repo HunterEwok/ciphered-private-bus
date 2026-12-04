@@ -129,6 +129,19 @@ per device, and publication numbers are persisted one by one (the channels
 model's block of 1); the header of `link_channels.qnt` states every choice
 of the projection.
 
+The one-step obligations of the channels link (`make_link_ch_obligations.py`
+writes `link_obl_channels.qnt`, one per branch of the core step) cannot
+search: from a ghost channels state that shows the projection before the
+step and satisfies the channels inductive invariant at the link instance,
+a fixed order of channels steps (`canon`: the Root's versions, what the
+source learns, the source's own steps, then the readers) must reach a
+state that shows the projection after it. The fixed order is justified by
+the monitor `linkChannelsFixed`, checked with `linkChannels` after every
+step of the scenarios `channelTest`, `c1Revived`, `c3ReadLost`,
+`c2NoRequestTest`, `c2NewPassportTest` (open channel) and `configuredCfg`
+(configured channel): wherever the search finds a successor, the fixed
+order finds one too.
+
 ## Properties of the core alone
 
 Some properties of the core concern state that no small model holds.

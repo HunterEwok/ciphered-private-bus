@@ -130,6 +130,46 @@ TAIL = '''
       .expect(not(nodes.get("r").rch.get("a").ret.exists(x => x.no == 1)))
       .then(take("r", { ...I, row: "OpMember", op: "take", peer: "a", v: 1 }))
       .expect(nodes.get("r").rlv == Set())
+
+  // L3 (R-STR-9): taking a live stream when no link to the source or to a
+  // relay carries streams is refused.
+  run l3TakeNoLinkTest =
+    subscribed
+      .then(take("a", { ...I, row: "OpMember", op: "openLive", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .expect(ALL.exclude(Set("r")).forall(q => not(withStreams(nodes.get("r"), q))))
+      .then(take("r", { ...I, row: "OpMember", op: "take", peer: "a", v: 1 }))
+      .expect(nodes.get("r").rlv == Set())
+
+  // r fetches a's stored stream 1 and both chunk requests reach a.
+  run fetching =
+    subscribed
+      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(take("r", { ...I, row: "OpMember", op: "fetch", peer: "a", v: 1 }))
+      .expect(nodes.get("r").ft.size() == 1)
+
+  // T3 (R-STR-12): the answer that a holder does not hold a chunk ends only
+  // that request, not the fetch. a publishes 2 at depth 1, which pushes 1
+  // out of its own window (r has not seen 2 and still retains 1); a then
+  // answers r's request for chunk 1 with NotFound.
+  run t3NotFoundTest =
+    fetching
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .expect(not(nodes.get("a").sch.ret.exists(x => x.no == 1)))
+      .then(deliverChunk("r", "a", "ChunkGet", 1, 1, 0))
+      .then(deliver("a", "r", "NotFound"))
+      .expect(nodes.get("r").rch.get("a").ret.exists(x => x.no == 1))
+      .expect(nodes.get("r").ft.size() == 1)
+
+  // T4 (R-STR-12): a fetch belongs to no link; when the link to the source
+  // goes down only the requests sent on it end.
+  run t4LinkDownTest =
+    fetching
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .expect(nodes.get("r").rch.get("a").ret.exists(x => x.no == 1))
+      .expect(nodes.get("r").ft.size() == 1)
 }
 
 module lstr_scenarios { import lstr_scen(MUT = "none").* from "./link_streams" }

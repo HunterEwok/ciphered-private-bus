@@ -38,6 +38,9 @@ cd "$W" || exit 1
   || { echo "PARSE FAILED"; tail -5 parse.log; exit 1; }
 rm -f obl.qnt.json
 P=obl_tiny_lobl_lobl_core_; L=obl_tiny_lobl_
+# the witness: the projection changed, or for a branch whose obligation is
+# a stutter, a step of the branch was taken
+if grep -q "val wit$B = not(taken)" "$MODELS/core/link_obl_membership.qnt"; then WIT="~${L}taken"; else WIT="${L}mPrev = ${L}proj"; fi
 cat > g$G.tla <<TLA
 ---- MODULE g$G ----
 EXTENDS obl
@@ -49,9 +52,9 @@ GInit ==
   /\\ ${P}execd = Gen($G) /\\ ${P}delivered = Gen($G) /\\ ${P}named = Gen($G)
   /\\ ${P}broken = Gen($G) /\\ ${P}seen = Gen($G)
   /\\ ${L}rootMem = Gen($G) /\\ ${L}hpMem = Gen($G) /\\ ${L}nodeMem = Gen($G) /\\ ${L}tMem = Gen($G)
-  /\\ ${L}mPrev = ${L}proj /\\ ${L}mPrev2 = ${L}mPrev /\\ ${L}mBad = <<>> /\\ ${L}netPrev = ${P}net
+  /\\ ${L}mPrev = ${L}proj /\\ ${L}mPrev2 = ${L}mPrev /\\ ${L}mBad = <<>> /\\ ${L}netPrev = ${P}net /\\ ${L}taken = FALSE
   /\\ ${L}oblPre
-Wit == ${L}mPrev = ${L}proj
+Wit == $WIT
 ====
 TLA
 echo "check start $(date +%H:%M)"

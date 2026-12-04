@@ -104,6 +104,9 @@ Remove-Item $json
 Say "TLA+ module written"
 
 $P = "obl_tiny_lobl_lobl_core_"; $L = "obl_tiny_lobl_"; $G1 = $G + 1
+# the witness: the projection changed, or for a branch whose obligation is
+# a stutter, a step of the branch was taken
+$Wit = if (Select-String -Quiet -SimpleMatch -Pattern "val wit$Branch = not(taken)" -Path (Join-Path $CoreDir "link_obl_membership.qnt")) { "~${L}taken" } else { "${L}mPrev = ${L}proj" }
 $wrapper = @"
 ---- MODULE g$G ----
 EXTENDS obl
@@ -115,9 +118,9 @@ GInit ==
   /\ ${P}execd = Gen($G) /\ ${P}delivered = Gen($G) /\ ${P}named = Gen($G)
   /\ ${P}broken = Gen($G) /\ ${P}seen = Gen($G)
   /\ ${L}rootMem = Gen($G) /\ ${L}hpMem = Gen($G) /\ ${L}nodeMem = Gen($G) /\ ${L}tMem = Gen($G)
-  /\ ${L}mPrev = ${L}proj /\ ${L}mPrev2 = ${L}mPrev /\ ${L}mBad = <<>> /\ ${L}netPrev = ${P}net
+  /\ ${L}mPrev = ${L}proj /\ ${L}mPrev2 = ${L}mPrev /\ ${L}mBad = <<>> /\ ${L}netPrev = ${P}net /\ ${L}taken = FALSE
   /\ ${L}oblPre
-Wit == ${L}mPrev = ${L}proj
+Wit == $Wit
 ====
 "@
 [System.IO.File]::WriteAllText((Join-Path $RunDir "g$G.tla"), $wrapper)

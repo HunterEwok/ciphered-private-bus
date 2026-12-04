@@ -58,16 +58,19 @@ TAIL_HEAD = '''
   // arbitrary-state initial predicate of the run script conjoins oblPre;
   // each obligation names it so that it is kept in the TLA+ module).
   var netPrev: Set[Frame]
+  // `taken`: a step of the branch was taken (the witness of a branch whose
+  // obligation is a stutter, where the projection never changes).
+  var taken: bool
   val oblPre = I::indInvOf(mPrev.nodes, mPrev.roots, mPrev.hist, mPrev.tpool, mPrev.rcs, mPrev.hps, Set(), Set())
   action auxStep = {
     nondet p = Set(proj).oneOf()
-    all { mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net }
+    all { mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net, taken' = true }
   }
 '''
 
 TAIL_END = '''
   action oblInit = all { init, mPrev' = M0S, rootMem' = M0S.roots, hpMem' = M0S.hps, nodeMem' = M0S.nodes, tMem' = M0S.tpool,
-                         mPrev2' = M0S, mBad' = [], netPrev' = Set() }
+                         mPrev2' = M0S, mBad' = [], netPrev' = Set(), taken' = false }
   val M0S: MS = { nodes: M::DEVICES.mapBy(m => M::store(M0)), roots: M::GENS.mapBy(g => M::NOROOT), hist: M::HKEYS.mapBy(k => M::NOCP),
                   tpool: M::TKEYS.mapBy(k => M::NOCP), rcs: Set(), hps: Set() }
 }
@@ -78,6 +81,7 @@ def tail():
     out = [TAIL_HEAD]
     for name, act, obl in BRANCHES:
         out.append("  val inv%s = { val x = mPrev val y = proj if (oblPre) %s else %s }\n" % (name, obl, obl))
+        out.append("  val wit%s = %s\n" % (name, "not(taken)" if obl == "x == y" else "mPrev == proj"))
         out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
     return "".join(out) + TAIL_END
 

@@ -334,66 +334,95 @@ module lobl {
   // arbitrary-state initial predicate of the run script conjoins oblPre;
   // each obligation names it so that it is kept in the TLA+ module).
   var netPrev: Set[Frame]
+  // `taken`: a step of the branch was taken (the witness of a branch whose
+  // obligation is a stutter, where the projection never changes).
+  var taken: bool
   val oblPre = I::indInvOf(mPrev.nodes, mPrev.roots, mPrev.hist, mPrev.tpool, mPrev.rcs, mPrev.hps, Set(), Set())
   action auxStep = {
     nondet p = Set(proj).oneOf()
-    all { mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net }
+    all { mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net, taken' = true }
   }
   val invDeliverPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) }
+  val witDeliverPassport = mPrev == proj
   action bDeliverPassport = all { deliverRow("Passport"), auxStep }
   val invDeliverCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) }
+  val witDeliverCheckpoint = mPrev == proj
   action bDeliverCheckpoint = all { deliverRow("Checkpoint"), auxStep }
   val invDeliverPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) }
+  val witDeliverPage = mPrev == proj
   action bDeliverPage = all { deliverRow("Page"), auxStep }
   val invDeliverRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) }
+  val witDeliverRootChange = mPrev == proj
   action bDeliverRootChange = all { deliverRow("RootChange"), auxStep }
   val invDeliverHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) }
+  val witDeliverHaltProof = mPrev == proj
   action bDeliverHaltProof = all { deliverRow("HaltProof"), auxStep }
   val invAdvPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) }
+  val witAdvPassport = mPrev == proj
   action bAdvPassport = all { advRow("Passport"), auxStep }
   val invAdvCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) }
+  val witAdvCheckpoint = mPrev == proj
   action bAdvCheckpoint = all { advRow("Checkpoint"), auxStep }
   val invAdvPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) }
+  val witAdvPage = mPrev == proj
   action bAdvPage = all { advRow("Page"), auxStep }
   val invAdvRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) }
+  val witAdvRootChange = mPrev == proj
   action bAdvRootChange = all { advRow("RootChange"), auxStep }
   val invAdvHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) }
+  val witAdvHaltProof = mPrev == proj
   action bAdvHaltProof = all { advRow("HaltProof"), auxStep }
   val invCopiedPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) }
+  val witCopiedPassport = mPrev == proj
   action bCopiedPassport = all { copiedRow("Passport"), auxStep }
   val invCopiedCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) }
+  val witCopiedCheckpoint = mPrev == proj
   action bCopiedCheckpoint = all { copiedRow("Checkpoint"), auxStep }
   val invCopiedPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) }
+  val witCopiedPage = mPrev == proj
   action bCopiedPage = all { copiedRow("Page"), auxStep }
   val invCopiedRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) }
+  val witCopiedRootChange = mPrev == proj
   action bCopiedRootChange = all { copiedRow("RootChange"), auxStep }
   val invCopiedHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) }
+  val witCopiedHaltProof = mPrev == proj
   action bCopiedHaltProof = all { copiedRow("HaltProof"), auxStep }
   val invFaultPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPp(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPp(x, d).exists(z => mRestart(z, d).contains(y))) }
+  val witFaultPassport = mPrev == proj
   action bFaultPassport = all { faultRow("Passport"), auxStep }
   val invFaultCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelCp(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelCp(x, d).exists(z => mRestart(z, d).contains(y))) }
+  val witFaultCheckpoint = mPrev == proj
   action bFaultCheckpoint = all { faultRow("Checkpoint"), auxStep }
   val invFaultPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPage(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPage(x, d).exists(z => mRestart(z, d).contains(y))) }
+  val witFaultPage = mPrev == proj
   action bFaultPage = all { faultRow("Page"), auxStep }
   val invFaultRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelRc(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelRc(x, d).exists(z => mRestart(z, d).contains(y))) }
+  val witFaultRootChange = mPrev == proj
   action bFaultRootChange = all { faultRow("RootChange"), auxStep }
   val invFaultHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelHp(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelHp(x, d).exists(z => mRestart(z, d).contains(y))) }
+  val witFaultHaltProof = mPrev == proj
   action bFaultHaltProof = all { faultRow("HaltProof"), auxStep }
   val invOpCreateBus = { val x = mPrev val y = proj if (oblPre) x == y else x == y }
+  val witOpCreateBus = not(taken)
   action bOpCreateBus = all { stepOpCreateBus, auxStep }
   val invOpRootChange = { val x = mPrev val y = proj if (oblPre) oblOpRootChange(x, y) else oblOpRootChange(x, y) }
+  val witOpRootChange = mPrev == proj
   action bOpRootChange = all { stepOpRootChange, auxStep }
   val invHostKeyResult = { val x = mPrev val y = proj if (oblPre) oblKeyResult(x, y) else oblKeyResult(x, y) }
+  val witHostKeyResult = mPrev == proj
   action bHostKeyResult = all { stepHostKeyResult, auxStep }
   val invHostStart = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witHostStart = mPrev == proj
   action bHostStart = all { stepHostStart, auxStep }
   val invHostNewInstance = { val x = mPrev val y = proj if (oblPre) x == y else x == y }
+  val witHostNewInstance = not(taken)
   action bHostNewInstance = all { stepHostNewInstance, auxStep }
   val invThief = { val x = mPrev val y = proj if (oblPre) oblThief(x, y) else oblThief(x, y) }
+  val witThief = mPrev == proj
   action bThief = all { stepThiefBranch, auxStep }
 
   action oblInit = all { init, mPrev' = M0S, rootMem' = M0S.roots, hpMem' = M0S.hps, nodeMem' = M0S.nodes, tMem' = M0S.tpool,
-                         mPrev2' = M0S, mBad' = [], netPrev' = Set() }
+                         mPrev2' = M0S, mBad' = [], netPrev' = Set(), taken' = false }
   val M0S: MS = { nodes: M::DEVICES.mapBy(m => M::store(M0)), roots: M::GENS.mapBy(g => M::NOROOT), hist: M::HKEYS.mapBy(k => M::NOCP),
                   tpool: M::TKEYS.mapBy(k => M::NOCP), rcs: Set(), hps: Set() }
 }

@@ -9,10 +9,12 @@
 module scen {
   const MUT: str
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
-              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
   val I = NOIN
+  // One slot per page here (PAGE = 1): the scenarios name the pages of the
+  // Root's entry (slot 1, page 0) and of a's entry (slot 2, page 1).
 
   // A device is introduced by a pairing code read by the root device and
   // admitted with its fingerprint (Section 7; Appendix B, Section B.11).
@@ -661,6 +663,36 @@ module scen {
       .expect(nodes.get("r").cp.no == 5)
       .then(deliverCp("r", "a", 5))
       .expect(isHalted(nodes.get("a")))
+  // Rule 0: the thief signs checkpoint 5 on the Root's checkpoint 3 and
+  // the Root receives it; the Root stops, signs its proof checkpoint 6
+  // (above the foreign number) and halts
+  run rootMeetsForeign =
+    linked
+      .then(rightsOp("r")).then(keyResult)
+      .then(thiefSigns(nodes.get("r").cp, 5, 3, 2, READ, 0))
+      .then(advLink("r"))
+      .then(deliverThief("r", 5))
+  run rootStopTest =
+    rootMeetsForeign
+      .expect(nodes.get("r").rStop and not(isHalted(nodes.get("r"))) and nodes.get("r").cp.no == 3)
+      .then(keyResult)
+      .expect(isHalted(nodes.get("r")) and nodes.get("r").cp.no == 6 and nodes.get("r").cp.f == 1)
+      .then(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))
+      .expect(nodes.get("r").rop == NOOP)
+  run rootAdoptsProbe = rootMeetsForeign.expect(not(rootTakesNone))
+  // R-MEM-9: the Root halts on a fork of the thief (checkpoint 3 on the
+  // Root's checkpoint 2) with an operation pending; the key result signs
+  // nothing
+  run haltedSignsProbe =
+    linked
+      .then(thiefSigns(nodes.get("r").cp, 3, 3, 2, READ, 0))
+      .then(rightsOp("r")).then(keyResult)
+      .then(rightsOp("a"))
+      .then(advLink("r"))
+      .then(deliverThief("r", 3))
+      .expect(isHalted(nodes.get("r")) and nodes.get("r").rop != NOOP)
+      .then(keyResult)
+      .expect(not(haltedIsInert))
   // Three members: b is introduced like a (pairing code 2), linked to the
   // Root, and a learns checkpoint 3 and b's passport.
   run linked3 =
@@ -684,9 +716,10 @@ module scen {
       .then(take("r", { ...I, row: "KeyResult" }))
       .expect(nodes.get("r").cp.no == 3)
       .then(deliverCp("r", "b", 3))
-      .then(deliverGetPg("b", "r", 0, 3)).then(deliverGetPg("b", "r", 1, 3))
+      .then(deliverGetPg("b", "r", 0, 3)).then(deliverGetPg("b", "r", 1, 3)).then(deliverGetPg("b", "r", 2, 3))
       .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 0)))
       .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 1)))
+      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 2)))
       .expect(nodes.get("b").cp.no == 3)
       .then(deliverPp("r", "b", "b"))
       .expect(nodes.get("b").bus)
@@ -764,3 +797,5 @@ module scenarios_probe_no_credit { import scen(MUT = "no_credit").* from "./scen
 module scenarios_probe_no_count { import scen(MUT = "no_count").* from "./scenarios" }
 module scenarios_probe_serve_partial { import scen(MUT = "serve_partial").* from "./scenarios" }
 module scenarios_probe_keep_stale { import scen(MUT = "keep_stale").* from "./scenarios" }
+module scenarios_probe_root_adopts { import scen(MUT = "root_adopts").* from "./scenarios" }
+module scenarios_probe_halted_signs { import scen(MUT = "halted_signs").* from "./scenarios" }

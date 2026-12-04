@@ -513,6 +513,44 @@ module lenr {
       .expect(nodes.get("r").jq.filter(j => j.req.key.dev == "b").map(j => j.acc.dev) == Set("a"))
       .expect(not(ok))
 
+  // E1, second half (open): the Root's queue has no bound per acceptor. Two
+  // devices introduced by invitations reach the Root through the root
+  // device; with QJ = 1 (instance link_enr_scen_qj1) the enrollment model
+  // keeps one entry of that acceptor, the core keeps both.
+  run queueBoundTest =
+    linkInitAction
+      .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 1 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(ok)
+      .then(lk(take("a", { ...I, row: "OpNoBus", op: "takeInvite", ik: 1, v: 10, s: 1 }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "takeInvite", ik: 2, v: 10, s: 1 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))).expect(ok)
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))).expect(ok)
+      .then(lk(deliver("r", "a", "LinkInit"))).expect(ok)
+      .then(lk(deliver("a", "r", "LinkReply"))).expect(ok)
+      .then(lk(deliverX("a", "r", "Get", 6))).expect(ok)
+      .then(lk(deliver("r", "a", "BusKeys"))).expect(ok)
+      .then(lk(take("a", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliverX("a", "r", "Get", 4))).expect(ok)
+      .then(lk(deliver("r", "a", "SealClaim"))).expect(ok)
+      .then(lk(take("a", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliver("a", "r", "IntroRequest"))).expect(ok)
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))).expect(ok)
+      .then(lk(deliver("r", "b", "LinkInit"))).expect(ok)
+      .then(lk(deliver("b", "r", "LinkReply"))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 6))).expect(ok)
+      .then(lk(deliver("r", "b", "BusKeys"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 4))).expect(ok)
+      .then(lk(deliver("r", "b", "SealClaim"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliver("b", "r", "IntroRequest")))
+      .expect(nodes.get("r").jq.filter(j => j.acc.dev == "r").size() == 2)
+      .expect(if (E_QJ == 1) not(ok) else ok)
+
   // Probe no_fingerprint: the owner names another device's fingerprint for
   // a pairing code and the Root admits the request anyway. OPEN (E8): not
   // caught, the fingerprint is not in the core's state.
@@ -614,6 +652,17 @@ module link_enr_scen_probe_no_fingerprint {
               L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
               L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "no_fingerprint", E_QJ = 2, E_MAX_EP = 4,
+              L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
+              L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
+              L_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2")).* from "./link_enrollment"
+}
+
+// Scenario queueBoundTest: one entry per acceptor (QJ = 1).
+module link_enr_scen_qj1 {
+  import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", E_QJ = 1, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
               L_JINST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)),
               L_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2")).* from "./link_enrollment"

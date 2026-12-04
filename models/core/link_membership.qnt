@@ -155,7 +155,7 @@ module lmem {
   // A node of the core holds the entry of slot s of target t: the core page
   // holding s is staged, or equal to that page of its own table.
   pure def holdsSlot(n: Node, t: Cp, s: int): bool =
-    val pg = pageOf(t, s / PAGE)
+    val pg = pageOf(t, (s - 1) / PAGE)
     n.pages.contains(pg) or pagesOf(n.cp).contains(pg)
   pure def pNode(d: str, n: Node, tp: (int, int) -> M::Cp): M::Node =
     val g = if (n.bus or n.cp.no > 0 or n.gen > 0) n.gen else 1
@@ -183,7 +183,7 @@ module lmem {
     n.bus and n.gen == g and n.rv >= 0 and n.rk == keyOf(d, n) and not(onAdvLine(n))
   pure def pRoot(d: str, n: Node): M::Root =
     { dev: nm(keyOf(d, n)), v: hv(n.gen, n.rv), on: true, no: n.rCp, last: n.rLast, cnt: n.rNext - 1, tab: pTab(n.rTab), inv: pInv(n.rInv),
-      stop: false, lim: 0, pno: 0 }
+      stop: n.rStop, lim: n.rLim, pno: n.rPf }
   def liveRoots: int -> M::Root =
     M::GENS.mapBy(g => DEVICES.fold(M::NOROOT, (a, d) => if (liveRoot(d, nodes.get(d), g)) pRoot(d, nodes.get(d)) else a))
 
@@ -313,6 +313,30 @@ module lmem {
     if (g < 2 or not(M::ROOTS.contains(dev)) or x.roots.get(g).on or not(a.gen < g) or x.rcs.exists(y => y.gen == g and y.v == 1)
         or M::stepProblems(a, b) != Set()) Set()
     else Set({ ...x, rcs: x.rcs.union(Set(r)), roots: x.roots.set(g, { ...M::NOROOT, dev: dev, v: 1, on: true }), nodes: x.nodes.set(dev, M::store(b)) })
+  // rule 0: the Root of node d's generation meets a checkpoint of its own
+  // chain above its last signed one (phase 1 stops it, phase 0 signs the
+  // proof checkpoint and halts, phase 2 signs it without halting)
+  pure def mRootForeign(x: MS, d: str, c: M::Cp, phase: int): Set[MS] =
+    val n = mv(x, d)
+    val g = n.gen
+    val rt = x.roots.get(g)
+    val l = if (rt.last == 0) M::genesis(g, rt.v) else x.hist.get((g, rt.last))
+    val pn = M::max(c.no + 1, rt.no + 1)
+    val p = { gen: g, v: rt.v, no: pn, f: 1, pno: rt.last, pf: 1, cnt: l.cnt, tab: l.tab, ch: 0, inv: l.inv, k: 0 }
+    val signs = rt.pno == 0 and phase != 1 and not(M::isHalted(n))
+    val rt2 = { ...rt, stop: true, lim: if (rt.stop) rt.lim else rt.last,
+                no: if (signs) pn else rt.no, last: if (signs) pn else rt.last, pno: if (signs) pn else rt.pno }
+    val n2 = if (signs) { ...n, cp: p, tgt: M::NOCP, stage: Set() } else n
+    val halts = phase == 0 or rt.pno > 0
+    val h = { kind: "cp", gen: g, v: rt.v }
+    val n3 = if (halts and not(M::isHalted(n2))) { ...n2, halt: h, tgt: M::NOCP, stage: Set() } else n2
+    if (not(M::isIn(x.hist, x.tpool, c)) or not(M::isForeign(x.nodes, x.roots, d, c)) or not(not(M::isHalted(n)) or rt.pno == 0)
+        or M::stepProblems(n, n3) != Set() or (signs and x.hist.get((g, pn)) != M::NOCP)) Set()
+    else Set({ ...x, roots: x.roots.set(g, rt2), hist: if (signs) x.hist.set((g, pn), p) else x.hist,
+               nodes: x.nodes.set(d, M::store(n3)), hps: if (halts) x.hps.union(Set(h)) else x.hps })
+  pure def mRootForeigns(x: MS): Set[MS] =
+    M::DEVICES.fold(Set(), (acc, d) => mPool(x).fold(acc, (acc2, c) =>
+      0.to(2).fold(acc2, (acc3, ph) => acc3.union(mRootForeign(x, d, c, ph)))))
   pure def mAdversary(x: MS): Set[MS] =
     M::GENS.filter(g => g >= 2).map(g => { ...x, rcs: x.rcs.union(Set({ gen: g, v: 2, rk: ADV })) })
       .union(M::GENS.filter(g => x.rcs.exists(y => y.gen == g and y.v == 1) and x.rcs.exists(y => y.gen == g and y.v == 2))
@@ -341,6 +365,7 @@ module lmem {
       .union(M::GENS.fold(Set(), (acc, g) => acc.union(mRoot(x, g))))
       .union(M::GENS.fold(Set(), (acc, g) => M::ROOTS.fold(acc, (acc2, dev) => acc2.union(mRootChange(x, g, dev)))))
       .union(mAdversary(x))
+      .union(mRootForeigns(x))
 
   // A step of the membership model or a stutter. A root change of the core
   // is one event that the membership model takes as two (the record, then
@@ -396,7 +421,8 @@ module lmem {
   // Branch Passport of the core (a passport frame on the network reaches
   // its honest receiver): the projected step is a stutter or the membership
   // model's delivery of that passport (deliverPp) to the node of the
-  // receiver's instance. The witness is the frame itself.
+  // receiver's instance. The witness is the frame itself. The obligations
+  // run from link_obl_membership.qnt (make_link_obligations.py).
   pure def mByPp(x: MS, m: str, p: M::Pp): Set[MS] =
     if (mPool(x).exists(c => M::SLOTSET.exists(s => c.tab.get(s).pp == p and p != M::NOPP)))
       mCommit(x, m, M::onPassport(m, mv(x, m), p))
@@ -404,21 +430,6 @@ module lmem {
   pure def oblPp(x: MS, y: MS, fs: Set[Frame]): bool =
     x == y or fs.filter(f => f.m.t == "Passport" and DEVICES.contains(f.dst)).exists(f =>
       M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(x, m, pPp(f.m.pp)).contains(y)))
-  val oblPassport = oblPp(mPrev, proj, net)
-  // (the projection is bound once, so that a symbolic checker computes it once)
-  action bPassport = {
-    nondet p = Set(proj).oneOf()
-    all {
-      deliverRow("Passport"),
-      mPrev' = p,
-      rootMem' = p.roots,
-      hpMem' = p.hps,
-      nodeMem' = p.nodes,
-      tMem' = p.tpool,
-      mPrev2' = mPrev,
-      mBad' = mBad,
-    }
-  }
   action linkStep = all {
     step,
     mPrev' = proj,

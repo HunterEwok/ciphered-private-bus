@@ -8,10 +8,10 @@
 module lscen {
   const MUT: str
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
-              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 2, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = false).* from "./core"
   import membership(DEVICES = Set("r1", "r2", "a1", "a2", "b1", "b2"), ADV = "x", ROOT1 = "r1", ROOTS = Set("a1", "a2", "r1", "r2"), MAX_GEN = 3, MAX_NO = 6,
-                    SLOTS = 4, PAGE = 2, MAX_VER = 7, TK = 4, THIEF = true, THIEF_GEN = 1,
+                    SLOTS = 4, PAGE = 1, MAX_VER = 7, TK = 4, THIEF = true, THIEF_GEN = 1,
                     STOLEN_RC = true, MUTANT = "none", TRACK = false) as M from "../membership/membership"
   pure val L_NAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2")
   pure val L_INST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2))
@@ -73,7 +73,7 @@ module lscen {
   // A node of the core holds the entry of slot s of target t: the core page
   // holding s is staged, or equal to that page of its own table.
   pure def holdsSlot(n: Node, t: Cp, s: int): bool =
-    val pg = pageOf(t, s / PAGE)
+    val pg = pageOf(t, (s - 1) / PAGE)
     n.pages.contains(pg) or pagesOf(n.cp).contains(pg)
   pure def pNode(d: str, n: Node, tp: (int, int) -> M::Cp): M::Node =
     val g = if (n.bus or n.cp.no > 0 or n.gen > 0) n.gen else 1
@@ -101,7 +101,7 @@ module lscen {
     n.bus and n.gen == g and n.rv >= 0 and n.rk == keyOf(d, n) and not(onAdvLine(n))
   pure def pRoot(d: str, n: Node): M::Root =
     { dev: nm(keyOf(d, n)), v: hv(n.gen, n.rv), on: true, no: n.rCp, last: n.rLast, cnt: n.rNext - 1, tab: pTab(n.rTab), inv: pInv(n.rInv),
-      stop: false, lim: 0, pno: 0 }
+      stop: n.rStop, lim: n.rLim, pno: n.rPf }
   def liveRoots: int -> M::Root =
     M::GENS.mapBy(g => DEVICES.fold(M::NOROOT, (a, d) => if (liveRoot(d, nodes.get(d), g)) pRoot(d, nodes.get(d)) else a))
 
@@ -231,6 +231,30 @@ module lscen {
     if (g < 2 or not(M::ROOTS.contains(dev)) or x.roots.get(g).on or not(a.gen < g) or x.rcs.exists(y => y.gen == g and y.v == 1)
         or M::stepProblems(a, b) != Set()) Set()
     else Set({ ...x, rcs: x.rcs.union(Set(r)), roots: x.roots.set(g, { ...M::NOROOT, dev: dev, v: 1, on: true }), nodes: x.nodes.set(dev, M::store(b)) })
+  // rule 0: the Root of node d's generation meets a checkpoint of its own
+  // chain above its last signed one (phase 1 stops it, phase 0 signs the
+  // proof checkpoint and halts, phase 2 signs it without halting)
+  pure def mRootForeign(x: MS, d: str, c: M::Cp, phase: int): Set[MS] =
+    val n = mv(x, d)
+    val g = n.gen
+    val rt = x.roots.get(g)
+    val l = if (rt.last == 0) M::genesis(g, rt.v) else x.hist.get((g, rt.last))
+    val pn = M::max(c.no + 1, rt.no + 1)
+    val p = { gen: g, v: rt.v, no: pn, f: 1, pno: rt.last, pf: 1, cnt: l.cnt, tab: l.tab, ch: 0, inv: l.inv, k: 0 }
+    val signs = rt.pno == 0 and phase != 1 and not(M::isHalted(n))
+    val rt2 = { ...rt, stop: true, lim: if (rt.stop) rt.lim else rt.last,
+                no: if (signs) pn else rt.no, last: if (signs) pn else rt.last, pno: if (signs) pn else rt.pno }
+    val n2 = if (signs) { ...n, cp: p, tgt: M::NOCP, stage: Set() } else n
+    val halts = phase == 0 or rt.pno > 0
+    val h = { kind: "cp", gen: g, v: rt.v }
+    val n3 = if (halts and not(M::isHalted(n2))) { ...n2, halt: h, tgt: M::NOCP, stage: Set() } else n2
+    if (not(M::isIn(x.hist, x.tpool, c)) or not(M::isForeign(x.nodes, x.roots, d, c)) or not(not(M::isHalted(n)) or rt.pno == 0)
+        or M::stepProblems(n, n3) != Set() or (signs and x.hist.get((g, pn)) != M::NOCP)) Set()
+    else Set({ ...x, roots: x.roots.set(g, rt2), hist: if (signs) x.hist.set((g, pn), p) else x.hist,
+               nodes: x.nodes.set(d, M::store(n3)), hps: if (halts) x.hps.union(Set(h)) else x.hps })
+  pure def mRootForeigns(x: MS): Set[MS] =
+    M::DEVICES.fold(Set(), (acc, d) => mPool(x).fold(acc, (acc2, c) =>
+      0.to(2).fold(acc2, (acc3, ph) => acc3.union(mRootForeign(x, d, c, ph)))))
   pure def mAdversary(x: MS): Set[MS] =
     M::GENS.filter(g => g >= 2).map(g => { ...x, rcs: x.rcs.union(Set({ gen: g, v: 2, rk: ADV })) })
       .union(M::GENS.filter(g => x.rcs.exists(y => y.gen == g and y.v == 1) and x.rcs.exists(y => y.gen == g and y.v == 2))
@@ -259,6 +283,7 @@ module lscen {
       .union(M::GENS.fold(Set(), (acc, g) => acc.union(mRoot(x, g))))
       .union(M::GENS.fold(Set(), (acc, g) => M::ROOTS.fold(acc, (acc2, dev) => acc2.union(mRootChange(x, g, dev)))))
       .union(mAdversary(x))
+      .union(mRootForeigns(x))
 
   // A step of the membership model or a stutter. A root change of the core
   // is one event that the membership model takes as two (the record, then
@@ -314,7 +339,8 @@ module lscen {
   // Branch Passport of the core (a passport frame on the network reaches
   // its honest receiver): the projected step is a stutter or the membership
   // model's delivery of that passport (deliverPp) to the node of the
-  // receiver's instance. The witness is the frame itself.
+  // receiver's instance. The witness is the frame itself. The obligations
+  // run from link_obl_membership.qnt (make_link_obligations.py).
   pure def mByPp(x: MS, m: str, p: M::Pp): Set[MS] =
     if (mPool(x).exists(c => M::SLOTSET.exists(s => c.tab.get(s).pp == p and p != M::NOPP)))
       mCommit(x, m, M::onPassport(m, mv(x, m), p))
@@ -322,21 +348,6 @@ module lscen {
   pure def oblPp(x: MS, y: MS, fs: Set[Frame]): bool =
     x == y or fs.filter(f => f.m.t == "Passport" and DEVICES.contains(f.dst)).exists(f =>
       M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(x, m, pPp(f.m.pp)).contains(y)))
-  val oblPassport = oblPp(mPrev, proj, net)
-  // (the projection is bound once, so that a symbolic checker computes it once)
-  action bPassport = {
-    nondet p = Set(proj).oneOf()
-    all {
-      deliverRow("Passport"),
-      mPrev' = p,
-      rootMem' = p.roots,
-      hpMem' = p.hps,
-      nodeMem' = p.nodes,
-      tMem' = p.tpool,
-      mPrev2' = mPrev,
-      mBad' = mBad,
-    }
-  }
   action linkStep = all {
     step,
     mPrev' = proj,
@@ -349,6 +360,8 @@ module lscen {
   }
 
   val I = NOIN
+  // One slot per page here (PAGE = 1): the scenarios name the pages of the
+  // Root's entry (slot 1, page 0) and of a's entry (slot 2, page 1).
 
   // A device is introduced by a pairing code read by the root device and
   // admitted with its fingerprint (Section 7; Appendix B, Section B.11).
@@ -996,6 +1009,36 @@ module lscen {
       .expect(nodes.get("r").cp.no == 5)
       .then(lk(deliverCp("r", "a", 5))).expect(linkOk)
       .expect(isHalted(nodes.get("a")))
+  // Rule 0: the thief signs checkpoint 5 on the Root's checkpoint 3 and
+  // the Root receives it; the Root stops, signs its proof checkpoint 6
+  // (above the foreign number) and halts
+  run rootMeetsForeign =
+    linked
+      .then(lk(rightsOp("r"))).expect(linkOk).then(lk(keyResult)).expect(linkOk)
+      .then(lk(thiefSigns(nodes.get("r").cp, 5, 3, 2, READ, 0))).expect(linkOk)
+      .then(advLink("r")).expect(linkOk)
+      .then(lk(deliverThief("r", 5))).expect(linkOk)
+  run rootStopTest =
+    rootMeetsForeign
+      .expect(nodes.get("r").rStop and not(isHalted(nodes.get("r"))) and nodes.get("r").cp.no == 3)
+      .then(lk(keyResult)).expect(linkOk)
+      .expect(isHalted(nodes.get("r")) and nodes.get("r").cp.no == 6 and nodes.get("r").cp.f == 1)
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))).expect(linkOk)
+      .expect(nodes.get("r").rop == NOOP)
+  run rootAdoptsProbe = rootMeetsForeign.expect(not(rootTakesNone))
+  // R-MEM-9: the Root halts on a fork of the thief (checkpoint 3 on the
+  // Root's checkpoint 2) with an operation pending; the key result signs
+  // nothing
+  run haltedSignsProbe =
+    linked
+      .then(lk(thiefSigns(nodes.get("r").cp, 3, 3, 2, READ, 0))).expect(linkOk)
+      .then(lk(rightsOp("r"))).expect(linkOk).then(lk(keyResult)).expect(linkOk)
+      .then(lk(rightsOp("a"))).expect(linkOk)
+      .then(advLink("r")).expect(linkOk)
+      .then(lk(deliverThief("r", 3))).expect(linkOk)
+      .expect(isHalted(nodes.get("r")) and nodes.get("r").rop != NOOP)
+      .then(lk(keyResult)).expect(linkOk)
+      .expect(not(haltedIsInert))
   // Three members: b is introduced like a (pairing code 2), linked to the
   // Root, and a learns checkpoint 3 and b's passport.
   run linked3 =
@@ -1019,9 +1062,10 @@ module lscen {
       .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(linkOk)
       .expect(nodes.get("r").cp.no == 3)
       .then(lk(deliverCp("r", "b", 3))).expect(linkOk)
-      .then(lk(deliverGetPg("b", "r", 0, 3))).expect(linkOk).then(lk(deliverGetPg("b", "r", 1, 3))).expect(linkOk)
+      .then(lk(deliverGetPg("b", "r", 0, 3))).expect(linkOk).then(lk(deliverGetPg("b", "r", 1, 3))).expect(linkOk).then(lk(deliverGetPg("b", "r", 2, 3))).expect(linkOk)
       .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 0)))).expect(linkOk)
       .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 1)))).expect(linkOk)
+      .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 2)))).expect(linkOk)
       .expect(nodes.get("b").cp.no == 3)
       .then(lk(deliverPp("r", "b", "b"))).expect(linkOk)
       .expect(nodes.get("b").bus)
@@ -1099,3 +1143,5 @@ module link_scenarios_probe_no_credit { import lscen(MUT = "no_credit").* from "
 module link_scenarios_probe_no_count { import lscen(MUT = "no_count").* from "./link_scenarios" }
 module link_scenarios_probe_serve_partial { import lscen(MUT = "serve_partial").* from "./link_scenarios" }
 module link_scenarios_probe_keep_stale { import lscen(MUT = "keep_stale").* from "./link_scenarios" }
+module link_scenarios_probe_root_adopts { import lscen(MUT = "root_adopts").* from "./link_scenarios" }
+module link_scenarios_probe_halted_signs { import lscen(MUT = "halted_signs").* from "./link_scenarios" }

@@ -145,18 +145,31 @@ free choice of the starting state, kept by the step, so one instance covers
 open and configured channels; that instance enables the root-key thief and
 a copied device key, so the thief and copied-key branches are taken.
 
-The calls link (`make_link_calls.py` writes `link_calls.qnt`) maps the
-core's call target a to the calls target, the commander b to the calls
-commander a or b by its user-presence key, the root device r to r (named as
-a commander, CMDRS = {b, r}) and the adversary to x. Its scenarios start
-from the core's own admission path, in which the owner names the target's
-commanders, and compare the core's call reactions with the rules of the
-calls model: a call signed with the root key is not retried
-(`k1RootRetryTest`, `k1RootMismatchTest`, with r not named), a stale-epoch
-refusal is taken when its claim reached the commander first
-(`k2ClaimFirstTest`), an idle commander drops a nonce answer
-(`k3IdleNonceTest`), and a reply to an earlier body of the call in flight
-ends the call (`k6EarlierReplyTest`).
+The calls link (`make_link_calls.py` writes `link_calls.qnt`) restates the
+steps of the calls model as functions of a state and keeps, after every core
+step, the set of calls states that agree with what the core shows (`cBel`,
+`linkCalls`): the target's slots, epoch, nonces issued, passport classes and
+validity, each commander's phase, held nonce, known epoch, retries, resets,
+the action, idempotence and key of the call in flight, its view of the
+classes, and the bodies executed per commander. Nonce numbering, what was
+shown in the open, call and body numbering and replies are found by a search
+of `C_DEPTH` calls steps (3). The core sends a reply in the step of the call,
+so every reply due is sent at once. The link starts when the target is
+admitted and it and each admitted commander hold each other's passports.
+Two instances: `lcall_scen_named` names r as a commander (CMDRS = {b, r});
+the root's passport carries a user-presence key, so r is the calls commander
+a, and b is b. `lcall_scen_unnamed` keeps r unnamed (CMDRS = {b}); r is the
+calls root device with no class in the starting passport and signs with the
+root key. The scenarios start from the core's own admission path, in which
+the owner names the target's commanders, and compare the core's call
+reactions with the calls rules: a call signed with the root key is not
+retried (`k1RootRetryTest`, `k1RootMismatchTest`, `k1MonitorTest`, unnamed
+instance), a stale-epoch refusal is taken when its claim reached the
+commander first (`k2ClaimFirstTest`), an idle commander drops a nonce answer
+(`k3IdleNonceTest`, `k3MonitorTest`), and a reply to an earlier body of the
+call in flight ends the call (`k6EarlierReplyTest`). Probes: under the core
+mutants `keep_slot` and `no_nonce` (`replayProbe`) and `retry_conf`
+(`confRetryProbe`) the monitor reports the step.
 
 ## Properties of the core alone
 

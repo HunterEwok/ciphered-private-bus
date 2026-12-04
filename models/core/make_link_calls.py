@@ -9,12 +9,275 @@ that the owner names the target's commanders when admitting it (v = 1).
 Run with --check to verify that the file is up to date.
 """
 
+import re
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "link_calls.qnt"
 SCEN = HERE / "scenarios.qnt"
+
+MON = r'''  // ------------------------------------------------------------ the calls model
+  import calls(MAX_NONCE = 3, MAX_EP = 2, RETAIN = 1, MAX_CALLS = C_MAX_CALLS, MAX_RESETS = C_MAX_RESETS, MAX_HEV = C_MAX_HEV,
+               MAX_PP = C_MAX_PP, MUTANT = "none") as K from "../calls/calls"
+
+  // The state of the calls model as a record.
+  type KS = {
+    slots: str -> int, tep: int, issued: int, owner: int -> str, nera: int -> int, era: int, used: int -> bool,
+    shown: int -> bool, pp: (str, int) -> int, valid: str -> bool, ppv: int, rep: (str, int, int) -> K::Rep,
+    execd: (str, int) -> bool, cm: str -> K::Cmd, vw: (str, int) -> int, hev: int, call: (str, int) -> K::CallR,
+    body: (str, int, int) -> K::Body,
+  }
+  val ksInit: KS = {
+    slots: K::DEVS.mapBy(d => 0), tep: 1, issued: 0, owner: K::NONCES.mapBy(n => ""), nera: K::NONCES.mapBy(n => -1),
+    era: 0, used: K::NONCES.mapBy(n => false), shown: K::NONCES.mapBy(n => false), pp: C_PP0,
+    valid: K::DEVS.mapBy(d => true), ppv: 0, rep: K::BK.mapBy(z => K::NOREP), execd: K::CK.mapBy(z => false),
+    cm: K::DEVS.mapBy(d => K::IDLE), vw: C_PP0, hev: 0, call: K::CK.mapBy(z => K::NOCALL), body: K::BK.mapBy(z => K::NOBODY),
+  }
+
+  // ------------------------------------------------- the calls steps, restated
+  // Each step of calls.qnt (MUTANT none) as a function of a state: the set
+  // of its successors, empty when it is not enabled.
+  pure def kNamed(x: KS, d: str): bool = K::ACTS.exists(a => x.pp.get((d, a)) > 0)
+  pure def kAllowed(x: KS, d: str): bool = d == K::ROOT or (x.valid.get(d) and kNamed(x, d))
+  pure def kRightOk(x: KS, d: str, a: int, k: int): bool = k == 3 or (k == x.pp.get((d, a)) and k > 0)
+  pure def kEpochOk(x: KS, e: int): bool = e > x.tep - K::RETAIN
+  pure def kNewSlot(x: KS, d: str): Set[KS] =
+    if (x.issued >= K::MAX_NONCE) Set()
+    else
+      val n = x.issued + 1
+      Set({ ...x, slots: x.slots.set(d, n), issued: n, owner: x.owner.set(n, d), nera: x.nera.set(n, x.era), shown: x.shown.set(n, true) })
+  pure def kAnswer(x: KS, d: str): Set[KS] =
+    if (not(kAllowed(x, d))) Set()
+    else if (x.slots.get(d) != 0) Set({ ...x, shown: x.shown.set(x.slots.get(d), true) })
+    else kNewSlot(x, d)
+  pure def kMismatch(x: KS, d: str): Set[KS] =
+    val cur = x.slots.get(d)
+    if (cur == 0) (if (kAllowed(x, d)) kNewSlot(x, d) else Set(x))
+    else Set({ ...x, shown: x.shown.set(cur, true) })
+  pure def kCall(x: KS, d: str, i: int, b: int, served: bool): Set[KS] =
+    val y = x.body.get((d, i, b))
+    val k = x.call.get((d, i))
+    val cur = x.slots.get(d)
+    if (not(y.sent)) Set()
+    else if (cur == 0 or y.nonce != cur) kMismatch(x, d)
+    else if (not(kEpochOk(x, y.ep))) Set(x)
+    else if (x.issued >= K::MAX_NONCE) Set()
+    else
+      val nxt = x.issued + 1
+      val code = if (not(kRightOk(x, d, k.act, k.key))) 1 else if (not(served)) 2 else 0
+      Set({ ...x, slots: x.slots.set(d, nxt), issued: nxt, owner: x.owner.set(nxt, d), nera: x.nera.set(nxt, x.era),
+            used: x.used.set(y.nonce, true), rep: x.rep.set((d, i, b), { st: 1, code: code, next: nxt }),
+            execd: if (code == 0) x.execd.set((d, i), true) else x.execd })
+  pure def kForge(x: KS, d: str, n: int): Set[KS] =
+    if (not(x.shown.get(n))) Set() else if (x.slots.get(d) != n) kMismatch(x, d) else Set(x)
+  pure def kReply(x: KS, d: str, i: int, b: int): Set[KS] =
+    val r = x.rep.get((d, i, b))
+    val nxt = x.slots.get(d)
+    if (r.st != 1) Set()
+    else if (x.valid.get(d))
+      Set({ ...x, shown: if (d == K::BAD and nxt != 0) x.shown.set(nxt, true) else x.shown, rep: x.rep.set((d, i, b), { ...r, st: 2, next: nxt }) })
+    else Set({ ...x, rep: x.rep.set((d, i, b), { ...r, st: 3 }) })
+  pure def kReset(x: KS, reboot: bool): Set[KS] =
+    if (x.era >= K::MAX_RESETS) Set()
+    else Set({ ...x, slots: K::DEVS.mapBy(d => 0), era: x.era + 1,
+                    rep: if (reboot) K::BK.mapBy(z => if (x.rep.get(z).st == 1) { ...x.rep.get(z), st: 3 } else x.rep.get(z)) else x.rep })
+  pure def kRotate(x: KS): Set[KS] = if (x.tep < K::MAX_EP) Set({ ...x, tep: x.tep + 1 }) else Set()
+  pure def kPpChange(x: KS, d: str, a: int, cl: int): Set[KS] =
+    if (x.ppv >= K::MAX_PP or not(x.valid.get(d)) or cl == x.pp.get((d, a))) Set()
+    else
+      val p = x.pp.set((d, a), cl)
+      val lost = d != K::ROOT and kNamed(x, d) and not(K::ACTS.exists(z => p.get((d, z)) > 0))
+      Set({ ...x, slots: if (lost) x.slots.set(d, 0) else x.slots, pp: p, ppv: x.ppv + 1 })
+  pure def kRevoke(x: KS, d: str): Set[KS] =
+    if (x.ppv >= K::MAX_PP or d == K::ROOT or not(x.valid.get(d))) Set()
+    else Set({ ...x, slots: x.slots.set(d, 0), pp: K::ACTS.fold(x.pp, (acc, z) => acc.set((d, z), 0)), valid: x.valid.set(d, false), ppv: x.ppv + 1 })
+  pure def kStart(x: KS, c: str, a: int, idem: bool): Set[KS] =
+    val k = x.cm.get(c)
+    val cl = x.vw.get((c, a))
+    val key = K::ruleKey(c, cl)
+    if (not(K::HONEST.contains(c)) or k.ph != 0 or k.gone or k.next > K::MAX_CALLS or key == 0) Set()
+    else
+      val i = k.next
+      val ca = x.call.set((c, i), { on: true, act: a, idem: idem, key: key, cls: cl })
+      val k1 = { ...k, next: i + 1, b: 0, tE: false, tM: false, mism: false, rs: 0 }
+      if (k.nonce != 0)
+        Set({ ...x, shown: x.shown.set(k.nonce, true), cm: x.cm.set(c, { ...k1, nonce: 0, ph: 2 }), call: ca,
+              body: x.body.set((c, i, 0), { sent: true, nonce: k.nonce, ep: k.ep, rk: 0 }) })
+      else Set({ ...x, cm: x.cm.set(c, { ...k1, ph: 1 }), call: ca })
+  pure def kLearn(x: KS, c: str, n: int): Set[KS] =
+    val k = x.cm.get(c)
+    if (not(K::HONEST.contains(c)) or not(x.shown.get(n)) or not(K::learnOk(k)) or k.ph != 1) Set()
+    else Set({ ...x, cm: x.cm.set(c, { ...k, ph: 2 }), body: x.body.set((c, K::curId(k), 0), { sent: true, nonce: n, ep: k.ep, rk: 0 }) })
+  pure def kCmdReply(x: KS, c: str, b: int): Set[KS] =
+    val k = x.cm.get(c)
+    val r = x.rep.get((c, K::curId(k), b))
+    if (not(K::HONEST.contains(c)) or not(K::replyOk(k, b, r))) Set()
+    else Set({ ...x, cm: x.cm.set(c, { ...k, nonce: r.next, ph: 0, mism: false }) })
+  pure def kCmdMismatch(x: KS, c: str, n: int): Set[KS] =
+    val k = x.cm.get(c)
+    val i = K::curId(k)
+    if (not(K::HONEST.contains(c)) or not(x.shown.get(n)) or k.gone or k.ph != 2) Set()
+    else if (K::mismatchRetry(k, x.call.get((c, i))))
+      Set({ ...x, cm: x.cm.set(c, { ...k, b: k.b + 1, tM: true }), body: x.body.set((c, i, k.b + 1), { sent: true, nonce: n, ep: k.ep, rk: 1 }) })
+    else Set({ ...x, cm: x.cm.set(c, { ...k, mism: true }) })
+  pure def kClaim(x: KS, c: str, e: int): Set[KS] =
+    val k = x.cm.get(c)
+    if (not(K::HONEST.contains(c)) or k.gone or e < 1 or e > x.tep or e <= k.ep) Set()
+    else Set({ ...x, cm: x.cm.set(c, { ...k, ep: e }) })
+  pure def kEpoch(x: KS, c: str, e: int): Set[KS] =
+    val k = x.cm.get(c)
+    val i = K::curId(k)
+    val y = x.body.get((c, i, k.b))
+    val ep2 = if (e > k.ep) e else k.ep
+    if (not(K::HONEST.contains(c)) or k.gone or k.ph != 2 or e < 1 or e > x.tep or not(K::refusalTaken(k, y, e))) Set()
+    else if (K::epochRetry(k, x.call.get((c, i))))
+      Set({ ...x, cm: x.cm.set(c, { ...k, ep: ep2, b: k.b + 1, tE: true }), body: x.body.set((c, i, k.b + 1), { sent: true, nonce: y.nonce, ep: e, rk: 2 }) })
+    else Set({ ...x, cm: x.cm.set(c, { ...k, ep: ep2 }) })
+  pure def kCmdReset(x: KS, c: str): Set[KS] =
+    if (not(K::HONEST.contains(c)) or x.hev >= K::MAX_HEV) Set()
+    else Set({ ...x, cm: x.cm.set(c, K::afterReset(x.cm.get(c))), hev: x.hev + 1 })
+  pure def kGone(x: KS, c: str): Set[KS] =
+    val k = x.cm.get(c)
+    if (not(K::HONEST.contains(c)) or k.gone) Set()
+    else Set({ ...x, cm: x.cm.set(c, { ...k, gone: true, ph: 0, nonce: 0, mism: false }) })
+  pure def kView(x: KS, c: str): Set[KS] =
+    if (not(K::HONEST.contains(c)) or K::ACTS.forall(a => x.vw.get((c, a)) == x.pp.get((c, a)))) Set()
+    else Set({ ...x, vw: K::ACTS.fold(x.vw, (acc, a) => acc.set((c, a), x.pp.get((c, a)))) })
+  pure def kBad(x: KS, a: int, key: int, n: int, e: int): Set[KS] =
+    val k = x.cm.get(K::BAD)
+    val i = k.next
+    if (i > K::MAX_CALLS or not(K::hasKey(K::BAD, key)) or not(x.shown.get(n)) or e < 1 or e > x.tep) Set()
+    else Set({ ...x, cm: x.cm.set(K::BAD, { ...k, next: i + 1 }), call: x.call.set((K::BAD, i), { on: true, act: a, idem: false, key: key, cls: 0 }),
+               body: x.body.set((K::BAD, i, 0), { sent: true, nonce: n, ep: e, rk: 0 }) })
+
+  // Every successor of a state under one calls step.
+  pure def kSucc1(x: KS): Set[KS] =
+    val BOOL = Set(false, true)
+    K::DEVS.fold(Set(), (acc, d) => acc.union(kAnswer(x, d)).union(kRevoke(x, d))
+      .union(K::IDS.fold(Set(), (s, i) => s.union(K::BS.fold(Set(), (t, b) => t.union(kReply(x, d, i, b))
+                                                   .union(kCall(x, d, i, b, true)).union(kCall(x, d, i, b, false))))))
+      .union(K::NONCES.fold(Set(), (s, n) => s.union(kForge(x, d, n))))
+      .union(K::ACTS.fold(Set(), (s, a) => s.union(K::CLASSES.fold(Set(), (t, cl) => t.union(kPpChange(x, d, a, cl)))))))
+    .union(kReset(x, false)).union(kReset(x, true)).union(kRotate(x))
+    .union(K::HONEST.fold(Set(), (acc, c) => acc.union(kCmdReset(x, c)).union(kGone(x, c)).union(kView(x, c))
+      .union(K::ACTS.fold(Set(), (s, a) => s.union(kStart(x, c, a, false)).union(kStart(x, c, a, true))))
+      .union(K::NONCES.fold(Set(), (s, n) => s.union(kLearn(x, c, n)).union(kCmdMismatch(x, c, n))))
+      .union(K::BS.fold(Set(), (s, b) => s.union(kCmdReply(x, c, b))))
+      .union(K::EPS.fold(Set(), (s, e) => s.union(kClaim(x, c, e)).union(kEpoch(x, c, e))))))
+    .union(K::ACTS.fold(Set(), (acc, a) => acc.union(K::KEYS.fold(Set(), (s, key) => s.union(K::NONCES.fold(Set(), (t, n) =>
+      t.union(K::EPS.fold(Set(), (u, e) => u.union(kBad(x, a, key, n, e))))))))))
+
+  // ------------------------------------------------- the observation
+  // What the core shows of a calls state: the target's slots, epoch, nonces
+  // issued, passport classes and validity; each honest commander's phase,
+  // the nonce it holds when idle, the epoch it knows, its retries and resets
+  // while a call is in flight, whether the target is gone, and its view of
+  // the classes. Everything else (which nonce went to whom, what was shown
+  // in the open, call and body numbering, replies) is ghost state.
+  // While a call is in flight its action, idempotence and signing key
+  // (1 device, 2 user presence, 3 root) are shown too; and per device the
+  // number of bodies executed.
+  type CO = { ph: int, nonce: int, ep: int, b: int, tE: bool, tM: bool, rs: int, gone: bool, act: int, idem: bool, key: int }
+  type KO = { slots: str -> int, tep: int, issued: int, pp: (str, int) -> int, valid: str -> bool, vw: (str, int) -> int,
+              cm: str -> CO, execN: str -> int }
+  val IDLECO: CO = { ph: 0, nonce: 0, ep: 1, b: 0, tE: false, tM: false, rs: 0, gone: false, act: 0, idem: false, key: 0 }
+  pure def coOf(k: K::Cmd, ca: K::CallR): CO =
+    if (k.ph == 0) { ...IDLECO, nonce: k.nonce, ep: k.ep, gone: k.gone }
+    else { ph: k.ph, nonce: 0, ep: k.ep, b: k.b, tE: k.tE, tM: k.tM, rs: k.rs, gone: k.gone, act: ca.act, idem: ca.idem, key: ca.key }
+  pure def kObs(x: KS): KO =
+    { slots: x.slots, tep: x.tep, issued: x.issued, pp: x.pp, valid: x.valid, vw: x.vw,
+      cm: K::HONEST.mapBy(c => coOf(x.cm.get(c), x.call.get((c, K::curId(x.cm.get(c)))))),
+      execN: K::DEVS.mapBy(d => K::IDS.fold(0, (s, i) => K::BS.fold(s, (t, b) =>
+        t + (if (x.rep.get((d, i, b)).st > 0 and x.rep.get((d, i, b)).code == 0) 1 else 0)))) }
+'''
+
+PROJ = r'''
+  // ------------------------------------------------- the projection
+  // core commander -> calls device (the instance constant C_RNAME names the
+  // calls device of the root device r)
+  val CMAP: str -> str = Map("r" -> C_RNAME, "b" -> "b")
+  val TGT = "a"
+  pure def coreOf(sd: str): str = CMAP.keys().fold("", (acc, c) => if (CMAP.get(c) == sd) c else acc)
+  pure def admitted(ns: str -> Node, c: str): bool = ns.get(c).own != NOPP
+  pure def tgtKey(n: Node): Key = tgtPp(n, TGT).fold(NOKEY, (acc, p) => p.key)
+  pure def b2n(b: bool): int = if (b) 1 else 0
+  pure def projOf(ns: str -> Node, ex: Set[Ex]): KO =
+    val t = ns.get(TGT)
+    val live = K::DEVS.filter(sd => coreOf(sd) != "" and admitted(ns, coreOf(sd)))
+    pure def ppOf(sd: str, a: int): int =
+      if (not(live.contains(sd))) C_PP0.get((sd, a))
+      else
+        val c = coreOf(sd)
+        val named = t.own.cmd.contains(c)
+        val pres = passportOf(t, keyOf(c, ns.get(c))).exists(p => p.pres)
+        if (a == 1) b2n(named) else if (named and pres) 2 else 0
+    pure def vwOf(sd: str, a: int): int =
+      if (not(live.contains(sd))) C_PP0.get((sd, a))
+      else
+        val c = coreOf(sd)
+        val n = ns.get(c)
+        val named = tgtPp(n, TGT).exists(p => p.cmd.contains(c))
+        if (a == 1) b2n(named) else if (named and n.own.pres) 2 else 0
+    pure def cmOf(sd: str): CO =
+      if (not(live.contains(sd))) IDLECO
+      else
+        val n = ns.get(coreOf(sd))
+        val f = n.fl.get(TGT)
+        val ce = claimEp(n, tgtKey(n))
+        val ep = if (ce > 1) ce else 1
+        val gone = tgtPp(n, TGT) == Set()
+        if (f.call.act == 0) { ...IDLECO, nonce: n.held.get(TGT), ep: ep, gone: gone }
+        else { ph: if (f.call.nonce == 0) 1 else 2, nonce: 0, ep: ep, b: b2n(f.rM) + b2n(f.rE), tE: f.rE, tM: f.rM, rs: f.age, gone: gone,
+               act: f.call.act, idem: f.idem, key: if (f.call.sk == "dev") 1 else if (f.call.sk == "pres") 2 else 3 }
+    { slots: K::DEVS.mapBy(sd => if (coreOf(sd) == "") 0 else t.slots.get(coreOf(sd))),
+      tep: t.ep, issued: t.nc, pp: K::PK.mapBy(k => ppOf(k._1, k._2)),
+      valid: K::DEVS.mapBy(sd => not(live.contains(sd)) or validKey(t, keyOf(coreOf(sd), ns.get(coreOf(sd))))),
+      vw: K::PK.mapBy(k => vwOf(k._1, k._2)), cm: K::HONEST.mapBy(sd => cmOf(sd)),
+      execN: K::DEVS.mapBy(sd => if (coreOf(sd) == "") 0 else ex.filter(e => e.tgt.dev == TGT and e.call.cmdr.dev == coreOf(sd)).size()) }
+  // The link starts once the target is admitted and every admitted
+  // commander and the target hold each other's passports.
+  pure def setupOf(ns: str -> Node): bool =
+    val t = ns.get(TGT)
+    t.own != NOPP and CMAP.keys().forall(c => not(admitted(ns, c))
+      or (tgtPp(ns.get(c), TGT) != Set() and passportOf(t, keyOf(c, ns.get(c))) != Set()))
+
+  // ------------------------------------------------- the search
+  pure def coDist(a: CO, b: CO): int =
+    b2n(a.act != b.act) + b2n(a.idem != b.idem) + b2n(a.key != b.key) + b2n(a.ph != b.ph) + b2n(a.nonce != b.nonce) + b2n(a.ep != b.ep) + b2n(a.b != b.b) + b2n(a.tE != b.tE) + b2n(a.tM != b.tM)
+      + b2n(a.rs != b.rs) + b2n(a.gone != b.gone)
+  pure def kDist(a: KO, b: KO): int =
+    b2n(a.tep != b.tep) + b2n(a.issued != b.issued) + K::DEVS.fold(0, (s, d) => s + b2n(a.execN.get(d) != b.execN.get(d)))
+      + K::DEVS.fold(0, (s, d) => s + b2n(a.slots.get(d) != b.slots.get(d)) + b2n(a.valid.get(d) != b.valid.get(d)))
+      + K::PK.fold(0, (s, k) => s + b2n(a.pp.get(k) != b.pp.get(k)) + b2n(a.vw.get(k) != b.vw.get(k)))
+      + K::HONEST.fold(0, (s, c) => s + coDist(a.cm.get(c), b.cm.get(c)))
+  // The core sends a reply in the same step as the call: every reply due is sent.
+  pure def kEager(x: KS): KS =
+    K::BK.fold(x, (y, z) => if (y.rep.get(z).st == 1) kReply(y, z._1, z._2, z._3).fold(y, (acc, w) => w) else y)
+  pure def kToward(xs: Set[KS], t: KO): Set[KS] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = kDist(kObs(x), t)
+      if (dx == 0) acc else acc.union(kSucc1(x).map(y => kEager(y)).filter(y => kDist(kObs(y), t) < dx))
+    }))
+  pure def kSearch(xs: Set[KS], t: KO): Set[KS] =
+    1.to(C_DEPTH).fold(xs, (s, i) => kToward(s, t)).filter(y => kObs(y) == t)
+
+  // ------------------------------------------------- the monitor
+  // `cBel` holds the calls states that agree with the previous core state
+  // (empty before the link starts); the check compares them with the
+  // current one.
+  var cBel: Set[KS]
+  def proj: KO = projOf(nodes, execd)
+  def setup: bool = setupOf(nodes)
+  pure def nextBel(b: Set[KS], t: KO): Set[KS] = if (b.exists(x => kObs(x) == t)) b.filter(x => kObs(x) == t) else kSearch(b, t)
+  def started: bool = cBel != Set()
+  def belNow: Set[KS] =
+    if (started) nextBel(cBel, proj) else if (setup) Set(ksInit).filter(x => kObs(x) == proj) else Set()
+  val linkCalls = (not(started) and not(setup)) or belNow != Set()
+  action linkInitAction = all { init, cBel' = Set() }
+  action lk(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b } }
+  val ok = linkCalls
+'''
 
 HEAD = '''// SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
@@ -34,16 +297,35 @@ HEAD = '''// SPDX-License-Identifier: MPL-2.0
 module lcall_scen {
   const MUT: str
   const L_CMDRS: Set[str]
+  // the calls device of the root device r, and the target's starting passport
+  const C_RNAME: str
+  const C_PP0: (str, int) -> int
+  // bounds of the calls model at the link, and the searched length
+  const C_MAX_CALLS: int
+  const C_MAX_RESETS: int
+  const C_MAX_HEV: int
+  const C_MAX_PP: int
+  const C_DEPTH: int
   import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = L_CMDRS, MAX_N = 3,
               QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
+''' + MON + PROJ + '''
   val I = NOIN
 
 '''
 
 TAIL = '''
+  // The link holds along the admission and a call with its reply.
+  run linkedTest =
+    linked.expect(ok and started)
+  run callOkTest =
+    idemCalled
+      .expect(ok)
+      .then(deliver("a", "r", "Reply"))
+      .expect(ok and nodes.get("r").fl.get("a").call.act == 0)
+
   // r calls a's automatic action 1, marked idempotent, and the body with
   // nonce 1 is executed; its reply stays in the network.
   run idemCalled =
@@ -105,6 +387,46 @@ TAIL = '''
       .then(deliver("a", "r", "Refusal"))
       .expect(nodes.get("r").fl.get("a").rE)
 
+  // The monitor's view of K3 and K1: the core's reaction has no calls step.
+  run k3MonitorTest =
+    idemCalled
+      .then(deliver("a", "r", "Reply"))
+      .expect(ok)
+      .then(deliver("a", "r", "Nonce"))
+      .expect(ok)
+  run k1MonitorTest =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, init: true }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(take("a", { ...I, row: "TimeRotate" }))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .then(deliverCallNonce("r", "a", 1))
+      .expect(ok)
+      .then(deliver("a", "r", "Refusal"))
+      .expect(ok)
+
+  // Probes: under the core mutants keep_slot and no_nonce a replayed body
+  // executes again, under retry_conf a confirmation-class call is retried;
+  // the monitor must report each (modules lcall_probe_*). With the correct
+  // core these runs hold.
+  run replayProbe =
+    idemCalled
+      .then(deliverCallNonce("r", "a", 1))
+      .expect(ok)
+  run confRetryProbe =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 2 }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(take("a", { ...I, row: "TimeRotate" }))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .then(deliverCallNonce("r", "a", 1))
+      .then(deliver("a", "r", "Refusal"))
+      .expect(ok)
+
   // The K1 runs need r unnamed (module lcall_scen_unnamed).
   // K1 (R-CALL-13, R-CORE-2): a call signed with the root key is never
   // retried automatically. r is not named, signs action 1 with the root key,
@@ -135,8 +457,31 @@ TAIL = '''
       .expect(not(nodes.get("r").fl.get("a").rM))
 }
 
-module lcall_scen_named { import lcall_scen(MUT = "none", L_CMDRS = Set("b", "r")).* from "./link_calls" }
-module lcall_scen_unnamed { import lcall_scen(MUT = "none", L_CMDRS = Set("b")).* from "./link_calls" }
+module lcall_scen_named {
+  import lcall_scen(MUT = "none", L_CMDRS = Set("b", "r"), C_RNAME = "a",
+                    C_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0),
+                    C_MAX_CALLS = 2, C_MAX_RESETS = 2, C_MAX_HEV = 2, C_MAX_PP = 2, C_DEPTH = 3).* from "./link_calls"
+}
+module lcall_scen_unnamed {
+  import lcall_scen(MUT = "none", L_CMDRS = Set("b"), C_RNAME = "r",
+                    C_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 0, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0),
+                    C_MAX_CALLS = 2, C_MAX_RESETS = 2, C_MAX_HEV = 2, C_MAX_PP = 2, C_DEPTH = 3).* from "./link_calls"
+}
+module lcall_probe_keep_slot {
+  import lcall_scen(MUT = "keep_slot", L_CMDRS = Set("b", "r"), C_RNAME = "a",
+                    C_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0),
+                    C_MAX_CALLS = 2, C_MAX_RESETS = 2, C_MAX_HEV = 2, C_MAX_PP = 2, C_DEPTH = 3).* from "./link_calls"
+}
+module lcall_probe_no_nonce {
+  import lcall_scen(MUT = "no_nonce", L_CMDRS = Set("b", "r"), C_RNAME = "a",
+                    C_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0),
+                    C_MAX_CALLS = 2, C_MAX_RESETS = 2, C_MAX_HEV = 2, C_MAX_PP = 2, C_DEPTH = 3).* from "./link_calls"
+}
+module lcall_probe_retry_conf {
+  import lcall_scen(MUT = "retry_conf", L_CMDRS = Set("b", "r"), C_RNAME = "a",
+                    C_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0),
+                    C_MAX_CALLS = 2, C_MAX_RESETS = 2, C_MAX_HEV = 2, C_MAX_PP = 2, C_DEPTH = 3).* from "./link_calls"
+}
 '''
 
 
@@ -149,7 +494,17 @@ def generate():
     adm = 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))'
     assert lk.count(adm) == 1
     lk = lk.replace(adm, 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 }))')
-    return HEAD + lk + "\n" + TAIL
+    lk = lk.replace("\n    init\n", "\n    linkInitAction\n")
+    return HEAD + linked_steps(lk) + "\n" + linked_steps(TAIL)
+
+
+def linked_steps(text):
+    # every step of a run goes through the monitor
+    out = []
+    for line in text.split("\n"):
+        m = re.match(r"^(\s*)\.then\((.*)\)$", line)
+        out.append(m.group(1) + ".then(lk(" + m.group(2) + "))" if m else line)
+    return "\n".join(out)
 
 
 if __name__ == "__main__":

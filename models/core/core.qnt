@@ -224,6 +224,10 @@ module core {
     links: str -> Link,
     // root device (R-MEM-15, R-JOIN-9, R-JOIN-4)
     rNext: int, rCp: int, rTab: Set[Ent], rLast: int, rInv: Set[int], jq: Set[Join], rop: Op, cands: Set[Pp],
+    // rule 0: the Root stopped on a foreign checkpoint (persisted), the last
+    // number it had signed then, the number of its proof checkpoint (0
+    // none), and the highest foreign number still to answer (not persisted)
+    rStop: bool, rLim: int, rPf: int, rFor: int,
     // introductions (Section 7)
     intro: Intro,          // as a device without a bus
     codes: Set[int],       // pairing codes read, as an acceptor
@@ -332,14 +336,16 @@ module core {
   pure def rootDevOf(g: int, v: int, rs: Set[Rc]): str =
     if (g == 1) ROOT1 else rs.filter(r => r.gen == g and r.v == v).fold("", (a, r) => r.rk.dev)
 
-  // Page p of the table: the entries of slots PAGE * p .. PAGE * p + PAGE - 1
-  // (the page is named by its content, standing for its hash).
-  pure def pageOf(c: Cp, p: int): Set[Ent] = c.tab.filter(e => e.no / PAGE == p)
+  // Page p of the table: the entries of slots PAGE * p + 1 .. PAGE * p + PAGE
+  // (slots are numbered from 1, so this is page p of slots 0 .. count - 1
+  // of Section 13.1; the page is named by its content, standing for its
+  // hash).
+  pure def pageOf(c: Cp, p: int): Set[Ent] = c.tab.filter(e => (e.no - 1) / PAGE == p)
   // (ranges run over constant bounds, so that a symbolic checker can unfold
   // them from any state; a count never exceeds its constant: cnt <= MAX_PP
   // for a table, cnt <= MAX_CH for a stream, both part of the invariant)
   pure def chunkNos(cnt: int): Set[int] = 1.to(MAX_CH).filter(k => k <= cnt)
-  pure def pageNos(c: Cp): Set[int] = if (c.cnt == 0) Set() else 0.to(MAX_PP / PAGE).filter(p => p <= c.cnt / PAGE)
+  pure def pageNos(c: Cp): Set[int] = if (c.cnt == 0) Set() else 0.to((MAX_PP - 1) / PAGE).filter(p => p <= (c.cnt - 1) / PAGE)
   pure def pagesOf(c: Cp): Set[Set[Ent]] = pageNos(c).map(p => pageOf(c, p))
   // The pages a node has for c: staged, or equal to a page of its own table.
   pure def holdsPages(n: Node, c: Cp): bool = pagesOf(c).forall(pg => n.pages.contains(pg) or pagesOf(n.cp).contains(pg))
@@ -449,6 +455,7 @@ module core {
       cache: Set(), halt: halted, stopped: Set(), proofs: Set(),
       claims: Set(), intro: NOINTRO, codes: Set(), fwd: Set(),
       rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP,
+      rStop: false, rLim: 0, rPf: 0, rFor: 0,
       sch: { ...n.sch, key: false, mark: false, todo: Set(), ret: Set(), depth: 0 },
       rch: n.rch.keys().mapBy(c => NORCH),
       slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
@@ -579,7 +586,7 @@ module core {
     { ...n, links: n.links.keys().mapBy(p => NOLINK), cache: Set(), obt: NOCP,
       slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
       cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(),
-      pages: Set(), jq: Set(), cands: Set(), codes: Set(), fwd: Set(), rop: NOOP,
+      pages: Set(), jq: Set(), cands: Set(), codes: Set(), fwd: Set(), rop: NOOP, rFor: 0,
       intro: if (n.intro.kind == "inv") n.intro else NOINTRO, failed: false, resets: 0 }
 
   // The node as a new instance with a new device key (R-CORE-10, R-KEY-1).
@@ -588,6 +595,7 @@ module core {
       halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false, rec: NOREC,
       links: n.links.keys().mapBy(p => NOLINK),
       rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
+      rStop: false, rLim: 0, rPf: 0, rFor: 0,
       intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
       sch: NOSCH, subs: Set(), rch: n.rch.keys().mapBy(c => NORCH),
       slots: n.slots.keys().mapBy(c => 0), nc: 0, held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
@@ -661,6 +669,41 @@ module core {
   pure def rootEntry(n: Node, pp: Pp): Ent =
     n.rTab.fold(NOENT, (a, e) => if (e.no == pp.no and e.st == 1 and e.pid == pidOf(pp)) e else a)
 
+  // Rule 0 (Root and foreign checkpoint): the Root never accepts a
+  // checkpoint; it only signs. At the root device of its generation, a
+  // checkpoint of the generation with a valid Root signature and a number
+  // above the last one the Root had signed (when it stopped: the last one
+  // before it stopped), other than its own proof checkpoint, cannot be its
+  // own, since a signed checkpoint is persisted before it is sent (rule 9).
+  pure def isForeign(d: str, n: Node, c: Cp): bool =
+    isRootDev(d, n) and c.gen == n.gen and c.v == n.rv
+      and c.no > (if (n.rStop) n.rLim else n.rLast) and not(n.rPf > 0 and c.no == n.rPf and c.f == 1)
+  // (a) The Root persists that it stopped: it signs no admission, change or
+  // revocation afterwards.
+  pure def stopRoot(n: Node): Node = { ...n, rStop: true, rLim: if (n.rStop) n.rLim else n.rLast }
+  // The number of the proof checkpoint: the higher of N + 1 and the Root's
+  // next number, so it differs from N and its range (L, number] contains N.
+  pure def proofNo(n: Node): int = if (n.rFor + 1 > n.rCp + 1) n.rFor + 1 else n.rCp + 1
+  // On a foreign checkpoint c the Root stops (a); with its proof checkpoint
+  // already signed the node halts with the pair at once (c); otherwise the
+  // Root asks for the root key to sign the proof checkpoint (b), in place of
+  // any operation not yet signed, and the node halts when it is signed.
+  pure def rootStops(d: str, n: Node, c: Cp): Out =
+    val n1 = { ...stopRoot(n), rFor: if (c.no > n.rFor) c.no else n.rFor }
+    if (n1.rPf > 0) { ...haltWith(d, n1, { kind: "cp", gen: n1.gen, v: n1.rv }), tags: Set("rootStop") }
+    else if (n1.rop.kind == "none") { ...drop({ ...n1, rop: { ...NOOP, kind: "proof" } }), tags: Set("rootStop") }
+    else { ...drop(n1), tags: Set("rootStop") }
+  // (b) and (c): one checkpoint without a change, with the slot count, table
+  // and open invitations of the last one signed, naming it as the previous
+  // one; the node takes it and halts with the pair (foreign checkpoint, this
+  // checkpoint) as the proof of rule 10'.
+  pure def rootProof(d: str, n: Node): Out =
+    val pn = proofNo(n)
+    val c = { gen: n.gen, v: n.rv, no: pn, f: 1, pno: n.rLast, pf: 1, cnt: n.cp.cnt, tab: n.cp.tab, ch: NOENT, inv: n.cp.inv }
+    val n2 = { ...n, rCp: pn, rLast: pn, rPf: pn, cp: c }
+    val h = haltWith(d, n2, { kind: "cp", gen: n2.gen, v: n2.rv })
+    { ...h, f: h.f.union(sendAll(d, n2, { ...msg("Checkpoint"), cp: c })), tags: Set("issue", "rootStop", "rootProof") }
+
   // Whether the Root may issue now: numbers left (bounds of the model).
   pure def canIssue(n: Node, adds: int): bool = n.rCp < MAX_CP and n.rNext + adds <= MAX_PP + 1
 
@@ -670,7 +713,8 @@ module core {
     val o = n.rop
     val n0 = { ...n, rop: NOOP }
     val e = rootEntry(n0, o.pp)
-    if (o.kind == "admit" and canIssue(n0, 1) and not(n0.stopped.contains(o.key)) and (o.key.s == n0.rk.s or MUTANT == "any_suite"))
+    if (o.kind == "proof") rootProof(d, n0)
+    else if (o.kind == "admit" and canIssue(n0, 1) and not(n0.stopped.contains(o.key)) and (o.key.s == n0.rk.s or MUTANT == "any_suite"))
       rootAdmit(d, { ...n0, jq: n0.jq.filter(j => j.req.key != o.key) }, o.key, o.rights, o.pres, o.cmd, n0.rInv.exclude(Set(o.ik)))
     // rule 8: same slot, version one up, the new passport identifier
     else if (o.kind == "rights" and canIssue(n0, 0) and e != NOENT and not(n0.stopped.contains(o.pp.key)))
@@ -1342,6 +1386,7 @@ module core {
   // any other above the node's is obtained.
   pure def onCheckpoint(d: str, n: Node, p: str, c: Cp): Out =
     if (c.gen != n.gen or c.v != n.rv or not(knows(n, n.rk.s))) drop(n)
+    else if (isForeign(d, n, c) and MUTANT != "root_adopts") rootStops(d, n, c)
     else if (forkWith(n, c) and MUTANT != "no_halt") haltWith(d, n, { kind: "cp", gen: c.gen, v: c.v })
     else if (c.no > n.cp.no and c.pno == n.cp.no and c.pf == n.cp.f and applyCh(n.cp.tab, c.ch) == c.tab)
       acceptCp(d, n, c)
@@ -1731,7 +1776,16 @@ module core {
     obtainEnds(d, { ...n, links: n.links.set(p, NOLINK), cs: n.cs.filter(c => c.peer != p), ft: n.ft.filter(f => f.src.dev != p) }, p)
   pure def rowKeyResult(d: str, n: Node, i: Input): Out =
     if (n.rop.kind == "none") drop(n)
+    // a halted node, or a root device that is no longer the Root, finishes
+    // no operation
+    else if ((isHalted(n) or not(isRootDev(d, n))) and MUTANT != "halted_signs") { ...drop({ ...n, rop: NOOP }), tags: Set("rootOpDropped") }
+    // rule 0: an operation of a stopped Root is not finished; its proof
+    // checkpoint is asked for instead
+    else if (n.rStop and n.rop.kind != "proof")
+      { ...drop({ ...n, rop: if (n.rFor > 0 and n.rPf == 0) { ...NOOP, kind: "proof" } else NOOP }), tags: Set("rootOpDropped") }
     else if (i.fail) { ...drop({ ...n, rop: NOOP }), tags: Set("rootSignFailed") }
+    // power loss after the number of the proof checkpoint is persisted
+    else if (i.v == 1 and n.rop.kind == "proof") { ...drop({ ...n, rop: NOOP, rCp: proofNo(n) }), tags: Set("rootBurned") }
     // power loss of the Root after the counters, before the signature
     else if (i.v == 1) { ...drop(rootBurn(n)), tags: Set("rootBurned") }
     else rootComplete(d, n)
@@ -1771,6 +1825,10 @@ module core {
     val r = i.row
     if (r == "Hello") haltAnswer(d, n, p, m.g)
     else if (r == "Get") onGet(d, n, p, m, false)
+    // rule 0 at a halted node of the root device: the Root only persists
+    // that it stopped; the node's proof stands
+    else if (r == "Checkpoint" and m.cp.gen == n.gen and m.cp.v == n.rv and knows(n, n.rk.s) and isForeign(d, n, m.cp))
+      drop(stopRoot(n))
     else if (r == "RootChange") onRootChange(d, n, m.rc)
     else if (r == "HaltProof") (if (m.hp.kind == "rc" and m.hp.gen > n.gen) onHaltProof(d, n, m.hp) else drop(n))
     else if (r == "JoinRequest" or r == "KeyGrant" or r == "Publication" or r == "NonceRequest" or r == "Call")
@@ -1920,6 +1978,8 @@ module core {
       else drop(n)
     else if (i.row == "OpRoot")
       if (col != "Member" or not(isRootDev(d, n))) drop(n)
+      // rule 0: a stopped Root signs no admission, change or revocation
+      else if (n.rStop) { ...drop(n), tags: Set("rootStopped") }
       else if (n.rop.kind != "none") { ...drop(n), tags: Set("rootBusy") }
       else if (i.op == "admit")
         // a pairing code needs the fingerprint the owner gives; an open
@@ -2142,6 +2202,7 @@ module core {
     ...fresh({ inc: 1, suite: 1, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, pages: Set(), own: NOPP, cache: Set(),
       halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false, rec: NOREC,
       links: ALL.mapBy(p => NOLINK), rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
+      rStop: false, rLim: 0, rPf: 0, rFor: 0,
       intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
       sch: NOSCH, subs: Set(), rch: CHSRC.mapBy(c => NORCH),
       slots: ALL.mapBy(c => 0), nc: 0, held: CALLT.mapBy(t => 0), fl: CALLT.mapBy(t => NOFL),
@@ -2727,6 +2788,12 @@ module core {
     val n = nodes.get(d)
     (n.bus and n.rk != NOKEY) implies validPps(n.cp).forall(p => p.key.s == n.rk.s))
 
+  // Rule 0: the Root never takes a checkpoint above the last one it
+  // signed, as its own or as its target; it stops instead.
+  val rootTakesNone = DEVICES.forall(d =>
+    val n = nodes.get(d)
+    (isRootDev(d, n) and not(isHalted(n)) and not(n.rStop)) implies (n.cp.no <= n.rLast and n.obt.no <= n.rLast))
+
   val safety = helloEnds and oneColumn and noRollback and haltIsSticky and haltedIsInert and stopIsSticky
     and currentGeneration and onlyNamedMembers and stoppedNeverValid and cacheConsistent
     and grantToReaders and pubAfterRevoke and redelivered and keyOnlyReaders and pubAuthentic and windowHolds
@@ -2734,7 +2801,7 @@ module core {
     and fairShare and relayServesUngranted and quotaHolds and relayClean
     and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
     and revokedUnaware and convergence and stopMissed and forkMissed and verifiedAgainstCp and cacheValid and pidExact and oneSuite
-    and creditOverrun and confirmRetried and servedPartial
+    and creditOverrun and confirmRetried and servedPartial and rootTakesNone
 
   // Every count stays within its constant (the ranges over constants above
   // rely on it).

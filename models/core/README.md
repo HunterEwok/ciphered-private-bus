@@ -75,8 +75,10 @@ root change.
 Three checkpoint numbers give a checkpoint, its successor, and one that
 skips a number. Pages hold two slots (`PAGE = 2`), so a table has pages
 that change independently, and the room for staged pages is one table
-(`STAGE = 3`). The scenarios use six checkpoint numbers so a node can fall
-behind by more than one change.
+(`STAGE = 3`). Slot s lies on page (s - 1) / `PAGE`. The scenarios use six
+checkpoint numbers so a node can fall behind by more than one change, and
+one slot per page (`PAGE = 1`) so that each slot change is a page of its
+own.
 
 ## Translation to TLA+
 

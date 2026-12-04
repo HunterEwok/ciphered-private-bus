@@ -61,7 +61,7 @@ module inductive {
     // R-CH-9, R-CH-10, R-CH-11: at most as many publications as the governing
     // depth, none above the newest, none below the floor, and, once the
     // channel has a grant, none of another generation
-    CHS.forall(c => held(s, c).size() <= dp.get(c)),
+    CHS.forall(c => heldCount(s, c) <= dp.get(c)),
     IDX.forall(i => (s.get(i).on and s.get(i).key._1 == "p") implies {
       val c = s.get(i).key._2
       val n = s.get(i).key._3

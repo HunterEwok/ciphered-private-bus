@@ -29,7 +29,9 @@
     "skip_ok",
     "no_credit",
     "no_count",
-    "keep_stale"
+    "keep_stale",
+    "root_adopts",
+    "halted_signs"
   ],
   "witnesses": [
     "witnessBus",
@@ -65,7 +67,9 @@
     "no_credit": "noCreditProbe",
     "keep_stale": "keepStaleProbe",
     "no_count": "noCountProbe",
-    "serve_partial": "servePartialProbe"
+    "serve_partial": "servePartialProbe",
+    "root_adopts": "rootAdoptsProbe",
+    "halted_signs": "haltedSignsProbe"
   },
   "scenarioWitnesses": {
     "witnessAdmitted": "witnessAdmittedTest",

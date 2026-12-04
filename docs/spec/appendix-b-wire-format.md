@@ -51,17 +51,34 @@ here. The references cited in this appendix are listed in Section 16 of the requ
   is therefore counted afresh for the object (R-FMT-4).
 - Sizes are given in bytes of the encoded form, rounded up.
 
-**Records with a head.** A passport, a checkpoint, and a root change record are triples
-`[head, rest, sig]` (R-FMT-6). The `head` of a passport and of a checkpoint carries the bus, the
-generation, and the number; the `head` of a root change record carries the bus and the generation,
-which is its number. `rest` carries everything else. The signature is computed over
+**Records with a head.** A checkpoint and a root change record are triples `[head, rest, sig]`
+(R-FMT-6). The `head` of a checkpoint carries the bus, the generation, and the number; the `head` of
+a root change record carries the bus and the generation, which is its number. `rest` carries
+everything else. The signature is computed over
 `label || 0x00 || SHA-256(encode(head)) || SHA-256(encode(rest))`, the same construction as for a
-publication. Rationale: two conflicting records with the same number are then proven by one short
+publication. Rationale: two root change records of one generation are then proven by one short
 `HaltProof` message (Section B.3), which needs neither full body and does not depend on delivery
 order. Equivocation evidence in Certificate Transparency [RFC6962] (the signed tree head) works the
 same way.
 
+**The membership table.** A slot entry is 40 bytes: one byte of state and rights, the version in 3
+bytes, the number of the checkpoint that last changed the entry in 4 bytes, and the identifier of
+the passport in 32 bytes. In the first byte bit 0 is the read right, bit 1 publish, bit 2 relay, and
+bit 7 says that the entry is revoked; a revoked entry has bits 0..2 zero, and bits 3..6 are always
+zero. A slot lost to a power loss (R-MEM-15) has a revoked entry of version 1 whose passport
+identifier is 32 zero bytes. The table of a checkpoint is the entries of the slots 1 to its slot
+count. Its root is the Merkle tree hash of [RFC6962], Section 2.1, over these entries as leaves:
+the hash of a leaf is `SHA-256(0x00 || entry)`, the hash of a node is
+`SHA-256(0x01 || left || right)`, and a list of n > 1 leaves is split at the largest power of two
+below n. A page is the entries of 128 slots in a row, slots 128p + 1 to 128p + 128 for page p from
+0, the last page shorter when the slot count is not a multiple of 128. Every page is one subtree of
+this tree, and the hash of a page is the hash of that subtree. The table root is therefore computed
+from the page hashes alone, by the same rule with the page hashes in place of leaf hashes, and one
+entry is proven against the table root by its audit path ([RFC6962], Section 2.1.1): at most 15
+hashes, for 32768 slots.
+
 **Identifiers.** The identifier of an envelope `[body, sig]` is `SHA-256(encode(body))`. The
+identifier of a passport, which is not signed, is `SHA-256(encode(passport))`. The
 identifier of a triple, whether `[head, rest, sig]` or `[header, sealed, sig]`, is SHA-256 of the two
 hashes that the signature covers, in that order (R-FMT-7). The signature is never part of an
 identifier.
@@ -83,15 +100,15 @@ Encoding rules common to all sections:
   big-endian, and the remaining bytes are zero. In a chunk (Section B.7) the associated data is the
   header bytes as they are, without hashing.
 - Bit i of a bit set is bit i mod 8 of byte i div 8, counted from the least significant bit (R-FMT-5).
-  Bits the format does not define MUST be zero, otherwise the object is rejected: bits 3..7 of
-  `Passport.rights`, bits 4..7 of the flags of a call stream chunk, bits 2..7 of the flags of a
+  Bits the format does not define MUST be zero, otherwise the object is rejected: bits 3..6 of
+  the first byte of a slot entry, bits 4..7 of the flags of a call stream chunk, bits 2..7 of the flags of a
   channel stream chunk.
 - Extension fields (R-FMT-14) are allowed exactly where the schema of Appendix C writes `* ext`: in the
   body or header of every signed object, in `Hello` and `Reply`, and in the messages that are only
   hints (`Get`, `NotFound`, `ChunkGet`, `NonceRequest`, `Nonce`, `Refusal`, `RelayRefusal`,
   `IntroAbort`). A head and a sealed plaintext have none in version 1: two records are compared by
   their heads, and the size of a plaintext is fixed by the frame budget. `LinkInit`, `LinkReply`,
-  `Auth`, `HaltProof`, `DeviceProof`, `Page`, and `BusKeys` have none either: each of them is checked as a
+  `Auth`, `HaltProof`, `DeviceProof`, `Page`, `PageList`, and `BusKeys` have none either: each of them is checked as a
   whole against something else, and a field outside that check would be covered by nothing. An
   extension field therefore always lies inside a signature or an authenticated cipher, or in a
   message that is only a hint (R-FMT-16). The extension fields of one object take at most 512
@@ -119,7 +136,8 @@ with what a forged copy causes.
 | `RelayRefusal`, `IntroAbort` | A report to the application. The core repeats and executes nothing on them (R-JOIN-11) |
 | `HaltProof`, `DeviceProof` | Nothing: they are verified by the signatures they carry |
 | `BusKeys` | Nothing: it is checked against the bus identifier (R-FMT-9) |
-| `Page` | Nothing: it is taken only by its identifier in a signed checkpoint (R-MEM-2) |
+| `Passport` | Nothing: it is taken only when the entry of its slot names its identifier (R-MEM-2) |
+| `Page`, `PageList` | Nothing: each is taken only when its hash leads to the table root of a signed checkpoint (R-MEM-5) |
 
 ## B.2. Message Kinds
 
@@ -139,14 +157,15 @@ A message is a map in a frame whose length field has the high bit 0 (R-FMT-12). 
 | 9 | `KeyRequest` | Channel key request | Control |
 | 10 | `NotFound` | The answer to a request for what the node does not hold | Control |
 | 11 | `RelayRefusal` | A relay's refusal to accept or forward an object, Section B.10 | Control |
-| 12 | `HaltProof` | Two root signatures, or two recovery key signatures, over one head and different bodies | Control |
+| 12 | `HaltProof` | Two checkpoints that the Root cannot both have signed, or two recovery key signatures over one head and different bodies | Control |
 | 13 | `DeviceProof` | Two signatures of one device under one number | Control |
 | 14 | `LinkInit` | One-time key of the link key exchange | Link |
 | 15 | `LinkReply` | Ciphertext of the link key exchange | Link |
 | 16 | `KeyGrant` | Channel key grant | Data |
 | 17 | `Publication` | Publication | Data |
 | 18 | `ChunkGet` | Request for a chunk of a stored stream | Data |
-| 20 | `Page` | A page of a checkpoint: the identifiers of the valid passports of 256 numbers in a row | Control |
+| 20 | `Page` | A page of the membership table: the entries of 128 slots in a row | Control |
+| 21 | `PageList` | The page hashes of a membership table, in slot order | Control |
 | 24 | `NonceRequest` | Request for a call nonce | Data |
 | 25 | `Nonce` | The target's current nonce | Data |
 | 26 | `Call` | Call | Data |
@@ -157,7 +176,7 @@ A message is a map in a frame whose length field has the high bit 0 (R-FMT-12). 
 | 42 | `IntroAbort` | Abort of an introduction, Section B.11 | Control |
 | 43 | `BusKeys` | The recovery key, the first root key, and the first root device | Control |
 
-Kinds 21..23, 29..39, and 44..255 are unassigned. Kind 19 is not a message: it names a chunk of a
+Kinds 22, 23, 29..39, and 44..255 are unassigned. Kind 19 is not a message: it names a chunk of a
 channel stream inside a `DeviceProof` (Section B.3). An unknown kind is rejected with code
 `fmt/kind`.
 
@@ -165,16 +184,16 @@ channel stream inside a `DeviceProof` (Section B.3). An unknown kind is rejected
 
 ### Passport (`Passport`)
 
-A triple `[head, rest, sig]`, signed by the Root, label `cpb passport v1`. Fields 1–3 form `head`;
-fields 4–8 form `rest`.
+A map, not signed: the entry of its slot names it by its identifier (R-MEM-2). It travels as a byte
+string in field 1 of the message.
 
 | No. | Field | Type | Size | Notes |
 | --- | --- | --- | --- | --- |
 | 1 | `bus` | bstr(32) | 35 | |
 | 2 | `gen` | uint | ≤ 6 | Root generation |
-| 3 | `no` | uint | ≤ 6 | Passport number |
+| 3 | `slot` | uint | ≤ 4 | 1..32768 |
 | 4 | `device_key` | SuiteKey | 70 | |
-| 5 | `rights` | bstr(1) | 3 | Bit 0 read, 1 publish, 2 relay |
+| 5 | `ver` | uint | ≤ 6 | 1..2^24 - 1. The version of the entry that names this passport |
 | 6 | `presence_key` | SuiteKey | 70 | Optional |
 | 7 | `permits` | array of 1..128 | ≤ 6787 | Optional: absent when the device has no permit. Element `[commander bstr(32), auto bstr(8), confirm bstr(8)]`, 53 bytes |
 | 8 | `presence_sig` | Sig | 67 | Present exactly when field 6 is: the device key signature over `cpb presence v1 \|\| 0x00 \|\| encode(presence_key)`, copied by the Root from the introduction request (R-JOIN-11) |
@@ -182,56 +201,60 @@ fields 4–8 form `rest`.
 The permits are in strictly ascending order of `commander`, so a commander appears once. A permit
 whose two sets are both zero is rejected. An action whose bit is set in both sets is of the
 confirmation class (R-CALL-4). A passport whose `presence_sig` does not verify under its
-`device_key` is rejected, so nobody attaches another presence key to a device key (R-MEM-18).
+`device_key` is rejected, so nobody attaches another presence key to a device key (R-MEM-18). A
+passport carries no rights: the entry of its slot does (R-MEM-2). A node takes a passport of its
+generation only if the entry of slot `slot` in its table is valid, has the version `ver`, and names
+the identifier of the passport; a passport of a past generation is a candidate (R-MEM-18).
 
-Largest passport: 7120 bytes (7.0 KiB) in the classical suite and 17388 bytes (17.0 KiB) in the
+Largest passport: 7053 bytes (6.9 KiB) in the classical suite and 14075 bytes (13.7 KiB) in the
 post-quantum suite.
 
 ### Checkpoint (`Checkpoint`)
 
 A triple `[head, rest, sig]`, signed by the Root, label `cpb checkpoint v1`. Fields 1–3 form `head`;
-fields 4–7 form `rest`.
+fields 4–9 form `rest`.
 
 | No. | Field | Type | Size | Notes |
 | --- | --- | --- | --- | --- |
 | 1 | `bus` | bstr(32) | 35 | |
 | 2 | `gen` | uint | ≤ 6 | |
 | 3 | `no` | uint | ≤ 6 | Checkpoint number |
-| 4 | `first_page` | uint | ≤ 6 | 0..2^23 - 1. The number of the first page the checkpoint lists |
-| 5 | `pages` | array of 1..128 bstr(32) | ≤ 4355 | The identifiers of the pages `first_page`, `first_page` + 1, and so on, in order |
-| 6 | `next_passport_no` | uint | ≤ 6 | 1..2^31; one above the highest passport number issued |
-| 7 | `invites` | array of 1..32 bstr(32) | ≤ 1091 | Optional. The `KeyFingerprint` (Section B.8) of the public half of the introduction key of every open invitation (R-JOIN-9), in strictly ascending byte order. Absent when no invitation is open |
+| 4 | `prev_no` | uint | ≤ 6 | The number of the previous checkpoint the Root signed; 0 in the first one |
+| 5 | `prev` | bstr(32) | 35 | The identifier of that checkpoint; 32 zero bytes when `prev_no` is 0 |
+| 6 | `slots` | uint | ≤ 4 | 1..32768. The slot count |
+| 7 | `table` | bstr(32) | 35 | The table root (Section B.1) |
+| 8 | `change` | `[slot, entry bstr(40)]` | 47 | Optional: the one change of this checkpoint, a slot and its new entry. Absent when the checkpoint changes only the invitations or is the checkpoint the Root signs when it stops itself (R-MEM-20) |
+| 9 | `invites` | array of 1..32 bstr(32) | ≤ 1091 | Optional. The `KeyFingerprint` (Section B.8) of the public half of the introduction key of every open invitation (R-JOIN-9), in strictly ascending byte order. Absent when no invitation is open |
 
-A node accepts every number of pages from 1 to 128 (R-MEM-14). A checkpoint is rejected if
-`256 × first_page` is above `next_passport_no`, if `next_passport_no` is above
-`256 × (first_page + length(pages))`, or if `first_page + length(pages)` exceeds 2^23 (R-MEM-2). The
-checkpoint has no list of relays: a relay is a device whose valid passport carries the relay right
-(R-REL-1). It does not name the root device either: the bus identifier and the root change record do
-(R-MEM-17).
+A checkpoint is rejected if `prev_no` is not below `no`, if `prev_no` is 0 and `prev` is not 32 zero
+bytes, if the slot of `change` is above `slots`, or if the entry of `change` is malformed (Section
+B.1). A node accepts every slot count from 1 to 32768 (R-MEM-14). The checkpoint has no list of
+relays: a relay is a device whose valid entry carries the relay right (R-REL-1). It does not name
+the root device either: the bus identifier and the root change record do (R-MEM-17).
 
-Largest checkpoint: 5581 bytes (5.5 KiB) in the classical suite and 8827 bytes (8.6 KiB) in the
+Largest checkpoint: 1341 bytes (1.3 KiB) in the classical suite and 4587 bytes (4.5 KiB) in the
 post-quantum suite.
 
-### Page (`Page`)
+### Page (`Page`) and Page Hashes (`PageList`)
 
-An unsigned message, `t = 20`. Field 1 `entries` is a bstr of 0 to 8192 bytes: 0 to 256 entries of
-32 bytes each. Entry i of page p belongs to passport number `256 × p + i`. An entry is the identifier
-of the valid passport of that number (Section B.1), or 32 zero bytes when the number has none; an
-entry beyond the end of a shorter page is empty as well. The identifier of a page is
-`SHA-256(entries)`.
+Two unsigned messages. `Page`, `t = 20`: field 1 `entries` is a bstr of 40 to 5120 bytes, 1 to 128
+slot entries of 40 bytes each. `PageList`, `t = 21`: field 1 `hashes` is a bstr of 32 to 8192 bytes,
+the hashes of the 1 to 256 pages of one table, in slot order.
 
 Rules:
 
-1. A node takes a page only if its identifier is listed in the checkpoint the node holds or is
-   obtaining (R-MEM-5) and the length of `entries` is a multiple of 32. It needs no other check: the
-   signature of the checkpoint covers the identifier.
-2. A passport is valid under a checkpoint if its number is below `next_passport_no` and the entry of
-   its number is the identifier of the passport (R-MEM-2). The identifier does not cover the
-   signature, so two signatures over one passport are one passport.
-3. A page whose entries did not change keeps its identifier in the next checkpoint. A node asks, with
+1. A node takes a page list only if it has a target, the list has as many hashes as the slot count
+   of the target needs, and the table root computed from the list (Section B.1) is that of the
+   target (R-MEM-5). It needs no other check: the signature of the checkpoint covers the root.
+2. A node takes a page only if the list of its target names its hash, the node does not hold the
+   page, and every entry is well formed (Section B.1). The page with the last slot has as many
+   entries as the slot count leaves for it; every other page has 128.
+3. A page whose entries did not change keeps its hash in the next checkpoint. A node asks, with
    `Get`, only for the pages it does not hold.
+4. A node keeps the page list of the checkpoint it holds, or computes it from its table, and returns
+   it on request (R-MEM-7).
 
-Largest page: 8199 bytes.
+Largest page: 5127 bytes. Largest page list: 8199 bytes, half a frame of the classical suite.
 
 ### Root Change Record (`RootChange`)
 
@@ -254,30 +277,52 @@ key, and 12047 bytes with a key of an unknown algorithm at its largest.
 ### Halt Proof (`HaltProof`)
 
 An unsigned message, `t = 12`. It is verified by the signatures it contains, so it depends neither on
-who sent it nor on delivery order.
+who sent it nor on delivery order. It has two forms, by `kind`.
+
+Kind 5, two checkpoints (R-MEM-8):
 
 | No. | Field | Type | Notes |
 | --- | --- | --- | --- |
-| 1 | `kind` | uint | Kind of the records: 4 passport, 5 checkpoint, 6 root change record |
+| 1 | `kind` | uint | 5 |
+| 2 | `a` | bstr | The first checkpoint, encoded whole |
+| 3 | `b` | bstr | The second checkpoint, encoded whole. Its identifier MUST differ from that of `a` |
+| 4 | `entry_a` | `[slot, entry bstr(40), path bstr]` | Optional: an entry of the table of `a`, with the hashes of its audit path to the table root of `a`, 0 to 15 of them (Section B.1) |
+| 5 | `entry_b` | `[slot, entry bstr(40), path bstr]` | Optional: the same for `b` |
+
+Kind 6, two root change records (R-MEM-13):
+
+| No. | Field | Type | Notes |
+| --- | --- | --- | --- |
+| 1 | `kind` | uint | 6 |
 | 2 | `head` | bstr | The encoded head shared by both records |
 | 3 | `rest_a` | bstr(32) | SHA-256 of `encode(rest)` of the first record |
-| 4 | `sig_a` | bstr | Signature of the first record: of the suite for a passport or a checkpoint, of the recovery key for a root change record |
+| 4 | `sig_a` | bstr | Signature of the recovery key over the first record |
 | 5 | `rest_b` | bstr(32) | The same for the second record. MUST differ from `rest_a` |
-| 6 | `sig_b` | bstr | Signature of the second record |
+| 6 | `sig_b` | bstr | Signature of the recovery key over the second record |
 
 Rules:
 
-1. A proof is valid if `rest_a` and `rest_b` differ and both signatures are valid for the same `head`.
-   A passport and a checkpoint are verified with the root key of the generation named in `head`; a
-   root change record with the recovery key.
-2. A node that receives a valid proof of kind 4 or 5 for its bus and its generation MUST enter the
-   halted state (R-MEM-8), whatever checkpoint it is at. A proof for a passport or checkpoint of a
+1. A proof of kind 5 is valid if `a` and `b` are checkpoints of one bus and one generation, both
+   signatures verify under the root key of that generation, their identifiers differ, and one of
+   the following holds (R-MEM-8). (i) The ranges overlap: with `a` the one of the lower `no`, or
+   either when the numbers are equal, `b.prev_no` is below `a.no`. (ii) One names the number of the
+   other as its previous one with another identifier: `b.prev_no` equals `a.no` and `b.prev` is not
+   the identifier of `a`. (iii) `a.no` is below `b.no` and `b.slots` is below `a.slots`; or `a.no`
+   is below `b.no` and, for one slot, the entry of that slot in the table of `a` and the entry of
+   that slot in the table of `b` are a change the Root cannot produce: the first is revoked and the
+   second differs, the version falls, the versions are equal and the entries differ, or the version
+   is higher and the "last changed" number is not higher. In this last case the entry of a
+   checkpoint is taken from its `change` when that names the slot, and otherwise from `entry_a` or
+   `entry_b`, whose audit path MUST lead to the table root of its checkpoint.
+2. A node that receives a valid proof of kind 5 for its bus and its generation MUST enter the
+   halted state (R-MEM-8), whatever checkpoint it is at. A proof for checkpoints of a
    generation lower than the current one has no effect: that generation has no force. A proof of a
    generation higher than the current one cannot be verified yet and is dropped; the node obtains
    the root change record as for any object of a new generation, and once it has moved to that
    generation, its next message to a halted peer brings the proof again (R-MEM-6). The core keeps no
    proof waiting.
-3. A proof of kind 6 is verified with the recovery key alone, so a node verifies it at whatever
+3. A proof of kind 6 is valid if `rest_a` and `rest_b` differ and both signatures are valid for the
+   same `head`. It is verified with the recovery key alone, so a node verifies it at whatever
    generation it is. If the generation in `head` is not lower than the node's, the node moves to
    that generation in the halted state (R-MEM-13); if it is lower, the proof has no effect.
 4. A halted node stores the proof and sends it on every link (R-MEM-10). It answers with this same
@@ -285,11 +330,14 @@ Rules:
    `cp_no`) of its generation; a node halted by a proof of kind 6 answers so to a pair of any
    generation not higher than its own (R-MEM-6). A root change record of a higher generation ends
    the halt (R-MEM-12, R-MEM-13).
-5. A node constructs a proof itself when it receives a record with a valid signature and the same `head`
-   as a record it stores, but with a different `rest`.
+5. A node constructs a proof of kind 5 itself from the two checkpoints that halt it, adding the
+   entries and audit paths from its own table where case (iii) needs them, and a proof of kind 6
+   when it receives a record with a valid signature and the same `head` as the record it stores,
+   but with a different `rest`. The root device constructs the proof of R-MEM-20 from the received
+   checkpoint and the one it signs; that is case (i).
 6. A relay verifies the proof, stores one per bus outside the quotas, and sends it like any node.
 
-Size: for two passports or two checkpoints 260 bytes in the classical suite and 6752 bytes in the
+Size: for two checkpoints at most 3741 bytes in the classical suite and 10233 bytes in the
 post-quantum suite; for two root change records 15840 bytes in both, 544 bytes below the smaller
 frame (R-FMT-12). It therefore always fits in a frame, at a node of either suite.
 
@@ -394,15 +442,15 @@ Unsigned messages. The bus is that of the link (Section B.4).
 
 | No. | Field | Type | Notes |
 | --- | --- | --- | --- |
-| 1 | `what` | uint | 1 passport of a device, 2 checkpoint, 3 latest root change record, 4 sealing key claim of a device, 5 passport by number, 6 bus keys, 7 candidates, 9 page of a checkpoint |
+| 1 | `what` | uint | 1 passport of a device, 2 checkpoint, 3 latest root change record, 4 sealing key claim of a device, 5 passport by slot, 6 bus keys, 7 candidates, 9 page of a table, 10 page hashes of a table |
 | 2 | `device` | bstr(32) | For 1 and 4 |
-| 3 | `no` | uint | For 5 |
-| 4 | `id` | bstr(32) | For 9: the identifier of the page |
+| 3 | `slot` | uint | For 5: 1..32768 |
+| 4 | `id` | bstr(32) | For 9: the hash of the page. For 10: the table root |
 
 Rules:
 
 1. A `Get` is answered on every link, before or after the hello: with the object in its own message
-   (`Passport`, `Checkpoint`, `Page`, `RootChange`, `SealClaim`, `BusKeys`), or with `NotFound`, which repeats
+   (`Passport`, `Checkpoint`, `Page`, `PageList`, `RootChange`, `SealClaim`, `BusKeys`), or with `NotFound`, which repeats
    the fields of the request (R-MEM-7). The objects are open, and whoever shares a link key knows the
    bus identifier or holds an introduction (Section B.4). An acceptor answers every `Get` with
    `what` = 6 that arrives under the code context of a pairing code it holds with `IntroHello` and
@@ -415,9 +463,10 @@ Rules:
    `Passport` message, followed by `NotFound` with `what` = 7.
 4. `NotFound` with `what` = 8 answers a `ChunkGet` (Section B.5) and carries the four fields of that
    request in fields 4 to 7.
-5. A node returns every page of the checkpoint it holds (R-MEM-5), and any other page it still
-   holds. It sends a checkpoint only when it holds all its pages, so the peer that receives a
-   checkpoint from it can complete it on the same link.
+5. A node returns the page hashes of the table whose root is that of the checkpoint it holds, every
+   page of that table (R-MEM-5), and any other page it still holds. It sends a checkpoint only when
+   it has accepted it, so the peer that receives a checkpoint from it can complete it on the same
+   link.
 
 ## B.4. Link
 
@@ -522,7 +571,7 @@ Rules:
 5. The hello is complete for a node when an `Auth` of the peer verifies over the latest hello of the
    peer and the node's own current hello, under a passport of the peer that is valid under the node's
    checkpoint. Until then the node sends and accepts on the link only `Hello`, `Auth`, `Get`,
-   `NotFound`, `Passport`, `Checkpoint`, `Page`, `RootChange`, `SealClaim`, `BusKeys`,
+   `NotFound`, `Passport`, `Checkpoint`, `Page`, `PageList`, `RootChange`, `SealClaim`, `BusKeys`,
    `HaltProof`, `DeviceProof`, and the messages of an introduction (Section B.11); every other frame is dropped
    (R-REL-1). When the generations or checkpoint numbers of the two hellos differ, the sides
    exchange these objects, and the side that moved sends its new hello (R-MEM-6). When the
@@ -818,31 +867,30 @@ Formulas:
 | Object | Classical suite | Post-quantum suite | Frame of the suite |
 | --- | --- | --- | --- |
 | Join request | 1828 bytes, 1.8 KiB | 20476 bytes, 20.0 KiB | Fits |
-| Passport | 7120 bytes, 7.0 KiB | 17388 bytes, 17.0 KiB | Fits |
+| Passport | 7053 bytes, 6.9 KiB | 14075 bytes, 13.7 KiB | Fits |
 | Introduction request | 1675 bytes | 17077 bytes, 16.7 KiB | Fits |
 | Device proof | 2827 bytes, for two claims | 14261 bytes, 13.9 KiB, for two chunks | Fits |
 | Root change record | 8015 bytes, 7.8 KiB | 9903 bytes, 9.7 KiB | Fits |
 | Publication | 4469 bytes, 4.4 KiB | 9603 bytes, 9.4 KiB | Fits |
-| Checkpoint | 5581 bytes, 5.5 KiB | 8827 bytes, 8.6 KiB | Fits |
 | Call | 5506 bytes, 5.4 KiB | 8752 bytes, 8.5 KiB | Fits |
-| Halt proof for two passports or checkpoints | 260 bytes | 6752 bytes, 6.6 KiB | Fits |
+| Halt proof for two checkpoints | 3741 bytes, 3.7 KiB | 10233 bytes, 10.0 KiB | Fits |
+| Checkpoint | 1341 bytes, 1.3 KiB | 4587 bytes, 4.5 KiB | Fits |
 | Key grant, sealing key claim, refusal with a claim | up to 1522 bytes | up to 4768 bytes | Fits |
 | `Auth` | 70 bytes | 3316 bytes | Fits |
 
 The frame of the classical suite is 16384 bytes and that of the post-quantum suite 32767 bytes
 (R-FMT-12). The following do not depend on the suite: a halt proof for two root change records, 15840 bytes
-(15.5 KiB); a root change record with a key of an unknown algorithm, 12047 bytes; a page, 8199 bytes
-(8.0 KiB); a reply, 4559 bytes; `LinkInit` and `LinkReply`, 1225 and 1127 bytes. They travel in both suites, and all fit the
+(15.5 KiB); a root change record with a key of an unknown algorithm, 12047 bytes; a list of page hashes, 8199 bytes
+(8.0 KiB); a page, 5127 bytes; a reply, 4559 bytes; `LinkInit` and `LinkReply`, 1225 and 1127 bytes. They travel in both suites, and all fit the
 smaller frame.
 
-The most deeply nested object is the passport: triple, `rest`, permit list, permit. That is depth 4.
-The longest arrays are the 128 permits of a passport, the 128 pages of a checkpoint, and the 128
-versions of a hello.
+No object is nested deeper than 3: a passport, for example, is a map with a permit list of permits.
+The longest arrays are the 128 permits of a passport and the 128 versions of a hello.
 
 The extension fields of one object take at most 512 bytes (R-FMT-14), and an object that carries
 another carries the extension fields of both. The tightest of the post-quantum suite is the join request
 with its introduction request: 20476 + 2 × 512 = 21500 bytes, which leaves 11267 bytes of the
-frame of that suite. The largest passport of that suite takes 17388 + 512 = 17900 bytes, a device
+frame of that suite. The largest passport of that suite takes 14075 + 512 = 14587 bytes, a device
 proof of two publications 12907 + 2 × 512 = 13931. Of the objects that travel in the frame of
 16384 bytes, the tightest that carries extension fields is the root change record with a key of an
 unknown algorithm: 12047 + 512 = 12559 bytes. All fit, and the script that builds the largest
@@ -876,7 +924,7 @@ for it (R-REL-4). A relay has two local parameters per bus: `bus_bytes` for the 
 
 | What is stored | Charged to | Limit |
 | --- | --- | --- |
-| Latest checkpoint with its pages, latest root change record, passports of valid devices, one halt proof, one device proof per stopped device | The bus, outside `bus_bytes` | Bounded by the number of pages in the checkpoint |
+| Latest checkpoint with its table, latest root change record, passports of valid devices, one halt proof, one device proof per stopped device | The bus, outside `bus_bytes` | Bounded by the slot count of the checkpoint |
 | Latest sealing key claim of each device | The bus, outside `bus_bytes` | One per device |
 | Publications and the chunks of their stored streams | The source | `member_bytes` |
 | Latest channel key grant per tuple (bus, source, label, reader) | The source | `member_bytes` |
@@ -885,7 +933,7 @@ for it (R-REL-4). A relay has two local parameters per bus: `bus_bytes` for the 
 | Calls, replies, refusals, nonces, chunks of call streams and of live channel streams | Not stored | |
 
 Control-plane objects are not counted in `bus_bytes` because their number is bounded by the Root, not
-by the members: a relay sees the number of pages and knows the maximum volume in advance. A relay that
+by the members: a relay sees the slot count and knows the maximum volume in advance. A relay that
 does not accept that volume does not serve the bus (N3).
 
 Rules:
@@ -1005,12 +1053,12 @@ key, or another generation.
 | --- | --- | --- |
 | 1 | The joiner's application asks its core for a code and presents it. The acceptor's application reads it and gives it to its core | The owner makes an invitation on the root device; the next checkpoint lists its fingerprint. The owner places the invitation into the device |
 | 2 | A link comes up between the acceptor and the joiner. The joiner sends `Get` for the bus keys under the code context, which puts the link into that context at the acceptor (Section B.4). The acceptor sends `IntroHello`, and sends it again on every repeated `Get` for the bus keys, so a lost one arrives with the next. The joiner verifies it with its introduction key and so learns `bus` and `gen` | A link comes up between the device and any member, in the bus context: the device knows the bus identifier |
-| 3 | The device asks with `Get` for the bus keys, the latest root change record, the checkpoint and its pages, and the passport and sealing key claim of the root device, and verifies them (R-JOIN-2) | The same |
+| 3 | The device asks with `Get` for the bus keys, the latest root change record, the checkpoint with its page hashes and pages, and the passport and sealing key claim of the root device, and verifies them (R-JOIN-2) | The same |
 | 4 | The device sends `IntroRequest` | The same |
 | 5 | The acceptor checks, in this order, that `gen` is its own generation, that the signature verifies, and that `intro_key` is the key of a code its application gave it whose device holds no valid passport under its checkpoint; at the first check that fails it answers `IntroAbort` with that code: 2, 1, or 3. A request whose `enc` has a length outside the range of the suite is dropped as malformed | The same, where the third check is that the fingerprint of `intro_key` is in the `invites` of its checkpoint |
 | 6 | The acceptor puts the request into a `JoinRequest`, signs it, and sends it to the Root directly or through a relay | The same |
 | 7 | The core of the root device makes the checks of R-JOIN-11 and reports the request to its application. The owner admits it with the fingerprint, rights, and permits, or declines | The same, without a fingerprint |
-| 8 | The Root issues the passport and a checkpoint that admits the device. The device asks for its own passport with `Get` (rule 4), verifies it, erases the introduction, and sends its sealing key claim | The same; the checkpoint no longer lists the invitation |
+| 8 | The Root signs a checkpoint that admits the device and names its passport. The device asks for its own passport with `Get` (rule 4), verifies it, erases the introduction, and sends its sealing key claim | The same; the checkpoint no longer lists the invitation |
 
 ### Rules
 
@@ -1040,7 +1088,7 @@ key, or another generation.
 4. A device keeps its introduction until its own passport verifies or its application withdraws it; a
    joiner also until its application asks for a new code or the device reboots. While it keeps it,
    after every "reset nonces" event and on every link that comes up, the device asks for the
-   checkpoint, for the pages it lacks, for the passport of the root device while it holds none, and
+   checkpoint, for its page hashes and the pages it lacks, for the passport of the root device while it holds none, and
    for the sealing key claim of the root device, seals its request again if the claim has a newer epoch than the one
    the request was sealed to, sends `IntroRequest`, and asks for its own passport with `Get`. It also
    asks for its passport after every checkpoint it verifies (R-JOIN-10).

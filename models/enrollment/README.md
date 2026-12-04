@@ -94,7 +94,7 @@ introduction can still succeed when the device's passport is issued under the ge
 when it is an invitation open in the current generation, or when it is a code that an honest member
 holds in the current generation and that has given the device no generation other than the current
 one. The helpful inputs, in order, are an IntroHello from that member, the root device's current
-sealing key claim, the device's request, an honest member forwarding it, the owner admitting it with
+claim if the device lacks a held epoch, the device's request, an honest member forwarding it, the owner admitting it with
 the device's fingerprint, and the device's own passport.
 
 Probes, each expected to violate `safety`:
@@ -148,8 +148,9 @@ generation from a lagging member.
 The fixed scenarios in [`scenarios.qnt`](scenarios.qnt) show both directions end to end, a copied
 invitation (N10) after which the device's own request can only be declined or admitted with its
 fingerprint, a code read by the compromised member, a tampered request, acceptance under the previous
-retained key (`previousHeldEpochTest`), replay after erasure followed by resealing (`resealTest`),
-an abort, a root change, eviction, one request from two members declined once and admitted once, the codes erased by a root change, a withdrawn invitation and a cancelled
+retained key (`previousHeldEpochTest`), rejection of epoch 1 at epoch 3 followed by successful
+resealing to epoch 2 (`resealTest`), an abort, a root change, eviction, one request from two members
+declined once and admitted once, the codes erased by a root change, a withdrawn invitation and a cancelled
 introduction, a reboot keeping an invitation, an IntroHello of an older generation followed by
 the root change record, an older IntroHello from the adversary holding a copy that is not counted as
 a lagging member's (`advHelloNotStaleTest`), the root device refusing to forward a withdrawn

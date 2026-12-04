@@ -144,7 +144,7 @@ def main():
     a = ap.parse_args()
     print(f"model {model_hash()}")
     if a.mode == "simulate":
-        failures = simulate(a.steps or 60, a.samples, a.timeout or 3600)
+        failures = simulate(a.steps or 60, a.samples, a.timeout)
     else:
         failures = bounded(a.mode, a.main or CHECKS["tlcInstance"], a.invariant, a.expect, a.steps or 5, a.timeout)
     sys.exit(1 if failures else 0)

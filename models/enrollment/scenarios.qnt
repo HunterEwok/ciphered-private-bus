@@ -12,7 +12,10 @@ module scen {
   val ok = broken == Set()
   pure def fwdReq(d: str, i: int, g: int, e: int): Req = { key: d, ik: i, gen: g, ep: e, pres: presOf(d), name: d }
   // An honest device's request forwarded by `acc`; no eviction.
-  action fwdH(acc: str, d: str, i: int, g: int, e: int): bool = forward(acc, fwdReq(d, i, g, e), true, (1, "x", "c"))
+  action fwdH(acc: str, d: str, i: int, g: int, e: int): bool = all {
+    sent.get((d, i, g, e)),
+    forward(acc, fwdReq(d, i, g, e), true, (1, "x", "c")),
+  }
   // A request the adversary makes.
   action fwdA(acc: str, key: str, i: int, pres: str, name: str): bool =
     forward(acc, { key: key, ik: i, gen: gen, ep: ep, pres: pres, name: name }, false, (1, "x", "c"))
@@ -97,11 +100,11 @@ module scen {
   action replayAfterErasure =
     sentAtEpochOne.then(rotate).then(rotate).then(fwdH("a", "k", 1, 1, 1))
 
-  // At epoch 3 the same ciphertext is dropped. A fresh claim lets the
-  // device seal again and submit the same introduction (R-JOIN-10).
+  // At epoch 3 the replay is dropped. Even a delayed claim for epoch 2
+  // lets the device seal again and submit the same introduction (R-JOIN-10).
   run resealTest =
     replayAfterErasure.expect(ok and not(rq.get((1, "k", "a")).on))
-      .then(claim("k", 3)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 3))
+      .then(claim("k", 2)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 2))
       .expect(ok and rq.get((1, "k", "a")).on)
 
   run oldEpochProbe =

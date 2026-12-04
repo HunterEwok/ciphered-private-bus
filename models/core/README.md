@@ -173,6 +173,21 @@ the target ends when the target becomes a new instance with a new device key
 mutants `keep_slot` and `no_nonce` (`replayProbe`) and `retry_conf`
 (`confRetryProbe`) the monitor reports the step.
 
+The one-step obligations of the calls link (`make_link_calls_obligations.py`
+writes `link_obl_calls.qnt`, one per branch of the core step, at both
+instances) cannot search either: from a ghost calls state that shows the
+projection of a core state in which the link has started, a fixed order of
+calls steps (`kCanon`: the target's passports, the target's host, each
+commander's view and resets, each commander's own steps, what the target
+receives, a call nobody may make) must reach a state that shows the
+projection after the step. The monitor `linkCallsFixed`, checked after
+every step of every calls scenario, justifies the order: wherever the
+search finds a successor, the fixed order finds one too. A second
+obligation per branch covers the start of the link: a step after which the
+link has started shows the projection of the calls model's initial state.
+The core runs at the obligation sizes with the root-key thief and a copied
+device key.
+
 ## Properties of the core alone
 
 Some properties of the core concern state that no small model holds.

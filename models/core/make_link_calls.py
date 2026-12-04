@@ -262,6 +262,47 @@ PROJ = r'''
   pure def kSearch(xs: Set[KS], t: KO): Set[KS] =
     1.to(C_DEPTH).fold(xs, (s, i) => kToward(s, t)).filter(y => kObs(y) == t)
 
+  // The one-step obligations (step 2) cannot search: from a calls state x
+  // and the projection t of the core state after a step, `kCanon` applies
+  // the calls steps in a fixed order of stages, and the obligation is that
+  // one of its results shows t. A stage keeps its input and adds every
+  // result of one step of its kind that brings the observation closer to
+  // t. The order: the target's passports (per device), the target's host,
+  // each commander's view and resets, each commander's own steps, what the
+  // target receives (per device), then a call nobody may make. The monitor
+  // checks in the scenarios that the fixed order finds what the search
+  // finds (`linkCallsFixed`).
+  pure def kStage(xs: Set[KS], t: KO, f: (KS) => Set[KS]): Set[KS] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = kDist(kObs(x), t)
+      if (dx == 0) acc else acc.union(f(x).map(y => kEager(y)).filter(y => kDist(kObs(y), t) < dx))
+    }))
+  pure def gEnv(x: KS, d: str): Set[KS] =
+    kRevoke(x, d).union(K::ACTS.fold(Set(), (s, a) => s.union(K::CLASSES.fold(Set(), (u, cl) => u.union(kPpChange(x, d, a, cl))))))
+  pure def gHost(x: KS): Set[KS] = kReset(x, false).union(kReset(x, true)).union(kRotate(x))
+  pure def gCmdEnv(x: KS, c: str): Set[KS] = kCmdReset(x, c).union(kGone(x, c)).union(kView(x, c))
+  pure def gCmd(x: KS, c: str): Set[KS] =
+    K::ACTS.fold(Set(), (s, a) => s.union(kStart(x, c, a, false)).union(kStart(x, c, a, true)))
+      .union(K::NONCES.fold(Set(), (s, n) => s.union(kLearn(x, c, n)).union(kCmdMismatch(x, c, n))))
+      .union(K::BS.fold(Set(), (s, b) => s.union(kCmdReply(x, c, b))))
+      .union(K::EPS.fold(Set(), (s, e) => s.union(kClaim(x, c, e)).union(kEpoch(x, c, e))))
+  pure def gTgt(x: KS, d: str): Set[KS] =
+    kAnswer(x, d)
+      .union(K::IDS.fold(Set(), (s, i) => s.union(K::BS.fold(Set(), (u, b) => u.union(kReply(x, d, i, b))
+                                                   .union(kCall(x, d, i, b, true)).union(kCall(x, d, i, b, false))))))
+      .union(K::NONCES.fold(Set(), (s, n) => s.union(kForge(x, d, n))))
+  pure def gBad(x: KS): Set[KS] =
+    K::ACTS.fold(Set(), (acc, a) => acc.union(K::KEYS.fold(Set(), (s, key) => s.union(K::NONCES.fold(Set(), (u, n) =>
+      u.union(K::EPS.fold(Set(), (w, e) => w.union(kBad(x, a, key, n, e)))))))))
+  pure def kCanon(x: KS, t: KO): Set[KS] =
+    val s1 = K::DEVS.fold(Set(x), (xs, d) => kStage(xs, t, y => gEnv(y, d)))
+    val s2 = kStage(s1, t, y => gHost(y))
+    val s3 = K::HONEST.fold(s2, (xs, c) => kStage(xs, t, y => gCmdEnv(y, c)))
+    val s4 = K::HONEST.fold(s3, (xs, c) => kStage(xs, t, y => gCmd(y, c)))
+    val s5 = K::DEVS.fold(s4, (xs, d) => kStage(xs, t, y => gTgt(y, d)))
+    kStage(s5, t, y => gBad(y)).filter(y => kObs(y) == t)
+  pure def kFixedOk(x: KS, t: KO): bool = kObs(x) == t or kCanon(x, t) != Set()
+
   // ------------------------------------------------- the monitor
   // `cBel` holds the calls states that agree with the previous core state
   // (empty before the link starts); the check compares them with the
@@ -277,9 +318,14 @@ PROJ = r'''
   def belNow: Set[KS] =
     if (started) nextBel(cBel, proj) else if (setup) Set(ksInit).filter(x => kObs(x) == proj) else Set()
   val linkCalls = (not(started) and not(setup)) or belNow != Set()
-  action linkInitAction = all { init, cBel' = Set(), netMark' = Set() }
-  action lk(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, netMark' = netMark }
-  action lkMark(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, netMark' = net }
+  // the fixed order finds a successor from some state of the set
+  val linkCallsFixed = not(started) or belNow == Set() or cBel.exists(x => kFixedOk(x, proj))
+  // whether the fixed order missed at an earlier step of a scenario
+  var fixedMiss: bool
+  val fixedAll = not(fixedMiss) and linkCallsFixed
+  action linkInitAction = all { init, cBel' = Set(), netMark' = Set(), fixedMiss' = false }
+  action lk(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, netMark' = netMark, fixedMiss' = (fixedMiss or not(linkCallsFixed)) }
+  action lkMark(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, netMark' = net, fixedMiss' = (fixedMiss or not(linkCallsFixed)) }
   action deliverFresh(src: str, dst: str, t: str, p: (Msg) => bool): bool = {
     val all_ = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and p(f.m))
     // a frame sent again equal to an old one is on the network once
@@ -287,7 +333,7 @@ PROJ = r'''
     val fs = if (fresh_ != Set()) fresh_ else all_
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
   }
-  val ok = linkCalls
+  val ok = linkCalls and fixedAll
 '''
 
 HEAD = '''// SPDX-License-Identifier: MPL-2.0
@@ -536,7 +582,29 @@ def generate():
     assert lk.count(adm) == 1
     lk = lk.replace(adm, 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 }))')
     lk = lk.replace("\n    init\n", "\n    linkInitAction\n")
-    return HEAD + linked_steps(lk) + "\n" + linked_steps(TAIL)
+    return HEAD + linked_steps(lk) + "\n" + fixed_checks(linked_steps(TAIL))
+
+
+def fixed_checks(text):
+    # a run that ends in an expectation on the core alone also checks,
+    # just before it, that the fixed order found every step so far
+    lines = text.split("\n")
+    out, i = [], 0
+    while i < len(lines):
+        if not lines[i].startswith("  run "):
+            out.append(lines[i])
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and lines[j].startswith("    "):
+            j += 1
+        run = lines[i:j]
+        last = run[-1].strip()
+        if last.startswith(".expect(") and "ok" not in last:
+            run.insert(len(run) - 1, run[-1][:len(run[-1]) - len(run[-1].lstrip())] + ".expect(fixedAll)")
+        out.extend(run)
+        i = j
+    return "\n".join(out)
 
 
 def linked_steps(text):

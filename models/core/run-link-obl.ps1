@@ -15,6 +15,11 @@
 #     -WorkDir E:\runs\link-obl -Java E:\tools\jdk\bin\java.exe `
 #     -QuintHome E:\runs\ind\quint-home
 #
+# With -Witness the same run checks the invariant Wit (the projection did
+# not change) instead of the obligation; it must report a counterexample:
+# a state that meets the precondition and a Passport step that changes
+# the projection, so the obligation does not hold vacuously.
+#
 # Ctrl+C stops only the progress output; to stop the check, use
 # Stop-Process with the PID the script prints.
 
@@ -24,7 +29,8 @@ param(
     [int]$G = 1,
     [double]$Share = 0.9,
     [int]$IntervalSeconds = 300,
-    [string]$QuintHome = ""
+    [string]$QuintHome = "",
+    [switch]$Witness
 )
 
 $ErrorActionPreference = "Stop"
@@ -67,9 +73,11 @@ $cores = [Environment]::ProcessorCount
 $useCores = [math]::Max(1, [math]::Floor($cores * $Share))
 $commit = "$(& git -C $CoreDir rev-parse --short HEAD)".Trim()
 $hash = "$(& node (Join-Path $ModelsDir "code-hash.js") (Join-Path $CoreDir "link_obl_membership.qnt"))".Trim()
-$RunDir = Join-Path $WorkDir ("obl-passport-g{0}-{1}" -f $G, (Get-Date -Format "yyyyMMdd-HHmmss"))
+$Mode = if ($Witness) { "witness" } else { "passport" }
+$Inv = if ($Witness) { "Wit" } else { "q_inv" }
+$RunDir = Join-Path $WorkDir ("obl-{0}-g{1}-{2}" -f $Mode, $G, (Get-Date -Format "yyyyMMdd-HHmmss"))
 New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
-Say ("Commit {0}, obligation file {1}, G={2}, heap {3} GB of {4} GB, {5} of {6} cores, Apalache {7}" -f $commit, $hash, $G, $heapGb, $memGb, $useCores, $cores, $apalache)
+Say ("Mode {8}, commit {0}, obligation file {1}, G={2}, heap {3} GB of {4} GB, {5} of {6} cores, Apalache {7}" -f $commit, $hash, $G, $heapGb, $memGb, $useCores, $cores, $apalache, $Mode)
 Say "Run folder $RunDir"
 
 # Compile to Quint's intermediate representation through stream-ir.js (the
@@ -105,15 +113,17 @@ GInit ==
   /\ ${P}execd = Gen($G) /\ ${P}delivered = Gen($G) /\ ${P}named = Gen($G)
   /\ ${P}broken = Gen($G) /\ ${P}seen = Gen($G)
   /\ ${L}rootMem = Gen($G) /\ ${L}hpMem = Gen($G) /\ ${L}nodeMem = Gen($G) /\ ${L}tMem = Gen($G)
-  /\ ${L}mPrev = ${L}proj /\ ${L}mPrev2 = ${L}mPrev /\ ${L}mBad = <<>>
+  /\ ${L}mPrev = ${L}proj /\ ${L}mPrev2 = ${L}mPrev /\ ${L}mBad = <<>> /\ ${L}netPrev = ${P}net
   /\ ${L}oblPre
+Wit == ${L}mPrev = ${L}proj
 ====
 "@
 [System.IO.File]::WriteAllText((Join-Path $RunDir "g$G.tla"), $wrapper)
 
 $log = Join-Path $RunDir "check.log"
-$jargs = @("-Xmx$($heapGb)g", "-Xss16m", "-jar", "`"$($jar.FullName)`"", "check", "--no-deadlock", "--init=GInit", "--next=q_step", "--inv=q_inv", "--length=1", "g$G.tla")
+$jargs = @("-Xmx$($heapGb)g", "-Xss16m", "-jar", "`"$($jar.FullName)`"", "check", "--no-deadlock", "--init=GInit", "--next=q_step", "--inv=$Inv", "--length=1", "g$G.tla")
 $p = Start-Process -FilePath $Java -ArgumentList $jargs -WorkingDirectory $RunDir -RedirectStandardOutput $log -RedirectStandardError (Join-Path $RunDir "check.err") -NoNewWindow -PassThru
+$null = $p.Handle  # keeps the exit code readable after the process ends
 try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { Say "Could not lower the priority: $_" }
 try { $p.ProcessorAffinity = [IntPtr]([int64]([math]::Pow(2, [math]::Min($useCores, 62)) - 1)) } catch { Say "Could not limit the cores: $_" }
 Say ("Check started, PID {0}; stop it with: Stop-Process -Id {0}" -f $p.Id)
@@ -129,4 +139,11 @@ while (-not $p.WaitForExit($IntervalSeconds * 1000)) {
 }
 $p.Refresh()
 Say ("Check ended with exit code {0} after {1:N0} min; peak memory seen {2:N1} GB" -f $p.ExitCode, ((Get-Date) - $t1).TotalMinutes, ($peak / 1GB))
-Get-Content $log | Where-Object { $_ -match 'PASS #13|EXITCODE|Checker reports|rror' } | Select-Object -First 8 | Out-Host
+Get-Content $log | Where-Object { $_ -match 'PASS #13|EXITCODE|Checker reports|rror|violat' } | Select-Object -First 8 | Out-Host
+$text = Get-Content $log -Raw
+if ($Witness) {
+    if ($text -match 'EXITCODE: ERROR \(12\)') { Say "WITNESS FOUND: a Passport step from a state that meets the precondition changes the projection (the obligation is not vacuous)" }
+    else { Say "NO WITNESS: the obligation may hold vacuously" }
+} else {
+    if ($text -match 'EXITCODE: OK') { Say "OBLIGATION HOLDS" } else { Say "OBLIGATION NOT SHOWN (see check.log)" }
+}

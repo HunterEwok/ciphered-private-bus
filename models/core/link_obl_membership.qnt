@@ -219,11 +219,14 @@ module lobl {
       M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(x, m, pPp(f.m.pp)).contains(y)))
 
   // ------------------------------------------------ branch Passport
-  // The projected step is a stutter or the membership model's delivery of
-  // the frame's passport to the node of the receiver's instance. Both
-  // projections are bound to variables (mPrev2 before, mPrev after), so a
-  // symbolic checker computes each once.
-  val oblPassport = oblPp(mPrev2, mPrev, net)
+  // The step stores the projection of the state before it in mPrev and the
+  // network before it in netPrev; the invariant, read in the state after
+  // the step, compares that projection with the projection of the state
+  // after it: a stutter or the membership model's delivery of a passport
+  // frame of the network before the step to the node of the receiver's
+  // instance.
+  var netPrev: Set[Frame]
+  val oblPassport = oblPp(mPrev, proj, netPrev)
   // The precondition: the projection satisfies the membership inductive
   // invariant (the arbitrary-state initial predicate of the run script
   // conjoins it).
@@ -234,11 +237,11 @@ module lobl {
     nondet p = Set(proj).oneOf()
     all {
       deliverRow("Passport"),
-      mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad,
+      mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net,
     }
   }
   action oblInit = all { init, mPrev' = M0S, rootMem' = M0S.roots, hpMem' = M0S.hps, nodeMem' = M0S.nodes, tMem' = M0S.tpool,
-                         mPrev2' = M0S, mBad' = [] }
+                         mPrev2' = M0S, mBad' = [], netPrev' = Set() }
   val M0S: MS = { nodes: M::DEVICES.mapBy(m => M::store(M0)), roots: M::GENS.mapBy(g => M::NOROOT), hist: M::HKEYS.mapBy(k => M::NOCP),
                   tpool: M::TKEYS.mapBy(k => M::NOCP), rcs: Set(), hps: Set() }
 }

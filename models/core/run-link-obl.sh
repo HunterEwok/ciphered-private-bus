@@ -9,16 +9,21 @@
 # inductive invariant. Prints progress every five minutes, then the time
 # and peak memory of the check. No time limit; one job.
 #
-# Usage: bash run-link-obl.sh <models dir> <work dir> [G]
+# With mode "witness" the same run checks the invariant Wit (the projection
+# did not change) instead of the obligation; it must report a
+# counterexample, so the obligation does not hold vacuously.
+#
+# Usage: bash run-link-obl.sh <models dir> <work dir> [G] [obligation|witness]
 # Tools: node and npm on PATH, JAVA and APALACHE (jar) in the environment.
 set -u
 MODELS=$(cd "$1" && pwd) || exit 1
-W=$2; G=${3:-1}
+W=$2; G=${3:-1}; MODE=${4:-obligation}
+case $MODE in obligation) INV=q_inv ;; witness) INV=Wit ;; *) echo "mode: obligation or witness"; exit 1 ;; esac
 mkdir -p "$W" || exit 1
 : "${JAVA:?set JAVA to the java binary}" "${APALACHE:?set APALACHE to apalache.jar}"
 MEM_GB=$(awk '/MemTotal/ {print int($2 / 1048576)}' /proc/meminfo)
 HEAP=$(( MEM_GB > 40 ? MEM_GB - 20 : MEM_GB / 2 ))
-echo "commit $(git -C "$MODELS" rev-parse --short HEAD), G=$G, heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
+echo "mode $MODE, commit $(git -C "$MODELS" rev-parse --short HEAD), G=$G, heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
 cd "$MODELS/core" || exit 1
 python3 make_link_obligations.py --check || exit 1
 S=$(date +%s)
@@ -43,8 +48,9 @@ GInit ==
   /\\ ${P}execd = Gen($G) /\\ ${P}delivered = Gen($G) /\\ ${P}named = Gen($G)
   /\\ ${P}broken = Gen($G) /\\ ${P}seen = Gen($G)
   /\\ ${L}rootMem = Gen($G) /\\ ${L}hpMem = Gen($G) /\\ ${L}nodeMem = Gen($G) /\\ ${L}tMem = Gen($G)
-  /\\ ${L}mPrev = ${L}proj /\\ ${L}mPrev2 = ${L}mPrev /\\ ${L}mBad = <<>>
+  /\\ ${L}mPrev = ${L}proj /\\ ${L}mPrev2 = ${L}mPrev /\\ ${L}mBad = <<>> /\\ ${L}netPrev = ${P}net
   /\\ ${L}oblPre
+Wit == ${L}mPrev = ${L}proj
 ====
 TLA
 echo "check start $(date +%H:%M)"
@@ -52,7 +58,7 @@ echo "check start $(date +%H:%M)"
     echo "  alive $(date +%H:%M) $(grep -v '^ *>' check.log | tail -1 | cut -c1-60) rss_mb=$(( $(ps -o rss= -C java | sort -n | tail -1) / 1024 ))"
   done ) &
 HB=$!
-/usr/bin/time -v "$JAVA" -Xmx${HEAP}g -Xss16m -jar "$APALACHE" check --no-deadlock --init=GInit --next=q_step --inv=q_inv --length=1 \
+/usr/bin/time -v "$JAVA" -Xmx${HEAP}g -Xss16m -jar "$APALACHE" check --no-deadlock --init=GInit --next=q_step --inv=$INV --length=1 \
   g$G.tla > check.log 2> check.time
 RC=$?
 kill $HB 2>/dev/null

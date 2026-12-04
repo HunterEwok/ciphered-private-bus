@@ -8,8 +8,7 @@ rotation mark and grants; configured readers or an open channel; key requests an
 publication numbers reserved in blocks; the window of every holder with its floor and retention
 depth; the clearing publication; the source becoming invalid at a reader; subscriptions; and reboots.
 It is the third of the small models of gate G0: it carries the inductive proof of the channel
-properties, and the core model ([`models/core`](../core)) is linked to it by a monitor on every
-branch of its step. [Abstractions](#abstractions) lists every abstraction.
+properties. [Abstractions](#abstractions) lists every abstraction.
 
 ## Instances
 

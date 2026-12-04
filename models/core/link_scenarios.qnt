@@ -15,6 +15,7 @@ module lscen {
                     STOLEN_RC = true, MUTANT = "none", TRACK = false) as M from "../membership/membership"
   pure val L_NAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2")
   pure val L_INST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2))
+  pure val L_HONV = 1
 
   // ------------------------------------------------------------ the state
   type MS = {
@@ -23,9 +24,12 @@ module lscen {
   }
 
   // ------------------------------------------------------------ records
+  // The membership variant of a core variant of generation g: the honest
+  // line is variant 1, the other line variant 2 (the adversary's).
+  pure def hv(g: int, v: int): int = if (g < 2 or v < 1) v else if (v == L_HONV) 1 else 2
   pure def nm(k: Key): str = if (k.dev == ADV) ADV else L_NAME.get((k.dev, k.inc))
   pure def pPp(p: Pp): M::Pp =
-    if (p == NOPP) M::NOPP else { gen: p.gen, v: p.v, slot: p.no, ver: p.ver, dev: nm(p.key), perm: 0 }
+    if (p == NOPP) M::NOPP else { gen: p.gen, v: hv(p.gen, p.v), slot: p.no, ver: p.ver, dev: nm(p.key), perm: 0 }
   pure def pEnt(e: Ent): M::Ent =
     if (e == NOENT) M::NOENT
     else { st: e.st, rights: if (e.pid == 0) 0 else 1, ver: e.ver, last: e.last, pp: pPp(ppOf(e.pid)) }
@@ -33,8 +37,8 @@ module lscen {
     M::SLOTSET.mapBy(s => pEnt(t.fold(NOENT, (a, e) => if (e.no == s) e else a)))
   pure def pInv(inv: Set[int]): int = inv.size() % 2
   pure def pCp0(c: Cp): M::Cp =
-    if (c.no == 0) M::genesis(c.gen, c.v)
-    else { gen: c.gen, v: c.v, no: c.no, f: c.f, pno: c.pno, pf: c.pf, cnt: c.cnt, tab: pTab(c.tab), ch: c.ch.no, inv: pInv(c.inv), k: 0 }
+    if (c.no == 0) M::genesis(c.gen, hv(c.gen, c.v))
+    else { gen: c.gen, v: hv(c.gen, c.v), no: c.no, f: c.f, pno: c.pno, pf: c.pf, cnt: c.cnt, tab: pTab(c.tab), ch: c.ch.no, inv: pInv(c.inv), k: 0 }
   // A checkpoint of the thief carries the key the projection gave it in
   // the thief's pool (tp); an honest one key 0.
   pure def pCp(c: Cp, tp: (int, int) -> M::Cp): M::Cp =
@@ -43,15 +47,20 @@ module lscen {
   // The thief's pool: the keys given before (tm), and the lowest free key of
   // its number for a checkpoint of the thief seen for the first time.
   pure def pTpool(fs: Set[Frame], tm: (int, int) -> M::Cp): (int, int) -> M::Cp =
-    val cs = fs.filter(f => f.m.t == "Checkpoint" and f.m.cp.f == 2).map(f => pCp0(f.m.cp))
+    val cs = fs.filter(f => f.m.t == "Checkpoint" and f.m.cp.f == 2 and hv(f.m.cp.gen, f.m.cp.v) == M::rootVar(f.m.cp.gen)).map(f => pCp0(f.m.cp))
     cs.fold(tm, (t, w) =>
       if (t.keys().exists(k => M::wire(t.get(k)) == M::wire(w))) t
       else
         val free = M::TKEYS.filter(k => k._1 == w.no and t.get(k) == M::NOCP)
         val k = free.fold((0, 99), (a, x) => if (x._2 < a._2) x else a)
         if (k._1 == 0) t else t.set(k, { ...w, k: k._2 }))
-  pure def pRc(r: Rc): M::Rc = { gen: r.gen, v: r.v, rk: if (r.v == 2) ADV else nm(r.rk) }
-  pure def pHp(h: Hp): M::Hp = { kind: h.kind, gen: h.gen, v: h.v }
+  pure def pRc(r: Rc): M::Rc = { gen: r.gen, v: hv(r.gen, r.v), rk: if (hv(r.gen, r.v) == 2) ADV else nm(r.rk) }
+  pure def pHp(h: Hp): M::Hp = { kind: h.kind, gen: h.gen, v: if (h.kind == "cp") hv(h.gen, h.v) else h.v }
+  // a halt proof the membership model has: of two root change records, or
+  // of two checkpoints of the honest line
+  pure def honestHp(h: M::Hp): bool = h.kind == "rc" or h.v == M::rootVar(h.gen)
+  // a node of the core on the adversary's line of its generation
+  pure def onAdvLine(n: Node): bool = n.gen >= 2 and hv(n.gen, n.rv) == 2
 
   // The bus exists once the root device of generation 1 created it; before
   // that the projection is the membership model's initial state.
@@ -68,7 +77,7 @@ module lscen {
     n.pages.contains(pg) or pagesOf(n.cp).contains(pg)
   pure def pNode(d: str, n: Node, tp: (int, int) -> M::Cp): M::Node =
     val g = if (n.bus or n.cp.no > 0 or n.gen > 0) n.gen else 1
-    val cp = if (n.cp.no == 0) M::genesis(g, n.rv) else pCp(n.cp, tp)
+    val cp = if (n.cp.no == 0) M::genesis(g, hv(g, n.rv)) else pCp(n.cp, tp)
     // a halted node of the core may keep the checkpoint it was obtaining; it
     // never uses it again (a halted node takes no checkpoint and no page),
     // and the membership model drops it on the halt
@@ -77,7 +86,7 @@ module lscen {
       else M::pageNos(tgt).filter(k => M::pageOf(cp, k) != M::pageOf(tgt, k)
                                     and M::pageSlots(k).forall(s => s > n.obt.cnt or holdsSlot(n, n.obt, s)))
     val w: M::View = {
-      gen: g, rv: n.rv, cp: cp, tgt: tgt, stage: stage, own: pPp(n.own),
+      gen: g, rv: hv(g, n.rv), cp: cp, tgt: tgt, stage: stage, own: pPp(n.own),
       cache: M::SLOTSET.mapBy(s => n.cache.fold(M::NOPP, (a, q) => if (q.no == s) pPp(q) else a)),
       halt: pHp(n.halt), rcp: Set(), rrc: Set(), rhp: Set(),
     }
@@ -89,9 +98,9 @@ module lscen {
   // The Root of generation g in the core lives at its device while that
   // device holds g with the record of the Root.
   pure def liveRoot(d: str, n: Node, g: int): bool =
-    n.bus and n.gen == g and n.rv >= 0 and n.rk == keyOf(d, n)
+    n.bus and n.gen == g and n.rv >= 0 and n.rk == keyOf(d, n) and not(onAdvLine(n))
   pure def pRoot(d: str, n: Node): M::Root =
-    { dev: nm(keyOf(d, n)), v: n.rv, on: true, no: n.rCp, last: n.rLast, cnt: n.rNext - 1, tab: pTab(n.rTab), inv: pInv(n.rInv),
+    { dev: nm(keyOf(d, n)), v: hv(n.gen, n.rv), on: true, no: n.rCp, last: n.rLast, cnt: n.rNext - 1, tab: pTab(n.rTab), inv: pInv(n.rInv),
       stop: false, lim: 0, pno: 0 }
   def liveRoots: int -> M::Root =
     M::GENS.mapBy(g => DEVICES.fold(M::NOROOT, (a, d) => if (liveRoot(d, nodes.get(d), g)) pRoot(d, nodes.get(d)) else a))
@@ -101,11 +110,20 @@ module lscen {
                   rmem: int -> M::Root, hmem: Set[M::Hp], live: int -> M::Root, nmem: str -> M::Node,
                   tm: (int, int) -> M::Cp): MS =
     val tp = pTpool(fs, tm)
+    val hist = M::HKEYS.mapBy(k =>
+      if (k == (1, 1) and not(made)) FIRST
+      else hs.fold(M::NOCP, (a, c) => if (c.gen == k._1 and c.no == k._2 and hv(c.gen, c.v) == M::rootVar(c.gen)) pCp0(c) else a))
     {
       nodes: M::DEVICES.mapBy(m =>
         val di = L_INST.get(m)
         val n = ns.get(di._1)
         if (not(made) and m == M::ROOT1) M::store({ ...M0, cp: FIRST, own: FIRST.tab.get(1).pp })
+        // a node on the adversary's line is the membership node that took
+        // the adversary's root change record and stays there: it accepts
+        // nothing of that line (the membership model has none of it)
+        else if (n.inc == di._2 and onAdvLine(n))
+          val o = nmem.get(m)
+          if (o.gen == n.gen and o.rv == 2) o else M::store(M::newGen(M::view(hist, tp, o), n.gen, 2))
         else if (n.inc == di._2) pNode(m, n, tp)
         else if (n.inc < di._2) M::store(M0)
         else nmem.get(m)),
@@ -113,13 +131,11 @@ module lscen {
         if (not(made) and g == 1) M::firstRoot(1, 0, M::ROOT1)
         else if (live.get(g) != M::NOROOT) live.get(g)
         else rmem.get(g)),
-      hist: M::HKEYS.mapBy(k =>
-        if (k == (1, 1) and not(made)) FIRST
-        else hs.fold(M::NOCP, (a, c) => if (c.gen == k._1 and c.no == k._2 and c.v == M::rootVar(c.gen)) pCp0(c) else a)),
+      hist: hist,
       tpool: tp,
       rcs: rs.map(r => pRc(r)),
       hps: hmem.union(fs.filter(f => f.m.t == "HaltProof").map(f => pHp(f.m.hp)))
-               .union(ns.keys().filter(d => isHalted(ns.get(d))).map(d => pHp(ns.get(d).halt))),
+               .union(ns.keys().filter(d => isHalted(ns.get(d))).map(d => pHp(ns.get(d).halt))).filter(h => honestHp(h)),
     }
 
   var mPrev: MS
@@ -255,11 +271,9 @@ module lscen {
   // ------------------------------------------------------------ monitor
   val linkMembership = mStep(mPrev, proj)
   val linkLag = mStep(mPrev2, mPrev)
-  // Exploration only: a trace stops counting once a mismatch already
-  // reported is present, so that further runs find the others.
-  // D1: the owner signed a second root change record of a generation.
-  val knownD1 = rcs.exists(r => r.v == 2)
-  val linkLagNew = linkLag or knownD1
+  // non-vacuity: a run reaches a second root change record of a generation
+  // (both projections then differ)
+  val witnessSecondRc = not(rcs.exists(r => r.v == 2))
   val linkInit = not(created) implies proj.roots.get(1) == M::firstRoot(1, 0, ROOT1)
 
   // diagnosis: what differs between the previous and the current projection
@@ -305,18 +319,23 @@ module lscen {
     if (mPool(x).exists(c => M::SLOTSET.exists(s => c.tab.get(s).pp == p and p != M::NOPP)))
       mCommit(x, m, M::onPassport(m, mv(x, m), p))
     else Set()
-  val oblPassport =
-    mPrev == proj or net.filter(f => f.m.t == "Passport" and DEVICES.contains(f.dst)).exists(f =>
-      M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(mPrev, m, pPp(f.m.pp)).contains(proj)))
-  action bPassport = all {
-    deliverRow("Passport"),
-    mPrev' = proj,
-    rootMem' = proj.roots,
-    hpMem' = proj.hps,
-    nodeMem' = proj.nodes,
-    tMem' = proj.tpool,
-    mPrev2' = mPrev,
-    mBad' = mBad,
+  pure def oblPp(x: MS, y: MS, fs: Set[Frame]): bool =
+    x == y or fs.filter(f => f.m.t == "Passport" and DEVICES.contains(f.dst)).exists(f =>
+      M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(x, m, pPp(f.m.pp)).contains(y)))
+  val oblPassport = oblPp(mPrev, proj, net)
+  // (the projection is bound once, so that a symbolic checker computes it once)
+  action bPassport = {
+    nondet p = Set(proj).oneOf()
+    all {
+      deliverRow("Passport"),
+      mPrev' = p,
+      rootMem' = p.roots,
+      hpMem' = p.hps,
+      nodeMem' = p.nodes,
+      tMem' = p.tpool,
+      mPrev2' = mPrev,
+      mBad' = mBad,
+    }
   }
   action linkStep = all {
     step,
@@ -848,7 +867,7 @@ module lscen {
       .then(lk(deliverThief("a", 3))).expect(linkOk)
       .expect(nodes.get("a").cp.no == 3 and nodes.get("a").cp.f == 2)
   run honestInvites =
-    lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 })).expect(linkOk).then(lk(take("r", { ...I, row: "KeyResult" }))).expect(linkOk)
+    lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 10 + nodes.get("r").rCp })).expect(linkOk).then(lk(take("r", { ...I, row: "KeyResult" }))).expect(linkOk)
   // one apart: the honest checkpoint 4 names checkpoint 3 of the honest Root
   run forkOneApartTest =
     thiefInvites.then(honestInvites).then(honestInvites)

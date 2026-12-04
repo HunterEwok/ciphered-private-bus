@@ -7,8 +7,7 @@ A Quint [model](enrollment.qnt) of device enrollment (Section 7 of the
 carried outside the bus in either direction, as a pairing code made by the device or an invitation
 made by the root device; the introduction request; the join request through any member; the root
 device's queue of waiting requests; and the owner's admission with the fingerprint or decline. It is the second
-of the small models of gate G0: it carries the inductive proof of the enrollment properties, and the
-core model ([`models/core`](../core)) is linked to it by a monitor on every branch of its step.
+of the small models of gate G0: it carries the inductive proof of the enrollment properties.
 Signatures, hashes and sealing are perfect here; Tamarin covers them. [Abstractions](#abstractions)
 lists every abstraction.
 

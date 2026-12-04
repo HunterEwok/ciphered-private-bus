@@ -23,7 +23,7 @@ OUT = HERE / "link_scenarios.qnt"
 NAMES = ('L_NAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"), '
          'L_INST = Map("r1" -> ("r", 1), "r2" -> ("r", 2), "a1" -> ("a", 1), "a2" -> ("a", 2), "b1" -> ("b", 1), "b2" -> ("b", 2)), '
          'L_MDEVS = Set("r1", "r2", "a1", "a2", "b1", "b2"), L_MROOT1 = "r1", L_MROOTS = Set("a1", "a2", "r1", "r2"), '
-         'M_MAX_VER = 7, M_TK = 4')
+         'L_HONV = 1, M_MAX_VER = 7, M_TK = 4')
 
 
 def close(s, i):
@@ -141,6 +141,14 @@ def generate():
     src = SRC.read_text()
     m = re.search(r"module scen \{\n(.*?)\n\}\n", src, re.S)
     body = m.group(1)
+    # The step's invitation always names a fresh introduction key; the fixed
+    # scenario names key 2 each time, which an honest Root then signs again
+    # as a checkpoint with no change. The link runs give each honest
+    # invitation a key of its own.
+    old = 'take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 })'
+    assert body.count("run honestInvites =\n    " + old) == 1
+    body = body.replace("run honestInvites =\n    " + old,
+                        "run honestInvites =\n    " + old.replace("ik: 2", 'ik: 10 + nodes.get("r").rCp'))
     body, multi = wrap_actions(body)
     body = wrap_runs(body, multi)
     imp = re.search(r"  import core\((.*?)\)\.\* from \"\./core\"", body, re.S)
@@ -158,7 +166,8 @@ def generate():
     core_args = re.sub(r"\bL_(\w+) = ", r"\1 = ", args)
     new_imp = (f"  import core({core_args}, TRACK = false).* from \"./core\"\n"
                f"  import membership({mimp}) as M from \"../membership/membership\"\n"
-               f"  pure val L_NAME = {consts['L_NAME']}\n  pure val L_INST = {consts['L_INST']}\n" + lbody)
+               f"  pure val L_NAME = {consts['L_NAME']}\n  pure val L_INST = {consts['L_INST']}\n"
+               f"  pure val L_HONV = {consts['L_HONV']}\n" + lbody)
     body = body.replace(imp.group(0), new_imp)
     tail = "\n".join(l for l in src[m.end():].splitlines() if l.startswith("module scenarios"))
     tail = tail.replace("import scen(", "import lscen(").replace('from "./scenarios"', 'from "./link_scenarios"')

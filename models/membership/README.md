@@ -6,8 +6,7 @@ A Quint [model](membership.qnt) of membership and authority by slot table: the R
 generation, root change by the recovery key, checkpoints, the slot table and its pages, passports,
 the halt on contradiction, power loss of the Root and of the nodes, and an adversary that may hold
 the root key of one generation or the recovery key. It is the first small model of gate G0: it
-carries the inductive proof of the membership axioms, and the core model (`models/core`) is linked
-to it by a monitor on every branch of the core's step. The header of `membership.qnt` lists every
+carries the inductive proof of the membership axioms. The header of `membership.qnt` lists every
 abstraction.
 
 ## Roles

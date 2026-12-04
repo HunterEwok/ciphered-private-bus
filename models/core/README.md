@@ -107,3 +107,31 @@ A probe is caught by the link when its defect changes the state: the
 probe `ignore_ver` changes only how its own property reads a passport in
 `ignoreVerProbe`, and the link catches the same defect in `keepStaleProbe`,
 where it leaves a stale passport in a cache.
+
+`link_channels.qnt` links the core to the channels model. The channels
+model keeps ghosts that no node holds (the nonce and floor of each key
+request, the pending request of a reader, the generation that made its key
+invalid), so the monitor `linkChannels` keeps the set of channels states
+that agree with every core state so far, and accepts a core step when some
+of them reaches, by a short sequence of channels steps, a state whose
+observable part equals the projection of the new core state. One
+publication with a new key is a rotation, the grants to the configured
+readers and the publication; one checkpoint is the joins, departures and
+passport versions it carries. The test module `ch_self` checks that the
+restated channels steps accept every step of the channels model itself.
+The link instance has one source, one root generation and one instance
+per device, and publication numbers are persisted one by one (the channels
+model's block of 1); the header of `link_channels.qnt` states every choice
+of the projection.
+
+## Properties of the core alone
+
+Some properties of the core concern state that no small model holds.
+`make_core_obligations.py` writes `core_obl.qnt`: for each such property a
+one-step obligation per branch of the core step, from an arbitrary state in
+which the property holds, each with its witness (`run-core-obl.sh`,
+`run-core-queue.sh`).
+
+| Property | Statement |
+| --- | --- |
+| `genChan` | a node holds no channel state of a lower root generation: every publication it retains as source, reader or relay, every grant and key request it holds as relay, and the latest grant it accepted as reader carry its generation (R-MEM-12, R-CH-9) |

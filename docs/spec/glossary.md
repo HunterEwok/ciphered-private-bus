@@ -54,7 +54,8 @@ implementations.
 | Channel label | `ChannelLabel` | 16 bytes | Section 9.1, B.8 |
 | Channel key commitment | `KeyCommit` | 32 bytes | R-CH-1, B.8 |
 | Root generation | `RootGen` | 1..2^31 - 1 | R-MEM-11 |
-| Passport number | `PassportNo` | 1..2^31 - 1 | R-MEM-1 |
+| Slot | `Slot` | 1..32768. The place of one admitted device in the membership table of a root generation | R-MEM-1 |
+| Passport version | `PassportVer` | 1..2^24 - 1. The version of a slot entry and of the passport it names | R-MEM-1 |
 | Checkpoint number | `CheckpointNo` | 1..2^31 - 1 | R-MEM-1 |
 | Sealing key epoch | `SealEpoch` | 1..2^31 - 1 | R-KEY-2 |
 | Channel key generation | `KeyGen` | 1..2^31 - 1 | R-CH-8 |
@@ -75,7 +76,7 @@ implementations.
 
 | Term | Identifier | Definition | Defined in |
 | --- | --- | --- | --- |
-| Root key | `RootKey` | Signs passports, checkpoints, and the calls of the root device. Held by the host | R-KEY-1, R-CALL-4 |
+| Root key | `RootKey` | Signs checkpoints and the calls of the root device. Held by the host | R-KEY-1, R-CALL-4 |
 | Device key | `DeviceKey` | Signs everything a node creates. Held by the host | R-KEY-1 |
 | User-presence key | `PresenceKey` | Signs actions that require user confirmation. Held by the host | R-CALL-4 |
 | Recovery key | `RecoveryKey` | SLH-DSA-SHA2-128s key that signs root change records; part of the bus identifier. Kept offline by the owner | Section 2, R-MEM-11 |
@@ -104,10 +105,10 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 
 | Term | Identifier | Signed by | Defined in |
 | --- | --- | --- | --- |
-| Passport | `Passport` | Root | Section 6.1, B.3 |
+| Passport | `Passport` | Root, not signed | Section 6.1, B.3 |
 | Checkpoint | `Checkpoint` | Root | Section 6.1, B.3 |
 | Root change record | `RootChange` | Recovery key | R-MEM-11, B.3 |
-| Head and rest of a record | `head`, `rest` | Parts of a passport, checkpoint, or root change record | B.1 |
+| Head and rest of a record | `head`, `rest` | Parts of a checkpoint or root change record | B.1 |
 | Sealing key claim | `SealClaim` | Device | R-KEY-2, B.3 |
 | Join request | `JoinRequest` | Acceptor | R-JOIN-3, B.3 |
 | Channel key request | `KeyRequest` | Reader | R-CH-16, B.3 |
@@ -121,11 +122,15 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Relay right | `RIGHT_RELAY` | | Section 6.1 |
 | Permit | `Permit { commander, auto, confirm }` | Part of a passport | Section 6.1 |
 | Action set | `ActionSet` | 8 bytes, one bit per action | R-FMT-5 |
-| Page | `Page` | The identifiers of the valid passports of 256 passport numbers in a row; not signed, named by its hash in a checkpoint | R-MEM-2, B.3 |
-| Pages of a checkpoint | `pages` | Checkpoint field: the identifiers of the pages, in order | R-MEM-2 |
-| First page | `first_page` | Checkpoint field | R-MEM-14 |
-| Checkpoint being obtained | | A verified newer checkpoint of which the node lacks pages; the node acts under the one it holds | R-MEM-5 |
-| Next free passport number | `next_passport_no` | Checkpoint field | R-MEM-2 |
+| Slot entry | `Entry` | 40 bytes: state and rights, version, number of the checkpoint that last changed it, passport identifier | Section 6.1, B.1 |
+| Membership table | `Table` | The entries of the slots 1 to the slot count of a checkpoint; every node holds it whole | R-MEM-2, R-MEM-14 |
+| Page | `Page` | The entries of 128 slots in a row; not signed, named by its hash under the table root | R-MEM-2, B.3 |
+| Page hashes | `PageList` | The hashes of the pages of a table, in slot order | R-MEM-5, B.3 |
+| Table root | `table` | Checkpoint field: the Merkle tree hash over the entries of the table | R-MEM-2, B.1 |
+| Slot count | `slots` | Checkpoint field | R-MEM-1 |
+| Previous checkpoint | `prev_no`, `prev` | Checkpoint fields: the number and the identifier of the previous checkpoint the Root signed | R-MEM-1, R-MEM-8 |
+| Change | `change` | Checkpoint field: the one slot and its new entry | R-MEM-4 |
+| Target | | The highest verified checkpoint above the node's own that does not continue it; the node stages its pages and acts under the checkpoint it holds | R-MEM-5 |
 | Root device | `root_device` | Root change record field | R-MEM-17, B.3 |
 | Open invitations | `invites` | Checkpoint field: fingerprints of the introduction keys of the open invitations | R-JOIN-9, B.3 |
 
@@ -195,7 +200,7 @@ Public signed objects. Every member verifies them; a relay stores them for the b
 | Chunk flag | `FRAME_CHUNK_BIT` | High bit of the length: the frame is a chunk, not a CBOR message | R-FMT-12, B.7 |
 | Link record | `LinkRecord` | Counter and the encrypted frame | R-ARC-7, B.4 |
 | Envelope | `[body, sig]` | A signed object | R-FMT-6 |
-| Record | `[head, rest, sig]` | A passport, checkpoint, or root change record | B.1 |
+| Record | `[head, rest, sig]` | A checkpoint or root change record | B.1 |
 | Message kind | field `t` | Kind number in the message map | R-FMT-12, B.2 |
 | Link key exchange | `LinkInit`, `LinkReply` | The first two messages on a link | R-ARC-7, B.4 |
 | Hello | `Hello` | The first message inside the encrypted link. It names the root change record and the checkpoint the node holds by their identifiers | R-REL-12, R-MEM-6, B.4 |
@@ -254,7 +259,6 @@ the names below are recommendations.
 | Admit a candidate | `admit_candidate` | On the root device after a root change | R-MEM-18 |
 | Change rights, revoke | `set_rights`, `revoke` | On the root device | R-MEM-4 |
 | Make and cancel an invitation | `make_invitation`, `cancel_invitation` | On the root device | R-JOIN-9 |
-| Move the checkpoint window | `move_window` | On the root device | R-MEM-14 |
 | Change the root | `root_change_begin`, `root_change_complete` | On the device that becomes the new root device | R-MEM-11, R-MEM-12 |
 | Publish | `publish` | With a depth and data; without data it clears the channel | R-CH-10 |
 | Set the readers of a channel | `set_readers` | A list of devices, or all valid members with the read right | R-API-2 |
@@ -319,8 +323,9 @@ A halted target does not answer with a refusal or a result code; it answers with
 | Pairing code length | `PAIRING_CODE_LEN` | 66 |
 | Invitation length | `INVITATION_LEN` | 70 |
 | Open invitations in a checkpoint | `INVITES_MAX` | 32 |
-| Pages in a checkpoint | `PAGES_MAX` | 128 |
-| Passport numbers in a page | `PAGE_ENTRIES` | 256 |
+| Slots in a membership table | `SLOTS_MAX` | 32768 |
+| Slots in a page | `PAGE_SLOTS` | 128 |
+| Slot entry length | `ENTRY_LEN` | 40 |
 | Permits in a passport | `PERMITS_MAX` | 128 |
 | Retention depth in a publication | `DEPTH_MAX` | 1024 |
 | Smallest chunk of a stored stream but the last, ciphertext bytes | `STORED_CHUNK_MIN` | 1024 |
@@ -329,7 +334,7 @@ A halted target does not answer with a refusal or a result code; it answers with
 
 | Term | Identifier | Range | Default |
 | --- | --- | --- | --- |
-| Pages of a checkpoint the Root creates | `pages_max` | 1..128 | 16 |
+| Slots the Root gives out | `slots_max` | 1..32768 | 2048 |
 | Permits per passport the Root creates | `permits_max` | 0..128 | 32 |
 | Channel retention depth a source uses | `depth_max` | 0..1024 | 16 |
 | Publications of one channel a recipient retains | `retain_max` | 1..1024 | 16 |

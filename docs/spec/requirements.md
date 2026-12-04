@@ -591,8 +591,9 @@ corresponds to action i.
 > signature: a node takes a passport only by this comparison, and one that no entry of its table
 > names is dropped and not stored. The table of a checkpoint is the entries of the slots 1 to its
 > slot count, cut into pages of a fixed number of slots; the table root in the checkpoint is the
-> hash of the list of the page hashes, in slot order (Appendix B). A node takes a page only by its
-> hash, named by the list of its target (R-MEM-5).
+> Merkle tree hash over the entries, in slot order, and the hash of a page is the hash of its
+> subtree (Appendix B). A node takes the page hashes of its target only when they lead to its table
+> root, and a page only by its hash among them (R-MEM-5).
 > *Serves:* P4, P5, P8. *Verified by:* model.
 > *Follows from:* A3, A8, C2, C5.
 
@@ -704,8 +705,10 @@ corresponds to action i.
 > *Serves:* P8. *Verified by:* model.
 > *Follows from:* A3, A8.
 
-> **R-MEM-10.** A node MUST keep the halt proof (the shared head of the two records, the two hashes of
-> the rest, and the signatures), send it on every link as one `HaltProof` message (Appendix B,
+> **R-MEM-10.** A node MUST keep the halt proof (for two checkpoints the two records and, where the
+> contradiction is between entries of their tables, those entries with their paths to the table
+> roots; for two root change records the shared head, the two hashes of the rest, and the
+> signatures), send it on every link as one `HaltProof` message (Appendix B,
 > Section B.3) when it halts, and from then on send it to every sender that is behind it (R-MEM-6). The proof is self-contained and does not depend on delivery order (R-ARC-6). On
 > receiving a valid proof for its bus, a node MUST halt whatever checkpoint it is at: a node that has
 > moved ahead by number would otherwise drop the records themselves as old.
@@ -2018,6 +2021,7 @@ Table 12.3. Reactions of the core.
 | `Passport` | In an introduction: verify; its own valid passport makes the node a member (R-JOIN-10) | Compare with the entry of its slot; its own valid passport makes the node a member (R-MEM-3, R-MEM-18); one that no entry names is dropped (R-MEM-2) | Compare with the entry of its slot and cache (R-MEM-3); one that no entry names is dropped (R-MEM-2); an acceptor holding a pairing code for this device key reports "admitted" once (Appendix B, Section B.11, rule 3) | Drop (R-MEM-9) |
 | `Checkpoint` | In an introduction: verify, ask for its page hashes and the pages it lacks, and keep it when it holds its table (R-JOIN-2, R-MEM-5) | If above its own: accept it at once when it continues its own, otherwise make it the target and ask for the pages it lacks; on accepting, ask for its own passport (R-MEM-5, R-MEM-3); two checkpoints that the Root cannot both have signed halt (R-MEM-8) | If above its own: accept it at once when it continues its own, otherwise make it the target and ask for the pages it lacks; on accepting, send it on every link (R-MEM-5, R-MEM-6); two checkpoints that the Root cannot both have signed halt (R-MEM-8); the root device accepts none and stops itself on one above its own (R-MEM-20) | Drop (R-MEM-9) |
 | `Page` | In an introduction: keep a page that its target names by hash; the last one completes the checkpoint (R-MEM-5). Otherwise drop | Keep a page that its target names by hash and that it does not hold; the node accepts the target when it holds its table (R-MEM-5). Otherwise drop | Keep a page that its target names by hash and that it does not hold; the node accepts the target when it holds its table (R-MEM-5). Otherwise drop | Drop (R-MEM-9) |
+| `PageList` | In an introduction: keep the page hashes that lead to the table root of its target (R-MEM-5). Otherwise drop | Keep the page hashes that lead to the table root of its target and that it does not hold, and ask for the pages it lacks (R-MEM-5). Otherwise drop | Keep the page hashes that lead to the table root of its target and that it does not hold, and ask for the pages it lacks (R-MEM-5). Otherwise drop | Drop (R-MEM-9) |
 | `RootChange` | In an introduction: verify; a generation above the one it was given, or a root key of another suite at that generation, closes the introduction (R-JOIN-2). With a begun root change: verify; if its generation is not below that of the prepared record, prepare a record of a generation above it (R-API-2). Otherwise drop | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt (R-MEM-13) | Accept a higher generation (R-MEM-11, R-MEM-12); two bodies of one generation halt (R-MEM-13) | Accept a higher generation and leave the halted state (R-MEM-12); two bodies of one generation halt (R-MEM-13) |
 | `HaltProof` | With a begun root change, for two root change records: verify and prepare a record of a generation above it (R-MEM-13). Otherwise drop | Verify and halt (R-MEM-10, R-MEM-13) | Verify and halt (R-MEM-10, R-MEM-13) | For two root change records of a higher generation, or of its own generation when no such proof halted it: verify and move to it, halted (R-MEM-13). Otherwise drop |
 | `DeviceProof` | Drop | Verify; stop the device and pass the proof on (R-MEM-19) | Verify; stop the device and pass the proof on (R-MEM-19) | Drop (R-MEM-9) |
@@ -2218,7 +2222,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Integer in the format | up to 2^53 - 1 | Exactly representable in all widespread languages, including JavaScript. No field needs more. | Computed |
 | Numbers: passport, checkpoint, root generation, key epoch, channel key generation, stream, chunk; chunk count of a stored stream | 1 .. 2^31 - 1 | Fits a signed 32-bit integer on any platform. Unreachable: one checkpoint per second exhausts the number in 68 years, a stream of 4 KiB chunks after 8 TiB, after which the stream is reopened. | Computed |
 | Source publication counter | 1 .. 2^53 - 2 | The last value of the integer range is left for the floor of a grant (R-LIM-3). Exhaustion costs a new passport, that is, owner confirmation. At 10 publications per second 2^31 runs out in 6.8 years, less than a device lifetime. 2^53 does not run out. | Computed |
-| Nesting depth | 4 | The deepest object: envelope, body, list, list item. An embedded signed object travels as a byte string. Confirmed by Appendix B. | Computed |
+| Nesting depth | 4 | The deepest object the format defines has depth 3: a signed object, its body, a list in the body. The fourth level lets an extension field of a body (R-FMT-14) carry a list of structured items. An embedded signed object travels as a byte string. Confirmed by Appendix B. | Computed |
 | Items per container | 128 | Equal to the longest legitimate list of the format: the permits in a passport. | Computed |
 | Map keys | 0 .. 65535, critical 0 .. 255 | Keys up to 255 encode in one or two bytes and are given to mandatory fields. Above that keys take three bytes; optional fields go there. | Computed |
 | Extension fields of one object | up to 512 bytes encoded | Objects travel inside others: two in a device proof, one in a refusal, one in a join request. The limit bounds what fields unknown to a node can cost it: 512 bytes hold thirteen fields of 32 bytes each. Every object fits its frame with them: in the frame of 16384 bytes the tightest is the root change record naming a key of an unknown algorithm, 12047 bytes, and in the post-quantum suite the join request, 20476 bytes with room for those of two objects (Appendix B, Section B.9). | Chosen |
@@ -2226,14 +2230,14 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Actions per device | 64 | An action set is exactly 8 bytes, so a permit has a constant size. An application with more commands uses arguments. The set is not encoded as an integer: 64 bits do not fit the integer limit. | Chosen |
 | Device name in a join request | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. The bus keeps no name after admission. | Chosen |
 | Channel number | 0 .. 65535 | Every number belongs to the application. The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
-| Frame | body up to 16384 bytes in the classical suite and up to 32767 bytes in the post-quantum suite, 2-byte big-endian length | In the classical suite, and for every object that travels in both suites, the largest is a halt proof over two root change records (15840 bytes, about 15.5 KiB, because of the two signatures of the recovery key); the nearest power of two is 16384, the size of a TLS record. In the post-quantum suite the largest is the join request, 21500 bytes with its extension fields, and the largest passport takes 17388 bytes (all computed in Appendix B, Section B.9); the limit is 32767, the largest length the 15 bits of the length field carry, so a later suite with larger signatures needs no other frame format: with ML-DSA-87 the largest join request would take 28692 bytes. An instance is created for one suite (R-KEY-10), so it knows its limit from the start, and the limit is not part of the passport. Streams are cut into chunks. | Computed |
+| Frame | body up to 16384 bytes in the classical suite and up to 32767 bytes in the post-quantum suite, 2-byte big-endian length | In the classical suite, and for every object that travels in both suites, the largest is a halt proof over two root change records (15840 bytes, about 15.5 KiB, because of the two signatures of the recovery key); the nearest power of two is 16384, the size of a TLS record. In the post-quantum suite the largest is the join request, 21500 bytes with its extension fields, and the largest passport takes 14075 bytes (all computed in Appendix B, Section B.9); the limit is 32767, the largest length the 15 bits of the length field carry, so a later suite with larger signatures needs no other frame format: with ML-DSA-87 the largest join request would take 28692 bytes. An instance is created for one suite (R-KEY-10), so it knows its limit from the start, and the limit is not part of the passport. Streams are cut into chunks. | Computed |
 | Link record | up to 16410 bytes in the classical suite and up to 32793 bytes in the post-quantum suite | The frame, 2 + 16384 or 2 + 32767 bytes, the 8-byte record counter, and the 16-byte authentication tag (Appendix B, Section B.4). | Derived |
 | Introduction key | 32 bytes private; public 65 bytes in the classical suite and 1952 bytes in the post-quantum suite | A one-time key of the suite. The private half is carried as 32 bytes in both: a P-256 scalar, or the seed from which ML-DSA generates the key pair ([FIPS204], Section 3.6.3). Guessing it is infeasible, so attempts are not counted. | Derived |
 | Device key fingerprint | 32 bytes; 33 with the kind byte when carried outside the bus | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
-| Pages in a checkpoint | 1 .. 128 | The container limit. 128 identifiers take 4.3 KiB; the largest checkpoint takes 7938 bytes in the post-quantum suite, half a frame. Every node accepts every count in these bounds (R-MEM-14). | Computed |
-| Passport numbers in a page | 256 | A page then takes at most 8192 bytes, half a frame, and 128 pages cover 32768 numbers. After a change of membership a node fetches one page and the checkpoint. A smaller page would shorten that fetch and, with it, the range of numbers a checkpoint covers. | Chosen |
-| Number of the first page | 0 .. 2^23 - 1 | The pages end at or below the largest passport number: 256 × 2^23 = 2^31. | Derived |
-| Permits in a passport | 0 .. 128 | A permit takes 53 bytes (Appendix B, Section B.9). 128 permits give the largest passport, 17388 bytes in the post-quantum suite, which fits the frame together with its extension fields. Every node accepts every count in these bounds. | Computed |
+| Slots in a membership table | 1 .. 32768 | 256 pages. The page hashes of a table travel in one message, which then takes 8199 bytes, half a frame of the classical suite, and the table takes at most 1280 KiB. Every node accepts every count in these bounds (R-MEM-14). A slot is not given out again before a root change (R-MEM-1), so this is also the number of admissions in one root generation. | Computed |
+| Slots in a page | 128 | A slot entry takes 40 bytes, so a page takes at most 5120 bytes, a third of a frame. After a change of membership a node that is behind fetches the page hashes and one page. A smaller page would shorten that fetch and lengthen the list of page hashes, and with it lower the largest table. | Chosen |
+| Version of a slot | 1 .. 2^24 - 1 | Three bytes of the entry. A slot changes once for every change of the rights or permits of one device; a counter that runs out is handled by R-LIM-3. | Chosen |
+| Permits in a passport | 0 .. 128 | A permit takes 53 bytes (Appendix B, Section B.9). 128 permits give the largest passport, 7053 bytes in the classical suite and 14075 bytes in the post-quantum suite, which fits the frame together with its extension fields. Every node accepts every count in these bounds. | Computed |
 | Retention depth in a publication | 0 .. 1024 | The depth occupies two bytes of the header. Every recipient accepts every depth in these bounds and retains what its memory holds (R-CH-10). | Chosen |
 | Invitation | 70 bytes | The kind byte, the algorithm of the introduction key, 1 byte, its private half, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
 | Pairing code | 66 bytes | The kind byte, the algorithm of the introduction key, 1 byte, its private half, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
@@ -2245,15 +2249,14 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Versions in a hello | 1 .. 128 items, each 1 .. 65535 | The container limit, and two bytes for a version. | Derived |
 | Recovery key, public | 32 bytes | Fixed by FIPS 205 for SLH-DSA-SHA2-128s. | Derived |
 | Root key of an algorithm this version does not know | identifiers 5 .. 15, 1 .. 4096 bytes | The largest standardized post-quantum signature key, ML-DSA-87, takes 2592 bytes, and a hybrid with a classical key still fits (R-KEY-10). | Computed |
-| Next free passport number in a checkpoint | 1 .. 2^31 | One above the largest passport number. | Derived |
 | Relay refusal and introduction abort codes | 1 .. 5 and 1 .. 3 | The codes of Appendix B, Sections B.10 and B.11. | Derived |
 
 ### 13.2. Profile Parameters
 
 | Parameter | Bounds | Default | Origin | Kind |
 | --- | --- | --- | --- | --- |
-| Pages of a checkpoint the Root creates | 1 .. 128 | 16 | The bounds are those of the format (Section 13.1). The default covers 4096 passport numbers, the devices of one owner; a node then holds at most 128 KiB of pages. | Default chosen |
-| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7120 bytes (7.0 KiB), and of 17388 bytes (17.0 KiB) in the post-quantum suite. | Default chosen |
+| Slots the Root gives out | 1 .. 32768 | 2048 | The bounds are those of the format (Section 13.1). The default covers 2048 admissions in one root generation, the devices of one owner; a node then holds at most 80 KiB of table. | Default chosen |
+| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7053 bytes (6.9 KiB), and of 14075 bytes (13.7 KiB) in the post-quantum suite. | Default chosen |
 | Channel retention depth a source uses | 0 .. 1024 | 16 | Recipient and relay memory grows as depth times publication size. There is no basis for exactly 16; it is a starting value pending measurement. | Chosen |
 | Publications of one channel a recipient retains | 1 .. 1024 | 16 | A recipient accepts any depth and retains the latest publications up to this number (R-CH-10). The same starting value as the depth a source uses. | Chosen |
 | Configured readers of an own channel | 0 .. 128 | 0 | With 0 the readers are all valid members with the read right, and each is granted the key when it asks. A configured list is granted at once at every new key and is persisted until then (R-CH-5), so it has a bound: 128 is the container limit of the format (R-FMT-4). | Derived |
@@ -2272,7 +2275,7 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 The memory of the smallest participant, 128 KiB in R-LIM-4, is chosen: about half of the 264 KiB of
 memory of the reference device [RP2040], which leaves the rest to the network stack and the
 application; larger microcontrollers of the same kind, such as the ESP32, have more. The frame and the records for which R-CORE-4 sets memory aside (the root change
-record, the checkpoint with one page, the own passport, the bus keys, and the largest halt proof)
+record, the checkpoint with a table of one page, the own passport, the bus keys, and the largest halt proof)
 take at their largest 60 KiB in the classical suite and 93 KiB in the post-quantum suite; the rest
 is for X-Wing, signature verification, and state. A root change record is verified in place in the
 frame buffer, without a copy. The figure is to be confirmed by measurement on the reference device,

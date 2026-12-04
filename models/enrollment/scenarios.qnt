@@ -6,7 +6,7 @@
 
 module scen {
   const MUT: str
-  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 1,
+  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 3, KEEP_EP = 2, QJ = 1,
                     MUTANT = MUT).* from "./enrollment"
 
   val ok = broken == Set()
@@ -84,15 +84,28 @@ module scen {
       .then(makeCode("j")).then(giveCode(1, "c")).then(fwdA("c", "j", 1, "x", "j"))
       .expect(ok and not(rq.get((1, "j", "c")).on) and seen.contains("tampered"))
 
-  // A request sealed to a sealing key the root device has replaced is not
-  // taken; the device seals again to the new claim (R-JOIN-10).
-  run resealTest =
-    init
-      .then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(sendReq("k")).then(rotate)
-      .then(fwdH("a", "k", 1, 1, 1))
-      .expect(not(rq.get((1, "k", "a")).on))
-      .then(claim("k", 2)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 2))
+  action sentAtEpochOne =
+    init.then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(sendReq("k"))
+
+  // Epoch 1 is still held at epoch 2. Once opened, the request survives
+  // erasure of its sealing key and the owner can still admit it.
+  run previousHeldEpochTest =
+    sentAtEpochOne.then(rotate).then(fwdH("a", "k", 1, 1, 1))
       .expect(ok and rq.get((1, "k", "a")).on)
+      .then(rotate).then(admit(1, "k", "a", "j")).expect(ok and pp.get("k").on)
+
+  action replayAfterErasure =
+    sentAtEpochOne.then(rotate).then(rotate).then(fwdH("a", "k", 1, 1, 1))
+
+  // At epoch 3 the same ciphertext is dropped. A fresh claim lets the
+  // device seal again and submit the same introduction (R-JOIN-10).
+  run resealTest =
+    replayAfterErasure.expect(ok and not(rq.get((1, "k", "a")).on))
+      .then(claim("k", 3)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 3))
+      .expect(ok and rq.get((1, "k", "a")).on)
+
+  run oldEpochProbe =
+    replayAfterErasure.expect(rq.get((1, "k", "a")).on and not(sealedToHeld))
 
   // An abort is a hint: the introduction stays (rule 5).
   run abortTest =
@@ -204,3 +217,4 @@ module scenarios_probe_evict_any { import scen(MUT = "evict_any").* from "./scen
 module scenarios_probe_rc_keeps_code { import scen(MUT = "rc_keeps_code").* from "./scenarios" }
 module scenarios_probe_code_after_member { import scen(MUT = "code_after_member").* from "./scenarios" }
 module scenarios_probe_admit_keeps_others { import scen(MUT = "admit_keeps_others").* from "./scenarios" }
+module scenarios_probe_old_epoch { import scen(MUT = "old_epoch").* from "./scenarios" }

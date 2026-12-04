@@ -72,6 +72,9 @@
     "disabledSteps": [
       "stepBadIssue"
     ],
+    "stepProbes": [
+      { "probe": "probe_old_epoch_ind", "step": "stepFwdH" }
+    ],
     "progressProbes": [
       "probe_no_reseal_ind",
       "probe_evict_new_ind"
@@ -81,6 +84,7 @@
     ]
   },
   "scenarioProbes": {
+    "old_epoch": "oldEpochProbe",
     "evict_any": "evictAnyProbe",
     "rc_keeps_code": "rcKeepsCodeProbe",
     "code_after_member": "codeAfterMemberProbe",

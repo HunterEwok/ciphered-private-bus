@@ -199,7 +199,8 @@ module relay {
     cand(s, x, joins, i) and IDX.forall(j => not(cand(s, x, joins, j)) or j == i or before(s, s.get(i), s.get(j)))
   // Occupancy with the incoming object counted under its signer m.
   pure def occ(s: Store, m: int, z: int, x: int): int = use(s, x) + (if (x == m) z else 0)
-  pure def members(s: Store, m: int, z: int): int = DEVS.filter(x => occ(s, m, z, x) > 0).size()
+  // (counts are sums, not set sizes: a solver encodes a sum cheaply)
+  pure def members(s: Store, m: int, z: int): int = DEVS.fold(0, (a, x) => if (occ(s, m, z, x) > 0) a + 1 else a)
   // The member that occupies the most; the smaller identifier on a tie (the
   // mutant tie_larger takes the larger).
   pure def largest(s: Store, m: int, z: int): int =
@@ -257,8 +258,10 @@ module relay {
   // Retention by depth alone (R-CH-10, R-CH-11): the d highest numbers of a
   // channel are kept.
   pure def held(s: Store, c: int): Set[int] = NOS.filter(n => has(s, ("p", c, n)))
+  // How many publications of channel c are stored (one object per key).
+  pure def heldCount(s: Store, c: int): int = IDX.fold(0, (a, i) => if (isPub(s.get(i), c)) a + 1 else a)
   pure def keep(ns: Set[int], d: int): Set[int] =
-    if (MUTANT == "retain_all") ns else ns.filter(n => ns.filter(y => y > n).size() < d)
+    if (MUTANT == "retain_all") ns else ns.filter(n => NOS.fold(0, (a, y) => if (ns.contains(y) and y > n) a + 1 else a) < d)
   pure def lowest(ns: Set[int]): int = ns.fold(MAX_NO + 1, (b, n) => if (n < b) n else b)
 
   // One eviction of the bus phase from a to b is fair: what goes belongs to
@@ -731,7 +734,7 @@ module relay {
   // than its highest grant; it accepts none below the floor or of another
   // generation.
   val retentionHolds = and {
-    CHS.forall(c => held(st, c).size() <= dep.get(c)),
+    CHS.forall(c => heldCount(st, c) <= dep.get(c)),
     IDX.forall(i => (st.get(i).on and st.get(i).key._1 == "p") implies {
       val c = st.get(i).key._2
       val n = st.get(i).key._3

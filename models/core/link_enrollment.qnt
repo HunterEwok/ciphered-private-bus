@@ -378,6 +378,11 @@ module lenr {
   action lk(a: bool): bool = all { a, ePrev' = proj, ropPrev' = rootOp(nodes), ePrev2' = ePrev, madeMem' = made, repPrev' = repOf(nodes) }
 
   // ------------------------------------------------------------ scenarios
+  // Scenario helper: deliver a checkpoint that lists invitation ik.
+  action deliverCpInv(src: str, dst: str, ik: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Checkpoint" and f.m.cp.inv.contains(ik))
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Checkpoint", peer: src, m: f.m }) }
+  }
   val I = NOIN
   val ok = linkEnrollment
   // A device is introduced by a pairing code read by the root device and
@@ -468,6 +473,45 @@ module lenr {
       .then(lk(deliverPage("r", "a", "Page", 1))).expect(ok)
       .then(lk(deliver("r", "a", "Passport"))).expect(ok)
       .expect(proj.dv.get("a1").mem)
+
+  // E1 (open): the same introduction request reaches the Root through two
+  // acceptors, the root device itself and the member a; the Root keeps one
+  // entry per (code, device key), so the request through a replaces the one
+  // through the root device. The enrollment model keeps one entry per
+  // acceptor.
+  run sharedQueueTest =
+    pairingTest
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(ok)
+      .then(lk(deliverCpInv("r", "a", 2))).expect(ok)
+      .expect(nodes.get("a").cp.inv.contains(2))
+      .then(lk(deliverHello("r", "a"))).expect(ok)
+      .then(lk(deliverGetKey("a", "r", "r"))).expect(ok)
+      .then(lk(deliverPp("r", "a", "r"))).expect(ok)
+      .then(lk(deliverHello("r", "a"))).expect(ok)
+      .then(lk(deliverHello("a", "r"))).expect(ok)
+      .expect(nodes.get("a").links.get("r").done and nodes.get("r").links.get("a").done)
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "takeInvite", ik: 2, v: 10, s: 1 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))).expect(ok)
+      .then(lk(deliver("r", "b", "LinkInit"))).expect(ok)
+      .then(lk(deliver("b", "r", "LinkReply"))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 6))).expect(ok)
+      .then(lk(deliver("r", "b", "BusKeys"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 4))).expect(ok)
+      .then(lk(deliver("r", "b", "SealClaim"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliver("b", "r", "IntroRequest"))).expect(ok)
+      .expect(nodes.get("r").jq.exists(j => j.req.key.dev == "b" and j.acc.dev == "r"))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "a", init: false, streams: true }))).expect(ok)
+      .then(lk(deliver("a", "b", "LinkInit"))).expect(ok)
+      .then(lk(deliver("b", "a", "LinkReply"))).expect(ok)
+      .then(lk(deliver("b", "a", "IntroRequest"))).expect(ok)
+      .then(lk(deliver("a", "r", "JoinRequest")))
+      .expect(nodes.get("r").jq.filter(j => j.req.key.dev == "b").map(j => j.acc.dev) == Set("a"))
+      .expect(not(ok))
 
   // Probe no_fingerprint: the owner names another device's fingerprint for
   // a pairing code and the Root admits the request anyway. OPEN (E8): not

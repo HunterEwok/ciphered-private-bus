@@ -393,7 +393,7 @@ keep a mechanism cites a principle, not an opinion.
 | Principle | Source | What it decided in this specification |
 | --- | --- | --- |
 | End-to-end argument: a lower layer does only what cannot be done correctly at the endpoints | Saltzer, Reed, Clark, "End-to-End Arguments in System Design", 1984 [SALTZER-E2E] | The core does not know the data format; the format tag was removed. The "secret" class was removed: the source decides who reads a channel. Frame padding on the link is left to the transport. The "link silent" event was removed: link liveness is the transport's knowledge. |
-| Economy of mechanism: one simple mechanism per job | Saltzer, Schroeder, "The Protection of Information in Computer Systems", 1975 [SALTZER-PROT] | A channel key instead of a wrap per reader. One frame limit for everyone. One tool for the cryptographic lemmas. Device wake-up is not part of the relay requirements. |
+| Economy of mechanism: one simple mechanism per job | Saltzer, Schroeder, "The Protection of Information in Computer Systems", 1975 [SALTZER-PROT] | A channel key instead of a wrap per reader. One frame limit for every node of a signature suite. One tool for the cryptographic lemmas. Device wake-up is not part of the relay requirements. |
 | Least common mechanism: as little shared between users as possible | Ibid. | No shared service for several applications and no application identifier. One application is one bus. |
 | Least privilege and fail-safe defaults | Ibid. | Passport rights are kept, including the read right: a device without it receives no channel keys, whatever the source decides. A new device without permits cannot invoke any action. |
 | Separation of privilege: a critical action requires two independent keys | Ibid. | The user-presence key and confirmation-class actions are kept. A root change requires the recovery key, which is kept apart from the root key. |
@@ -470,7 +470,7 @@ representation.
 > *Follows from:* A8.
 
 > **R-FMT-8.** An ECDSA P-256 signature MUST be accepted only in the 64-byte form `r || s` with low `s`.
-> An ML-DSA-44 signature is the 2420 bytes of [FIPS204]: it is made by `ML-DSA.Sign` and verified by
+> An ML-DSA-65 signature is the 3309 bytes of [FIPS204]: it is made by `ML-DSA.Sign` and verified by
 > `ML-DSA.Verify` with the empty context string, over the same labelled bytes that an ECDSA signature
 > covers (Appendix B, Section B.1).
 > *Serves:* P17. *Verified by:* vectors.
@@ -494,17 +494,21 @@ representation.
 > *Follows from:* A6, C2.
 
 > **R-FMT-11.** Every key is encoded as a pair `[algorithm, bytes]`. Algorithm identifiers: 1 ECDSA
-> P-256, 2 X-Wing, 3 SLH-DSA-SHA2-128s, 4 ML-DSA-44. Identifiers 5..15 are reserved for further
-> signature algorithms. An unknown identifier MUST be rejected, with one exception: the new root key
+> P-256, 2 X-Wing, 3 SLH-DSA-SHA2-128s, 4 ML-DSA-65. Identifiers 5..15 are reserved for further
+> signature algorithms, 5 for ML-DSA-87. An unknown identifier MUST be rejected, with one exception: the new root key
 > in a root change record may carry an identifier 5..15 with 1..4096 key bytes (R-KEY-10).
 > *Serves:* N2. *Verified by:* vectors.
 > *Follows from:* C6.
 
-> **R-FMT-12.** A frame is a 2-byte big-endian length followed by a body of at most 16384 bytes. The
+> **R-FMT-12.** A frame is a 2-byte big-endian length followed by a body. The
 > body is either a message, a map with the kind field `t`, or a chunk in binary form: a chunk of a
 > call stream or of a channel stream. The
 > most significant bit of the length field distinguishes them: 0 for a map, 1 for a binary chunk. The
-> length itself occupies the low 15 bits. The limit is the same for all participants.
+> length itself occupies the low 15 bits. A body is at most 16384 bytes at an instance of the
+> classical signature suite and at most 32767 bytes at an instance of the post-quantum suite
+> (R-KEY-10); a node drops a longer frame. The limit is the same for all participants of a suite, and
+> every object that carries no key and no signature of a suite fits the smaller limit (Appendix B,
+> Section B.9).
 > *Serves:* P17. *Verified by:* vectors, fuzzing.
 > *Follows from:* C5, C7.
 
@@ -995,7 +999,7 @@ it by a root change (R-KEY-10). The recovery key is post-quantum in both.
 | Purpose | Algorithm | Reference |
 | --- | --- | --- |
 | Root, device, user-presence, stream, and introduction signatures in the classical suite | ECDSA P-256 with SHA-256 | [FIPS186-5] |
-| The same signatures in the post-quantum suite | ML-DSA-44 | [FIPS204] |
+| The same signatures in the post-quantum suite | ML-DSA-65 | [FIPS204] |
 | Recovery key signature | SLH-DSA-SHA2-128s | [FIPS205] |
 | Sealing a key to a reader | HPKE, base mode, KEM X-Wing (ML-KEM-768 and X25519), HKDF-SHA256, ChaCha20-Poly1305 | [RFC9180], [FIPS203], [XWING] |
 | Content encryption | ChaCha20-Poly1305 | [RFC8439] |
@@ -1068,7 +1072,7 @@ it by a root change (R-KEY-10). The recovery key is post-quantum in both.
 > rule of the object checks that signature, so the reaction is the one that rule defines. The first
 > root key, which every node keeps with the bus identifier (R-FMT-9), is of the suite of generation 1
 > in every generation. There are two suites: the
-> classical one, ECDSA P-256, and the post-quantum one, ML-DSA-44. The suite of generation 1 is chosen
+> classical one, ECDSA P-256, and the post-quantum one, ML-DSA-65. The suite of generation 1 is chosen
 > when the bus is created (R-JOIN-8). A root change record names the root key of its generation
 > (R-MEM-11) and thereby its suite, so a root change moves the bus from one suite to the other without
 > creating a new bus. The recovery key, sealing, and the link key exchange are post-quantum in every
@@ -2160,8 +2164,8 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Call nonce | 16 bytes | Random. It cannot be guessed (2^-128) and repeats by chance only after 2^64 issues. With 8 bytes a repeat would occur after 2^32 issues, which is reachable. | Computed |
 | P-256 signature | 64 bytes | r and s of 32 bytes each, fixed by the curve. | Derived |
 | P-256 public key | 65 bytes | SEC1 uncompressed form. Hardware keystores and platform APIs export keys in this form, and the verifier needs no modular square root. Cost: 32 bytes per key compared with the compressed form. | Chosen |
-| ML-DSA-44 public key | 1312 bytes | Fixed by [FIPS204], Table 2. | Derived |
-| ML-DSA-44 signature | 2420 bytes | Fixed by [FIPS204], Table 2. ML-DSA-44 is the smallest parameter set of the standard and is claimed in security category 2; the recovery key, SLH-DSA-SHA2-128s, is in category 1 ([FIPS205], Table 2), so the suite is not the weaker of the two. The next set, ML-DSA-65, adds 889 bytes to every signature and 640 to every key. | Chosen |
+| ML-DSA-65 public key | 1952 bytes | Fixed by [FIPS204], Table 2. | Derived |
+| ML-DSA-65 signature | 3309 bytes | Fixed by [FIPS204], Table 2. ML-DSA-65 is claimed in security category 3, the category of ML-KEM-768 [FIPS203], which seals and protects links in both suites inside X-Wing, so the signatures of the suite are not weaker than its encryption. The key stores in secure hardware of phones offer ML-DSA-65 and ML-DSA-87 and not the smallest set, ML-DSA-44 ([CRYPTOKIT], [ANDROID-PQC]), so a device key of this suite can stay in hardware (R-KEY-1). The next set, ML-DSA-87, adds 1318 bytes to every signature and 640 to every key; identifier 5 and the frame of this suite leave room for it (R-FMT-11, R-FMT-12). The recovery key, SLH-DSA-SHA2-128s, is in category 1 ([FIPS205], Table 2). | Chosen |
 | X-Wing public key | 1216 bytes | 1184 (ML-KEM-768) + 32 (X25519). | Derived |
 | Wrapped channel key | 1168 bytes | 1120 (X-Wing ciphertext) + 32 (channel key) + 16 (authentication tag). | Derived |
 | Recovery key signature (SLH-DSA-SHA2-128s) | 7856 bytes | Fixed by FIPS 205. The "s" variant was chosen because its signature is half the size of the "f" variant, and slow signing during recovery does no harm. | Derived |
@@ -2171,19 +2175,19 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Nesting depth | 4 | The deepest object: envelope, body, list, list item. An embedded signed object travels as a byte string. Confirmed by Appendix B. | Computed |
 | Items per container | 128 | Equal to the longest legitimate list of the format: the permits in a passport. | Computed |
 | Map keys | 0 .. 65535, critical 0 .. 255 | Keys up to 255 encode in one or two bytes and are given to mandatory fields. Above that keys take three bytes; optional fields go there. | Computed |
-| Extension fields of one object | up to 512 bytes encoded | Objects travel inside others: two in a device proof, one in a refusal, one in a join request. The tightest is the join request of the post-quantum suite, 15000 bytes: it leaves 1384 bytes of the frame for the extension fields of two objects, 692 each, and 512 is the power of two below that (Appendix B, Section B.9). | Computed |
+| Extension fields of one object | up to 512 bytes encoded | Objects travel inside others: two in a device proof, one in a refusal, one in a join request. The limit bounds what fields unknown to a node can cost it: 512 bytes hold thirteen fields of 32 bytes each. Every object fits its frame with them: in the frame of 16384 bytes the tightest is the root change record naming a key of an unknown algorithm, 12047 bytes, and in the post-quantum suite the join request, 20476 bytes with room for those of two objects (Appendix B, Section B.9). | Chosen |
 | Publication data, call arguments, and call result | up to 4096 bytes | The smallest participant holds such a message in memory whole and decrypts it in place. State or a command fits with room to spare; anything larger goes as a stored stream. Cost of error: smaller would push ordinary JSON data into stored streams; larger would raise the smallest frame. | Chosen |
 | Actions per device | 64 | An action set is exactly 8 bytes, so a permit has a constant size. An application with more commands uses arguments. The set is not encoded as an integer: 64 bits do not fit the integer limit. | Chosen |
 | Device name in a join request | up to 64 bytes of UTF-8 | The owner sees the name when confirming; it must fit one line on screen. 64 bytes are 64 Latin letters, 32 Cyrillic letters, or 21 CJK characters. The bus keeps no name after admission. | Chosen |
 | Channel number | 0 .. 65535 | Every number belongs to the application. The number is not visible outside, only its hash in the label, so its size costs nothing. Every retained channel occupies recipient memory; an application needs no more than 65 thousand. | Chosen |
-| Frame | body up to 16384 bytes, 2-byte big-endian length | Every participant must accept a halt proof over two root change records (15840 bytes, about 15.5 KiB, because of the two signatures of the recovery key) and, in the post-quantum suite, the largest join request (15000 bytes) and the largest passport (14330 bytes; all computed in Appendix B, Section B.9). The nearest power of two is 16384. No object needs more: a publication takes up to 7.9 KiB, a key grant 3.7 KiB, and streams are cut into chunks. The limit is therefore the same for everyone and not part of the passport. A TLS record has the same size. A length up to 16384 fits in 2 bytes. | Computed |
-| Link record | up to 16410 bytes | The frame, 2 + 16384 bytes, the 8-byte record counter, and the 16-byte authentication tag (Appendix B, Section B.4). | Derived |
-| Introduction key | 32 bytes private; public 65 bytes in the classical suite and 1312 bytes in the post-quantum suite | A one-time key of the suite. The private half is carried as 32 bytes in both: a P-256 scalar, or the seed from which ML-DSA generates the key pair ([FIPS204], Section 3.6.3). Guessing it is infeasible, so attempts are not counted. | Derived |
+| Frame | body up to 16384 bytes in the classical suite and up to 32767 bytes in the post-quantum suite, 2-byte big-endian length | In the classical suite, and for every object that travels in both suites, the largest is a halt proof over two root change records (15840 bytes, about 15.5 KiB, because of the two signatures of the recovery key); the nearest power of two is 16384, the size of a TLS record. In the post-quantum suite the largest is the join request, 21500 bytes with its extension fields, and the largest passport takes 17388 bytes (all computed in Appendix B, Section B.9); the limit is 32767, the largest length the 15 bits of the length field carry, so a later suite with larger signatures needs no other frame format: with ML-DSA-87 the largest join request would take 28692 bytes. An instance is created for one suite (R-KEY-10), so it knows its limit from the start, and the limit is not part of the passport. Streams are cut into chunks. | Computed |
+| Link record | up to 16410 bytes in the classical suite and up to 32793 bytes in the post-quantum suite | The frame, 2 + 16384 or 2 + 32767 bytes, the 8-byte record counter, and the 16-byte authentication tag (Appendix B, Section B.4). | Derived |
+| Introduction key | 32 bytes private; public 65 bytes in the classical suite and 1952 bytes in the post-quantum suite | A one-time key of the suite. The private half is carried as 32 bytes in both: a P-256 scalar, or the seed from which ML-DSA generates the key pair ([FIPS204], Section 3.6.3). Guessing it is infeasible, so attempts are not counted. | Derived |
 | Device key fingerprint | 32 bytes; 33 with the kind byte when carried outside the bus | The whole output of the labelled SHA-256 of the encoded key (Appendix B, Section B.8): a camera or a reader carries it at no cost to the person, and finding another key with the same fingerprint is infeasible. | Computed |
 | Pages in a checkpoint | 1 .. 128 | The container limit. 128 identifiers take 4.3 KiB; the largest checkpoint takes 7938 bytes in the post-quantum suite, half a frame. Every node accepts every count in these bounds (R-MEM-14). | Computed |
 | Passport numbers in a page | 256 | A page then takes at most 8192 bytes, half a frame, and 128 pages cover 32768 numbers. After a change of membership a node fetches one page and the checkpoint. A smaller page would shorten that fetch and, with it, the range of numbers a checkpoint covers. | Chosen |
 | Number of the first page | 0 .. 2^23 - 1 | The pages end at or below the largest passport number: 256 × 2^23 = 2^31. | Derived |
-| Permits in a passport | 0 .. 128 | A permit takes 53 bytes (Appendix B, Section B.9). 128 permits give the largest passport, 14330 bytes in the post-quantum suite, which fits the frame together with its extension fields. Every node accepts every count in these bounds. | Computed |
+| Permits in a passport | 0 .. 128 | A permit takes 53 bytes (Appendix B, Section B.9). 128 permits give the largest passport, 17388 bytes in the post-quantum suite, which fits the frame together with its extension fields. Every node accepts every count in these bounds. | Computed |
 | Retention depth in a publication | 0 .. 1024 | The depth occupies two bytes of the header. Every recipient accepts every depth in these bounds and retains what its memory holds (R-CH-10). | Chosen |
 | Invitation | 70 bytes | The kind byte, the algorithm of the introduction key, 1 byte, its private half, 32 bytes, the bus identifier, 32 bytes, and the root generation, 4 bytes. | Derived |
 | Pairing code | 66 bytes | The kind byte, the algorithm of the introduction key, 1 byte, its private half, 32 bytes, and the fingerprint of the joiner's device key, 32 bytes. | Derived |
@@ -2203,15 +2207,15 @@ rule. **Chosen**: the number is assigned; the rationale and the cost of getting 
 | Parameter | Bounds | Default | Origin | Kind |
 | --- | --- | --- | --- | --- |
 | Pages of a checkpoint the Root creates | 1 .. 128 | 16 | The bounds are those of the format (Section 13.1). The default covers 4096 passport numbers, the devices of one owner; a node then holds at most 128 KiB of pages. | Default chosen |
-| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7120 bytes (7.0 KiB), and of 14330 bytes (14.0 KiB) in the post-quantum suite. | Default chosen |
+| Permits per passport the Root creates | 0 .. 128 | 32 | The bounds are those of the format. 128 permits give a passport of 7120 bytes (7.0 KiB), and of 17388 bytes (17.0 KiB) in the post-quantum suite. | Default chosen |
 | Channel retention depth a source uses | 0 .. 1024 | 16 | Recipient and relay memory grows as depth times publication size. There is no basis for exactly 16; it is a starting value pending measurement. | Chosen |
 | Publications of one channel a recipient retains | 1 .. 1024 | 16 | A recipient accepts any depth and retains the latest publications up to this number (R-CH-10). The same starting value as the depth a source uses. | Chosen |
 | Configured readers of an own channel | 0 .. 128 | 0 | With 0 the readers are all valid members with the read right, and each is granted the key when it asks. A configured list is granted at once at every new key and is persisted until then (R-CH-5), so it has a bound: 128 is the container limit of the format (R-FMT-4). | Derived |
 | Retained sealing key epochs | 2 .. 16 | 4 | Minimum 2: while a new claim propagates, senders still seal to the previous epoch. Each extra epoch extends the window in which a device compromise discloses old messages, and takes 32 bytes of storage: an X-Wing private key is a 32-byte seed; the full key is expanded from it for the duration of an operation and takes about 2.4 KiB of working memory. Four epochs tolerate a sender three rotations behind. | Lower bound computed; rest chosen |
 | Open streams per node | 0 .. 256 | 8 | A stream takes about 128 bytes of state, and a lossy direction also holds one chunk that the application has not yet taken, up to 16 KiB by the format. Eight such streams take 128 KiB, so the smallest participant (R-LIM-4) sets a lower number. 0 is allowed for devices without streams. | Chosen |
-| Channel streams held per node | 0 .. 256 | 8 | A held channel stream takes about 128 bytes of state in the classical suite and about 1.4 KiB in the post-quantum suite: the stream key, the cipher key, and the highest chunk number. It also holds one chunk that the application has not yet taken, up to 16 KiB by the format, so the smallest participant (R-LIM-4) sets a lower number. 0 is allowed for devices without channel streams. | Chosen |
-| Stored stream fetch window | 1 .. what the core memory holds | 4 chunks | Each chunk of the window occupies one chunk of core memory. Four chunks of the default size are 16 KiB, as the initial stream credit, so the link does not idle during one round trip. | Chosen |
-| Chunk, including header | up to 16384 bytes | 4096 bytes | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. A chunk of a stored stream other than the last carries at least 1024 bytes of ciphertext, so a source cannot make readers and relays serve millions of tiny chunks (Appendix B, Section B.7). A chunk of a channel stream also carries the signature of the stream key, 64 or 2420 bytes: at the default a chunk holds 3954 bytes of data in the classical suite and 1598 in the post-quantum suite, and the smallest stored stream chunk other than the last is 1150 and 3506 bytes. Starting value pending measurement. | Chosen |
+| Channel streams held per node | 0 .. 256 | 8 | A held channel stream takes about 128 bytes of state in the classical suite and about 2.0 KiB in the post-quantum suite: the stream key, the cipher key, and the highest chunk number. It also holds one chunk that the application has not yet taken, up to 16 KiB by the format, so the smallest participant (R-LIM-4) sets a lower number. 0 is allowed for devices without channel streams. | Chosen |
+| Stored stream fetch window | 1 .. what the core memory holds | 4 chunks | Each chunk of the window occupies one chunk of core memory. Four chunks of the default size are 16 KiB in the classical suite, as the initial stream credit, and 32 KiB in the post-quantum suite, so the link does not idle during one round trip. | Chosen |
+| Chunk, including header | up to 16384 bytes in both suites | 4096 bytes in the classical suite, 8192 bytes in the post-quantum suite | A quarter of a frame: a short chunk does not occupy the link for long, and other messages pass between chunks. The largest chunk is the same in both suites, so the larger frame of the post-quantum suite does not raise the memory a stream holds. A chunk of a stored stream other than the last carries at least 1024 bytes of ciphertext, so a source cannot make readers and relays serve millions of tiny chunks (Appendix B, Section B.7). A chunk of a channel stream also carries the signature of the stream key, 64 or 3309 bytes, so the smallest stored stream chunk other than the last is 1150 and 4395 bytes; the default of the post-quantum suite is therefore the next power of two above it. At the default a chunk holds 3954 bytes of data in the classical suite and 4805 in the post-quantum suite. Starting values pending measurement. | Chosen |
 | Initial stream credit | up to 1 MiB | 16 KiB | The recipient grants credit and must have that much memory. 64 KiB would take half of the memory of the smallest participant. 16 KiB is four chunks, so the link does not idle during one round trip. | Computed; default chosen |
 | Content padding buckets | chosen by the sender | 64, 256, 1024, 4096 | The source chooses the buckets; the recipient does not care. A factor of four leaves the relay four size classes and inflates content at most fourfold. A factor of two would give eight classes and twofold inflation. | Chosen |
 | Join requests kept per signing member | 1 .. 16 | 4 | On the member that prepared them until the introduction ends, and on the root device until the owner answers (R-JOIN-7). A new request of a member evicts that member's oldest one. Devices are added one at a time; four leaves room for a few that wait for the owner. | Chosen |
@@ -2223,7 +2227,7 @@ The memory of the smallest participant, 128 KiB in R-LIM-4, is chosen: about hal
 memory of the reference device [RP2040], which leaves the rest to the network stack and the
 application; larger microcontrollers of the same kind, such as the ESP32, have more. The frame and the records for which R-CORE-4 sets memory aside (the root change
 record, the checkpoint with one page, the own passport, the bus keys, and the largest halt proof)
-take at their largest 60 KiB in the classical suite and 72 KiB in the post-quantum suite; the rest
+take at their largest 60 KiB in the classical suite and 93 KiB in the post-quantum suite; the rest
 is for X-Wing, signature verification, and state. A root change record is verified in place in the
 frame buffer, without a copy. The figure is to be confirmed by measurement on the reference device,
 in each signature suite, by gate G4. If it is not confirmed, this number changes; the format does
@@ -2475,8 +2479,8 @@ Confidentiality uses the X-Wing hybrid KEM (ML-KEM-768 with X25519) in every bus
 recorded today stays confidential against a future quantum adversary (P1). Signatures are of the
 suite of the root generation (R-KEY-10). In the classical suite, ECDSA P-256, an adversary with a
 cryptographically relevant quantum computer can forge what the Root and the devices sign (N2). In
-the post-quantum suite, ML-DSA-44, every signature of the bus resists such an adversary, at the
-price of 2420 bytes for a signature and 1312 bytes for a key. The suite is one for the whole
+the post-quantum suite, ML-DSA-65, every signature of the bus resists such an adversary, at the
+price of 3309 bytes for a signature, 1952 bytes for a key, and a larger frame (R-FMT-12). The suite is one for the whole
 generation, so no signature of a bus is weaker than another.
 
 The recovery key is SLH-DSA in both suites, and its security rests on a hash function alone. It
@@ -2578,6 +2582,8 @@ a later revision or to the resulting RFC is a format change recorded in the chan
 
 ### 16.2. Informative References
 
+- **[ANDROID-PQC]** Google, "Security for the Quantum Era: Implementing Post-Quantum Cryptography in
+  Android", March 2026.
 - **[APALACHE]** Konnov, I., Kukovec, J., and T.-H. Tran, "TLA+ Model Checking Made Symbolic",
   Proceedings of the ACM on Programming Languages, Vol. 3, OOPSLA, 2019.
 - **[BIRRELL]** Birrell, A. and B. Nelson, "Implementing Remote Procedure Calls", ACM Transactions on
@@ -2585,6 +2591,7 @@ a later revision or to the resulting RFC is a format change recorded in the chan
 - **[BECK]** Beck, M., "On the Hourglass Model", Communications of the ACM, Vol. 62, No. 7, 2019.
 - **[CLARK]** Clark, D. and D. Tennenhouse, "Architectural Considerations for a New Generation of
   Protocols", ACM SIGCOMM, 1990.
+- **[CRYPTOKIT]** Apple Inc., "SecureEnclave", Apple CryptoKit documentation.
 - **[DDS-RTPS]** Object Management Group, "The Real-time Publish-Subscribe Protocol DDS
   Interoperability Wire Protocol (DDSI-RTPS)", Version 2.5, 2022.
 - **[DEMERS]** Demers, A., Keshav, S., and S. Shenker, "Analysis and Simulation of a Fair Queueing
@@ -2617,9 +2624,9 @@ decision is challenged by citing its number.
 | D1 | A relay sees an opaque 16-byte channel label. | Without the label a relay cannot keep the latest value and a bounded history without reading content. | The relay becomes a plain carrier, retention moves to the devices, and sleeping devices stop receiving what they missed. |
 | D2 | After a root change nothing of the previous generation has force; the new Root signs every passport anew, for the same device keys while the signature suite stays (R-KEY-10), each after the owner has given the fingerprint of that device (R-MEM-18). | Old signatures cannot be treated as valid if the old key may have been stolen. While the suite stays the device keys stay, so no device is paired again (R-MEM-18). | Carrying passports over without reissue is faster, but a stolen Root keeps the members it admitted. |
 | D3 | Sealing uses X-Wing only; there is no X25519-only profile. | One profile instead of two, with protection against harvest-now-decrypt-later by default. | The wrapped key shrinks by about 1.1 KiB, and a second profile with its own verification appears. |
-| D4 | A call reply carries no separate signature; it is protected by a key from the HPKE context. | Reply authenticity already follows from the key, and a signature is expensive on a microcontroller. | 64 more bytes, or 2420 in the post-quantum suite, and one more signature per reply. |
+| D4 | A call reply carries no separate signature; it is protected by a key from the HPKE context. | Reply authenticity already follows from the key, and a signature is expensive on a microcontroller. | 64 more bytes, or 3309 in the post-quantum suite, and one more signature per reply. |
 | D5 | Up to 64 actions per device; rights are granted to the commander. | The action set takes exactly 8 bytes, a permit has a constant size, and the range suffices for a typical application. | A different mask size, or a list of action numbers instead of a mask. |
-| D6 | A root generation has one signature suite for every signing key, ECDSA P-256 or ML-DSA-44, chosen by the owner; algorithm identifiers 5–15 are reserved for further algorithms. | Hardware support for P-256 is nearly universal, including secure elements, and its signature takes 64 bytes; ML-DSA-44 resists a quantum computer and takes 2420. Within one bus no signature is weaker than another, so a bus is described by one word. | One algorithm for every bus: either no bus resists a quantum forger, or the smallest device carries 2.4 KiB in every signature. |
+| D6 | A root generation has one signature suite for every signing key, ECDSA P-256 or ML-DSA-65, chosen by the owner; algorithm identifiers 5–15 are reserved for further algorithms. | Hardware support for P-256 is nearly universal, including secure elements, and its signature takes 64 bytes; ML-DSA-65 resists a quantum computer and takes 3309. Within one bus no signature is weaker than another, so a bus is described by one word. | One algorithm for every bus: either no bus resists a quantum forger, or the smallest device carries 3.2 KiB in every signature. |
 | D7 | The default profile values of Section 13. | Tuned for an ESP32-class device. | The numbers change; the format does not. |
 | D8 | The core has no timers or clocks; time arrives as host events. | The state machine is deterministic and verifiable, with no dependence on clock accuracy. | Expiry times appear in records, and every device needs a clock. |
 

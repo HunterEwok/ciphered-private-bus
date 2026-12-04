@@ -94,8 +94,8 @@ implementations.
 | ECDSA P-256 algorithm identifier | `ALG_ES256 = 1` | | R-FMT-11 |
 | X-Wing algorithm identifier | `ALG_XWING = 2` | | R-FMT-11 |
 | SLH-DSA-SHA2-128s algorithm identifier | `ALG_SLH_DSA_128S = 3` | | R-FMT-11 |
-| ML-DSA-44 algorithm identifier | `ALG_ML_DSA_44 = 4` | | R-FMT-11 |
-| Signature suite | `SignatureSuite` | The one algorithm of the root key and of every device, user-presence, stream, and introduction key of a root generation: classical, ECDSA P-256, or post-quantum, ML-DSA-44. Chosen when the bus is created and changed by a root change | R-KEY-10 |
+| ML-DSA-65 algorithm identifier | `ALG_ML_DSA_65 = 4` | | R-FMT-11 |
+| Signature suite | `SignatureSuite` | The one algorithm of the root key and of every device, user-presence, stream, and introduction key of a root generation: classical, ECDSA P-256, or post-quantum, ML-DSA-65. Chosen when the bus is created and changed by a root change | R-KEY-10 |
 | Domain separation label | `Label` | One per use of a signature or key derivation | R-KEY-8, B.8 |
 
 ## 5. Control-Plane Objects
@@ -303,8 +303,10 @@ A halted target does not answer with a refusal or a result code; it answers with
 | Call nonce length | `CALL_NONCE_LEN` | 16 |
 | Channel key length | `CHANNEL_KEY_LEN` | 32 |
 | Stream secret length | `STREAM_SECRET_LEN` | 32 |
-| Maximum frame body | `FRAME_BODY_MAX` | 16384 |
-| Maximum link record | `LINK_RECORD_MAX` | 16410 |
+| Maximum frame body, classical suite | `FRAME_BODY_MAX_CLASSICAL` | 16384 |
+| Maximum frame body, post-quantum suite | `FRAME_BODY_MAX_PQ` | 32767 |
+| Maximum link record, classical suite | `LINK_RECORD_MAX_CLASSICAL` | 16410 |
+| Maximum link record, post-quantum suite | `LINK_RECORD_MAX_PQ` | 32793 |
 | Maximum nesting depth | `NESTING_MAX` | 4 |
 | Maximum container items | `ITEMS_MAX` | 128 |
 | Maximum integer | `INT_MAX` | 2^53 - 1 |
@@ -336,7 +338,7 @@ A halted target does not answer with a refusal or a result code; it answers with
 | Open streams per node | `streams_max` | 0..256 | 8 |
 | Channel streams held per node | `chan_streams_max` | 0..256 | 8 |
 | Stored stream fetch window | `fetch_window` | 1 and up, chunks | 4 |
-| Chunk, including header | `chunk_len` | up to 16384 | 4096 |
+| Chunk, including header | `chunk_len` | up to 16384 | 4096 in the classical suite, 8192 in the post-quantum suite |
 | Initial stream credit | `initial_credit` | up to 1 MiB | 16 KiB |
 | Content padding buckets | `pad_steps` | chosen by the source | 64, 256, 1024, 4096 |
 | Join requests kept per signing member | `join_keep` | 1..16 | 4 |

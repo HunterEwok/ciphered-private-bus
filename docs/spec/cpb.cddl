@@ -38,14 +38,14 @@ profile-val = u53 / bstr / tstr / [*128 profile-val] / {*128 (0..65535) => profi
 KeyP256   = [1, bstr .size 65]            ; SEC1 uncompressed
 KeyXWing  = [2, bstr .size 1216]
 KeySlh    = [3, bstr .size 32]            ; SLH-DSA-SHA2-128s public key
-KeyMlDsa  = [4, bstr .size 1312]          ; ML-DSA-44 public key, FIPS 204
+KeyMlDsa  = [4, bstr .size 1952]          ; ML-DSA-65 public key, FIPS 204
 suite-key = KeyP256 / KeyMlDsa            ; root, device, presence, stream, and
                                           ; introduction key: the signature suite of
                                           ; the root generation (R-KEY-10)
 KeyFuture = [5..15, bstr .size (1..4096)] ; new root key of an algorithm this
                                           ; version does not know (R-KEY-10)
 sig-p256  = bstr .size 64                 ; r || s, low s (R-FMT-8)
-sig-mldsa = bstr .size 2420               ; FIPS 204, ML-DSA-44
+sig-mldsa = bstr .size 3309               ; FIPS 204, ML-DSA-65
 sig-slh   = bstr .size 7856               ; FIPS 205, 128s
 suite-sig = sig-p256 / sig-mldsa          ; a signature of the suite. The schema does
                                           ; not tie the algorithms inside one object
@@ -217,7 +217,7 @@ IntroHelloBody   = {1: bus-id, 2: seq, * ext}
 IntroHello       = [IntroHelloBody, suite-sig]    ; signed by the introduction key
 IntroHelloMsg    = {0: 40, 1: bstr .cbor IntroHello}
 IntroRequestBody = {1: bus-id, 2: seq, 3: suite-key, 4: seq,
-                    5: bstr .size (1277..1478) / bstr .size (4882..8688), * ext}
+                    5: bstr .size (1277..1478) / bstr .size (6411..11746), * ext}
                                           ; 5: X-Wing ct || AEAD(IntroSealed), in the
                                           ; classical and in the post-quantum suite
 IntroSealed      = {1: suite-key, 2: tstr .size (1..64), ? (3: suite-key, 5: suite-sig),

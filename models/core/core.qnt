@@ -86,7 +86,7 @@ module core {
   // --------------------------------------------------------------------- types
   // A device key: the device, its instance (R-CORE-10: a new instance has
   // a new key), and its signature suite (R-KEY-10): 1 ECDSA P-256, 2
-  // ML-DSA-44, 3 an algorithm that only a newer core knows. A presence key
+  // ML-DSA-65, 3 an algorithm that only a newer core knows. A presence key
   // belongs to its device key and has its suite.
   type Key = { dev: str, inc: int, s: int }
   // A passport: generation, slot (`no`), version, device key, presence

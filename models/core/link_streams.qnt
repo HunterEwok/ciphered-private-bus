@@ -111,6 +111,47 @@ module lstr_scen {
       .then(deliver("a", "r", "Reply"))
       .expect(nodes.get("r").fl.get("a").call.act == 0)
       .expect(nodes.get("r").cs == Set())
+
+  // S7 (R-STR-2): the end chunk carries the last number, so an end that
+  // arrives before the data chunk it follows in an ordered direction skips
+  // a number and closes the stream as broken, never as ended. r writes one
+  // chunk and ends; the end reaches a first.
+  run s7EarlyEndTest =
+    streamed
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(take("r", { ...I, row: "OpMember", op: "end", peer: "a" }))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 1, 3))
+      .expect(nodes.get("a").cs == Set())
+      .expect(not(seen.contains("streamEnded")))
+
+  // a subscribes r to its channel; r holds the key.
+  run subscribed =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
+      .then(deliver("r", "a", "KeyRequest"))
+      .then(deliver("a", "r", "KeyGrant"))
+      .expect(nodes.get("r").rch.get("a").has)
+
+  // L2 (R-STR-8, B.8 field 11): a publication that opens a channel stream
+  // at depth 0 is refused; the source opens no live stream.
+  run l2LiveDepth0Test =
+    subscribed
+      .then(take("a", { ...I, row: "OpMember", op: "openLive", v: 0 }))
+      .expect(nodes.get("a").slv == Set())
+
+  // L1 (R-STR-9, R-CH-9): the reader takes a live stream only while it
+  // retains the opening publication. Publication 2 opens the stream at
+  // depth 1; publication 3, also at depth 1, pushes it out of r's window;
+  // r then asks to take stream 2.
+  run l1TakeUnretainedTest =
+    subscribed
+      .then(take("a", { ...I, row: "OpMember", op: "openLive", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .then(deliverNo("a", "r", 2))
+      .expect(not(nodes.get("r").rch.get("a").ret.exists(x => x.no == 1)))
+      .then(take("r", { ...I, row: "OpMember", op: "take", peer: "a", v: 1 }))
+      .expect(nodes.get("r").rlv == Set())
 }
 
 module lstr_scenarios { import lstr_scen(MUT = "none").* from "./link_streams" }

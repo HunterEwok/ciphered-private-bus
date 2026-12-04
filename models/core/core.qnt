@@ -124,7 +124,9 @@ module core {
   // B.11): the introduction key, the generation it was made for, the device
   // key, and the root epoch it is sealed to.
   type IReq = { ik: int, gen: int, v: int, key: Key, pres: bool, ep: int }
-  type Join = { acc: Key, gen: int, v: int, cpNo: int, req: IReq }
+  // at: the place of a waiting request among its acceptor's at the root
+  // device, 1 the oldest (0 on the wire)
+  type Join = { acc: Key, gen: int, v: int, cpNo: int, req: IReq, at: int }
   // What an introduction is: "none", "code" (a pairing code this device
   // made), "inv" (an invitation placed into it). `gen`/`v` are known once
   // learned (always for an invitation).
@@ -138,7 +140,8 @@ module core {
   type Link = { up: bool, init: bool, keyed: bool, ctx: int, done: bool, streams: bool, pstreams: bool,
                 lh: Hl, ans: bool, hs: int, off: Cp }
   // An operation of the root device waiting for the root key (R-CORE-2).
-  type Op = { kind: str, key: Key, rights: int, pres: bool, ik: int, pp: Pp, cmd: Set[str] }
+  // fp is a ghost: the key whose fingerprint the owner gave in an admission
+  type Op = { kind: str, key: Key, rights: int, pres: bool, ik: int, pp: Pp, cmd: Set[str], fp: Key }
 
   // Channels (Section 9). A channel key is named by its generation and
   // `kid`: 1 for the key the source's core made, 2 for one the adversary made
@@ -267,7 +270,7 @@ module core {
   val NODP: Dp = { key: NOKEY, gen: 0, v: 0 }
   val NOCL: Claim = { key: NOKEY, gen: 0, v: 0, ep: 0, sk: 0 }
   val NOIR: IReq = { ik: 0, gen: 0, v: 0, key: NOKEY, pres: false, ep: 0 }
-  val NOJR: Join = { acc: NOKEY, gen: 0, v: 0, cpNo: 0, req: NOIR }
+  val NOJR: Join = { acc: NOKEY, gen: 0, v: 0, cpNo: 0, req: NOIR, at: 0 }
   val NOINTRO: Intro = { kind: "none", ik: 0, gen: 0, v: 0, learned: false }
   val NOLINK: Link = { up: false, init: false, keyed: false, ctx: 0, done: false, streams: false, pstreams: false,
                        lh: helloOf(BLANK), ans: false, hs: 0, off: NOCP }
@@ -284,7 +287,7 @@ module core {
   val NORLV: RLV = { src: NOKEY, no: 0, hi: 0, lb: 0 }
   val NOFT: FT = { src: NOKEY, no: 0, cnt: 0, got: Set() }
   val NOFL: Fl = { call: NOCALL, idem: false, age: 0, rM: false, rE: false }
-  val NOOP: Op = { kind: "none", key: NOKEY, rights: 0, pres: false, ik: 0, pp: NOPP, cmd: Set() }
+  val NOOP: Op = { kind: "none", key: NOKEY, rights: 0, pres: false, ik: 0, pp: NOPP, cmd: Set(), fp: NOKEY }
   val BLANK: Msg = {
     t: "", g: 0, v: 0, no: 0, x: 0, key: NOKEY,
     pp: NOPP, cp: NOCP, page: Set(), rc: NORC, hp: NOHP, dp: NODP, cl: NOCL, jr: NOJR, ir: NOIR,
@@ -1403,14 +1406,21 @@ module core {
         ALL.exclude(Set(d)).filter(q => n3.links.get(q).keyed and n3.links.get(q).ctx == BUSCTX)
           .map(q => { src: d, dst: q, m: hello(d, n3, q) })))
     else if (r.gen == n.gen and n.rv > 0 and r.v != n.rv and MUTANT != "no_halt")
-      haltWith(d, n, { kind: "rc", gen: r.gen, v: 0 })
+      if (MUTANT == "rc_halt_keeps") haltWith(d, n, { kind: "rc", gen: r.gen, v: 0 }) else rcHalt(d, n, r.gen)
     else drop(n)
+
+  // R-MEM-13: a node halted by two root change records of generation g is
+  // at g with no Root and no record of it; the move erases what accepting
+  // a root change record erases, however the node learned of the records.
+  pure def rcHalt(d: str, n: Node, g: int): Out =
+    val h = { kind: "rc", gen: g, v: 0 }
+    val n2 = { ...newGen(d, n, g, -1, h), rk: NOKEY, own: n.own }
+    out(n2, sendAll(d, n2, { ...msg("HaltProof"), hp: h }))
 
   // Receive a halt proof (R-MEM-10, R-MEM-13; Appendix B, Section B.3).
   pure def onHaltProof(d: str, n: Node, h: Hp): Out =
     if (h.kind == "rc" and (h.gen > n.gen or (h.gen == n.gen and not(isHalted(n) and n.halt.kind == "rc"))))
-      val n2 = { ...newGen(d, n, h.gen, -1, h), rk: NOKEY, own: n.own }
-      out(n2, sendAll(d, n2, { ...msg("HaltProof"), hp: h }))
+      rcHalt(d, n, h.gen)
     else if (h.kind != "rc" and not(isHalted(n)) and h.gen == n.gen and h.v == n.rv)
       haltWith(d, n, h)
     else drop(n)
@@ -1564,7 +1574,7 @@ module core {
     else if (not(sigOk) or r.key.s != n.rk.s) out(n, sendTo(d, n, p, { ...msg("IntroAbort"), x: 1 }))
     else if (not(n.codes.contains(r.ik) or n.cp.inv.contains(r.ik))) out(n, sendTo(d, n, p, { ...msg("IntroAbort"), x: 3 }))
     else
-      val j = { acc: keyOf(d, n), gen: n.gen, v: n.rv, cpNo: n.cp.no, req: r }
+      val j = { acc: keyOf(d, n), gen: n.gen, v: n.rv, cpNo: n.cp.no, req: r, at: 0 }
       if (isRootDev(d, n)) rootTakesJoin(d, n, j)
       else if (n.fwd.contains(j)) drop(n)
       else
@@ -1572,13 +1582,33 @@ module core {
         out(n2, sendFor(d, n2, n.rk.dev, { ...msg("JoinRequest"), jr: j, g: n.gen, no: n.cp.no }))
 
   // The root device checks a join request and reports it (R-JOIN-11,
-  // R-JOIN-4, R-JOIN-7): a valid acceptor, a request of this generation, a
+  // R-JOIN-4, R-JOIN-7): a valid acceptor, a request of this generation
+  // sealed to an epoch whose key the root device still holds (R-KEY-4), a
   // device key without a valid passport, and not stopped.
   pure def rootTakesJoin(d: str, n: Node, j: Join): Out =
     if (j.gen == n.gen and j.v == n.rv and (validKey(n, j.acc) or j.acc.dev == d)
+        and (ownEpoch(n, j.req.ep) or MUTANT == "erased_epoch")
         and j.req.gen == n.gen and not(validKey(n, j.req.key)) and not(n.stopped.contains(j.req.key)))
-      { ...drop({ ...n, jq: n.jq.filter(x => x.req.ik != j.req.ik or x.req.key != j.req.key).union(Set(j)) }), tags: Set("joinReported") }
+      val q2 = if (MUTANT == "shared_queue") n.jq.filter(x => x.req.ik != j.req.ik or x.req.key != j.req.key).union(Set(j)) else queueJoin(n.jq, j)
+      // R-JOIN-7: an acceptor's request removes no request of another acceptor
+      val bad = if (n.jq.exists(x => x.acc != j.acc and not(q2.exists(y => sameJoin(x, y))))) Set("ownEvict") else Set()
+      { ...drop({ ...n, jq: q2 }), bad: bad, tags: Set("joinReported") }
     else drop(n)
+
+  // R-JOIN-7: the root device keeps one waiting request per (introduction
+  // key, device key, acceptor), up to QJ per acceptor; a repeat replaces its
+  // own entry, and a new request beyond QJ evicts the oldest of the same
+  // acceptor. QJ is the profile's number (four per signing member); two
+  // here, so that eviction is reachable in the checked instances.
+  val QJ = 2
+  pure def sameJoin(x: Join, y: Join): bool = x.acc == y.acc and x.req.ik == y.req.ik and x.req.key == y.req.key
+  pure def queueJoin(q: Set[Join], j: Join): Set[Join] =
+    val mine = q.filter(x => x.acc == j.acc and not(sameJoin(x, j)))
+    val oldest = mine.filter(x => mine.forall(y => x.at <= y.at))
+    val kept = if (mine.size() >= QJ) mine.exclude(oldest) else mine
+    q.filter(x => x.acc != j.acc)
+      .union(kept.map(x => { ...x, at: kept.filter(y => y.at < x.at).size() + 1 }))
+      .union(Set({ ...j, at: kept.size() + 1 }))
 
   // The new root device asks a peer for its candidates while it has admitted
   // no checkpoint that covers the peer (R-MEM-18).
@@ -1985,12 +2015,12 @@ module core {
         // a pairing code needs the fingerprint the owner gives; an open
         // invitation stands in for it (R-JOIN-6, R-JOIN-9)
         if (n.jq.contains(i.jr) and (n.rInv.contains(i.jr.req.ik) or i.key == i.jr.req.key or MUTANT == "no_fingerprint"))
-          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.jr.req.key, rights: i.rights, pres: i.jr.req.pres, ik: i.jr.req.ik, cmd: cmdFor(i.jr.req.key.dev, i.v) } })
+          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.jr.req.key, rights: i.rights, pres: i.jr.req.pres, ik: i.jr.req.ik, cmd: cmdFor(i.jr.req.key.dev, i.v), fp: i.key } })
         else { ...drop(n), tags: Set("admitRefused") }
       else if (i.op == "decline") drop({ ...n, jq: n.jq.exclude(Set(i.jr)) })
       else if (i.op == "admitCand")
         if (n.cands.contains(i.pp) and i.key == i.pp.key and not(validKey(n, i.pp.key)) and (i.pp.key.s == n.rk.s or MUTANT == "any_suite"))
-          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.pp.key, rights: i.rights, pres: i.pp.pres, cmd: cmdFor(i.pp.key.dev, i.v) } })
+          drop({ ...n, rop: { ...NOOP, kind: "admit", key: i.pp.key, rights: i.rights, pres: i.pp.pres, cmd: cmdFor(i.pp.key.dev, i.v), fp: i.key } })
         else { ...drop(n), tags: Set("admitRefused") }
       else if (i.op == "rights" and rootEntry(n, i.pp) != NOENT)
         drop({ ...n, rop: { ...NOOP, kind: "rights", pp: i.pp, rights: i.rights, cmd: cmdFor(i.pp.key.dev, i.v) } })
@@ -2016,6 +2046,8 @@ module core {
       .union(if (not(same) or not(isHalted(a)) or b.gen != a.gen or b.cp == a.cp) Set() else Set("haltedIsInert"))
     // R-MEM-19: a stop holds until the end of the generation
       .union(if (not(same) or b.gen != a.gen or a.stopped.subseteq(b.stopped)) Set() else Set("stopIsSticky"))
+    // R-KEY-4: a join request is taken only if it is sealed to an epoch whose key is still held
+      .union(if (b.jq.forall(j => a.jq.exists(x => sameJoin(x, j) and x.req == j.req) or ownEpoch(b, j.req.ep))) Set() else Set("joinErasedEpoch"))
 
   // Channel keys an honest source gives in one reaction.
   pure def grantsOf(d: str, o: Out): Set[Got] =
@@ -2788,6 +2820,17 @@ module core {
     val n = nodes.get(d)
     (n.bus and n.rk != NOKEY) implies validPps(n.cp).forall(p => p.key.s == n.rk.s))
 
+  val joinHeldEpoch = not(broken.contains("joinErasedEpoch"))
+  val ownEvict = not(broken.contains("ownEvict"))
+  // R-JOIN-7: at most QJ waiting requests per acceptor
+  val queueBound = DEVICES.forall(d => nodes.get(d).jq.forall(j => nodes.get(d).jq.filter(x => x.acc == j.acc).size() <= QJ))
+
+  // R-MEM-13: a node halted by two root change records holds nothing of
+  // that generation.
+  val rcHaltErased = DEVICES.forall(d =>
+    val n = nodes.get(d)
+    n.halt.kind == "rc" implies (n.rv == -1 and n.cp.no == 0 and n.cache == Set() and n.obt == NOCP and n.pages == Set() and n.rTab == Set()))
+
   // Rule 0: the Root never takes a checkpoint above the last one it
   // signed, as its own or as its target; it stops instead.
   val rootTakesNone = DEVICES.forall(d =>
@@ -2801,7 +2844,7 @@ module core {
     and fairShare and relayServesUngranted and quotaHolds and relayClean
     and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
     and revokedUnaware and convergence and stopMissed and forkMissed and verifiedAgainstCp and cacheValid and pidExact and oneSuite
-    and creditOverrun and confirmRetried and servedPartial and rootTakesNone
+    and creditOverrun and confirmRetried and servedPartial and rootTakesNone and rcHaltErased and joinHeldEpoch and ownEvict and queueBound
 
   // Every count stays within its constant (the ranges over constants above
   // rely on it).

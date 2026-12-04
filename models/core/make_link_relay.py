@@ -8,9 +8,10 @@ holders.
 The scenarios `linked`, `introB` and `linked3` and the helper
 `deliverGetClaim` are copied from scenarios.qnt unchanged. The base
 `relayed` puts the root device r between the source a and the member b:
-r holds the relay right, b and r are linked with the bus context, a learns
+r holds the relay right (b is admitted without it), b and r are linked with the bus context, a learns
 b's passport, and a and b have no link, so everything between them passes
-r. The core runs at the scenario sizes (member quota 2, bus quota 3).
+r. The adversary holds the first device keys of a and b. The core runs at
+the scenario sizes (member quota 2, bus quota 3).
 Run with --check to verify that the file is up to date.
 """
 
@@ -30,7 +31,7 @@ HEAD = '''// SPDX-License-Identifier: MPL-2.0
 
 module lrel_scen {
   const MUT: str
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
+  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a", "b"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3,
               QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
@@ -116,6 +117,23 @@ TAIL = '''
     relayGranted
       .then(deliverAdvAs("r", "a", m => m.t == "Publication" and m.pub.kg == 2 and m.pub.no == 1 and m.pub.depth == 1 and not(m.pub.clear)))
       .expect(not(nodes.get("r").rw.get("a").ret.exists(x => x.kg == 2)))
+
+  // T6 (R-STR-12, R-REL-5): a holder answers a chunk request only to a
+  // device to which it serves the publication or to a valid member with
+  // the relay right. r holds both chunks of a's stored stream 1; the
+  // adversary, holding b's first device key, replays r's own request for
+  // chunk 1 on b's link (b has no relay right and no grant).
+  run t6HolderChecksTest =
+    relayed
+      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(deliverChunk("r", "a", "ChunkGet", 1, 1, 0))
+      .then(deliverChunk("r", "a", "ChunkGet", 1, 2, 0))
+      .then(deliverChunk("a", "r", "ChanChunk", 1, 1, 1))
+      .then(deliverChunk("a", "r", "ChanChunk", 1, 2, 1))
+      .expect(nodes.get("r").rck.size() == 2 and not(nodes.get("r").rg.exists(g => g.rdr.dev == "b")))
+      .then(deliverAdvAs("r", "b", m => m.t == "ChunkGet" and m.ch.no == 1))
+      .expect(not(net.exists(f => f.src == "r" and f.dst == "b" and f.m.t == "ChanChunk")))
 }
 
 module lrel_scenarios { import lrel_scen(MUT = "none").* from "./link_relay" }
@@ -131,6 +149,10 @@ def run_text(s, name):
 def generate():
     s = SCEN.read_text()
     parts = [run_text(s, n) for n in ("linked", "introB", "linked3")]
+    # b is admitted without the relay right, so that r is the only relay
+    adm = 'key: { dev: "b", inc: 1, s: 1 }, rights: FULL }))'
+    assert parts[2].count(adm) == 1
+    parts[2] = parts[2].replace(adm, 'key: { dev: "b", inc: 1, s: 1 }, rights: FULL - RELAY }))')
     a = s.index("  action deliverGetClaim(")
     b = s.index("\n  }\n", a) + 4
     parts.append(s[a:b].rstrip("\n"))

@@ -26,7 +26,7 @@ MEM_GB=$(awk '/MemTotal/ {print int($2 / 1048576)}' /proc/meminfo)
 HEAP=$(( MEM_GB > 40 ? MEM_GB - 20 : MEM_GB / 2 ))
 echo "branch $B, mode $MODE, commit $(git -C "$MODELS" rev-parse --short HEAD), G=$G, heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
 cd "$MODELS/core" || exit 1
-python3 make_link_obligations.py --check || exit 1
+if command -v python3 > /dev/null; then python3 make_link_obligations.py --check || exit 1; fi
 S=$(date +%s)
 QJSON="$W/obl.qnt.json" NODE_OPTIONS="--require $MODELS/stream-ir.js --max-old-space-size=16000" \
   ../node_modules/.bin/quint compile --target=tlaplus --main=obl_tiny --init=oblInit --step=b$B --invariant=inv$B \

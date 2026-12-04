@@ -210,36 +210,188 @@ module lobl {
     else Set({ ...x, nodes: x.nodes.set(d, M::store(o.n)), hps: if (o.hp != M::NOHP) x.hps.union(Set(o.hp)) else x.hps })
   pure def mPool(x: MS): Set[M::Cp] =
     x.hist.keys().map(k => x.hist.get(k)).union(x.tpool.keys().map(k => x.tpool.get(k))).filter(c => c.f != 0)
-  pure def mByPp(x: MS, m: str, p: M::Pp): Set[MS] =
-    if (mPool(x).exists(c => M::SLOTSET.exists(s => c.tab.get(s).pp == p and p != M::NOPP)))
-      mCommit(x, m, M::onPassport(m, mv(x, m), p))
-    else Set()
-  pure def oblPp(x: MS, y: MS, fs: Set[Frame]): bool =
-    x == y or fs.filter(f => f.m.t == "Passport" and DEVICES.contains(f.dst)).exists(f =>
-      M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(x, m, pPp(f.m.pp)).contains(y)))
+  pure def mDelCp(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    val cps = mPool(x).filter(c => M::isIn(x.hist, x.tpool, c) and not(M::isForeign(x.nodes, x.roots, d, c)))
+    cps.fold(Set(), (acc, c) =>
+      val o = M::onCheckpoint(a, c)
+      val missed = not(M::isHalted(a)) and c.gen == a.gen and c.v == a.rv and M::forkWithRule(a, c, true) and not(M::isHalted(o.n))
+      if (missed) acc else acc.union(mCommit(x, d, o)))
+  pure def mDelPage(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    mPool(x).fold(Set(), (acc, c) =>
+      M::pageNos(c).fold(acc, (acc2, k) => acc2.union(mCommit(x, d, M::onPage(a, M::pageOf(c, k))))))
+  pure def mDelPp(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    mPool(x).fold(Set(), (acc, c) =>
+      M::SLOTSET.filter(s => c.tab.get(s).pp != M::NOPP).fold(acc, (acc2, s) => acc2.union(mCommit(x, d, M::onPassport(d, a, c.tab.get(s).pp)))))
+  pure def mDelRc(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    x.rcs.fold(Set(), (acc, r) => acc.union(mCommit(x, d, M::onRootChange(a, r))))
+  pure def mDelHp(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    x.hps.fold(Set(), (acc, h) => acc.union(mCommit(x, d, M::onHaltProof(a, h))))
+  pure def mRestart(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    val rt = x.roots.get(a.gen)
+    val isRoot = rt.on and rt.dev == d and rt.v == a.rv
+    val b = { ...a, tgt: M::NOCP, stage: Set(), cache: if (isRoot) a.cache else M::NOCACHE }
+    if (M::stepProblems(a, { ...b, cache: a.cache }) != Set()) Set() else Set({ ...x, nodes: x.nodes.set(d, M::store(b)) })
+  pure def mIssue(x: MS, g: int, ch: int, e: M::Ent, inv: int): Set[MS] =
+    val rt = x.roots.get(g)
+    val tab = if (ch == 0) rt.tab else rt.tab.set(ch, e)
+    val cnt = M::max(rt.cnt, ch)
+    val no = rt.no + 1
+    val c = { gen: g, v: rt.v, no: no, f: 1, pno: rt.last, pf: 1, cnt: cnt, tab: tab, ch: ch, inv: inv, k: 0 }
+    val p = if (ch == 0 or e.st != 1) M::NOPP else e.pp
+    val dn = mv(x, rt.dev)
+    val dn2 = { ...dn, cp: c, tgt: M::NOCP, stage: Set(),
+                own: if (p != M::NOPP and p.dev == rt.dev) p else dn.own,
+                cache: M::pruned(if (p != M::NOPP and p.dev != rt.dev) dn.cache.set(p.slot, p) else dn.cache, c) }
+    if (not(M::rootLive(x.nodes, rt, g)) or not(rt.last > 0 or (ch > 0 and e.st == 1 and e.pp.dev == rt.dev))
+        or x.hist.get((g, no)) != M::NOCP or M::stepProblems(dn, dn2) != Set()) Set()
+    else Set({ ...x, roots: x.roots.set(g, { ...rt, no: no, last: no, cnt: cnt, tab: tab, inv: inv }),
+               nodes: x.nodes.set(rt.dev, M::store(dn2)), hist: x.hist.set((g, no), c) })
+  pure def mRoot(x: MS, g: int): Set[MS] =
+    val rt = x.roots.get(g)
+    val s = rt.cnt + 1
+    val admits = M::ALLDEV.fold(Set(), (acc, dev) =>
+      if (s <= M::SLOTS and not(M::SLOTSET.exists(k => rt.tab.get(k).st == 1 and rt.tab.get(k).pp.dev == dev)))
+        acc.union(mIssue(x, g, s, { st: 1, rights: 1, ver: 1, last: rt.no + 1, pp: { gen: g, v: rt.v, slot: s, ver: 1, dev: dev, perm: 0 } }, rt.inv))
+      else acc)
+    val changes = M::SLOTSET.fold(Set(), (acc, k) =>
+      val e = rt.tab.get(k)
+      val rights = if (e.st == 1 and e.ver < M::MAX_VER)
+        mIssue(x, g, k, { st: 1, rights: 1, ver: e.ver + 1, last: rt.no + 1, pp: { ...e.pp, ver: e.ver + 1, perm: 0 } }, rt.inv) else Set()
+      val revoke = if (e.st == 1 and e.pp.dev != rt.dev and e.ver < M::MAX_VER)
+        mIssue(x, g, k, { ...e, st: 2, ver: e.ver + 1, last: rt.no + 1 }, rt.inv) else Set()
+      acc.union(rights).union(revoke))
+    val invite = mIssue(x, g, 0, M::NOENT, 1 - rt.inv)
+    val burn = if (M::rootLive(x.nodes, rt, g))
+      Set({ ...x, roots: x.roots.set(g, { ...rt, no: rt.no + 1 }) })
+        .union(if (s <= M::SLOTS) Set({ ...x, roots: x.roots.set(g, { ...rt, no: rt.no + 1, cnt: s,
+                                                                      tab: rt.tab.set(s, { ...M::NOENT, st: 2, ver: 1, last: rt.no + 1 }) }) }) else Set())
+      else Set()
+    admits.union(changes).union(invite).union(burn)
+  pure def mRootChange(x: MS, g: int, dev: str): Set[MS] =
+    val r = { gen: g, v: 1, rk: dev }
+    val a = mv(x, dev)
+    val b = if (a.gen < g) M::newGen(a, g, 1) else a
+    if (g < 2 or not(M::ROOTS.contains(dev)) or x.roots.get(g).on or not(a.gen < g) or x.rcs.exists(y => y.gen == g and y.v == 1)
+        or M::stepProblems(a, b) != Set()) Set()
+    else Set({ ...x, rcs: x.rcs.union(Set(r)), roots: x.roots.set(g, { ...M::NOROOT, dev: dev, v: 1, on: true }), nodes: x.nodes.set(dev, M::store(b)) })
+  pure def mRootForeign(x: MS, d: str, c: M::Cp, phase: int): Set[MS] =
+    val n = mv(x, d)
+    val g = n.gen
+    val rt = x.roots.get(g)
+    val l = if (rt.last == 0) M::genesis(g, rt.v) else x.hist.get((g, rt.last))
+    val pn = M::max(c.no + 1, rt.no + 1)
+    val p = { gen: g, v: rt.v, no: pn, f: 1, pno: rt.last, pf: 1, cnt: l.cnt, tab: l.tab, ch: 0, inv: l.inv, k: 0 }
+    val signs = rt.pno == 0 and phase != 1 and not(M::isHalted(n))
+    val rt2 = { ...rt, stop: true, lim: if (rt.stop) rt.lim else rt.last,
+                no: if (signs) pn else rt.no, last: if (signs) pn else rt.last, pno: if (signs) pn else rt.pno }
+    val n2 = if (signs) { ...n, cp: p, tgt: M::NOCP, stage: Set() } else n
+    val halts = phase == 0 or rt.pno > 0
+    val h = { kind: "cp", gen: g, v: rt.v }
+    val n3 = if (halts and not(M::isHalted(n2))) { ...n2, halt: h, tgt: M::NOCP, stage: Set() } else n2
+    if (not(M::isIn(x.hist, x.tpool, c)) or not(M::isForeign(x.nodes, x.roots, d, c)) or not(not(M::isHalted(n)) or rt.pno == 0)
+        or M::stepProblems(n, n3) != Set() or (signs and x.hist.get((g, pn)) != M::NOCP)) Set()
+    else Set({ ...x, roots: x.roots.set(g, rt2), hist: if (signs) x.hist.set((g, pn), p) else x.hist,
+               nodes: x.nodes.set(d, M::store(n3)), hps: if (halts) x.hps.union(Set(h)) else x.hps })
+  pure def mRootForeigns(x: MS): Set[MS] =
+    M::DEVICES.fold(Set(), (acc, d) => mPool(x).fold(acc, (acc2, c) =>
+      0.to(2).fold(acc2, (acc3, ph) => acc3.union(mRootForeign(x, d, c, ph)))))
+  pure def mThief(x: MS, y: MS): bool =
+    val tg = M::THIEF_GEN
+    val tv = M::rootVar(tg)
+    val nk = M::TKEYS.filter(k => x.tpool.get(k) == M::NOCP and y.tpool.get(k) != M::NOCP)
+    M::THIEF and x.roots.get(tg).on and y == { ...x, tpool: y.tpool } and nk.size() == 1
+      and M::TKEYS.forall(k => nk.contains(k) or y.tpool.get(k) == x.tpool.get(k))
+      and nk.forall(k =>
+        val c = y.tpool.get(k)
+        val bases = mPool(x).filter(b => b.gen == tg and b.v == tv).union(Set(M::genesis(tg, tv)))
+        val e = if (c.ch == 0) M::NOENT else c.tab.get(c.ch)
+        c.gen == tg and c.v == tv and c.f == 2 and c.k == k._2 and c.no == k._1 and 0 <= c.pno and c.pno < c.no
+          and Set(1, 2).contains(c.pf) and 0 <= c.ch and c.ch <= M::SLOTS and Set(0, 1).contains(c.inv)
+          and (c.ch == 0 or (Set(1, 2).contains(e.st) and M::RIGHTS.contains(e.rights) and 1 <= e.ver and e.ver <= M::MAX_VER
+                             and 0 <= e.last and e.last <= M::MAX_NO
+                             and e.pp == { gen: tg, v: tv, slot: c.ch, ver: e.ver, dev: e.pp.dev, perm: 0 } and M::ALLDEV.contains(e.pp.dev)))
+          and bases.exists(b => c.cnt == M::max(b.cnt, c.ch) and M::SLOTSET.forall(s => s == c.ch or c.tab.get(s) == b.tab.get(s))))
+  pure def oblOpRootChange(x: MS, y: MS): bool =
+    x == y or M::GENS.exists(g => M::ROOTS.exists(dev =>
+      mRootChange(x, g, dev).exists(z => z == y or mRoot(z, g).contains(y))))
+  pure def oblKeyResult(x: MS, y: MS): bool =
+    x == y or M::GENS.exists(g => mRoot(x, g).contains(y)) or mRootForeigns(x).contains(y)
+  pure def oblStart(x: MS, y: MS): bool = x == y or M::DEVICES.exists(d => mRestart(x, d).contains(y))
+  pure def oblThief(x: MS, y: MS): bool = x == y or mThief(x, y)
 
-  // ------------------------------------------------ branch Passport
-  // The step stores the projection of the state before it in mPrev and the
-  // network before it in netPrev; the invariant, read in the state after
-  // the step, compares that projection with the projection of the state
-  // after it: a stutter or the membership model's delivery of a passport
-  // frame of the network before the step to the node of the receiver's
-  // instance.
+  // ------------------------------------------------ the branches
+  // Each branch action takes one branch of the core step and stores the
+  // projection of the state before it in mPrev (and the network before it in
+  // netPrev); its obligation, read in the state after the step, compares that
+  // projection with the projection of the state after it. The precondition:
+  // the projection satisfies the membership inductive invariant (the
+  // arbitrary-state initial predicate of the run script conjoins oblPre;
+  // each obligation names it so that it is kept in the TLA+ module).
   var netPrev: Set[Frame]
-  val oblPassport = oblPp(mPrev, proj, netPrev)
-  // The precondition: the projection satisfies the membership inductive
-  // invariant (the arbitrary-state initial predicate of the run script
-  // conjoins it).
   val oblPre = I::indInvOf(mPrev.nodes, mPrev.roots, mPrev.hist, mPrev.tpool, mPrev.rcs, mPrev.hps, Set(), Set())
-  // (oblPre is named in the invariant so that it is kept in the TLA+ module)
-  val oblInv = if (oblPre) oblPassport else oblPassport
-  action bPassport = {
+  action auxStep = {
     nondet p = Set(proj).oneOf()
-    all {
-      deliverRow("Passport"),
-      mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net,
-    }
+    all { mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net }
   }
+  val invDeliverPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) }
+  action bDeliverPassport = all { deliverRow("Passport"), auxStep }
+  val invDeliverCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) }
+  action bDeliverCheckpoint = all { deliverRow("Checkpoint"), auxStep }
+  val invDeliverPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) }
+  action bDeliverPage = all { deliverRow("Page"), auxStep }
+  val invDeliverRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) }
+  action bDeliverRootChange = all { deliverRow("RootChange"), auxStep }
+  val invDeliverHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) }
+  action bDeliverHaltProof = all { deliverRow("HaltProof"), auxStep }
+  val invAdvPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) }
+  action bAdvPassport = all { advRow("Passport"), auxStep }
+  val invAdvCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) }
+  action bAdvCheckpoint = all { advRow("Checkpoint"), auxStep }
+  val invAdvPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) }
+  action bAdvPage = all { advRow("Page"), auxStep }
+  val invAdvRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) }
+  action bAdvRootChange = all { advRow("RootChange"), auxStep }
+  val invAdvHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) }
+  action bAdvHaltProof = all { advRow("HaltProof"), auxStep }
+  val invCopiedPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) }
+  action bCopiedPassport = all { copiedRow("Passport"), auxStep }
+  val invCopiedCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) }
+  action bCopiedCheckpoint = all { copiedRow("Checkpoint"), auxStep }
+  val invCopiedPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) }
+  action bCopiedPage = all { copiedRow("Page"), auxStep }
+  val invCopiedRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) }
+  action bCopiedRootChange = all { copiedRow("RootChange"), auxStep }
+  val invCopiedHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) }
+  action bCopiedHaltProof = all { copiedRow("HaltProof"), auxStep }
+  val invFaultPassport = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPp(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelPp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPp(x, d).exists(z => mRestart(z, d).contains(y))) }
+  action bFaultPassport = all { faultRow("Passport"), auxStep }
+  val invFaultCheckpoint = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelCp(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelCp(x, d).contains(y)) or mRootForeigns(x).contains(y) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelCp(x, d).exists(z => mRestart(z, d).contains(y))) }
+  action bFaultCheckpoint = all { faultRow("Checkpoint"), auxStep }
+  val invFaultPage = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPage(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelPage(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelPage(x, d).exists(z => mRestart(z, d).contains(y))) }
+  action bFaultPage = all { faultRow("Page"), auxStep }
+  val invFaultRootChange = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelRc(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelRc(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelRc(x, d).exists(z => mRestart(z, d).contains(y))) }
+  action bFaultRootChange = all { faultRow("RootChange"), auxStep }
+  val invFaultHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelHp(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelHp(x, d).exists(z => mRestart(z, d).contains(y))) }
+  action bFaultHaltProof = all { faultRow("HaltProof"), auxStep }
+  val invOpCreateBus = { val x = mPrev val y = proj if (oblPre) x == y else x == y }
+  action bOpCreateBus = all { stepOpCreateBus, auxStep }
+  val invOpRootChange = { val x = mPrev val y = proj if (oblPre) oblOpRootChange(x, y) else oblOpRootChange(x, y) }
+  action bOpRootChange = all { stepOpRootChange, auxStep }
+  val invHostKeyResult = { val x = mPrev val y = proj if (oblPre) oblKeyResult(x, y) else oblKeyResult(x, y) }
+  action bHostKeyResult = all { stepHostKeyResult, auxStep }
+  val invHostStart = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  action bHostStart = all { stepHostStart, auxStep }
+  val invHostNewInstance = { val x = mPrev val y = proj if (oblPre) x == y else x == y }
+  action bHostNewInstance = all { stepHostNewInstance, auxStep }
+  val invThief = { val x = mPrev val y = proj if (oblPre) oblThief(x, y) else oblThief(x, y) }
+  action bThief = all { stepThiefBranch, auxStep }
+
   action oblInit = all { init, mPrev' = M0S, rootMem' = M0S.roots, hpMem' = M0S.hps, nodeMem' = M0S.nodes, tMem' = M0S.tpool,
                          mPrev2' = M0S, mBad' = [], netPrev' = Set() }
   val M0S: MS = { nodes: M::DEVICES.mapBy(m => M::store(M0)), roots: M::GENS.mapBy(g => M::NOROOT), hist: M::HKEYS.mapBy(k => M::NOCP),

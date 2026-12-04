@@ -2,8 +2,9 @@
 # Copyright (C) 2026 HunterEwok
 #
 # Windows version of run-link-obl.sh (PowerShell 5.1 or 7): one-step
-# obligation of the link to the membership model, branch Passport
-# (link_obl_membership.qnt, instance obl_tiny), from an arbitrary state:
+# obligation of the link to the membership model for one branch of the
+# core step (-Branch, a name from BRANCHES in make_link_obligations.py;
+# link_obl_membership.qnt, instance obl_tiny), from an arbitrary state:
 # every core variable is Apalache's Gen(G), the auxiliary variables of the
 # link hold the projection, and the projection satisfies the membership
 # inductive invariant. One job, no time limit, below-normal priority on a
@@ -13,11 +14,11 @@
 # Example:
 #   powershell -ExecutionPolicy Bypass -File models\core\run-link-obl.ps1 `
 #     -WorkDir E:\runs\link-obl -Java E:\tools\jdk\bin\java.exe `
-#     -QuintHome E:\runs\ind\quint-home
+#     -QuintHome E:\runs\ind\quint-home -Branch DeliverPassport
 #
 # With -Witness the same run checks the invariant Wit (the projection did
 # not change) instead of the obligation; it must report a counterexample:
-# a state that meets the precondition and a Passport step that changes
+# a state that meets the precondition and a step of the branch that changes
 # the projection, so the obligation does not hold vacuously.
 #
 # Ctrl+C stops only the progress output; to stop the check, use
@@ -30,7 +31,8 @@ param(
     [double]$Share = 0.9,
     [int]$IntervalSeconds = 300,
     [string]$QuintHome = "",
-    [switch]$Witness
+    [switch]$Witness,
+    [string]$Branch = "DeliverPassport"
 )
 
 $ErrorActionPreference = "Stop"
@@ -73,11 +75,11 @@ $cores = [Environment]::ProcessorCount
 $useCores = [math]::Max(1, [math]::Floor($cores * $Share))
 $commit = "$(& git -C $CoreDir rev-parse --short HEAD)".Trim()
 $hash = "$(& node (Join-Path $ModelsDir "code-hash.js") (Join-Path $CoreDir "link_obl_membership.qnt"))".Trim()
-$Mode = if ($Witness) { "witness" } else { "passport" }
+$Mode = if ($Witness) { "witness" } else { "obligation" }
 $Inv = if ($Witness) { "Wit" } else { "q_inv" }
-$RunDir = Join-Path $WorkDir ("obl-{0}-g{1}-{2}" -f $Mode, $G, (Get-Date -Format "yyyyMMdd-HHmmss"))
+$RunDir = Join-Path $WorkDir ("obl-{0}-{1}-g{2}-{3}" -f $Branch, $Mode, $G, (Get-Date -Format "yyyyMMdd-HHmmss"))
 New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
-Say ("Mode {8}, commit {0}, obligation file {1}, G={2}, heap {3} GB of {4} GB, {5} of {6} cores, Apalache {7}" -f $commit, $hash, $G, $heapGb, $memGb, $useCores, $cores, $apalache, $Mode)
+Say ("Branch $Branch, mode {8}, commit {0}, obligation file {1}, G={2}, heap {3} GB of {4} GB, {5} of {6} cores, Apalache {7}" -f $commit, $hash, $G, $heapGb, $memGb, $useCores, $cores, $apalache, $Mode)
 Say "Run folder $RunDir"
 
 # Compile to Quint's intermediate representation through stream-ir.js (the
@@ -90,7 +92,7 @@ $env:QJSON = $json
 $t0 = Get-Date
 Push-Location $CoreDir
 $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-try { & $quint compile --target=tlaplus --main=obl_tiny --init=oblInit --step=bPassport --invariant=oblInv link_obl_membership.qnt 2> (Join-Path $RunDir "compile.err") | Out-Null }
+try { & $quint compile --target=tlaplus --main=obl_tiny --init=oblInit --step=b$Branch --invariant=inv$Branch link_obl_membership.qnt 2> (Join-Path $RunDir "compile.err") | Out-Null }
 finally { $ErrorActionPreference = $saved; Pop-Location; $env:NODE_OPTIONS = $savedNode; Remove-Item Env:QJSON }
 if (-not (Test-Path $json)) { Get-Content (Join-Path $RunDir "compile.err") -Tail 10 | Out-Host; throw "Quint wrote no intermediate representation" }
 Say ("Compiled in {0:N0} s, {1:N0} MB" -f ((Get-Date) - $t0).TotalSeconds, ((Get-Item $json).Length / 1MB))
@@ -125,7 +127,11 @@ $jargs = @("-Xmx$($heapGb)g", "-Xss16m", "-jar", "`"$($jar.FullName)`"", "check"
 $p = Start-Process -FilePath $Java -ArgumentList $jargs -WorkingDirectory $RunDir -RedirectStandardOutput $log -RedirectStandardError (Join-Path $RunDir "check.err") -NoNewWindow -PassThru
 $null = $p.Handle  # keeps the exit code readable after the process ends
 try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch { Say "Could not lower the priority: $_" }
-try { $p.ProcessorAffinity = [IntPtr]([int64]([math]::Pow(2, [math]::Min($useCores, 62)) - 1)) } catch { Say "Could not limit the cores: $_" }
+# the mask in integer arithmetic (a double loses the "- 1" above 2^53)
+$mask = ([int64]1 -shl [math]::Min($useCores, 62)) - 1
+try { $p.ProcessorAffinity = [IntPtr]$mask } catch { Say "Could not limit the cores: $_" }
+$p.Refresh()
+Say ("Affinity 0x{0:X} ({1} cores)" -f [int64]$p.ProcessorAffinity, $useCores)
 Say ("Check started, PID {0}; stop it with: Stop-Process -Id {0}" -f $p.Id)
 $t1 = Get-Date
 $peak = 0
@@ -142,7 +148,7 @@ Say ("Check ended with exit code {0} after {1:N0} min; peak memory seen {2:N1} G
 Get-Content $log | Where-Object { $_ -match 'PASS #13|EXITCODE|Checker reports|rror|violat' } | Select-Object -First 8 | Out-Host
 $text = Get-Content $log -Raw
 if ($Witness) {
-    if ($text -match 'EXITCODE: ERROR \(12\)') { Say "WITNESS FOUND: a Passport step from a state that meets the precondition changes the projection (the obligation is not vacuous)" }
+    if ($text -match 'EXITCODE: ERROR \(12\)') { Say "WITNESS FOUND: a $Branch step from a state that meets the precondition changes the projection (the obligation is not vacuous)" }
     else { Say "NO WITNESS: the obligation may hold vacuously" }
 } else {
     if ($text -match 'EXITCODE: OK') { Say "OBLIGATION HOLDS" } else { Say "OBLIGATION NOT SHOWN (see check.log)" }

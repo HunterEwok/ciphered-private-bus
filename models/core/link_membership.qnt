@@ -248,20 +248,31 @@ module lmem {
     else Set({ ...x, nodes: x.nodes.set(d, M::store(o.n)), hps: if (o.hp != M::NOHP) x.hps.union(Set(o.hp)) else x.hps })
   pure def mPool(x: MS): Set[M::Cp] =
     x.hist.keys().map(k => x.hist.get(k)).union(x.tpool.keys().map(k => x.tpool.get(k))).filter(c => c.f != 0)
-  pure def mDeliveries(x: MS, d: str): Set[MS] =
+  // the deliveries of node d by the kind of object (a checkpoint, a page, a
+  // passport, a root change record, a halt proof)
+  pure def mDelCp(x: MS, d: str): Set[MS] =
     val a = mv(x, d)
     val cps = mPool(x).filter(c => M::isIn(x.hist, x.tpool, c) and not(M::isForeign(x.nodes, x.roots, d, c)))
-    val byCp = cps.fold(Set(), (acc, c) =>
+    cps.fold(Set(), (acc, c) =>
       val o = M::onCheckpoint(a, c)
       val missed = not(M::isHalted(a)) and c.gen == a.gen and c.v == a.rv and M::forkWithRule(a, c, true) and not(M::isHalted(o.n))
       if (missed) acc else acc.union(mCommit(x, d, o)))
-    val byPage = mPool(x).fold(Set(), (acc, c) =>
+  pure def mDelPage(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    mPool(x).fold(Set(), (acc, c) =>
       M::pageNos(c).fold(acc, (acc2, k) => acc2.union(mCommit(x, d, M::onPage(a, M::pageOf(c, k))))))
-    val byPp = mPool(x).fold(Set(), (acc, c) =>
+  pure def mDelPp(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    mPool(x).fold(Set(), (acc, c) =>
       M::SLOTSET.filter(s => c.tab.get(s).pp != M::NOPP).fold(acc, (acc2, s) => acc2.union(mCommit(x, d, M::onPassport(d, a, c.tab.get(s).pp)))))
-    val byRc = x.rcs.fold(Set(), (acc, r) => acc.union(mCommit(x, d, M::onRootChange(a, r))))
-    val byHp = x.hps.fold(Set(), (acc, h) => acc.union(mCommit(x, d, M::onHaltProof(a, h))))
-    byCp.union(byPage).union(byPp).union(byRc).union(byHp)
+  pure def mDelRc(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    x.rcs.fold(Set(), (acc, r) => acc.union(mCommit(x, d, M::onRootChange(a, r))))
+  pure def mDelHp(x: MS, d: str): Set[MS] =
+    val a = mv(x, d)
+    x.hps.fold(Set(), (acc, h) => acc.union(mCommit(x, d, M::onHaltProof(a, h))))
+  pure def mDeliveries(x: MS, d: str): Set[MS] =
+    mDelCp(x, d).union(mDelPage(x, d)).union(mDelPp(x, d)).union(mDelRc(x, d)).union(mDelHp(x, d))
   pure def mRestart(x: MS, d: str): Set[MS] =
     val a = mv(x, d)
     val rt = x.roots.get(a.gen)
@@ -430,6 +441,23 @@ module lmem {
   pure def oblPp(x: MS, y: MS, fs: Set[Frame]): bool =
     x == y or fs.filter(f => f.m.t == "Passport" and DEVICES.contains(f.dst)).exists(f =>
       M::DEVICES.filter(m => L_INST.get(m)._1 == f.dst).exists(m => mByPp(x, m, pPp(f.m.pp)).contains(y)))
+  // The obligations of the branches are written out per branch by
+  // make_link_obligations.py: a frame of kind K (delivered, sent by the
+  // adversary, or sent with a copied key) is a delivery of an object of that
+  // kind, and a checkpoint at the root device may also be rule 0; a host
+  // fault while a frame is taken may also restart the node (a power loss
+  // keeps only what was persisted).
+  // the owner's root change: the record, then possibly the first checkpoint
+  // of the new Root
+  pure def oblOpRootChange(x: MS, y: MS): bool =
+    x == y or M::GENS.exists(g => M::ROOTS.exists(dev =>
+      mRootChange(x, g, dev).exists(z => z == y or mRoot(z, g).contains(y))))
+  // a key result at the root device: a signature of the Root (issue, burn,
+  // invitation) or rule 0
+  pure def oblKeyResult(x: MS, y: MS): bool =
+    x == y or M::GENS.exists(g => mRoot(x, g).contains(y)) or mRootForeigns(x).contains(y)
+  pure def oblStart(x: MS, y: MS): bool = x == y or M::DEVICES.exists(d => mRestart(x, d).contains(y))
+  pure def oblThief(x: MS, y: MS): bool = x == y or mThief(x, y)
   action linkStep = all {
     step,
     mPrev' = proj,

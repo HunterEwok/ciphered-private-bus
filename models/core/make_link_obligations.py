@@ -22,35 +22,64 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE / "link_membership.qnt"
 OUT = HERE / "link_obl_membership.qnt"
 
-TAIL = '''
-  // ------------------------------------------------ branch Passport
-  // The step stores the projection of the state before it in mPrev and the
-  // network before it in netPrev; the invariant, read in the state after
-  // the step, compares that projection with the projection of the state
-  // after it: a stutter or the membership model's delivery of a passport
-  // frame of the network before the step to the node of the receiver's
-  // instance.
+ROWS = {"Passport": "Pp", "Checkpoint": "Cp", "Page": "Page", "RootChange": "Rc", "HaltProof": "Hp"}
+
+
+def row(k):
+    e = "x == y or M::DEVICES.exists(d => mDel%s(x, d).contains(y))" % ROWS[k]
+    return e + (" or mRootForeigns(x).contains(y)" if k == "Checkpoint" else "")
+
+
+def fault(k):
+    return row(k) + (" or M::DEVICES.exists(d => mRestart(x, d).contains(y)"
+                     " or mDel%s(x, d).exists(z => mRestart(z, d).contains(y)))" % ROWS[k])
+
+
+# (branch, core action, obligation on x = mPrev and y = proj)
+BRANCHES = (
+    [("Deliver" + k, 'deliverRow("%s")' % k, row(k)) for k in ROWS]
+    + [("Adv" + k, 'advRow("%s")' % k, row(k)) for k in ROWS]
+    + [("Copied" + k, 'copiedRow("%s")' % k, row(k)) for k in ROWS]
+    + [("Fault" + k, 'faultRow("%s")' % k, fault(k)) for k in ROWS]
+    + [("OpCreateBus", "stepOpCreateBus", "x == y"),
+       ("OpRootChange", "stepOpRootChange", "oblOpRootChange(x, y)"),
+       ("HostKeyResult", "stepHostKeyResult", "oblKeyResult(x, y)"),
+       ("HostStart", "stepHostStart", "oblStart(x, y)"),
+       ("HostNewInstance", "stepHostNewInstance", "x == y"),
+       ("Thief", "stepThiefBranch", "oblThief(x, y)")])
+
+TAIL_HEAD = '''
+  // ------------------------------------------------ the branches
+  // Each branch action takes one branch of the core step and stores the
+  // projection of the state before it in mPrev (and the network before it in
+  // netPrev); its obligation, read in the state after the step, compares that
+  // projection with the projection of the state after it. The precondition:
+  // the projection satisfies the membership inductive invariant (the
+  // arbitrary-state initial predicate of the run script conjoins oblPre;
+  // each obligation names it so that it is kept in the TLA+ module).
   var netPrev: Set[Frame]
-  val oblPassport = oblPp(mPrev, proj, netPrev)
-  // The precondition: the projection satisfies the membership inductive
-  // invariant (the arbitrary-state initial predicate of the run script
-  // conjoins it).
   val oblPre = I::indInvOf(mPrev.nodes, mPrev.roots, mPrev.hist, mPrev.tpool, mPrev.rcs, mPrev.hps, Set(), Set())
-  // (oblPre is named in the invariant so that it is kept in the TLA+ module)
-  val oblInv = if (oblPre) oblPassport else oblPassport
-  action bPassport = {
+  action auxStep = {
     nondet p = Set(proj).oneOf()
-    all {
-      deliverRow("Passport"),
-      mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net,
-    }
+    all { mPrev' = p, rootMem' = p.roots, hpMem' = p.hps, nodeMem' = p.nodes, tMem' = p.tpool, mPrev2' = mPrev, mBad' = mBad, netPrev' = net }
   }
+'''
+
+TAIL_END = '''
   action oblInit = all { init, mPrev' = M0S, rootMem' = M0S.roots, hpMem' = M0S.hps, nodeMem' = M0S.nodes, tMem' = M0S.tpool,
                          mPrev2' = M0S, mBad' = [], netPrev' = Set() }
   val M0S: MS = { nodes: M::DEVICES.mapBy(m => M::store(M0)), roots: M::GENS.mapBy(g => M::NOROOT), hist: M::HKEYS.mapBy(k => M::NOCP),
                   tpool: M::TKEYS.mapBy(k => M::NOCP), rcs: Set(), hps: Set() }
 }
 '''
+
+
+def tail():
+    out = [TAIL_HEAD]
+    for name, act, obl in BRANCHES:
+        out.append("  val inv%s = { val x = mPrev val y = proj if (oblPre) %s else %s }\n" % (name, obl, obl))
+        out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
+    return "".join(out) + TAIL_END
 
 INSTANCE = '''
 // The size of the membership inductive proof (tiny_ind of models/membership).
@@ -81,13 +110,14 @@ def generate():
     head = head.replace(m, m + '  import inductive(I_MAX_GEN = L_MAX_GEN, I_MAX_NO = L_MAX_CP, I_STOLEN_RC = true, I_MUTANT = "none") as I'
                         ' from "../membership/inductive"\n', 1)
     proj = s[s.index("  // ------------------------------------------------------------ the state"):s.index("  // ------------------------------------------------- the membership step")]
-    steps = "".join(grab(s, n) for n in ["mv", "mCommit", "mPool", "mByPp", "oblPp"])
+    steps = "".join(grab(s, n) for n in ["mv", "mCommit", "mPool", "mDelCp", "mDelPage", "mDelPp", "mDelRc", "mDelHp", "mRestart",
+                                         "mIssue", "mRoot", "mRootChange", "mRootForeign", "mRootForeigns", "mThief", "oblOpRootChange", "oblKeyResult", "oblStart", "oblThief"])
     top = ("// SPDX-License-Identifier: MPL-2.0\n// Copyright (C) 2026 HunterEwok\n//\n"
            "// Generated by make_link_obligations.py from link_membership.qnt: the\n"
            "// projection and the one-step obligations of the link to the membership\n"
            "// model, branch by branch. Do not edit; edit link_membership.qnt and run\n"
            "// the script.\n\n")
-    return top + head + proj + steps + TAIL + INSTANCE
+    return top + head + proj + steps + tail() + INSTANCE
 
 
 if __name__ == "__main__":

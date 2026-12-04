@@ -39,6 +39,11 @@
 //   when the entry carries it. Version v of a passport is the entry version
 //   v; version 0 of the channels model stands for "not yet admitted" and
 //   carries no read right (NO_READ is every reader, LATE is every reader).
+// - Whether the channel is open is fixed per instance (C_OPEN), as in the
+//   channels model; the core configures readers on an open channel, so in
+//   an instance of a configured channel a grant before the first configured
+//   reader, and in an instance of an open channel a configured reader, is
+//   reported.
 // - Publication numbers are persisted one by one (the channels model's
 //   BLOCK is 1).
 // - Grants carry no nonce in the core: a grant is observed by its key, its
@@ -80,6 +85,8 @@ module lch {
   const L_CREADERS: Set[str]
   const C_MAX_RCH: int
   const C_MAX_REQ: int
+  // whether the channel is open (no configured readers); fixed per instance
+  const C_OPEN: bool
   // the length of the searched sequence of channels steps per core event
   const C_DEPTH: int
 
@@ -341,7 +348,7 @@ module lch {
     val s = ns.get(L_CSRC)
     val seenPubs = frames.filter(f => f.m.t == "Publication" and isHonestPub(f.m.pub)).map(f => f.m.pub).union(s.sch.ret)
     {
-      openCh: s.sch.cfg == Set(),
+      openCh: C_OPEN,
       src: { gen: s.sch.kg, kid: s.sch.kg, keyOk: s.sch.key, mark: s.sch.mark, nextNo: s.sch.no + 1, reserved: s.sch.no },
       srcRet: C::NOS.mapBy(q => s.sch.ret.exists(p => p.no == q)),
       valid: RDS.mapBy(d => entIn(iss, s.cp, d).st == 1),
@@ -381,7 +388,7 @@ module lch {
   def belNow: Set[ChS] = nextBel(cBel, proj)
   val linkChannels = belNow != Set()
 
-  action linkInitAction = all { init, cBel' = Set(csInit(true), csInit(false)), pubMem' = C::NOS.mapBy(q => C::NOPUB) }
+  action linkInitAction = all { init, cBel' = Set(csInit(C_OPEN)), pubMem' = C::NOS.mapBy(q => C::NOPUB) }
   action lk(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, pubMem' = proj.pubs }
   action linkStep = lk(step)
 
@@ -442,6 +449,18 @@ module lch {
       .expect(nodes.get("r").rch.get("a").floor == 2)
       .then(lk(deliverNo("a", "r", 1))).expect(ok)
 
+  // Probes (run only in the instance of their defect, see below): the
+  // monitor must catch them.
+  // no_window: the reader takes a publication below its floor.
+  run noWindowProbe =
+    keyed
+      .then(lk(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))).expect(ok)
+      .then(lk(deliverNo("a", "r", 1))).expect(ok)
+      .then(lk(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))).expect(ok)
+      .then(lk(deliverNo("a", "r", 2))).expect(ok)
+      .then(lk(deliverNo("a", "r", 1)))
+      .expect(not(ok))
+
   // Scenario helper: deliver a grant of key generation kg.
   action deliverGrantKg(src: str, dst: str, kg: int): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "KeyGrant" and f.m.gr.kg == kg)
@@ -469,6 +488,26 @@ module lch {
       .then(lk(deliverGrantKg("a", "r", 1)))
       .expect(nodes.get("r").rch.get("a").has)
   run c1RevivedTest = c1Revived.expect(not(ok))
+
+  // A configured channel (instance with C_OPEN false): the source
+  // configures r before its first key; r reads the first key; the source
+  // asks for a new key, and the next publication is a rotation, the grant
+  // to r and the publication (three channels steps).
+  run configured =
+    linked
+      .then(lk(take("a", { ...I, row: "OpMember", op: "addReader", peer: "r" }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))).expect(ok)
+      .then(lk(deliver("r", "a", "KeyRequest"))).expect(ok)
+      .then(lk(deliver("a", "r", "KeyGrant"))).expect(ok)
+      .expect(nodes.get("r").rch.get("a").has)
+      .then(lk(take("a", { ...I, row: "OpMember", op: "newKey" }))).expect(ok)
+      .then(lk(take("a", { ...I, row: "OpMember", op: "publish", v: 1 })))
+      .expect(nodes.get("a").sch.kg == 2)
+  run configuredTest = configured.expect(ok)
+  // The search is bounded (C_DEPTH): a core event that needs a longer
+  // sequence of channels steps is reported, not passed. With C_DEPTH 2 the
+  // last publication of `configured` is reported.
+  run depthBoundProbe = configured.expect(not(ok))
 
   // C3 (R-CH-13): the root device's own passport loses the read right; the
   // core keeps the channel key, the channels model erases it in the same
@@ -500,6 +539,16 @@ module lch {
       .expect(nodes.get("r").links.get("a").done)
       .expect(nodes.get("r").rch.get("a").has)
       .expect(react0("r", nodes.get("r"), { ...I, row: "TimeReset" }).f.filter(f => f.m.t == "KeyRequest") == Set())
+
+  // C2, second half (R-CH-13, R-CH-16): in the event in which the root
+  // device passes to a new passport of its own that carries the read right
+  // (a reissue with the same rights), it sends its key request anew while
+  // it holds the key. The core's reaction sends none.
+  run c2NewPassportTest =
+    keyed
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "rights", pp: nodes.get("r").own, rights: FULL }))).expect(ok)
+      .expect(react0("r", nodes.get("r"), { ...I, row: "KeyResult" }).n.own.ver == 2)
+      .expect(react0("r", nodes.get("r"), { ...I, row: "KeyResult" }).f.filter(f => f.m.t == "KeyRequest") == Set())
 }
 
 // The restatement accepts every step of the channels model.
@@ -510,7 +559,7 @@ module ch_self {
              L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
-             L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 2, C_MAX_REQ = 2, C_DEPTH = 1) as L from "./link_channels"
+             L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 2, C_MAX_REQ = 2, C_OPEN = true, C_DEPTH = 1) as L from "./link_channels"
   var sPrev: L::ChS
   var sStarted: bool
   val cur: L::ChS = { openCh: openCh, src: src, srcRet: srcRet, toGrant: toGrant, atRot: atRot, made: made, kidGen: kidGen,
@@ -526,5 +575,29 @@ module link_ch_scen {
              L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
-             L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_DEPTH = 4).* from "./link_channels"
+             L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = true, C_DEPTH = 4).* from "./link_channels"
+}
+
+module link_ch_scen_probe_no_window {
+  import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+             L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "no_window",
+             L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = true, C_DEPTH = 4).* from "./link_channels"
+}
+
+module link_ch_scen_depth2 {
+  import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+             L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
+             L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = false, C_DEPTH = 2).* from "./link_channels"
+}
+
+module link_ch_scen_cfg {
+  import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+             L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
+             L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = false, C_DEPTH = 4).* from "./link_channels"
 }

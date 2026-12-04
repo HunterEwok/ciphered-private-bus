@@ -117,7 +117,12 @@ of them reaches, by a short sequence of channels steps, a state whose
 observable part equals the projection of the new core state. One
 publication with a new key is a rotation, the grants to the configured
 readers and the publication; one checkpoint is the joins, departures and
-passport versions it carries. The test module `ch_self` checks that the
+passport versions it carries. The sequence is searched to length
+`C_DEPTH` (4 in the link instances: a publication with a new key and two
+configured readers is the longest, a rotation, two grants and the
+publication), and a core event that needs a longer one is reported, not
+passed (`depthBoundProbe` at length 2). Whether the channel is open is
+fixed per instance, as in the channels model. The test module `ch_self` checks that the
 restated channels steps accept every step of the channels model itself.
 The link instance has one source, one root generation and one instance
 per device, and publication numbers are persisted one by one (the channels

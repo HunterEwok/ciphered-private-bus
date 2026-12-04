@@ -47,7 +47,15 @@ def branches():
         for kind, a in zip(["Deliver", "Adv", "Copied", "Fault"], acts):
             out.append((kind + r, a))
     out += [("Leak", "stepLeak"), ("Thief", "stepThiefBranch")]
-    return out
+    # branches that write channel state or the generation come first
+    first = [n for n, _ in out if any(n.endswith(k) for k in TOUCH)]
+    return [b for b in out if b[0] in first] + [b for b in out if b[0] not in first]
+
+
+# Inputs that write channel state or move the root generation.
+TOUCH = ["KeyGrant", "Publication", "KeyRequest", "ChanChunk", "Checkpoint", "RootChange", "HaltProof", "Passport", "BusKeys",
+         "OpPublish", "OpNewKey", "OpReaders", "OpSubscribe", "OpStream", "OpLive", "OpRetained", "OpOpen", "OpCreateBus",
+         "OpKnowBus", "OpTakeInvite", "HostStart", "HostNewInstance", "HostKeyResult", "Thief"]
 
 
 HEAD = '''// SPDX-License-Identifier: MPL-2.0
@@ -114,7 +122,7 @@ module cobl {
 
 INSTANCE = '''
 module cobl_tiny {
-  import cobl(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+  import cobl(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a"), L_COPIED = Set("a"), L_ORDER = ["r", "a", "b", "x"],
               L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
               L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2),

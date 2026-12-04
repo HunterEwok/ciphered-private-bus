@@ -10,7 +10,7 @@
 ; field is omitted when it holds the default (R-FMT-2).
 
 message = LinkInit / LinkReply / Hello / Auth / Get / NotFound
-        / PassportMsg / CheckpointMsg / Page / RootChangeMsg / SealClaimMsg
+        / PassportMsg / CheckpointMsg / Page / PageList / RootChangeMsg / SealClaimMsg
         / JoinRequestMsg / KeyRequestMsg / RelayRefusal / HaltProof / DeviceProof
         / KeyGrantMsg / PublicationMsg / ChunkGet
         / NonceRequest / Nonce / CallMsg / Reply / Refusal
@@ -18,13 +18,17 @@ message = LinkInit / LinkReply / Hello / Auth / Get / NotFound
 
 ; ---------- basic types ----------
 u53       = 0..9007199254740991           ; integer ceiling, 2^53 - 1
-seq       = 1..2147483647                 ; passport, checkpoint, generation, epoch,
+seq       = 1..2147483647                 ; checkpoint, generation, epoch,
                                           ; key generation, stream, chunk: 2^31 - 1
 pub-no    = 1..9007199254740990           ; publication number; the last value of
                                           ; the range is left for a floor (R-LIM-3)
 floor-no  = 1..9007199254740991           ; floor of a key grant
 bus-id    = bstr .size 32
 hash32    = bstr .size 32
+slot      = 1..32768                      ; slot of the membership table (R-MEM-1)
+entry     = bstr .size 40                 ; slot entry: state and rights, 1 byte; version,
+                                          ; 3 bytes; number of the checkpoint that last
+                                          ; changed it, 4 bytes; passport identifier (B.3)
 device-id = bstr .size 32             ; SHA-256 of the encoded device key
 label16   = bstr .size 16
 nonce16   = bstr .size 16
@@ -76,42 +80,44 @@ get-what = ( (1: 1, 2: device-id)         ; passport of a device
            // (1: 2)                       ; checkpoint
            // (1: 3)                       ; root change: the latest one
            // (1: 4, 2: device-id)         ; seal claim
-           // (1: 5, 3: seq)               ; passport by number
+           // (1: 5, 3: slot)              ; passport by slot
            // (1: 6)                       ; bus keys, answered with BusKeys
            // (1: 7)                       ; candidates (R-MEM-18)
-           // (1: 9, 4: hash32) )          ; page of a checkpoint, by identifier
+           // (1: 9, 4: hash32)            ; page of a table, by its hash
+           // (1: 10, 4: hash32) )         ; page hashes of a table, by its root
 NotFound = {0: 10, not-found-what, * ext}
 not-found-what = ( get-what
                  // (1: 8, 4: device-id, 5: label16, 6: pub-no, 7: seq) )  ; chunk
 
-PassportHead = {1: bus-id, 2: seq, 3: seq}
-PassportRest = {4: suite-key, 5: bstr .size 1, ? (6: suite-key, 8: suite-sig),
-                ? 7: [1*128 permit], * ext}
-                                          ; 5: bits 3..7 zero; 6 and 8 together: the presence
-                                          ; key and the device key signature over it;
-                                          ; 7: strictly ascending by
+Passport     = {1: bus-id, 2: seq, 3: slot, 4: suite-key, 5: 1..16777215,
+                ? (6: suite-key, 8: suite-sig), ? 7: [1*128 permit], * ext}
+                                          ; not signed: the entry of its slot names it by
+                                          ; SHA-256 of its encoding; 5: version; 6 and 8
+                                          ; together: the presence key and the device key
+                                          ; signature over it; 7: strictly ascending by
                                           ; commander, absent when empty; a permit with both
                                           ; sets zero is rejected
 permit       = [commander: device-id, auto: bstr .size 8, confirm: bstr .size 8]
-Passport     = [PassportHead, PassportRest, suite-sig]
 PassportMsg  = {0: 4, 1: bstr .cbor Passport}
 
 CheckpointHead = {1: bus-id, 2: seq, 3: seq}
-CheckpointRest = {4: 0..8388607, 5: [1*128 hash32], 6: 1..2147483648,
-                  ? 7: [1*32 hash32], * ext}
-                                          ; 4: number of the first page; 5: identifiers of
-                                          ; the pages, in order; field 4 + the number of
-                                          ; pages <= 2^23, and field 6 lies within the
-                                          ; numbers of the pages or one above them;
-                                          ; 7: open invitations, strictly ascending
+CheckpointRest = {4: 0..2147483646, 5: hash32, 6: slot, 7: hash32,
+                  ? 8: [slot, entry], ? 9: [1*32 hash32], * ext}
+                                          ; 4, 5: number and identifier of the previous
+                                          ; checkpoint the Root signed, 0 and 32 zero bytes
+                                          ; in the first one; 6: slot count; 7: table root;
+                                          ; 8: the one change, a slot and its new entry;
+                                          ; 9: open invitations, strictly ascending
 Checkpoint     = [CheckpointHead, CheckpointRest, suite-sig]
 CheckpointMsg  = {0: 5, 1: bstr .cbor Checkpoint}
-Page           = {0: 20, 1: bstr .size (0..8192)}
-                                          ; 0 to 256 entries of 32 bytes: the identifiers of
-                                          ; the passports of 256 numbers in a row, 32 zero
-                                          ; bytes for a number without a valid passport;
-                                          ; no extension fields: the checkpoint names the
-                                          ; page by SHA-256 of field 1
+Page           = {0: 20, 1: bstr .size (40..5120)}
+                                          ; 1 to 128 entries of 40 bytes, the slots of one
+                                          ; page in a row; no extension fields: the table
+                                          ; root names the page by its hash (B.3)
+PageList       = {0: 21, 1: bstr .size (32..8192)}
+                                          ; the hashes of the 1 to 256 pages of a table, in
+                                          ; slot order; no extension fields: the list is
+                                          ; checked as a whole against the table root
 
 RootChangeHead = {1: bus-id, 2: 2..2147483647}
 RootChangeRest = {3: suite-key / KeyFuture, 4: device-id, * ext}
@@ -121,12 +127,15 @@ RootChangeMsg  = {0: 6, 1: bstr .cbor RootChange}
 
 HaltProof = {0: 12, halt-variant}         ; no extension fields: every field is
 halt-variant = (                          ; covered by the two signatures
-    (1: 4, 2: bstr .cbor PassportHead,   3: hash32, 4: suite-sig,
-           5: hash32, 6: suite-sig)
- // (1: 5, 2: bstr .cbor CheckpointHead, 3: hash32, 4: suite-sig,
-           5: hash32, 6: suite-sig)
+    (1: 5, 2: bstr .cbor Checkpoint, 3: bstr .cbor Checkpoint,
+           ? 4: entry-proof, ? 5: entry-proof)
  // (1: 6, 2: bstr .cbor RootChangeHead, 3: hash32, 4: rec-sig,
            5: hash32, 6: rec-sig) )
+
+entry-proof = [slot, entry, bstr .size (0..480)]
+                                          ; an entry of the table of the first (field 4) or
+                                          ; second (field 5) checkpoint, with the hashes of
+                                          ; its audit path to the table root, 0 to 15 of them
 
 DeviceProof = {0: 13, device-variant, 11: suite-key}
                                           ; no extension fields; 11: the device key, whose

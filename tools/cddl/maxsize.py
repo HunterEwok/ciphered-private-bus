@@ -106,9 +106,11 @@ pub_content = max(
 command = {1: 64, 2: B(4096), 3: 1, 4: 1, 5: 2**32 - 1}
 reply_plain = {1: 65535, 2: "x" * 256, 3: B(4096), 4: SEQ, 5: 2**32 - 1, 6: B(16)}
 
-pp_head = {1: B(32), 2: SEQ, 3: SEQ}
 cp_head = {1: B(32), 2: SEQ, 3: SEQ}
-cp_rest = {4: 2**23 - 128, 5: [B(32)] * 128, 6: SEQ + 1, 7: [B(32)] * 32}
+SLOTS = 32768
+ENTRY = B(40)
+cp_rest = {4: SEQ - 1, 5: B(32), 6: SLOTS, 7: B(32), 8: [SLOTS, ENTRY], 9: [B(32)] * 32}
+entry_proof = [SLOTS, ENTRY, B(480)]
 rc_head = {1: B(32), 2: SEQ}
 claim_body = {1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: XWING}
 grant_header = {1: B(32), 2: B(32), 3: SEQ, 4: SEQ, 5: SEQ, 6: B(16), 7: B(32),
@@ -119,7 +121,9 @@ CHUNK_HEADER = B(62)
 def build(suite):
     """The largest instance of every object in one signature suite."""
     KEY, S = SUITES[suite]
-    pp_rest = {4: KEY, 5: B(1), 6: KEY, 7: [[B(32), B(8), B(8)]] * 128, 8: S}
+    passport = {1: B(32), 2: SEQ, 3: SLOTS, 4: KEY, 5: 2**24 - 1, 6: KEY,
+                7: [[B(32), B(8), B(8)]] * 128, 8: S}
+    checkpoint = [cp_head, cp_rest, S]
     rc_rest = {3: KEY, 4: B(32)}
     pub_header = {1: B(32), 2: B(32), 3: SEQ, 4: PUB, 5: SEQ, 6: SEQ,
                   7: B(16), 8: B(32), 9: 1024, 10: SEQ, 11: KEY}
@@ -129,8 +133,8 @@ def build(suite):
                  8: SEQ, 9: hpke(command)}
     claim = [claim_body, S]
     signed = {
-        "Passport": (4, [pp_head, pp_rest, S]),
-        "Checkpoint": (5, [cp_head, cp_rest, S]),
+        "Passport": (4, passport),
+        "Checkpoint": (5, checkpoint),
         "RootChange": (6, [rc_head, rc_rest, SIG_SLH]),
         "Call": (26, [call_body, S]),
         "SealClaim": (7, claim),
@@ -145,8 +149,8 @@ def build(suite):
     plain = {
         "Auth": {0: 2, 1: S},
         "BusKeys": {0: 43, 1: B(32), 2: SLH, 3: KEY, 4: B(32)},
-        "HaltProof(Passport)": halt(4, pp_head, S),
-        "HaltProof(Checkpoint)": halt(5, cp_head, S),
+        "HaltProof(Checkpoint)": {0: 12, 1: 5, 2: enc(checkpoint), 3: enc(checkpoint),
+                                  4: entry_proof, 5: entry_proof},
         "DeviceProof(Publication)": {0: 13, 11: KEY, 1: 17, 2: enc(pub_header), 3: B(32),
                                      4: S, 5: enc(pub_header), 6: B(32), 7: S},
         "DeviceProof(KeyGrant)": {0: 13, 11: KEY, 1: 16, 2: enc(grant_header), 3: B(32),
@@ -159,13 +163,13 @@ def build(suite):
         "Refusal": {0: 28, 1: B(32), 2: B(32), 3: B(32), 4: B(32), 5: 1, 6: enc(claim)},
     }
     inner = {"IntroSealed": intro_sealed}
-    return dict(signed=signed, plain=plain, inner=inner, pp_rest=pp_rest, rc_rest=rc_rest,
+    return dict(signed=signed, plain=plain, inner=inner, passport=passport, rc_rest=rc_rest,
                 pub_header=pub_header)
 
 
 # The names the negative examples use: the classical suite.
 _c = build("classical")
-pp_rest, rc_rest, pub_header = _c["pp_rest"], _c["rc_rest"], _c["pub_header"]
+passport, rc_rest, pub_header = _c["passport"], _c["rc_rest"], _c["pub_header"]
 
 # ---------------- objects that carry no key and no signature of a suite ----------------
 neutral = {
@@ -178,7 +182,8 @@ plain_msgs = {
     "Hello": {0: 1, 1: list(range(65408, 65536)), 2: B(16), 3: B(32), 4: SEQ, 5: SEQ,
               6: B(32), 7: 1, 8: B(32), 9: B(32)},
     "Get": {0: 3, 1: 9, 4: B(32)},
-    "Page": {0: 20, 1: B(8192)},
+    "Page": {0: 20, 1: B(5120)},
+    "PageList": {0: 21, 1: B(8192)},
     "NotFound": {0: 10, 1: 8, 4: B(32), 5: B(16), 6: PUB, 7: SEQ},
     "RelayRefusal": {0: 11, 1: B(32), 2: 5},
     "HaltProof(RootChange)": halt(6, rc_head, SIG_SLH),
@@ -259,10 +264,10 @@ for name in order:
 # Extension fields: every object that carries them may carry EXT bytes of
 # them (R-FMT-14), and an object that carries others carries theirs too.
 EXT = 512
-carries = {"JoinRequest": 2, "DeviceProof(Publication)": 2, "DeviceProof(KeyGrant)": 2,
+carries = {"JoinRequest": 2, "HaltProof(Checkpoint)": 2, "DeviceProof(Publication)": 2, "DeviceProof(KeyGrant)": 2,
            "DeviceProof(Chunk)": 1, "DeviceProof(SealClaim)": 2, "Refusal": 2}
-no_ext = {"LinkInit", "LinkReply", "Auth", "Page", "BusKeys", "HaltProof(Passport)",
-          "HaltProof(Checkpoint)", "HaltProof(RootChange)"}
+no_ext = {"LinkInit", "LinkReply", "Auth", "Page", "PageList", "BusKeys",
+          "HaltProof(RootChange)"}
 LINK = 8 + 2 + TAG  # link record: counter, frame length, tag (B.4)
 print()
 for suite, frame in FRAMES.items():

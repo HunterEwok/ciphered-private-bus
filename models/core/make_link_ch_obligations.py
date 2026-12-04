@@ -13,6 +13,9 @@ order of channels steps (`fixedOk` of link_channels.qnt) reaches a channels
 state that shows the new projection. The witness of a branch: a step of it
 was taken from a state satisfying the precondition, and the projection
 changed (for a branch that never changes it, only that a step was taken).
+Whether the channel is open is the ghost variable `gOpen`, drawn freely,
+so one instance covers open and configured channels. The instance enables
+the root-key thief and a copied device key, so every branch can be taken.
 The branches are those of core_obl.qnt (make_core_obligations.py).
 Run with --check to verify that the file is up to date.
 """
@@ -45,21 +48,25 @@ TAIL_HEAD = '''
   var cx: ChS
   var cxObs: OB
   var taken: bool
+  // whether the channel is open: a free choice of the initial state, fixed
+  // by the step, so that one run covers open and configured channels (the
+  // core does not read it; link_channels.qnt fixes it per instance)
+  var gOpen: bool
   // The precondition (conjoined by the run script's initial predicate):
   // the ghost state shows the projection. The channels inductive invariant
   // at the link instance (link_ind of models/channels) is added here once
   // it is proven.
   val oblPre = obsOf(cx) == proj
-  action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, cBel' = cBel, pubMem' = proj.pubs }
+  action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, gOpen' = gOpen, cBel' = cBel, pubMem' = proj.pubs }
 '''
 
 
 INSTANCES = '''
-module obl_ch_open {
+module obl_ch {
   import lcobl(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set("a"), L_ORDER = ["r", "a", "b", "x"],
                L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
                L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
-               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
+               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = true, L_MUTANT = "none",
                L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = true, C_DEPTH = 4).* from "./link_obl_channels"
 }
 '''
@@ -68,6 +75,9 @@ module obl_ch_open {
 def generate():
     src = SRC.read_text()
     body = src[src.index("module lch {"):src.index("  // ------------------------------------------------------------ scenarios")]
+    old = "  def proj: OB = projOf(nodes, net, issued, history, pubMem)\n"
+    assert body.count(old) == 1
+    body = body.replace(old, "  def proj: OB = { ...projOf(nodes, net, issued, history, pubMem), openCh: gOpen }\n")
     out = [TOP, body.replace("module lch {", "module lcobl {"), TAIL_HEAD]
     for name, act in branches():
         out.append("  val inv%s = fixedOk(cx, proj)\n" % name)
@@ -75,7 +85,6 @@ def generate():
         out.append("  val witT%s = not(taken)\n" % name)
         out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
     out.append("}\n")
-    out.append(INSTANCES.replace("obl_ch_open", "obl_ch_cfg").replace("C_OPEN = true", "C_OPEN = false"))
     return "".join(out) + INSTANCES
 
 

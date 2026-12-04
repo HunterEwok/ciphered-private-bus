@@ -403,7 +403,7 @@ module lcobl {
   // state; the check compares them with the current one.
   var cBel: Set[ChS]
   var pubMem: int -> C::Pub
-  def proj: OB = projOf(nodes, net, issued, history, pubMem)
+  def proj: OB = { ...projOf(nodes, net, issued, history, pubMem), openCh: gOpen }
   pure def nextBel(b: Set[ChS], t: OB): Set[ChS] = if (b.exists(x => obsOf(x) == t)) b.filter(x => obsOf(x) == t) else search(b, t)
   def belNow: Set[ChS] = nextBel(cBel, proj)
   val linkChannels = belNow != Set()
@@ -421,12 +421,16 @@ module lcobl {
   var cx: ChS
   var cxObs: OB
   var taken: bool
+  // whether the channel is open: a free choice of the initial state, fixed
+  // by the step, so that one run covers open and configured channels (the
+  // core does not read it; link_channels.qnt fixes it per instance)
+  var gOpen: bool
   // The precondition (conjoined by the run script's initial predicate):
   // the ghost state shows the projection. The channels inductive invariant
   // at the link instance (link_ind of models/channels) is added here once
   // it is proven.
   val oblPre = obsOf(cx) == proj
-  action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, cBel' = cBel, pubMem' = proj.pubs }
+  action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, gOpen' = gOpen, cBel' = cBel, pubMem' = proj.pubs }
   val invOpCreateBus = fixedOk(cx, proj)
   val witOpCreateBus = not(taken) or cxObs == proj
   val witTOpCreateBus = not(taken)
@@ -1001,18 +1005,10 @@ module lcobl {
   action bLeak = all { stepLeak, auxStep }
 }
 
-module obl_ch_cfg {
+module obl_ch {
   import lcobl(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set("a"), L_ORDER = ["r", "a", "b", "x"],
                L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
                L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
-               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
-               L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = false, C_DEPTH = 4).* from "./link_obl_channels"
-}
-
-module obl_ch_open {
-  import lcobl(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set("a"), L_ORDER = ["r", "a", "b", "x"],
-               L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
-               L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
-               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
+               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = true, L_MUTANT = "none",
                L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = true, C_DEPTH = 4).* from "./link_obl_channels"
 }

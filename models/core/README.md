@@ -140,7 +140,10 @@ the monitor `linkChannelsFixed`, checked with `linkChannels` after every
 step of the scenarios `channelTest`, `c1Revived`, `c3ReadLost`,
 `c2NoRequestTest`, `c2NewPassportTest` (open channel) and `configuredCfg`
 (configured channel): wherever the search finds a successor, the fixed
-order finds one too.
+order finds one too. In the obligations whether the channel is open is a
+free choice of the starting state, kept by the step, so one instance covers
+open and configured channels; that instance enables the root-key thief and
+a copied device key, so the thief and copied-key branches are taken.
 
 ## Properties of the core alone
 

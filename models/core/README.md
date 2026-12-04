@@ -166,8 +166,10 @@ reactions with the calls rules: a call signed with the root key is not
 retried (`k1RootRetryTest`, `k1RootMismatchTest`, `k1MonitorTest`, unnamed
 instance), a stale-epoch refusal is taken when its claim reached the
 commander first (`k2ClaimFirstTest`), an idle commander drops a nonce answer
-(`k3IdleNonceTest`, `k3MonitorTest`), and a reply to an earlier body of the
-call in flight ends the call (`k6EarlierReplyTest`). Probes: under the core
+(`k3IdleNonceTest`, `k3MonitorTest`), a reply to an earlier body of the
+call in flight ends the call (`k6EarlierReplyTest`), and a call in flight to
+the target ends when the target becomes a new instance with a new device key
+(`k7NewInstanceTest`). Probes: under the core
 mutants `keep_slot` and `no_nonce` (`replayProbe`) and `retry_conf`
 (`confRetryProbe`) the monitor reports the step.
 

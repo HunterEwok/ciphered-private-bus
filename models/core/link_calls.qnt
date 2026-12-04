@@ -278,6 +278,9 @@ module lcall_scen {
   // (empty before the link starts); the check compares them with the
   // current one.
   var cBel: Set[KS]
+  // scenario helper: the frames present when a scenario marks a point, so
+  // that later steps can take only frames sent after it
+  var netMark: Set[Frame]
   def proj: KO = projOf(nodes, execd)
   def setup: bool = setupOf(nodes)
   pure def nextBel(b: Set[KS], t: KO): Set[KS] = if (b.exists(x => kObs(x) == t)) b.filter(x => kObs(x) == t) else kSearch(b, t)
@@ -285,8 +288,16 @@ module lcall_scen {
   def belNow: Set[KS] =
     if (started) nextBel(cBel, proj) else if (setup) Set(ksInit).filter(x => kObs(x) == proj) else Set()
   val linkCalls = (not(started) and not(setup)) or belNow != Set()
-  action linkInitAction = all { init, cBel' = Set() }
-  action lk(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b } }
+  action linkInitAction = all { init, cBel' = Set(), netMark' = Set() }
+  action lk(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, netMark' = netMark }
+  action lkMark(a: bool): bool = all { a, cBel' = { val b = belNow if (b == Set()) cBel else b }, netMark' = net }
+  action deliverFresh(src: str, dst: str, t: str, p: (Msg) => bool): bool = {
+    val all_ = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and p(f.m))
+    // a frame sent again equal to an old one is on the network once
+    val fresh_ = all_.exclude(netMark)
+    val fs = if (fresh_ != Set()) fresh_ else all_
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
+  }
   val ok = linkCalls
 
   val I = NOIN
@@ -445,6 +456,36 @@ module lcall_scen {
       .then(lk(deliverCallNonce("r", "a", 1)))
       .then(lk(deliver("a", "r", "Refusal")))
       .expect(ok)
+
+  // K7 (R-MEM-19, R-KEY-1: a new instance is a new device; the sealing
+  // epoch and the calls state belong to the device key): r's call to a is
+  // in flight when a starts as a new instance and is admitted again; once r
+  // holds the checkpoint and passport of the new key, the call to the old
+  // key has ended (the old key is gone).
+  run k7NewInstanceTest =
+    idemCalled
+      .expect(nodes.get("r").fl.get("a").call.act != 0)
+      .then(lkMark(take("a", { ...I, row: "Start", fail: true, s: 1 })))
+      .then(lk(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 })))
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true })))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliverFresh("r", "a", "LinkInit", m => true)))
+      .then(lk(deliverFresh("a", "r", "LinkReply", m => true)))
+      .then(lk(deliverFresh("a", "r", "Get", m => m.x == 6)))
+      .then(lk(deliverFresh("r", "a", "IntroHello", m => true)))
+      .then(lk(deliverFresh("r", "a", "BusKeys", m => true)))
+      .then(lk(take("a", { ...I, row: "TimeReset" })))
+      .then(lk(deliverFresh("a", "r", "Get", m => m.x == 4)))
+      .then(lk(deliverFresh("r", "a", "SealClaim", m => true)))
+      .then(lk(take("a", { ...I, row: "TimeReset" })))
+      .then(lk(deliverFresh("a", "r", "IntroRequest", m => true)))
+      .expect(nodes.get("r").jq.size() == 1)
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 2, s: 1 }, rights: FULL, v: 1 })))
+      .then(lk(take("r", { ...I, row: "KeyResult" })))
+      .expect(tgtPp(nodes.get("r"), "a").exists(p => p.key.inc == 2))
+      .expect(nodes.get("r").fl.get("a").call.act == 0)
 
   // The K1 runs need r unnamed (module lcall_scen_unnamed).
   // K1 (R-CALL-13, R-CORE-2): a call signed with the root key is never

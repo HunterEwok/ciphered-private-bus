@@ -84,6 +84,7 @@
     ]
   },
   "scenarioProbes": {
+    "keep_invite": "keepInviteProbe",
     "old_epoch": "oldEpochProbe",
     "evict_any": "evictAnyProbe",
     "rc_keeps_code": "rcKeepsCodeProbe",

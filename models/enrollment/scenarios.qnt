@@ -110,6 +110,13 @@ module scen {
   run oldEpochProbe =
     replayAfterErasure.expect(rq.get((1, "k", "a")).on and not(sealedToHeld))
 
+  // The copied invitation admits x first. An open, used invitation then
+  // admits the intended device a second time under that same invitation.
+  run keepInviteProbe =
+    sentAtEpochOne.then(steal(1)).then(fwdA("c", "x", 1, "x", "k"))
+      .then(admit(1, "x", "c", "j")).then(fwdH("a", "k", 1, 1, 1))
+      .then(admit(1, "k", "a", "k")).expect(pp.get("x").inv and pp.get("k").inv and not(oneInvite))
+
   // An abort is a hint: the introduction stays (rule 5).
   run abortTest =
     init
@@ -221,3 +228,4 @@ module scenarios_probe_rc_keeps_code { import scen(MUT = "rc_keeps_code").* from
 module scenarios_probe_code_after_member { import scen(MUT = "code_after_member").* from "./scenarios" }
 module scenarios_probe_admit_keeps_others { import scen(MUT = "admit_keeps_others").* from "./scenarios" }
 module scenarios_probe_old_epoch { import scen(MUT = "old_epoch").* from "./scenarios" }
+module scenarios_probe_keep_invite { import scen(MUT = "keep_invite").* from "./scenarios" }

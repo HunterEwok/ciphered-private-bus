@@ -124,6 +124,9 @@ Probes, each expected to violate `safety`:
 | `no_bound` | A full queue keeps the new request without evicting |
 | `admit_keeps_others` | An admission leaves the entries of the same key from other members waiting |
 
+The `keepInviteProbe` scenario checks that admitting two keys under the same invitation violates
+`oneInvite` when `keep_invite` leaves the used invitation open.
+
 `evict_any`, `rc_keeps_code`, `code_after_member` and `admit_keeps_others` need a specific sequence and
 are checked by the fixed scenarios `evictAnyProbe`, `rcKeepsCodeProbe`, `codeAfterMemberProbe` and
 `admitKeepsOthersProbe` in [`scenarios.qnt`](scenarios.qnt).

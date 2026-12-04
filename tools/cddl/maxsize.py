@@ -11,7 +11,10 @@ import hashlib, os, subprocess, sys, tempfile
 SEQ = 2**31 - 1
 U53 = 2**53 - 1
 PUB = 2**53 - 2  # the largest publication number (R-LIM-3)
-FRAME = 16384
+# The largest frame body of a signature suite (R-FMT-12). An object that carries
+# no key and no signature of a suite travels in both and fits the smaller.
+FRAMES = {"classical": 16384, "post-quantum": 32767}
+FRAME = min(FRAMES.values())
 
 
 def head(major, n):
@@ -66,9 +69,9 @@ sha = lambda b: hashlib.sha256(b).digest()
 P256 = [1, B(65)]
 XWING = [2, B(1216)]
 SLH = [3, B(32)]
-MLDSA = [4, B(1312)]
+MLDSA = [4, B(1952)]
 SIG = B(64)
-SIG_ML = B(2420)
+SIG_ML = B(3309)
 SIG_SLH = B(7856)
 XWING_CT, TAG = 1120, 16
 # The signature suite of a root generation (R-KEY-10): one algorithm for
@@ -217,7 +220,7 @@ def report(name, rule, value, wrapped=None):
     if not ok:
         failures.append((name, err))
     size = len(enc(wrapped if wrapped is not None else value))
-    rows.append((name, size, depth(value), longest(value), FRAME - size, ok))
+    rows.append((name, size, depth(value), longest(value), FRAMES.get(name[1], FRAME) - size, ok))
 
 
 SUITE_KEYS = set(_c["plain"])
@@ -243,16 +246,16 @@ for (name, suite), size, dp, ln, room, ok in rows:
         table[name] = {}
         order.append(name)
     table[name][suite] = (size, dp, ln, room, ok)
-print(f"{'object':30} {'classical':>9} {'post-quantum':>12} {'depth':>5} {'items':>5} {'room':>6}  schema")
+print(f"{'object':30} {'classical':>9} {'post-quantum':>12} {'depth':>5} {'items':>5} {'room':>6} {'room pq':>7}  schema")
 for name in order:
     e = table[name]
     if None in e:
         size, dp, ln, room, ok = e[None]
-        a, b = str(size), "same"
+        a, b, room_pq = str(size), "same", "same"
     else:
-        (a, dp, ln, _, ok1), (b, _, _, room, ok2) = e["classical"], e["post-quantum"]
+        (a, dp, ln, room, ok1), (b, _, _, room_pq, ok2) = e["classical"], e["post-quantum"]
         ok = ok1 and ok2
-    print(f"{name:30} {a:>9} {b:>12} {dp:5} {ln:5} {room:6}  {'ok' if ok else 'FAIL'}")
+    print(f"{name:30} {a:>9} {b:>12} {dp:5} {ln:5} {room:6} {room_pq:>7}  {'ok' if ok else 'FAIL'}")
 # Extension fields: every object that carries them may carry EXT bytes of
 # them (R-FMT-14), and an object that carries others carries theirs too.
 EXT = 512
@@ -260,19 +263,22 @@ carries = {"JoinRequest": 2, "DeviceProof(Publication)": 2, "DeviceProof(KeyGran
            "DeviceProof(Chunk)": 1, "DeviceProof(SealClaim)": 2, "Refusal": 2}
 no_ext = {"LinkInit", "LinkReply", "Auth", "Page", "BusKeys", "HaltProof(Passport)",
           "HaltProof(Checkpoint)", "HaltProof(RootChange)"}
-tight = []
-for name in order:
-    if name in no_ext or name.endswith("(plaintext)"):
-        continue
-    size = max(v[0] for v in table[name].values())
-    n = carries.get(name, 1)
-    tight.append((FRAME - size - n * EXT, name, size, n))
-room, name, size, n = min(tight)
-print(f"\nTightest with extension fields: {name}, {size} + {n} x {EXT} = {size + n * EXT} bytes, "
-      f"{room} bytes of the frame left")
-assert room >= 0, "extension fields"
 LINK = 8 + 2 + TAG  # link record: counter, frame length, tag (B.4)
-print(f"Link record: {LINK} bytes around the frame body; largest record {FRAME + LINK} bytes")
+print()
+for suite, frame in FRAMES.items():
+    tight = []
+    for name in order:
+        if name in no_ext or name.endswith("(plaintext)"):
+            continue
+        size = table[name].get(suite, table[name].get(None))[0]
+        n = carries.get(name, 1)
+        tight.append((frame - size - n * EXT, name, size, n))
+    room, name, size, n = min(tight)
+    print(f"Tightest with extension fields, {suite}: {name}, {size} + {n} x {EXT} = "
+          f"{size + n * EXT} bytes, {room} bytes of the {frame}-byte frame left")
+    assert room >= 0, "extension fields"
+    print(f"Link record, {suite}: {LINK} bytes around the frame body; largest record "
+          f"{frame + LINK} bytes")
 for name, err in failures:
     print("\nFAIL", name, "\n", err[:800])
 assert all(r[2] <= 4 for r in rows), "depth"

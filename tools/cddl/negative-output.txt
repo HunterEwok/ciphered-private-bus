@@ -44,12 +44,12 @@ Checkpoint with a root device            rejected
 JoinRequest without a request            rejected
 RootChange with algorithm 16             rejected
 Passport with unknown key algorithm      rejected
-Passport with an ML-DSA key of 1311 bytes rejected
+Passport with an ML-DSA key of 1951 bytes rejected
 Passport with an SLH root signature      rejected
 RootChange naming an SLH root key        rejected
 RootChange with algorithm 4 of 4096 bytes rejected
 Auth with an SLH signature               rejected
-Auth with a signature of 2419 bytes      rejected
+Auth with a signature of 3308 bytes      rejected
 BusKeys with an SLH first root key       rejected
 IntroRequest enc 1479 bytes              rejected
 IntroAbort code 4                        rejected

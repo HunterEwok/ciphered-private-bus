@@ -30,11 +30,11 @@ here. The references cited in this appendix are listed in Section 16 of the requ
   has no field with a default value (R-FMT-2): a field that is present is written even when it is
   zero, for example `Reply.code = 0`.
 - A key is encoded as `Key = [alg, bytes]`. The algorithms are 1 ECDSA P-256 (65 bytes), 2 X-Wing
-  (1216 bytes), 3 SLH-DSA-SHA2-128s (32 bytes), and 4 ML-DSA-44 (1312 bytes) (R-FMT-11).
+  (1216 bytes), 3 SLH-DSA-SHA2-128s (32 bytes), and 4 ML-DSA-65 (1952 bytes) (R-FMT-11).
 - Every root generation has one signature suite, the algorithm of its root key: the classical
-  suite, ECDSA P-256, or the post-quantum suite, ML-DSA-44 (R-KEY-10). In the tables `SuiteKey` is a
-  key of the suite and `Sig` a signature of the suite: 65 and 64 bytes in the classical suite, 1312
-  and 2420 in the post-quantum one. The root key, the device, user-presence, stream, and
+  suite, ECDSA P-256, or the post-quantum suite, ML-DSA-65 (R-KEY-10). In the tables `SuiteKey` is a
+  key of the suite and `Sig` a signature of the suite: 65 and 64 bytes in the classical suite, 1952
+  and 3309 in the post-quantum one. The root key, the device, user-presence, stream, and
   introduction keys, and every signature but that of the recovery key are of the suite. An object
   in which one of them has another algorithm than the root key of the generation the object names is
   rejected, as one whose signature does not verify (R-KEY-10). `first_root_key` of `BusKeys` is the
@@ -184,7 +184,7 @@ whose two sets are both zero is rejected. An action whose bit is set in both set
 confirmation class (R-CALL-4). A passport whose `presence_sig` does not verify under its
 `device_key` is rejected, so nobody attaches another presence key to a device key (R-MEM-18).
 
-Largest passport: 7120 bytes (7.0 KiB) in the classical suite and 14330 bytes (14.0 KiB) in the
+Largest passport: 7120 bytes (7.0 KiB) in the classical suite and 17388 bytes (17.0 KiB) in the
 post-quantum suite.
 
 ### Checkpoint (`Checkpoint`)
@@ -209,7 +209,7 @@ checkpoint has no list of relays: a relay is a device whose valid passport carri
 (R-REL-1). It does not name the root device either: the bus identifier and the root change record do
 (R-MEM-17).
 
-Largest checkpoint: 5581 bytes (5.5 KiB) in the classical suite and 7938 bytes (7.8 KiB) in the
+Largest checkpoint: 5581 bytes (5.5 KiB) in the classical suite and 8827 bytes (8.6 KiB) in the
 post-quantum suite.
 
 ### Page (`Page`)
@@ -242,13 +242,13 @@ A triple `[head, rest, sig]`, signed by the recovery key, label `cpb root change
 | --- | --- | --- | --- | --- |
 | 1 | `bus` | bstr(32) | 35 | |
 | 2 | `gen` | uint | ≤ 6 | New generation, 2..2^31 - 1 |
-| 3 | `root_key` | Key | 70 | Key of the new Root, P-256 or ML-DSA-44; its algorithm is the signature suite of the generation (R-KEY-10). Here alone the algorithm identifier may be one the node does not know, 5..15, with a key of 1 to 4096 bytes (R-FMT-11) |
+| 3 | `root_key` | Key | 70 | Key of the new Root, P-256 or ML-DSA-65; its algorithm is the signature suite of the generation (R-KEY-10). Here alone the algorithm identifier may be one the node does not know, 5..15, with a key of 1 to 4096 bytes (R-FMT-11) |
 | 4 | `root_device` | bstr(32) | 35 | The root device of the new generation (R-MEM-17) |
 
 A node compares `root_key` with no key (R-MEM-11). The recovery key is the SLH-DSA-SHA2-128s key
 fixed in the bus identifier (R-FMT-9); its signature is 7856 bytes.
 
-Size: 8015 bytes (7.8 KiB), of which 7856 bytes are the signature; 9263 bytes with an ML-DSA-44 root
+Size: 8015 bytes (7.8 KiB), of which 7856 bytes are the signature; 9903 bytes with an ML-DSA-65 root
 key, and 12047 bytes with a key of an unknown algorithm at its largest.
 
 ### Halt Proof (`HaltProof`)
@@ -289,9 +289,9 @@ Rules:
    as a record it stores, but with a different `rest`.
 6. A relay verifies the proof, stores one per bus outside the quotas, and sends it like any node.
 
-Size: for two passports or two checkpoints 260 bytes in the classical suite and 4974 bytes in the
-post-quantum suite; for two root change records 15840 bytes (544 bytes of headroom). It therefore
-always fits in a frame.
+Size: for two passports or two checkpoints 260 bytes in the classical suite and 6752 bytes in the
+post-quantum suite; for two root change records 15840 bytes in both, 544 bytes below the smaller
+frame (R-FMT-12). It therefore always fits in a frame, at a node of either suite.
 
 ### Device Proof (`DeviceProof`)
 
@@ -334,7 +334,7 @@ Rules:
 4. A relay stores one proof per stopped device outside the quotas.
 
 Size: at most 749 bytes for publications, grants, and chunks and 2827 bytes for claims in the
-classical suite; at most 10314 bytes, for chunks, in the post-quantum suite.
+classical suite; at most 14261 bytes, for chunks, in the post-quantum suite.
 
 ### Sealing Key Claim (`SealClaim`)
 
@@ -361,7 +361,7 @@ An envelope `[body, sig]`, signed by the acceptor, label `cpb join request v1` (
 | 2 | `acceptor` | bstr(32) | 35 | |
 | 3 | `gen` | uint | ≤ 6 | |
 | 4 | `cp_no` | uint | ≤ 6 | The acceptor's checkpoint |
-| 5 | `request` | bstr | ≤ 1671; ≤ 12486 in the post-quantum suite | The encoded `IntroRequest` envelope the acceptor received (Section B.11) |
+| 5 | `request` | bstr | ≤ 1671; ≤ 17073 in the post-quantum suite | The encoded `IntroRequest` envelope the acceptor received (Section B.11) |
 
 The Root accepts a join request only of its current generation and only from a valid member; the pair
 (`gen`, `cp_no`) is handled as on every message that carries one (R-MEM-6). The join request does not
@@ -369,7 +369,7 @@ say how the introduction was made: the Root treats a request whose introduction 
 invitations as made with an invitation, and admits any other only with the fingerprint the owner
 gives (R-JOIN-6).
 
-Size: 1828 bytes (1.8 KiB) in the classical suite and 15000 bytes (14.6 KiB) in the post-quantum
+Size: 1828 bytes (1.8 KiB) in the classical suite and 20476 bytes (20.0 KiB) in the post-quantum
 suite.
 
 ### Channel Key Request (`KeyRequest`)
@@ -472,9 +472,11 @@ After the exchange each side sends link records:
 | Offset | Length | Field | Notes |
 | --- | --- | --- | --- |
 | 0 | 8 | `counter` | From 0, one greater with every record this side sends on the link |
-| 8 | 18..16402 | ciphertext | ChaCha20-Poly1305 under the link key of the direction, nonce `counter`, no associated data. The plaintext is one frame: the 2-byte length field and the body (R-FMT-12) |
+| 8 | 18..16402 in the classical suite, 18..32785 in the post-quantum suite | ciphertext | ChaCha20-Poly1305 under the link key of the direction, nonce `counter`, no associated data. The plaintext is one frame: the 2-byte length field and the body (R-FMT-12) |
 
-The transport carries a record whole or not at all (R-ARC-6); the largest record is 16410 bytes. A
+The transport carries a record whole or not at all (R-ARC-6); the largest record is 16410 bytes in
+the classical suite and 32793 bytes in the post-quantum suite. A node drops a record longer than the
+largest of the suite its instance was created for (R-FMT-12). A
 record that does not authenticate is dropped. The receiver does not order records by `counter` and
 does not reject a repeated one: every object carries its own protection against repetition
 (R-ARC-7). What kind of frame a record holds is inside the ciphertext.
@@ -599,7 +601,7 @@ Rules:
 3. A publication with neither `data` nor `stream_key`, at depth 1 or more, clears the channel
    (R-CH-10).
 
-Largest publication: 4469 bytes (4.4 KiB) in the classical suite and 8074 bytes (7.9 KiB) in the
+Largest publication: 4469 bytes (4.4 KiB) in the classical suite and 9603 bytes (9.4 KiB) in the
 post-quantum suite.
 
 ### Chunk Request (`ChunkGet`)
@@ -654,7 +656,7 @@ The command (`Command`) is sealed in `enc`:
 | 4 | `mode_in` | uint | Present exactly when field 3 is. The mode of the direction from the target: 1 ordered, 2 lossy |
 | 5 | `credit` | uint | The commander's initial credit in bytes, 1..2^32 - 1, for the direction from the target. Present exactly when field 4 is 1 |
 
-Largest call: 5506 bytes (5.4 KiB) in the classical suite and 7863 bytes (7.7 KiB) in the
+Largest call: 5506 bytes (5.4 KiB) in the classical suite and 8752 bytes (8.5 KiB) in the
 post-quantum suite. The call identifier `call_id` is `SHA-256(encode(body))`.
 
 ### Reply (`Reply`)
@@ -734,8 +736,8 @@ One format serves a live and a stored channel stream (R-STR-8).
 | 34 | 16 | `label` | The channel label |
 | 50 | 8 | `open_no` | The publication number of the opening publication, 1..2^53 - 2 |
 | 58 | 4 | `chunk_no` | AEAD nonce, from 1, one greater with every chunk of the stream, at most 2^31 - 1 |
-| 62 | 16..16258 in the classical suite, 16..13902 in the post-quantum suite | ciphertext | ChaCha20-Poly1305 under the channel stream key, ending with the 16-byte authentication tag. The associated data is the 62-byte header |
-| end - 64 in the classical suite, end - 2420 in the post-quantum suite | 64 or 2420 | `sig` | Signature of the stream key, of the suite of the stream key, over `cpb chan stream chunk v1 \|\| 0x00 \|\| header \|\| SHA-256(ciphertext)` |
+| 62 | 16..16258 in the classical suite, 16..13013 in the post-quantum suite | ciphertext | ChaCha20-Poly1305 under the channel stream key, ending with the 16-byte authentication tag. The associated data is the 62-byte header |
+| end - 64 in the classical suite, end - 3309 in the post-quantum suite | 64 or 3309 | `sig` | Signature of the stream key, of the suite of the stream key, over `cpb chan stream chunk v1 \|\| 0x00 \|\| header \|\| SHA-256(ciphertext)` |
 
 The stream is named by `source`, `label`, and `open_no`. The `stream_key` is in the open header of the
 opening publication (Section B.5). The reader verifies `sig` with it before it decrypts. A relay
@@ -744,7 +746,8 @@ a live stream by `source` and `label` as it routes a publication of depth 0, wit
 chunks of one stream with one number, different bytes, and valid signatures stop the source
 (`DeviceProof`, Section B.3). A chunk with the end flag carries no data: its ciphertext is the
 16-byte authentication tag. The largest data in a chunk is 16384 - 62 - 16 - 64 = 16242 bytes in the classical suite and
-16384 - 62 - 16 - 2420 = 13886 bytes in the post-quantum suite. A
+16384 - 62 - 16 - 3309 = 12997 bytes in the post-quantum suite: a chunk is at most 16384 bytes in
+both suites (Section 13.1). A
 chunk whose number in the header lies outside the stated range is rejected.
 
 For a stored stream, a reader accepts a chunk only if it requested it and `chunk_no` is not above
@@ -812,33 +815,37 @@ Formulas:
 
 ## B.9. Size Analysis
 
-| Object | Classical suite | Post-quantum suite | Frame of 16384 bytes |
+| Object | Classical suite | Post-quantum suite | Frame of the suite |
 | --- | --- | --- | --- |
-| Join request | 1828 bytes, 1.8 KiB | 15000 bytes, 14.6 KiB | Fits |
-| Passport | 7120 bytes, 7.0 KiB | 14330 bytes, 14.0 KiB | Fits |
-| Introduction request | 1675 bytes | 12490 bytes, 12.2 KiB | Fits |
-| Device proof | 2827 bytes, for two claims | 10314 bytes, 10.1 KiB, for two chunks | Fits |
-| Root change record | 8015 bytes, 7.8 KiB | 9263 bytes, 9.0 KiB | Fits |
-| Publication | 4469 bytes, 4.4 KiB | 8074 bytes, 7.9 KiB | Fits |
-| Checkpoint | 5581 bytes, 5.5 KiB | 7938 bytes, 7.8 KiB | Fits |
-| Call | 5506 bytes, 5.4 KiB | 7863 bytes, 7.7 KiB | Fits |
-| Halt proof for two passports or checkpoints | 260 bytes | 4974 bytes, 4.9 KiB | Fits |
-| Key grant, sealing key claim, refusal with a claim | up to 1522 bytes | up to 3879 bytes | Fits |
-| `Auth` | 70 bytes | 2427 bytes | Fits |
+| Join request | 1828 bytes, 1.8 KiB | 20476 bytes, 20.0 KiB | Fits |
+| Passport | 7120 bytes, 7.0 KiB | 17388 bytes, 17.0 KiB | Fits |
+| Introduction request | 1675 bytes | 17077 bytes, 16.7 KiB | Fits |
+| Device proof | 2827 bytes, for two claims | 14261 bytes, 13.9 KiB, for two chunks | Fits |
+| Root change record | 8015 bytes, 7.8 KiB | 9903 bytes, 9.7 KiB | Fits |
+| Publication | 4469 bytes, 4.4 KiB | 9603 bytes, 9.4 KiB | Fits |
+| Checkpoint | 5581 bytes, 5.5 KiB | 8827 bytes, 8.6 KiB | Fits |
+| Call | 5506 bytes, 5.4 KiB | 8752 bytes, 8.5 KiB | Fits |
+| Halt proof for two passports or checkpoints | 260 bytes | 6752 bytes, 6.6 KiB | Fits |
+| Key grant, sealing key claim, refusal with a claim | up to 1522 bytes | up to 4768 bytes | Fits |
+| `Auth` | 70 bytes | 3316 bytes | Fits |
 
-The following do not depend on the suite: a halt proof for two root change records, 15840 bytes
+The frame of the classical suite is 16384 bytes and that of the post-quantum suite 32767 bytes
+(R-FMT-12). The following do not depend on the suite: a halt proof for two root change records, 15840 bytes
 (15.5 KiB); a root change record with a key of an unknown algorithm, 12047 bytes; a page, 8199 bytes
-(8.0 KiB); a reply, 4559 bytes; `LinkInit` and `LinkReply`, 1225 and 1127 bytes. All fit.
+(8.0 KiB); a reply, 4559 bytes; `LinkInit` and `LinkReply`, 1225 and 1127 bytes. They travel in both suites, and all fit the
+smaller frame.
 
 The most deeply nested object is the passport: triple, `rest`, permit list, permit. That is depth 4.
 The longest arrays are the 128 permits of a passport, the 128 pages of a checkpoint, and the 128
 versions of a hello.
 
 The extension fields of one object take at most 512 bytes (R-FMT-14), and an object that carries
-another carries the extension fields of both. The tightest is the join request of the post-quantum
-suite with its introduction request: 15000 + 2 × 512 = 16024 bytes, which leaves 360 bytes of the
-frame. The largest passport of that suite takes 14330 + 512 = 14842 bytes, a device proof of two
-publications 9209 + 2 × 512 = 10233. All fit the frame, and the script that builds the largest
+another carries the extension fields of both. The tightest of the post-quantum suite is the join request
+with its introduction request: 20476 + 2 × 512 = 21500 bytes, which leaves 11267 bytes of the
+frame of that suite. The largest passport of that suite takes 17388 + 512 = 17900 bytes, a device
+proof of two publications 12907 + 2 × 512 = 13931. Of the objects that travel in the frame of
+16384 bytes, the tightest that carries extension fields is the root change record with a key of an
+unknown algorithm: 12047 + 512 = 12559 bytes. All fit, and the script that builds the largest
 instances checks it (Appendix C).
 
 Notes on sizes:
@@ -950,7 +957,7 @@ They are carried as bytes: one byte for the kind, then the fields at fixed lengt
 
 `alg` is the algorithm identifier of the introduction key, 1 or 4, which is the signature suite of
 the bus the introduction is for. `intro_private` is the private half of that key: for P-256 the
-scalar, big-endian; for ML-DSA-44 the 32-byte seed from which `ML-DSA.KeyGen_internal` of [FIPS204]
+scalar, big-endian; for ML-DSA-65 the 32-byte seed from which `ML-DSA.KeyGen_internal` of [FIPS204]
 makes the key pair. A core refuses a code or an invitation whose `alg` is not the algorithm of its
 own device key (R-JOIN-1).
 `key_fingerprint` is the `KeyFingerprint` of the device key (Section B.8). A core ignores bytes of an
@@ -975,7 +982,7 @@ The `IntroRequest` body:
 | 2 | `gen` | uint | ≤ 6 | The root generation the device was given |
 | 3 | `intro_key` | SuiteKey | 70 | The public half of the introduction key |
 | 4 | `epoch` | uint | ≤ 6 | Sealing key epoch of the root device |
-| 5 | `enc` | bstr | ≤ 1482; ≤ 8692 in the post-quantum suite | HPKE to the sealing key of the root device, info `"cpb intro seal v1" \|\| 0x00`: the 1120-byte X-Wing ciphertext and the sealed `IntroSealed`. Associated data: SHA-256 of the encoded map of fields 1..4 |
+| 5 | `enc` | bstr | ≤ 1482; ≤ 11750 in the post-quantum suite | HPKE to the sealing key of the root device, info `"cpb intro seal v1" \|\| 0x00`: the 1120-byte X-Wing ciphertext and the sealed `IntroSealed`. Associated data: SHA-256 of the encoded map of fields 1..4 |
 
 The `IntroSealed` body:
 
@@ -1052,7 +1059,7 @@ key, or another generation.
 
 ### Notes
 
-1. The checkpoint lists a fingerprint, not the public key: 32 bytes instead of 65 or 1312, and the key is in
+1. The checkpoint lists a fingerprint, not the public key: 32 bytes instead of 65 or 1952, and the key is in
    every message that needs it.
 2. The rights travel in no message. The owner sets them at the admission, so nobody between the owner
    and the Root can change them.

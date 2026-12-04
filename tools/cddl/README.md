@@ -7,7 +7,7 @@ Scripts that check the CDDL schema of the wire format,
 
 - `maxsize.py` builds the largest instance of every object under the strict CBOR profile,
   validates it with the reference CDDL tool, and prints its size, nesting depth, longest
-  container, and the headroom left in a 16384-byte frame. It exits with status 1 on any
+  container, and the headroom left in the frame of its signature suite. It exits with status 1 on any
   schema failure.
 - `negative.py` checks instances the schema must reject. Every case except the extension
   field prints `rejected`. It needs the Python package `cbor2`.

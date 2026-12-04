@@ -494,6 +494,36 @@ module lenr {
       .expect(issued.exists(x => x.key.dev == "a"))
       .expect(proj.pp.get("a1").on)
       .expect(ok)
+
+  // E7: a Root that has not learned the owner's root change signs an
+  // invitation of the old generation; it admits only into the old
+  // generation, never into the Root's current one.
+  run oldGenInviteTest =
+    pairingTest
+      .then(lk(take("a", { ...I, row: "Start", fail: true, s: 2 }))).expect(ok)
+      .then(lk(take("a", { ...I, row: "OpNoBus", op: "knowBus" }))).expect(ok)
+      .then(lk(rootChange("a", 1))).expect(ok)
+      .expect(nodes.get("a").gen == 2 and nodes.get("r").gen == 1 and proj.gen == 2)
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "invite", ik: 2 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(ok)
+      .expect(nodes.get("r").cp.inv.contains(2))
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "takeInvite", ik: 2, v: 10, s: 1 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))).expect(ok)
+      .then(lk(deliver("r", "b", "LinkInit"))).expect(ok)
+      .then(lk(deliver("b", "r", "LinkReply"))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 6))).expect(ok)
+      .then(lk(deliver("r", "b", "BusKeys"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliverX("b", "r", "Get", 4))).expect(ok)
+      .then(lk(deliver("r", "b", "SealClaim"))).expect(ok)
+      .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(deliver("b", "r", "IntroRequest"))).expect(ok)
+      .expect(nodes.get("r").jq.exists(j => j.req.key.dev == "b"))
+      .then(lk(takeWith("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.filter(j => j.req.key.dev == "b").fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL }, ikNext, rcs, named))).expect(ok)
+      .then(lk(take("r", { ...I, row: "KeyResult" }))).expect(ok)
+      .expect(issued.exists(x => x.key.dev == "b" and x.gen == 1))
+      .expect(not(issued.exists(x => x.key.dev == "b" and x.gen >= 2)) and not(proj.pp.get("b1").on))
 }
 
 // The restated steps accept every step of the enrollment model itself.

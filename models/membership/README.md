@@ -17,7 +17,7 @@ abstraction.
 | Root of generation 1 | `r` | the only signer of checkpoints of generation 1 |
 | Verifier | `a` | accepts checkpoints, pages and passports and decides who is a member; may become the Root of a later generation by root change |
 | Member that changes | `b` | the device whose rights change and which is revoked (rules 7, 8, P5); the second node that A7 and P8 relate; in `small` it may also become the Root of a later generation |
-| Adversary | `x` | reorders, drops and replays every record; may be admitted as a member; with `THIEF` holds the root key of generation `THIEF_GEN`; with `STOLEN_RC` signs a second root change record of every later generation |
+| Adversary | `x` | reorders, drops and replays every record; may be admitted as a member; with `THIEF` holds the root key of generation `THIEF_GEN` and signs rights of two values (`TRIGHTS`) and an entry that names a passport of any version up to its own, a revoked entry included; with `STOLEN_RC` signs a second root change record of every later generation |
 
 The Root of generation 1 holds its own passport in slot 1 and signs checkpoint 1 when the bus is
 created. A root change is two events, as Complete is (R-API-2): the root device accepts the record

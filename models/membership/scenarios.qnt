@@ -18,7 +18,10 @@ module scen {
   action ppTo(d: str, g: int, no: int, s: int): bool = deliverPp(d, hist.get((g, no)), s)
   // the thief signs on top of checkpoint (1, bno, bf)
   action thief(bno: int, bf: int, no: int, pno: int, pf: int, s: int, st: int, r: int, ver: int, last: int, dev: str, inv: int): bool =
-    thiefSigns(if (bno == 0) genesis(1, 0) else cpOf(hist, tpool, 1, bno, bf), 1, no, pno, pf, s, st, r, ver, last, dev, 0, inv)
+    thiefV(bno, bf, no, pno, pf, s, st, r, ver, ver, last, dev, inv)
+  // the same, naming a passport of version pver
+  action thiefV(bno: int, bf: int, no: int, pno: int, pf: int, s: int, st: int, r: int, ver: int, pver: int, last: int, dev: str, inv: int): bool =
+    thiefSigns(if (bno == 0) genesis(1, 0) else cpOf(hist, tpool, 1, bno, bf), 1, no, pno, pf, s, st, r, ver, pver, last, dev, 0, inv)
 
   val ok = broken == Set() and not(seen.contains("forkMissedTag"))
   pure def at(n: View, no: int): bool = n.cp.no == no and not(isHalted(n))

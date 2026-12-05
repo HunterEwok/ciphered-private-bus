@@ -39,9 +39,12 @@
 // - The effects of a revocation or of a lost right (erasing keys, marking
 //   channels) belong to the channel model; here they are the entries that
 //   allow them.
-// - Rights and permits have one value each (RIGHTS, PERMS): no guard and no
-//   property here reads their value, and a change of either raises the
-//   version, which is what protects against an old passport.
+// - Rights and permits have one value each for the honest Root (RIGHTS,
+//   PERMS): no guard and no property here reads their value, and a change
+//   of either raises the version, which is what protects against an old
+//   passport. The thief of the root key signs rights of two values
+//   (TRIGHTS), so a thief's change of the rights alone, at the version of
+//   the honest entry, is a different entry (rule 10).
 // - The adversary that holds a stolen recovery key installs its root change
 //   record (variant 2) at the nodes it reaches first; it signs no
 //   checkpoint of that variant here. A node of variant 2 is the adversary's
@@ -149,6 +152,7 @@ module membership {
   // a change of either bumps the version, which is what protects against an
   // old passport. One value each keeps that event without its variants.
   val RIGHTS = Set(1)
+  val TRIGHTS = Set(1, 2)
   val PERMS = Set(0)
   val ALLDEV = DEVICES.union(Set(ADV))
   val NOPP: Pp = { gen: 0, v: 0, slot: 0, ver: 0, dev: "", perm: 0 }
@@ -618,17 +622,19 @@ module membership {
   // ------------------------------------------------------------- adversary
   // A thief of the root key of generation THIEF_GEN signs any checkpoint of it:
   // from any checkpoint it knows, one change of one slot (or none), any
-  // number, previous number and chain, and invitations.
-  action thiefSigns(b: Cp, k: int, no: int, pno: int, pf: int, s: int, st: int, r: int, ver: int, last: int, dev: str, perm: int, inv: int): bool = {
+  // number, previous number and chain, and invitations. The passport an
+  // entry names may be of any version up to the entry's (pver), a revoked
+  // entry included.
+  action thiefSigns(b: Cp, k: int, no: int, pno: int, pf: int, s: int, st: int, r: int, ver: int, pver: int, last: int, dev: str, perm: int, inv: int): bool = {
     val tg = THIEF_GEN
     val tv = rootVar(THIEF_GEN)
-    val e = { st: st, rights: r, ver: ver, last: last, pp: { gen: tg, v: tv, slot: s, ver: ver, dev: dev, perm: perm } }
+    val e = { st: st, rights: r, ver: ver, last: last, pp: { gen: tg, v: tv, slot: s, ver: pver, dev: dev, perm: perm } }
     val c = { gen: tg, v: tv, no: no, f: 2, pno: pno, pf: pf, cnt: max(b.cnt, s),
               tab: if (s == 0) b.tab else b.tab.set(s, e), ch: s, inv: inv, k: k }
     all {
       THIEF, roots.get(tg).on, b.gen == tg, b.v == tv, isIn(hist, tpool, b) or b == genesis(tg, tv),
       1 <= no, no <= MAX_NO, 1 <= k, k <= TK, tpool.get((no, k)) == NOCP, 0 <= pno, pno < no, Set(1, 2).contains(pf), 0 <= s, s <= SLOTS,
-      Set(1, 2).contains(st), RIGHTS.contains(r), 1 <= ver, ver <= MAX_VER, 0 <= last, last <= MAX_NO,
+      Set(1, 2).contains(st), TRIGHTS.contains(r), 1 <= ver, ver <= MAX_VER, 1 <= pver, pver <= ver, 0 <= last, last <= MAX_NO,
       ALLDEV.contains(dev), PERMS.contains(perm), Set(0, 1).contains(inv),
       tpool' = tpool.set((no, k), c),
       nodes' = nodes, roots' = roots, hist' = hist, rcs' = rcs, hps' = hps, broken' = broken,
@@ -706,10 +712,10 @@ module membership {
       THIEF, free != Set(),
       nondet key = free.oneOf() nondet b = bases.oneOf()
       nondet pno = 0.to(key._1 - 1).oneOf() nondet pf = Set(1, 2).oneOf()
-      nondet s = 0.to(SLOTS).oneOf() nondet st = Set(1, 2).oneOf() nondet r = RIGHTS.oneOf()
-      nondet ver = 1.to(MAX_VER).oneOf() nondet last = 0.to(MAX_NO).oneOf() nondet dev = ALLDEV.oneOf()
+      nondet s = 0.to(SLOTS).oneOf() nondet st = Set(1, 2).oneOf() nondet r = TRIGHTS.oneOf()
+      nondet ver = 1.to(MAX_VER).oneOf() nondet pver = 1.to(MAX_VER).oneOf() nondet last = 0.to(MAX_NO).oneOf() nondet dev = ALLDEV.oneOf()
       nondet perm = PERMS.oneOf() nondet inv = Set(0, 1).oneOf()
-      thiefSigns(b, key._2, key._1, pno, pf, s, st, r, ver, last, dev, perm, inv),
+      thiefSigns(b, key._2, key._1, pno, pf, s, st, r, ver, pver, last, dev, perm, inv),
     }
   }
   action stepStealRc = { nondet g = GENS.oneOf() stealRc(g) }

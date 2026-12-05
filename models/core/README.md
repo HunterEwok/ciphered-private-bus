@@ -194,8 +194,11 @@ One script runs one check of one branch for any link: `run-obl.sh` (Linux)
 and `run-obl.ps1` (Windows), with the link, the obligation instance, the
 mode and the branch. Every core variable starts as Apalache's `Gen(G)`; the
 link's own variables hold the ghost state of the small model and the
-projection; the precondition of the mode holds. The modes and the verdict
-each one expects:
+projection; the precondition of the mode holds. Every map of a ghost
+state of a small model starts as a map over its full domain (the domain of
+the model's initial value) with an arbitrary value per key: `Gen(G)` makes a
+function of at most G pairs, which no precondition that names a larger
+domain admits. The modes and the verdict each one expects:
 
 | Mode | Checks | Expected |
 | --- | --- | --- |

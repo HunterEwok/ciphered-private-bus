@@ -33,6 +33,10 @@
 #                 measure (membership only so far)
 # A verdict other than the expected one is reported as such; NOT SHOWN means
 # the check ended without one (see check.log).
+# Every map of a ghost state of a small model is built key by key over its
+# full domain (the domain of the model's initial value): Apalache's Gen(G)
+# makes a function of at most G pairs, which no precondition that names a
+# larger domain admits.
 # Tools: node and npm on PATH, JAVA and APALACHE (jar) in the environment.
 set -u
 MODELS=$(cd "$1" && pwd) || exit 1
@@ -45,22 +49,29 @@ mkdir -p "$W" || exit 1
 # (initial values of the link's own variables, with L as the prefix).
 case $LINK in
   membership) FILE=link_obl_membership.qnt; GEN=make_link_obligations.py; MOD=lobl
-    EXTRA='/\ L_rootMem = Gen(G) /\ L_hpMem = Gen(G) /\ L_nodeMem = Gen(G) /\ L_tMem = Gen(G)
+    EXTRA='/\ L_rootMem = [k \in DOMAIN L_M0S.roots |-> Gen(4)] /\ L_hpMem = Gen(G) /\ L_nodeMem = [k \in DOMAIN L_M0S.nodes |-> Gen(4)]
+  /\ L_tMem = [k \in DOMAIN L_M0S.tpool |-> Gen(4)]
   /\ L_mPrev = L_proj /\ L_mPrev2 = L_mPrev /\ L_mBad = <<>> /\ L_netPrev = P_net /\ L_taken = FALSE' ;;
   channels) FILE=link_obl_channels.qnt; GEN=make_link_ch_obligations.py; MOD=lcobl
-    EXTRA='/\ L_pubMem = Gen(G) /\ L_cBel = {} /\ L_cx = Gen(G) /\ L_gOpen \in BOOLEAN
-  /\ L_cxObs = L_proj /\ L_taken = FALSE' ;;
+    EXTRA='/\ L_pubMem = [k \in DOMAIN L_csInit(FALSE).pubs |-> Gen(G)] /\ L_cBel = {}
+  /\ L_cx = [openCh |-> Gen(G), src |-> Gen(G), srcRet |-> [k \in DOMAIN L_csInit(FALSE).srcRet |-> Gen(G)], toGrant |-> [k \in DOMAIN L_csInit(FALSE).toGrant |-> Gen(G)], atRot |-> [k \in DOMAIN L_csInit(FALSE).atRot |-> Gen(G)], made |-> Gen(G), kidGen |-> [k \in DOMAIN L_csInit(FALSE).kidGen |-> Gen(G)], kidFirst |-> [k \in DOMAIN L_csInit(FALSE).kidFirst |-> Gen(G)], valid |-> [k \in DOMAIN L_csInit(FALSE).valid |-> Gen(G)], rr |-> [k \in DOMAIN L_csInit(FALSE).rr |-> Gen(G)], srcV |-> [k \in DOMAIN L_csInit(FALSE).srcV |-> Gen(G)], rch |-> [k \in DOMAIN L_csInit(FALSE).rch |-> Gen(G)], rrAt |-> [k \in DOMAIN L_csInit(FALSE).rrAt |-> Gen(G)], cfg |-> [k \in DOMAIN L_csInit(FALSE).cfg |-> Gen(G)], addKid |-> [k \in DOMAIN L_csInit(FALSE).addKid |-> Gen(G)], joined |-> [k \in DOMAIN L_csInit(FALSE).joined |-> Gen(G)], pubs |-> [k \in DOMAIN L_csInit(FALSE).pubs |-> Gen(G)], grants |-> [k \in DOMAIN L_csInit(FALSE).grants |-> Gen(G)], reqs |-> [k \in DOMAIN L_csInit(FALSE).reqs |-> Gen(G)], reqFloor |-> [k \in DOMAIN L_csInit(FALSE).reqFloor |-> Gen(G)], rd |-> [k \in DOMAIN L_csInit(FALSE).rd |-> Gen(G)], ret |-> [k \in DOMAIN L_csInit(FALSE).ret |-> Gen(G)]]
+  /\ L_gOpen \in BOOLEAN /\ L_cxObs = L_proj /\ L_taken = FALSE' ;;
   calls) FILE=link_obl_calls.qnt; GEN=make_link_calls_obligations.py; MOD=lkobl
-    EXTRA='/\ L_cx = Gen(G) /\ L_cxObs = L_proj /\ L_taken = FALSE /\ L_act = L_NOACT /\ L_coNet = P_net' ;;
+    EXTRA='/\ L_cx = [slots |-> [k \in DOMAIN L_ksInit.slots |-> Gen(G)], tep |-> Gen(G), issued |-> Gen(G), owner |-> [k \in DOMAIN L_ksInit.owner |-> Gen(G)], nera |-> [k \in DOMAIN L_ksInit.nera |-> Gen(G)], era |-> Gen(G), used |-> [k \in DOMAIN L_ksInit.used |-> Gen(G)], shown |-> [k \in DOMAIN L_ksInit.shown |-> Gen(G)], pp |-> [k \in DOMAIN L_ksInit.pp |-> Gen(G)], valid |-> [k \in DOMAIN L_ksInit.valid |-> Gen(G)], ppv |-> Gen(G), rep |-> [k \in DOMAIN L_ksInit.rep |-> Gen(G)], execd |-> [k \in DOMAIN L_ksInit.execd |-> Gen(G)], cm |-> [k \in DOMAIN L_ksInit.cm |-> Gen(G)], vw |-> [k \in DOMAIN L_ksInit.vw |-> Gen(G)], hev |-> Gen(G), call |-> [k \in DOMAIN L_ksInit.call |-> Gen(G)], body |-> [k \in DOMAIN L_ksInit.body |-> Gen(G)]]
+  /\ L_cxObs = L_proj /\ L_taken = FALSE /\ L_act = L_NOACT /\ L_coNet = P_net' ;;
   relay) FILE=link_obl_relay.qnt; GEN=make_link_relay_obligations.py; MOD=lrobl
-    EXTRA='/\ L_cx = Gen(G) /\ L_cxObs = L_proj.o /\ L_netPre = P_net /\ L_taken = FALSE /\ L_act = L_NOACT /\ L_coNet = P_net' ;;
+    EXTRA='/\ L_cx = [st |-> [k \in DOMAIN L_rsInit.st |-> Gen(G)], hi |-> [k \in DOMAIN L_rsInit.hi |-> Gen(G)], dep |-> [k \in DOMAIN L_rsInit.dep |-> Gen(G)], kg |-> [k \in DOMAIN L_rsInit.kg |-> Gen(G)], fl |-> [k \in DOMAIN L_rsInit.fl |-> Gen(G)], arr |-> Gen(G), conn |-> [k \in DOMAIN L_rsInit.conn |-> Gen(G)], strm |-> [k \in DOMAIN L_rsInit.strm |-> Gen(G)], revoked |-> [k \in DOMAIN L_rsInit.revoked |-> Gen(G)], listed |-> Gen(G), proof |-> [k \in DOMAIN L_rsInit.proof |-> Gen(G)], ev |-> Gen(G), out |-> Gen(G)]
+  /\ L_cxObs = L_proj.o /\ L_netPre = P_net /\ L_taken = FALSE /\ L_act = L_NOACT /\ L_coNet = P_net' ;;
   streams) FILE=link_obl_streams.qnt; GEN=make_link_streams_obligations.py; MOD=lsobl
-    EXTRA='/\ L_cc = Gen(G) /\ L_cl = Gen(G) /\ L_cf = Gen(G)
+    EXTRA='/\ L_cc = [side |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).side |-> Gen(G)], res |-> Gen(G), pend |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).pend |-> Gen(G)], nextK |-> Gen(G), calls |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).calls |-> Gen(G)], done |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).done |-> Gen(G)], replies |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).replies |-> Gen(G)], chunks |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).chunks |-> Gen(G)], lnk |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).lnk |-> Gen(G)], halted |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).halted |-> Gen(G)], gone |-> [k \in DOMAIN L_cxInit(FALSE, FALSE).gone |-> Gen(G)], ev |-> Gen(G), up |-> Gen(G)]
+  /\ L_cl = [lOpen |-> Gen(G), lNext |-> Gen(G), lMarked |-> Gen(G), lSent |-> [k \in DOMAIN L_lxInit(FALSE).lSent |-> Gen(G)], lUsed |-> Gen(G), rHold |-> Gen(G), rHigh |-> Gen(G), rHeld |-> Gen(G), op |-> Gen(G), sl |-> Gen(G)]
+  /\ L_cf = [sPub |-> Gen(G), sHas |-> [k \in DOMAIN L_fxInit.sHas |-> Gen(G)], hPub |-> Gen(G), hHas |-> [k \in DOMAIN L_fxInit.hHas |-> Gen(G)], hReq |-> [k \in DOMAIN L_fxInit.hReq |-> Gen(G)], served |-> Gen(G), fReq |-> [k \in DOMAIN L_fxInit.fReq |-> Gen(G)], fGot |-> [k \in DOMAIN L_fxInit.fGot |-> Gen(G)], fNext |-> Gen(G), fOn |-> Gen(G)]
   /\ L_pc = L_cProjOf(P_nodes) /\ L_pl = L_lProjOf(P_nodes) /\ L_pf = L_fProjOf(P_nodes)
   /\ L_preC \in BOOLEAN /\ L_preL \in BOOLEAN /\ L_preF \in BOOLEAN
   /\ L_taken = FALSE /\ L_gv0 = L_gvOf(P_nodes, P_net) /\ L_act = L_NOACT /\ L_coNet = P_net' ;;
   enrollment) FILE=link_obl_enrollment.qnt; GEN=make_link_enr_obligations.py; MOD=leobl
-    EXTRA='/\ L_ePrev = Gen(G) /\ L_ePrev2 = L_ePrev /\ L_ropPrev = Gen(G) /\ L_madeMem = Gen(G) /\ L_repPrev = Gen(G)
+    EXTRA='/\ L_ePrev = [gen |-> Gen(G), ep |-> Gen(G), ikNext |-> Gen(G), iks |-> [k \in DOMAIN L_E0.iks |-> Gen(G)], codeAt |-> [k \in DOMAIN L_E0.codeAt |-> Gen(G)], dv |-> [k \in DOMAIN L_E0.dv |-> Gen(G)], sent |-> [k \in DOMAIN L_E0.sent |-> Gen(G)], rq |-> [k \in DOMAIN L_E0.rq |-> Gen(G)], pp |-> [k \in DOMAIN L_E0.pp |-> Gen(G)]]
+  /\ L_ePrev2 = L_ePrev /\ L_ropPrev = Gen(G) /\ L_madeMem = Gen(G) /\ L_repPrev = Gen(G)
   /\ L_taken = FALSE' ;;
   core) FILE=core_obl.qnt; GEN=make_core_obligations.py; MOD=cobl
     EXTRA='/\ L_pre = FALSE' ;;

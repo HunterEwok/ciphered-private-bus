@@ -335,8 +335,8 @@ def generate():
     adm = 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))'
     assert copies.count(adm) == 1
     copies4 = copies.replace(adm, 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 }))')
-    mon3 = '  val DMAP = Map("a" -> 1, "b" -> 2)\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
-    mon4 = '  val DMAP = Map("a" -> 1, "b" -> 2, "c" -> 3)\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
+    mon3 = '  val DMAP = Map("a" -> 1, "b" -> 2)\n  val L_QM = 2\n  val L_QB = 3\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
+    mon4 = '  val DMAP = Map("a" -> 1, "b" -> 2, "c" -> 3)\n  val L_QM = 2\n  val L_QB = 4\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
     head = HEAD + mon3
     four = FOUR.replace("%COPIES%", mon4 + copies4)
     text = head + copies + "\n" + TAIL + four

@@ -8,7 +8,13 @@ The scenario `linked` is copied from scenarios.qnt unchanged. The core runs
 at the scenario sizes with three units of credit per direction
 (MAX_CH = 3), the least at which a sender can hold more credit than its
 receiver granted.
-Run with --check to verify that the file is up to date.
+Every step of a scenario goes through the monitor of link_streams_mon.txt.
+The three parts of the streams model share no variable, so each has its
+own restated steps, observation, projection and belief set: call streams
+between the commander r and the target a, the live stream of a's channel
+at a and at the reader r, and the stored stream at a, at its holder (here
+a itself) and at the reader r. Run with --check to verify that the file
+is up to date.
 """
 
 import sys
@@ -47,6 +53,9 @@ TAIL = '''
       .then(deliver("r", "a", "Call"))
       .then(deliver("a", "r", "Reply"))
       .expect(nodes.get("r").cs.size() == 1 and nodes.get("a").cs.size() == 1)
+
+  // the streams model follows the core up to the stream both ways
+  run streamedLinkedTest = streamed.expect(streamsAll)
 
   // S3 (R-STR-2, R-STR-4, P14): a credit chunk replayed by the network adds
   // nothing; the sender holds only the credit its receiver granted, so an
@@ -150,6 +159,8 @@ TAIL = '''
       .then(take("r", { ...I, row: "OpMember", op: "fetch", peer: "a", v: 1 }))
       .expect(nodes.get("r").ft.size() == 1)
 
+  run fetchingLinkedTest = fetching.expect(streamsAll)
+
   // T3 (R-STR-12): the answer that a holder does not hold a chunk ends only
   // that request, not the fetch. a publishes 2 at depth 1, which pushes 1
   // out of its own window (r has not seen 2 and still retains 1); a then
@@ -176,11 +187,51 @@ module lstr_scenarios { import lstr_scen(MUT = "none").* from "./link_streams" }
 '''
 
 
+MON = (HERE / "link_streams_mon.txt").read_text()
+# the roles of the monitor: commander and target of the call streams, the
+# live reader, the holder and the reader of the stored stream (the source
+# a is its own holder in this instance), and the sizes of the streams model
+ROLES = '''  val R_CMD = "r"
+  val R_TGT = "a"
+  val R_RDR = "r"
+  val R_HLD = "a"
+  val R_FRD = "r"
+  val L_MAX_ST = 2
+  val L_MAX_CALLS = 2
+  val L_MAX_EV = 3
+  val L_WIN = 2
+  val L_DEPTH = 3
+  val L_FDEPTH = 12
+  val L_MAX_CH = 3
+
+'''
+
+
 def generate():
     s = SCEN.read_text()
     start = s.index("  run linked =")
     end = s.index("\n\n", start)
-    return HEAD + s[start:end] + "\n" + TAIL
+    text = HEAD + ROLES + MON + "\n" + s[start:end] + "\n" + TAIL
+    text = text.replace("\n    init\n", "\n    linkInitAction\n")
+    return linked_steps(text)
+
+
+def linked_steps(text):
+    # every step of a run goes through the monitor: the argument of each
+    # .then( is wrapped in lk(...)
+    out, i = [], 0
+    while True:
+        j = text.find(".then(", i)
+        if j < 0:
+            out.append(text[i:])
+            return "".join(out)
+        k, depth = j + 6, 1
+        while depth:
+            depth += {"(": 1, ")": -1}.get(text[k], 0)
+            k += 1
+        arg = linked_steps(text[j + 6:k - 1])
+        out.append(text[i:j] + ".then(" + (arg if arg.startswith("lk(") else "lk(" + arg + ")") + ")")
+        i = k
 
 
 if __name__ == "__main__":

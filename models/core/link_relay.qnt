@@ -14,11 +14,13 @@ module lrel_scen {
   val I = NOIN
 
   val DMAP = Map("a" -> 1, "b" -> 2)
+  val L_QM = 2
+  val L_QB = 3
   val L_MAX_ARR = 12
   val L_DEPTH = 3
 
   // ------------------------------------------------------------ the relay model
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = QM, BUS_BYTES = QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
 
   // What the relay sends, as the link observes it: a grant ("g", channel,
   // reader), publications of a channel ("p", channel, reader), or a frame
@@ -243,6 +245,47 @@ module lrel_scen {
   pure def rSearch(xs: Set[RS], t: RT): Set[RS] =
     1.to(L_DEPTH).fold(xs, (s, i) => rToward(s, t)).filter(y => rMatch(y, t))
 
+  // The one-step obligations (step 2) cannot search: from a relay state x
+  // and the projection t of the core state after a step, `rCanon` applies
+  // the relay steps in a fixed order of stages, and the obligation is that
+  // one of its results shows t. A stage keeps its input and adds every
+  // result of one step of its kind that brings the observation closer to
+  // t. The order: each device's link and revocation, the relay's own
+  // removal or reboot, the objects stored (and the stop of a source), what
+  // is served to each device, then what is forwarded. The monitor checks in
+  // the scenarios that the fixed order finds what the search finds
+  // (`linkRelayFixed`).
+  pure def rStage(xs: Set[RS], t: RT, f: (RS) => Set[RS]): Set[RS] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = rDist(x, t)
+      if (dx == 0) acc else acc.union(f(x).filter(y => rDist(y, t) < dx))
+    }))
+  pure def gLink(x: RS, t: RT, y: int): Set[RS] = rRevoke(x, y).union(rDown(x, y)).union(rHello(x, y, t.o.strm.get(y)))
+  pure def gRelay(x: RS): Set[RS] = rUnlist(x).union(rReboot(x))
+  pure def gStore(x: RS, t: RT): Set[RS] =
+    val a = rObs(x)
+    val chans = R::CHS.filter(c => a.hi.get(c) != t.o.hi.get(c) or a.fl.get(c) != t.o.fl.get(c) or a.dep.get(c) != t.o.dep.get(c))
+    t.o.objs.exclude(a.objs).fold(Set(), (s, o) =>
+        if (o.key._1 == "p") s.union(rPub(x, o.key._2, o.key._3, o.depth, o.size, o.gen))
+        else if (o.key._1 == "g") s.union(rGrant(x, o.key._2, o.key._3, o.gen, o.floor, o.nonce, o.com))
+        else if (o.key._1 == "q") s.union(rReq(x, o.key._2, o.key._3, o.nonce))
+        else s.union(rJoin(x, o.key._2, o.key._3)))
+      .union(chans.fold(Set(), (s, c) => s.union(tuples(R::NOS, R::DEPTHS, R::SIZES, R::GENS).fold(Set(), (u, p) =>
+        u.union(rPub(x, c, p._1, p._2, p._3, p._4))))))
+      .union(R::IDX.fold(Set(), (s, i) => if (R::isGrant(x.st.get(i), x.st.get(i).key._2))
+        s.union(rGrant(x, x.st.get(i).key._2, x.st.get(i).key._3, x.st.get(i).gen, x.st.get(i).floor, x.st.get(i).nonce, 3 - x.st.get(i).com))
+        else s))
+  pure def gFwd(x: RS, t: RT): Set[RS] =
+    t.sent.exclude(x.out).fold(Set(), (s, f) =>
+      if (f.k == "f") R::DEVS.fold(s, (u, l) => u.union(rForward(x, l, f.a, f.b, f.chunk, f.ch, f.uns))) else s)
+  pure def rCanon(x: RS, t: RT): Set[RS] =
+    val s1 = R::DEVS.fold(Set(x), (xs, y) => rStage(xs, t, z => gLink(z, t, y)))
+    val s2 = rStage(s1, t, z => gRelay(z))
+    val s3 = rStage(s2, t, z => gStore(z, t))
+    val s4 = R::DEVS.fold(s3, (xs, y) => rStage(xs, t, z => rServe(z, y)))
+    rStage(s4, t, z => gFwd(z, t)).filter(y => rMatch(y, t))
+  pure def rFixedOk(x: RS, t: RT): bool = rMatch(x, t) or rCanon(x, t) != Set()
+
   // ------------------------------------------------- the monitor
   // `rBel` holds the relay states that agree with the previous core state
   // (empty before the link starts); `netPre` the frames present then.
@@ -257,11 +300,15 @@ module lrel_scen {
   def rBelNow: Set[RS] =
     if (rStarted) rNext(rBel, rproj) else if (rsetup) rSearch(Set(rsInit), rproj) else Set()
   val linkRelay = (not(rStarted) and not(rsetup)) or rBelNow != Set()
-  // whether the monitor failed at an earlier step of a scenario
+  // the fixed order finds a successor from some state of the set
+  val linkRelayFixed = not(rStarted) or rBelNow == Set() or rBel.exists(x => rFixedOk({ ...x, out: Set() }, rproj))
+  // whether the monitor, or the fixed order, failed at an earlier step of a
+  // scenario
   var rMiss: bool
-  val relayAll = not(rMiss) and linkRelay
+  val relayAll = not(rMiss) and linkRelay and linkRelayFixed
   action linkInitAction = all { init, rBel' = Set(), netPre' = Set(), rMiss' = false }
-  action lk(a: bool): bool = all { a, rBel' = { val b = rBelNow if (b == Set()) rBel else b }, netPre' = net, rMiss' = (rMiss or not(linkRelay)) }
+  action lk(a: bool): bool = all { a, rBel' = { val b = rBelNow if (b == Set()) rBel else b }, netPre' = net,
+                                   rMiss' = (rMiss or not(linkRelay) or not(linkRelayFixed)) }
 
   run linked =
     linkInitAction
@@ -455,11 +502,13 @@ module lrel4_scen {
   val I = NOIN
 
   val DMAP = Map("a" -> 1, "b" -> 2, "c" -> 3)
+  val L_QM = 2
+  val L_QB = 4
   val L_MAX_ARR = 12
   val L_DEPTH = 3
 
   // ------------------------------------------------------------ the relay model
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = QM, BUS_BYTES = QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
 
   // What the relay sends, as the link observes it: a grant ("g", channel,
   // reader), publications of a channel ("p", channel, reader), or a frame
@@ -684,6 +733,47 @@ module lrel4_scen {
   pure def rSearch(xs: Set[RS], t: RT): Set[RS] =
     1.to(L_DEPTH).fold(xs, (s, i) => rToward(s, t)).filter(y => rMatch(y, t))
 
+  // The one-step obligations (step 2) cannot search: from a relay state x
+  // and the projection t of the core state after a step, `rCanon` applies
+  // the relay steps in a fixed order of stages, and the obligation is that
+  // one of its results shows t. A stage keeps its input and adds every
+  // result of one step of its kind that brings the observation closer to
+  // t. The order: each device's link and revocation, the relay's own
+  // removal or reboot, the objects stored (and the stop of a source), what
+  // is served to each device, then what is forwarded. The monitor checks in
+  // the scenarios that the fixed order finds what the search finds
+  // (`linkRelayFixed`).
+  pure def rStage(xs: Set[RS], t: RT, f: (RS) => Set[RS]): Set[RS] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = rDist(x, t)
+      if (dx == 0) acc else acc.union(f(x).filter(y => rDist(y, t) < dx))
+    }))
+  pure def gLink(x: RS, t: RT, y: int): Set[RS] = rRevoke(x, y).union(rDown(x, y)).union(rHello(x, y, t.o.strm.get(y)))
+  pure def gRelay(x: RS): Set[RS] = rUnlist(x).union(rReboot(x))
+  pure def gStore(x: RS, t: RT): Set[RS] =
+    val a = rObs(x)
+    val chans = R::CHS.filter(c => a.hi.get(c) != t.o.hi.get(c) or a.fl.get(c) != t.o.fl.get(c) or a.dep.get(c) != t.o.dep.get(c))
+    t.o.objs.exclude(a.objs).fold(Set(), (s, o) =>
+        if (o.key._1 == "p") s.union(rPub(x, o.key._2, o.key._3, o.depth, o.size, o.gen))
+        else if (o.key._1 == "g") s.union(rGrant(x, o.key._2, o.key._3, o.gen, o.floor, o.nonce, o.com))
+        else if (o.key._1 == "q") s.union(rReq(x, o.key._2, o.key._3, o.nonce))
+        else s.union(rJoin(x, o.key._2, o.key._3)))
+      .union(chans.fold(Set(), (s, c) => s.union(tuples(R::NOS, R::DEPTHS, R::SIZES, R::GENS).fold(Set(), (u, p) =>
+        u.union(rPub(x, c, p._1, p._2, p._3, p._4))))))
+      .union(R::IDX.fold(Set(), (s, i) => if (R::isGrant(x.st.get(i), x.st.get(i).key._2))
+        s.union(rGrant(x, x.st.get(i).key._2, x.st.get(i).key._3, x.st.get(i).gen, x.st.get(i).floor, x.st.get(i).nonce, 3 - x.st.get(i).com))
+        else s))
+  pure def gFwd(x: RS, t: RT): Set[RS] =
+    t.sent.exclude(x.out).fold(Set(), (s, f) =>
+      if (f.k == "f") R::DEVS.fold(s, (u, l) => u.union(rForward(x, l, f.a, f.b, f.chunk, f.ch, f.uns))) else s)
+  pure def rCanon(x: RS, t: RT): Set[RS] =
+    val s1 = R::DEVS.fold(Set(x), (xs, y) => rStage(xs, t, z => gLink(z, t, y)))
+    val s2 = rStage(s1, t, z => gRelay(z))
+    val s3 = rStage(s2, t, z => gStore(z, t))
+    val s4 = R::DEVS.fold(s3, (xs, y) => rStage(xs, t, z => rServe(z, y)))
+    rStage(s4, t, z => gFwd(z, t)).filter(y => rMatch(y, t))
+  pure def rFixedOk(x: RS, t: RT): bool = rMatch(x, t) or rCanon(x, t) != Set()
+
   // ------------------------------------------------- the monitor
   // `rBel` holds the relay states that agree with the previous core state
   // (empty before the link starts); `netPre` the frames present then.
@@ -698,11 +788,15 @@ module lrel4_scen {
   def rBelNow: Set[RS] =
     if (rStarted) rNext(rBel, rproj) else if (rsetup) rSearch(Set(rsInit), rproj) else Set()
   val linkRelay = (not(rStarted) and not(rsetup)) or rBelNow != Set()
-  // whether the monitor failed at an earlier step of a scenario
+  // the fixed order finds a successor from some state of the set
+  val linkRelayFixed = not(rStarted) or rBelNow == Set() or rBel.exists(x => rFixedOk({ ...x, out: Set() }, rproj))
+  // whether the monitor, or the fixed order, failed at an earlier step of a
+  // scenario
   var rMiss: bool
-  val relayAll = not(rMiss) and linkRelay
+  val relayAll = not(rMiss) and linkRelay and linkRelayFixed
   action linkInitAction = all { init, rBel' = Set(), netPre' = Set(), rMiss' = false }
-  action lk(a: bool): bool = all { a, rBel' = { val b = rBelNow if (b == Set()) rBel else b }, netPre' = net, rMiss' = (rMiss or not(linkRelay)) }
+  action lk(a: bool): bool = all { a, rBel' = { val b = rBelNow if (b == Set()) rBel else b }, netPre' = net,
+                                   rMiss' = (rMiss or not(linkRelay) or not(linkRelayFixed)) }
 
   run linked =
     linkInitAction

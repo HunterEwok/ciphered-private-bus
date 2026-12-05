@@ -93,7 +93,9 @@
     "thief": {
       "instances": [
         "thief_ind",
-        "thief_small_ind"
+        "thief_small_ind",
+        "link_ind",
+        "link6_ind"
       ],
       "steps": [
         "stepAdmit",

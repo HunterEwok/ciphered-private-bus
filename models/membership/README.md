@@ -166,6 +166,11 @@ order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopy
     by rule 10', and a Root stopped by rule 0 with at most its proof checkpoint. A10 is not
     claimed under the thief, since protection against a compromised root is a non-goal; there
     `Progress` holds trivially.
+  - For the link to the core model: its obligation instance `obl_tiny` imports membership at the
+    constants of `tiny_ind`; `link_ind` is the same size with the thief of generation 1 and a stolen
+    recovery key, for the core branches only the thief enables; `link6_ind` has six nodes (two
+    instances of each device, core `MAX_INC` 2), versions 1..4 and four thief checkpoints per number,
+    as the link instance `link_thief`. Both are in `inductive.thief`.
 - `convergence` (A7) is checked by the simulator only and is not part of the inductive
   invariant; with the thief it is not claimed (N4).
 - State: every checkpoint record exists once, in the honest history or in the thief's pool; a

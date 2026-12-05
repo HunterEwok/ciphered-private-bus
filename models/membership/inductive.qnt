@@ -23,6 +23,11 @@
 // protection against a compromised root is a non-goal (Section 1); so
 // `Progress` is stated for the instances without the thief.
 module inductive {
+  const I_DEVICES: Set[str]
+  const I_ROOT1: str
+  const I_ROOTS: Set[str]
+  const I_SLOTS: int
+  const I_MAX_VER: int
   const I_MAX_GEN: int
   const I_MAX_NO: int
   const I_STOLEN_RC: bool
@@ -30,8 +35,8 @@ module inductive {
   const I_THIEF_GEN: int
   const I_TK: int
   const I_MUTANT: str
-  import membership(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "b"),
-                    MAX_GEN = I_MAX_GEN, MAX_NO = I_MAX_NO, SLOTS = 4, PAGE = 2, MAX_VER = 3, TK = I_TK,
+  import membership(DEVICES = I_DEVICES, ADV = "x", ROOT1 = I_ROOT1, ROOTS = I_ROOTS,
+                    MAX_GEN = I_MAX_GEN, MAX_NO = I_MAX_NO, SLOTS = I_SLOTS, PAGE = 2, MAX_VER = I_MAX_VER, TK = I_TK,
                     THIEF = I_THIEF, STOLEN_RC = I_STOLEN_RC, THIEF_GEN = I_THIEF_GEN, MUTANT = I_MUTANT, TRACK = false).* from "./membership"
 
   // ------------------------------------------------------------ bounded types
@@ -290,9 +295,6 @@ module inductive {
       if (n.tgt != l) rank(onCheckpoint(n, l).n, l) < rank(n, l)
       else lacking(n).exists(k => rank(onPage(n, pageOf(l, k)).n, l) < rank(n, l)))
   }
-  val PrA = progressOf("a")
-  val PrB = progressOf("b")
-  val PrR = progressOf("r")
 
   // ------------------------------------------- an arbitrary state of IndInv
   // Built from per-key choices rather than picked from powersets of records
@@ -433,41 +435,60 @@ module inductive {
 
 // Probe: a page that arrives is not staged; "IndInv implies Progress" must fail.
 module probe_page_lost_ind {
-  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "page_lost").* from "./inductive"
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "page_lost").* from "./inductive"
 }
 
 // The size of tiny: two generations, three numbers.
 module tiny_ind {
-  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "none").* from "./inductive"
 }
 
 // The agreed size (README): three generations, numbers 0..4, four slots in
 // pages of two, versions 1..3, a stolen recovery key.
 module small_ind {
-  import inductive(I_MAX_GEN = 3, I_MAX_NO = 4, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 3, I_MAX_NO = 4, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "none").* from "./inductive"
 }
 
 // Probe: a checkpoint accepted by rule 3 that completes the target's pages
 // does not accept the target; IndInv must fail after one delivery.
 module probe_no_complete_ind {
-  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "no_complete").* from "./inductive"
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "no_complete").* from "./inductive"
 }
 
 // Probe: a target whose pages the node already holds is not accepted when
 // it is set (amendment 5); IndInv must fail after one delivery.
 module probe_equal_wait_ind {
-  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "equal_wait").* from "./inductive"
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = false, I_THIEF_GEN = 1, I_TK = 1, I_MUTANT = "equal_wait").* from "./inductive"
 }
 
 // The thief of the root key of generation 1, at the size of the instance
 // `thief`: two generations, three numbers, two thief checkpoints per number.
 module thief_ind {
-  import inductive(I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = false, I_THIEF = true, I_THIEF_GEN = 1, I_TK = 2, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = false, I_THIEF = true, I_THIEF_GEN = 1, I_TK = 2, I_MUTANT = "none").* from "./inductive"
 }
 
 // The thief of the root key of generation 2, whose first checkpoint comes
 // after the root change, with a stolen recovery key, at the size of the
 // instance `thief_small`.
 module thief_small_ind {
-  import inductive(I_MAX_GEN = 3, I_MAX_NO = 4, I_STOLEN_RC = true, I_THIEF = true, I_THIEF_GEN = 2, I_TK = 2, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 3, I_MAX_NO = 4, I_STOLEN_RC = true, I_THIEF = true, I_THIEF_GEN = 2, I_TK = 2, I_MUTANT = "none").* from "./inductive"
+}
+
+// The membership side of the link to the core model (core/link_obl_membership).
+// The obligation instance `obl_tiny` imports membership at the constants of
+// `tiny_ind` (devices r, a, b; two generations; numbers 0..3; four slots;
+// versions 1..3; one thief checkpoint per number; no thief), so `tiny_ind`
+// is its inductive instance as it stands. The branches of the core that only
+// the thief enables (its checkpoints, pages, passports, halt proofs and the
+// root change it signs) need the same size with the thief of generation 1 and
+// a stolen recovery key, as the link passes them: `link_ind`.
+module link_ind {
+  import inductive(I_DEVICES = Set("r", "a", "b"), I_ROOT1 = "r", I_ROOTS = Set("a", "b"), I_SLOTS = 4, I_MAX_VER = 3, I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = true, I_THIEF_GEN = 1, I_TK = 2, I_MUTANT = "none").* from "./inductive"
+}
+
+// The link at two instances of every device (core MAX_INC 2): six membership
+// nodes, as the link instance `link_thief` names them, with its versions 1..4
+// and four thief checkpoints per number.
+module link6_ind {
+  import inductive(I_DEVICES = Set("r1", "r2", "a1", "a2", "b1", "b2"), I_ROOT1 = "r1", I_ROOTS = Set("a1", "a2"), I_SLOTS = 4, I_MAX_VER = 4, I_MAX_GEN = 2, I_MAX_NO = 3, I_STOLEN_RC = true, I_THIEF = true, I_THIEF_GEN = 1, I_TK = 4, I_MUTANT = "none").* from "./inductive"
 }

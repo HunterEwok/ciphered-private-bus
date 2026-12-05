@@ -44,8 +44,14 @@ function Job([string]$Link, [string]$Inst, [string]$Mode, [string]$B, [int]$G) {
     if ($v) { return $v }
     Add-Content -Path $Q -Value ("=== {0} {1} {2} {3} G={4} start {5}" -f $Link, $Inst, $B, $Mode, $G, (Get-Date -Format "yyyy-MM-dd HH:mm"))
     $script = Join-Path $CoreDir "run-obl.ps1"
-    & powershell -NoProfile -ExecutionPolicy Bypass -File $script -RunDir (Join-Path $WorkDir $name) -Java $Java -QuintHome $QuintHome `
-        -Link $Link -Instance $Inst -Mode $Mode -Branch $B -G $G -Share $Share *> $out
+    # Windows PowerShell 5.1 turns any stderr line of a redirected native
+    # command (an npm warning) into a terminating error under "Stop": the
+    # job's own output decides, so stderr is only written to the file.
+    $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $script -RunDir (Join-Path $WorkDir $name) -Java $Java -QuintHome $QuintHome `
+            -Link $Link -Instance $Inst -Mode $Mode -Branch $B -G $G -Share $Share *> $out
+    } finally { $ErrorActionPreference = $saved }
     $v = Verdict $out
     if (-not $v) { $v = "NOT SHOWN"; Add-Content -Path $out -Value "VERDICT NOT SHOWN (no verdict line)" }
     $stats = Select-String -Path $out -Pattern 'check rc=' | Select-Object -Last 1

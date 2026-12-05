@@ -106,7 +106,8 @@ $lockMark = Join-Path $ModelsDir "node_modules\.package-lock.sha256"
 if (-not (Test-Path $quint) -or -not (Test-Path $lockMark) -or (Get-Content $lockMark -Raw).Trim() -ne $lockHash) {
     Say "Installing Quint from models/package-lock.json"
     Push-Location $ModelsDir
-    try { & npm ci --ignore-scripts | Out-Host } finally { Pop-Location }
+    $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { & npm ci --ignore-scripts 2>&1 | Out-Host } finally { $ErrorActionPreference = $saved; Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
     Set-Content -Path $lockMark -Value $lockHash
 }

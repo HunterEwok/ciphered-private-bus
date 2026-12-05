@@ -114,7 +114,7 @@ module lrobl {
     coProp(p, actStep(d, n, br), o.n, o.f.filter(f => f.src == d), o.tags)
 
   // ------------------------------------------------------------ the relay model
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, STEP_MONITORS = false, MUTANT = "none") as R from "../relay/relay"
 
   // What the relay sends, as the link observes it: a grant ("g", channel,
   // reader), publications of a channel ("p", channel, reader), or a frame
@@ -392,7 +392,10 @@ module lrobl {
   // The preconditions (conjoined by the run script's initial predicate):
   // the link has started and the ghost state shows the projection; or the
   // link has not started.
-  val oblPre = setup and rObs(cx) == proj.o
+  // the ghost state also satisfies the inductive invariant of the small
+  // model at the link's size (link_ind of models/relay)
+  import inductive(I_MEMBER_BYTES = L_QM, I_BUS_BYTES = L_QB, I_MAX_ARR = L_MAX_ARR, I_MAX_EV = 2, I_MUTANT = "none") as I from "../relay/inductive"
+  val oblPre = setup and rObs(cx) == proj.o and I::indInvOf(cx.st, cx.hi, cx.dep, cx.kg, cx.fl, cx.arr, cx.conn, cx.strm, cx.revoked, cx.listed, cx.proof, cx.ev, Set(), Set())
   val oblPreStart = not(setup)
   action auxStep = all { cx' = cx, cxObs' = proj.o, netPre' = net, taken' = true, coNet' = net }
   // the initial state of the compiled module (the run script replaces it)

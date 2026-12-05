@@ -82,7 +82,10 @@ TAIL_HEAD = '''  // ------------------------------------------------ the obligat
   // The preconditions (conjoined by the run script's initial predicate):
   // the link has started and the ghost state shows the projection; or the
   // link has not started.
-  val oblPre = setup and rObs(cx) == proj.o
+  // the ghost state also satisfies the inductive invariant of the small
+  // model at the link's size (link_ind of models/relay)
+  import inductive(I_MEMBER_BYTES = L_QM, I_BUS_BYTES = L_QB, I_MAX_ARR = L_MAX_ARR, I_MAX_EV = 2, I_MUTANT = "none") as I from "../relay/inductive"
+  val oblPre = setup and rObs(cx) == proj.o and I::indInvOf(cx.st, cx.hi, cx.dep, cx.kg, cx.fl, cx.arr, cx.conn, cx.strm, cx.revoked, cx.listed, cx.proof, cx.ev, Set(), Set())
   val oblPreStart = not(setup)
   action auxStep = all { cx' = cx, cxObs' = proj.o, netPre' = net, taken' = true, coNet' = net }
   // the initial state of the compiled module (the run script replaces it)
@@ -101,7 +104,10 @@ def generate():
     src = SRC.read_text()
     a = src.index("module lrel4_scen {")
     body = src[a:src.index("  // ------------------------------------------------- the monitor", a)]
-    for old, new in ((CORE_SCEN, CORE_OBL), (ROOTS_SCEN, ROOTS_OBL), (TRACK_SCEN, TRACK_OBL)):
+    # the relay's eviction monitors stay out of its step, as in its inductive
+    # proof, where QuotaLemma proves them (models/relay/inductive.qnt)
+    mons = ("STEP_MONITORS = true", "STEP_MONITORS = false")
+    for old, new in ((CORE_SCEN, CORE_OBL), (ROOTS_SCEN, ROOTS_OBL), (TRACK_SCEN, TRACK_OBL), mons):
         assert body.count(old) == 1, old
         body = body.replace(old, new)
     out = [TOP, body.replace("module lrel4_scen {", "module lrobl {"), TAIL_HEAD, obl_vars(), recorded()]

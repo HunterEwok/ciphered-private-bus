@@ -14,11 +14,12 @@ module inductive {
   const I_MAX_ST: int
   const I_MAX_CALLS: int
   const I_MAX_NO: int
+  const I_MAX_CR: int
   const I_MAX_EV: int
   const I_CNT: int
   const I_WIN: int
   const I_MUTANT: str
-  import streams(MAX_ST = I_MAX_ST, MAX_CALLS = I_MAX_CALLS, MAX_NO = I_MAX_NO, MAX_CR = 2, MAX_EV = I_MAX_EV,
+  import streams(MAX_ST = I_MAX_ST, MAX_CALLS = I_MAX_CALLS, MAX_NO = I_MAX_NO, MAX_CR = I_MAX_CR, MAX_EV = I_MAX_EV,
                  CNT = I_CNT, WIN = I_WIN, MUTANT = I_MUTANT).* from "./streams"
 
   val NEXTS = 1.to(MAX_NO + 1)
@@ -202,6 +203,10 @@ module inductive {
   }
 }
 
-module tiny_ind { import inductive(I_MAX_ST = 1, I_MAX_CALLS = 2, I_MAX_NO = 3, I_MAX_EV = 2, I_CNT = 2, I_WIN = 1, I_MUTANT = "none").* from "./inductive" }
-module small_ind { import inductive(I_MAX_ST = 2, I_MAX_CALLS = 3, I_MAX_NO = 4, I_MAX_EV = 3, I_CNT = 3, I_WIN = 2, I_MUTANT = "none").* from "./inductive" }
-module probe_strict_limit_ind { import inductive(I_MAX_ST = 1, I_MAX_CALLS = 2, I_MAX_NO = 3, I_MAX_EV = 2, I_CNT = 2, I_WIN = 1, I_MUTANT = "strict_limit").* from "./inductive" }
+module tiny_ind { import inductive(I_MAX_ST = 1, I_MAX_CALLS = 2, I_MAX_NO = 3, I_MAX_CR = 2, I_MAX_EV = 2, I_CNT = 2, I_WIN = 1, I_MUTANT = "none").* from "./inductive" }
+module small_ind { import inductive(I_MAX_ST = 2, I_MAX_CALLS = 3, I_MAX_NO = 4, I_MAX_CR = 2, I_MAX_EV = 3, I_CNT = 3, I_WIN = 2, I_MUTANT = "none").* from "./inductive" }
+module probe_strict_limit_ind { import inductive(I_MAX_ST = 1, I_MAX_CALLS = 2, I_MAX_NO = 3, I_MAX_CR = 2, I_MAX_EV = 2, I_CNT = 2, I_WIN = 1, I_MUTANT = "strict_limit").* from "./inductive" }
+
+// The size of the link to the core model (core/link_streams.qnt, link_obl_streams.qnt):
+// two streams, two calls, numbers up to 4, three credits, three events, count 3, window 2.
+module link_ind { import inductive(I_MAX_ST = 2, I_MAX_CALLS = 2, I_MAX_NO = 4, I_MAX_CR = 3, I_MAX_EV = 3, I_CNT = 3, I_WIN = 2, I_MUTANT = "none").* from "./inductive" }

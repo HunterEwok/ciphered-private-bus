@@ -111,7 +111,7 @@ module lrel_scen {
     coProp(p, actStep(d, n, br), o.n, o.f.filter(f => f.src == d), o.tags)
 
   // ------------------------------------------------------------ the relay model
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, STEP_MONITORS = true, MUTANT = "none") as R from "../relay/relay"
 
   // What the relay sends, as the link observes it: a grant ("g", channel,
   // reader), publications of a channel ("p", channel, reader), or a frame
@@ -703,7 +703,7 @@ module lrel4_scen {
     coProp(p, actStep(d, n, br), o.n, o.f.filter(f => f.src == d), o.tags)
 
   // ------------------------------------------------------------ the relay model
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = L_QM, BUS_BYTES = L_QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, STEP_MONITORS = true, MUTANT = "none") as R from "../relay/relay"
 
   // What the relay sends, as the link observes it: a grant ("g", channel,
   // reader), publications of a channel ("p", channel, reader), or a frame

@@ -117,7 +117,10 @@ module lkobl {
 
   // ------------------------------------------------------------ the calls model
   import calls(MAX_NONCE = 3, MAX_EP = 2, RETAIN = 1, MAX_CALLS = C_MAX_CALLS, MAX_RESETS = C_MAX_RESETS, MAX_HEV = C_MAX_HEV,
-               MAX_PP = C_MAX_PP, MUTANT = "none") as K from "../calls/calls"
+               MAX_PP = C_MAX_PP,
+               PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> if (C_RNAME == "r") 0 else 1, ("r", 2) -> 0,
+                         ("x", 1) -> 0, ("x", 2) -> 0),
+               MUTANT = "none") as K from "../calls/calls"
 
   // The state of the calls model as a record.
   type KS = {
@@ -410,7 +413,10 @@ module lkobl {
   // The preconditions (conjoined by the run script's initial predicate):
   // the link has started and the ghost state shows the projection; or the
   // link has not started.
-  val oblPre = setup and kObs(cx) == proj
+  // the ghost state also satisfies the inductive invariant of the small
+  // model at the link's size (link_named_ind / link_unnamed_ind of models/calls)
+  import inductive(I_MAX_NONCE = 3, I_MAX_EP = 2, I_RETAIN = 1, I_MAX_RESETS = C_MAX_RESETS, I_PP0 = C_PP0, I_MUTANT = "none") as I from "../calls/inductive"
+  val oblPre = setup and kObs(cx) == proj and I::indInvOf(cx.slots, cx.tep, cx.issued, cx.owner, cx.nera, cx.era, cx.used, cx.shown, cx.pp, cx.valid, cx.ppv, cx.rep, cx.execd, cx.cm, cx.vw, cx.hev, cx.call, cx.body, Set(), Set())
   val oblPreStart = not(setup)
   action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, coNet' = net }
   // the initial state of the compiled module (the run script replaces it)

@@ -426,10 +426,11 @@ module lcobl {
   // core does not read it; link_channels.qnt fixes it per instance)
   var gOpen: bool
   // The precondition (conjoined by the run script's initial predicate):
-  // the ghost state shows the projection. The channels inductive invariant
-  // at the link instance (link_ind of models/channels) is added here once
-  // it is proven.
-  val oblPre = obsOf(cx) == proj
+  // the ghost state shows the projection;
+  // the ghost state also satisfies the inductive invariant of the small
+  // model at the link's size (link_ind of models/channels)
+  import inductive(I_DEVICES = L_CREADERS, I_NO_READ = L_CREADERS, I_LATE = L_CREADERS, I_MAX_RCH = C_MAX_RCH, I_MAX_KID = L_MAX_KG, I_MAX_NO = L_MAX_NO, I_MAX_DEPTH = L_MAX_DEPTH, I_BLOCK = 1, I_MAX_REQ = C_MAX_REQ, I_MUTANT = "none") as I from "../channels/inductive"
+  val oblPre = obsOf(cx) == proj and I::indInvOf(cx.openCh, cx.src, cx.srcRet, cx.toGrant, cx.atRot, cx.made, cx.kidGen, cx.kidFirst, cx.valid, cx.rr, cx.srcV, cx.rch, cx.rrAt, cx.cfg, cx.addKid, cx.joined, cx.pubs, cx.grants, cx.reqs, cx.reqFloor, cx.rd, cx.ret, Set(), Set())
   action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, gOpen' = gOpen, cBel' = cBel, pubMem' = proj.pubs }
   val invOpCreateBus = fixedOk(cx, proj)
   val witOpCreateBus = not(taken) or cxObs == proj

@@ -80,7 +80,7 @@ module lenr {
               MAX_DEPTH = L_MAX_DEPTH, CALLT = L_CALLT, CMDRS = L_CMDRS, MAX_N = L_MAX_N, QM = L_QM, QB = L_QB, MAX_CH = L_MAX_CH,
               SUITES = L_SUITES, MUTANT = L_MUTANT, TRACK = false).* from "./core"
 
-  import enrollment(JOINERS = L_JOINERS, PRESENCE = L_JOINERS, MAX_IK = L_MAX_IK, MAX_GEN = L_MAX_GEN, MAX_EP = E_MAX_EP,
+  import enrollment(JOINERS = L_JOINERS, PRESENCE = L_JOINERS, MAX_IK = L_MAX_IK, MAX_GEN = L_MAX_GEN, MAX_EP = E_MAX_EP, KEEP_EP = L_KEEP_EP,
                     QJ = E_QJ, MUTANT = "none") as E from "../enrollment/enrollment"
 
   // ------------------------------------------------------------ the state
@@ -634,7 +634,7 @@ module lenr {
 
 // The restated steps accept every step of the enrollment model itself.
 module enr_self {
-  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("j", "k"), MAX_IK = 3, MAX_GEN = 2, MAX_EP = 2, QJ = 1, MUTANT = "none").* from "../enrollment/enrollment"
+  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("j", "k"), MAX_IK = 3, MAX_GEN = 2, MAX_EP = 2, KEEP_EP = 1, QJ = 1, MUTANT = "none").* from "../enrollment/enrollment"
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
               L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),

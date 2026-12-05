@@ -64,7 +64,7 @@ module lobl {
   import membership(DEVICES = L_MDEVS, ADV = L_ADV, ROOT1 = L_MROOT1, ROOTS = L_MROOTS, MAX_GEN = L_MAX_GEN, MAX_NO = L_MAX_CP,
                     SLOTS = L_MAX_PP, PAGE = L_PAGE, MAX_VER = M_MAX_VER, TK = M_TK, THIEF = L_THIEF, THIEF_GEN = 1,
                     STOLEN_RC = true, MUTANT = "none", TRACK = false) as M from "../membership/membership"
-  import inductive(I_MAX_GEN = L_MAX_GEN, I_MAX_NO = L_MAX_CP, I_STOLEN_RC = true, I_MUTANT = "none") as I from "../membership/inductive"
+  import inductive(I_DEVICES = L_MDEVS, I_ROOT1 = L_MROOT1, I_ROOTS = L_MROOTS, I_SLOTS = L_MAX_PP, I_MAX_VER = M_MAX_VER, I_MAX_GEN = L_MAX_GEN, I_MAX_NO = L_MAX_CP, I_STOLEN_RC = true, I_THIEF = L_THIEF, I_THIEF_GEN = 1, I_TK = M_TK, I_MUTANT = "none") as I from "../membership/inductive"
 
   // ------------------------------------------------------------ the state
   type MS = {
@@ -434,6 +434,19 @@ module obl_tiny {
               L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2),
               L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", M_MAX_VER = 3, M_TK = 1,
+              L_NAME = Map(("r", 1) -> "r", ("a", 1) -> "a", ("b", 1) -> "b"),
+              L_INST = Map("r" -> ("r", 1), "a" -> ("a", 1), "b" -> ("b", 1)),
+              L_MDEVS = Set("r", "a", "b"), L_HONV = 1, L_MROOT1 = "r", L_MROOTS = Set("a", "b")).* from "./link_obl_membership"
+}
+
+// The same size with the thief of the root key of generation 1 and a stolen
+// recovery key (link_ind of models/membership).
+module obl_thief {
+  import lobl(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
+              L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
+              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2),
+              L_STAGE = 3, L_THIEF = true, L_MUTANT = "none", M_MAX_VER = 3, M_TK = 2,
               L_NAME = Map(("r", 1) -> "r", ("a", 1) -> "a", ("b", 1) -> "b"),
               L_INST = Map("r" -> ("r", 1), "a" -> ("a", 1), "b" -> ("b", 1)),
               L_MDEVS = Set("r", "a", "b"), L_HONV = 1, L_MROOT1 = "r", L_MROOTS = Set("a", "b")).* from "./link_obl_membership"

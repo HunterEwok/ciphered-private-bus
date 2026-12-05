@@ -21,7 +21,10 @@ SCEN = HERE / "scenarios.qnt"
 
 MON = r'''  // ------------------------------------------------------------ the calls model
   import calls(MAX_NONCE = 3, MAX_EP = 2, RETAIN = 1, MAX_CALLS = C_MAX_CALLS, MAX_RESETS = C_MAX_RESETS, MAX_HEV = C_MAX_HEV,
-               MAX_PP = C_MAX_PP, MUTANT = "none") as K from "../calls/calls"
+               MAX_PP = C_MAX_PP,
+               PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> if (C_RNAME == "r") 0 else 1, ("r", 2) -> 0,
+                         ("x", 1) -> 0, ("x", 2) -> 0),
+               MUTANT = "none") as K from "../calls/calls"
 
   // The state of the calls model as a record.
   type KS = {

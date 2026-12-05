@@ -11,10 +11,12 @@
 // indInit builds an arbitrary state of the bounded types that satisfies
 // IndInv, so fact 2 starts from every state of IndInv, reachable or not.
 module inductive {
+  const I_MEMBER_BYTES: int
+  const I_BUS_BYTES: int
   const I_MAX_ARR: int
   const I_MAX_EV: int
   const I_MUTANT: str
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = I_MAX_ARR, MAX_EV = I_MAX_EV,
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = I_MEMBER_BYTES, BUS_BYTES = I_BUS_BYTES, MAX_ARR = I_MAX_ARR, MAX_EV = I_MAX_EV,
                STEP_MONITORS = false, MUTANT = I_MUTANT).* from "./relay"
 
   val ARRS = 1.to(MAX_ARR)
@@ -206,22 +208,26 @@ module inductive {
   }
 }
 
-module tiny_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "none").* from "./inductive" }
-module small_ind { import inductive(I_MAX_ARR = 12, I_MAX_EV = 3, I_MUTANT = "none").* from "./inductive" }
-module probe_refuse_early_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "refuse_early").* from "./inductive" }
-module probe_member_no_evict_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "member_no_evict").* from "./inductive" }
+module tiny_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "none").* from "./inductive" }
+module small_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 12, I_MAX_EV = 3, I_MUTANT = "none").* from "./inductive" }
+module probe_refuse_early_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "refuse_early").* from "./inductive" }
+module probe_member_no_evict_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "member_no_evict").* from "./inductive" }
 // Witness of the quota lemma: the mutant evict_other breaks the quota step, and its
 // lemma part must fail (checks.json lemmaProbes).
-module probe_evict_other_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_other").* from "./inductive" }
+module probe_evict_other_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_other").* from "./inductive" }
 // Witness of the quota lemma: the mutant join_evicts_any breaks the quota step, and its
 // lemma part must fail (checks.json lemmaProbes).
-module probe_join_evicts_any_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "join_evicts_any").* from "./inductive" }
+module probe_join_evicts_any_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "join_evicts_any").* from "./inductive" }
 // Witness of the quota lemma: the mutant late_evicts breaks the quota step, and its
 // lemma part must fail (checks.json lemmaProbes).
-module probe_late_evicts_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "late_evicts").* from "./inductive" }
+module probe_late_evicts_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "late_evicts").* from "./inductive" }
 // Witness of the quota lemma: the mutant evict_by_arrival breaks the quota step, and its
 // lemma part must fail (checks.json lemmaProbes).
-module probe_evict_by_arrival_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_by_arrival").* from "./inductive" }
+module probe_evict_by_arrival_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_by_arrival").* from "./inductive" }
 // Witness of the quota lemma: the mutant unfair breaks the quota step, and its
 // lemma part must fail (checks.json lemmaProbes).
-module probe_unfair_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "unfair").* from "./inductive" }
+module probe_unfair_ind { import inductive(I_MEMBER_BYTES = 3, I_BUS_BYTES = 4, I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "unfair").* from "./inductive" }
+
+// The size of the link to the core model (core/link_relay.qnt, link_obl_relay.qnt):
+// member quota 2, bus quota 4, twelve arrivals, two revocations or removals.
+module link_ind { import inductive(I_MEMBER_BYTES = 2, I_BUS_BYTES = 4, I_MAX_ARR = 12, I_MAX_EV = 2, I_MUTANT = "none").* from "./inductive" }

@@ -493,23 +493,26 @@ module relay {
   // held grant of the same reader included, are a proof against the source:
   // the relay keeps the proof outside the quotas and treats the source as
   // stopped, deleting what it stores from or for it, on every channel, and
-  // dropping its link (R-MEM-19). Otherwise a grant of a generation not less
-  // than the held one replaces it, except one of equal generation with a
-  // lower floor. A grant of a higher generation than every held one of the
-  // channel deletes the lower ones of the other readers; a grant of a higher
-  // generation than the channel's highest deletes the publications of
-  // another generation, and a grant that raises the channel's floor deletes
-  // the publications below it (R-CH-9).
+  // dropping its link (R-MEM-19). Otherwise a grant of a generation below the
+  // channel's highest is dropped, whoever its reader is: the key it carries
+  // opens nothing the relay still retains. A grant of the highest generation
+  // replaces the held one of its reader, except one with a lower floor. A
+  // grant of a higher generation than the channel's highest deletes the
+  // grants of the other readers, which are all of a lower generation, and
+  // the publications of another generation; a grant that raises the
+  // channel's floor deletes the publications below it (R-CH-9).
   action recvGrant(l: int, c: int, r: int, g: int, f: int, n: int, cm: int, ok: bool): bool = {
     val m = src(c)
     val k = ("g", c, r)
     val h = objAt(st, k)
     val clash = IDX.exists(i => isGrant(st.get(i), c) and st.get(i).gen == g and st.get(i).com != cm)
-    val drop = h.on and (g < h.gen or (g == h.gen and f < h.floor))
-    val downgrade = drop and (MUTANT == "grant_downgrade")
-    val higher = IDX.forall(i => not(isGrant(st.get(i), c)) or st.get(i).gen < g)
+    val late = g < kg.get(c)
+    val lower = h.on and (g < h.gen or (g == h.gen and f < h.floor))
+    val drop = late or lower
+    val downgrade = (lower and MUTANT == "grant_downgrade") or (late and not(lower) and MUTANT == "late_grant")
     val raises = f > fl.get(c)
     val up = g > kg.get(c)
+    val higher = up
     val s0 = freed(st, k)
     val s1 = IDX.mapBy(i => if (higher and isGrant(s0.get(i), c) and s0.get(i).key != k and MUTANT != "keep_old_gen") NOOBJ
                             else s0.get(i))
@@ -525,12 +528,13 @@ module relay {
       if (clash and MUTANT != "no_commit_check")
         commit(stopped, hi, dep, kg, fl, arr, conn.set(m, false), strm, revoked, listed, proof.set(m, true), ev, Set(),
           Set("proofFound"))
-      else if (drop and not(downgrade)) keepAll(if (clash) Set("proofKept") else Set(), Set())
+      else if (drop and not(downgrade))
+        keepAll(if (clash) Set("proofKept") else Set(), if (late and not(lower)) Set("lateDropped") else Set())
       else
         place(s2, k, { ...NOOBJ, size: 1, gen: g, floor: f, nonce: n, com: cm }, false, hi, dep,
           kg.set(c, if (up) g else kg.get(c)), fl.set(c, if (raises) f else fl.get(c)),
           storeBad(l, m, ok)
-            .union(if (drop) Set("latestGrant") else Set())
+            .union(if (lower) Set("latestGrant") else Set())
             .union(if (clash) Set("proofKept") else Set())
             .union(if (revoked.get(r)) Set("revokedPurged") else Set())
             .union(if (proof.get(r)) Set("stoppedPurged") else Set())
@@ -760,6 +764,10 @@ module relay {
   // leaves nothing retained below it.
   val oldGenGone = not(broken.contains("oldGenGone"))
   val floorPurge = not(broken.contains("floorPurge"))
+  // R-REL-3: every held grant of a channel is of the channel's highest
+  // generation: a grant below it is dropped on arrival, and a grant above it
+  // deletes the others.
+  val grantsCurrent = IDX.forall(i => (st.get(i).on and st.get(i).key._1 == "g") implies st.get(i).gen == kg.get(st.get(i).key._2))
   // R-REL-4, B.10 rule 2: a member over its own limit evicts only its own
   // objects.
   val evictsOnlyOwn = not(broken.contains("evictsOnlyOwn"))
@@ -792,7 +800,7 @@ module relay {
   val safety = and {
     onlyVerified, nothingTransient, servedOnlyGranted, revokedPurged, stoppedPurged, unlistedEmpty, quotasHold, fairShare,
     evictOrder, oneVictim, newestKept, joinsOnly, refusedNothing, latestGrant, proofKept, oldGenGone, floorPurge, evictsOnlyOwn,
-    retentionHolds, relayFloor, reqDeleted, streamLinks, liveFromSource, unsignedFromSender, replaceFrees,
+    grantsCurrent, retentionHolds, relayFloor, reqDeleted, streamLinks, liveFromSource, unsignedFromSender, replaceFrees,
   }
 
   // ------------------------------------------------- non-vacuity witnesses
@@ -810,6 +818,7 @@ module relay {
   val witnessGrantReplaced = not(seen.contains("grantReplaced"))
   val witnessProofFound = not(seen.contains("proofFound"))
   val witnessOldGenPurged = not(seen.contains("oldGenPurged"))
+  val witnessLateDropped = not(seen.contains("lateDropped"))
   val witnessFloorPurged = not(seen.contains("floorPurged"))
   val witnessServed = not(seen.contains("served"))
   val witnessReqAnswered = not(seen.contains("reqAnswered"))

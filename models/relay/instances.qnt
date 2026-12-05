@@ -25,6 +25,7 @@ module probe_join_evicts_any { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTE
 module probe_unfair { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = "unfair").* from "./relay" }
 module probe_refuse_after_evict { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = "refuse_after_evict").* from "./relay" }
 module probe_grant_downgrade { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = "grant_downgrade").* from "./relay" }
+module probe_late_grant { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = "late_grant").* from "./relay" }
 module probe_no_commit_check { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = "no_commit_check").* from "./relay" }
 module probe_keep_old_gen { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = "keep_old_gen").* from "./relay" }
 module probe_floor_no_purge { import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = "floor_no_purge").* from "./relay" }

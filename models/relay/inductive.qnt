@@ -18,7 +18,7 @@ module inductive {
                STEP_MONITORS = false, MUTANT = I_MUTANT).* from "./relay"
 
   val ARRS = 1.to(MAX_ARR)
-  val TAGS = Set("ownEvict", "busEvict", "busTwice", "refused", "busRefused", "lateRefused", "onlyIncoming", "genPurged", "stored", "shrink", "lateKept", "grantReplaced", "proofFound",
+  val TAGS = Set("ownEvict", "busEvict", "busTwice", "refused", "busRefused", "lateRefused", "onlyIncoming", "genPurged", "stored", "shrink", "lateKept", "grantReplaced", "proofFound", "lateDropped",
                  "oldGenPurged", "floorPurged", "served", "reqAnswered", "forwarded0", "liveForwarded", "chunkForwarded",
                  "unsignedForwarded", "forwarded", "revokedPurge", "unlisted")
 
@@ -67,6 +67,8 @@ module inductive {
       val n = s.get(i).key._3
       n <= h.get(c) and n >= f.get(c) and (g.get(c) == 0 or s.get(i).gen == g.get(c))
     }),
+    // R-REL-3: every held grant is of its channel's highest generation
+    IDX.forall(i => (s.get(i).on and s.get(i).key._1 == "g") implies s.get(i).gen == g.get(s.get(i).key._2)),
     // no monitor fired: one conjunct per monitor, so a solver checks each
     // on its own, and no tag outside the list
     not(b.contains("onlyVerified")), not(b.contains("nothingTransient")), not(b.contains("servedOnlyGranted")), not(b.contains("revokedPurged")), not(b.contains("stoppedPurged")), not(b.contains("quotasHold")), not(b.contains("fairShare")), not(b.contains("evictOrder")), not(b.contains("newestKept")), not(b.contains("joinsOnly")), not(b.contains("refusedNothing")), not(b.contains("latestGrant")), not(b.contains("proofKept")), not(b.contains("oldGenGone")), not(b.contains("floorPurge")), not(b.contains("evictsOnlyOwn")), not(b.contains("relayFloor")), not(b.contains("reqDeleted")), not(b.contains("replaceFrees")), not(b.contains("streamLinks")), not(b.contains("liveFromSource")), not(b.contains("unsignedFromSender")),

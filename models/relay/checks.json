@@ -19,6 +19,7 @@
     "unfair",
     "refuse_after_evict",
     "grant_downgrade",
+    "late_grant",
     "no_commit_check",
     "keep_old_gen",
     "floor_no_purge",
@@ -55,6 +56,7 @@
     "witnessGrantReplaced",
     "witnessProofFound",
     "witnessOldGenPurged",
+    "witnessLateDropped",
     "witnessFloorPurged",
     "witnessGenPurged",
     "witnessServed",
@@ -77,12 +79,14 @@
     "tie_larger": "tieLargerProbe",
     "evict_lowest_any": "evictLowestAnyProbe",
     "replace_late": "replaceLateProbe",
-    "req_kept": "reqKeptProbe"
+    "req_kept": "reqKeptProbe",
+    "late_grant": "lateGrantProbe"
   },
   "scenarioWitnesses": {
     "witnessLiveForwarded": "liveForwardWitnessTest",
     "witnessBusRefused": "busRefusedWitnessTest",
-    "witnessOnlyIncoming": "onlyIncomingWitnessTest"
+    "witnessOnlyIncoming": "onlyIncomingWitnessTest",
+    "witnessLateDropped": "lateDroppedWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",

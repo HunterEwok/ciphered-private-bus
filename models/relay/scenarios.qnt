@@ -54,6 +54,16 @@ module scen {
       .expect(ok and not(has(st, ("g", 1, 2))) and objAt(st, ("g", 1, 3)).gen == 2)
       .then(recvPub(1, 1, 1, 1, 1, 1, true)).expect(ok and not(has(st, ("p", 1, 1))))
       .then(recvPub(1, 1, 1, 1, 1, 2, true)).expect(ok and has(st, ("p", 1, 1)))
+  // A grant of a generation below the channel's highest is dropped, for a
+  // reader that holds none as well: with a grant of generation 3 held for
+  // one reader, late grants of generations 1 and 2 for two others are not
+  // stored, and the held one stays.
+  action lateGrants =
+    linked(false).then(recvGrant(1, 1, 2, 2, 1, 0, 1, true)).then(recvGrant(1, 1, 3, 1, 1, 0, 1, true))
+  run lateGrantTest =
+    lateGrants
+      .expect(ok and not(has(st, ("g", 1, 3))) and objAt(st, ("g", 1, 2)).gen == 2 and seen.contains("lateDropped"))
+  run lateDroppedWitnessTest = lateGrantTest.expect(not(witnessLateDropped))
   action oldGenPub = linked(false).then(recvGrant(1, 1, 2, 2, 1, 0, 1, true)).then(recvPub(1, 1, 1, 1, 1, 1, true))
   // Under a grant of generation 1, a publication of generation 2 is not
   // stored either: the relay holds no key generation 2 grant to serve it with.
@@ -159,6 +169,7 @@ module scen {
   run tieLargerProbe = tie.expect(not(fairShare))
   run noCommitCheckProbe = equivocated.expect(not(proofKept))
   run reqKeptProbe = answered.expect(not(reqDeleted))
+  run lateGrantProbe = lateGrants.expect(not(grantsCurrent))
   run replaceLateProbe = replaced.expect(not(replaceFrees))
 }
 
@@ -168,6 +179,7 @@ module scenarios_probe_join_evicts_any { import scen(MUT = "join_evicts_any").* 
 module scenarios_probe_chunk_any_link { import scen(MUT = "chunk_any_link").* from "./scenarios" }
 module scenarios_probe_relay_no_floor { import scen(MUT = "relay_no_floor").* from "./scenarios" }
 module scenarios_probe_relay_old_gen { import scen(MUT = "relay_old_gen").* from "./scenarios" }
+module scenarios_probe_late_grant { import scen(MUT = "late_grant").* from "./scenarios" }
 module scenarios_probe_evict_by_arrival { import scen(MUT = "evict_by_arrival").* from "./scenarios" }
 module scenarios_probe_evict_lowest_any { import scen(MUT = "evict_lowest_any").* from "./scenarios" }
 module scenarios_probe_join_bus_any { import scen(MUT = "join_bus_any").* from "./scenarios" }

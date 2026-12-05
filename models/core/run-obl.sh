@@ -34,7 +34,7 @@
 # A verdict other than the expected one is reported as such; NOT SHOWN means
 # the check ended without one (see check.log).
 # Every map of a ghost state of a small model is built key by key over its
-# full domain (the domain of the model's initial value): Apalache's Gen(G)
+# full domain (the domain of the model's initial value), scalars by Gen(1): Apalache's Gen(G)
 # makes a function of at most G pairs, which no precondition that names a
 # larger domain admits.
 # Tools: node and npm on PATH, JAVA and APALACHE (jar) in the environment.
@@ -49,8 +49,10 @@ mkdir -p "$W" || exit 1
 # (initial values of the link's own variables, with L as the prefix).
 case $LINK in
   membership) FILE=link_obl_membership.qnt; GEN=make_link_obligations.py; MOD=lobl
-    EXTRA='/\ L_rootMem = [k \in DOMAIN L_M0S.roots |-> Gen(4)] /\ L_hpMem = Gen(G) /\ L_nodeMem = [k \in DOMAIN L_M0S.nodes |-> Gen(4)]
-  /\ L_tMem = [k \in DOMAIN L_M0S.tpool |-> Gen(4)]
+    EXTRA='/\ L_rootMem = [g \in DOMAIN L_M0S.roots |-> [dev |-> Gen(1), v |-> Gen(1), on |-> Gen(1), no |-> Gen(1), last |-> Gen(1), cnt |-> Gen(1), tab |-> [s \in DOMAIN L_FIRST.tab |-> Gen(1)], inv |-> Gen(1), stop |-> Gen(1), lim |-> Gen(1), pno |-> Gen(1)]]
+  /\ L_hpMem = Gen(G)
+  /\ L_nodeMem = [m \in DOMAIN L_M0S.nodes |-> [gen |-> Gen(1), rv |-> Gen(1), cno |-> Gen(1), cf |-> Gen(1), ck |-> Gen(1), tno |-> Gen(1), tf |-> Gen(1), tk |-> Gen(1), stage |-> Gen(G), own |-> Gen(1), cache |-> [s \in DOMAIN L_FIRST.tab |-> Gen(1)], halt |-> Gen(1), rcp |-> Gen(G), rrc |-> Gen(G), rhp |-> Gen(G)]]
+  /\ L_tMem = [k \in DOMAIN L_M0S.tpool |-> [gen |-> Gen(1), v |-> Gen(1), no |-> Gen(1), f |-> Gen(1), pno |-> Gen(1), pf |-> Gen(1), cnt |-> Gen(1), tab |-> [s \in DOMAIN L_FIRST.tab |-> Gen(1)], ch |-> Gen(1), inv |-> Gen(1), k |-> Gen(1)]]
   /\ L_mPrev = L_proj /\ L_mPrev2 = L_mPrev /\ L_mBad = <<>> /\ L_netPrev = P_net /\ L_taken = FALSE' ;;
   channels) FILE=link_obl_channels.qnt; GEN=make_link_ch_obligations.py; MOD=lcobl
     EXTRA='/\ L_pubMem = [k \in DOMAIN L_csInit(FALSE).pubs |-> Gen(G)] /\ L_cBel = {}

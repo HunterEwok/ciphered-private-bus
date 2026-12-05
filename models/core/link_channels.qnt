@@ -90,7 +90,7 @@ module lch {
   // the length of the searched sequence of channels steps per core event
   const C_DEPTH: int
 
-  import core(DEVICES = L_DEVICES, ADV = L_ADV, ROOT1 = L_ROOT1, ROOTS = L_ROOTS, COPIED = L_COPIED, MAX_GEN = L_MAX_GEN, MAX_PP = L_MAX_PP,
+  import core(DEVICES = L_DEVICES, REINST = L_DEVICES, ADV = L_ADV, ROOT1 = L_ROOT1, ROOTS = L_ROOTS, COPIED = L_COPIED, MAX_GEN = L_MAX_GEN, MAX_PP = L_MAX_PP,
               MAX_CP = L_MAX_CP, PAGE = L_PAGE, STAGE = L_STAGE, THIEF = L_THIEF, ORDER = L_ORDER, MAX_INC = L_MAX_INC, MAX_EP = L_MAX_EP,
               KEEP_EP = L_KEEP_EP, CACHE = L_CACHE, MAX_IK = L_MAX_IK, CHSRC = L_CHSRC, MAX_KG = L_MAX_KG, MAX_NO = L_MAX_NO,
               MAX_DEPTH = L_MAX_DEPTH, CALLT = L_CALLT, CMDRS = L_CMDRS, MAX_N = L_MAX_N, QM = L_QM, QB = L_QB, MAX_CH = L_MAX_CH,
@@ -539,9 +539,8 @@ module lch {
       .expect(nodes.get("r").rch.get("a").has)
 
   // C1 (R-CH-9, R-CH-16, N7): a publication of the second key makes the
-  // reader's key invalid; the replayed grant of the first key must not make
-  // it valid again. The core takes it (has), the channels model keeps the
-  // key due, so the monitor fails.
+  // reader's key invalid; the replayed grant of the first key does not make
+  // it valid again (the generation that made it invalid is kept).
   run c1Revived =
     keyed
       .then(lk(take("a", { ...I, row: "OpMember", op: "newKey" }))).expect(ok)
@@ -550,8 +549,8 @@ module lch {
       .then(lk(deliverNo("a", "r", 1))).expect(ok)
       .expect(not(nodes.get("r").rch.get("a").has))
       .then(lk(deliverGrantKg("a", "r", 1)))
-      .expect(nodes.get("r").rch.get("a").has)
-  run c1RevivedTest = c1Revived.expect(not(ok))
+      .expect(not(nodes.get("r").rch.get("a").has))
+  run c1RevivedTest = c1Revived.expect(ok)
 
   // A configured channel (instance with C_OPEN false): the source
   // configures r before its first key; r reads the first key; the source
@@ -574,19 +573,18 @@ module lch {
   run depthBoundProbe = configured.expect(not(ok))
 
   // C3 (R-CH-13): the root device's own passport loses the read right; the
-  // core keeps the channel key, the channels model erases it in the same
-  // event, so the monitor fails.
+  // core erases the channel key in the same event, as the channels model.
   run c3ReadLost =
     keyed
       .then(lk(take("r", { ...I, row: "OpRoot", op: "rights", pp: nodes.get("r").own, rights: FULL - READ }))).expect(ok)
       .then(lk(take("r", { ...I, row: "KeyResult" })))
-      .expect(nodes.get("r").rch.get("a").has)
-  run c3ReadLostTest = c3ReadLost.expect(not(ok))
+      .expect(not(nodes.get("r").rch.get("a").has))
+  run c3ReadLostTest = c3ReadLost.expect(ok)
 
   // C2 (R-CH-16): after a start the reader sends its key request anew for a
-  // subscribed channel even while it holds a valid key. The core's "reset
-  // nonces" after the start sends none (a request is not a state the
-  // monitor sees, so this scenario checks the core's reaction itself).
+  // subscribed channel even while it holds a valid key, and sends it again
+  // while it is pending (a request is not a state the monitor sees, so this
+  // scenario checks the core's reaction itself).
   run c2NoRequestTest =
     keyed
       .then(lk(take("r", { ...I, row: "Start", v: 0 }))).expect(ok)
@@ -602,17 +600,18 @@ module lch {
       .then(lk(deliverHello("a", "r"))).expect(ok)
       .expect(nodes.get("r").links.get("a").done)
       .expect(nodes.get("r").rch.get("a").has)
-      .expect(react0("r", nodes.get("r"), { ...I, row: "TimeReset" }).f.filter(f => f.m.t == "KeyRequest") == Set())
+      .expect(nodes.get("r").rch.get("a").pend != 0)
+      .expect(react0("r", nodes.get("r"), { ...I, row: "TimeReset" }).f.filter(f => f.m.t == "KeyRequest") != Set())
 
   // C2, second half (R-CH-13, R-CH-16): in the event in which the root
   // device passes to a new passport of its own that carries the read right
   // (a reissue with the same rights), it sends its key request anew while
-  // it holds the key. The core's reaction sends none.
+  // it holds the key.
   run c2NewPassportTest =
     keyed
       .then(lk(take("r", { ...I, row: "OpRoot", op: "rights", pp: nodes.get("r").own, rights: FULL }))).expect(ok)
       .expect(react0("r", nodes.get("r"), { ...I, row: "KeyResult" }).n.own.ver == 2)
-      .expect(react0("r", nodes.get("r"), { ...I, row: "KeyResult" }).f.filter(f => f.m.t == "KeyRequest") == Set())
+      .expect(react0("r", nodes.get("r"), { ...I, row: "KeyResult" }).f.filter(f => f.m.t == "KeyRequest") != Set())
 }
 
 // The restatement accepts every step of the channels model.

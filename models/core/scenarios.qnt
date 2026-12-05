@@ -8,7 +8,7 @@
 
 module scen {
   const MUT: str
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
+  import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
@@ -292,14 +292,14 @@ module scen {
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .expect(seen.contains("streamRefused") and nodes.get("r").cs.forall(c => c.sent == 1))
       .then(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))
-      .then(deliverChunk("a", "r", "CallChunk", 0, 0, 2))
+      .then(deliverChunk("a", "r", "CallChunk", 0, 1, 2))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(deliverChunk("r", "a", "CallChunk", 0, 2, 1))
       .expect(nodes.get("a").cs.forall(c => c.hiIn == 2))
       .then(deliverChunk("r", "a", "CallChunk", 0, 1, 1))
       .expect(nodes.get("a").cs.forall(c => c.hiIn == 2))
       .then(take("r", { ...I, row: "OpMember", op: "end", peer: "a" }))
-      .then(deliverChunk("r", "a", "CallChunk", 0, 2, 3))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 3, 3))
       .expect(nodes.get("a").cs == Set() and nodes.get("r").cs == Set())
       .expect(safety)
 
@@ -550,7 +550,7 @@ module scen {
   run skipOkProbe =
     streamed
       .then(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))
-      .then(deliverChunk("a", "r", "CallChunk", 0, 0, 2))
+      .then(deliverChunk("a", "r", "CallChunk", 0, 1, 2))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(deliverChunk("r", "a", "CallChunk", 0, 2, 1))
@@ -776,6 +776,17 @@ module scen {
       .then(deliver("b", "r", "IntroRequest"))
   run erasedEpochTest = erasedEpoch.expect(nodes.get("r").jq == Set())
   run erasedEpochProbe = erasedEpoch.expect(not(joinHeldEpoch))
+  // B.11 rule 3: a code accepted after a reset outlives the code accepted
+  // before it; at the second reset only the older code expires
+  run codesStaggered =
+    init
+      .then(take("r", { ...I, row: "OpNoBus", op: "createBus" }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))
+      .then(take("r", { ...I, row: "TimeReset" }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))
+      .then(take("r", { ...I, row: "TimeReset" }))
+  run codesStaggeredTest = codesStaggered.expect(nodes.get("r").codes == Set(2) and codeOwnExpiry)
+  run codesTogetherProbe = codesStaggered.expect(not(codeOwnExpiry))
   run linked3 =
     introB
       .then(deliver("b", "r", "IntroRequest"))
@@ -870,3 +881,4 @@ module scenarios_probe_halted_signs { import scen(MUT = "halted_signs").* from "
 module scenarios_probe_rc_halt_keeps { import scen(MUT = "rc_halt_keeps").* from "./scenarios" }
 module scenarios_probe_erased_epoch { import scen(MUT = "erased_epoch").* from "./scenarios" }
 module scenarios_probe_shared_queue { import scen(MUT = "shared_queue").* from "./scenarios" }
+module scenarios_probe_codes_together { import scen(MUT = "codes_together").* from "./scenarios" }

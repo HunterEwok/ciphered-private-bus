@@ -200,7 +200,9 @@ What a green run of this model does and does not show:
 - The acceptor's own store of join requests and its quota at a relay belong to the relay model; here a
   request reaches the Root through an acceptor whenever the acceptor's checks hold, any number of
   times. The member's application may cancel a code at any time (`cancel_pairing_code`); the expiry of
-  a code at the second "reset nonces" event is such a cancellation.
+  a code at its own second "reset nonces" event with no introduction frame of that code in between
+  (Section B.11, rule 3) is such a cancellation; that each code keeps its own count is checked in the
+  core model and its link (`codesExpireTest`, `codesOwnExpiryTest` in `models/core/link_enrollment.qnt`).
 - The owner names the fingerprint of the device in front of them, an honest device. Which device that
   is, is the owner's input (N8). Rights and permits are the owner's input at the admission and travel
   in no message (note 2 of Section B.11); they are left out.

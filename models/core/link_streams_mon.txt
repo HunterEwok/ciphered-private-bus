@@ -394,19 +394,18 @@
   pure def gAfter(rest: Set[(Call, int, SO)], c: CS, z: CX): Set[(Call, int, SO)] =
     val y = z.side.get(("T", 1))
     if (y.open) rest.union(Set((c.id, c.mine, soOf(y)))) else rest
-  // the model's receive at the one end; a credit or end chunk may carry any
-  // number the model's sender could have given it
+  // the model's receive at the one end, of the chunk with its own number
+  // (every chunk, data, credit or end, carries the number it was sent with)
   pure def gRecv(c0: Set[CS], c1: Set[CS], m: Msg): bool =
     c0.filter(c => c.id == m.ch.id and c.mine != m.ch.dir).exists(c => {
       val rest = gSides(c0.exclude(Set(c)))
-      val nos = if (m.ch.flag == 1) Set(m.ch.no) else S::NOS
-      nos.exists(no => cRecv(gOne(gSide(c), no, m.ch.flag), "T", 1, "C", 1, no).exists(z => gSides(c1) == gAfter(rest, c, z)))
+      cRecv(gOne(gSide(c), m.ch.no, m.ch.flag), "T", 1, "C", 1, m.ch.no).exists(z => gSides(c1) == gAfter(rest, c, z))
     })
   // the model's send at the one end, with the chunk it sends
   pure def gSend(c0: Set[CS], c1: Set[CS], sent: Set[Msg]): bool =
     c0.exists(c => Set(1, 2, 3).exists(kind => and {
       sent.size() <= 1,
-      sent.forall(m => m.ch.id == c.id and m.ch.dir == c.mine and m.ch.flag == kind),
+      sent.forall(m => m.ch.id == c.id and m.ch.dir == c.mine and m.ch.flag == kind and m.ch.no == c.sent + 1),
       cSend(gOne(gSide(c), 1, 1), "T", 1, kind, if (kind == 2) 1 else 0).exists(z => gSides(c1) == gAfter(gSides(c0.exclude(Set(c))), c, z)),
     }))
   pure def gapEndOk(g0: GV, g1: GV, e: str): bool =

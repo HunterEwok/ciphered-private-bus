@@ -7,7 +7,7 @@
 
 module lscen {
   const MUT: str
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
+  import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = false).* from "./core"
   import membership(DEVICES = Set("r1", "r2", "a1", "a2", "b1", "b2"), ADV = "x", ROOT1 = "r1", ROOTS = Set("a1", "a2", "r1", "r2"), MAX_GEN = 3, MAX_NO = 6,
@@ -667,14 +667,14 @@ module lscen {
       .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))).expect(linkOk)
       .expect(seen.contains("streamRefused") and nodes.get("r").cs.forall(c => c.sent == 1))
       .then(lk(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))).expect(linkOk)
-      .then(lk(deliverChunk("a", "r", "CallChunk", 0, 0, 2))).expect(linkOk)
+      .then(lk(deliverChunk("a", "r", "CallChunk", 0, 1, 2))).expect(linkOk)
       .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))).expect(linkOk)
       .then(lk(deliverChunk("r", "a", "CallChunk", 0, 2, 1))).expect(linkOk)
       .expect(nodes.get("a").cs.forall(c => c.hiIn == 2))
       .then(lk(deliverChunk("r", "a", "CallChunk", 0, 1, 1))).expect(linkOk)
       .expect(nodes.get("a").cs.forall(c => c.hiIn == 2))
       .then(lk(take("r", { ...I, row: "OpMember", op: "end", peer: "a" }))).expect(linkOk)
-      .then(lk(deliverChunk("r", "a", "CallChunk", 0, 2, 3))).expect(linkOk)
+      .then(lk(deliverChunk("r", "a", "CallChunk", 0, 3, 3))).expect(linkOk)
       .expect(nodes.get("a").cs == Set() and nodes.get("r").cs == Set())
       .expect(safety)
 
@@ -924,7 +924,7 @@ module lscen {
   run skipOkProbe =
     streamed
       .then(lk(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))).expect(linkOk)
-      .then(lk(deliverChunk("a", "r", "CallChunk", 0, 0, 2))).expect(linkOk)
+      .then(lk(deliverChunk("a", "r", "CallChunk", 0, 1, 2))).expect(linkOk)
       .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))).expect(linkOk)
       .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))).expect(linkOk)
       .then(lk(deliverChunk("r", "a", "CallChunk", 0, 2, 1))).expect(linkOk)
@@ -1150,6 +1150,17 @@ module lscen {
       .then(lk(deliver("b", "r", "IntroRequest"))).expect(linkOk)
   run erasedEpochTest = erasedEpoch.expect(nodes.get("r").jq == Set())
   run erasedEpochProbe = erasedEpoch.expect(not(joinHeldEpoch))
+  // B.11 rule 3: a code accepted after a reset outlives the code accepted
+  // before it; at the second reset only the older code expires
+  run codesStaggered =
+    linkInitAction
+      .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" }))).expect(linkOk)
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))).expect(linkOk)
+      .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(linkOk)
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))).expect(linkOk)
+      .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(linkOk)
+  run codesStaggeredTest = codesStaggered.expect(nodes.get("r").codes == Set(2) and codeOwnExpiry)
+  run codesTogetherProbe = codesStaggered.expect(not(codeOwnExpiry))
   run linked3 =
     introB
       .then(lk(deliver("b", "r", "IntroRequest"))).expect(linkOk)
@@ -1244,3 +1255,4 @@ module link_scenarios_probe_halted_signs { import lscen(MUT = "halted_signs").* 
 module link_scenarios_probe_rc_halt_keeps { import lscen(MUT = "rc_halt_keeps").* from "./link_scenarios" }
 module link_scenarios_probe_erased_epoch { import lscen(MUT = "erased_epoch").* from "./link_scenarios" }
 module link_scenarios_probe_shared_queue { import lscen(MUT = "shared_queue").* from "./link_scenarios" }
+module link_scenarios_probe_codes_together { import lscen(MUT = "codes_together").* from "./link_scenarios" }

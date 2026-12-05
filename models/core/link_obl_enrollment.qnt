@@ -47,7 +47,7 @@ module leobl {
   const L_JINST: str -> (str, int)
   const L_JOINERS: Set[str]
 
-  import core(DEVICES = L_DEVICES, ADV = L_ADV, ROOT1 = L_ROOT1, ROOTS = L_ROOTS, COPIED = L_COPIED, MAX_GEN = L_MAX_GEN, MAX_PP = L_MAX_PP,
+  import core(DEVICES = L_DEVICES, REINST = L_DEVICES, ADV = L_ADV, ROOT1 = L_ROOT1, ROOTS = L_ROOTS, COPIED = L_COPIED, MAX_GEN = L_MAX_GEN, MAX_PP = L_MAX_PP,
               MAX_CP = L_MAX_CP, PAGE = L_PAGE, STAGE = L_STAGE, THIEF = L_THIEF, ORDER = L_ORDER, MAX_INC = L_MAX_INC, MAX_EP = L_MAX_EP,
               KEEP_EP = L_KEEP_EP, CACHE = L_CACHE, MAX_IK = L_MAX_IK, CHSRC = L_CHSRC, MAX_KG = L_MAX_KG, MAX_NO = L_MAX_NO,
               MAX_DEPTH = L_MAX_DEPTH, CALLT = L_CALLT, CMDRS = L_CMDRS, MAX_N = L_MAX_N, QM = L_QM, QB = L_QB, MAX_CH = L_MAX_CH,
@@ -208,7 +208,12 @@ module leobl {
       eRootChange(x).contains(y),
       eRotate(x).contains(y),
     }
-  pure def eStep(x: ES, y: ES): bool = x == y or eNext(x, y)
+  // Several codes held by one acceptor may expire in the same core event,
+  // each at its own second idle reset (B.11 rule 3): a sequence of drop
+  // steps, which leaves everything else unchanged.
+  pure def eDrops(x: ES, y: ES): bool =
+    { ...x, codeAt: y.codeAt } == y and E::CAK.forall(z => y.codeAt.get(z) == x.codeAt.get(z) or y.codeAt.get(z) == 0)
+  pure def eStep(x: ES, y: ES): bool = x == y or eNext(x, y) or eDrops(x, y)
 
   // ------------------------------------------------------------ the projection
   // the root device of the highest generation

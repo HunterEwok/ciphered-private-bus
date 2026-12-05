@@ -74,7 +74,7 @@ module lenr {
   const L_JINST: str -> (str, int)
   const L_JOINERS: Set[str]
 
-  import core(DEVICES = L_DEVICES, ADV = L_ADV, ROOT1 = L_ROOT1, ROOTS = L_ROOTS, COPIED = L_COPIED, MAX_GEN = L_MAX_GEN, MAX_PP = L_MAX_PP,
+  import core(DEVICES = L_DEVICES, REINST = L_DEVICES, ADV = L_ADV, ROOT1 = L_ROOT1, ROOTS = L_ROOTS, COPIED = L_COPIED, MAX_GEN = L_MAX_GEN, MAX_PP = L_MAX_PP,
               MAX_CP = L_MAX_CP, PAGE = L_PAGE, STAGE = L_STAGE, THIEF = L_THIEF, ORDER = L_ORDER, MAX_INC = L_MAX_INC, MAX_EP = L_MAX_EP,
               KEEP_EP = L_KEEP_EP, CACHE = L_CACHE, MAX_IK = L_MAX_IK, CHSRC = L_CHSRC, MAX_KG = L_MAX_KG, MAX_NO = L_MAX_NO,
               MAX_DEPTH = L_MAX_DEPTH, CALLT = L_CALLT, CMDRS = L_CMDRS, MAX_N = L_MAX_N, QM = L_QM, QB = L_QB, MAX_CH = L_MAX_CH,
@@ -235,7 +235,12 @@ module lenr {
       eRootChange(x).contains(y),
       eRotate(x).contains(y),
     }
-  pure def eStep(x: ES, y: ES): bool = x == y or eNext(x, y)
+  // Several codes held by one acceptor may expire in the same core event,
+  // each at its own second idle reset (B.11 rule 3): a sequence of drop
+  // steps, which leaves everything else unchanged.
+  pure def eDrops(x: ES, y: ES): bool =
+    { ...x, codeAt: y.codeAt } == y and E::CAK.forall(z => y.codeAt.get(z) == x.codeAt.get(z) or y.codeAt.get(z) == 0)
+  pure def eStep(x: ES, y: ES): bool = x == y or eNext(x, y) or eDrops(x, y)
 
   // ------------------------------------------------------------ the projection
   // the root device of the highest generation
@@ -560,8 +565,9 @@ module lenr {
       .then(lk(deliverIr("b", "r", 3))).expect(ok)
       .expect(nodes.get("r").jq.filter(j => j.acc.dev == "r").map(j => j.req.ik) == Set(2, 3))
 
-  // E5 (open): the codes an acceptor holds expire together at its second
-  // reset; the enrollment model drops one code per step.
+  // E5 (B.11 rule 3): each code an acceptor holds expires at its own second
+  // idle reset; two codes accepted in the same interval expire in the same
+  // event, a sequence of drop steps of the enrollment model.
   run codesExpireTest =
     linkInitAction
       .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" }))).expect(ok)
@@ -571,9 +577,23 @@ module lenr {
       .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))).expect(ok)
       .expect(nodes.get("r").codes.size() == 2)
       .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(ok)
-      .then(lk(take("r", { ...I, row: "TimeReset" })))
+      .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(ok)
       .expect(nodes.get("r").codes == Set())
-      .expect(not(ok))
+
+  // E5: a code accepted after a reset outlives the code accepted before it:
+  // at the second reset only the older code expires.
+  run codesOwnExpiryTest =
+    linkInitAction
+      .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" }))).expect(ok)
+      .then(lk(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))).expect(ok)
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))).expect(ok)
+      .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(ok)
+      .expect(nodes.get("r").codes == Set(2))
+      .then(lk(take("r", { ...I, row: "TimeReset" }))).expect(ok)
+      .expect(nodes.get("r").codes == Set())
 
   // Probe no_fingerprint: the owner names another device's fingerprint for
   // a pairing code and the Root admits the request anyway. Caught (E8): the

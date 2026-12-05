@@ -9,7 +9,7 @@
 
 module lsobl {
   const MUT: str
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set(), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
+  import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set(), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 1, MAX_PP = 4, MAX_CP = 4, PAGE = 2, MAX_INC = 1, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3,
               QM = 2, QB = 3, MAX_CH = 3, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = false).* from "./core"
@@ -65,38 +65,41 @@ module lsobl {
   // S1 (R-STR-6): the open call streams of a node and the places its calls
   // in flight reserve for a stream stay within its places (one in the core).
   pure def s1Ok(n: Node): bool = n.cs.size() + CALLT.filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).call.sreq).size() <= 1
-  // S6 (R-STR-7): a call stream opens only on a link that carries streams
-  // at both ends.
+  // S6 (R-STR-7): a call stream opens only while a path to its peer (the
+  // peer's link, or a relay's) carries streams at both ends.
   pure def pS6(a: Act, n1: Node): bool =
-    n1.cs.forall(c => a.n.cs.exists(x => x.id == c.id and x.mine == c.mine) or withStreams(a.n, c.peer))
-  // S7 (R-STR-2): the end chunk carries the last number, so an end of an
-  // ordered direction whose number is not the highest taken closes the
-  // stream as broken, never as ended.
+    n1.cs.forall(c => a.n.cs.exists(x => x.id == c.id and x.mine == c.mine) or streamFor(a.d, a.n, c.peer, msg("CallChunk")) != Set())
+  // S7 (R-STR-2): the end chunk takes the next number of its direction, so
+  // an end of an ordered direction whose number is not the one after the
+  // highest taken never ends the stream (it is dropped or closes it as
+  // broken).
   pure def pS7(a: Act, tags: Set[str]): bool =
     not(a.row and a.m.t == "CallChunk" and a.m.ch.flag == 3
-        and a.n.cs.exists(c => c.id == a.m.ch.id and c.mine != a.m.ch.dir and c.ordIn and a.m.ch.no != c.hiIn))
+        and a.n.cs.exists(c => c.id == a.m.ch.id and c.mine != a.m.ch.dir and c.ordIn and a.m.ch.no != c.hiIn + 1))
       or not(tags.contains("streamEnded"))
   // T3 (R-STR-12): the answer that a holder does not hold a chunk ends that
   // request, never a fetch.
   pure def pT3(a: Act, n1: Node): bool =
     not(a.row and not(a.fault) and a.m.t == "NotFound" and a.m.x == 10) or a.n.ft.forall(f => n1.ft.exists(g => g.src == f.src and g.no == f.no))
-  // T4 (R-STR-12): a fetch belongs to no link; a link going down ends no fetch.
-  pure def pT4(a: Act, n1: Node): bool = a.br != "HostLinkDown" or n1.ft == a.n.ft
+  // T4 (R-STR-12): a fetch belongs to no link; a link going down ends no
+  // fetch and takes no chunk (only the requests sent on it end).
+  pure def pT4(a: Act, n1: Node): bool =
+    a.br != "HostLinkDown" or n1.ft.map(f => (f.src, f.no, f.cnt, f.got)) == a.n.ft.map(f => (f.src, f.no, f.cnt, f.got))
   // K1 (R-CALL-13, R-CORE-2): a call signed with the root key or the
   // user-presence key is never sent again automatically: no step sends the
   // call of a flight that was already sent (its nonce set) with such a key.
   pure def pK1(a: Act, sent: Set[Frame]): bool =
     sent.forall(f => not(f.m.t == "Call" and f.m.call.cmdr.dev == a.d and (f.m.call.sk == "root" or f.m.call.sk == "pres")
                          and CALLT.contains(f.m.call.tgt) and a.n.fl.get(f.m.call.tgt).call.nonce != 0))
-  // K7 (R-MEM-19, R-KEY-1): the calls state belongs to the target's device
-  // key: once none of the keys the commander held for a target is valid any
-  // more, its call in flight to that target and its held nonce are gone.
-  pure def pK7(a: Act, n1: Node): bool =
-    CALLT.forall(t => {
-      val k0 = tgtPp(a.n, t).map(x => x.key)
-      val k1 = tgtPp(n1, t).map(x => x.key)
-      not(k0 != Set() and k0.intersect(k1) == Set()) or (n1.fl.get(t).call.act == 0 and n1.held.get(t) == 0)
-    })
+  // K7 (R-MEM-19, R-KEY-1): the calls state belongs to a device key: after
+  // every step, the actor's call in flight, held nonce and nonce slot are
+  // each bound to a key that is still valid for it (a new instance of the
+  // same device starts with no calls state).
+  pure def pK7(a: Act, n1: Node): bool = and {
+    CALLT.forall(t => n1.fl.get(t).call.act == 0 or okKeyAny(n1, n1.fl.get(t).tk)),
+    CALLT.forall(t => n1.held.get(t) == 0 or okKeyAny(n1, n1.heldKey.get(t))),
+    n1.slots.keys().forall(c => n1.slots.get(c) == 0 or okKeyAny(n1, n1.slotKey.get(c))),
+  }
   // the property `p` of a step: the actor, its node after the step, the
   // frames it sent and the step's tags
   pure def coProp(p: str, a: Act, n1: Node, sent: Set[Frame], tags: Set[str]): bool =
@@ -516,19 +519,18 @@ module lsobl {
   pure def gAfter(rest: Set[(Call, int, SO)], c: CS, z: CX): Set[(Call, int, SO)] =
     val y = z.side.get(("T", 1))
     if (y.open) rest.union(Set((c.id, c.mine, soOf(y)))) else rest
-  // the model's receive at the one end; a credit or end chunk may carry any
-  // number the model's sender could have given it
+  // the model's receive at the one end, of the chunk with its own number
+  // (every chunk, data, credit or end, carries the number it was sent with)
   pure def gRecv(c0: Set[CS], c1: Set[CS], m: Msg): bool =
     c0.filter(c => c.id == m.ch.id and c.mine != m.ch.dir).exists(c => {
       val rest = gSides(c0.exclude(Set(c)))
-      val nos = if (m.ch.flag == 1) Set(m.ch.no) else S::NOS
-      nos.exists(no => cRecv(gOne(gSide(c), no, m.ch.flag), "T", 1, "C", 1, no).exists(z => gSides(c1) == gAfter(rest, c, z)))
+      cRecv(gOne(gSide(c), m.ch.no, m.ch.flag), "T", 1, "C", 1, m.ch.no).exists(z => gSides(c1) == gAfter(rest, c, z))
     })
   // the model's send at the one end, with the chunk it sends
   pure def gSend(c0: Set[CS], c1: Set[CS], sent: Set[Msg]): bool =
     c0.exists(c => Set(1, 2, 3).exists(kind => and {
       sent.size() <= 1,
-      sent.forall(m => m.ch.id == c.id and m.ch.dir == c.mine and m.ch.flag == kind),
+      sent.forall(m => m.ch.id == c.id and m.ch.dir == c.mine and m.ch.flag == kind and m.ch.no == c.sent + 1),
       cSend(gOne(gSide(c), 1, 1), "T", 1, kind, if (kind == 2) 1 else 0).exists(z => gSides(c1) == gAfter(gSides(c0.exclude(Set(c))), c, z)),
     }))
   pure def gapEndOk(g0: GV, g1: GV, e: str): bool =

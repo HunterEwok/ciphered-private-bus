@@ -61,6 +61,7 @@ module core {
   const THIEF: bool         // the adversary also holds the root key of generation 1 (P8)
   const ORDER: List[str]    // a fixed order of the devices (encoding of passport identifiers)
   const MAX_INC: int        // device keys (instances) per device
+  const REINST: Set[str]    // devices that may become a new instance (the others keep their first device key)
   const MAX_EP: int         // sealing key epochs
   const KEEP_EP: int        // epochs whose private keys a node keeps (R-KEY-4)
   const CACHE: int          // passports of other devices a node caches
@@ -147,10 +148,11 @@ module core {
   // `kid`: 1 for the key the source's core made, 2 for one the adversary made
   // with a key of the source it holds; `body` 2 is a publication body the
   // adversary made (R-MEM-19). The header carries the source's pair.
-  type Grant = { src: Key, g: int, v: int, cpNo: int, kg: int, kid: int, floor: int, rdr: Key, ep: int }
+  type Grant = { src: Key, g: int, v: int, cpNo: int, kg: int, kid: int, floor: int, rdr: Key, ep: int, rn: int }
   // `sk` 1 opens a live channel stream, 2 a stored one with `cnt` chunks (R-STR-8).
   type Pub = { src: Key, g: int, v: int, cpNo: int, kg: int, kid: int, no: int, depth: int, clear: bool, body: int, sk: int, cnt: int }
-  type KReq = { rdr: Key, g: int, v: int, src: str, ep: int }
+  // `rn`: the request nonce (R-CH-16); a grant that answers the request carries it.
+  type KReq = { rdr: Key, g: int, v: int, src: str, ep: int, rn: int }
   // The own channel of a source (Table 12.1, R-CH-5, R-CH-8): key generation,
   // last publication number, key held, rotation mark, configured readers
   // (none: open), configured readers still to be granted the new key, and
@@ -158,8 +160,11 @@ module core {
   type SCh = { kg: int, no: int, key: bool, mark: bool, cfg: Set[str], todo: Set[str], ret: Set[Pub], depth: int }
   // A subscribed channel at a reader (R-CH-9): highest key generation and
   // its key, whether the key is held, highest number, floor, depth, what it
-  // retains, and the latest accepted grant (the first half of a proof).
-  type RCh = { kg: int, kid: int, has: bool, hi: int, floor: int, depth: int, ret: Set[Pub], last: Grant }
+  // retains, and the latest accepted grant (the first half of a proof);
+  // the nonce of the pending key request (0 none; not persisted), the
+  // requests made so far, and the key generation that made the key invalid
+  // (R-CH-9, R-CH-16).
+  type RCh = { kg: int, kid: int, has: bool, hi: int, floor: int, depth: int, ret: Set[Pub], last: Grant, pend: int, cnt: int, needGen: int }
   // Ghost: a publication delivered to the application of a reader key.
   type Dl = { rdr: Key, g: int, src: Key, no: int, body: int }
   // Ghost: a channel key given to a reader key.
@@ -171,8 +176,10 @@ module core {
   type Call = { cmdr: Key, tgt: str, nonce: int, g: int, v: int, cpNo: int, ep: int, act: int, sk: str, body: int,
                 sreq: bool, som: bool, sot: bool }
   // A call in flight at the commander (R-CALL-8, R-CALL-13): the call (nonce
-  // 0 while it waits for one), idempotent, events seen, retries made.
-  type Fl = { call: Call, idem: bool, age: int, rM: bool, rE: bool }
+  // 0 while it waits for one), the device key of the target it is to, every
+  // body of it sent (a reply to any of them ends it), idempotent, events
+  // seen, retries made.
+  type Fl = { call: Call, tk: Key, sent: Set[Call], idem: bool, age: int, rM: bool, rE: bool }
   // Ghost: an executed call.
   type Ex = { tgt: Key, call: Call }
 
@@ -191,7 +198,8 @@ module core {
   type LV = { no: int, sent: int, kg: int }
   type RLV = { src: Key, no: int, hi: int, lb: int }
   // A fetch of a stored stream (R-STR-12), and a stored chunk at a relay.
-  type FT = { src: Key, no: int, cnt: int, got: Set[int] }
+  // `req`: the chunk requests in flight, (chunk number, link) (R-STR-12).
+  type FT = { src: Key, no: int, cnt: int, got: Set[int], req: Set[(int, str)] }
   type SC = { src: Key, no: int, cno: int, body: int }
 
   // One message kind per row of Table 12.3 that is a frame. Unused fields
@@ -235,15 +243,17 @@ module core {
     intro: Intro,          // as a device without a bus
     codes: Set[int],       // pairing codes read, as an acceptor
     fwd: Set[Join],        // join requests forwarded, as an acceptor (R-JOIN-7)
-    resets: int,           // "reset nonces" events seen by an acceptor's codes (expiry)
+    idle: int -> int,      // per pairing code: "reset nonces" events since its last introduction frame (B.11 rule 3)
     // channels (Section 9)
     sch: SCh,              // own channel, at a source in CHSRC
     subs: Set[str],        // subscriptions (R-CH-17)
     rch: str -> RCh,       // per source: the subscribed channel
     // calls (Section 10.2); slots and calls do not survive a reboot
     slots: str -> int,     // target: nonce slot per commander device (0: none)
+    slotKey: str -> Key,   // target: the commander device key the slot belongs to (R-KEY-1: a new instance is a new device)
     nc: int,               // target: nonces issued (stands for fresh randomness)
     held: str -> int,      // commander: nonce held per target
+    heldKey: str -> Key,   // commander: the target device key the held nonce belongs to
     fl: str -> Fl,         // commander: call in flight per target
     // relay storage for others (Section 11), counted per signing member
     rg: Set[Grant],        // latest grant per (source, reader) (R-REL-3)
@@ -274,19 +284,19 @@ module core {
   val NOINTRO: Intro = { kind: "none", ik: 0, gen: 0, v: 0, learned: false }
   val NOLINK: Link = { up: false, init: false, keyed: false, ctx: 0, done: false, streams: false, pstreams: false,
                        lh: helloOf(BLANK), ans: false, hs: 0, off: NOCP }
-  val NOGR: Grant = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, floor: 0, rdr: NOKEY, ep: 0 }
+  val NOGR: Grant = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, floor: 0, rdr: NOKEY, ep: 0, rn: 0 }
   val NOPUB: Pub = { src: NOKEY, g: 0, v: 0, cpNo: 0, kg: 0, kid: 0, no: 0, depth: 0, clear: false, body: 0, sk: 0, cnt: 0 }
-  val NOKR: KReq = { rdr: NOKEY, g: 0, v: 0, src: "", ep: 0 }
+  val NOKR: KReq = { rdr: NOKEY, g: 0, v: 0, src: "", ep: 0, rn: 0 }
   val NOSCH: SCh = { kg: 0, no: 0, key: false, mark: false, cfg: Set(), todo: Set(), ret: Set(), depth: 0 }
-  val NORCH: RCh = { kg: 0, kid: 0, has: false, hi: 0, floor: 0, depth: 0, ret: Set(), last: NOGR }
+  val NORCH: RCh = { kg: 0, kid: 0, has: false, hi: 0, floor: 0, depth: 0, ret: Set(), last: NOGR, pend: 0, cnt: 0, needGen: 0 }
   val NOCALL: Call = { cmdr: NOKEY, tgt: "", nonce: 0, g: 0, v: 0, cpNo: 0, ep: 0, act: 0, sk: "", body: 0, sreq: false, som: false, sot: false }
   val NOREC: Proc = { cp: Set(), pp: Set(), rc: Set(), hp: Set() }
   val NOCH: Chunk = { id: NOCALL, src: NOKEY, sno: 0, dir: 0, no: 0, flag: 0, body: 0 }
   val NOCS: CS = { id: NOCALL, peer: "", mine: 0, ordOut: false, ordIn: false, sent: 0, hiIn: 0, credOut: 0, credIn: 0, busy: false }
   val NOLV: LV = { no: 0, sent: 0, kg: 0 }
   val NORLV: RLV = { src: NOKEY, no: 0, hi: 0, lb: 0 }
-  val NOFT: FT = { src: NOKEY, no: 0, cnt: 0, got: Set() }
-  val NOFL: Fl = { call: NOCALL, idem: false, age: 0, rM: false, rE: false }
+  val NOFT: FT = { src: NOKEY, no: 0, cnt: 0, got: Set(), req: Set() }
+  val NOFL: Fl = { call: NOCALL, tk: NOKEY, sent: Set(), idem: false, age: 0, rM: false, rE: false }
   val NOOP: Op = { kind: "none", key: NOKEY, rights: 0, pres: false, ik: 0, pp: NOPP, cmd: Set(), fp: NOKEY }
   val BLANK: Msg = {
     t: "", g: 0, v: 0, no: 0, x: 0, key: NOKEY,
@@ -572,7 +582,7 @@ module core {
   pure def stopKey(d: str, n: Node, dp: Dp): Out =
     if (n.stopped.contains(dp.key)) drop(n)
     else
-      val n2 = { ...n, stopped: n.stopped.union(Set(dp.key)), proofs: n.proofs.union(Set(dp)) }
+      val n2 = callsOnCp({ ...n, stopped: n.stopped.union(Set(dp.key)), proofs: n.proofs.union(Set(dp)) })
       out(n2, sendAll(d, n2, { ...msg("DeviceProof"), dp: dp }))
 
   // ------------------------------------------------------- persistent state
@@ -587,10 +597,11 @@ module core {
       rg: Set(), rw: n.rw.keys().mapBy(c => { ...n.rw.get(c), ret: Set() }), rq: Set(), rj: Set(), rck: Set() }
   pure def persisted(n: Node): Node =
     { ...n, links: n.links.keys().mapBy(p => NOLINK), cache: Set(), obt: NOCP,
+      rch: n.rch.keys().mapBy(c => { ...n.rch.get(c), pend: 0 }),
       slots: n.slots.keys().mapBy(c => 0), held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
       cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(),
       pages: Set(), jq: Set(), cands: Set(), codes: Set(), fwd: Set(), rop: NOOP, rFor: 0,
-      intro: if (n.intro.kind == "inv") n.intro else NOINTRO, failed: false, resets: 0 }
+      intro: if (n.intro.kind == "inv") n.intro else NOINTRO, failed: false, idle: n.idle.keys().mapBy(k => 0) }
 
   // The node as a new instance with a new device key (R-CORE-10, R-KEY-1).
   pure def fresh(n: Node, inc: int, suite: int): Node =
@@ -599,7 +610,7 @@ module core {
       links: n.links.keys().mapBy(p => NOLINK),
       rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
       rStop: false, rLim: 0, rPf: 0, rFor: 0,
-      intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
+      intro: NOINTRO, codes: Set(), fwd: Set(), idle: n.idle.keys().mapBy(k => 0), rk: NOKEY,
       sch: NOSCH, subs: Set(), rch: n.rch.keys().mapBy(c => NORCH),
       slots: n.slots.keys().mapBy(c => 0), nc: 0, held: n.held.keys().mapBy(t => 0), fl: n.fl.keys().mapBy(t => NOFL),
       rg: Set(), rw: n.rw.keys().mapBy(c => NORCH), rq: Set(), rj: Set(), cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(), rck: Set() }
@@ -663,7 +674,8 @@ module core {
                cache: n.cache.union(if (cp != NOPP and cp.key != keyOf(d, n)) Set(cp) else Set()).filter(x => validIn(x, c)) }
     val f = (if (cp != NOPP and ch.st == 1) sendAll(d, n2, { ...msg("Passport"), pp: cp }) else Set())
       .union(sendAll(d, n2, { ...msg("Checkpoint"), cp: c }))
-    { ...out(n2, f), tags: Set("issue") }
+    val o = ownRead(d, n, n2)
+    { ...out(o.n, f.union(o.f)), tags: Set("issue") }
   // An admission: the next slot, version 1.
   pure def rootAdmit(d: str, n: Node, key: Key, rights: int, pres: bool, cmd: Set[str], inv: Set[int]): Out =
     val pp = { gen: n.gen, v: n.rv, no: n.rNext, ver: 1, key: key, pres: pres, cmd: cmd }
@@ -780,13 +792,14 @@ module core {
   pure def newKey(n: Node): Node =
     { ...n, sch: { ...n.sch, kg: n.sch.kg + 1, key: true, mark: false, ret: Set(), depth: 0, todo: n.sch.cfg } }
   pure def needKey(n: Node): bool = not(n.sch.key) or n.sch.mark
-  pure def grantFor(d: str, n: Node, k: Key): Grant =
-    { src: keyOf(d, n), g: n.gen, v: n.rv, cpNo: n.cp.no, kg: n.sch.kg, kid: 1, floor: sFloor(n.sch), rdr: k, ep: claimEp(n, k) }
+  // `rn`: the nonce of the request it answers, 0 unprompted (R-CH-16).
+  pure def grantFor(d: str, n: Node, k: Key, rn: int): Grant =
+    { src: keyOf(d, n), g: n.gen, v: n.rv, cpNo: n.cp.no, kg: n.sch.kg, kid: 1, floor: sFloor(n.sch), rdr: k, ep: claimEp(n, k), rn: rn }
   // The grant to reader key k on link p, followed by the retained
   // publications (R-CH-11); a missing claim is asked for (R-CH-16).
-  pure def grantOn(d: str, n: Node, p: str, k: Key): Set[Frame] =
+  pure def grantOn(d: str, n: Node, p: str, k: Key, rn: int): Set[Frame] =
     if (claimEp(n, k) == 0) sendTo(d, n, p, { ...msg("Get"), x: 4, key: k })
-    else sendTo(d, n, p, { ...msg("KeyGrant"), g: n.gen, no: n.cp.no, gr: grantFor(d, n, k) })
+    else sendTo(d, n, p, { ...msg("KeyGrant"), g: n.gen, no: n.cp.no, gr: grantFor(d, n, k, rn) })
       .union(n.sch.ret.map(x => { src: d, dst: p, m: { ...msg("Publication"), g: n.gen, no: n.cp.no, pub: x } }).filter(f => n.links.get(p).keyed))
   // Grants of a new key to the configured readers on their own links; those
   // sent leave the persisted list (R-CH-5).
@@ -795,7 +808,7 @@ module core {
                                        and sendFor(d, n, k.dev, msg("KeyGrant")) != Set())
     val n2 = { ...n, sch: { ...n.sch, todo: n.sch.todo.exclude(ks.map(k => k.dev)) } }
     out(n2, ks.fold(Set(), (acc, k) => acc.union(
-      sendFor(d, n, k.dev, { ...msg("KeyGrant"), g: n.gen, no: n.cp.no, gr: grantFor(d, n, k) }))))
+      sendFor(d, n, k.dev, { ...msg("KeyGrant"), g: n.gen, no: n.cp.no, gr: grantFor(d, n, k, 0) }))))
 
   // The pair carried by a grant, a publication, a call or a join request
   // (R-MEM-6): a smaller own pair asks for the checkpoint and drops; a
@@ -805,11 +818,35 @@ module core {
     (if (lexGt(n.gen, n.cp.no, g, no) and n.cp.no > 0) sendTo(d, n, p, { ...msg("Checkpoint"), cp: n.cp }) else Set())
       .union(if (g < n.gen and n.rv > 0) sendTo(d, n, p, { ...msg("RootChange"), rc: rcOf(n) }) else Set())
 
-  pure def keyReq(d: str, n: Node, c: str): Msg = { ...msg("KeyRequest"), kr: { rdr: keyOf(d, n), g: n.gen, v: n.rv, src: c, ep: n.ep } }
-  // Key requests of the channels without a key whose source is valid (R-CH-16).
-  pure def pendingReqs(d: str, n: Node): Set[Frame] =
-    n.subs.filter(c => not(n.rch.get(c).has) and n.cache.exists(x => x.key.dev == c and srcValid(n, x.key)))
-      .fold(Set(), (acc, c) => acc.union(sendFor(d, n, c, keyReq(d, n, c))))
+  // The pending key request of channel c (R-CH-16).
+  pure def keyReq(d: str, n: Node, c: str): Msg =
+    { ...msg("KeyRequest"), kr: { rdr: keyOf(d, n), g: n.gen, v: n.rv, src: c, ep: n.ep, rn: n.rch.get(c).pend } }
+  // A key request for channel c (R-CH-16): the pending one again, or a new
+  // one with a fresh nonce; it stays pending until a grant with its nonce
+  // arrives.
+  pure def askKey(d: str, n: Node, c: str): Out =
+    val rc = n.rch.get(c)
+    val rc2 = if (rc.pend != 0) rc else { ...rc, pend: rc.cnt + 1, cnt: rc.cnt + 1 }
+    val n2 = { ...n, rch: n.rch.set(c, rc2) }
+    out(n2, sendFor(d, n2, c, keyReq(d, n2, c)))
+  pure def askKeys(d: str, n: Node, cs: Set[str]): Out =
+    cs.fold(drop(n), (o, c) => { val o2 = askKey(d, o.n, c) { ...o2, f: o.f.union(o2.f) } })
+  pure def srcOkAt(n: Node, c: str): bool = n.cache.exists(x => x.key.dev == c and srcValid(n, x.key))
+  // The pending key requests, and new ones for the channels without a key,
+  // whose source is valid (R-CH-16).
+  pure def pendingReqs(d: str, n: Node): Out =
+    askKeys(d, n, n.subs.filter(c => (n.rch.get(c).pend != 0 or not(n.rch.get(c).has)) and srcOkAt(n, c) and hasRight(d, n, READ)))
+  // The reader's own passport under its checkpoint (R-CH-13, R-CH-16):
+  // without the read right it erases, in the same event, every channel key,
+  // what it retains and its pending request; with it, a new version of its
+  // own passport, or the right regained, sends the key request anew for
+  // every subscribed channel, keeping the key it holds until the answer.
+  pure def ownRead(d: str, before: Node, n: Node): Out =
+    if (not(hasRight(d, n, READ)))
+      drop({ ...n, rch: n.rch.keys().mapBy(c => { ...n.rch.get(c), has: false, ret: Set(), pend: 0 }) })
+    else if (n.own != before.own or not(hasRight(d, before, READ)))
+      askKeys(d, n, n.subs.filter(c => srcOkAt(n, c)))
+    else drop(n)
 
   // Row KeyRequest (R-CH-16): the source answers its reader.
   pure def onKeyRequest(d: str, n: Node, p: str, r: KReq): Out =
@@ -821,7 +858,7 @@ module core {
       val fresh = needKey(n)
       val n1 = if (fresh) newKey(n) else n
       val o = grantTodo(d, n1)
-      { ...out(o.n, o.f.union(grantOn(d, o.n, p, r.rdr))), tags: if (fresh) Set("newKey") else Set() }
+      { ...out(o.n, o.f.union(grantOn(d, o.n, p, r.rdr, r.rn))), tags: if (fresh) Set("newKey") else Set() }
 
   // Row KeyGrant (R-CH-2, R-CH-7, R-CH-9, R-CH-13, R-CH-17, R-MEM-19).
   pure def onGrant(d: str, n: Node, p: str, m: Msg): Out =
@@ -837,12 +874,18 @@ module core {
         val o = stopKey(d, n, { key: g.src, gen: g.g, v: g.v })
         { ...o, f: o.f.union(hi) }
       // sealed to an epoch it erased: the request brings the key (R-CH-16)
-      else if (not(ownEpoch(n, g.ep))) out(n, hi.union(sendFor(d, n, c, keyReq(d, n, c))))
+      else if (not(ownEpoch(n, g.ep))) { val o = askKey(d, n, c) { ...o, f: o.f.union(hi) } }
+      // a grant below the generation that made the key invalid gives no
+      // valid key; only one with the nonce of the pending request answers
+      // it (R-CH-9, R-CH-16)
       else
-        val newer = g.kg > rc.kg or not(rc.has)
+        val ok = g.kg >= rc.needGen
+        val answers = g.rn != 0 and g.rn == rc.pend and ok
+        val newer = ok and (g.kg > rc.kg or not(rc.has))
         val fl = if (g.floor > rc.floor) g.floor else rc.floor
         val keep = if (g.kg > rc.kg) Set() else rc.ret
-        val rc2 = { ...rc, kg: g.kg, kid: g.kid, has: true, floor: fl, ret: keep.filter(x => x.no >= fl), last: g }
+        val rc2 = { ...rc, kg: g.kg, kid: g.kid, has: ok, floor: fl, ret: keep.filter(x => x.no >= fl), last: g,
+                    pend: if (answers) 0 else rc.pend }
         { ...out({ ...n, rch: n.rch.set(c, rc2) }, hi), tags: if (newer) Set("keyTaken") else Set() }
 
   // Row Publication (R-CH-9, R-CH-10, R-CH-13, R-MEM-19).
@@ -853,10 +896,14 @@ module core {
     else
       val hi = pairHigh(d, n, p, m.g, m.no)
       val rc = n.rch.get(c)
-      if (not(n.subs.contains(c)) or x.g != n.gen or x.v != n.rv or not(srcValid(n, x.src) or MUTANT == "accept_revoked")) out(n, hi)
-      // a higher key generation: the key held is no longer valid (R-CH-9)
+      if (not(n.subs.contains(c)) or x.g != n.gen or x.v != n.rv or not(srcValid(n, x.src) or MUTANT == "accept_revoked")
+          or not(hasRight(d, n, READ))) out(n, hi)
+      // a higher key generation: the key held is no longer valid, and the
+      // generation is kept (R-CH-9, R-CH-16)
       else if (x.kg > rc.kg)
-        out({ ...n, rch: n.rch.set(c, { ...rc, has: false }) }, hi.union(sendFor(d, n, c, keyReq(d, n, c))))
+        val n1 = { ...n, rch: n.rch.set(c, { ...rc, has: false, needGen: if (x.kg > rc.needGen) x.kg else rc.needGen }) }
+        val o = askKey(d, n1, c)
+        { ...o, f: o.f.union(hi) }
       else if (not(rc.has) or x.kg != rc.kg or x.kid != rc.kid or (x.no < rc.floor and MUTANT != "no_window")) out(n, hi)
       else if (rc.ret.exists(q => q.no == x.no and q != x) and MUTANT != "no_stop")
         val o = stopKey(d, n, { key: x.src, gen: x.g, v: x.v })
@@ -865,16 +912,18 @@ module core {
       else
         val w = window(rc.ret, rc.floor, rc.hi, rc.depth, x)
         val rc2 = { ...rc, ret: w.ret, floor: w.floor, depth: w.depth, hi: if (x.no > rc.hi) x.no else rc.hi }
-        // a stored stream is opened only at depth 1 or more (R-STR-12)
+        // a stream is opened only at depth 1 or more (R-STR-8, R-STR-12)
         val n2 = { ...n, rch: n.rch.set(c, rc2), opens: if (x.sk == 1) n.opens.union(Set(x)) else n.opens }
-        if (x.sk == 2 and x.depth == 0) out(n, hi) else
+        // an opening at depth 0 is malformed (R-STR-8, B.8 field 11)
+        if (x.sk != 0 and x.depth == 0) out(n, hi) else
         { ...out(n2, hi), dl: Set({ rdr: keyOf(d, n), g: n.gen, src: x.src, no: x.no, body: x.body }),
           tags: Set("delivered") }
 
-  // An opening publication (R-STR-8, R-STR-12): a live stream at any depth,
-  // a stored one only at depth 1 or more, complete with MAX_CH chunks.
+  // An opening publication (R-STR-8, R-STR-12, B.8 field 11): a live or
+  // stored stream only at depth 1 or more; a stored one complete with
+  // MAX_CH chunks.
   pure def openStream(d: str, n: Node, sk: int, depth: int): Out =
-    if (sk == 2 and depth == 0) { ...drop(n), tags: Set("streamRefused") }
+    if (depth == 0) { ...drop(n), tags: Set("streamRefused") }
     else
       val o = publishWith(d, n, depth, false, sk, if (sk == 2) MAX_CH else 0)
       if (sk == 1 and o.tags.contains("published")) { ...o, n: { ...o.n, slv: o.n.slv.union(Set({ no: o.n.sch.no, sent: 0, kg: o.n.sch.kg })) } }
@@ -918,7 +967,7 @@ module core {
     val n2 = { ...n1, rch: n1.rch.keys().mapBy(c => if (gone.contains(c)) { ...n1.rch.get(c), has: false, ret: Set() } else n1.rch.get(c)) }
     val back = n2.subs.filter(c => gone.contains(c) == false and not(n2.rch.get(c).has)
       and not(before.cache.union(Set(before.own)).exists(x => x.key.dev == c and srcValid(before, x.key))))
-    out(n2, back.fold(Set(), (acc, c) => acc.union(sendFor(d, n2, c, keyReq(d, n2, c)))))
+    askKeys(d, n2, back)
 
   // ------------------------------------------------------------------ calls
   // The owner names the commanders of a target in its passport (R-CALL-7).
@@ -943,10 +992,11 @@ module core {
   // The answer to a nonce request (R-CALL-7): the slot, created if needed.
   pure def nonceAnswer(d: str, n: Node, p: str, k: Key): Out =
     if (not(CALLT.contains(d)) or not(mayCommand(n, k))) drop(n)
-    else if (n.slots.get(k.dev) != 0) out(n, sendTo(d, n, p, nonceMsg(k, d, n.slots.get(k.dev))))
+    else if (n.slots.get(k.dev) != 0 and n.slotKey.get(k.dev) == k) out(n, sendTo(d, n, p, nonceMsg(k, d, n.slots.get(k.dev))))
     else if (n.nc >= MAX_N) drop(n)
     else
-      val n2 = { ...n, nc: n.nc + 1, slots: n.slots.set(k.dev, n.nc + 1) }
+      // a slot of an earlier key of the device does not carry over (K7)
+      val n2 = { ...n, nc: n.nc + 1, slots: n.slots.set(k.dev, n.nc + 1), slotKey: n.slotKey.set(k.dev, k) }
       out(n2, sendTo(d, n2, p, nonceMsg(k, d, n.nc + 1)))
 
   // Row Call at the target (R-CALL-5, R-CALL-6, R-CALL-13): nonce, epoch,
@@ -957,14 +1007,14 @@ module core {
     else if (pairLow(n, m.g, m.no)) out(n, sendTo(d, n, p, { ...msg("Get"), x: 2 }))
     else
       val hi = pairHigh(d, n, p, m.g, m.no)
-      val slot = n.slots.get(c.cmdr.dev)
+      val slot = if (n.slotKey.get(c.cmdr.dev) == c.cmdr) n.slots.get(c.cmdr.dev) else 0
       if (c.g != n.gen or c.v != n.rv) out(n, hi)
       else if (slot == 0) { ...nonceAnswer(d, n, p, c.cmdr), f: nonceAnswer(d, n, p, c.cmdr).f.union(hi) }
-      else if (c.nonce != slot and MUTANT != "no_nonce") out(n, hi.union(sendTo(d, n, p, { ...msg("Refusal"), call: c, x: 1, no: slot })))
-      else if (not(ownEpoch(n, c.ep))) out(n, hi.union(sendTo(d, n, p, { ...msg("Refusal"), call: c, x: 2, cl: ownClaim(d, n) })))
+      else if (c.nonce != slot and MUTANT != "no_nonce") out(n, hi.union(sendTo(d, n, p, { ...msg("Refusal"), call: c, x: 2, no: slot })))
+      else if (not(ownEpoch(n, c.ep))) out(n, hi.union(sendTo(d, n, p, { ...msg("Refusal"), call: c, x: 1, cl: ownClaim(d, n) })))
       else if (not(callSigOk(n, c)) or n.nc >= MAX_N) out(n, hi)
       else
-        val n2 = if (MUTANT == "keep_slot") n else { ...n, nc: n.nc + 1, slots: n.slots.set(c.cmdr.dev, n.nc + 1) }
+        val n2 = if (MUTANT == "keep_slot") n else { ...n, nc: n.nc + 1, slots: n.slots.set(c.cmdr.dev, n.nc + 1), slotKey: n.slotKey.set(c.cmdr.dev, c.cmdr) }
         // right, then streams carried, then a free stream place (R-CALL-5)
         val code = if (not(callRight(n2, c)) and MUTANT != "no_right") 1
                    else if (c.sreq and not(withStreams(n2, p))) 3
@@ -987,23 +1037,26 @@ module core {
     val named = tp.exists(x => x.cmd.contains(d))
     val sk = if (named and act == 1) "dev" else if (named and n.own.pres) "pres" else if (isRootDev(d, n)) "root" else ""
     // a stream needs a place and a path that carries streams (R-STR-6, R-STR-7)
-    val noStream = sm != 0 and (n.cs != Set() or streamFor(d, n, t, msg("CallChunk")) == Set())
+    // places: the open streams and the calls in flight awaiting a reply
+    // that opens one (R-STR-6)
+    val used = n.cs.size() + CALLT.filter(u => n.fl.get(u).call.act != 0 and n.fl.get(u).call.sreq).size()
+    val noStream = sm != 0 and (used >= 1 or streamFor(d, n, t, msg("CallChunk")) == Set())
     if (not(CALLT.contains(t)) or t == d or n.fl.get(t).call.act != 0 or tp == Set() or sk == "" or noStream) { ...drop(n), tags: Set("callRefused") }
     else
       val tk = tp.fold(NOKEY, (a, x) => x.key)
       val c0 = { cmdr: keyOf(d, n), tgt: t, nonce: 0, g: n.gen, v: n.rv, cpNo: n.cp.no, ep: claimEp(n, tk), act: act, sk: sk, body: 1,
                  sreq: sm != 0, som: sm != 0, sot: sm == 1 }
-      if (c0.ep == 0) out({ ...n, fl: n.fl.set(t, { ...NOFL, call: c0, idem: idem }) }, sendDone(d, n, { ...msg("Get"), x: 4, key: tk }))
-      else if (n.held.get(t) != 0)
+      if (c0.ep == 0) out({ ...n, fl: n.fl.set(t, { ...NOFL, call: c0, tk: tk, idem: idem }) }, sendDone(d, n, { ...msg("Get"), x: 4, key: tk }))
+      // a nonce held for an earlier key of the target does not carry over (K7)
+      else if (n.held.get(t) != 0 and n.heldKey.get(t) == tk)
         val c = { ...c0, nonce: n.held.get(t) }
-        out({ ...n, held: n.held.set(t, 0), fl: n.fl.set(t, { ...NOFL, call: c, idem: idem }) }, sendCall(d, n, c))
-      else out({ ...n, fl: n.fl.set(t, { ...NOFL, call: c0, idem: idem }) }, sendFor(d, n, t, { ...msg("NonceRequest"), call: c0 }))
+        out({ ...n, held: n.held.set(t, 0), fl: n.fl.set(t, { ...NOFL, call: c, tk: tk, sent: Set(c), idem: idem }) }, sendCall(d, n, c))
+      else out({ ...n, held: n.held.set(t, 0), fl: n.fl.set(t, { ...NOFL, call: c0, tk: tk, idem: idem }) }, sendFor(d, n, t, { ...msg("NonceRequest"), call: c0 }))
 
   // A call that waited for the target's sealing key claim continues (R-CALL-8).
   pure def callsResume(d: str, n: Node): Out =
-    val ts = n.fl.keys().filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).call.ep == 0
-                                    and claimEp(n, tgtPp(n, t).fold(NOKEY, (a, x) => x.key)) > 0)
-    val n2 = { ...n, fl: n.fl.keys().mapBy(t => if (ts.contains(t)) { ...n.fl.get(t), call: { ...n.fl.get(t).call, ep: claimEp(n, tgtPp(n, t).fold(NOKEY, (a, x) => x.key)) } } else n.fl.get(t)) }
+    val ts = n.fl.keys().filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).call.ep == 0 and claimEp(n, n.fl.get(t).tk) > 0)
+    val n2 = { ...n, fl: n.fl.keys().mapBy(t => if (ts.contains(t)) { ...n.fl.get(t), call: { ...n.fl.get(t).call, ep: claimEp(n, n.fl.get(t).tk) } } else n.fl.get(t)) }
     out(n2, ts.fold(Set(), (acc, t) => acc.union(sendFor(d, n2, t, { ...msg("NonceRequest"), call: n2.fl.get(t).call }))))
 
   // Row Nonce at the commander (R-CALL-8).
@@ -1012,37 +1065,47 @@ module core {
     if (not(CALLT.contains(t)) or m.call.cmdr != keyOf(d, n) or m.x == 0) drop(n)
     else
       val f = n.fl.get(t)
-      val tk = tgtPp(n, t).fold(NOKEY, (a, x) => x.key)
-      if (f.call.act != 0 and f.call.nonce == 0 and claimEp(n, tk) > 0)
-        val c = { ...f.call, nonce: m.x, ep: claimEp(n, tk) }
-        out({ ...n, fl: n.fl.set(t, { ...f, call: c }) }, sendCall(d, n, c))
-      else if (f.call.act == 0) drop({ ...n, held: n.held.set(t, m.x) })
+      // a commander with no call in flight to the target drops it (K3)
+      if (f.call.act != 0 and f.call.nonce == 0 and claimEp(n, f.tk) > 0)
+        val c = { ...f.call, nonce: m.x, ep: claimEp(n, f.tk) }
+        out({ ...n, fl: n.fl.set(t, { ...f, call: c, sent: f.sent.union(Set(c)) }) }, sendCall(d, n, c))
       else drop(n)
 
-  // Row Reply (R-CALL-9, R-CALL-10): only for the call in flight, only from
-  // a valid target.
+  // Row Reply (R-CALL-9, R-CALL-10, R-CALL-13): for any body of the call in
+  // flight (a retry does not hide the reply to an earlier body), only from
+  // the target key the call is to.
   pure def onReply(d: str, n: Node, m: Msg): Out =
     val t = m.call.tgt
-    if (not(CALLT.contains(t)) or n.fl.get(t).call != m.call or m.call.nonce == 0 or tgtPp(n, t) == Set()) drop(n)
+    val f = if (CALLT.contains(t)) n.fl.get(t) else NOFL
+    if (not(CALLT.contains(t)) or f.call.act == 0 or not(f.sent.contains(m.call)) or m.call.nonce == 0 or not(validKey(n, f.tk))) drop(n)
     else
-      val n2 = { ...n, fl: n.fl.set(t, NOFL), held: n.held.set(t, m.no) }
-      { ...drop(if (m.x == 0 and m.call.sreq) { ...n2, cs: n2.cs.union(Set(openCS(m.call, 1))) } else n2), tags: Set("replied") }
+      val n2 = { ...n, fl: n.fl.set(t, NOFL), held: n.held.set(t, m.no), heldKey: n.heldKey.set(t, f.tk) }
+      // a reply that opens a stream while no path to the target carries
+      // streams delivers the result and opens no stream (R-STR-7)
+      val carried = streamFor(d, n, t, msg("CallChunk")) != Set()
+      { ...drop(if (m.x == 0 and m.call.sreq and carried) { ...n2, cs: n2.cs.union(Set(openCS(m.call, 1))) } else n2),
+        tags: Set("replied").union(if (m.x == 0 and m.call.sreq and not(carried)) Set("replyNoStreams") else Set()) }
 
-  // Row Refusal (R-CALL-13): a hint; one automatic retry per kind, after a
-  // mismatch only for an idempotent automatic call, after a stale epoch for
-  // any automatic call with the same nonce.
+  // Row Refusal (R-CALL-13, B.6: code 1 stale key epoch, 2 nonce mismatch):
+  // a hint about the current body of the call in flight; one automatic
+  // retry per kind, only of an automatic call signed with the device key
+  // (a root or presence key call is never repeated, R-CORE-2): after a
+  // mismatch only when idempotent, after a stale epoch with the same nonce
+  // when the claim is not below the epoch known and above the one sealed to.
   pure def onRefusal(d: str, n: Node, m: Msg): Out =
     val t = m.call.tgt
     val f = if (CALLT.contains(t)) n.fl.get(t) else NOFL
-    if (not(CALLT.contains(t)) or f.call != m.call or m.call.nonce == 0) drop(n)
-    else if (m.x == 1 and f.idem and not(f.rM) and f.call.act == 1 and m.no != 0)
+    val auto = f.call.act == 1 and f.call.sk == "dev"
+    if (not(CALLT.contains(t)) or f.call.act == 0 or f.call != m.call or m.call.nonce == 0) drop(n)
+    else if (m.x == 2 and f.idem and not(f.rM) and auto and m.no != 0)
       val c = { ...f.call, nonce: m.no }
-      out({ ...n, fl: n.fl.set(t, { ...f, call: c, rM: true }) }, sendCall(d, n, c))
-    else if (m.x == 2 and m.cl.key.dev == t and validKey(n, m.cl.key) and m.cl.gen == n.gen and m.cl.v == n.rv and m.cl.ep > claimEp(n, m.cl.key))
+      out({ ...n, fl: n.fl.set(t, { ...f, call: c, sent: f.sent.union(Set(c)), rM: true }) }, sendCall(d, n, c))
+    else if (m.x == 1 and m.cl.key == f.tk and validKey(n, m.cl.key) and m.cl.gen == n.gen and m.cl.v == n.rv
+             and m.cl.ep >= claimEp(n, m.cl.key) and m.cl.ep > f.call.ep)
       val n2 = { ...n, claims: n.claims.filter(k => k.key != m.cl.key).union(Set(m.cl)) }
-      if (not(f.rE) and f.call.act == 1 or MUTANT == "retry_conf" and not(f.rE))
+      if (not(f.rE) and auto or MUTANT == "retry_conf" and not(f.rE))
         val c = { ...f.call, ep: m.cl.ep }
-        out({ ...n2, fl: n2.fl.set(t, { ...f, call: c, rE: true }) }, sendCall(d, n2, c))
+        out({ ...n2, fl: n2.fl.set(t, { ...f, call: c, sent: f.sent.union(Set(c)), rE: true }) }, sendCall(d, n2, c))
       else drop(n2)
     else drop(n)
 
@@ -1057,13 +1120,15 @@ module core {
                held: n.held.keys().mapBy(t => if (n.fl.get(t).call.act != 0 and not(ended.contains(t))) n.held.get(t) else 0) }
     { ...drop(n2), tags: if (ended.exists(t => n.fl.get(t).call.nonce != 0)) Set("outcomeUnknown") else Set() }
 
-  // A checkpoint ends calls to targets no longer valid and erases the slots
-  // of devices that stopped being commanders (R-CALL-7, R-CALL-8).
+  // A checkpoint ends calls to target keys no longer valid (a new instance
+  // of the target is a new device: nothing carries over, R-KEY-1, R-MEM-19),
+  // drops nonces held for them, and erases the slots of commander keys that
+  // stopped being valid or commanders (R-CALL-7, R-CALL-8).
   pure def callsOnCp(n: Node): Node =
-    { ...n, fl: n.fl.keys().mapBy(t => if (n.cache.exists(x => x.key.dev == t and okKeyAny(n, x.key))) n.fl.get(t) else NOFL),
+    { ...n, fl: n.fl.keys().mapBy(t => if (n.fl.get(t).call.act == 0 or okKeyAny(n, n.fl.get(t).tk)) n.fl.get(t) else NOFL),
+            held: n.held.keys().mapBy(t => if (okKeyAny(n, n.heldKey.get(t))) n.held.get(t) else 0),
             cs: n.cs.filter(c => n.cache.exists(x => x.key.dev == c.peer and okKeyAny(n, x.key))),
-            slots: n.slots.keys().mapBy(c => if (n.cache.union(Set(n.own)).exists(x => x.key.dev == c and okKeyAny(n, x.key)
-                                                   and (n.own.cmd.contains(c) or c == n.rk.dev))) n.slots.get(c) else 0) }
+            slots: n.slots.keys().mapBy(c => if (okKeyAny(n, n.slotKey.get(c)) and (n.own.cmd.contains(c) or c == n.rk.dev)) n.slots.get(c) else 0) }
 
   // ----------------------------------------------------------------- relays
   // A relay is a member whose passport carries the relay right (R-REL-1).
@@ -1076,9 +1141,11 @@ module core {
     if (n.links.get(t).done) Set({ src: d, dst: t, m: m })
     else ALL.exclude(Set(d, t)).filter(p => n.links.get(p).done and relayPeer(n, p)).map(p => { src: d, dst: p, m: m })
 
-  // The objects a relay stores for member m (R-REL-4).
+  // The units a relay stores for member m (R-REL-4, B.10 rule 2): one per
+  // object; a retained stored publication counts with its chunks (two units).
+  pure def pubUnits(x: Pub): int = if (x.sk == 2) 2 else 1
   pure def usage(n: Node, m: str): int =
-    n.rg.filter(g => g.src.dev == m).size() + (if (n.rw.keys().contains(m)) n.rw.get(m).ret.size() else 0)
+    n.rg.filter(g => g.src.dev == m).size() + (if (n.rw.keys().contains(m)) n.rw.get(m).ret.fold(0, (a, x) => a + pubUnits(x)) else 0)
       + n.rq.filter(r => r.rdr.dev == m).size() + n.rj.filter(j => j.acc.dev == m).size()
   pure def usageAll(n: Node): int = ALL.fold(0, (a, m) => a + usage(n, m))
   // Evict one object of member m, in the order of R-REL-4; `joinOnly` for
@@ -1088,7 +1155,9 @@ module core {
     if (not(joinOnly) and pubs != Set())
       val old = pubs.fold(NOPUB, (a, x) => if (a.no == 0 or x.no < a.no) x else a)
       val w = n.rw.get(m)
-      { ...n, rw: n.rw.set(m, { ...w, ret: w.ret.exclude(Set(old)), floor: old.no + 1 }) }
+      // a stored publication goes with its chunks (R-REL-4)
+      { ...n, rw: n.rw.set(m, { ...w, ret: w.ret.exclude(Set(old)), floor: old.no + 1 }),
+              rck: n.rck.filter(k => k.src != old.src or k.no != old.no) }
     else if (n.rj.exists(j => j.acc.dev == m))
       { ...n, rj: n.rj.exclude(Set(n.rj.filter(j => j.acc.dev == m).fold(NOJR, (a, j) => j))) }
     else if (not(joinOnly) and n.rq.exists(r => r.rdr.dev == m))
@@ -1101,20 +1170,23 @@ module core {
   // Returns the node and whether the object is refused; `bad` names a
   // broken fair share.
   type Room = { n: Node, ok: bool, bad: Set[str] }
-  pure def room(n: Node, m: str, joinOnly: bool): Room =
-    val n1 = if (usage(n, m) + 1 > QM) evictOne(n, m, joinOnly) else n
-    if (usage(n1, m) + 1 > QM) { n: n, ok: false, bad: Set() }
-    else if (usageAll(n1) + 1 <= QB) { n: n1, ok: true, bad: Set() }
+  pure def room(n: Node, m: str, joinOnly: bool): Room = roomFor(n, m, joinOnly, 1)
+  // Room for `u` more units of member m.
+  pure def roomFor(n: Node, m: str, joinOnly: bool, u: int): Room =
+    val n0 = if (usage(n, m) + u > QM) evictOne(n, m, joinOnly) else n
+    val n1 = if (usage(n0, m) + u > QM) evictOne(n0, m, joinOnly) else n0
+    if (usage(n1, m) + u > QM) { n: n, ok: false, bad: Set() }
+    else if (usageAll(n1) + u <= QB) { n: n1, ok: true, bad: Set() }
     else
       val users = ALL.filter(x => usage(n1, x) > 0 or x == m)
-      val top = users.fold("", (a, x) => if (a == "" or usage(n1, x) + (if (x == m) 1 else 0) > usage(n1, a) + (if (a == m) 1 else 0)) x else a)
-      val topUse = usage(n1, top) + (if (top == m) 1 else 0)
+      val top = users.fold("", (a, x) => if (a == "" or usage(n1, x) + (if (x == m) u else 0) > usage(n1, a) + (if (a == m) u else 0)) x else a)
+      val topUse = usage(n1, top) + (if (top == m) u else 0)
       // the member above the average loses an object, never the incoming one
-      if (top == m or topUse * users.size() <= usageAll(n1) + 1) { n: n, ok: false, bad: Set() }
+      if (top == m or topUse * users.size() <= usageAll(n1) + u) { n: n, ok: false, bad: Set() }
       else
         val n2 = evictOne(n1, top, false)
         // fair share: a member at or below its equal share loses nothing (R-REL-4)
-        { n: n2, ok: usage(n2, top) < usage(n1, top),
+        { n: n2, ok: usage(n2, top) < usage(n1, top) and usageAll(n2) + u <= QB,
           bad: if (usage(n1, top) * users.size() <= QB) Set("fairShare") else Set() }
 
   pure def refusal(d: str, n: Node, p: str, code: int): Set[Frame] = sendTo(d, n, p, { ...msg("RelayRefusal"), x: code })
@@ -1129,23 +1201,30 @@ module core {
            .map(x => { src: d, dst: rd.dev, m: { ...msg("Publication"), g: n.gen, no: n.cp.no, pub: x } }).filter(f => n.links.get(rd.dev).keyed)))
 
   // A relay takes a grant from the link of its source (R-REL-2, R-REL-3).
+  // A grant below the highest key generation the relay has seen for the
+  // channel is dropped, for any reader: a reader that was not granted the
+  // new key is served nothing more (R-REL-3). A key request the grant
+  // answers (its nonce) is deleted (R-REL-3, R-CH-16).
   pure def relayGrant(d: str, n: Node, p: str, g: Grant): Out =
     val held = n.rg.filter(x => x.src == g.src and x.rdr == g.rdr)
+    val seen = if (n.rw.keys().contains(g.src.dev)) n.rw.get(g.src.dev).kg else 0
     if (p != g.src.dev or not(srcValid(n, g.src)) or g.g != n.gen or g.v != n.rv or not(readerKeyAny(n, g.rdr))) drop(n)
+    else if (g.kg < seen) drop(n)
     else if (n.rg.exists(x => x.src == g.src and x.kg == g.kg and x.kid != g.kid) and MUTANT != "no_stop")
       stopKey(d, n, { key: g.src, gen: g.g, v: g.v })
     else if (held.exists(x => x.kg > g.kg or (x.kg == g.kg and x.floor > g.floor)) or held.contains(g)) drop(n)
     else
       val n0 = { ...n, rg: n.rg.exclude(held)
                    // a higher generation removes the lower grants of the other readers
-                   .filter(x => x.src != g.src or x.kg >= g.kg) }
+                   .filter(x => x.src != g.src or x.kg >= g.kg),
+                 rq: n.rq.filter(r => not(g.rn != 0 and r.rdr == g.rdr and r.src == g.src.dev and r.rn == g.rn)) }
       val rm = room(n0, g.src.dev, false)
       if (not(rm.ok)) { ...out(n, refusal(d, n, p, 1)), bad: rm.bad }
       else
         val w = n.rw.get(g.src.dev)
         val fl = if (g.floor > w.floor) g.floor else w.floor
         val n2 = { ...rm.n, rg: rm.n.rg.union(Set(g)),
-                   rw: rm.n.rw.set(g.src.dev, { ...rm.n.rw.get(g.src.dev), floor: fl,
+                   rw: rm.n.rw.set(g.src.dev, { ...rm.n.rw.get(g.src.dev), floor: fl, kg: if (g.kg > seen) g.kg else seen,
                          ret: rm.n.rw.get(g.src.dev).ret.filter(x => x.no >= fl and x.kg >= g.kg) }) }
         { ...out(n2, relayServe(d, n2, g.rdr)), bad: rm.bad, tags: Set("relayStored") }
   // A reader key of the channel at the relay: a valid member with the read right.
@@ -1160,13 +1239,16 @@ module core {
     val readers = n.rg.filter(g => g.src == x.src and g.kg == x.kg and g.kid == x.kid).map(g => g.rdr.dev)
     val fwd = readers.filter(q => n.links.get(q).done).map(q => { src: d, dst: q, m: { ...msg("Publication"), g: n.gen, no: n.cp.no, pub: x } })
     if (p != c or not(CHSRC.contains(c)) or not(srcValid(n, x.src)) or x.g != n.gen or x.v != n.rv or x.no < w.floor) drop(n)
+    // only a publication of the highest key generation granted for the
+    // channel is kept (R-CH-9 at the relay, R-REL-3)
+    else if (x.kg != w.kg) out(n, fwd)
     else if (w.ret.exists(q => q.no == x.no and q != x) and MUTANT != "no_stop") stopKey(d, n, { key: x.src, gen: x.g, v: x.v })
     else if (w.ret.contains(x) or (x.no <= w.hi and x.depth == 0)) drop(n)
     else if (x.depth == 0) { ...out({ ...n, rw: n.rw.set(c, { ...w, hi: if (x.no > w.hi) x.no else w.hi, floor: x.no + 1, ret: Set() }) }, fwd) }
     // a stored stream needs a link to the source that carries streams (R-STR-12)
     else if (x.sk == 2 and not(withStreams(n, p))) out(n, fwd)
     else
-      val rm = room(n, c, false)
+      val rm = roomFor(n, c, false, pubUnits(x))
       if (not(rm.ok)) { ...out(n, refusal(d, n, p, 1).union(fwd)), bad: rm.bad }
       else
         val w1 = rm.n.rw.get(c)
@@ -1201,8 +1283,11 @@ module core {
 
   // A relay forwards what it cannot verify to a connected device, or
   // answers that the target is not connected (R-REL-8, R-CALL-12).
+  // An unsigned frame (a Nonce answer or a Refusal) is forwarded only from
+  // the link of the target it names (R-REL-8).
   pure def relayForward(d: str, n: Node, p: str, t: str, m: Msg): Out =
     if (t == p or t == d) drop(n)
+    else if ((m.t == "Nonce" or m.t == "Refusal") and p != m.call.tgt) drop(n)
     else if (n.links.get(t).done) out(n, Set({ src: d, dst: t, m: m }))
     else if (m.t == "Call" or m.t == "NonceRequest") out(n, refusal(d, n, p, 4))
     else drop(n)
@@ -1240,21 +1325,25 @@ module core {
     else
       val c = mine.fold(NOCS, (a, x) => x)
       val rest = n.cs.exclude(Set(c))
-      val c1 = { ...c, busy: true }
-      if (ch.flag == 3) { ...drop({ ...n, cs: rest }), tags: Set("streamEnded") }
-      else if (ch.flag == 2)
-        // credit for a lossy direction, or above the bound, closes (R-STR-2)
-        if (not(c.ordOut) or c.credOut >= MAX_CH) { ...drop({ ...n, cs: rest }), tags: Set("streamBroken") }
-        else drop({ ...n, cs: rest.union(Set({ ...c1, credOut: c.credOut + 1 })) })
-      else if (c.ordIn)
-        if (ch.no <= c.hiIn) drop(n)
-        // an honest sender never writes beyond the credit (P14, R-STR-4)
-        else if (c.credIn == 0) { ...drop({ ...n, cs: rest }), tags: Set("streamBroken"), bad: Set("creditOverrun") }
-        else if (ch.no != c.hiIn + 1 and MUTANT != "skip_ok") { ...drop({ ...n, cs: rest }), tags: Set("streamBroken") }
-        else { ...drop({ ...n, cs: rest.union(Set({ ...c1, hiIn: ch.no, credIn: c.credIn - 1 })) }), tags: Set("chunkTaken"),
-               bad: if (ch.no != c.hiIn + 1) Set("orderBroken") else Set() }
-      else if (ch.no > c.hiIn) { ...drop({ ...n, cs: rest.union(Set({ ...c1, hiIn: ch.no })) }), tags: Set("chunkTaken") }
-      else drop(n)
+      val c1 = { ...c, busy: true, hiIn: ch.no }
+      val broken = { ...drop({ ...n, cs: rest }), tags: Set("streamBroken") }
+      // every chunk of a direction, data, credit or end, takes the next
+      // number; the checks go in one order (R-STR-2, R-STR-3, R-STR-4):
+      // credit for a lossy direction closes; a repeat or an older number is
+      // dropped; a skipped number in an ordered direction, credit above the
+      // bound, or data beyond the credit closes; "end" ends the stream
+      if (ch.flag == 2 and not(c.ordOut)) broken
+      else if (ch.no <= c.hiIn) drop(n)
+      else if (c.ordIn and ch.no != c.hiIn + 1 and MUTANT != "skip_ok") broken
+      else if (ch.flag == 2 and c.credOut >= MAX_CH) broken
+      // an honest sender never writes beyond the credit (P14, R-STR-4)
+      else if (ch.flag == 1 and c.ordIn and c.credIn == 0) { ...broken, bad: Set("creditOverrun") }
+      else if (ch.flag == 3) { ...drop({ ...n, cs: rest }), tags: Set("streamEnded") }
+      else if (ch.flag == 2) drop({ ...n, cs: rest.union(Set({ ...c1, credOut: c.credOut + 1 })) })
+      else if (ch.flag == 1)
+        { ...drop({ ...n, cs: rest.union(Set({ ...c1, credIn: if (c.ordIn) c.credIn - 1 else c.credIn })) }), tags: Set("chunkTaken"),
+          bad: if (c.ordIn and ch.no != c.hiIn + 1) Set("orderBroken") else Set() }
+      else broken
 
   // Operations on a call stream (R-STR-2, R-STR-4): write a chunk within
   // the credit, grant credit for an ordered incoming direction, end.
@@ -1267,9 +1356,11 @@ module core {
       if (op == "write" and c.sent < MAX_CH and (not(c.ordOut) or c.credOut > 0 or MUTANT == "no_credit"))
         val c2 = { ...c, sent: c.sent + 1, credOut: if (c.ordOut and c.credOut > 0) c.credOut - 1 else c.credOut, busy: true }
         out({ ...n, cs: rest.union(Set(c2)) }, streamFor(d, n, peer, callChunk(c, c2.sent, 1)))
-      else if (op == "credit" and c.ordIn and c.credIn < MAX_CH)
-        out({ ...n, cs: rest.union(Set({ ...c, credIn: c.credIn + 1, busy: true })) }, streamFor(d, n, peer, callChunk(c, c.sent, 2)))
-      else if (op == "end") out({ ...n, cs: rest }, streamFor(d, n, peer, callChunk(c, c.sent, 3)))
+      // credit and "end" take the next number too; the last number is kept
+      // for "end" (R-STR-2, R-LIM-3)
+      else if (op == "credit" and c.ordIn and c.credIn < MAX_CH and c.sent < MAX_CH)
+        out({ ...n, cs: rest.union(Set({ ...c, sent: c.sent + 1, credIn: c.credIn + 1, busy: true })) }, streamFor(d, n, peer, callChunk(c, c.sent + 1, 2)))
+      else if (op == "end") out({ ...n, cs: rest }, streamFor(d, n, peer, callChunk(c, c.sent + 1, 3)))
       else { ...drop(n), tags: Set("streamRefused") }
 
   pure def chanChunk(src: Key, sno: int, no: int, flag: int): Msg =
@@ -1316,7 +1407,7 @@ module core {
       // only a requested chunk within the count of the opening (R-STR-12)
       if (ch.no < 1 or (ch.no > f.cnt and MUTANT != "no_count") or f.got.contains(ch.no) or ch.flag != 1) drop(n)
       else
-        val f2 = { ...f, got: f.got.union(Set(ch.no)) }
+        val f2 = { ...f, got: f.got.union(Set(ch.no)), req: f.req.filter(r => r._1 != ch.no) }
         if (f2.got == chunkNos(f.cnt)) { ...drop({ ...n, ft: n.ft.exclude(Set(f)) }), tags: Set("fetched"),
                                       bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
         else { ...drop({ ...n, ft: n.ft.exclude(Set(f)).union(Set(f2)) }), bad: if (ch.no > f.cnt) Set("chunkBeyondCount") else Set() }
@@ -1336,25 +1427,55 @@ module core {
 
   // Row ChunkGet (R-STR-12): the source while it retains the opening, a
   // relay with the chunk; otherwise NotFound.
+  // Only a device it serves the publication to (a reader it holds a grant
+  // for as a relay, a reader of its own channel as the source) or a valid
+  // member with the relay right is answered (R-STR-12, R-REL-5).
+  pure def servedAt(d: str, n: Node, p: str, src: Key): bool =
+    val pk = n.links.get(p).lh.key
+    or {
+      n.rg.exists(g => g.src == src and g.rdr == pk),
+      src == keyOf(d, n) and readerKeyAny(n, pk) and (n.sch.cfg == Set() or n.sch.cfg.contains(p)),
+      okKey(n, pk, RELAY),
+    }
   pure def onChunkGet(d: str, n: Node, p: str, ch: Chunk): Out =
     val own = ch.src == keyOf(d, n) and n.sch.ret.exists(x => x.no == ch.sno and x.sk == 2 and ch.no >= 1 and ch.no <= x.cnt)
     val held = n.rck.filter(k => k.src == ch.src and k.no == ch.sno and k.cno == ch.no)
-    if (not(withStreams(n, p))) drop(n)
+    if (not(withStreams(n, p)) or not(servedAt(d, n, p, ch.src))) drop(n)
     else if (own) out(n, sendTo(d, n, p, chanChunk(ch.src, ch.sno, ch.no, 1)))
     else if (held != Set()) out(n, sendTo(d, n, p, { ...chanChunk(ch.src, ch.sno, ch.no, 1), ch: { ...NOCH, src: ch.src, sno: ch.sno, no: ch.no, flag: 1, body: held.fold(1, (a, k) => k.body) } }))
     else out(n, sendTo(d, n, p, { ...msg("NotFound"), x: 10, ch: ch }))
+
+  // The chunk requests of a fetch (R-STR-12): one per chunk not yet taken
+  // and with no request in flight, to the source or the relays on links
+  // that carry streams; each request belongs to its link.
+  type Ask = { ft: FT, f: Set[Frame] }
+  pure def askChunks(d: str, n: Node, f: FT): Ask =
+    chunkNos(f.cnt).filter(k => not(f.got.contains(k)) and not(f.req.exists(r => r._1 == k)))
+      .fold({ ft: f, f: Set() }, (a, k) => {
+        val fs = streamFor(d, n, f.src.dev, { ...msg("ChunkGet"), ch: { ...NOCH, src: f.src, sno: f.no, no: k } })
+        { ft: { ...a.ft, req: a.ft.req.union(fs.map(x => (k, x.dst))) }, f: a.f.union(fs) }
+      })
+  // After "reset nonces" the reader asks again for every chunk without a
+  // request in flight (R-STR-12).
+  pure def refetch(d: str, n: Node): Out =
+    val xs = n.ft.map(f => askChunks(d, n, f))
+    out({ ...n, ft: xs.map(x => x.ft) }, xs.fold(Set(), (acc, x) => acc.union(x.f)))
 
   // Reader operations (R-STR-9, R-STR-12): take a live stream named in an
   // accepted opening, fetch a retained stored stream, release.
   pure def readerOp(d: str, n: Node, op: str, c: str, no: int): Out =
     val op1 = n.opens.filter(x => x.src.dev == c and x.no == no and x.sk == 1)
     val st = if (n.rch.keys().contains(c)) n.rch.get(c).ret.filter(x => x.no == no and x.sk == 2) else Set()
-    if (op == "take" and op1 != Set() and not(n.rlv.exists(l => l.src.dev == c and l.no == no)))
+    // take: the opening still retained, and a path that carries streams
+    // (R-STR-9)
+    val kept = n.rch.keys().contains(c) and n.rch.get(c).ret.exists(x => x.no == no and x.sk == 1)
+    val path = streamFor(d, n, c, msg("ChanChunk")) != Set()
+    if (op == "take" and op1 != Set() and kept and path and not(n.rlv.exists(l => l.src.dev == c and l.no == no)))
       drop({ ...n, rlv: n.rlv.union(Set({ src: op1.fold(NOKEY, (a, x) => x.src), no: no, hi: 0, lb: 0 })) })
     else if (op == "fetch" and st != Set() and not(n.ft.exists(f => f.src.dev == c and f.no == no)))
       val x = st.fold(NOPUB, (a, y) => y)
-      out({ ...n, ft: n.ft.union(Set({ src: x.src, no: no, cnt: x.cnt, got: Set() })) },
-          chunkNos(x.cnt).fold(Set(), (acc, k) => acc.union(streamFor(d, n, c, { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: no, no: k } }))))
+      val o = askChunks(d, n, { src: x.src, no: no, cnt: x.cnt, got: Set(), req: Set() })
+      out({ ...n, ft: n.ft.union(Set(o.ft)) }, o.f)
     else if (op == "release") drop({ ...n, rlv: n.rlv.filter(l => l.src.dev != c or l.no != no) })
     else { ...drop(n), tags: Set("streamRefused") }
 
@@ -1372,8 +1493,10 @@ module core {
     // and no key of another suite than the generation's
     else if (not(knows(n, n.rk.s)) or x.key.s != n.rk.s) drop(n)
     else if (mine and validIn(x, n.cp) and not(n.stopped.contains(x.key)))
-      val n2 = { ...n, own: x, bus: true, intro: NOINTRO }
-      out(n2, sendAll(d, n2, { ...msg("SealClaim"), cl: ownClaim(d, n2) })
+      val n1 = { ...n, own: x, bus: true, intro: NOINTRO }
+      val o = ownRead(d, n, n1)
+      val n2 = o.n
+      out(n2, o.f.union(sendAll(d, n2, { ...msg("SealClaim"), cl: ownClaim(d, n2) }))
                .union(ALL.exclude(Set(d)).filter(q => n2.links.get(q).keyed and n2.links.get(q).ctx == BUSCTX)
                  .map(q => { src: d, dst: q, m: hello(d, n2, q) })))
     // rule 1: only a passport its table names; no cache of passports not
@@ -1462,8 +1585,8 @@ module core {
     // what it retains; a reader sends its pending key requests (R-CH-11, R-CH-16)
     val first = complete and not(l.done)
     val chan = if (not(first)) Set()
-      else (if (CHSRC.contains(d) and not(needKey(n2)) and readerKey(n2, m.key)) grantOn(d, n2, p, m.key) else Set())
-        .union(n2.subs.filter(c => not(n2.rch.get(c).has)).map(c => { src: d, dst: p, m: keyReq(d, n2, c) }))
+      else (if (CHSRC.contains(d) and not(needKey(n2)) and readerKey(n2, m.key)) grantOn(d, n2, p, m.key, 0) else Set())
+        .union(n2.subs.filter(c => n2.rch.get(c).pend != 0).map(c => { src: d, dst: p, m: keyReq(d, n2, c) }))
         // a relay serves the reader and passes the requests it holds (R-REL-3, R-JOIN-7)
         .union(if (isRelay(d, n2)) relayServe(d, n2, m.key)
                  .union(n2.rq.filter(r => r.src == p).map(r => { src: d, dst: p, m: { ...msg("KeyRequest"), kr: r } }))
@@ -1635,13 +1758,18 @@ module core {
       if (knows(n, n.rk.s)) out(callsOnReset(n).n, relink.union(rehello).union(pages).union(sendAll(d, n, { ...msg("Get"), x: 1, key: keyOf(d, n) })))
       else out(n, relink.union(rehello))
     else if (col == "Member")
-      // a pairing code held as an acceptor expires at the second event
-      val n2 = { ...n, resets: if (n.codes != Set()) n.resets + 1 else 0 }
-      val n3 = if (n2.resets >= 2) { ...n2, codes: Set(), resets: 0 } else n2
+      // a pairing code held as an acceptor expires at its own second event
+      // with no introduction frame of that code in between (B.11 rule 3)
+      val idle = n.idle.keys().mapBy(k => if (n.codes.contains(k)) n.idle.get(k) + 1 else 0)
+      val gone = if (MUTANT == "codes_together" and n.codes.exists(k => idle.get(k) >= 2)) n.codes
+                 else n.codes.filter(k => idle.get(k) >= 2)
+      val n3 = { ...n, codes: n.codes.exclude(gone), idle: idle.keys().mapBy(k => if (gone.contains(k)) 0 else idle.get(k)) }
       val cands = ALL.exclude(Set(d)).filter(q => n.links.get(q).keyed and n.links.get(q).ctx == BUSCTX and askCands(d, n, q))
         .map(q => { src: d, dst: q, m: { ...msg("Get"), x: 7 } })
       val cr = callsOnReset(n3)
-      { ...out(cr.n, relink.union(rehello).union(pages).union(cands).union(pendingReqs(d, n))), tags: cr.tags }
+      val pr = pendingReqs(d, cr.n)
+      val rf = refetch(d, pr.n)
+      { ...out(rf.n, relink.union(rehello).union(pages).union(cands).union(pr.f).union(rf.f)), tags: cr.tags }
     else out(n, relink.union(rehello))
 
   pure def onRotate(d: str, n: Node): Out =
@@ -1796,14 +1924,22 @@ module core {
     else rowFrame(d, n, i)
 
   // Inputs other than frames.
+  // After the start every subscribed channel has a new key request pending,
+  // with the read right, sent once a link carries it; the key held stays
+  // until the answer (R-CH-16).
+  pure def startReqs(d: str, n: Node): Node =
+    if (not(hasRight(d, n, READ))) n
+    else { ...n, rch: n.rch.keys().mapBy(c => val rc = n.rch.get(c)
+             if (n.subs.contains(c)) { ...rc, pend: rc.cnt + 1, cnt: rc.cnt + 1 } else rc) }
   pure def rowStart(d: str, n: Node, i: Input): Out =
     if (column(d, n) == "Failed") drop(persisted(n))
     else if (i.fail) drop(fresh(n, n.inc + 1, i.s))
     // v = 1: the retained store kept nothing (R-CH-11)
-    else drop(if (i.v == 1) storeLost(persisted(n)) else persisted(n))
+    else drop(startReqs(d, if (i.v == 1) storeLost(persisted(n)) else persisted(n)))
   pure def rowLinkDown(d: str, n: Node, i: Input): Out =
     val p = i.peer
-    obtainEnds(d, { ...n, links: n.links.set(p, NOLINK), cs: n.cs.filter(c => c.peer != p), ft: n.ft.filter(f => f.src.dev != p) }, p)
+    // the chunk requests sent on the link end; the fetches stay (R-STR-12)
+    obtainEnds(d, { ...n, links: n.links.set(p, NOLINK), cs: n.cs.filter(c => c.peer != p), ft: n.ft.map(f => { ...f, req: f.req.filter(r => r._2 != p) }) }, p)
   pure def rowKeyResult(d: str, n: Node, i: Input): Out =
     if (n.rop.kind == "none") drop(n)
     // a halted node, or a root device that is no longer the Root, finishes
@@ -1822,7 +1958,12 @@ module core {
 
   // A frame arrives only on a link whose keys exist (R-ARC-7); the column
   // then chooses among the cells of its row.
-  pure def rowFrame(d: str, n: Node, i: Input): Out =
+  // A frame on the link of a pairing code the acceptor holds is an
+  // introduction frame of that code: the code is not idle (B.11 rule 3).
+  pure def introSeen(n: Node, p: str): Node =
+    { ...n, idle: n.idle.keys().mapBy(k => if (n.codes.contains(k) and n.links.get(p).ctx == codeCtx(k)) 0 else n.idle.get(k)) }
+  pure def rowFrame(d: str, n0: Node, i: Input): Out =
+    val n = if (n0.links.get(i.peer).keyed) introSeen(n0, i.peer) else n0
     val col = column(d, n)
     if (not(n.links.get(i.peer).keyed)) drop(n)
     else if (col == "NoBus") frameNoBus(d, n, i)
@@ -1944,8 +2085,11 @@ module core {
     else drop(n)
   pure def rowNotFound(d: str, n: Node, i: Input, mem: bool): Out =
     if (i.m.x == 9) obtainEnds(d, n, i.peer)
+    // the holder does not hold the chunk: that request ends, the fetch
+    // stays (R-STR-12)
     else if (mem and i.m.x == 10)
-      { ...drop({ ...n, ft: n.ft.filter(f => f.src != i.m.ch.src or f.no != i.m.ch.sno) }), tags: Set("fetchEnded") }
+      { ...drop({ ...n, ft: n.ft.map(f => if (f.src == i.m.ch.src and f.no == i.m.ch.sno) { ...f, req: f.req.exclude(Set((i.m.ch.no, i.peer))) } else f) }),
+        tags: Set("requestEnded") }
     else drop(n)
 
   // ------------------------------------------------------ application cells
@@ -1980,7 +2124,7 @@ module core {
     else if (i.row == "OpMember")
       if (col != "Member") drop(n)
       else if (i.op == "acceptCode" and i.s != n.suite) { ...drop(n), tags: Set("codeRefused") }
-      else if (i.op == "acceptCode") drop({ ...n, codes: n.codes.union(Set(i.ik)), resets: 0 })
+      else if (i.op == "acceptCode") drop({ ...n, codes: n.codes.union(Set(i.ik)), idle: n.idle.set(i.ik, 0) })
       // channels (Table 12.2): publish with depth v, clearing when `init`;
       // ask for a new key; change the configured readers; subscribe
       else if (i.op == "publish") publish(d, n, i.v, i.init)
@@ -1999,9 +2143,10 @@ module core {
       else if (i.op == "removeReader" and CHSRC.contains(d) and n.sch.cfg.contains(i.peer))
         drop({ ...n, sch: { ...n.sch, cfg: n.sch.cfg.exclude(Set(i.peer)), mark: n.sch.key } })
       else if (i.op == "subscribe" and CHSRC.contains(i.peer) and i.peer != d and not(n.subs.contains(i.peer)))
-        out({ ...n, subs: n.subs.union(Set(i.peer)) }, sendFor(d, n, i.peer, keyReq(d, n, i.peer)))
+        askKey(d, { ...n, subs: n.subs.union(Set(i.peer)) }, i.peer)
+      // the request count stays, so a nonce is never used twice (R-CH-16)
       else if (i.op == "unsubscribe" and n.subs.contains(i.peer))
-        drop({ ...n, subs: n.subs.exclude(Set(i.peer)), rch: n.rch.set(i.peer, NORCH) })
+        drop({ ...n, subs: n.subs.exclude(Set(i.peer)), rch: n.rch.set(i.peer, { ...NORCH, cnt: n.rch.get(i.peer).cnt }) })
       else if (i.op == "learn")
         out(n, validPps(n.cp).filter(x => not(n.cache.contains(x)) and x != n.own)
           .fold(Set(), (acc, x) => acc.union(sendAll(d, n, { ...msg("Get"), x: 5, no: x.no }))))
@@ -2048,6 +2193,11 @@ module core {
       .union(if (not(same) or b.gen != a.gen or a.stopped.subseteq(b.stopped)) Set() else Set("stopIsSticky"))
     // R-KEY-4: a join request is taken only if it is sealed to an epoch whose key is still held
       .union(if (b.jq.forall(j => a.jq.exists(x => sameJoin(x, j) and x.req == j.req) or ownEpoch(b, j.req.ep))) Set() else Set("joinErasedEpoch"))
+    // B.11 rule 3: a pairing code the acceptor holds leaves only at its own
+    // second "reset nonces" event with no introduction frame of that code in
+    // between (or at the start, a new instance or a new generation)
+      .union(if (not(same) or b.gen != a.gen or b.links.keys().forall(p => b.links.get(p) == NOLINK)
+                 or a.codes.exclude(b.codes).forall(k => a.idle.get(k) >= 1)) Set() else Set("codeOwnExpiry"))
 
   // Channel keys an honest source gives in one reaction.
   pure def grantsOf(d: str, o: Out): Set[Got] =
@@ -2235,9 +2385,9 @@ module core {
       halt: NOHP, stopped: Set(), proofs: Set(), ep: 1, claims: Set(), failed: false, rec: NOREC,
       links: ALL.mapBy(p => NOLINK), rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
       rStop: false, rLim: 0, rPf: 0, rFor: 0,
-      intro: NOINTRO, codes: Set(), fwd: Set(), resets: 0, rk: NOKEY,
+      intro: NOINTRO, codes: Set(), fwd: Set(), idle: 1.to(MAX_IK).mapBy(k => 0), rk: NOKEY,
       sch: NOSCH, subs: Set(), rch: CHSRC.mapBy(c => NORCH),
-      slots: ALL.mapBy(c => 0), nc: 0, held: CALLT.mapBy(t => 0), fl: CALLT.mapBy(t => NOFL),
+      slots: ALL.mapBy(c => 0), slotKey: ALL.mapBy(c => NOKEY), nc: 0, held: CALLT.mapBy(t => 0), heldKey: CALLT.mapBy(t => NOKEY), fl: CALLT.mapBy(t => NOFL),
       rg: Set(), rw: CHSRC.mapBy(c => NORCH), rq: Set(), rj: Set(), cs: Set(), slv: Set(), opens: Set(), rlv: Set(), ft: Set(), rck: Set() }, 1, 1),
   }
 
@@ -2400,7 +2550,7 @@ module core {
     take(d, { ...NOIN, row: "Start", v: k }) }
   action hostNewInstance(d: str): bool = {
     nondet su = SUITES.oneOf()
-    all { nodes.get(d).inc < MAX_INC, take(d, { ...NOIN, row: "Start", fail: true, s: su }) } }
+    all { nodes.get(d).inc < (if (REINST.contains(d)) MAX_INC else 1), take(d, { ...NOIN, row: "Start", fail: true, s: su }) } }
 
   // The adversary delivers a frame on its link, or sends from ADV.
   def advMsgs: Set[Msg] =
@@ -2420,7 +2570,7 @@ module core {
            { ...msg("ChanChunk"), ch: { ...NOCH, src: k, sno: t._1, no: t._2, flag: t._3, body: 2 } }))))
       // a refusal is unsigned: any nonce for any call on the network (R-CALL-13)
       .union(net.filter(f => f.m.t == "Call").map(f => f.m.call).fold(Set(), (acc, c) =>
-         acc.union(1.to(MAX_N).map(k => { ...msg("Refusal"), call: c, x: 1, no: k }))))
+         acc.union(1.to(MAX_N).map(k => { ...msg("Refusal"), call: c, x: 2, no: k }))))
       .union(Set({ ...msg("LinkInit"), ctxs: Set(BUSCTX).union(advIk.map(k => codeCtx(k))) },
                  { ...msg("LinkReply"), ctxs: Set(BUSCTX).union(advIk.map(k => codeCtx(k))) }))
 
@@ -2434,7 +2584,7 @@ module core {
       val k = if (c == ADV) ADVKEY else { dev: c, inc: 1, s: 1 }
       val ids = if (c == ADV) Set(1, 2) else Set(2)
       acc.union(tuples(1.to(MAX_KG), ids, 1.to(MAX_NO + 1)).map(t =>
-            { ...msg("KeyGrant"), gr: { src: k, g: 0, v: 0, cpNo: 0, kg: t._1, kid: t._2, floor: t._3, rdr: NOKEY, ep: 0 } }))
+            { ...msg("KeyGrant"), gr: { src: k, g: 0, v: 0, cpNo: 0, kg: t._1, kid: t._2, floor: t._3, rdr: NOKEY, ep: 0, rn: 0 } }))
          .union(tuples(1.to(MAX_KG), ids, 1.to(MAX_NO), 0.to(MAX_DEPTH), Set(false, true)).map(t =>
             { ...msg("Publication"), pub: { ...NOPUB, src: k, kg: t._1, kid: t._2, no: t._3, depth: t._4, clear: t._5, body: 2 } })))
 
@@ -2821,6 +2971,8 @@ module core {
     (n.bus and n.rk != NOKEY) implies validPps(n.cp).forall(p => p.key.s == n.rk.s))
 
   val joinHeldEpoch = not(broken.contains("joinErasedEpoch"))
+  // B.11 rule 3: each pairing code expires at its own second idle reset
+  val codeOwnExpiry = not(broken.contains("codeOwnExpiry"))
   val ownEvict = not(broken.contains("ownEvict"))
   // R-JOIN-7: at most QJ waiting requests per acceptor
   val queueBound = DEVICES.forall(d => nodes.get(d).jq.forall(j => nodes.get(d).jq.filter(x => x.acc == j.acc).size() <= QJ))
@@ -2844,7 +2996,7 @@ module core {
     and fairShare and relayServesUngranted and quotaHolds and relayClean
     and orderBroken and chunkBeyondCount and liveAfterMark and creditBounded
     and revokedUnaware and convergence and stopMissed and forkMissed and verifiedAgainstCp and cacheValid and pidExact and oneSuite
-    and creditOverrun and confirmRetried and servedPartial and rootTakesNone and rcHaltErased and joinHeldEpoch and ownEvict and queueBound
+    and creditOverrun and confirmRetried and servedPartial and rootTakesNone and rcHaltErased and joinHeldEpoch and codeOwnExpiry and ownEvict and queueBound
 
   // Every count stays within its constant (the ranges over constants above
   // rely on it).

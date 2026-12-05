@@ -34,7 +34,8 @@
     "halted_signs",
     "rc_halt_keeps",
     "erased_epoch",
-    "shared_queue"
+    "shared_queue",
+    "codes_together"
   ],
   "witnesses": [
     "witnessBus",
@@ -75,7 +76,8 @@
     "halted_signs": "haltedSignsProbe",
     "rc_halt_keeps": "rcHaltKeepsProbe",
     "erased_epoch": "erasedEpochProbe",
-    "shared_queue": "sharedQueueProbe"
+    "shared_queue": "sharedQueueProbe",
+    "codes_together": "codesTogetherProbe"
   },
   "scenarioWitnesses": {
     "witnessAdmitted": "witnessAdmittedTest",

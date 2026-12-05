@@ -36,7 +36,7 @@ HEAD = '''// SPDX-License-Identifier: MPL-2.0
 
 module lstr_scen {
   const MUT: str
-  import core(DEVICES = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
+  import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
               MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3,
               QM = 2, QB = 3, MAX_CH = 3, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
@@ -80,12 +80,11 @@ TAIL = '''
   // skipped), as the model's receive does. Under the core mutant skip_ok a
   // takes the chunk, and the gap property must report it (module
   // lstr_probe_skip_ok). With the correct core this run holds. The run
-  // checks the gap property alone: the credit chunk is the red S3 of the
-  // call part (s3CreditReplayTest).
+  // checks the gap property alone.
   run gapSkipProbe =
     streamed
       .then(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))
-      .then(deliverChunk("a", "r", "CallChunk", 0, 0, 2))
+      .then(deliverChunk("a", "r", "CallChunk", 0, 1, 2))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
@@ -111,8 +110,8 @@ TAIL = '''
   run s3CreditReplayTest =
     streamed
       .then(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))
-      .then(deliverChunk("a", "r", "CallChunk", 0, 0, 2))
-      .then(deliverChunk("a", "r", "CallChunk", 0, 0, 2))
+      .then(deliverChunk("a", "r", "CallChunk", 0, 1, 2))
+      .then(deliverChunk("a", "r", "CallChunk", 0, 1, 2))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
@@ -146,7 +145,7 @@ TAIL = '''
       .expect(nodes.get("r").fl.get("a").call.act == 0)
       .expect(nodes.get("r").cs == Set())
 
-  // S7 (R-STR-2): the end chunk carries the last number, so an end that
+  // S7 (R-STR-2): the end chunk takes the next number, so an end that
   // arrives before the data chunk it follows in an ordered direction skips
   // a number and closes the stream as broken, never as ended. r writes one
   // chunk and ends; the end reaches a first.
@@ -154,7 +153,7 @@ TAIL = '''
     streamed
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
       .then(take("r", { ...I, row: "OpMember", op: "end", peer: "a" }))
-      .then(deliverChunk("r", "a", "CallChunk", 0, 1, 3))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 2, 3))
       .expect(nodes.get("a").cs == Set())
       .expect(not(seen.contains("streamEnded")))
 

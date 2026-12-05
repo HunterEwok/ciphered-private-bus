@@ -13,16 +13,16 @@ lists every abstraction.
 
 ## Instances
 
-| Instance | Joiners | Members that forward | Introduction keys | Generations | Sealing epochs | Requests per member at the Root | Purpose |
+| Instance | Joiners | Members that forward | Introduction keys | Generations | Sealing epochs (total / retained) | Requests per member at the Root | Purpose |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `small` | `j`, `k` (with user presence) | `a`, the root device `r`, the compromised `c` | 4 | 3 | 2 | 2 | Simulator in CI, witnesses |
-| `tiny` | as `small` | as `small` | 3 | 2 | 2 | 1 | Simulator in CI, TLC |
+| `small` | `j`, `k` (with user presence) | `a`, the root device `r`, the compromised `c` | 4 | 3 | 3 / 2 | 2 | Simulator in CI, witnesses |
+| `tiny` | as `small` | as `small` | 3 | 2 | 3 / 2 | 1 | Simulator in CI, TLC |
 | `probe_*` | as `small` | | | | | | One deliberate defect each; `safety` must fail (R-VER-2) |
 
 Every instance also has the adversary's own device key `x`. The inductive instances `tiny_ind` and
 `small_ind` have the sizes of `tiny` and `small`. The fixed scenarios run at the sizes of `small`
-with one request per member, so that one more request fills a member's place; the probes of
-`Progress` run at the size of `tiny_ind`.
+with one request per member, so that one more request fills a member's place; the inductive probes
+run at the size of `tiny_ind`.
 
 ### Why `small` is large enough
 
@@ -46,8 +46,11 @@ time, and `small` holds a copy of each:
   an IntroHello signed with a copied code or a lagging member's older one. Generations are compared
   only for equality and order with the current one (`invGen`, `genFromHolder`, probes `old_invite`,
   `rc_keeps_code`, `hello_no_auth`);
-- two sealing epochs, an old one whose key the root device has destroyed and the current one: the
-  device must seal again (Progress, probe `no_reseal_ind`);
+- two retained sealing keys (`KEEP_EP = 2`), the minimum allowed by R-KEY-4. Three successive
+  epochs (`MAX_EP = 3`) are the smallest range that also reaches erasure. At epoch 3 the root
+  device holds keys 2 and 3 and has erased key 1. This covers forwarding with a retained previous
+  key, replay after erasure and resealing (`sealedToHeld`, `Progress`, probes `old_epoch` and
+  `no_reseal_ind`);
 - two requests per member at the Root, the least at which a full queue chooses which of the member's
   own requests to evict. The profile's value is 4 (Section 13.2); the count is compared only with the
   bound, so a larger bound repeats the same choice (`ownEvict`, probes `evict_any` and
@@ -73,7 +76,7 @@ introductions, requests and admissions from every state of `IndInv`, not only fr
 | `ppInIntro` | R-JOIN-10, Table 12.3 | a device takes its own passport only in an introduction, under the generation it learned |
 | `restartForgetsEp` | Table 12.1 | a reboot keeps an invitation and its generation and forgets the sealing key claim |
 | `closeOnlyHigher` | R-JOIN-2, rule 1 of B.11 | only a root change record of a higher generation closes an introduction (step monitor) |
-| `sealedToCurrent` | R-JOIN-3, R-JOIN-11 | a request enters the root device's queue only sealed to its current sealing epoch (step monitor) |
+| `sealedToHeld` | R-KEY-4, R-JOIN-3, R-JOIN-11 | the root device holds the request's sealing key when the request enters its queue (step monitor) |
 | `helloSigned` | R-JOIN-2 | a device takes an IntroHello from the adversary only when the adversary holds a copy of its code, at every generation (step monitor) |
 | `rootOnly` | R-JOIN-5 | A1: every passport is issued by the Root |
 | `advNeedsCopy` | R-JOIN-11, N10 | the adversary's own key holds a passport only through a copy of the invitation it was admitted under |
@@ -90,7 +93,7 @@ introduction can still succeed when the device's passport is issued under the ge
 when it is an invitation open in the current generation, or when it is a code that an honest member
 holds in the current generation and that has given the device no generation other than the current
 one. The helpful inputs, in order, are an IntroHello from that member, the root device's current
-sealing key claim, the device's request, an honest member forwarding it, the owner admitting it with
+claim if the device lacks a held epoch, the device's request, an honest member forwarding it, the owner admitting it with
 the device's fingerprint, and the device's own passport.
 
 Probes, each expected to violate `safety`:
@@ -112,7 +115,7 @@ Probes, each expected to violate `safety`:
 | `no_intro_sig` | The root device does not verify the introduction key's signature |
 | `hello_no_auth` | The device takes an IntroHello the adversary makes without its code |
 | `close_any_gen` | A root change record that is not higher closes the introduction |
-| `old_epoch` | The root device takes a request sealed to a sealing epoch it has replaced |
+| `old_epoch` | The root device takes a request sealed to an epoch whose private key it has erased |
 | `claim_any_gen` | The device takes a sealing key claim under a generation other than the one it learned |
 | `reboot_drops_invite` | A reboot ends an invitation |
 | `restart_keeps_ep` | A reboot keeps the sealing key claim |
@@ -120,9 +123,16 @@ Probes, each expected to violate `safety`:
 | `no_bound` | A full queue keeps the new request without evicting |
 | `admit_keeps_others` | An admission leaves the entries of the same key from other members waiting |
 
+The `keepInviteProbe` scenario checks that admitting two keys under the same invitation violates
+`oneInvite` when `keep_invite` leaves the used invitation open.
+
 `evict_any`, `rc_keeps_code`, `code_after_member` and `admit_keeps_others` need a specific sequence and
 are checked by the fixed scenarios `evictAnyProbe`, `rcKeepsCodeProbe`, `codeAfterMemberProbe` and
 `admitKeepsOthersProbe` in [`scenarios.qnt`](scenarios.qnt).
+
+The `oldEpochProbe` scenario delivers the same epoch-1 request at epoch 3. It checks both the
+queue entry and the violation of `sealedToHeld`. The inductive probe `probe_old_epoch_ind` must
+also violate `IndInv` in one honest forwarding step.
 
 Probes of `Progress`, each expected to violate it from the inductive invariant:
 
@@ -139,9 +149,10 @@ generation from a lagging member.
 
 The fixed scenarios in [`scenarios.qnt`](scenarios.qnt) show both directions end to end, a copied
 invitation (N10) after which the device's own request can only be declined or admitted with its
-fingerprint, a code read by the compromised member, a tampered request, sealing again after the root
-device replaces its key, an abort, a root change, eviction, one request from two members declined
-once and admitted once, the codes erased by a root change, a withdrawn invitation and a cancelled
+fingerprint, a code read by the compromised member, a tampered request, acceptance under the previous
+retained key (`previousHeldEpochTest`), rejection of epoch 1 at epoch 3 followed by successful
+resealing to epoch 2 (`resealTest`), an abort, a root change, eviction, one request from two members
+declined once and admitted once, the codes erased by a root change, a withdrawn invitation and a cancelled
 introduction, a reboot keeping an invitation, an IntroHello of an older generation followed by
 the root change record, an older IntroHello from the adversary holding a copy that is not counted as
 a lagging member's (`advHelloNotStaleTest`), the root device refusing to forward a withdrawn
@@ -157,8 +168,11 @@ What a green run of this model does and does not show:
   its content: the device key, the introduction key, the generation and the sealing epoch. The
   device's signature binds the key, the presence key, the name, the introduction key and the
   generation, so a request of an honest device cannot be moved to another introduction, key or
-  generation, or changed, and only that device makes it. A request sealed to a destroyed sealing key
-  cannot be opened by the root device.
+  generation, or changed, and only that device makes it.
+- The Root's epoch starts at 1 and advances by one on rotation. Private keys are represented by
+  the window `ep - KEEP_EP < request epoch <= ep` over positive epochs (R-KEY-4). The adversary
+  may retain all public claims up to `ep` and replay old ciphertext. The Root checks the window
+  when opening a request. The queue stores the opened contents, so later rotation preserves them.
 - One bus. A pairing code read by the adversary can take the device into a bus of its own (N10); that
   admits nobody to this bus, and the model keeps only what the adversary can do here with the code,
   including an IntroHello with any generation.
@@ -201,7 +215,8 @@ What a green run of this model does and does not show:
 | R-JOIN-1 | an introduction key is one-time, of one suite; an invitation carries the algorithm | abstraction: one suite, keys named by number |
 | R-JOIN-2 | the device learns the bus from the other side: the invitation, or an IntroHello signed with the code | `hello` (code), `placeInv` (invitation) |
 | R-JOIN-2 | a higher generation closes the introduction | `closeRc`; `closeOnlyHigher`; probe `close_any_gen`; witness `witnessClosed`; scenario `rootChangeTest` |
-| R-JOIN-3 | the request is signed by the introduction key; the body is sealed to the root device's sealing key; the member forwards it in a join request | `introSig`, `rootOk` (epoch), `forward`; `sealedToCurrent`; probe `old_epoch`; scenario `resealTest` |
+| R-KEY-4 | the root device retains private keys for the most recent epochs and erases evicted keys | `heldEpoch`, `sealedToHeld`; scenarios `previousHeldEpochTest` and `resealTest`; probe `old_epoch` |
+| R-JOIN-3 | the request is signed by the introduction key; the body is sealed to the root device's sealing key; the member forwards it in a join request | `introSig`, `rootOk` (epoch), `forward`; `sealedToHeld`; probe `old_epoch`; scenario `resealTest` |
 | R-JOIN-4 | a passport is issued only after the owner admits on the root device; declining signs nothing and leaves the other members' entries of the key | `rootOnly`, `decidedOnce`; probes `acceptor_issues`, `admit_keeps_others`; `admit` is the only issuing step, `decline` signs nothing; scenario `twoAcceptorsTest` |
 | R-JOIN-5 | no sequence of messages without a Root signature makes a member; an acceptor cannot issue a passport | `rootOnly`; probe `acceptor_issues` |
 | R-JOIN-6 | for a code, the root device admits only the key whose fingerprint the owner gave | `intended`; probe `no_fingerprint_compare`; scenario `codeReadByAdversaryTest` |
@@ -224,9 +239,10 @@ counter is a code of one joiner or an invitation of a past or current generation
 invitation is of the current generation and unused; a device's introduction is its own, it knows a
 generation no higher than the current one unless the adversary holds its code, and an epoch the root
 device reached; a code a member holds was given to it in the current generation; a request a device
-sent was made with its own introduction; a waiting request for an honest key carries what that device
-signed and was made with its introduction, one for the adversary's key needs a copy of the
-introduction, and no entry waits for a key that holds a passport; every member has at most its bound
+sent was made with its own introduction at an epoch the Root reached; a waiting request for an
+honest key matches a send under that introduction in the current generation, including sends whose
+sealing key has since been erased. A waiting request for the adversary's key requires a copy of the
+introduction. No entry waits for a key that holds a passport; every member has at most its bound
 of waiting requests; and a passport is the Root's, issued under a used invitation or with the owner's
 fingerprint of an honest key, carrying what an honest device signed, and the adversary's key holds one
 only through an invitation it holds a copy of.

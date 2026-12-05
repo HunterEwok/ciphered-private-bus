@@ -19,6 +19,7 @@
     "unfair",
     "refuse_after_evict",
     "grant_downgrade",
+    "late_grant",
     "no_commit_check",
     "keep_old_gen",
     "floor_no_purge",
@@ -55,6 +56,7 @@
     "witnessGrantReplaced",
     "witnessProofFound",
     "witnessOldGenPurged",
+    "witnessLateDropped",
     "witnessFloorPurged",
     "witnessGenPurged",
     "witnessServed",
@@ -77,12 +79,14 @@
     "tie_larger": "tieLargerProbe",
     "evict_lowest_any": "evictLowestAnyProbe",
     "replace_late": "replaceLateProbe",
-    "req_kept": "reqKeptProbe"
+    "req_kept": "reqKeptProbe",
+    "late_grant": "lateGrantProbe"
   },
   "scenarioWitnesses": {
     "witnessLiveForwarded": "liveForwardWitnessTest",
     "witnessBusRefused": "busRefusedWitnessTest",
-    "witnessOnlyIncoming": "onlyIncomingWitnessTest"
+    "witnessOnlyIncoming": "onlyIncomingWitnessTest",
+    "witnessLateDropped": "lateDroppedWitnessTest"
   },
   "inductive": {
     "file": "inductive.qnt",
@@ -107,6 +111,125 @@
     "progressProbes": [
       "probe_refuse_early_ind",
       "probe_member_no_evict_ind"
+    ],
+    "lemmas": [
+      {
+        "name": "quota_own",
+        "step": "ind_quota_own",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_joins",
+        "step": "ind_quota_joins",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_newest",
+        "step": "ind_quota_newest",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order0",
+        "step": "ind_quota_order0",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order1",
+        "step": "ind_quota_order1",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order2",
+        "step": "ind_quota_order2",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order3",
+        "step": "ind_quota_order3",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_fair",
+        "step": "ind_quota_fair",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_bus1",
+        "step": "ind_quota_bus1",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_bus2",
+        "step": "ind_quota_bus2",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "removeKeeps",
+        "step": "ind_remove",
+        "invariant": "IndInv"
+      }
+    ],
+    "lemmaProbes": [
+      {
+        "probe": "probe_evict_other_ind",
+        "step": "ind_quota_own",
+        "invariant": "QuotaLemma",
+        "name": "w_own"
+      },
+      {
+        "probe": "probe_join_evicts_any_ind",
+        "step": "ind_quota_joins",
+        "invariant": "QuotaLemma",
+        "name": "w_joins"
+      },
+      {
+        "probe": "probe_late_evicts_ind",
+        "step": "ind_quota_newest",
+        "invariant": "QuotaLemma",
+        "name": "w_newest"
+      },
+      {
+        "probe": "probe_evict_by_arrival_ind",
+        "step": "ind_quota_order0",
+        "invariant": "QuotaLemma",
+        "name": "w_order0"
+      },
+      {
+        "probe": "probe_evict_by_arrival_ind",
+        "step": "ind_quota_order1",
+        "invariant": "QuotaLemma",
+        "name": "w_order1"
+      },
+      {
+        "probe": "probe_evict_by_arrival_ind",
+        "step": "ind_quota_order2",
+        "invariant": "QuotaLemma",
+        "name": "w_order2"
+      },
+      {
+        "probe": "probe_evict_by_arrival_ind",
+        "step": "ind_quota_order3",
+        "invariant": "QuotaLemma",
+        "name": "w_order3"
+      },
+      {
+        "probe": "probe_unfair_ind",
+        "step": "ind_quota_fair",
+        "invariant": "QuotaLemma",
+        "name": "w_fair"
+      },
+      {
+        "probe": "probe_unfair_ind",
+        "step": "ind_quota_bus1",
+        "invariant": "QuotaLemma",
+        "name": "w_bus1"
+      },
+      {
+        "probe": "probe_unfair_ind",
+        "step": "ind_quota_bus2",
+        "invariant": "QuotaLemma",
+        "name": "w_bus2"
+      }
     ]
   }
 }

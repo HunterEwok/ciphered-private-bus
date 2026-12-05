@@ -16,7 +16,7 @@ abstraction.
 | Root of generation 1 | `r` | the only signer of checkpoints of generation 1 |
 | Verifier | `a` | accepts checkpoints, pages and passports and decides who is a member; may become the Root of a later generation by root change |
 | Member that changes | `b` | the device whose rights change and which is revoked (rules 7, 8, P5); the second node that A7 and P8 relate; in `small` it may also become the Root of a later generation |
-| Adversary | `x` | reorders, drops and replays every record; may be admitted as a member; with `THIEF` holds the root key of generation `THIEF_GEN`; with `STOLEN_RC` signs a second root change record of every later generation |
+| Adversary | `x` | reorders, drops and replays every record; may be admitted as a member; with `THIEF` holds the root key of generation `THIEF_GEN` and signs rights of two values (`TRIGHTS`) and an entry that names a passport of any version up to its own, a revoked entry included; with `STOLEN_RC` signs a second root change record of every later generation |
 
 The Root of generation 1 holds its own passport in slot 1 and signs checkpoint 1 when the bus is
 created. A root change is two events, as Complete is (R-API-2): the root device accepts the record
@@ -152,13 +152,26 @@ order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopy
   `witnessRootChanged`, `witnessBurn`, `witnessObtained` (a target obtained by pages),
   `witnessRevokedHeld`, `witnessMember` (scenario `memberWitnessTest`), `witnessRootStop` (scenario `rootStopWitnessTest`),
   `witnessCpHalt` (a halt by rule 10', scenario `cpHaltWitnessTest`).
-- [`inductive.qnt`](inductive.qnt): the inductive invariant without the thief, three obligations,
-  the step split into its branches (`ind_<branch>`, one job each); the thief's branches and rule 0
-  are checked to have no transition from it. `Progress` follows from it; its probe `page_lost`
-  violates it, and the probes `no_complete` and `equal_wait` break the invariant after one
-  delivery of a checkpoint (`stepProbes` in `checks.json`).
-- `convergence` (A7) and the instances with the thief are checked by the simulator and by TLC
-  only; the inductive invariant does not include them.
+- [`inductive.qnt`](inductive.qnt): the inductive invariant, three obligations, the step split
+  into its branches (`ind_<branch>`, one job each).
+  - Without the thief (`tiny_ind`, `small_ind`): the thief's branches and rule 0 are checked to
+    have no transition from it. `Progress` follows from it; its probe `page_lost` violates it, and
+    the probes `no_complete` and `equal_wait` break the invariant after one delivery of a
+    checkpoint (`stepProbes` in `checks.json`).
+  - With the thief (`thief_ind` at the size of `thief`, `thief_small_ind` at the size of
+    `thief_small`; `inductive.thief` in `checks.json`): every branch is in the proof, the
+    thief's own, the deliveries of its checkpoints, pages and passports, and rule 0 at the Root.
+    The invariant adds the thief's pool, nodes that hold or target one of its checkpoints, halts
+    by rule 10', and a Root stopped by rule 0 with at most its proof checkpoint. A10 is not
+    claimed under the thief, since protection against a compromised root is a non-goal; there
+    `Progress` holds trivially.
+  - For the link to the core model: its obligation instance `obl_tiny` imports membership at the
+    constants of `tiny_ind`; `link_ind` is the same size with the thief of generation 1 and a stolen
+    recovery key, for the core branches only the thief enables; `link6_ind` has six nodes (two
+    instances of each device, core `MAX_INC` 2), versions 1..4 and four thief checkpoints per number,
+    as the link instance `link_thief`. Both are in `inductive.thief`.
+- `convergence` (A7) is checked by the simulator only and is not part of the inductive
+  invariant; with the thief it is not claimed (N4).
 - State: every checkpoint record exists once, in the honest history or in the thief's pool; a
   node stores only the numbers of its checkpoint and target and where each lives (`cno`, `cf`, `ck`,
   `tno`, `tf`, `tk`), and reads the records through `view`. The inductive invariant therefore

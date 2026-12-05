@@ -15,10 +15,10 @@ module inductive {
   const I_MAX_EV: int
   const I_MUTANT: str
   import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = I_MAX_ARR, MAX_EV = I_MAX_EV,
-               MUTANT = I_MUTANT).* from "./relay"
+               STEP_MONITORS = false, MUTANT = I_MUTANT).* from "./relay"
 
   val ARRS = 1.to(MAX_ARR)
-  val TAGS = Set("ownEvict", "busEvict", "busTwice", "refused", "busRefused", "lateRefused", "onlyIncoming", "genPurged", "stored", "shrink", "lateKept", "grantReplaced", "proofFound",
+  val TAGS = Set("ownEvict", "busEvict", "busTwice", "refused", "busRefused", "lateRefused", "onlyIncoming", "genPurged", "stored", "shrink", "lateKept", "grantReplaced", "proofFound", "lateDropped",
                  "oldGenPurged", "floorPurged", "served", "reqAnswered", "forwarded0", "liveForwarded", "chunkForwarded",
                  "unsignedForwarded", "forwarded", "revokedPurge", "unlisted")
 
@@ -67,9 +67,59 @@ module inductive {
       val n = s.get(i).key._3
       n <= h.get(c) and n >= f.get(c) and (g.get(c) == 0 or s.get(i).gen == g.get(c))
     }),
-    b == Set(), sn.subseteq(TAGS),
+    // R-REL-3: every held grant is of its channel's highest generation
+    IDX.forall(i => (s.get(i).on and s.get(i).key._1 == "g") implies s.get(i).gen == g.get(s.get(i).key._2)),
+    // no monitor fired: one conjunct per monitor, so a solver checks each
+    // on its own, and no tag outside the list
+    not(b.contains("onlyVerified")), not(b.contains("nothingTransient")), not(b.contains("servedOnlyGranted")), not(b.contains("revokedPurged")), not(b.contains("stoppedPurged")), not(b.contains("quotasHold")), not(b.contains("fairShare")), not(b.contains("evictOrder")), not(b.contains("newestKept")), not(b.contains("joinsOnly")), not(b.contains("refusedNothing")), not(b.contains("latestGrant")), not(b.contains("proofKept")), not(b.contains("oldGenGone")), not(b.contains("floorPurge")), not(b.contains("evictsOnlyOwn")), not(b.contains("relayFloor")), not(b.contains("reqDeleted")), not(b.contains("replaceFrees")), not(b.contains("streamLinks")), not(b.contains("liveFromSource")), not(b.contains("unsignedFromSender")),
+    b.subseteq(Set("onlyVerified", "nothingTransient", "servedOnlyGranted", "revokedPurged", "stoppedPurged", "quotasHold", "fairShare", "evictOrder", "newestKept", "joinsOnly", "refusedNothing", "latestGrant", "proofKept", "oldGenGone", "floorPurge", "evictsOnlyOwn", "relayFloor", "reqDeleted", "replaceFrees", "streamLinks", "liveFromSource", "unsignedFromSender")), sn.subseteq(TAGS),
   }
   val IndInv = indInvOf(st, hi, dep, kg, fl, arr, conn, strm, revoked, listed, proof, ev, broken, seen)
+
+
+  // The eviction monitors of the quota step (evictsOnlyOwn, joinsOnly,
+  // fairShare, evictOrder, newestKept) are pure functions of the store the
+  // step starts from, the incoming key and its size. The inductive instance
+  // leaves them out of the step (STEP_MONITORS = false) and proves them here
+  // once, for every store of IndInv and every key the store does not hold:
+  // the store a quota step starts from is the current one with entries
+  // removed (a predecessor, publications below a floor, older generations),
+  // and removing entries keeps every conjunct of IndInv, so it is again a
+  // store of IndInv. The other monitors stay in the step.
+  // true unless part p of the monitors fires for key k of size z
+  def quotaOk(k: (str, int, int), z: int, p: str): bool = {
+    val jn = k._1 == "j"
+    val d = decide(st, k, z, jn and MUTANT != "join_evicts_any")
+    (not(has(st, k)) and (d.ok or MUTANT == "refuse_after_evict"))
+      implies not(evictPart(st, d, k, z, jn, ages(st), ages(d.m1), ages(d.s1), ages(d.sa), p))
+  }
+  // One symbolic key per check and one part per job: from a state of IndInv
+  // the step only records whether part p holds for the key and size it
+  // picks; the check is that it never records "quota".
+  action quotaStep(p: str): bool = {
+    nondet k = SL.oneOf()
+    nondet z = SIZES.oneOf()
+    all { k._1 == "p" or z == 1, keepAll(if (quotaOk(k, z, p)) Set() else Set("quota"), Set()) }
+  }
+  action ind_quota_own = quotaStep("own")
+  action ind_quota_joins = quotaStep("joins")
+  action ind_quota_fair = quotaStep("fair")
+  action ind_quota_bus1 = quotaStep("bus1")
+  action ind_quota_bus2 = quotaStep("bus2")
+  action ind_quota_order0 = quotaStep("order0")
+  action ind_quota_order1 = quotaStep("order1")
+  action ind_quota_order2 = quotaStep("order2")
+  action ind_quota_order3 = quotaStep("order3")
+  action ind_quota_newest = quotaStep("newest")
+  val QuotaLemma = not(broken.contains("quota"))
+  // The premise of the lemma, checked: removing any one entry from a store
+  // of IndInv gives a store of IndInv, so every store a quota step starts
+  // from (the current one with a predecessor, publications below a floor or
+  // older generations removed, one entry at a time) is one the lemma covers.
+  action ind_remove = {
+    nondet i = IDX.oneOf()
+    commit(st.set(i, NOOBJ), hi, dep, kg, fl, arr, conn, strm, revoked, listed, proof, ev, Set(), Set())
+  }
 
   action modelInit = init
   action modelStep = step
@@ -108,7 +158,7 @@ module inductive {
     val ownOk = if (jn) nonJoin(s0, pm) + sz <= MEMBER_BYTES else sz <= MEMBER_BYTES
     val capped = min2(use(s0, pm) + sz, MEMBER_BYTES)
     (listed and not(revoked.get(pm)) and not(proof.get(pm)) and arr < MAX_ARR and ownOk
-     and capped * members(s0, pm, sz) <= BUS_BYTES) implies decide(s0, k, sz, jn).ok
+     and times(capped, members(s0, pm, sz)) <= BUS_BYTES) implies decide(s0, k, sz, jn).ok
   }
   val Progress = and {
     PSL.forall(k => held(st, k._2).forall(n => n < k._3) implies SIZES.forall(sz => progressOf(k, sz))),
@@ -160,3 +210,18 @@ module tiny_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "none
 module small_ind { import inductive(I_MAX_ARR = 12, I_MAX_EV = 3, I_MUTANT = "none").* from "./inductive" }
 module probe_refuse_early_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "refuse_early").* from "./inductive" }
 module probe_member_no_evict_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "member_no_evict").* from "./inductive" }
+// Witness of the quota lemma: the mutant evict_other breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_evict_other_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_other").* from "./inductive" }
+// Witness of the quota lemma: the mutant join_evicts_any breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_join_evicts_any_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "join_evicts_any").* from "./inductive" }
+// Witness of the quota lemma: the mutant late_evicts breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_late_evicts_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "late_evicts").* from "./inductive" }
+// Witness of the quota lemma: the mutant evict_by_arrival breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_evict_by_arrival_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_by_arrival").* from "./inductive" }
+// Witness of the quota lemma: the mutant unfair breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_unfair_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "unfair").* from "./inductive" }

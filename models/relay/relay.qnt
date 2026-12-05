@@ -65,6 +65,7 @@ module relay {
   const MAX_ARR: int      // objects the relay may store over a run (its arrival counter)
   const MAX_EV: int       // revocations and the relay's own removal together
   const MUTANT: str       // "none", or a deliberate defect (R-VER-2)
+  const STEP_MONITORS: bool // the quota step computes its eviction monitors (false: proved by QuotaLemma instead)
 
   // --------------------------------------------------------------------- names
   val DEVS = Set(1, 2, 3)
@@ -162,6 +163,8 @@ module relay {
   // The arrival number of a channel's oldest stored publication.
   pure def chanAge(s: Store, c: int): int =
     IDX.fold(MAX_ARR + 1, (b, i) => if (isPub(s.get(i), c) and s.get(i).arr < b) s.get(i).arr else b)
+  // The ages of every channel, computed once per store.
+  pure def ages(s: Store): int -> int = CHS.mapBy(c => chanAge(s, c))
   // The order of eviction among one member's objects (rule 2 of Section
   // B.10): by kind; publications by the age of their channel's oldest
   // publication, then lowest number first, so that the channel of the
@@ -169,18 +172,18 @@ module relay {
   // outlives a newer one of its channel (R-CH-10, R-CH-11); the other kinds
   // oldest first. Arrival numbers are distinct, so this is a total order and
   // every state has one next victim (`oneVictim`).
-  pure def before(s: Store, a: Obj, b: Obj): bool =
+  pure def before(ag: int -> int, a: Obj, b: Obj): bool =
     rank(a.key) < rank(b.key) or (rank(a.key) == rank(b.key) and (
-      if (a.key._1 == "p") (chanAge(s, a.key._2) < chanAge(s, b.key._2) or (a.key._2 == b.key._2 and a.key._3 < b.key._3))
+      if (a.key._1 == "p") (ag.get(a.key._2) < ag.get(b.key._2) or (a.key._2 == b.key._2 and a.key._3 < b.key._3))
       else a.arr < b.arr))
   // The order the relay applies; the mutants evict_newest, evict_by_arrival
   // and evict_lowest_any break it.
-  pure def evictsFirst(s: Store, a: Obj, b: Obj): bool =
+  pure def evictsFirst(ag: int -> int, a: Obj, b: Obj): bool =
     if (MUTANT == "evict_newest") rank(a.key) < rank(b.key) or (rank(a.key) == rank(b.key) and a.arr > b.arr)
     else if (MUTANT == "evict_by_arrival") rank(a.key) < rank(b.key) or (rank(a.key) == rank(b.key) and a.arr < b.arr)
     else if (MUTANT == "evict_lowest_any" and a.key._1 == "p" and b.key._1 == "p")
       a.key._3 < b.key._3 or (a.key._3 == b.key._3 and a.arr < b.arr)
-    else before(s, a, b)
+    else before(ag, a, b)
   // The object in entry i is one of member x's that may be evicted: any of
   // them, or only its join requests for a join request.
   pure def cand(s: Store, x: int, joins: bool, i: int): bool =
@@ -188,15 +191,15 @@ module relay {
   // Member x's objects without its next victim, the first candidate in the
   // order the relay applies (the store unchanged if x has no candidate). The
   // order is total on candidates, so at most one is first.
-  pure def firstBy(s: Store, x: int, joins: bool, i: int): bool =
-    cand(s, x, joins, i) and IDX.forall(j => not(cand(s, x, joins, j)) or j == i or evictsFirst(s, s.get(i), s.get(j)))
-  pure def evictFirst(s: Store, x: int, joins: bool): Store =
-    IDX.mapBy(i => if (firstBy(s, x, joins, i)) NOOBJ else s.get(i))
+  pure def firstBy(s: Store, ag: int -> int, x: int, joins: bool, i: int): bool =
+    cand(s, x, joins, i) and IDX.forall(j => not(cand(s, x, joins, j)) or j == i or evictsFirst(ag, s.get(i), s.get(j)))
+  pure def evictFirst(s: Store, ag: int -> int, x: int, joins: bool): Store =
+    IDX.mapBy(i => if (firstBy(s, ag, x, joins, i)) NOOBJ else s.get(i))
   pure def hasCand(s: Store, x: int, joins: bool): bool = IDX.exists(i => cand(s, x, joins, i))
   // The object in entry i is the first of member x's candidates in the
   // order of rule 2.
-  pure def isFirst(s: Store, x: int, joins: bool, i: int): bool =
-    cand(s, x, joins, i) and IDX.forall(j => not(cand(s, x, joins, j)) or j == i or before(s, s.get(i), s.get(j)))
+  pure def isFirst(s: Store, ag: int -> int, x: int, joins: bool, i: int): bool =
+    cand(s, x, joins, i) and IDX.forall(j => not(cand(s, x, joins, j)) or j == i or before(ag, s.get(i), s.get(j)))
   // Occupancy with the incoming object counted under its signer m.
   pure def occ(s: Store, m: int, z: int, x: int): int = use(s, x) + (if (x == m) z else 0)
   // (counts are sums, not set sizes: a solver encodes a sum cheaply)
@@ -206,7 +209,10 @@ module relay {
   pure def largest(s: Store, m: int, z: int): int =
     DEVS.fold(0, (b, x) => if (b == 0 or occ(s, m, z, x) > occ(s, m, z, b)
                                or (occ(s, m, z, x) == occ(s, m, z, b) and (if (MUTANT == "tie_larger") x > b else x < b))) x else b)
-  pure def above(s: Store, m: int, z: int, x: int): bool = occ(s, m, z, x) * members(s, m, z) > total(s) + z
+  // a times n for a member count n (0 <= n <= |DEVS|), as a sum: a product
+  // of two unknowns is nonlinear arithmetic, which a solver handles badly
+  pure def times(a: int, n: int): int = DEVS.fold(0, (acc, x) => if (x <= n) acc + a else acc)
+  pure def above(s: Store, m: int, z: int, x: int): bool = times(occ(s, m, z, x), members(s, m, z)) > total(s) + z
   // The payer of the oldest stored publication (for the mutant unfair).
   pure def oldestSrc(s: Store): int =
     payer(IDX.fold(NOOBJ, (b, i) => if (s.get(i).on and s.get(i).key._1 == "p" and (not(b.on) or s.get(i).arr < b.arr)) s.get(i)
@@ -214,12 +220,12 @@ module relay {
 
   // Rule 2: member m's object of size z that does not fit evicts m's own
   // objects in order, or only its join requests for a join request.
-  pure def memberStep(s: Store, m: int, z: int, joins: bool): Store =
+  pure def memberStep(s: Store, ag: int -> int, m: int, z: int, joins: bool): Store =
     if (use(s, m) + z <= MEMBER_BYTES or MUTANT == "member_no_evict") s
     else {
       val o = if (m == 1) 2 else 1
-      if (MUTANT == "evict_other" and not(joins) and hasCand(s, o, false)) evictFirst(s, o, false)
-      else evictFirst(s, m, joins)
+      if (MUTANT == "evict_other" and not(joins) and hasCand(s, o, false)) evictFirst(s, ag, o, false)
+      else evictFirst(s, ag, m, joins)
     }
   // Rule 3: while the bus is over its limit, the member that occupies the
   // most loses its objects in the full order, as long as it is above the
@@ -227,11 +233,11 @@ module relay {
   // evicted here. A join request never evicts publications of its own
   // member (R-JOIN-7): when its signer is the largest member, only the
   // signer's other join requests go.
-  pure def busStep(s: Store, m: int, z: int, joins: bool): Store =
+  pure def busStep(s: Store, ag: int -> int, m: int, z: int, joins: bool): Store =
     if (total(s) + z <= BUS_BYTES or MUTANT == "refuse_early") s
     else {
       val l = if (MUTANT == "unfair") oldestSrc(s) else largest(s, m, z)
-      if (above(s, m, z, l) or MUTANT == "unfair") evictFirst(s, l, joins and l == m and MUTANT != "join_bus_any") else s
+      if (above(s, m, z, l) or MUTANT == "unfair") evictFirst(s, ag, l, joins and l == m and MUTANT != "join_bus_any") else s
     }
   // The whole quota step for the incoming object k of size z, decided before
   // anything changes (rules 2 and 3). Two victims per rule are enough: every
@@ -243,10 +249,14 @@ module relay {
   // empty after the step lost that object.
   pure def decide(s: Store, k: (str, int, int), z: int, joins: bool): Dec = {
     val m = payer(k)
-    val m1 = memberStep(s, m, z, joins)
-    val s1 = memberStep(m1, m, z, joins)
-    val sa = busStep(s1, m, z, joins)
-    val s2 = busStep(sa, m, z, joins)
+    val m1 = memberStep(s, ages(s), m, z, joins)
+    val s1 = memberStep(m1, ages(m1), m, z, joins)
+    val sa = busStep(s1, ages(s1), m, z, joins)
+    decOf(s, k, z, m1, s1, sa, busStep(sa, ages(sa), m, z, joins))
+  }
+  // The decision from the stages of the quota step.
+  pure def decOf(s: Store, k: (str, int, int), z: int, m1: Store, s1: Store, sa: Store, s2: Store): Dec = {
+    val m = payer(k)
     val fits = z <= MEMBER_BYTES and use(s1, m) + z <= MEMBER_BYTES and (total(s2) + z <= BUS_BYTES or MUTANT == "over_bus")
     val late = k._1 == "p" and IDX.exists(i => isPub(s.get(i), k._2) and not(s2.get(i).on) and s.get(i).key._3 > k._3)
     { ok: fits and (not(late) or MUTANT == "late_evicts"), fits: fits, late: late, m1: m1, s1: s1, sa: sa, s: s2 }
@@ -262,7 +272,9 @@ module relay {
   pure def heldCount(s: Store, c: int): int = IDX.fold(0, (a, i) => if (isPub(s.get(i), c)) a + 1 else a)
   pure def keep(ns: Set[int], d: int): Set[int] =
     if (MUTANT == "retain_all") ns else ns.filter(n => NOS.fold(0, (a, y) => if (ns.contains(y) and y > n) a + 1 else a) < d)
-  pure def lowest(ns: Set[int]): int = ns.fold(MAX_NO + 1, (b, n) => if (n < b) n else b)
+  // (a fold over the constant range: a fold over a set the solver does not
+  // know is costly)
+  pure def lowest(ns: Set[int]): int = NOS.fold(MAX_NO + 1, (b, n) => if (ns.contains(n) and n < b) n else b)
 
   // One eviction of the bus phase from a to b is fair: what goes belongs to
   // the member that occupies the most (the smaller identifier on a tie), and
@@ -278,8 +290,8 @@ module relay {
   // Each eviction from a to b takes the first candidate of its member in
   // the order of rule 2; `jm` is the signer of a join request (0 if none):
   // only its own join requests are candidates.
-  pure def inOrder(a: Store, b: Store, jm: int): bool =
-    gone(a, b).forall(i => isFirst(a, payer(a.get(i).key), payer(a.get(i).key) == jm, i))
+  pure def inOrder(a: Store, ag: int -> int, b: Store, jm: int): bool =
+    gone(a, b).forall(i => isFirst(a, ag, payer(a.get(i).key), payer(a.get(i).key) == jm, i))
   // The monitors of an eviction while object k of member m is stored: the
   // member phase takes only m's objects in order (only join requests for a
   // join request); the bus phase takes only from the largest member above
@@ -287,22 +299,34 @@ module relay {
   // another member's object (P14); a join request takes no publication of
   // its own member in either phase; a publication evicts none of its channel
   // with a higher number.
-  pure def evictBad(s: Store, d: Dec, k: (str, int, int), z: int, joins: bool): Set[str] = {
+  pure def evictBad(s: Store, d: Dec, k: (str, int, int), z: int, joins: bool,
+                    a0: int -> int, a1: int -> int, a2: int -> int, a3: int -> int): Set[str] =
+    EVICT_PARTS.filter(p => evictPart(s, d, k, z, joins, a0, a1, a2, a3, p)).map(p => partTag(p))
+  // The parts of the eviction monitors, each on its own so that a proof can
+  // take them one at a time; partTag names the monitor each part belongs to.
+  val EVICT_PARTS = Set("own", "joins", "fair", "bus1", "bus2", "order0", "order1", "order2", "order3", "newest")
+  pure def partTag(p: str): str =
+    if (p == "own") "evictsOnlyOwn" else if (p == "joins") "joinsOnly"
+    else if (p == "fair" or p == "bus1" or p == "bus2") "fairShare"
+    else if (p == "newest") "newestKept" else "evictOrder"
+  // true: the part is violated
+  pure def evictPart(s: Store, d: Dec, k: (str, int, int), z: int, joins: bool,
+                     a0: int -> int, a1: int -> int, a2: int -> int, a3: int -> int, p: str): bool = {
     val m = payer(k)
-    val g1 = gone(s, d.s1)
-    val g2 = gone(d.s1, d.s)
-    val g = gone(s, d.s)
-    val cnt = members(d.s1, m, z)
     val jm = if (joins) m else 0
-    Set()
-      .union(if (g1.exists(i => payer(s.get(i).key) != m)) Set("evictsOnlyOwn") else Set())
-      .union(if (joins and g.exists(i => payer(s.get(i).key) == m and s.get(i).key._1 != "j")) Set("joinsOnly") else Set())
-      .union(if (g2.exists(i => payer(d.s1.get(i).key) != m and occ(d.s1, m, z, payer(d.s1.get(i).key)) * cnt <= BUS_BYTES)
-                 or not(busOk(d.s1, d.sa, m, z)) or not(busOk(d.sa, d.s, m, z))) Set("fairShare") else Set())
-      .union(if (not(inOrder(s, d.m1, jm) and inOrder(d.m1, d.s1, jm) and inOrder(d.s1, d.sa, jm) and inOrder(d.sa, d.s, jm)))
-             Set("evictOrder") else Set())
-      .union(if (k._1 == "p" and g.exists(i => isPub(s.get(i), k._2) and s.get(i).key._3 > k._3)) Set("newestKept")
-             else Set())
+    if (p == "own") gone(s, d.s1).exists(i => payer(s.get(i).key) != m)
+    else if (p == "joins") joins and gone(s, d.s).exists(i => payer(s.get(i).key) == m and s.get(i).key._1 != "j")
+    else if (p == "fair") {
+      val cnt = members(d.s1, m, z)
+      gone(d.s1, d.s).exists(i => payer(d.s1.get(i).key) != m and times(occ(d.s1, m, z, payer(d.s1.get(i).key)), cnt) <= BUS_BYTES)
+    }
+    else if (p == "bus1") not(busOk(d.s1, d.sa, m, z))
+    else if (p == "bus2") not(busOk(d.sa, d.s, m, z))
+    else if (p == "order0") not(inOrder(s, a0, d.m1, jm))
+    else if (p == "order1") not(inOrder(d.m1, a1, d.s1, jm))
+    else if (p == "order2") not(inOrder(d.s1, a2, d.sa, jm))
+    else if (p == "order3") not(inOrder(d.sa, a3, d.s, jm))
+    else k._1 == "p" and gone(s, d.s).exists(i => isPub(s.get(i), k._2) and s.get(i).key._3 > k._3)
   }
   // The behaviours of a quota step, for the witnesses; evictions count only
   // when they happen.
@@ -351,13 +375,24 @@ module relay {
   // The quota step for object k of member m, from the store s1 in which its
   // predecessor and whatever it replaces are already freed; on a refusal
   // nothing changes.
-  action place(s1: Store, k: (str, int, int), o: Obj, joins: bool, h: int -> int, dp: int -> int,
+  action place(s1in: Store, k: (str, int, int), o: Obj, joins: bool, h: int -> int, dp: int -> int,
                g: int -> int, f: int -> int, bad: Set[str], tags: Set[str]): bool = {
     val m = payer(k)
-    val d = decide(s1, k, o.size, joins)
+    nondet s1 = Set(s1in).oneOf()
+    // each stage of decide is bound once, so a solver does not copy the
+    // stages into every use
+    nondet a0 = Set(ages(s1)).oneOf()
+    nondet m1 = Set(memberStep(s1, a0, m, o.size, joins)).oneOf()
+    nondet a1 = Set(ages(m1)).oneOf()
+    nondet t1 = Set(memberStep(m1, a1, m, o.size, joins)).oneOf()
+    nondet a2 = Set(ages(t1)).oneOf()
+    nondet ta = Set(busStep(t1, a2, m, o.size, joins)).oneOf()
+    nondet a3 = Set(ages(ta)).oneOf()
+    nondet t2 = Set(busStep(ta, a3, m, o.size, joins)).oneOf()
+    nondet d = Set(decOf(s1, k, o.size, m1, t1, ta, t2)).oneOf()
     // the evictions happen only if the object is stored
     val applied = d.ok or MUTANT == "refuse_after_evict"
-    val bad2 = bad.union(if (applied) evictBad(s1, d, k, o.size, k._1 == "j") else Set())
+    val bad2 = bad.union(if (applied and STEP_MONITORS) evictBad(s1, d, k, o.size, k._1 == "j", a0, a1, a2, a3) else Set())
       // R-REL-4: a replacing object enters the quota step with its predecessor freed
       .union(if (has(s1, k)) Set("replaceFrees") else Set())
       .union(if (not(d.ok) and applied and gone(st, d.s) != Set()) Set("refusedNothing") else Set())
@@ -458,23 +493,26 @@ module relay {
   // held grant of the same reader included, are a proof against the source:
   // the relay keeps the proof outside the quotas and treats the source as
   // stopped, deleting what it stores from or for it, on every channel, and
-  // dropping its link (R-MEM-19). Otherwise a grant of a generation not less
-  // than the held one replaces it, except one of equal generation with a
-  // lower floor. A grant of a higher generation than every held one of the
-  // channel deletes the lower ones of the other readers; a grant of a higher
-  // generation than the channel's highest deletes the publications of
-  // another generation, and a grant that raises the channel's floor deletes
-  // the publications below it (R-CH-9).
+  // dropping its link (R-MEM-19). Otherwise a grant of a generation below the
+  // channel's highest is dropped, whoever its reader is: the key it carries
+  // opens nothing the relay still retains. A grant of the highest generation
+  // replaces the held one of its reader, except one with a lower floor. A
+  // grant of a higher generation than the channel's highest deletes the
+  // grants of the other readers, which are all of a lower generation, and
+  // the publications of another generation; a grant that raises the
+  // channel's floor deletes the publications below it (R-CH-9).
   action recvGrant(l: int, c: int, r: int, g: int, f: int, n: int, cm: int, ok: bool): bool = {
     val m = src(c)
     val k = ("g", c, r)
     val h = objAt(st, k)
     val clash = IDX.exists(i => isGrant(st.get(i), c) and st.get(i).gen == g and st.get(i).com != cm)
-    val drop = h.on and (g < h.gen or (g == h.gen and f < h.floor))
-    val downgrade = drop and (MUTANT == "grant_downgrade")
-    val higher = IDX.forall(i => not(isGrant(st.get(i), c)) or st.get(i).gen < g)
+    val late = g < kg.get(c)
+    val lower = h.on and (g < h.gen or (g == h.gen and f < h.floor))
+    val drop = late or lower
+    val downgrade = (lower and MUTANT == "grant_downgrade") or (late and not(lower) and MUTANT == "late_grant")
     val raises = f > fl.get(c)
     val up = g > kg.get(c)
+    val higher = up
     val s0 = freed(st, k)
     val s1 = IDX.mapBy(i => if (higher and isGrant(s0.get(i), c) and s0.get(i).key != k and MUTANT != "keep_old_gen") NOOBJ
                             else s0.get(i))
@@ -490,12 +528,13 @@ module relay {
       if (clash and MUTANT != "no_commit_check")
         commit(stopped, hi, dep, kg, fl, arr, conn.set(m, false), strm, revoked, listed, proof.set(m, true), ev, Set(),
           Set("proofFound"))
-      else if (drop and not(downgrade)) keepAll(if (clash) Set("proofKept") else Set(), Set())
+      else if (drop and not(downgrade))
+        keepAll(if (clash) Set("proofKept") else Set(), if (late and not(lower)) Set("lateDropped") else Set())
       else
         place(s2, k, { ...NOOBJ, size: 1, gen: g, floor: f, nonce: n, com: cm }, false, hi, dep,
           kg.set(c, if (up) g else kg.get(c)), fl.set(c, if (raises) f else fl.get(c)),
           storeBad(l, m, ok)
-            .union(if (drop) Set("latestGrant") else Set())
+            .union(if (lower) Set("latestGrant") else Set())
             .union(if (clash) Set("proofKept") else Set())
             .union(if (revoked.get(r)) Set("revokedPurged") else Set())
             .union(if (proof.get(r)) Set("stoppedPurged") else Set())
@@ -706,7 +745,7 @@ module relay {
   // has exactly one next victim, among all its objects and among its join
   // requests, however many channels it has.
   val oneVictim = DEVS.forall(x => Set(false, true).forall(jn =>
-    IDX.filter(i => isFirst(st, x, jn, i)).size() == (if (hasCand(st, x, jn)) 1 else 0)))
+    IDX.filter(i => isFirst(st, ages(st), x, jn, i)).size() == (if (hasCand(st, x, jn)) 1 else 0)))
   // R-REL-4, B.10 rule 2, R-CH-10: a stored publication never evicts one of
   // its channel with a higher number; such a late publication is refused.
   val newestKept = not(broken.contains("newestKept"))
@@ -725,6 +764,10 @@ module relay {
   // leaves nothing retained below it.
   val oldGenGone = not(broken.contains("oldGenGone"))
   val floorPurge = not(broken.contains("floorPurge"))
+  // R-REL-3: every held grant of a channel is of the channel's highest
+  // generation: a grant below it is dropped on arrival, and a grant above it
+  // deletes the others.
+  val grantsCurrent = IDX.forall(i => (st.get(i).on and st.get(i).key._1 == "g") implies st.get(i).gen == kg.get(st.get(i).key._2))
   // R-REL-4, B.10 rule 2: a member over its own limit evicts only its own
   // objects.
   val evictsOnlyOwn = not(broken.contains("evictsOnlyOwn"))
@@ -757,7 +800,7 @@ module relay {
   val safety = and {
     onlyVerified, nothingTransient, servedOnlyGranted, revokedPurged, stoppedPurged, unlistedEmpty, quotasHold, fairShare,
     evictOrder, oneVictim, newestKept, joinsOnly, refusedNothing, latestGrant, proofKept, oldGenGone, floorPurge, evictsOnlyOwn,
-    retentionHolds, relayFloor, reqDeleted, streamLinks, liveFromSource, unsignedFromSender, replaceFrees,
+    grantsCurrent, retentionHolds, relayFloor, reqDeleted, streamLinks, liveFromSource, unsignedFromSender, replaceFrees,
   }
 
   // ------------------------------------------------- non-vacuity witnesses
@@ -775,6 +818,7 @@ module relay {
   val witnessGrantReplaced = not(seen.contains("grantReplaced"))
   val witnessProofFound = not(seen.contains("proofFound"))
   val witnessOldGenPurged = not(seen.contains("oldGenPurged"))
+  val witnessLateDropped = not(seen.contains("lateDropped"))
   val witnessFloorPurged = not(seen.contains("floorPurged"))
   val witnessServed = not(seen.contains("served"))
   val witnessReqAnswered = not(seen.contains("reqAnswered"))

@@ -6,13 +6,16 @@
 
 module scen {
   const MUT: str
-  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 2, QJ = 1,
+  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = 4, MAX_GEN = 3, MAX_EP = 3, KEEP_EP = 2, QJ = 1,
                     MUTANT = MUT).* from "./enrollment"
 
   val ok = broken == Set()
   pure def fwdReq(d: str, i: int, g: int, e: int): Req = { key: d, ik: i, gen: g, ep: e, pres: presOf(d), name: d }
   // An honest device's request forwarded by `acc`; no eviction.
-  action fwdH(acc: str, d: str, i: int, g: int, e: int): bool = forward(acc, fwdReq(d, i, g, e), true, (1, "x", "c"))
+  action fwdH(acc: str, d: str, i: int, g: int, e: int): bool = all {
+    sent.get((d, i, g, e)),
+    forward(acc, fwdReq(d, i, g, e), true, (1, "x", "c")),
+  }
   // A request the adversary makes.
   action fwdA(acc: str, key: str, i: int, pres: str, name: str): bool =
     forward(acc, { key: key, ik: i, gen: gen, ep: ep, pres: pres, name: name }, false, (1, "x", "c"))
@@ -84,15 +87,35 @@ module scen {
       .then(makeCode("j")).then(giveCode(1, "c")).then(fwdA("c", "j", 1, "x", "j"))
       .expect(ok and not(rq.get((1, "j", "c")).on) and seen.contains("tampered"))
 
-  // A request sealed to a sealing key the root device has replaced is not
-  // taken; the device seals again to the new claim (R-JOIN-10).
+  action sentAtEpochOne =
+    init.then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(sendReq("k"))
+
+  // Epoch 1 is still held at epoch 2. Once opened, the request survives
+  // erasure of its sealing key and the owner can still admit it.
+  run previousHeldEpochTest =
+    sentAtEpochOne.then(rotate).then(fwdH("a", "k", 1, 1, 1))
+      .expect(ok and rq.get((1, "k", "a")).on)
+      .then(rotate).then(admit(1, "k", "a", "j")).expect(ok and pp.get("k").on)
+
+  action replayAfterErasure =
+    sentAtEpochOne.then(rotate).then(rotate).then(fwdH("a", "k", 1, 1, 1))
+
+  // At epoch 3 the replay is dropped. Even a delayed claim for epoch 2
+  // lets the device seal again and submit the same introduction (R-JOIN-10).
   run resealTest =
-    init
-      .then(invite).then(placeInv(1, "k")).then(claim("k", 1)).then(sendReq("k")).then(rotate)
-      .then(fwdH("a", "k", 1, 1, 1))
-      .expect(not(rq.get((1, "k", "a")).on))
+    replayAfterErasure.expect(ok and not(rq.get((1, "k", "a")).on))
       .then(claim("k", 2)).then(sendReq("k")).then(fwdH("a", "k", 1, 1, 2))
       .expect(ok and rq.get((1, "k", "a")).on)
+
+  run oldEpochProbe =
+    replayAfterErasure.expect(rq.get((1, "k", "a")).on and not(sealedToHeld))
+
+  // The copied invitation admits x first. An open, used invitation then
+  // admits the intended device a second time under that same invitation.
+  run keepInviteProbe =
+    sentAtEpochOne.then(steal(1)).then(fwdA("c", "x", 1, "x", "k"))
+      .then(admit(1, "x", "c", "j")).then(fwdH("a", "k", 1, 1, 1))
+      .then(admit(1, "k", "a", "k")).expect(pp.get("x").inv and pp.get("k").inv and not(oneInvite))
 
   // An abort is a hint: the introduction stays (rule 5).
   run abortTest =
@@ -204,3 +227,5 @@ module scenarios_probe_evict_any { import scen(MUT = "evict_any").* from "./scen
 module scenarios_probe_rc_keeps_code { import scen(MUT = "rc_keeps_code").* from "./scenarios" }
 module scenarios_probe_code_after_member { import scen(MUT = "code_after_member").* from "./scenarios" }
 module scenarios_probe_admit_keeps_others { import scen(MUT = "admit_keeps_others").* from "./scenarios" }
+module scenarios_probe_old_epoch { import scen(MUT = "old_epoch").* from "./scenarios" }
+module scenarios_probe_keep_invite { import scen(MUT = "keep_invite").* from "./scenarios" }

@@ -51,6 +51,7 @@ module enrollment {
   const MAX_IK: int         // introduction keys made in a run
   const MAX_GEN: int        // highest root generation
   const MAX_EP: int         // highest sealing key epoch of the root device
+  const KEEP_EP: int        // most recent sealing epochs whose private keys the Root holds (R-KEY-4)
   const QJ: int             // join requests the root device keeps per member (Section 13.2)
   const MUTANT: str         // "none", or a deliberate defect (R-VER-2)
 
@@ -149,12 +150,15 @@ module enrollment {
         not(pp.get(k.dev).on) or MUTANT == "code_after_member",
       },
     }
-  // The root device's checks on receipt (R-JOIN-11, rule 6): its current
-  // generation, an epoch whose sealing key it still holds (the replaced
-  // ones are destroyed, A9), both signatures, and a key that holds no valid
-  // passport. The mutant no_intro_sig skips the introduction signature.
+  // Epoch zero means the device has no claim. Public claims for all reached
+  // epochs can be replayed; only the last KEEP_EP private keys can open them.
+  def heldEpoch(e: int): bool = 1 <= e and ep - KEEP_EP < e and e <= ep
+  // The root device checks the generation, sealing epoch, both signatures
+  // and passport on receipt (R-KEY-4, R-JOIN-11, rule 6). The old_epoch
+  // mutant also opens requests sealed to an erased key.
   def rootOk(r: Req, honest: bool): bool = and {
-    r.gen == gen, r.ep == ep or MUTANT == "old_epoch", introSig(r, honest) or MUTANT == "no_intro_sig", devSig(r, honest),
+    r.gen == gen, heldEpoch(r.ep) or (MUTANT == "old_epoch" and 1 <= r.ep and r.ep <= ep - KEEP_EP),
+    introSig(r, honest) or MUTANT == "no_intro_sig", devSig(r, honest),
     not(pp.get(r.key).on) or MUTANT == "no_member_drop",
   }
   // Admission of a waiting request: as an invitation when its key is open
@@ -370,11 +374,11 @@ module enrollment {
         val gone = RQK.filter(x => rq.get(x).on and not(q2.get(x).on))
         commit(gen, ep, ikNext, iks, codeAt, dv, sent, q2, pp, Set(),
           bad.union(if (gone.exists(x => x._3 != acc)) Set("ownEvict") else Set())
-            .union(if (r.ep != ep) Set("sealedToCurrent") else Set()),
+            .union(if (not(heldEpoch(r.ep))) Set("sealedToHeld") else Set()),
           if (gone != Set()) Set("evicted") else if (rq.get(key).on) Set("replaced") else Set()),
       }
       else commit(gen, ep, ikNext, iks, codeAt, dv, sent, rq, pp, Set(), bad,
-             if (not(devSig(r, honest)) and r.gen == gen and r.ep == ep and introSig(r, honest)) Set("tampered") else Set()),
+             if (not(devSig(r, honest)) and r.gen == gen and heldEpoch(r.ep) and introSig(r, honest)) Set("tampered") else Set()),
     }
   }
 
@@ -426,7 +430,7 @@ module enrollment {
       if (MUTANT == "rc_keeps_code") codeAt else CAK.mapBy(x => 0),
       dv, sent, RQK.mapBy(x => NOQ), KEYS.mapBy(k => NOPP), Set(), Set(), Set("rootChanged")),
   }
-  // The root device replaces its sealing key and destroys the old one (A9).
+  // The root device advances the window of retained private keys (R-KEY-4).
   action rotate: bool = all {
     ep < MAX_EP,
     commit(gen, ep + 1, ikNext, iks, codeAt, dv, sent, rq, pp, Set(), Set(), Set("rotated")),
@@ -476,7 +480,8 @@ module enrollment {
     nondet ev = RQK.oneOf()
     all { sent.get(s), forward(acc, { key: s._1, ik: s._2, gen: s._3, ep: s._4, pres: presOf(s._1), name: s._1 }, true, ev) }
   }
-  // a request the adversary makes with an introduction key it holds
+  // a request the adversary makes with an introduction key it holds, sealed
+  // to any epoch (one the Root has not reached opens nowhere)
   action stepFwdA = {
     nondet key = KEYS.oneOf()
     nondet i = IKS.oneOf()
@@ -537,9 +542,9 @@ module enrollment {
   // R-JOIN-2, rule 1: only a root change record of a higher generation
   // closes an introduction.
   val closeOnlyHigher = not(broken.contains("closeOnlyHigher"))
-  // R-JOIN-3, R-JOIN-11: a request enters the root device's queue only
-  // sealed to its current sealing epoch.
-  val sealedToCurrent = not(broken.contains("sealedToCurrent"))
+  // R-KEY-4, R-JOIN-3, R-JOIN-11: the root device holds the private key
+  // for the sealing epoch when the request enters its queue.
+  val sealedToHeld = not(broken.contains("sealedToHeld"))
   // R-JOIN-2: a device takes an IntroHello from the adversary only when the
   // adversary holds a copy of its code, at every generation.
   val helloSigned = not(broken.contains("helloSigned"))
@@ -563,7 +568,7 @@ module enrollment {
 
   val safety = and {
     intended, asSigned, oneInvite, invGen, withdrawnClosed, onePassport, keptIntro, ownEvict, acceptorChecks, claimOfGen, ppInIntro,
-    restartForgetsEp, closeOnlyHigher, sealedToCurrent, helloSigned, rootOnly, advNeedsCopy, genFromHolder, queueBound,
+    restartForgetsEp, closeOnlyHigher, sealedToHeld, helloSigned, rootOnly, advNeedsCopy, genFromHolder, queueBound,
     decidedOnce,
   }
 

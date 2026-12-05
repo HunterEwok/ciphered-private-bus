@@ -89,7 +89,36 @@
     ],
     "implied": [
       "Progress"
-    ]
+    ],
+    "thief": {
+      "instances": [
+        "thief_ind",
+        "thief_small_ind",
+        "link_ind",
+        "link6_ind"
+      ],
+      "steps": [
+        "stepAdmit",
+        "stepRights",
+        "stepRevoke",
+        "stepInvite",
+        "stepBurn",
+        "stepRootChange",
+        "stepCpH",
+        "stepCpT",
+        "stepPageH",
+        "stepPageT",
+        "stepPpH",
+        "stepPpT",
+        "stepRc",
+        "stepHp",
+        "stepRestart",
+        "stepRootForeign",
+        "stepThief",
+        "stepStealRc",
+        "stepAdvProof"
+      ]
+    }
   },
   "scenarioWitnesses": {
     "witnessRootStop": "rootStopWitnessTest",

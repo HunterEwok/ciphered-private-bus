@@ -163,13 +163,18 @@ if ($Checks.jobs) {
     }
 } else {
 $jobs = @(, @("init implies IndInv", "modelInit", "modelStep", "IndInv", 0, $Main))
+# An instance with the thief ("thief.instances") takes every branch from
+# "thief.steps" and has no disabled branch.
+$isThief = $Checks.thief -and (@($Checks.thief.instances) -contains $Main)
+$stepList = if ($isThief) { @($Checks.thief.steps) } else { @($Checks.steps) }
+$disabledList = if ($isThief) { @() } else { @($Checks.disabledSteps) }
 if ($Split) {
-    foreach ($s in $Checks.steps) {
+    foreach ($s in $stepList) {
         $jobs += , @(("IndInv and {0} imply IndInv" -f ($s -replace '^step', '')), "indInit", (Get-StepAction $s), "IndInv", 1, $Main)
     }
     # Branches the instance never enables ("disabledSteps"): the check passes
     # when no state of IndInv enables the branch.
-    foreach ($s in @($Checks.disabledSteps)) {
+    foreach ($s in $disabledList) {
         if ($s) { $jobs += , @(("{0} has no transition from IndInv" -f ($s -replace '^step', '')), "indInit", (Get-StepAction $s), "IndInv", 1, $Main, "disabled") }
     }
 } else {

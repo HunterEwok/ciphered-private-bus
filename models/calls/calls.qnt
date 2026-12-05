@@ -56,6 +56,11 @@ module calls {
   const MAX_HEV: int      // "reset nonces" events at the commanders, together
   const MAX_PP: int       // passport changes and revocations together
   const MUTANT: str       // "none", or a deliberate defect (R-VER-2)
+  // The target's passport at the start, by (commander, class). Every instance
+  // but the link's gives `a` both classes and a user-presence key, `b` only
+  // the automatic action, the root device only the automatic action under
+  // its own keys, and `x` nothing.
+  const PP0: (str, int) -> int
 
   // --------------------------------------------------------------------- names
   val ROOT = "r"                          // the root device of the generation
@@ -77,11 +82,6 @@ module calls {
   val BK = tuples(DEVS, IDS, BS)
   val PK = tuples(DEVS, ACTS)
 
-  // The target's passport at the start: `a` has both classes and a
-  // user-presence key; `b` only the automatic action; the root device only
-  // the automatic action under its own keys; `x` nothing.
-  pure val PP0: (str, int) -> int = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0,
-                                         ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0)
 
   // --------------------------------------------------------------------- types
   // A commander's state for this target: the nonce it holds, the epoch of the

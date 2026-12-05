@@ -99,7 +99,8 @@ them from every state of `IndInv`, not only from reachable ones.
 | `refusedNothing` | R-REL-4 | an object that ends refused evicts nothing |
 | `latestGrant` | R-REL-3 | a grant replaces the held one only with a generation not less, and not with a lower floor at equal generation |
 | `proofKept` | R-REL-3, R-MEM-19 | two commitments under one generation of a channel, the held grant of the same reader included, leave a proof against the source, whatever the quotas |
-| `oldGenGone` | R-REL-3 | a grant of a higher generation than every held one deletes the lower ones of the other readers |
+| `oldGenGone` | R-REL-3 | a grant of a higher generation than the channel's highest deletes the grants of the other readers |
+| `grantsCurrent` | R-REL-3 | every held grant is of its channel's highest generation: a grant below it is dropped on arrival, whoever its reader is |
 | `floorPurge` | R-REL-3 | a grant that raises the channel's floor deletes what is retained below it |
 | `retentionHolds` | R-REL-3, R-CH-9, R-CH-10, R-CH-11 | a channel keeps at most as many publications as the depth of its newest, none above the newest, none below its floor, and, once it holds a grant, none of another generation than its highest grant |
 | `relayFloor` | R-CH-9, R-REL-3 | no publication below the channel's floor, or of another generation than its highest grant, is accepted |
@@ -136,6 +137,7 @@ Probes, each expected to violate `safety`:
 | `unfair` | On a full bus the victim is the member of the oldest publication, not the largest one above the average |
 | `refuse_after_evict` | A refused object still evicts |
 | `grant_downgrade` | A grant of a lower generation or a lower floor replaces the held one |
+| `late_grant` | A grant of a generation below the channel's highest is stored for a reader that holds none |
 | `no_commit_check` | Two commitments under one generation pass without a proof |
 | `keep_stopped` | What is stored from or for a stopped source stays |
 | `accept_stopped` | Objects from and for a stopped source are accepted, and its hello completes |
@@ -226,6 +228,7 @@ Non-vacuity witnesses, each expected to be violated: `witnessOwnEvict`, `witness
 | R-REL-3 | a grant with a generation not less replaces the held one; at equal generation a lower floor is dropped | `latestGrant`; probe `grant_downgrade` |
 | R-REL-3, R-MEM-19 | two commitments under one generation are a proof against the source, which is then stopped | `proofKept`, `stoppedPurged`; probes `no_commit_check`, `keep_stopped`, `accept_stopped`; scenario `stopTest`; witness `witnessProofFound` |
 | R-REL-3 | a higher generation deletes the lower grants of the other readers | `oldGenGone`; probe `keep_old_gen`; scenario `generationsTest` |
+| R-REL-3 | a grant of a generation below the channel's highest is dropped, so a reader that was not granted the new key is served nothing more | `grantsCurrent`; probe `late_grant`; scenario `lateGrantTest`; witness `witnessLateDropped` |
 | R-REL-3 | a grant that raises the floor deletes what is retained below it | `floorPurge`; probe `floor_no_purge` |
 | R-REL-3 | served after the reader's hello and after its key request | `serve` is enabled whenever the reader is linked |
 | R-REL-3 | a key request is deleted when a grant with its nonce was forwarded or a new request arrives | `reqDeleted`; probe `req_kept`; one object per key; scenario `answeredTest` |
@@ -263,6 +266,16 @@ stored from or for a revoked device and no revoked device is linked; the same fo
 relay without the relay right holds nothing and has no link; and a channel holds at most as many
 publications as its governing depth, none above its newest number, none below its floor and, once it
 holds a grant, none of another generation.
+
+The eviction monitors of the quota step (`evictsOnlyOwn`, `joinsOnly`, `fairShare`, `evictOrder`,
+`newestKept`) are proved as a lemma, not inside the step. The inductive instance sets
+`STEP_MONITORS = false`. Every other monitor stays in the step. The lemma is ten parts of `evictPart`,
+whose union is `evictBad`. Each part `ind_quota_<part>` shows, for every store of `IndInv` and every key
+it does not hold, that the quota step `decide` does not violate that part. `ind_remove` shows that a
+store of `IndInv` with any one entry removed is again a store of `IndInv`. That covers every store a
+quota step starts from: the current one with its predecessor, publications below a floor or older
+generations removed. Each part has a witness (`lemmaProbes` in `checks.json`): a mutant of the quota
+step for which that part fails.
 
 `Progress` (A10): an object of a member that may store, whose own limit leaves room for it once the
 member phase has evicted what it may evict (for a join request, the member's other objects leave room

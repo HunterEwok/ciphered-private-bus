@@ -1420,6 +1420,14 @@ module core {
       else if (same.exists(k => k.body != ch.body) and MUTANT != "no_stop") stopKey(d, n, { key: ch.src, gen: n.gen, v: n.rv })
       else drop({ ...n, rck: n.rck.union(Set({ src: ch.src, no: ch.sno, cno: ch.no, body: ch.body })) })
     else out(n, relayFwd)
+  // A relay asks its source again for the chunks it lacks of the stored
+  // publications it retains, after a hello on a link that carries streams
+  // and after "reset nonces" (R-STR-12, R-REL-2).
+  pure def relayAsks(d: str, n: Node, p: str): Set[Frame] =
+    if (not(isRelay(d, n)) or not(n.rw.keys().contains(p)) or not(withStreams(n, p))) Set()
+    else n.rw.get(p).ret.filter(x => x.sk == 2).fold(Set(), (acc, x) =>
+      acc.union(chunkNos(x.cnt).filter(k => not(n.rck.exists(c => c.src == x.src and c.no == x.no and c.cno == k)))
+        .map(k => { src: d, dst: p, m: { ...msg("ChunkGet"), ch: { ...NOCH, src: x.src, sno: x.no, no: k } } })))
   pure def storedPub(n: Node, src: Key, no: int): bool =
     n.rw.keys().contains(src.dev) and n.rw.get(src.dev).ret.exists(x => x.src == src and x.no == no and x.sk == 2)
   // A relay serves the opening of a stored stream only with all its chunks (R-STR-12).
@@ -1591,6 +1599,7 @@ module core {
         .union(if (isRelay(d, n2)) relayServe(d, n2, m.key)
                  .union(n2.rq.filter(r => r.src == p).map(r => { src: d, dst: p, m: { ...msg("KeyRequest"), kr: r } }))
                  .union(if (p == n2.rk.dev) n2.rj.map(j => { src: d, dst: p, m: { ...msg("JoinRequest"), jr: j, g: n2.gen, no: n2.cp.no } }) else Set())
+                 .union(relayAsks(d, n2, p))
                else Set())
     // the new root device asks for candidates on a hello of the new
     // generation, without waiting for it to complete (R-MEM-18)
@@ -1769,7 +1778,8 @@ module core {
       val cr = callsOnReset(n3)
       val pr = pendingReqs(d, cr.n)
       val rf = refetch(d, pr.n)
-      { ...out(rf.n, relink.union(rehello).union(pages).union(cands).union(pr.f).union(rf.f)), tags: cr.tags }
+      val ra = ALL.exclude(Set(d)).fold(Set(), (acc, q) => acc.union(relayAsks(d, rf.n, q)))
+      { ...out(rf.n, relink.union(rehello).union(pages).union(cands).union(pr.f).union(rf.f).union(ra)), tags: cr.tags }
     else out(n, relink.union(rehello))
 
   pure def onRotate(d: str, n: Node): Out =

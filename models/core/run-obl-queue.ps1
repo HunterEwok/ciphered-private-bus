@@ -7,7 +7,8 @@
 # holds a verdict is not run again. The rules per unit are those of
 # run-obl-queue.sh (init once per link, instance and G; then unchanged,
 # then taken or obligation; or the modes the line names). Every verdict goes
-# to <WorkDir>\queue.txt.
+# to <WorkDir>\queue.txt; the output of each job, with its progress line
+# every five minutes, is shown in the window and kept in its .out file.
 #
 # Example:
 #   powershell -ExecutionPolicy Bypass -File models\core\run-obl-queue.ps1 `
@@ -42,7 +43,7 @@ function Job([string]$Link, [string]$Inst, [string]$Mode, [string]$B, [int]$G) {
     $out = Join-Path $WorkDir "$name.out"
     $v = Verdict $out
     if ($v) { return $v }
-    Add-Content -Path $Q -Value ("=== {0} {1} {2} {3} G={4} start {5}" -f $Link, $Inst, $B, $Mode, $G, (Get-Date -Format "yyyy-MM-dd HH:mm"))
+    Log ("=== {0} {1} {2} {3} G={4} start {5}" -f $Link, $Inst, $B, $Mode, $G, (Get-Date -Format "yyyy-MM-dd HH:mm"))
     $script = Join-Path $CoreDir "run-obl.ps1"
     # Windows PowerShell 5.1 turns any stderr line of a redirected native
     # command (an npm warning) into a terminating error under "Stop": the
@@ -50,12 +51,13 @@ function Job([string]$Link, [string]$Inst, [string]$Mode, [string]$B, [int]$G) {
     $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
     try {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $script -RunDir (Join-Path $WorkDir $name) -Java $Java -QuintHome $QuintHome `
-            -Link $Link -Instance $Inst -Mode $Mode -Branch $B -G $G -Share $Share *> $out
+            -Link $Link -Instance $Inst -Mode $Mode -Branch $B -G $G -Share $Share *>&1 |
+            ForEach-Object { "$_" } | Tee-Object -FilePath $out | Out-Host
     } finally { $ErrorActionPreference = $saved }
     $v = Verdict $out
     if (-not $v) { $v = "NOT SHOWN"; Add-Content -Path $out -Value "VERDICT NOT SHOWN (no verdict line)" }
     $stats = Select-String -Path $out -Pattern 'check rc=' | Select-Object -Last 1
-    Add-Content -Path $Q -Value ("=== {0} {1} {2} {3} G={4} end {5} {6} {7}" -f $Link, $Inst, $B, $Mode, $G, (Get-Date -Format "yyyy-MM-dd HH:mm"), $v, "$($stats.Line)")
+    Log ("=== {0} {1} {2} {3} G={4} end {5} {6} {7}" -f $Link, $Inst, $B, $Mode, $G, (Get-Date -Format "yyyy-MM-dd HH:mm"), $v, "$($stats.Line)")
     return $v
 }
 

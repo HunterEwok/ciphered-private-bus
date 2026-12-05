@@ -21,6 +21,10 @@ core-only property `gap` of a branch: a step of it keeps the gap property
 of link_streams_mon.txt (the changes of the still-up end's call streams
 while exactly one end of the link is down), read from the gap view before
 the step (`gv0`, set by the auxiliary step).
+The core-only properties of the streams link (S1, S6, S7, T3, T4 of
+core_only.py) are checked per branch too (`co<branch>`, after a step of
+`bc<branch>`, the branch's step actions restated to record the actor),
+from a state satisfying the precondition `coPre`.
 
 The core runs with the roles of link_streams.qnt (the commander r, the
 target a, the live reader r, the stored holder a and reader r) and three
@@ -34,6 +38,7 @@ Run with --check to verify that the file is up to date.
 import sys
 from pathlib import Path
 
+from core_only import co_val, obl_vars, rec_act, recorded
 from make_core_obligations import branches
 
 HERE = Path(__file__).resolve().parent
@@ -91,12 +96,13 @@ TAIL_HEAD = '''  // ------------------------------------------------ the obligat
   val started = (not(preC) and cSetupOf(nodes)) or (not(preL) and lSetupOf(nodes)) or (not(preF) and fSetupOf(nodes))
   action auxStep = all {
     cc' = cc, cl' = cl, cf' = cf, pc' = cProjOf(nodes), pl' = lProjOf(nodes), pf' = fProjOf(nodes),
-    preC' = cSetupOf(nodes), preL' = lSetupOf(nodes), preF' = fSetupOf(nodes), taken' = true, gv0' = gvOf(nodes, net),
+    preC' = cSetupOf(nodes), preL' = lSetupOf(nodes), preF' = fSetupOf(nodes), taken' = true, gv0' = gvOf(nodes, net), coNet' = net,
   }
   // the initial state of the compiled module (the run script replaces it)
   action oblInit = all {
     init, cc' = cxInit(false, false), cl' = lxInit(false), cf' = fxInit, pc' = cObs(cxInit(false, false)), pl' = lObs(lxInit(false)),
     pf' = fObs(fxInit), preC' = false, preL' = false, preF' = false, taken' = false, gv0' = GV0,
+    act' = NOACT, coNet' = Set(),
   }
 '''
 
@@ -114,14 +120,16 @@ def generate():
     for old, new in ((CORE_SCEN, CORE_OBL), (ROOTS_SCEN, ROOTS_OBL), (TRACK_SCEN, TRACK_OBL)):
         assert body.count(old) == 1, old
         body = body.replace(old, new)
-    out = [TOP, body.replace("module lstr_scen {", "module lsobl {"), TAIL_HEAD]
+    out = [TOP, body.replace("module lstr_scen {", "module lsobl {"), TAIL_HEAD, obl_vars(), recorded()]
     for name, act in branches():
         out.append("  val inv%s = invParts\n" % name)
         out.append("  val wit%s = not(taken) or unchanged\n" % name)
         out.append("  val witT%s = not(taken)\n" % name)
         out.append("  val witSt%s = not(taken) or not(started)\n" % name)
         out.append("  val gap%s = not(taken) or gapOk(gv0, gvOf(nodes, net))\n" % name)
-        out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
+        out.append(co_val("streams", name))
+        out.append("  action b%s = all { %s, auxStep, act' = NOACT }\n" % (name, act))
+        out.append("  action bc%s = all { %s, auxStep }\n" % (name, rec_act(act)))
     out.append("}\n")
     return "".join(out) + INSTANCES
 

@@ -26,6 +26,97 @@ module lstr_scen {
   val L_FDEPTH = 12
   val L_MAX_CH = 3
 
+  // ======================================================= core-only properties
+  // The actor of a core step before it: its device and node; for a frame
+  // row the arrival link and the frame, and whether a host fault struck
+  // (the frames are lost, the node keeps or loses its unwritten state);
+  // `br` names the step (the row of a frame, or the step action).
+  type Act = { on: bool, d: str, n: Node, row: bool, fault: bool, br: str, peer: str, m: Msg }
+  val NOACT: Act = { on: false, d: ROOT1, n: initNode(ROOT1), row: false, fault: false, br: "", peer: ROOT1, m: NOIN.m }
+  pure def actRow(d: str, n: Node, peer: str, m: Msg, fault: bool): Act =
+    { on: true, d: d, n: n, row: true, fault: fault, br: rowOf(m.t), peer: peer, m: m }
+  pure def actStep(d: str, n: Node, br: str): Act = { ...NOACT, on: true, d: d, n: n, br: br }
+
+  // R8 (R-REL-8): an unsigned frame (a Nonce answer or a Refusal) naming
+  // another device as its sender is forwarded only if it arrived on the link
+  // of that device: the actor sends it unchanged, and the frame it took came
+  // on the link of the target the frame names.
+  pure def pR8(a: Act, sent: Set[Frame]): bool =
+    sent.forall(f => not(f.m.t == "Nonce" or f.m.t == "Refusal") or f.m.call.tgt == a.d
+                     or (a.row and f.m == a.m and a.peer == a.m.call.tgt))
+  // T6 (R-STR-12, R-REL-5): a holder answers a chunk request (a chunk or
+  // NotFound) only to a device it serves the publication to (a reader it
+  // holds a grant for as relay; a reader of its own channel as source) or to
+  // a valid member with the relay right; the requester is the key of the
+  // link the request arrived on.
+  pure def serves(d: str, n: Node, p: str, src: Key): bool =
+    val pk = n.links.get(p).lh.key
+    or {
+      n.rg.exists(g => g.src == src and g.rdr == pk),
+      src == keyOf(d, n) and readerKeyAny(n, pk) and (n.sch.cfg == Set() or n.sch.cfg.contains(p)),
+      okKey(n, pk, RELAY),
+    }
+  pure def pT6(a: Act, sent: Set[Frame]): bool =
+    not(a.row and a.m.t == "ChunkGet")
+      or sent.filter(f => f.dst == a.peer and (f.m.t == "ChanChunk" or f.m.t == "NotFound")).forall(f => serves(a.d, a.n, a.peer, a.m.ch.src))
+  // S1 (R-STR-6): the open call streams of a node and the places its calls
+  // in flight reserve for a stream stay within its places (one in the core).
+  pure def s1Ok(n: Node): bool = n.cs.size() + CALLT.filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).call.sreq).size() <= 1
+  // S6 (R-STR-7): a call stream opens only on a link that carries streams
+  // at both ends.
+  pure def pS6(a: Act, n1: Node): bool =
+    n1.cs.forall(c => a.n.cs.exists(x => x.id == c.id and x.mine == c.mine) or withStreams(a.n, c.peer))
+  // S7 (R-STR-2): the end chunk carries the last number, so an end of an
+  // ordered direction whose number is not the highest taken closes the
+  // stream as broken, never as ended.
+  pure def pS7(a: Act, tags: Set[str]): bool =
+    not(a.row and a.m.t == "CallChunk" and a.m.ch.flag == 3
+        and a.n.cs.exists(c => c.id == a.m.ch.id and c.mine != a.m.ch.dir and c.ordIn and a.m.ch.no != c.hiIn))
+      or not(tags.contains("streamEnded"))
+  // T3 (R-STR-12): the answer that a holder does not hold a chunk ends that
+  // request, never a fetch.
+  pure def pT3(a: Act, n1: Node): bool =
+    not(a.row and not(a.fault) and a.m.t == "NotFound" and a.m.x == 10) or a.n.ft.forall(f => n1.ft.exists(g => g.src == f.src and g.no == f.no))
+  // T4 (R-STR-12): a fetch belongs to no link; a link going down ends no fetch.
+  pure def pT4(a: Act, n1: Node): bool = a.br != "HostLinkDown" or n1.ft == a.n.ft
+  // K1 (R-CALL-13, R-CORE-2): a call signed with the root key or the
+  // user-presence key is never sent again automatically: no step sends the
+  // call of a flight that was already sent (its nonce set) with such a key.
+  pure def pK1(a: Act, sent: Set[Frame]): bool =
+    sent.forall(f => not(f.m.t == "Call" and f.m.call.cmdr.dev == a.d and (f.m.call.sk == "root" or f.m.call.sk == "pres")
+                         and CALLT.contains(f.m.call.tgt) and a.n.fl.get(f.m.call.tgt).call.nonce != 0))
+  // K7 (R-MEM-19, R-KEY-1): the calls state belongs to the target's device
+  // key: once none of the keys the commander held for a target is valid any
+  // more, its call in flight to that target and its held nonce are gone.
+  pure def pK7(a: Act, n1: Node): bool =
+    CALLT.forall(t => {
+      val k0 = tgtPp(a.n, t).map(x => x.key)
+      val k1 = tgtPp(n1, t).map(x => x.key)
+      not(k0 != Set() and k0.intersect(k1) == Set()) or (n1.fl.get(t).call.act == 0 and n1.held.get(t) == 0)
+    })
+  // the property `p` of a step: the actor, its node after the step, the
+  // frames it sent and the step's tags
+  pure def coProp(p: str, a: Act, n1: Node, sent: Set[Frame], tags: Set[str]): bool =
+    if (p == "R8") pR8(a, sent) else if (p == "T6") pT6(a, sent) else if (p == "S6") pS6(a, n1) else if (p == "S7") pS7(a, tags)
+    else if (p == "T3") pT3(a, n1) else if (p == "T4") pT4(a, n1) else if (p == "K1") pK1(a, sent) else if (p == "K7") pK7(a, n1)
+    else true
+  // the reaction of the core to one input, as a step applies it
+  pure def coOut(d: str, n: Node, i: Input): Out =
+    val o0 = react0(d, n, i)
+    val e = reactEnd(d, o0)
+    reactPost(d, n, i, o0, e, reactKept(e.n))
+  // scenario probe: property p for the input of frame m taken by d on the
+  // link of peer, from the current state
+  def coStep(p: str, d: str, peer: str, m: Msg): bool =
+    val n = nodes.get(d)
+    val o = coOut(d, n, { ...NOIN, row: rowOf(m.t), peer: peer, m: m })
+    coProp(p, actRow(d, n, peer, m, false), o.n, o.f.filter(f => f.src == d), o.tags)
+  // the same for an input that is not a frame
+  def coStepIn(p: str, d: str, i: Input, br: str): bool =
+    val n = nodes.get(d)
+    val o = coOut(d, n, i)
+    coProp(p, actStep(d, n, br), o.n, o.f.filter(f => f.src == d), o.tags)
+
   // ---------------------------------------------------------- the streams model
   import streams(MAX_ST = L_MAX_ST, MAX_CALLS = L_MAX_CALLS, MAX_NO = L_MAX_CH + 1, MAX_CR = L_MAX_CH, MAX_EV = L_MAX_EV, CNT = L_MAX_CH,
                  WIN = L_WIN, MUTANT = "none") as S from "../streams/streams"
@@ -724,6 +815,46 @@ module lstr_scen {
       .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
       .expect(nodes.get("r").rch.get("a").ret.exists(x => x.no == 1))
       .expect(nodes.get("r").ft.size() == 1)
+
+  // Probes of the core-only properties S6, S7, T3 and T4: each checks the
+  // property on the step of the red run above that breaks the rule, for
+  // every frame that step can take.
+  run s6CoreOnlyTest =
+    linked
+      .then(lk(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, rights: 1 })))
+      .then(lk(deliverX("r", "a", "Get", 4)))
+      .then(lk(deliverClaim("a", "r", "a")))
+      .then(lk(deliver("r", "a", "NonceRequest")))
+      .then(lk(deliver("a", "r", "Nonce")))
+      .then(lk(deliver("r", "a", "Call")))
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
+      .then(lk(take("a", { ...I, row: "LinkDown", peer: "r" })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: false })))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliverCtx("r", "a", "LinkInit", BUSCTX)))
+      .then(lk(deliverCtx("a", "r", "LinkReply", BUSCTX)))
+      .then(lk(deliverHello("a", "r")))
+      .then(lk(deliverHello("r", "a")))
+      .expect(net.filter(f => f.src == "a" and f.dst == "r" and f.m.t == "Reply").forall(f => coStep("S6", "r", "a", f.m)))
+  run s7CoreOnlyTest =
+    streamed
+      .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "end", peer: "a" })))
+      .expect(net.filter(f => f.src == "r" and f.dst == "a" and f.m.t == "CallChunk" and f.m.ch.flag == 3).forall(f => coStep("S7", "a", "r", f.m)))
+  run t3CoreOnlyTest =
+    fetching
+      .then(lk(take("a", { ...I, row: "OpMember", op: "publish", v: 1 })))
+      .then(lk(deliverChunk("r", "a", "ChunkGet", 1, 1, 0)))
+      .expect(net.filter(f => f.src == "a" and f.dst == "r" and f.m.t == "NotFound").forall(f => coStep("T3", "r", "a", f.m)))
+  run t4CoreOnlyTest =
+    fetching
+      .expect(coStepIn("T4", "r", { ...I, row: "LinkDown", peer: "a" }, "HostLinkDown"))
+  // S1 holds in the scenarios; the probe shows the statement can fail: r,
+  // holding a stream, with a call in flight that reserves a place.
+  run s1CoreOnlyTest =
+    streamed
+      .expect(DEVICES.forall(d => s1Ok(nodes.get(d))))
+      .expect(not(s1Ok({ ...nodes.get("r"), fl: nodes.get("r").fl.set("a", { ...NOFL, call: { ...NOCALL, act: 1, sreq: true } }) })))
 }
 
 module lstr_scenarios { import lstr_scen(MUT = "none").* from "./link_streams" }

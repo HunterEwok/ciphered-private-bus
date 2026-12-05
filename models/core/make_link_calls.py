@@ -13,6 +13,8 @@ import re
 import sys
 from pathlib import Path
 
+from core_only import DEFS
+
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "link_calls.qnt"
 SCEN = HERE / "scenarios.qnt"
@@ -368,7 +370,7 @@ module lcall_scen {
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = L_CMDRS, MAX_N = 3,
               QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
-''' + MON + PROJ + '''
+''' + DEFS + MON + PROJ + '''
   val I = NOIN
 
 '''
@@ -514,6 +516,31 @@ TAIL = '''
       .expect(tgtPp(nodes.get("r"), "a").exists(p => p.key.inc == 2))
       .expect(nodes.get("r").fl.get("a").call.act == 0)
 
+  // Probe of the core-only property K7: the step of k7NewInstanceTest in
+  // which r signs the admission of a's new key with the root key keeps K7.
+  run k7CoreOnlyTest =
+    idemCalled
+      .expect(nodes.get("r").fl.get("a").call.act != 0)
+      .mark(take("a", { ...I, row: "Start", fail: true, s: 1 }))
+      .then(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliverFresh("r", "a", "LinkInit", m => true))
+      .then(deliverFresh("a", "r", "LinkReply", m => true))
+      .then(deliverFresh("a", "r", "Get", m => m.x == 6))
+      .then(deliverFresh("r", "a", "IntroHello", m => true))
+      .then(deliverFresh("r", "a", "BusKeys", m => true))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliverFresh("a", "r", "Get", m => m.x == 4))
+      .then(deliverFresh("r", "a", "SealClaim", m => true))
+      .then(take("a", { ...I, row: "TimeReset" }))
+      .then(deliverFresh("a", "r", "IntroRequest", m => true))
+      .expect(nodes.get("r").jq.size() == 1)
+      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 2, s: 1 }, rights: FULL, v: 1 }))
+      .expect(coStepIn("K7", "r", { ...I, row: "KeyResult" }, "HostKeyResult"))
+
   // The K1 runs need r unnamed (module lcall_scen_unnamed).
   // K1 (R-CALL-13, R-CORE-2): a call signed with the root key is never
   // retried automatically. r is not named, signs action 1 with the root key,
@@ -542,6 +569,30 @@ TAIL = '''
       .then(deliverCallNonce("r", "a", 1))
       .then(deliver("a", "r", "Refusal"))
       .expect(not(nodes.get("r").fl.get("a").rM))
+
+  // Probes of the core-only property K1 (module lcall_scen_unnamed): the
+  // step of each K1 run that takes the refusal keeps K1.
+  run k1CoreOnlyTest =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, init: true }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(take("a", { ...I, row: "TimeRotate" }))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .expect(nodes.get("r").fl.get("a").call.sk == "root")
+      .then(deliverCallNonce("r", "a", 1))
+      .expect(net.filter(f => f.src == "a" and f.dst == "r" and f.m.t == "Refusal").forall(f => coStep("K1", "r", "a", f.m)))
+  run k1MismatchCoreOnlyTest =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, init: true }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .then(deliverCallNonce("r", "a", 1))
+      .then(deliverCallNonce("r", "a", 1))
+      .expect(net.filter(f => f.src == "a" and f.dst == "r" and f.m.t == "Refusal").forall(f => coStep("K1", "r", "a", f.m)))
 }
 
 module lcall_scen_named {

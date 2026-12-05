@@ -26,12 +26,17 @@ as in link_calls.qnt: r named as a commander (`obl_calls_named`) and r
 unnamed (`obl_calls_unnamed`). The calls inductive invariant at the link
 instance is added to the preconditions once it is proven. The branches are
 those of core_obl.qnt (make_core_obligations.py).
+The core-only properties of the calls link (K1, K7 of core_only.py) are
+checked per branch too (`co<branch>`, after a step of `bc<branch>`, the
+branch's step actions restated to record the actor), from a state
+satisfying the precondition `coPre`.
 Run with --check to verify that the file is up to date.
 """
 
 import sys
 from pathlib import Path
 
+from core_only import co_val, obl_vars, rec_act, recorded
 from make_core_obligations import branches
 
 HERE = Path(__file__).resolve().parent
@@ -71,9 +76,9 @@ TAIL_HEAD = '''  // ------------------------------------------------ the obligat
   // link has not started.
   val oblPre = setup and kObs(cx) == proj
   val oblPreStart = not(setup)
-  action auxStep = all { cx' = cx, cxObs' = proj, taken' = true }
+  action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, coNet' = net }
   // the initial state of the compiled module (the run script replaces it)
-  action oblInit = all { init, cx' = ksInit, cxObs' = kObs(ksInit), taken' = false }
+  action oblInit = all { init, cx' = ksInit, cxObs' = kObs(ksInit), taken' = false, act' = NOACT, coNet' = Set() }
 '''
 
 INSTANCES = '''
@@ -96,14 +101,16 @@ def generate():
     for old, new in ((CORE_SCEN, CORE_OBL), (ROOTS_SCEN, ROOTS_OBL), (TRACK_SCEN, TRACK_OBL)):
         assert body.count(old) == 1, old
         body = body.replace(old, new)
-    out = [TOP, body.replace("module lcall_scen {", "module lkobl {"), TAIL_HEAD]
+    out = [TOP, body.replace("module lcall_scen {", "module lkobl {"), TAIL_HEAD, obl_vars(), recorded()]
     for name, act in branches():
         out.append("  val inv%s = kFixedOk(cx, proj)\n" % name)
         out.append("  val wit%s = not(taken) or cxObs == proj\n" % name)
         out.append("  val witT%s = not(taken)\n" % name)
         out.append("  val st%s = not(setup) or kObs(ksInit) == proj\n" % name)
         out.append("  val witSt%s = not(taken) or not(setup)\n" % name)
-        out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
+        out.append(co_val("calls", name))
+        out.append("  action b%s = all { %s, auxStep, act' = NOACT }\n" % (name, act))
+        out.append("  action bc%s = all { %s, auxStep }\n" % (name, rec_act(act)))
     out.append("}\n")
     return "".join(out) + INSTANCES
 

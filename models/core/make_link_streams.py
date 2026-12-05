@@ -22,6 +22,8 @@ close. Run with --check to verify that the file is up to date.
 import sys
 from pathlib import Path
 
+from core_only import DEFS
+
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "link_streams.qnt"
 SCEN = HERE / "scenarios.qnt"
@@ -226,6 +228,46 @@ TAIL = '''
       .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
       .expect(nodes.get("r").rch.get("a").ret.exists(x => x.no == 1))
       .expect(nodes.get("r").ft.size() == 1)
+
+  // Probes of the core-only properties S6, S7, T3 and T4: each checks the
+  // property on the step of the red run above that breaks the rule, for
+  // every frame that step can take.
+  run s6CoreOnlyTest =
+    linked
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, rights: 1 }))
+      .then(deliverX("r", "a", "Get", 4))
+      .then(deliverClaim("a", "r", "a"))
+      .then(deliver("r", "a", "NonceRequest"))
+      .then(deliver("a", "r", "Nonce"))
+      .then(deliver("r", "a", "Call"))
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(take("a", { ...I, row: "LinkDown", peer: "r" }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: false }))
+      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliverCtx("r", "a", "LinkInit", BUSCTX))
+      .then(deliverCtx("a", "r", "LinkReply", BUSCTX))
+      .then(deliverHello("a", "r"))
+      .then(deliverHello("r", "a"))
+      .expect(net.filter(f => f.src == "a" and f.dst == "r" and f.m.t == "Reply").forall(f => coStep("S6", "r", "a", f.m)))
+  run s7CoreOnlyTest =
+    streamed
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(take("r", { ...I, row: "OpMember", op: "end", peer: "a" }))
+      .expect(net.filter(f => f.src == "r" and f.dst == "a" and f.m.t == "CallChunk" and f.m.ch.flag == 3).forall(f => coStep("S7", "a", "r", f.m)))
+  run t3CoreOnlyTest =
+    fetching
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .then(deliverChunk("r", "a", "ChunkGet", 1, 1, 0))
+      .expect(net.filter(f => f.src == "a" and f.dst == "r" and f.m.t == "NotFound").forall(f => coStep("T3", "r", "a", f.m)))
+  run t4CoreOnlyTest =
+    fetching
+      .expect(coStepIn("T4", "r", { ...I, row: "LinkDown", peer: "a" }, "HostLinkDown"))
+  // S1 holds in the scenarios; the probe shows the statement can fail: r,
+  // holding a stream, with a call in flight that reserves a place.
+  run s1CoreOnlyTest =
+    streamed
+      .expect(DEVICES.forall(d => s1Ok(nodes.get(d))))
+      .expect(not(s1Ok({ ...nodes.get("r"), fl: nodes.get("r").fl.set("a", { ...NOFL, call: { ...NOCALL, act: 1, sreq: true } }) })))
 }
 
 module lstr_scenarios { import lstr_scen(MUT = "none").* from "./link_streams" }
@@ -257,7 +299,7 @@ def generate():
     s = SCEN.read_text()
     start = s.index("  run linked =")
     end = s.index("\n\n", start)
-    text = HEAD + ROLES + MON + "\n" + s[start:end] + "\n" + TAIL
+    text = HEAD + ROLES + DEFS + MON + "\n" + s[start:end] + "\n" + TAIL
     text = text.replace("\n    init\n", "\n    linkInitAction\n")
     return linked_steps(text)
 

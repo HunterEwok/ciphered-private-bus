@@ -29,6 +29,97 @@ module lsobl {
   val L_FDEPTH = 12
   val L_MAX_CH = 3
 
+  // ======================================================= core-only properties
+  // The actor of a core step before it: its device and node; for a frame
+  // row the arrival link and the frame, and whether a host fault struck
+  // (the frames are lost, the node keeps or loses its unwritten state);
+  // `br` names the step (the row of a frame, or the step action).
+  type Act = { on: bool, d: str, n: Node, row: bool, fault: bool, br: str, peer: str, m: Msg }
+  val NOACT: Act = { on: false, d: ROOT1, n: initNode(ROOT1), row: false, fault: false, br: "", peer: ROOT1, m: NOIN.m }
+  pure def actRow(d: str, n: Node, peer: str, m: Msg, fault: bool): Act =
+    { on: true, d: d, n: n, row: true, fault: fault, br: rowOf(m.t), peer: peer, m: m }
+  pure def actStep(d: str, n: Node, br: str): Act = { ...NOACT, on: true, d: d, n: n, br: br }
+
+  // R8 (R-REL-8): an unsigned frame (a Nonce answer or a Refusal) naming
+  // another device as its sender is forwarded only if it arrived on the link
+  // of that device: the actor sends it unchanged, and the frame it took came
+  // on the link of the target the frame names.
+  pure def pR8(a: Act, sent: Set[Frame]): bool =
+    sent.forall(f => not(f.m.t == "Nonce" or f.m.t == "Refusal") or f.m.call.tgt == a.d
+                     or (a.row and f.m == a.m and a.peer == a.m.call.tgt))
+  // T6 (R-STR-12, R-REL-5): a holder answers a chunk request (a chunk or
+  // NotFound) only to a device it serves the publication to (a reader it
+  // holds a grant for as relay; a reader of its own channel as source) or to
+  // a valid member with the relay right; the requester is the key of the
+  // link the request arrived on.
+  pure def serves(d: str, n: Node, p: str, src: Key): bool =
+    val pk = n.links.get(p).lh.key
+    or {
+      n.rg.exists(g => g.src == src and g.rdr == pk),
+      src == keyOf(d, n) and readerKeyAny(n, pk) and (n.sch.cfg == Set() or n.sch.cfg.contains(p)),
+      okKey(n, pk, RELAY),
+    }
+  pure def pT6(a: Act, sent: Set[Frame]): bool =
+    not(a.row and a.m.t == "ChunkGet")
+      or sent.filter(f => f.dst == a.peer and (f.m.t == "ChanChunk" or f.m.t == "NotFound")).forall(f => serves(a.d, a.n, a.peer, a.m.ch.src))
+  // S1 (R-STR-6): the open call streams of a node and the places its calls
+  // in flight reserve for a stream stay within its places (one in the core).
+  pure def s1Ok(n: Node): bool = n.cs.size() + CALLT.filter(t => n.fl.get(t).call.act != 0 and n.fl.get(t).call.sreq).size() <= 1
+  // S6 (R-STR-7): a call stream opens only on a link that carries streams
+  // at both ends.
+  pure def pS6(a: Act, n1: Node): bool =
+    n1.cs.forall(c => a.n.cs.exists(x => x.id == c.id and x.mine == c.mine) or withStreams(a.n, c.peer))
+  // S7 (R-STR-2): the end chunk carries the last number, so an end of an
+  // ordered direction whose number is not the highest taken closes the
+  // stream as broken, never as ended.
+  pure def pS7(a: Act, tags: Set[str]): bool =
+    not(a.row and a.m.t == "CallChunk" and a.m.ch.flag == 3
+        and a.n.cs.exists(c => c.id == a.m.ch.id and c.mine != a.m.ch.dir and c.ordIn and a.m.ch.no != c.hiIn))
+      or not(tags.contains("streamEnded"))
+  // T3 (R-STR-12): the answer that a holder does not hold a chunk ends that
+  // request, never a fetch.
+  pure def pT3(a: Act, n1: Node): bool =
+    not(a.row and not(a.fault) and a.m.t == "NotFound" and a.m.x == 10) or a.n.ft.forall(f => n1.ft.exists(g => g.src == f.src and g.no == f.no))
+  // T4 (R-STR-12): a fetch belongs to no link; a link going down ends no fetch.
+  pure def pT4(a: Act, n1: Node): bool = a.br != "HostLinkDown" or n1.ft == a.n.ft
+  // K1 (R-CALL-13, R-CORE-2): a call signed with the root key or the
+  // user-presence key is never sent again automatically: no step sends the
+  // call of a flight that was already sent (its nonce set) with such a key.
+  pure def pK1(a: Act, sent: Set[Frame]): bool =
+    sent.forall(f => not(f.m.t == "Call" and f.m.call.cmdr.dev == a.d and (f.m.call.sk == "root" or f.m.call.sk == "pres")
+                         and CALLT.contains(f.m.call.tgt) and a.n.fl.get(f.m.call.tgt).call.nonce != 0))
+  // K7 (R-MEM-19, R-KEY-1): the calls state belongs to the target's device
+  // key: once none of the keys the commander held for a target is valid any
+  // more, its call in flight to that target and its held nonce are gone.
+  pure def pK7(a: Act, n1: Node): bool =
+    CALLT.forall(t => {
+      val k0 = tgtPp(a.n, t).map(x => x.key)
+      val k1 = tgtPp(n1, t).map(x => x.key)
+      not(k0 != Set() and k0.intersect(k1) == Set()) or (n1.fl.get(t).call.act == 0 and n1.held.get(t) == 0)
+    })
+  // the property `p` of a step: the actor, its node after the step, the
+  // frames it sent and the step's tags
+  pure def coProp(p: str, a: Act, n1: Node, sent: Set[Frame], tags: Set[str]): bool =
+    if (p == "R8") pR8(a, sent) else if (p == "T6") pT6(a, sent) else if (p == "S6") pS6(a, n1) else if (p == "S7") pS7(a, tags)
+    else if (p == "T3") pT3(a, n1) else if (p == "T4") pT4(a, n1) else if (p == "K1") pK1(a, sent) else if (p == "K7") pK7(a, n1)
+    else true
+  // the reaction of the core to one input, as a step applies it
+  pure def coOut(d: str, n: Node, i: Input): Out =
+    val o0 = react0(d, n, i)
+    val e = reactEnd(d, o0)
+    reactPost(d, n, i, o0, e, reactKept(e.n))
+  // scenario probe: property p for the input of frame m taken by d on the
+  // link of peer, from the current state
+  def coStep(p: str, d: str, peer: str, m: Msg): bool =
+    val n = nodes.get(d)
+    val o = coOut(d, n, { ...NOIN, row: rowOf(m.t), peer: peer, m: m })
+    coProp(p, actRow(d, n, peer, m, false), o.n, o.f.filter(f => f.src == d), o.tags)
+  // the same for an input that is not a frame
+  def coStepIn(p: str, d: str, i: Input, br: str): bool =
+    val n = nodes.get(d)
+    val o = coOut(d, n, i)
+    coProp(p, actStep(d, n, br), o.n, o.f.filter(f => f.src == d), o.tags)
+
   // ---------------------------------------------------------- the streams model
   import streams(MAX_ST = L_MAX_ST, MAX_CALLS = L_MAX_CALLS, MAX_NO = L_MAX_CH + 1, MAX_CR = L_MAX_CH, MAX_EV = L_MAX_EV, CNT = L_MAX_CH,
                  WIN = L_WIN, MUTANT = "none") as S from "../streams/streams"
@@ -483,871 +574,1238 @@ module lsobl {
   val started = (not(preC) and cSetupOf(nodes)) or (not(preL) and lSetupOf(nodes)) or (not(preF) and fSetupOf(nodes))
   action auxStep = all {
     cc' = cc, cl' = cl, cf' = cf, pc' = cProjOf(nodes), pl' = lProjOf(nodes), pf' = fProjOf(nodes),
-    preC' = cSetupOf(nodes), preL' = lSetupOf(nodes), preF' = fSetupOf(nodes), taken' = true, gv0' = gvOf(nodes, net),
+    preC' = cSetupOf(nodes), preL' = lSetupOf(nodes), preF' = fSetupOf(nodes), taken' = true, gv0' = gvOf(nodes, net), coNet' = net,
   }
   // the initial state of the compiled module (the run script replaces it)
   action oblInit = all {
     init, cc' = cxInit(false, false), cl' = lxInit(false), cf' = fxInit, pc' = cObs(cxInit(false, false)), pl' = lObs(lxInit(false)),
     pf' = fObs(fxInit), preC' = false, preL' = false, preF' = false, taken' = false, gv0' = GV0,
+    act' = NOACT, coNet' = Set(),
   }
+  // ------------------------------------------- core-only properties
+  // the actor of the step (set by the recording step actions), the frames
+  // on the network before the step
+  var act: Act
+  var coNet: Set[Frame]
+  // The precondition of the core-only runs (conjoined by the run script's
+  // initial predicate): the ghost `seen` is empty, so that after the step it
+  // holds the step's tags, and every node keeps its stream places (S1).
+  val coPre = seen == Set() and DEVICES.forall(d => s1Ok(nodes.get(d)))
+  // ----------------------------------- step actions recording the actor
+  action deliverRowR(t: str): bool = {
+    val fs = net.filter(f => f.m.t == t and DEVICES.contains(f.dst))
+    all { fs != Set(),
+      nondet f = fs.oneOf()
+      all { take(f.dst, { ...NOIN, row: rowOf(t), peer: f.src, m: f.m }), act' = actRow(f.dst, nodes.get(f.dst), f.src, f.m, false) } } }
+  action advRowR(t: str): bool = {
+    val ms = advMsgs.filter(m => m.t == t)
+    all { ms != Set(),
+      nondet d = DEVICES.oneOf()
+      nondet m = ms.oneOf()
+      all { take(d, { ...NOIN, row: rowOf(t), peer: ADV, m: advFit(m, nodes.get(d)) }), act' = actRow(d, nodes.get(d), ADV, advFit(m, nodes.get(d)), false) } } }
+  action copiedRowR(t: str): bool = {
+    val ms = advMsgs.filter(m => m.t == t)
+    all { COPIED != Set(), ms != Set(),
+      nondet d = DEVICES.oneOf()
+      nondet c = COPIED.oneOf()
+      nondet m = ms.oneOf()
+      all { c != d, nodes.get(d).links.get(c).lh.key == { dev: c, inc: 1, s: 1 },
+            take(d, { ...NOIN, row: rowOf(t), peer: c, m: advFit(m, nodes.get(d)) }),
+            act' = actRow(d, nodes.get(d), c, advFit(m, nodes.get(d)), false) } } }
+  action faultRowR(t: str): bool = {
+    val fs = net.filter(f => f.m.t == t and DEVICES.contains(f.dst))
+    all { fs != Set(),
+      nondet f = fs.oneOf()
+      val d = f.dst
+      val i = { ...NOIN, row: rowOf(t), peer: f.src, m: f.m }
+      nondet o0 = Set(react0(d, nodes.get(d), i)).oneOf()
+      nondet e = Set(reactEnd(d, o0)).oneOf()
+      nondet n3 = Set(reactKept(e.n)).oneOf()
+      nondet o = Set(reactPost(d, nodes.get(d), i, o0, e, n3)).oneOf()
+      all {
+        any {
+          commit(d, { ...o, n: { ...nodes.get(d), failed: true }, f: Set(), tags: Set("storeFailed") }, Set(), Set()),
+          commit(d, { ...o, n: persisted(o.n), f: Set(), tags: Set("powerLoss") }, Set(), Set()),
+          commit(d, { ...o, f: Set(), tags: Set("signFailed") }, Set(), Set()),
+        },
+        ikNext' = ikNext, advIk' = advIk, rcs' = rcs, named' = named,
+        act' = actRow(d, nodes.get(d), f.src, f.m, true),
+      } } }
+  action stepOpCreateBusR = { nondet d = DEVICES.oneOf() all { opCreateBus(d), act' = actStep(d, nodes.get(d), "OpCreateBus") } }
+  action stepOpMakeCodeR = { nondet d = DEVICES.oneOf() all { opMakeCode(d), act' = actStep(d, nodes.get(d), "OpMakeCode") } }
+  action stepOpTakeInviteR = { nondet d = DEVICES.oneOf() all { opTakeInvite(d), act' = actStep(d, nodes.get(d), "OpTakeInvite") } }
+  action stepOpKnowBusR = { nondet d = DEVICES.oneOf() all { opKnowBus(d), act' = actStep(d, nodes.get(d), "OpKnowBus") } }
+  action stepOpAcceptCodeR = { nondet d = DEVICES.oneOf() all { opAcceptCode(d), act' = actStep(d, nodes.get(d), "OpAcceptCode") } }
+  action stepOpLearnR = { nondet d = DEVICES.oneOf() all { opLearn(d), act' = actStep(d, nodes.get(d), "OpLearn") } }
+  action stepOpPublishR = { nondet d = DEVICES.oneOf() all { opPublish(d), act' = actStep(d, nodes.get(d), "OpPublish") } }
+  action stepOpNewKeyR = { nondet d = DEVICES.oneOf() all { opNewKey(d), act' = actStep(d, nodes.get(d), "OpNewKey") } }
+  action stepOpReadersR = { nondet d = DEVICES.oneOf() all { opReaders(d), act' = actStep(d, nodes.get(d), "OpReaders") } }
+  action stepOpSubscribeR = { nondet d = DEVICES.oneOf() all { opSubscribe(d), act' = actStep(d, nodes.get(d), "OpSubscribe") } }
+  action stepOpInvokeR = { nondet d = DEVICES.oneOf() all { opInvoke(d), act' = actStep(d, nodes.get(d), "OpInvoke") } }
+  action stepOpStreamR = { nondet d = DEVICES.oneOf() all { opStream(d), act' = actStep(d, nodes.get(d), "OpStream") } }
+  action stepOpLiveR = { nondet d = DEVICES.oneOf() all { opLive(d), act' = actStep(d, nodes.get(d), "OpLive") } }
+  action stepOpRetainedR = { nondet d = DEVICES.oneOf() all { opRetained(d), act' = actStep(d, nodes.get(d), "OpRetained") } }
+  action stepOpOpenR = { nondet d = DEVICES.oneOf() all { opOpen(d), act' = actStep(d, nodes.get(d), "OpOpen") } }
+  action stepOpAdmitR = { nondet d = DEVICES.oneOf() all { opAdmit(d), act' = actStep(d, nodes.get(d), "OpAdmit") } }
+  action stepOpDeclineR = { nondet d = DEVICES.oneOf() all { opDecline(d), act' = actStep(d, nodes.get(d), "OpDecline") } }
+  action stepOpAdmitCandR = { nondet d = DEVICES.oneOf() all { opAdmitCand(d), act' = actStep(d, nodes.get(d), "OpAdmitCand") } }
+  action stepOpRightsR = { nondet d = DEVICES.oneOf() all { opRights(d), act' = actStep(d, nodes.get(d), "OpRights") } }
+  action stepOpRevokeR = { nondet d = DEVICES.oneOf() all { opRevoke(d), act' = actStep(d, nodes.get(d), "OpRevoke") } }
+  action stepOpInviteR = { nondet d = DEVICES.oneOf() all { opInvite(d), act' = actStep(d, nodes.get(d), "OpInvite") } }
+  action stepOpCancelR = { nondet d = DEVICES.oneOf() all { opCancel(d), act' = actStep(d, nodes.get(d), "OpCancel") } }
+  action stepOpRootChangeR = { nondet d = DEVICES.oneOf() all { opRootChange(d), act' = actStep(d, nodes.get(d), "OpRootChange") } }
+  action stepHostLinkUpR = { nondet d = DEVICES.oneOf() all { hostLinkUp(d), act' = actStep(d, nodes.get(d), "HostLinkUp") } }
+  action stepHostLinkDownR = { nondet d = DEVICES.oneOf() all { hostLinkDown(d), act' = actStep(d, nodes.get(d), "HostLinkDown") } }
+  action stepHostTimeR = { nondet d = DEVICES.oneOf() all { hostTime(d), act' = actStep(d, nodes.get(d), "HostTime") } }
+  action stepHostKeyResultR = { nondet d = DEVICES.oneOf() all { hostKeyResult(d), act' = actStep(d, nodes.get(d), "HostKeyResult") } }
+  action stepHostStartR = { nondet d = DEVICES.oneOf() all { hostStart(d), act' = actStep(d, nodes.get(d), "HostStart") } }
+  action stepHostNewInstanceR = { nondet d = DEVICES.oneOf() all { hostNewInstance(d), act' = actStep(d, nodes.get(d), "HostNewInstance") } }
+  action stepThiefBranchR = all { THIEF, stepThief, act' = NOACT }
+  action stepLeakR = all { stepLeak, act' = NOACT }
   val invOpCreateBus = invParts
   val witOpCreateBus = not(taken) or unchanged
   val witTOpCreateBus = not(taken)
   val witStOpCreateBus = not(taken) or not(started)
   val gapOpCreateBus = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpCreateBus = all { stepOpCreateBus, auxStep }
+  val coOpCreateBus = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpCreateBus = all { stepOpCreateBus, auxStep, act' = NOACT }
+  action bcOpCreateBus = all { stepOpCreateBusR, auxStep }
   val invOpTakeInvite = invParts
   val witOpTakeInvite = not(taken) or unchanged
   val witTOpTakeInvite = not(taken)
   val witStOpTakeInvite = not(taken) or not(started)
   val gapOpTakeInvite = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpTakeInvite = all { stepOpTakeInvite, auxStep }
+  val coOpTakeInvite = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpTakeInvite = all { stepOpTakeInvite, auxStep, act' = NOACT }
+  action bcOpTakeInvite = all { stepOpTakeInviteR, auxStep }
   val invOpKnowBus = invParts
   val witOpKnowBus = not(taken) or unchanged
   val witTOpKnowBus = not(taken)
   val witStOpKnowBus = not(taken) or not(started)
   val gapOpKnowBus = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpKnowBus = all { stepOpKnowBus, auxStep }
+  val coOpKnowBus = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpKnowBus = all { stepOpKnowBus, auxStep, act' = NOACT }
+  action bcOpKnowBus = all { stepOpKnowBusR, auxStep }
   val invOpPublish = invParts
   val witOpPublish = not(taken) or unchanged
   val witTOpPublish = not(taken)
   val witStOpPublish = not(taken) or not(started)
   val gapOpPublish = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpPublish = all { stepOpPublish, auxStep }
+  val coOpPublish = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpPublish = all { stepOpPublish, auxStep, act' = NOACT }
+  action bcOpPublish = all { stepOpPublishR, auxStep }
   val invOpNewKey = invParts
   val witOpNewKey = not(taken) or unchanged
   val witTOpNewKey = not(taken)
   val witStOpNewKey = not(taken) or not(started)
   val gapOpNewKey = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpNewKey = all { stepOpNewKey, auxStep }
+  val coOpNewKey = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpNewKey = all { stepOpNewKey, auxStep, act' = NOACT }
+  action bcOpNewKey = all { stepOpNewKeyR, auxStep }
   val invOpReaders = invParts
   val witOpReaders = not(taken) or unchanged
   val witTOpReaders = not(taken)
   val witStOpReaders = not(taken) or not(started)
   val gapOpReaders = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpReaders = all { stepOpReaders, auxStep }
+  val coOpReaders = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpReaders = all { stepOpReaders, auxStep, act' = NOACT }
+  action bcOpReaders = all { stepOpReadersR, auxStep }
   val invOpSubscribe = invParts
   val witOpSubscribe = not(taken) or unchanged
   val witTOpSubscribe = not(taken)
   val witStOpSubscribe = not(taken) or not(started)
   val gapOpSubscribe = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpSubscribe = all { stepOpSubscribe, auxStep }
+  val coOpSubscribe = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpSubscribe = all { stepOpSubscribe, auxStep, act' = NOACT }
+  action bcOpSubscribe = all { stepOpSubscribeR, auxStep }
   val invOpStream = invParts
   val witOpStream = not(taken) or unchanged
   val witTOpStream = not(taken)
   val witStOpStream = not(taken) or not(started)
   val gapOpStream = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpStream = all { stepOpStream, auxStep }
+  val coOpStream = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpStream = all { stepOpStream, auxStep, act' = NOACT }
+  action bcOpStream = all { stepOpStreamR, auxStep }
   val invOpLive = invParts
   val witOpLive = not(taken) or unchanged
   val witTOpLive = not(taken)
   val witStOpLive = not(taken) or not(started)
   val gapOpLive = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpLive = all { stepOpLive, auxStep }
+  val coOpLive = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpLive = all { stepOpLive, auxStep, act' = NOACT }
+  action bcOpLive = all { stepOpLiveR, auxStep }
   val invOpRetained = invParts
   val witOpRetained = not(taken) or unchanged
   val witTOpRetained = not(taken)
   val witStOpRetained = not(taken) or not(started)
   val gapOpRetained = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpRetained = all { stepOpRetained, auxStep }
+  val coOpRetained = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpRetained = all { stepOpRetained, auxStep, act' = NOACT }
+  action bcOpRetained = all { stepOpRetainedR, auxStep }
   val invOpOpen = invParts
   val witOpOpen = not(taken) or unchanged
   val witTOpOpen = not(taken)
   val witStOpOpen = not(taken) or not(started)
   val gapOpOpen = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpOpen = all { stepOpOpen, auxStep }
+  val coOpOpen = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpOpen = all { stepOpOpen, auxStep, act' = NOACT }
+  action bcOpOpen = all { stepOpOpenR, auxStep }
   val invOpRootChange = invParts
   val witOpRootChange = not(taken) or unchanged
   val witTOpRootChange = not(taken)
   val witStOpRootChange = not(taken) or not(started)
   val gapOpRootChange = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpRootChange = all { stepOpRootChange, auxStep }
+  val coOpRootChange = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpRootChange = all { stepOpRootChange, auxStep, act' = NOACT }
+  action bcOpRootChange = all { stepOpRootChangeR, auxStep }
   val invHostKeyResult = invParts
   val witHostKeyResult = not(taken) or unchanged
   val witTHostKeyResult = not(taken)
   val witStHostKeyResult = not(taken) or not(started)
   val gapHostKeyResult = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bHostKeyResult = all { stepHostKeyResult, auxStep }
+  val coHostKeyResult = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bHostKeyResult = all { stepHostKeyResult, auxStep, act' = NOACT }
+  action bcHostKeyResult = all { stepHostKeyResultR, auxStep }
   val invHostStart = invParts
   val witHostStart = not(taken) or unchanged
   val witTHostStart = not(taken)
   val witStHostStart = not(taken) or not(started)
   val gapHostStart = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bHostStart = all { stepHostStart, auxStep }
+  val coHostStart = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bHostStart = all { stepHostStart, auxStep, act' = NOACT }
+  action bcHostStart = all { stepHostStartR, auxStep }
   val invHostNewInstance = invParts
   val witHostNewInstance = not(taken) or unchanged
   val witTHostNewInstance = not(taken)
   val witStHostNewInstance = not(taken) or not(started)
   val gapHostNewInstance = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bHostNewInstance = all { stepHostNewInstance, auxStep }
+  val coHostNewInstance = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bHostNewInstance = all { stepHostNewInstance, auxStep, act' = NOACT }
+  action bcHostNewInstance = all { stepHostNewInstanceR, auxStep }
   val invDeliverBusKeys = invParts
   val witDeliverBusKeys = not(taken) or unchanged
   val witTDeliverBusKeys = not(taken)
   val witStDeliverBusKeys = not(taken) or not(started)
   val gapDeliverBusKeys = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverBusKeys = all { deliverRow("BusKeys"), auxStep }
+  val coDeliverBusKeys = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverBusKeys = all { deliverRow("BusKeys"), auxStep, act' = NOACT }
+  action bcDeliverBusKeys = all { deliverRowR("BusKeys"), auxStep }
   val invAdvBusKeys = invParts
   val witAdvBusKeys = not(taken) or unchanged
   val witTAdvBusKeys = not(taken)
   val witStAdvBusKeys = not(taken) or not(started)
   val gapAdvBusKeys = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvBusKeys = all { advRow("BusKeys"), auxStep }
+  val coAdvBusKeys = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvBusKeys = all { advRow("BusKeys"), auxStep, act' = NOACT }
+  action bcAdvBusKeys = all { advRowR("BusKeys"), auxStep }
   val invCopiedBusKeys = invParts
   val witCopiedBusKeys = not(taken) or unchanged
   val witTCopiedBusKeys = not(taken)
   val witStCopiedBusKeys = not(taken) or not(started)
   val gapCopiedBusKeys = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedBusKeys = all { copiedRow("BusKeys"), auxStep }
+  val coCopiedBusKeys = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedBusKeys = all { copiedRow("BusKeys"), auxStep, act' = NOACT }
+  action bcCopiedBusKeys = all { copiedRowR("BusKeys"), auxStep }
   val invFaultBusKeys = invParts
   val witFaultBusKeys = not(taken) or unchanged
   val witTFaultBusKeys = not(taken)
   val witStFaultBusKeys = not(taken) or not(started)
   val gapFaultBusKeys = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultBusKeys = all { faultRow("BusKeys"), auxStep }
+  val coFaultBusKeys = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultBusKeys = all { faultRow("BusKeys"), auxStep, act' = NOACT }
+  action bcFaultBusKeys = all { faultRowR("BusKeys"), auxStep }
   val invDeliverChanChunk = invParts
   val witDeliverChanChunk = not(taken) or unchanged
   val witTDeliverChanChunk = not(taken)
   val witStDeliverChanChunk = not(taken) or not(started)
   val gapDeliverChanChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverChanChunk = all { deliverRow("ChanChunk"), auxStep }
+  val coDeliverChanChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverChanChunk = all { deliverRow("ChanChunk"), auxStep, act' = NOACT }
+  action bcDeliverChanChunk = all { deliverRowR("ChanChunk"), auxStep }
   val invAdvChanChunk = invParts
   val witAdvChanChunk = not(taken) or unchanged
   val witTAdvChanChunk = not(taken)
   val witStAdvChanChunk = not(taken) or not(started)
   val gapAdvChanChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvChanChunk = all { advRow("ChanChunk"), auxStep }
+  val coAdvChanChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvChanChunk = all { advRow("ChanChunk"), auxStep, act' = NOACT }
+  action bcAdvChanChunk = all { advRowR("ChanChunk"), auxStep }
   val invCopiedChanChunk = invParts
   val witCopiedChanChunk = not(taken) or unchanged
   val witTCopiedChanChunk = not(taken)
   val witStCopiedChanChunk = not(taken) or not(started)
   val gapCopiedChanChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedChanChunk = all { copiedRow("ChanChunk"), auxStep }
+  val coCopiedChanChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedChanChunk = all { copiedRow("ChanChunk"), auxStep, act' = NOACT }
+  action bcCopiedChanChunk = all { copiedRowR("ChanChunk"), auxStep }
   val invFaultChanChunk = invParts
   val witFaultChanChunk = not(taken) or unchanged
   val witTFaultChanChunk = not(taken)
   val witStFaultChanChunk = not(taken) or not(started)
   val gapFaultChanChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultChanChunk = all { faultRow("ChanChunk"), auxStep }
+  val coFaultChanChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultChanChunk = all { faultRow("ChanChunk"), auxStep, act' = NOACT }
+  action bcFaultChanChunk = all { faultRowR("ChanChunk"), auxStep }
   val invDeliverCheckpoint = invParts
   val witDeliverCheckpoint = not(taken) or unchanged
   val witTDeliverCheckpoint = not(taken)
   val witStDeliverCheckpoint = not(taken) or not(started)
   val gapDeliverCheckpoint = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverCheckpoint = all { deliverRow("Checkpoint"), auxStep }
+  val coDeliverCheckpoint = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverCheckpoint = all { deliverRow("Checkpoint"), auxStep, act' = NOACT }
+  action bcDeliverCheckpoint = all { deliverRowR("Checkpoint"), auxStep }
   val invAdvCheckpoint = invParts
   val witAdvCheckpoint = not(taken) or unchanged
   val witTAdvCheckpoint = not(taken)
   val witStAdvCheckpoint = not(taken) or not(started)
   val gapAdvCheckpoint = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvCheckpoint = all { advRow("Checkpoint"), auxStep }
+  val coAdvCheckpoint = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvCheckpoint = all { advRow("Checkpoint"), auxStep, act' = NOACT }
+  action bcAdvCheckpoint = all { advRowR("Checkpoint"), auxStep }
   val invCopiedCheckpoint = invParts
   val witCopiedCheckpoint = not(taken) or unchanged
   val witTCopiedCheckpoint = not(taken)
   val witStCopiedCheckpoint = not(taken) or not(started)
   val gapCopiedCheckpoint = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedCheckpoint = all { copiedRow("Checkpoint"), auxStep }
+  val coCopiedCheckpoint = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedCheckpoint = all { copiedRow("Checkpoint"), auxStep, act' = NOACT }
+  action bcCopiedCheckpoint = all { copiedRowR("Checkpoint"), auxStep }
   val invFaultCheckpoint = invParts
   val witFaultCheckpoint = not(taken) or unchanged
   val witTFaultCheckpoint = not(taken)
   val witStFaultCheckpoint = not(taken) or not(started)
   val gapFaultCheckpoint = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultCheckpoint = all { faultRow("Checkpoint"), auxStep }
+  val coFaultCheckpoint = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultCheckpoint = all { faultRow("Checkpoint"), auxStep, act' = NOACT }
+  action bcFaultCheckpoint = all { faultRowR("Checkpoint"), auxStep }
   val invDeliverHaltProof = invParts
   val witDeliverHaltProof = not(taken) or unchanged
   val witTDeliverHaltProof = not(taken)
   val witStDeliverHaltProof = not(taken) or not(started)
   val gapDeliverHaltProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverHaltProof = all { deliverRow("HaltProof"), auxStep }
+  val coDeliverHaltProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverHaltProof = all { deliverRow("HaltProof"), auxStep, act' = NOACT }
+  action bcDeliverHaltProof = all { deliverRowR("HaltProof"), auxStep }
   val invAdvHaltProof = invParts
   val witAdvHaltProof = not(taken) or unchanged
   val witTAdvHaltProof = not(taken)
   val witStAdvHaltProof = not(taken) or not(started)
   val gapAdvHaltProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvHaltProof = all { advRow("HaltProof"), auxStep }
+  val coAdvHaltProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvHaltProof = all { advRow("HaltProof"), auxStep, act' = NOACT }
+  action bcAdvHaltProof = all { advRowR("HaltProof"), auxStep }
   val invCopiedHaltProof = invParts
   val witCopiedHaltProof = not(taken) or unchanged
   val witTCopiedHaltProof = not(taken)
   val witStCopiedHaltProof = not(taken) or not(started)
   val gapCopiedHaltProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedHaltProof = all { copiedRow("HaltProof"), auxStep }
+  val coCopiedHaltProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedHaltProof = all { copiedRow("HaltProof"), auxStep, act' = NOACT }
+  action bcCopiedHaltProof = all { copiedRowR("HaltProof"), auxStep }
   val invFaultHaltProof = invParts
   val witFaultHaltProof = not(taken) or unchanged
   val witTFaultHaltProof = not(taken)
   val witStFaultHaltProof = not(taken) or not(started)
   val gapFaultHaltProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultHaltProof = all { faultRow("HaltProof"), auxStep }
+  val coFaultHaltProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultHaltProof = all { faultRow("HaltProof"), auxStep, act' = NOACT }
+  action bcFaultHaltProof = all { faultRowR("HaltProof"), auxStep }
   val invDeliverKeyGrant = invParts
   val witDeliverKeyGrant = not(taken) or unchanged
   val witTDeliverKeyGrant = not(taken)
   val witStDeliverKeyGrant = not(taken) or not(started)
   val gapDeliverKeyGrant = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverKeyGrant = all { deliverRow("KeyGrant"), auxStep }
+  val coDeliverKeyGrant = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverKeyGrant = all { deliverRow("KeyGrant"), auxStep, act' = NOACT }
+  action bcDeliverKeyGrant = all { deliverRowR("KeyGrant"), auxStep }
   val invAdvKeyGrant = invParts
   val witAdvKeyGrant = not(taken) or unchanged
   val witTAdvKeyGrant = not(taken)
   val witStAdvKeyGrant = not(taken) or not(started)
   val gapAdvKeyGrant = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvKeyGrant = all { advRow("KeyGrant"), auxStep }
+  val coAdvKeyGrant = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvKeyGrant = all { advRow("KeyGrant"), auxStep, act' = NOACT }
+  action bcAdvKeyGrant = all { advRowR("KeyGrant"), auxStep }
   val invCopiedKeyGrant = invParts
   val witCopiedKeyGrant = not(taken) or unchanged
   val witTCopiedKeyGrant = not(taken)
   val witStCopiedKeyGrant = not(taken) or not(started)
   val gapCopiedKeyGrant = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedKeyGrant = all { copiedRow("KeyGrant"), auxStep }
+  val coCopiedKeyGrant = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedKeyGrant = all { copiedRow("KeyGrant"), auxStep, act' = NOACT }
+  action bcCopiedKeyGrant = all { copiedRowR("KeyGrant"), auxStep }
   val invFaultKeyGrant = invParts
   val witFaultKeyGrant = not(taken) or unchanged
   val witTFaultKeyGrant = not(taken)
   val witStFaultKeyGrant = not(taken) or not(started)
   val gapFaultKeyGrant = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultKeyGrant = all { faultRow("KeyGrant"), auxStep }
+  val coFaultKeyGrant = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultKeyGrant = all { faultRow("KeyGrant"), auxStep, act' = NOACT }
+  action bcFaultKeyGrant = all { faultRowR("KeyGrant"), auxStep }
   val invDeliverKeyRequest = invParts
   val witDeliverKeyRequest = not(taken) or unchanged
   val witTDeliverKeyRequest = not(taken)
   val witStDeliverKeyRequest = not(taken) or not(started)
   val gapDeliverKeyRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverKeyRequest = all { deliverRow("KeyRequest"), auxStep }
+  val coDeliverKeyRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverKeyRequest = all { deliverRow("KeyRequest"), auxStep, act' = NOACT }
+  action bcDeliverKeyRequest = all { deliverRowR("KeyRequest"), auxStep }
   val invAdvKeyRequest = invParts
   val witAdvKeyRequest = not(taken) or unchanged
   val witTAdvKeyRequest = not(taken)
   val witStAdvKeyRequest = not(taken) or not(started)
   val gapAdvKeyRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvKeyRequest = all { advRow("KeyRequest"), auxStep }
+  val coAdvKeyRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvKeyRequest = all { advRow("KeyRequest"), auxStep, act' = NOACT }
+  action bcAdvKeyRequest = all { advRowR("KeyRequest"), auxStep }
   val invCopiedKeyRequest = invParts
   val witCopiedKeyRequest = not(taken) or unchanged
   val witTCopiedKeyRequest = not(taken)
   val witStCopiedKeyRequest = not(taken) or not(started)
   val gapCopiedKeyRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedKeyRequest = all { copiedRow("KeyRequest"), auxStep }
+  val coCopiedKeyRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedKeyRequest = all { copiedRow("KeyRequest"), auxStep, act' = NOACT }
+  action bcCopiedKeyRequest = all { copiedRowR("KeyRequest"), auxStep }
   val invFaultKeyRequest = invParts
   val witFaultKeyRequest = not(taken) or unchanged
   val witTFaultKeyRequest = not(taken)
   val witStFaultKeyRequest = not(taken) or not(started)
   val gapFaultKeyRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultKeyRequest = all { faultRow("KeyRequest"), auxStep }
+  val coFaultKeyRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultKeyRequest = all { faultRow("KeyRequest"), auxStep, act' = NOACT }
+  action bcFaultKeyRequest = all { faultRowR("KeyRequest"), auxStep }
   val invDeliverPassport = invParts
   val witDeliverPassport = not(taken) or unchanged
   val witTDeliverPassport = not(taken)
   val witStDeliverPassport = not(taken) or not(started)
   val gapDeliverPassport = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverPassport = all { deliverRow("Passport"), auxStep }
+  val coDeliverPassport = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverPassport = all { deliverRow("Passport"), auxStep, act' = NOACT }
+  action bcDeliverPassport = all { deliverRowR("Passport"), auxStep }
   val invAdvPassport = invParts
   val witAdvPassport = not(taken) or unchanged
   val witTAdvPassport = not(taken)
   val witStAdvPassport = not(taken) or not(started)
   val gapAdvPassport = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvPassport = all { advRow("Passport"), auxStep }
+  val coAdvPassport = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvPassport = all { advRow("Passport"), auxStep, act' = NOACT }
+  action bcAdvPassport = all { advRowR("Passport"), auxStep }
   val invCopiedPassport = invParts
   val witCopiedPassport = not(taken) or unchanged
   val witTCopiedPassport = not(taken)
   val witStCopiedPassport = not(taken) or not(started)
   val gapCopiedPassport = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedPassport = all { copiedRow("Passport"), auxStep }
+  val coCopiedPassport = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedPassport = all { copiedRow("Passport"), auxStep, act' = NOACT }
+  action bcCopiedPassport = all { copiedRowR("Passport"), auxStep }
   val invFaultPassport = invParts
   val witFaultPassport = not(taken) or unchanged
   val witTFaultPassport = not(taken)
   val witStFaultPassport = not(taken) or not(started)
   val gapFaultPassport = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultPassport = all { faultRow("Passport"), auxStep }
+  val coFaultPassport = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultPassport = all { faultRow("Passport"), auxStep, act' = NOACT }
+  action bcFaultPassport = all { faultRowR("Passport"), auxStep }
   val invDeliverPublication = invParts
   val witDeliverPublication = not(taken) or unchanged
   val witTDeliverPublication = not(taken)
   val witStDeliverPublication = not(taken) or not(started)
   val gapDeliverPublication = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverPublication = all { deliverRow("Publication"), auxStep }
+  val coDeliverPublication = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverPublication = all { deliverRow("Publication"), auxStep, act' = NOACT }
+  action bcDeliverPublication = all { deliverRowR("Publication"), auxStep }
   val invAdvPublication = invParts
   val witAdvPublication = not(taken) or unchanged
   val witTAdvPublication = not(taken)
   val witStAdvPublication = not(taken) or not(started)
   val gapAdvPublication = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvPublication = all { advRow("Publication"), auxStep }
+  val coAdvPublication = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvPublication = all { advRow("Publication"), auxStep, act' = NOACT }
+  action bcAdvPublication = all { advRowR("Publication"), auxStep }
   val invCopiedPublication = invParts
   val witCopiedPublication = not(taken) or unchanged
   val witTCopiedPublication = not(taken)
   val witStCopiedPublication = not(taken) or not(started)
   val gapCopiedPublication = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedPublication = all { copiedRow("Publication"), auxStep }
+  val coCopiedPublication = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedPublication = all { copiedRow("Publication"), auxStep, act' = NOACT }
+  action bcCopiedPublication = all { copiedRowR("Publication"), auxStep }
   val invFaultPublication = invParts
   val witFaultPublication = not(taken) or unchanged
   val witTFaultPublication = not(taken)
   val witStFaultPublication = not(taken) or not(started)
   val gapFaultPublication = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultPublication = all { faultRow("Publication"), auxStep }
+  val coFaultPublication = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultPublication = all { faultRow("Publication"), auxStep, act' = NOACT }
+  action bcFaultPublication = all { faultRowR("Publication"), auxStep }
   val invDeliverRootChange = invParts
   val witDeliverRootChange = not(taken) or unchanged
   val witTDeliverRootChange = not(taken)
   val witStDeliverRootChange = not(taken) or not(started)
   val gapDeliverRootChange = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverRootChange = all { deliverRow("RootChange"), auxStep }
+  val coDeliverRootChange = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverRootChange = all { deliverRow("RootChange"), auxStep, act' = NOACT }
+  action bcDeliverRootChange = all { deliverRowR("RootChange"), auxStep }
   val invAdvRootChange = invParts
   val witAdvRootChange = not(taken) or unchanged
   val witTAdvRootChange = not(taken)
   val witStAdvRootChange = not(taken) or not(started)
   val gapAdvRootChange = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvRootChange = all { advRow("RootChange"), auxStep }
+  val coAdvRootChange = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvRootChange = all { advRow("RootChange"), auxStep, act' = NOACT }
+  action bcAdvRootChange = all { advRowR("RootChange"), auxStep }
   val invCopiedRootChange = invParts
   val witCopiedRootChange = not(taken) or unchanged
   val witTCopiedRootChange = not(taken)
   val witStCopiedRootChange = not(taken) or not(started)
   val gapCopiedRootChange = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedRootChange = all { copiedRow("RootChange"), auxStep }
+  val coCopiedRootChange = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedRootChange = all { copiedRow("RootChange"), auxStep, act' = NOACT }
+  action bcCopiedRootChange = all { copiedRowR("RootChange"), auxStep }
   val invFaultRootChange = invParts
   val witFaultRootChange = not(taken) or unchanged
   val witTFaultRootChange = not(taken)
   val witStFaultRootChange = not(taken) or not(started)
   val gapFaultRootChange = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultRootChange = all { faultRow("RootChange"), auxStep }
+  val coFaultRootChange = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultRootChange = all { faultRow("RootChange"), auxStep, act' = NOACT }
+  action bcFaultRootChange = all { faultRowR("RootChange"), auxStep }
   val invThief = invParts
   val witThief = not(taken) or unchanged
   val witTThief = not(taken)
   val witStThief = not(taken) or not(started)
   val gapThief = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bThief = all { stepThiefBranch, auxStep }
+  val coThief = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bThief = all { stepThiefBranch, auxStep, act' = NOACT }
+  action bcThief = all { stepThiefBranchR, auxStep }
   val invOpMakeCode = invParts
   val witOpMakeCode = not(taken) or unchanged
   val witTOpMakeCode = not(taken)
   val witStOpMakeCode = not(taken) or not(started)
   val gapOpMakeCode = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpMakeCode = all { stepOpMakeCode, auxStep }
+  val coOpMakeCode = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpMakeCode = all { stepOpMakeCode, auxStep, act' = NOACT }
+  action bcOpMakeCode = all { stepOpMakeCodeR, auxStep }
   val invOpAcceptCode = invParts
   val witOpAcceptCode = not(taken) or unchanged
   val witTOpAcceptCode = not(taken)
   val witStOpAcceptCode = not(taken) or not(started)
   val gapOpAcceptCode = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpAcceptCode = all { stepOpAcceptCode, auxStep }
+  val coOpAcceptCode = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpAcceptCode = all { stepOpAcceptCode, auxStep, act' = NOACT }
+  action bcOpAcceptCode = all { stepOpAcceptCodeR, auxStep }
   val invOpLearn = invParts
   val witOpLearn = not(taken) or unchanged
   val witTOpLearn = not(taken)
   val witStOpLearn = not(taken) or not(started)
   val gapOpLearn = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpLearn = all { stepOpLearn, auxStep }
+  val coOpLearn = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpLearn = all { stepOpLearn, auxStep, act' = NOACT }
+  action bcOpLearn = all { stepOpLearnR, auxStep }
   val invOpInvoke = invParts
   val witOpInvoke = not(taken) or unchanged
   val witTOpInvoke = not(taken)
   val witStOpInvoke = not(taken) or not(started)
   val gapOpInvoke = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpInvoke = all { stepOpInvoke, auxStep }
+  val coOpInvoke = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpInvoke = all { stepOpInvoke, auxStep, act' = NOACT }
+  action bcOpInvoke = all { stepOpInvokeR, auxStep }
   val invOpAdmit = invParts
   val witOpAdmit = not(taken) or unchanged
   val witTOpAdmit = not(taken)
   val witStOpAdmit = not(taken) or not(started)
   val gapOpAdmit = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpAdmit = all { stepOpAdmit, auxStep }
+  val coOpAdmit = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpAdmit = all { stepOpAdmit, auxStep, act' = NOACT }
+  action bcOpAdmit = all { stepOpAdmitR, auxStep }
   val invOpDecline = invParts
   val witOpDecline = not(taken) or unchanged
   val witTOpDecline = not(taken)
   val witStOpDecline = not(taken) or not(started)
   val gapOpDecline = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpDecline = all { stepOpDecline, auxStep }
+  val coOpDecline = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpDecline = all { stepOpDecline, auxStep, act' = NOACT }
+  action bcOpDecline = all { stepOpDeclineR, auxStep }
   val invOpAdmitCand = invParts
   val witOpAdmitCand = not(taken) or unchanged
   val witTOpAdmitCand = not(taken)
   val witStOpAdmitCand = not(taken) or not(started)
   val gapOpAdmitCand = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpAdmitCand = all { stepOpAdmitCand, auxStep }
+  val coOpAdmitCand = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpAdmitCand = all { stepOpAdmitCand, auxStep, act' = NOACT }
+  action bcOpAdmitCand = all { stepOpAdmitCandR, auxStep }
   val invOpRights = invParts
   val witOpRights = not(taken) or unchanged
   val witTOpRights = not(taken)
   val witStOpRights = not(taken) or not(started)
   val gapOpRights = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpRights = all { stepOpRights, auxStep }
+  val coOpRights = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpRights = all { stepOpRights, auxStep, act' = NOACT }
+  action bcOpRights = all { stepOpRightsR, auxStep }
   val invOpRevoke = invParts
   val witOpRevoke = not(taken) or unchanged
   val witTOpRevoke = not(taken)
   val witStOpRevoke = not(taken) or not(started)
   val gapOpRevoke = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpRevoke = all { stepOpRevoke, auxStep }
+  val coOpRevoke = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpRevoke = all { stepOpRevoke, auxStep, act' = NOACT }
+  action bcOpRevoke = all { stepOpRevokeR, auxStep }
   val invOpInvite = invParts
   val witOpInvite = not(taken) or unchanged
   val witTOpInvite = not(taken)
   val witStOpInvite = not(taken) or not(started)
   val gapOpInvite = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpInvite = all { stepOpInvite, auxStep }
+  val coOpInvite = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpInvite = all { stepOpInvite, auxStep, act' = NOACT }
+  action bcOpInvite = all { stepOpInviteR, auxStep }
   val invOpCancel = invParts
   val witOpCancel = not(taken) or unchanged
   val witTOpCancel = not(taken)
   val witStOpCancel = not(taken) or not(started)
   val gapOpCancel = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bOpCancel = all { stepOpCancel, auxStep }
+  val coOpCancel = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bOpCancel = all { stepOpCancel, auxStep, act' = NOACT }
+  action bcOpCancel = all { stepOpCancelR, auxStep }
   val invHostLinkUp = invParts
   val witHostLinkUp = not(taken) or unchanged
   val witTHostLinkUp = not(taken)
   val witStHostLinkUp = not(taken) or not(started)
   val gapHostLinkUp = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bHostLinkUp = all { stepHostLinkUp, auxStep }
+  val coHostLinkUp = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bHostLinkUp = all { stepHostLinkUp, auxStep, act' = NOACT }
+  action bcHostLinkUp = all { stepHostLinkUpR, auxStep }
   val invHostLinkDown = invParts
   val witHostLinkDown = not(taken) or unchanged
   val witTHostLinkDown = not(taken)
   val witStHostLinkDown = not(taken) or not(started)
   val gapHostLinkDown = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bHostLinkDown = all { stepHostLinkDown, auxStep }
+  val coHostLinkDown = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bHostLinkDown = all { stepHostLinkDown, auxStep, act' = NOACT }
+  action bcHostLinkDown = all { stepHostLinkDownR, auxStep }
   val invHostTime = invParts
   val witHostTime = not(taken) or unchanged
   val witTHostTime = not(taken)
   val witStHostTime = not(taken) or not(started)
   val gapHostTime = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bHostTime = all { stepHostTime, auxStep }
+  val coHostTime = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bHostTime = all { stepHostTime, auxStep, act' = NOACT }
+  action bcHostTime = all { stepHostTimeR, auxStep }
   val invDeliverCall = invParts
   val witDeliverCall = not(taken) or unchanged
   val witTDeliverCall = not(taken)
   val witStDeliverCall = not(taken) or not(started)
   val gapDeliverCall = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverCall = all { deliverRow("Call"), auxStep }
+  val coDeliverCall = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverCall = all { deliverRow("Call"), auxStep, act' = NOACT }
+  action bcDeliverCall = all { deliverRowR("Call"), auxStep }
   val invAdvCall = invParts
   val witAdvCall = not(taken) or unchanged
   val witTAdvCall = not(taken)
   val witStAdvCall = not(taken) or not(started)
   val gapAdvCall = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvCall = all { advRow("Call"), auxStep }
+  val coAdvCall = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvCall = all { advRow("Call"), auxStep, act' = NOACT }
+  action bcAdvCall = all { advRowR("Call"), auxStep }
   val invCopiedCall = invParts
   val witCopiedCall = not(taken) or unchanged
   val witTCopiedCall = not(taken)
   val witStCopiedCall = not(taken) or not(started)
   val gapCopiedCall = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedCall = all { copiedRow("Call"), auxStep }
+  val coCopiedCall = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedCall = all { copiedRow("Call"), auxStep, act' = NOACT }
+  action bcCopiedCall = all { copiedRowR("Call"), auxStep }
   val invFaultCall = invParts
   val witFaultCall = not(taken) or unchanged
   val witTFaultCall = not(taken)
   val witStFaultCall = not(taken) or not(started)
   val gapFaultCall = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultCall = all { faultRow("Call"), auxStep }
+  val coFaultCall = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultCall = all { faultRow("Call"), auxStep, act' = NOACT }
+  action bcFaultCall = all { faultRowR("Call"), auxStep }
   val invDeliverCallChunk = invParts
   val witDeliverCallChunk = not(taken) or unchanged
   val witTDeliverCallChunk = not(taken)
   val witStDeliverCallChunk = not(taken) or not(started)
   val gapDeliverCallChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverCallChunk = all { deliverRow("CallChunk"), auxStep }
+  val coDeliverCallChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverCallChunk = all { deliverRow("CallChunk"), auxStep, act' = NOACT }
+  action bcDeliverCallChunk = all { deliverRowR("CallChunk"), auxStep }
   val invAdvCallChunk = invParts
   val witAdvCallChunk = not(taken) or unchanged
   val witTAdvCallChunk = not(taken)
   val witStAdvCallChunk = not(taken) or not(started)
   val gapAdvCallChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvCallChunk = all { advRow("CallChunk"), auxStep }
+  val coAdvCallChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvCallChunk = all { advRow("CallChunk"), auxStep, act' = NOACT }
+  action bcAdvCallChunk = all { advRowR("CallChunk"), auxStep }
   val invCopiedCallChunk = invParts
   val witCopiedCallChunk = not(taken) or unchanged
   val witTCopiedCallChunk = not(taken)
   val witStCopiedCallChunk = not(taken) or not(started)
   val gapCopiedCallChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedCallChunk = all { copiedRow("CallChunk"), auxStep }
+  val coCopiedCallChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedCallChunk = all { copiedRow("CallChunk"), auxStep, act' = NOACT }
+  action bcCopiedCallChunk = all { copiedRowR("CallChunk"), auxStep }
   val invFaultCallChunk = invParts
   val witFaultCallChunk = not(taken) or unchanged
   val witTFaultCallChunk = not(taken)
   val witStFaultCallChunk = not(taken) or not(started)
   val gapFaultCallChunk = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultCallChunk = all { faultRow("CallChunk"), auxStep }
+  val coFaultCallChunk = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultCallChunk = all { faultRow("CallChunk"), auxStep, act' = NOACT }
+  action bcFaultCallChunk = all { faultRowR("CallChunk"), auxStep }
   val invDeliverChunkGet = invParts
   val witDeliverChunkGet = not(taken) or unchanged
   val witTDeliverChunkGet = not(taken)
   val witStDeliverChunkGet = not(taken) or not(started)
   val gapDeliverChunkGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverChunkGet = all { deliverRow("ChunkGet"), auxStep }
+  val coDeliverChunkGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverChunkGet = all { deliverRow("ChunkGet"), auxStep, act' = NOACT }
+  action bcDeliverChunkGet = all { deliverRowR("ChunkGet"), auxStep }
   val invAdvChunkGet = invParts
   val witAdvChunkGet = not(taken) or unchanged
   val witTAdvChunkGet = not(taken)
   val witStAdvChunkGet = not(taken) or not(started)
   val gapAdvChunkGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvChunkGet = all { advRow("ChunkGet"), auxStep }
+  val coAdvChunkGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvChunkGet = all { advRow("ChunkGet"), auxStep, act' = NOACT }
+  action bcAdvChunkGet = all { advRowR("ChunkGet"), auxStep }
   val invCopiedChunkGet = invParts
   val witCopiedChunkGet = not(taken) or unchanged
   val witTCopiedChunkGet = not(taken)
   val witStCopiedChunkGet = not(taken) or not(started)
   val gapCopiedChunkGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedChunkGet = all { copiedRow("ChunkGet"), auxStep }
+  val coCopiedChunkGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedChunkGet = all { copiedRow("ChunkGet"), auxStep, act' = NOACT }
+  action bcCopiedChunkGet = all { copiedRowR("ChunkGet"), auxStep }
   val invFaultChunkGet = invParts
   val witFaultChunkGet = not(taken) or unchanged
   val witTFaultChunkGet = not(taken)
   val witStFaultChunkGet = not(taken) or not(started)
   val gapFaultChunkGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultChunkGet = all { faultRow("ChunkGet"), auxStep }
+  val coFaultChunkGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultChunkGet = all { faultRow("ChunkGet"), auxStep, act' = NOACT }
+  action bcFaultChunkGet = all { faultRowR("ChunkGet"), auxStep }
   val invDeliverDeviceProof = invParts
   val witDeliverDeviceProof = not(taken) or unchanged
   val witTDeliverDeviceProof = not(taken)
   val witStDeliverDeviceProof = not(taken) or not(started)
   val gapDeliverDeviceProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverDeviceProof = all { deliverRow("DeviceProof"), auxStep }
+  val coDeliverDeviceProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverDeviceProof = all { deliverRow("DeviceProof"), auxStep, act' = NOACT }
+  action bcDeliverDeviceProof = all { deliverRowR("DeviceProof"), auxStep }
   val invAdvDeviceProof = invParts
   val witAdvDeviceProof = not(taken) or unchanged
   val witTAdvDeviceProof = not(taken)
   val witStAdvDeviceProof = not(taken) or not(started)
   val gapAdvDeviceProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvDeviceProof = all { advRow("DeviceProof"), auxStep }
+  val coAdvDeviceProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvDeviceProof = all { advRow("DeviceProof"), auxStep, act' = NOACT }
+  action bcAdvDeviceProof = all { advRowR("DeviceProof"), auxStep }
   val invCopiedDeviceProof = invParts
   val witCopiedDeviceProof = not(taken) or unchanged
   val witTCopiedDeviceProof = not(taken)
   val witStCopiedDeviceProof = not(taken) or not(started)
   val gapCopiedDeviceProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedDeviceProof = all { copiedRow("DeviceProof"), auxStep }
+  val coCopiedDeviceProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedDeviceProof = all { copiedRow("DeviceProof"), auxStep, act' = NOACT }
+  action bcCopiedDeviceProof = all { copiedRowR("DeviceProof"), auxStep }
   val invFaultDeviceProof = invParts
   val witFaultDeviceProof = not(taken) or unchanged
   val witTFaultDeviceProof = not(taken)
   val witStFaultDeviceProof = not(taken) or not(started)
   val gapFaultDeviceProof = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultDeviceProof = all { faultRow("DeviceProof"), auxStep }
+  val coFaultDeviceProof = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultDeviceProof = all { faultRow("DeviceProof"), auxStep, act' = NOACT }
+  action bcFaultDeviceProof = all { faultRowR("DeviceProof"), auxStep }
   val invDeliverGet = invParts
   val witDeliverGet = not(taken) or unchanged
   val witTDeliverGet = not(taken)
   val witStDeliverGet = not(taken) or not(started)
   val gapDeliverGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverGet = all { deliverRow("Get"), auxStep }
+  val coDeliverGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverGet = all { deliverRow("Get"), auxStep, act' = NOACT }
+  action bcDeliverGet = all { deliverRowR("Get"), auxStep }
   val invAdvGet = invParts
   val witAdvGet = not(taken) or unchanged
   val witTAdvGet = not(taken)
   val witStAdvGet = not(taken) or not(started)
   val gapAdvGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvGet = all { advRow("Get"), auxStep }
+  val coAdvGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvGet = all { advRow("Get"), auxStep, act' = NOACT }
+  action bcAdvGet = all { advRowR("Get"), auxStep }
   val invCopiedGet = invParts
   val witCopiedGet = not(taken) or unchanged
   val witTCopiedGet = not(taken)
   val witStCopiedGet = not(taken) or not(started)
   val gapCopiedGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedGet = all { copiedRow("Get"), auxStep }
+  val coCopiedGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedGet = all { copiedRow("Get"), auxStep, act' = NOACT }
+  action bcCopiedGet = all { copiedRowR("Get"), auxStep }
   val invFaultGet = invParts
   val witFaultGet = not(taken) or unchanged
   val witTFaultGet = not(taken)
   val witStFaultGet = not(taken) or not(started)
   val gapFaultGet = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultGet = all { faultRow("Get"), auxStep }
+  val coFaultGet = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultGet = all { faultRow("Get"), auxStep, act' = NOACT }
+  action bcFaultGet = all { faultRowR("Get"), auxStep }
   val invDeliverHello = invParts
   val witDeliverHello = not(taken) or unchanged
   val witTDeliverHello = not(taken)
   val witStDeliverHello = not(taken) or not(started)
   val gapDeliverHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverHello = all { deliverRow("Hello"), auxStep }
+  val coDeliverHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverHello = all { deliverRow("Hello"), auxStep, act' = NOACT }
+  action bcDeliverHello = all { deliverRowR("Hello"), auxStep }
   val invAdvHello = invParts
   val witAdvHello = not(taken) or unchanged
   val witTAdvHello = not(taken)
   val witStAdvHello = not(taken) or not(started)
   val gapAdvHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvHello = all { advRow("Hello"), auxStep }
+  val coAdvHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvHello = all { advRow("Hello"), auxStep, act' = NOACT }
+  action bcAdvHello = all { advRowR("Hello"), auxStep }
   val invCopiedHello = invParts
   val witCopiedHello = not(taken) or unchanged
   val witTCopiedHello = not(taken)
   val witStCopiedHello = not(taken) or not(started)
   val gapCopiedHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedHello = all { copiedRow("Hello"), auxStep }
+  val coCopiedHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedHello = all { copiedRow("Hello"), auxStep, act' = NOACT }
+  action bcCopiedHello = all { copiedRowR("Hello"), auxStep }
   val invFaultHello = invParts
   val witFaultHello = not(taken) or unchanged
   val witTFaultHello = not(taken)
   val witStFaultHello = not(taken) or not(started)
   val gapFaultHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultHello = all { faultRow("Hello"), auxStep }
+  val coFaultHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultHello = all { faultRow("Hello"), auxStep, act' = NOACT }
+  action bcFaultHello = all { faultRowR("Hello"), auxStep }
   val invDeliverIntroAbort = invParts
   val witDeliverIntroAbort = not(taken) or unchanged
   val witTDeliverIntroAbort = not(taken)
   val witStDeliverIntroAbort = not(taken) or not(started)
   val gapDeliverIntroAbort = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverIntroAbort = all { deliverRow("IntroAbort"), auxStep }
+  val coDeliverIntroAbort = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverIntroAbort = all { deliverRow("IntroAbort"), auxStep, act' = NOACT }
+  action bcDeliverIntroAbort = all { deliverRowR("IntroAbort"), auxStep }
   val invAdvIntroAbort = invParts
   val witAdvIntroAbort = not(taken) or unchanged
   val witTAdvIntroAbort = not(taken)
   val witStAdvIntroAbort = not(taken) or not(started)
   val gapAdvIntroAbort = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvIntroAbort = all { advRow("IntroAbort"), auxStep }
+  val coAdvIntroAbort = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvIntroAbort = all { advRow("IntroAbort"), auxStep, act' = NOACT }
+  action bcAdvIntroAbort = all { advRowR("IntroAbort"), auxStep }
   val invCopiedIntroAbort = invParts
   val witCopiedIntroAbort = not(taken) or unchanged
   val witTCopiedIntroAbort = not(taken)
   val witStCopiedIntroAbort = not(taken) or not(started)
   val gapCopiedIntroAbort = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedIntroAbort = all { copiedRow("IntroAbort"), auxStep }
+  val coCopiedIntroAbort = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedIntroAbort = all { copiedRow("IntroAbort"), auxStep, act' = NOACT }
+  action bcCopiedIntroAbort = all { copiedRowR("IntroAbort"), auxStep }
   val invFaultIntroAbort = invParts
   val witFaultIntroAbort = not(taken) or unchanged
   val witTFaultIntroAbort = not(taken)
   val witStFaultIntroAbort = not(taken) or not(started)
   val gapFaultIntroAbort = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultIntroAbort = all { faultRow("IntroAbort"), auxStep }
+  val coFaultIntroAbort = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultIntroAbort = all { faultRow("IntroAbort"), auxStep, act' = NOACT }
+  action bcFaultIntroAbort = all { faultRowR("IntroAbort"), auxStep }
   val invDeliverIntroHello = invParts
   val witDeliverIntroHello = not(taken) or unchanged
   val witTDeliverIntroHello = not(taken)
   val witStDeliverIntroHello = not(taken) or not(started)
   val gapDeliverIntroHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverIntroHello = all { deliverRow("IntroHello"), auxStep }
+  val coDeliverIntroHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverIntroHello = all { deliverRow("IntroHello"), auxStep, act' = NOACT }
+  action bcDeliverIntroHello = all { deliverRowR("IntroHello"), auxStep }
   val invAdvIntroHello = invParts
   val witAdvIntroHello = not(taken) or unchanged
   val witTAdvIntroHello = not(taken)
   val witStAdvIntroHello = not(taken) or not(started)
   val gapAdvIntroHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvIntroHello = all { advRow("IntroHello"), auxStep }
+  val coAdvIntroHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvIntroHello = all { advRow("IntroHello"), auxStep, act' = NOACT }
+  action bcAdvIntroHello = all { advRowR("IntroHello"), auxStep }
   val invCopiedIntroHello = invParts
   val witCopiedIntroHello = not(taken) or unchanged
   val witTCopiedIntroHello = not(taken)
   val witStCopiedIntroHello = not(taken) or not(started)
   val gapCopiedIntroHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedIntroHello = all { copiedRow("IntroHello"), auxStep }
+  val coCopiedIntroHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedIntroHello = all { copiedRow("IntroHello"), auxStep, act' = NOACT }
+  action bcCopiedIntroHello = all { copiedRowR("IntroHello"), auxStep }
   val invFaultIntroHello = invParts
   val witFaultIntroHello = not(taken) or unchanged
   val witTFaultIntroHello = not(taken)
   val witStFaultIntroHello = not(taken) or not(started)
   val gapFaultIntroHello = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultIntroHello = all { faultRow("IntroHello"), auxStep }
+  val coFaultIntroHello = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultIntroHello = all { faultRow("IntroHello"), auxStep, act' = NOACT }
+  action bcFaultIntroHello = all { faultRowR("IntroHello"), auxStep }
   val invDeliverIntroRequest = invParts
   val witDeliverIntroRequest = not(taken) or unchanged
   val witTDeliverIntroRequest = not(taken)
   val witStDeliverIntroRequest = not(taken) or not(started)
   val gapDeliverIntroRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverIntroRequest = all { deliverRow("IntroRequest"), auxStep }
+  val coDeliverIntroRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverIntroRequest = all { deliverRow("IntroRequest"), auxStep, act' = NOACT }
+  action bcDeliverIntroRequest = all { deliverRowR("IntroRequest"), auxStep }
   val invAdvIntroRequest = invParts
   val witAdvIntroRequest = not(taken) or unchanged
   val witTAdvIntroRequest = not(taken)
   val witStAdvIntroRequest = not(taken) or not(started)
   val gapAdvIntroRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvIntroRequest = all { advRow("IntroRequest"), auxStep }
+  val coAdvIntroRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvIntroRequest = all { advRow("IntroRequest"), auxStep, act' = NOACT }
+  action bcAdvIntroRequest = all { advRowR("IntroRequest"), auxStep }
   val invCopiedIntroRequest = invParts
   val witCopiedIntroRequest = not(taken) or unchanged
   val witTCopiedIntroRequest = not(taken)
   val witStCopiedIntroRequest = not(taken) or not(started)
   val gapCopiedIntroRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedIntroRequest = all { copiedRow("IntroRequest"), auxStep }
+  val coCopiedIntroRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedIntroRequest = all { copiedRow("IntroRequest"), auxStep, act' = NOACT }
+  action bcCopiedIntroRequest = all { copiedRowR("IntroRequest"), auxStep }
   val invFaultIntroRequest = invParts
   val witFaultIntroRequest = not(taken) or unchanged
   val witTFaultIntroRequest = not(taken)
   val witStFaultIntroRequest = not(taken) or not(started)
   val gapFaultIntroRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultIntroRequest = all { faultRow("IntroRequest"), auxStep }
+  val coFaultIntroRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultIntroRequest = all { faultRow("IntroRequest"), auxStep, act' = NOACT }
+  action bcFaultIntroRequest = all { faultRowR("IntroRequest"), auxStep }
   val invDeliverJoinRequest = invParts
   val witDeliverJoinRequest = not(taken) or unchanged
   val witTDeliverJoinRequest = not(taken)
   val witStDeliverJoinRequest = not(taken) or not(started)
   val gapDeliverJoinRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverJoinRequest = all { deliverRow("JoinRequest"), auxStep }
+  val coDeliverJoinRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverJoinRequest = all { deliverRow("JoinRequest"), auxStep, act' = NOACT }
+  action bcDeliverJoinRequest = all { deliverRowR("JoinRequest"), auxStep }
   val invAdvJoinRequest = invParts
   val witAdvJoinRequest = not(taken) or unchanged
   val witTAdvJoinRequest = not(taken)
   val witStAdvJoinRequest = not(taken) or not(started)
   val gapAdvJoinRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvJoinRequest = all { advRow("JoinRequest"), auxStep }
+  val coAdvJoinRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvJoinRequest = all { advRow("JoinRequest"), auxStep, act' = NOACT }
+  action bcAdvJoinRequest = all { advRowR("JoinRequest"), auxStep }
   val invCopiedJoinRequest = invParts
   val witCopiedJoinRequest = not(taken) or unchanged
   val witTCopiedJoinRequest = not(taken)
   val witStCopiedJoinRequest = not(taken) or not(started)
   val gapCopiedJoinRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedJoinRequest = all { copiedRow("JoinRequest"), auxStep }
+  val coCopiedJoinRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedJoinRequest = all { copiedRow("JoinRequest"), auxStep, act' = NOACT }
+  action bcCopiedJoinRequest = all { copiedRowR("JoinRequest"), auxStep }
   val invFaultJoinRequest = invParts
   val witFaultJoinRequest = not(taken) or unchanged
   val witTFaultJoinRequest = not(taken)
   val witStFaultJoinRequest = not(taken) or not(started)
   val gapFaultJoinRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultJoinRequest = all { faultRow("JoinRequest"), auxStep }
+  val coFaultJoinRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultJoinRequest = all { faultRow("JoinRequest"), auxStep, act' = NOACT }
+  action bcFaultJoinRequest = all { faultRowR("JoinRequest"), auxStep }
   val invDeliverLinkInit = invParts
   val witDeliverLinkInit = not(taken) or unchanged
   val witTDeliverLinkInit = not(taken)
   val witStDeliverLinkInit = not(taken) or not(started)
   val gapDeliverLinkInit = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverLinkInit = all { any { deliverRow("LinkInit"), deliverRow("LinkReply") }, auxStep }
+  val coDeliverLinkInit = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverLinkInit = all { any { deliverRow("LinkInit"), deliverRow("LinkReply") }, auxStep, act' = NOACT }
+  action bcDeliverLinkInit = all { any { deliverRowR("LinkInit"), deliverRowR("LinkReply") }, auxStep }
   val invAdvLinkInit = invParts
   val witAdvLinkInit = not(taken) or unchanged
   val witTAdvLinkInit = not(taken)
   val witStAdvLinkInit = not(taken) or not(started)
   val gapAdvLinkInit = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvLinkInit = all { any { advRow("LinkInit"), advRow("LinkReply") }, auxStep }
+  val coAdvLinkInit = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvLinkInit = all { any { advRow("LinkInit"), advRow("LinkReply") }, auxStep, act' = NOACT }
+  action bcAdvLinkInit = all { any { advRowR("LinkInit"), advRowR("LinkReply") }, auxStep }
   val invCopiedLinkInit = invParts
   val witCopiedLinkInit = not(taken) or unchanged
   val witTCopiedLinkInit = not(taken)
   val witStCopiedLinkInit = not(taken) or not(started)
   val gapCopiedLinkInit = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedLinkInit = all { any { copiedRow("LinkInit"), copiedRow("LinkReply") }, auxStep }
+  val coCopiedLinkInit = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedLinkInit = all { any { copiedRow("LinkInit"), copiedRow("LinkReply") }, auxStep, act' = NOACT }
+  action bcCopiedLinkInit = all { any { copiedRowR("LinkInit"), copiedRowR("LinkReply") }, auxStep }
   val invFaultLinkInit = invParts
   val witFaultLinkInit = not(taken) or unchanged
   val witTFaultLinkInit = not(taken)
   val witStFaultLinkInit = not(taken) or not(started)
   val gapFaultLinkInit = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultLinkInit = all { any { faultRow("LinkInit"), faultRow("LinkReply") }, auxStep }
+  val coFaultLinkInit = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultLinkInit = all { any { faultRow("LinkInit"), faultRow("LinkReply") }, auxStep, act' = NOACT }
+  action bcFaultLinkInit = all { any { faultRowR("LinkInit"), faultRowR("LinkReply") }, auxStep }
   val invDeliverNonce = invParts
   val witDeliverNonce = not(taken) or unchanged
   val witTDeliverNonce = not(taken)
   val witStDeliverNonce = not(taken) or not(started)
   val gapDeliverNonce = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverNonce = all { deliverRow("Nonce"), auxStep }
+  val coDeliverNonce = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverNonce = all { deliverRow("Nonce"), auxStep, act' = NOACT }
+  action bcDeliverNonce = all { deliverRowR("Nonce"), auxStep }
   val invAdvNonce = invParts
   val witAdvNonce = not(taken) or unchanged
   val witTAdvNonce = not(taken)
   val witStAdvNonce = not(taken) or not(started)
   val gapAdvNonce = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvNonce = all { advRow("Nonce"), auxStep }
+  val coAdvNonce = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvNonce = all { advRow("Nonce"), auxStep, act' = NOACT }
+  action bcAdvNonce = all { advRowR("Nonce"), auxStep }
   val invCopiedNonce = invParts
   val witCopiedNonce = not(taken) or unchanged
   val witTCopiedNonce = not(taken)
   val witStCopiedNonce = not(taken) or not(started)
   val gapCopiedNonce = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedNonce = all { copiedRow("Nonce"), auxStep }
+  val coCopiedNonce = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedNonce = all { copiedRow("Nonce"), auxStep, act' = NOACT }
+  action bcCopiedNonce = all { copiedRowR("Nonce"), auxStep }
   val invFaultNonce = invParts
   val witFaultNonce = not(taken) or unchanged
   val witTFaultNonce = not(taken)
   val witStFaultNonce = not(taken) or not(started)
   val gapFaultNonce = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultNonce = all { faultRow("Nonce"), auxStep }
+  val coFaultNonce = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultNonce = all { faultRow("Nonce"), auxStep, act' = NOACT }
+  action bcFaultNonce = all { faultRowR("Nonce"), auxStep }
   val invDeliverNonceRequest = invParts
   val witDeliverNonceRequest = not(taken) or unchanged
   val witTDeliverNonceRequest = not(taken)
   val witStDeliverNonceRequest = not(taken) or not(started)
   val gapDeliverNonceRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverNonceRequest = all { deliverRow("NonceRequest"), auxStep }
+  val coDeliverNonceRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverNonceRequest = all { deliverRow("NonceRequest"), auxStep, act' = NOACT }
+  action bcDeliverNonceRequest = all { deliverRowR("NonceRequest"), auxStep }
   val invAdvNonceRequest = invParts
   val witAdvNonceRequest = not(taken) or unchanged
   val witTAdvNonceRequest = not(taken)
   val witStAdvNonceRequest = not(taken) or not(started)
   val gapAdvNonceRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvNonceRequest = all { advRow("NonceRequest"), auxStep }
+  val coAdvNonceRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvNonceRequest = all { advRow("NonceRequest"), auxStep, act' = NOACT }
+  action bcAdvNonceRequest = all { advRowR("NonceRequest"), auxStep }
   val invCopiedNonceRequest = invParts
   val witCopiedNonceRequest = not(taken) or unchanged
   val witTCopiedNonceRequest = not(taken)
   val witStCopiedNonceRequest = not(taken) or not(started)
   val gapCopiedNonceRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedNonceRequest = all { copiedRow("NonceRequest"), auxStep }
+  val coCopiedNonceRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedNonceRequest = all { copiedRow("NonceRequest"), auxStep, act' = NOACT }
+  action bcCopiedNonceRequest = all { copiedRowR("NonceRequest"), auxStep }
   val invFaultNonceRequest = invParts
   val witFaultNonceRequest = not(taken) or unchanged
   val witTFaultNonceRequest = not(taken)
   val witStFaultNonceRequest = not(taken) or not(started)
   val gapFaultNonceRequest = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultNonceRequest = all { faultRow("NonceRequest"), auxStep }
+  val coFaultNonceRequest = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultNonceRequest = all { faultRow("NonceRequest"), auxStep, act' = NOACT }
+  action bcFaultNonceRequest = all { faultRowR("NonceRequest"), auxStep }
   val invDeliverNotFound = invParts
   val witDeliverNotFound = not(taken) or unchanged
   val witTDeliverNotFound = not(taken)
   val witStDeliverNotFound = not(taken) or not(started)
   val gapDeliverNotFound = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverNotFound = all { deliverRow("NotFound"), auxStep }
+  val coDeliverNotFound = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverNotFound = all { deliverRow("NotFound"), auxStep, act' = NOACT }
+  action bcDeliverNotFound = all { deliverRowR("NotFound"), auxStep }
   val invAdvNotFound = invParts
   val witAdvNotFound = not(taken) or unchanged
   val witTAdvNotFound = not(taken)
   val witStAdvNotFound = not(taken) or not(started)
   val gapAdvNotFound = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvNotFound = all { advRow("NotFound"), auxStep }
+  val coAdvNotFound = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvNotFound = all { advRow("NotFound"), auxStep, act' = NOACT }
+  action bcAdvNotFound = all { advRowR("NotFound"), auxStep }
   val invCopiedNotFound = invParts
   val witCopiedNotFound = not(taken) or unchanged
   val witTCopiedNotFound = not(taken)
   val witStCopiedNotFound = not(taken) or not(started)
   val gapCopiedNotFound = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedNotFound = all { copiedRow("NotFound"), auxStep }
+  val coCopiedNotFound = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedNotFound = all { copiedRow("NotFound"), auxStep, act' = NOACT }
+  action bcCopiedNotFound = all { copiedRowR("NotFound"), auxStep }
   val invFaultNotFound = invParts
   val witFaultNotFound = not(taken) or unchanged
   val witTFaultNotFound = not(taken)
   val witStFaultNotFound = not(taken) or not(started)
   val gapFaultNotFound = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultNotFound = all { faultRow("NotFound"), auxStep }
+  val coFaultNotFound = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultNotFound = all { faultRow("NotFound"), auxStep, act' = NOACT }
+  action bcFaultNotFound = all { faultRowR("NotFound"), auxStep }
   val invDeliverPage = invParts
   val witDeliverPage = not(taken) or unchanged
   val witTDeliverPage = not(taken)
   val witStDeliverPage = not(taken) or not(started)
   val gapDeliverPage = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverPage = all { deliverRow("Page"), auxStep }
+  val coDeliverPage = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverPage = all { deliverRow("Page"), auxStep, act' = NOACT }
+  action bcDeliverPage = all { deliverRowR("Page"), auxStep }
   val invAdvPage = invParts
   val witAdvPage = not(taken) or unchanged
   val witTAdvPage = not(taken)
   val witStAdvPage = not(taken) or not(started)
   val gapAdvPage = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvPage = all { advRow("Page"), auxStep }
+  val coAdvPage = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvPage = all { advRow("Page"), auxStep, act' = NOACT }
+  action bcAdvPage = all { advRowR("Page"), auxStep }
   val invCopiedPage = invParts
   val witCopiedPage = not(taken) or unchanged
   val witTCopiedPage = not(taken)
   val witStCopiedPage = not(taken) or not(started)
   val gapCopiedPage = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedPage = all { copiedRow("Page"), auxStep }
+  val coCopiedPage = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedPage = all { copiedRow("Page"), auxStep, act' = NOACT }
+  action bcCopiedPage = all { copiedRowR("Page"), auxStep }
   val invFaultPage = invParts
   val witFaultPage = not(taken) or unchanged
   val witTFaultPage = not(taken)
   val witStFaultPage = not(taken) or not(started)
   val gapFaultPage = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultPage = all { faultRow("Page"), auxStep }
+  val coFaultPage = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultPage = all { faultRow("Page"), auxStep, act' = NOACT }
+  action bcFaultPage = all { faultRowR("Page"), auxStep }
   val invDeliverRefusal = invParts
   val witDeliverRefusal = not(taken) or unchanged
   val witTDeliverRefusal = not(taken)
   val witStDeliverRefusal = not(taken) or not(started)
   val gapDeliverRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverRefusal = all { deliverRow("Refusal"), auxStep }
+  val coDeliverRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverRefusal = all { deliverRow("Refusal"), auxStep, act' = NOACT }
+  action bcDeliverRefusal = all { deliverRowR("Refusal"), auxStep }
   val invAdvRefusal = invParts
   val witAdvRefusal = not(taken) or unchanged
   val witTAdvRefusal = not(taken)
   val witStAdvRefusal = not(taken) or not(started)
   val gapAdvRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvRefusal = all { advRow("Refusal"), auxStep }
+  val coAdvRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvRefusal = all { advRow("Refusal"), auxStep, act' = NOACT }
+  action bcAdvRefusal = all { advRowR("Refusal"), auxStep }
   val invCopiedRefusal = invParts
   val witCopiedRefusal = not(taken) or unchanged
   val witTCopiedRefusal = not(taken)
   val witStCopiedRefusal = not(taken) or not(started)
   val gapCopiedRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedRefusal = all { copiedRow("Refusal"), auxStep }
+  val coCopiedRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedRefusal = all { copiedRow("Refusal"), auxStep, act' = NOACT }
+  action bcCopiedRefusal = all { copiedRowR("Refusal"), auxStep }
   val invFaultRefusal = invParts
   val witFaultRefusal = not(taken) or unchanged
   val witTFaultRefusal = not(taken)
   val witStFaultRefusal = not(taken) or not(started)
   val gapFaultRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultRefusal = all { faultRow("Refusal"), auxStep }
+  val coFaultRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultRefusal = all { faultRow("Refusal"), auxStep, act' = NOACT }
+  action bcFaultRefusal = all { faultRowR("Refusal"), auxStep }
   val invDeliverRelayRefusal = invParts
   val witDeliverRelayRefusal = not(taken) or unchanged
   val witTDeliverRelayRefusal = not(taken)
   val witStDeliverRelayRefusal = not(taken) or not(started)
   val gapDeliverRelayRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverRelayRefusal = all { deliverRow("RelayRefusal"), auxStep }
+  val coDeliverRelayRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverRelayRefusal = all { deliverRow("RelayRefusal"), auxStep, act' = NOACT }
+  action bcDeliverRelayRefusal = all { deliverRowR("RelayRefusal"), auxStep }
   val invAdvRelayRefusal = invParts
   val witAdvRelayRefusal = not(taken) or unchanged
   val witTAdvRelayRefusal = not(taken)
   val witStAdvRelayRefusal = not(taken) or not(started)
   val gapAdvRelayRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvRelayRefusal = all { advRow("RelayRefusal"), auxStep }
+  val coAdvRelayRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvRelayRefusal = all { advRow("RelayRefusal"), auxStep, act' = NOACT }
+  action bcAdvRelayRefusal = all { advRowR("RelayRefusal"), auxStep }
   val invCopiedRelayRefusal = invParts
   val witCopiedRelayRefusal = not(taken) or unchanged
   val witTCopiedRelayRefusal = not(taken)
   val witStCopiedRelayRefusal = not(taken) or not(started)
   val gapCopiedRelayRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedRelayRefusal = all { copiedRow("RelayRefusal"), auxStep }
+  val coCopiedRelayRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedRelayRefusal = all { copiedRow("RelayRefusal"), auxStep, act' = NOACT }
+  action bcCopiedRelayRefusal = all { copiedRowR("RelayRefusal"), auxStep }
   val invFaultRelayRefusal = invParts
   val witFaultRelayRefusal = not(taken) or unchanged
   val witTFaultRelayRefusal = not(taken)
   val witStFaultRelayRefusal = not(taken) or not(started)
   val gapFaultRelayRefusal = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultRelayRefusal = all { faultRow("RelayRefusal"), auxStep }
+  val coFaultRelayRefusal = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultRelayRefusal = all { faultRow("RelayRefusal"), auxStep, act' = NOACT }
+  action bcFaultRelayRefusal = all { faultRowR("RelayRefusal"), auxStep }
   val invDeliverReply = invParts
   val witDeliverReply = not(taken) or unchanged
   val witTDeliverReply = not(taken)
   val witStDeliverReply = not(taken) or not(started)
   val gapDeliverReply = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverReply = all { deliverRow("Reply"), auxStep }
+  val coDeliverReply = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverReply = all { deliverRow("Reply"), auxStep, act' = NOACT }
+  action bcDeliverReply = all { deliverRowR("Reply"), auxStep }
   val invAdvReply = invParts
   val witAdvReply = not(taken) or unchanged
   val witTAdvReply = not(taken)
   val witStAdvReply = not(taken) or not(started)
   val gapAdvReply = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvReply = all { advRow("Reply"), auxStep }
+  val coAdvReply = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvReply = all { advRow("Reply"), auxStep, act' = NOACT }
+  action bcAdvReply = all { advRowR("Reply"), auxStep }
   val invCopiedReply = invParts
   val witCopiedReply = not(taken) or unchanged
   val witTCopiedReply = not(taken)
   val witStCopiedReply = not(taken) or not(started)
   val gapCopiedReply = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedReply = all { copiedRow("Reply"), auxStep }
+  val coCopiedReply = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedReply = all { copiedRow("Reply"), auxStep, act' = NOACT }
+  action bcCopiedReply = all { copiedRowR("Reply"), auxStep }
   val invFaultReply = invParts
   val witFaultReply = not(taken) or unchanged
   val witTFaultReply = not(taken)
   val witStFaultReply = not(taken) or not(started)
   val gapFaultReply = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultReply = all { faultRow("Reply"), auxStep }
+  val coFaultReply = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultReply = all { faultRow("Reply"), auxStep, act' = NOACT }
+  action bcFaultReply = all { faultRowR("Reply"), auxStep }
   val invDeliverSealClaim = invParts
   val witDeliverSealClaim = not(taken) or unchanged
   val witTDeliverSealClaim = not(taken)
   val witStDeliverSealClaim = not(taken) or not(started)
   val gapDeliverSealClaim = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bDeliverSealClaim = all { deliverRow("SealClaim"), auxStep }
+  val coDeliverSealClaim = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bDeliverSealClaim = all { deliverRow("SealClaim"), auxStep, act' = NOACT }
+  action bcDeliverSealClaim = all { deliverRowR("SealClaim"), auxStep }
   val invAdvSealClaim = invParts
   val witAdvSealClaim = not(taken) or unchanged
   val witTAdvSealClaim = not(taken)
   val witStAdvSealClaim = not(taken) or not(started)
   val gapAdvSealClaim = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bAdvSealClaim = all { advRow("SealClaim"), auxStep }
+  val coAdvSealClaim = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bAdvSealClaim = all { advRow("SealClaim"), auxStep, act' = NOACT }
+  action bcAdvSealClaim = all { advRowR("SealClaim"), auxStep }
   val invCopiedSealClaim = invParts
   val witCopiedSealClaim = not(taken) or unchanged
   val witTCopiedSealClaim = not(taken)
   val witStCopiedSealClaim = not(taken) or not(started)
   val gapCopiedSealClaim = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bCopiedSealClaim = all { copiedRow("SealClaim"), auxStep }
+  val coCopiedSealClaim = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bCopiedSealClaim = all { copiedRow("SealClaim"), auxStep, act' = NOACT }
+  action bcCopiedSealClaim = all { copiedRowR("SealClaim"), auxStep }
   val invFaultSealClaim = invParts
   val witFaultSealClaim = not(taken) or unchanged
   val witTFaultSealClaim = not(taken)
   val witStFaultSealClaim = not(taken) or not(started)
   val gapFaultSealClaim = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bFaultSealClaim = all { faultRow("SealClaim"), auxStep }
+  val coFaultSealClaim = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bFaultSealClaim = all { faultRow("SealClaim"), auxStep, act' = NOACT }
+  action bcFaultSealClaim = all { faultRowR("SealClaim"), auxStep }
   val invLeak = invParts
   val witLeak = not(taken) or unchanged
   val witTLeak = not(taken)
   val witStLeak = not(taken) or not(started)
   val gapLeak = not(taken) or gapOk(gv0, gvOf(nodes, net))
-  action bLeak = all { stepLeak, auxStep }
+  val coLeak = not(taken) or (DEVICES.forall(d => s1Ok(nodes.get(d))) and (not(act.on) or and { coProp("S6", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("S7", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T3", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen), coProp("T4", act, nodes.get(act.d), net.exclude(coNet).filter(f => f.src == act.d), seen) }))
+  action bLeak = all { stepLeak, auxStep, act' = NOACT }
+  action bcLeak = all { stepLeakR, auxStep }
 }
 
 module obl_streams {

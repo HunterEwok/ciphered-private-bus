@@ -18,6 +18,11 @@ it was taken from a state satisfying the precondition, and the projection
 changed or the relay sent something (for a branch that never does, only
 that a step was taken).
 
+The core-only properties of the relay link (R8, T6 of core_only.py) are
+checked per branch too (`co<branch>`, after a step of `bc<branch>`, the
+branch's step actions restated to record the actor), from a state
+satisfying the precondition `coPre`.
+
 The start of the link has its own obligation per branch: from a core state
 in which the link has not started (precondition `oblPreStart`), a step
 after which it has started shows the projection reached from the relay
@@ -38,6 +43,7 @@ Run with --check to verify that the file is up to date.
 import sys
 from pathlib import Path
 
+from core_only import co_val, obl_vars, rec_act, recorded
 from make_core_obligations import branches
 
 HERE = Path(__file__).resolve().parent
@@ -78,9 +84,10 @@ TAIL_HEAD = '''  // ------------------------------------------------ the obligat
   // link has not started.
   val oblPre = setup and rObs(cx) == proj.o
   val oblPreStart = not(setup)
-  action auxStep = all { cx' = cx, cxObs' = proj.o, netPre' = net, taken' = true }
+  action auxStep = all { cx' = cx, cxObs' = proj.o, netPre' = net, taken' = true, coNet' = net }
   // the initial state of the compiled module (the run script replaces it)
-  action oblInit = all { init, cx' = rsInit, cxObs' = rObs(rsInit), netPre' = Set(), taken' = false }
+  action oblInit = all { init, cx' = rsInit, cxObs' = rObs(rsInit), netPre' = Set(), taken' = false,
+                         act' = NOACT, coNet' = Set() }
 '''
 
 INSTANCES = '''
@@ -97,14 +104,16 @@ def generate():
     for old, new in ((CORE_SCEN, CORE_OBL), (ROOTS_SCEN, ROOTS_OBL), (TRACK_SCEN, TRACK_OBL)):
         assert body.count(old) == 1, old
         body = body.replace(old, new)
-    out = [TOP, body.replace("module lrel4_scen {", "module lrobl {"), TAIL_HEAD]
+    out = [TOP, body.replace("module lrel4_scen {", "module lrobl {"), TAIL_HEAD, obl_vars(), recorded()]
     for name, act in branches():
         out.append("  val inv%s = rFixedOk({ ...cx, out: Set() }, proj)\n" % name)
         out.append("  val wit%s = not(taken) or (cxObs == proj.o and proj.sent == Set())\n" % name)
         out.append("  val witT%s = not(taken)\n" % name)
         out.append("  val st%s = not(setup) or rFixedOk(rsInit, proj)\n" % name)
         out.append("  val witSt%s = not(taken) or not(setup)\n" % name)
-        out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
+        out.append(co_val("relay", name))
+        out.append("  action b%s = all { %s, auxStep, act' = NOACT }\n" % (name, act))
+        out.append("  action bc%s = all { %s, auxStep }\n" % (name, rec_act(act)))
     out.append("}\n")
     return "".join(out) + INSTANCES
 

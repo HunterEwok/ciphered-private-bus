@@ -30,6 +30,8 @@ import re
 import sys
 from pathlib import Path
 
+from core_only import DEFS
+
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "link_relay.qnt"
 SCEN = HERE / "scenarios.qnt"
@@ -150,6 +152,19 @@ TAIL = '''
       .expect(nodes.get("r").rck.size() == 2 and not(nodes.get("r").rg.exists(g => g.rdr.dev == "b")))
       .then(deliverAdvAs("r", "b", m => m.t == "ChunkGet" and m.ch.no == 1))
       .expect(not(net.exists(f => f.src == "r" and f.dst == "b" and f.m.t == "ChanChunk")))
+
+  // Probe of the core-only property T6: the step of t6HolderChecksTest that
+  // answers the replayed request on b's link, for every request the
+  // adversary can send there, keeps T6.
+  run t6CoreOnlyTest =
+    relayed
+      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
+      .then(deliverNo("a", "r", 1))
+      .then(deliverChunk("r", "a", "ChunkGet", 1, 1, 0))
+      .then(deliverChunk("r", "a", "ChunkGet", 1, 2, 0))
+      .then(deliverChunk("a", "r", "ChanChunk", 1, 1, 1))
+      .then(deliverChunk("a", "r", "ChanChunk", 1, 2, 1))
+      .expect(advMsgs.map(m => advFit(m, nodes.get("r"))).filter(m => m.t == "ChunkGet" and m.ch.no == 1).forall(m => coStep("T6", "r", "b", m)))
 }
 
 module lrel_scenarios { import lrel_scen(MUT = "none").* from "./link_relay" }
@@ -308,6 +323,24 @@ module lrel4_scen {
       .expect(not(net.exists(f => f.src == "r" and f.dst == "c" and f.m.t == "Nonce")))
       .then(deliverAdvAs("r", "b", m => m.t == "Nonce" and m.call.cmdr.dev == "c"))
       .expect(not(net.exists(f => f.src == "r" and f.dst == "c" and f.m.t == "Nonce")))
+
+  // Probe of the core-only property R8: the step of r8UnsignedLinkTest that
+  // takes the replayed Nonce answer on b's link, for every such frame the
+  // adversary can send there, keeps R8.
+  run r8CoreOnlyTest =
+    relayed4
+      .then(take("c", { ...I, row: "OpMember", op: "learn" }))
+      .then(deliverGetPpNo("c", "r", 2))
+      .then(deliverPp("r", "c", "a"))
+      .then(take("c", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
+      .then(deliverGetClaim("r", "a", "a"))
+      .then(deliverClaim("a", "r", "a"))
+      .then(deliverGetClaim("c", "r", "a"))
+      .then(deliverClaim("r", "c", "a"))
+      .then(deliverCallOf("c", "r", "NonceRequest", "c"))
+      .then(deliverCallOf("r", "a", "NonceRequest", "c"))
+      .expect(advMsgs.map(m => advFit(m, nodes.get("r"))).filter(m => m.t == "Nonce" and m.call.cmdr.dev == "c").forall(m => coStep("R8", "r", "b", m)))
 }
 
 module lrel4_scenarios { import lrel4_scen(MUT = "none").* from "./link_relay" }
@@ -335,8 +368,8 @@ def generate():
     adm = 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))'
     assert copies.count(adm) == 1
     copies4 = copies.replace(adm, 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 }))')
-    mon3 = '  val DMAP = Map("a" -> 1, "b" -> 2)\n  val L_QM = 2\n  val L_QB = 3\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
-    mon4 = '  val DMAP = Map("a" -> 1, "b" -> 2, "c" -> 3)\n  val L_QM = 2\n  val L_QB = 4\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
+    mon3 = '  val DMAP = Map("a" -> 1, "b" -> 2)\n  val L_QM = 2\n  val L_QB = 3\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + DEFS + MON + "\n"
+    mon4 = '  val DMAP = Map("a" -> 1, "b" -> 2, "c" -> 3)\n  val L_QM = 2\n  val L_QB = 4\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + DEFS + MON + "\n"
     head = HEAD + mon3
     four = FOUR.replace("%COPIES%", mon4 + copies4)
     text = head + copies + "\n" + TAIL + four

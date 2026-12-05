@@ -432,6 +432,9 @@ module lcobl {
   import inductive(I_DEVICES = L_CREADERS, I_NO_READ = L_CREADERS, I_LATE = L_CREADERS, I_MAX_RCH = C_MAX_RCH, I_MAX_KID = L_MAX_KG, I_MAX_NO = L_MAX_NO, I_MAX_DEPTH = L_MAX_DEPTH, I_BLOCK = 1, I_MAX_REQ = C_MAX_REQ, I_MUTANT = "none") as I from "../channels/inductive"
   val oblPre = obsOf(cx) == proj and I::indInvOf(cx.openCh, cx.src, cx.srcRet, cx.toGrant, cx.atRot, cx.made, cx.kidGen, cx.kidFirst, cx.valid, cx.rr, cx.srcV, cx.rch, cx.rrAt, cx.cfg, cx.addKid, cx.joined, cx.pubs, cx.grants, cx.reqs, cx.reqFloor, cx.rd, cx.ret, Set(), Set())
   action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, gOpen' = gOpen, cBel' = cBel, pubMem' = proj.pubs }
+  // the initial state of the compiled module (the run script replaces it)
+  action oblInit = all { init, cx' = csInit(C_OPEN), cxObs' = obsOf(csInit(C_OPEN)), taken' = false, gOpen' = C_OPEN,
+                         cBel' = Set(csInit(C_OPEN)), pubMem' = C::NOS.mapBy(q => C::NOPUB) }
   val invOpCreateBus = fixedOk(cx, proj)
   val witOpCreateBus = not(taken) or cxObs == proj
   val witTOpCreateBus = not(taken)

@@ -7,7 +7,7 @@ no small model carries, one per branch of the core step.
 Each property is stated on the core's own variables. Its obligation for a
 branch: from a state in which the property holds, one step of that branch
 leads to a state in which it holds. A run starts from an arbitrary state
-(every core variable is Apalache's Gen(G), see run-core-obl.sh) and keeps
+(every core variable is Apalache's Gen(G), see run-obl.sh) and keeps
 in the auxiliary variable `pre` whether the property held before the step;
 its witness `Wit` (the property held before a step of the branch) must be
 violated, so that the obligation does not hold vacuously.

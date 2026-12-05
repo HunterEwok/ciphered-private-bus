@@ -188,13 +188,51 @@ link has started shows the projection of the calls model's initial state.
 The core runs at the obligation sizes with the root-key thief and a copied
 device key.
 
+## Running the obligations
+
+One script runs one check of one branch for any link: `run-obl.sh` (Linux)
+and `run-obl.ps1` (Windows), with the link, the obligation instance, the
+mode and the branch. Every core variable starts as Apalache's `Gen(G)`; the
+link's own variables hold the ghost state of the small model and the
+projection; the precondition of the mode holds. The modes and the verdict
+each one expects:
+
+| Mode | Checks | Expected |
+| --- | --- | --- |
+| `init` | the precondition has a state at all (no step) | SATISFIABLE |
+| `taken` | a step of the branch exists from it | ENABLED |
+| `unchanged` | a step of the branch leaves the projection unchanged | UNCHANGED, or CHANGES THE PROJECTION (then the obligation runs) |
+| `witness` | a step of the branch changes the projection | WITNESS FOUND |
+| `obligation` | the step is a step of the small model (or a stutter) | HOLDS |
+| `start`, `witstart` | from a state where the link has not started, the step starts it in the small model's initial state; such a step exists | HOLDS, WITNESS FOUND |
+| `co` | the core-only properties of the step (calls, relay, streams) | HOLDS |
+| `gap` | the gap property of the streams link | HOLDS |
+
+The precondition of the channels, calls, relay and enrollment obligations
+includes the small model's inductive invariant at the link's size
+(`link_ind`, `link_named_ind`, `link_unnamed_ind` of the small models); the
+membership obligations use `tiny_ind` (`obl_tiny`) and `link_ind`
+(`obl_thief`). The streams link checks three separate parts of the streams
+model, to which the streams invariant does not apply: its obligations start
+from every ghost state that shows the projection.
+
+The queue (`run-obl-queue.sh`, `run-obl-queue.ps1`) runs the units of a
+plan file one job at a time, with no time limit, and starts again where it
+stopped: a job whose output holds a verdict is not run again. Per unit:
+`init` once per link, instance and size; then `unchanged`; a branch that
+leaves the projection unchanged then needs only `taken`, one that changes it
+needs the `obligation`, whose witness is the violation of `unchanged`. A
+`NO WITNESS`, `NEVER ENABLED` or `PRECONDITION EMPTY` is a gap to close with
+a larger instance, never a pass. `make_obl_plan.py` writes the plan for two
+machines.
+
 ## Properties of the core alone
 
 Some properties of the core concern state that no small model holds.
 `make_core_obligations.py` writes `core_obl.qnt`: for each such property a
 one-step obligation per branch of the core step, from an arbitrary state in
-which the property holds, each with its witness (`run-core-obl.sh`,
-`run-core-queue.sh`).
+which the property holds, each with its witness (run by the link queue
+below, link `core`).
 
 | Property | Statement |
 | --- | --- |

@@ -16,7 +16,11 @@ state that shows the new projection; if it starts in this step, the fixed
 order reaches it from the part's initial state. The witness of a branch: a
 step of it was taken from a state satisfying the precondition and some
 projection changed (for a branch that never changes one, only that a step
-was taken); `witSt` that a part started in a step of the branch.
+was taken); `witSt` that a part started in a step of the branch. The
+core-only property `gap` of a branch: a step of it keeps the gap property
+of link_streams_mon.txt (the changes of the still-up end's call streams
+while exactly one end of the link is down), read from the gap view before
+the step (`gv0`, set by the auxiliary step).
 
 The core runs with the roles of link_streams.qnt (the commander r, the
 target a, the live reader r, the stored holder a and reader r) and three
@@ -69,6 +73,8 @@ TAIL_HEAD = '''  // ------------------------------------------------ the obligat
   var preL: bool
   var preF: bool
   var taken: bool
+  // the gap view before the step (core-only gap property)
+  var gv0: GV
   // The precondition (conjoined by the run script's initial predicate):
   // every part that has started shows its projection.
   val oblPre = and {
@@ -85,12 +91,12 @@ TAIL_HEAD = '''  // ------------------------------------------------ the obligat
   val started = (not(preC) and cSetupOf(nodes)) or (not(preL) and lSetupOf(nodes)) or (not(preF) and fSetupOf(nodes))
   action auxStep = all {
     cc' = cc, cl' = cl, cf' = cf, pc' = cProjOf(nodes), pl' = lProjOf(nodes), pf' = fProjOf(nodes),
-    preC' = cSetupOf(nodes), preL' = lSetupOf(nodes), preF' = fSetupOf(nodes), taken' = true,
+    preC' = cSetupOf(nodes), preL' = lSetupOf(nodes), preF' = fSetupOf(nodes), taken' = true, gv0' = gvOf(nodes, net),
   }
   // the initial state of the compiled module (the run script replaces it)
   action oblInit = all {
     init, cc' = cxInit(false, false), cl' = lxInit(false), cf' = fxInit, pc' = cObs(cxInit(false, false)), pl' = lObs(lxInit(false)),
-    pf' = fObs(fxInit), preC' = false, preL' = false, preF' = false, taken' = false,
+    pf' = fObs(fxInit), preC' = false, preL' = false, preF' = false, taken' = false, gv0' = GV0,
   }
 '''
 
@@ -114,6 +120,7 @@ def generate():
         out.append("  val wit%s = not(taken) or unchanged\n" % name)
         out.append("  val witT%s = not(taken)\n" % name)
         out.append("  val witSt%s = not(taken) or not(started)\n" % name)
+        out.append("  val gap%s = not(taken) or gapOk(gv0, gvOf(nodes, net))\n" % name)
         out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
     out.append("}\n")
     return "".join(out) + INSTANCES

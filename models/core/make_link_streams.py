@@ -13,8 +13,10 @@ The three parts of the streams model share no variable, so each has its
 own restated steps, observation, projection and belief set: call streams
 between the commander r and the target a, the live stream of a's channel
 at a and at the reader r, and the stored stream at a, at its holder (here
-a itself) and at the reader r. Run with --check to verify that the file
-is up to date.
+a itself) and at the reader r. The monitor also checks the core-only gap
+property: while exactly one end of the link is down, the still-up end's
+call streams change only by the model's receive or send for that end, or
+close. Run with --check to verify that the file is up to date.
 """
 
 import sys
@@ -60,7 +62,8 @@ TAIL = '''
   // The ends of a link go down in two events. r writes a chunk and its
   // link goes down; the chunk reaches a, whose link is still up, and a takes
   // it. The projection counts a stream as open only while the link is up at
-  // both ends, so this change at a is hidden from it (the run states it).
+  // both ends, so this change at a is hidden from it (the run states it);
+  // the gap property of the monitor checks it: the gap is reachable.
   run gapHiddenTest =
     streamed
       .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
@@ -68,6 +71,36 @@ TAIL = '''
       .then(deliverChunk("r", "a", "CallChunk", 0, 1, 1))
       .expect(nodes.get("a").cs.exists(c => c.hiIn == 1))
       .expect(streamsAll)
+
+  // Probe of the gap property: a grants r a second unit of credit, r writes
+  // two chunks and its link goes down; the network delivers only the second
+  // to a, whose link is still up. The core closes the stream (a number was
+  // skipped), as the model's receive does. Under the core mutant skip_ok a
+  // takes the chunk, and the gap property must report it (module
+  // lstr_probe_skip_ok). With the correct core this run holds. The run
+  // checks the gap property alone: the credit chunk is the red S3 of the
+  // call part (s3CreditReplayTest).
+  run gapSkipProbe =
+    streamed
+      .then(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" }))
+      .then(deliverChunk("a", "r", "CallChunk", 0, 0, 2))
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 2, 1))
+      .expect(not(missNow.contains("gap")))
+
+  // In the gap the still-up end a may still write on its stream (a send the
+  // model permits from a's own state), and its own link down closes the
+  // stream as the model's linkDown does; the gap property holds for both.
+  run gapSendTest =
+    streamed
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(take("a", { ...I, row: "OpMember", op: "write", peer: "r" }))
+      .expect(nodes.get("a").cs.exists(c => c.sent == 1))
+      .then(take("a", { ...I, row: "LinkDown", peer: "r" }))
+      .expect(nodes.get("a").cs.size() == 0)
+      .expect(not(missNow.contains("gap")))
 
   // S3 (R-STR-2, R-STR-4, P14): a credit chunk replayed by the network adds
   // nothing; the sender holds only the credit its receiver granted, so an
@@ -196,6 +229,7 @@ TAIL = '''
 }
 
 module lstr_scenarios { import lstr_scen(MUT = "none").* from "./link_streams" }
+module lstr_probe_skip_ok { import lstr_scen(MUT = "skip_ok").* from "./link_streams" }
 '''
 
 

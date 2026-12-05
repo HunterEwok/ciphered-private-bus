@@ -390,10 +390,71 @@ module lstr_scen {
     fStage(s7, t, y => fRelayDrop(y)).filter(y => fObs(y) == t)
   pure def fFixedOk(x: FX, t: FO): bool = fObs(x) == t or fCanon(x, t) != Set()
 
+  // ============================== the gap between the two link-down events
+  // Core-only property. The model closes the streams of a link at both ends
+  // in one event; in the core each end closes them when it sees the link go
+  // down, so for a while one end is down and the other still up (the
+  // projection hides that end's streams then). While exactly one end e is
+  // down, every change of the still-up end's streams with its peer q is
+  // the receive step of the model applied to that one end, from that end's
+  // own state, on a chunk on the network before the step; a send the model
+  // permits from that end's own state, with its chunk; or the close of all
+  // of them (the model's linkDown or closeAll for that end). Nothing else
+  // changes them, and no other chunk goes to q.
+  // GV: per end, its streams with the other end, whether its link to the
+  // other end is up, and the call chunks on the network addressed to it.
+  type GV = { cs: str -> Set[CS], up: str -> bool, ch: str -> Set[Msg] }
+  pure def gvOf(ns: str -> Node, nt: Set[Frame]): GV =
+    { cs: Map(R_CMD -> ns.get(R_CMD).cs.filter(c => c.peer == R_TGT), R_TGT -> ns.get(R_TGT).cs.filter(c => c.peer == R_CMD)),
+      up: Map(R_CMD -> ns.get(R_CMD).links.get(R_TGT).done, R_TGT -> ns.get(R_TGT).links.get(R_CMD).done),
+      ch: Map(R_CMD -> nt.filter(f => f.src == R_TGT and f.dst == R_CMD and f.m.t == "CallChunk").map(f => f.m),
+              R_TGT -> nt.filter(f => f.src == R_CMD and f.dst == R_TGT and f.m.t == "CallChunk").map(f => f.m)) }
+  val GV0: GV = { cs: Map(R_CMD -> Set(), R_TGT -> Set()), up: Map(R_CMD -> false, R_TGT -> false), ch: Map(R_CMD -> Set(), R_TGT -> Set()) }
+  pure def gSides(cs: Set[CS]): Set[(Call, int, SO)] = cs.map(c => (c.id, c.mine, soCore(c)))
+  // a core stream as the model's side, held by party T of a model state
+  // with that one side and one chunk from C
+  pure def gSide(c: CS): S::Side =
+    { open: true, k: 1, sm: if (c.ordOut) 1 else 2, rm: if (c.ordIn) 1 else 2, next: c.sent + 1, high: c.hiIn, scr: c.credOut, rcr: c.credIn,
+      held: 0, idle: false }
+  pure def gOne(y: S::Side, no: int, kind: int): CX =
+    { ...cxInit(true, true), up: true, side: S::TK.mapBy(t => if (t == ("T", 1)) y else S::NOSIDE),
+      chunks: S::CK.mapBy(t => if (t == ("C", 1, no)) { sent: true, kind: kind, amt: if (kind == 2) 1 else 0 } else S::NOCHUNK) }
+  pure def gAfter(rest: Set[(Call, int, SO)], c: CS, z: CX): Set[(Call, int, SO)] =
+    val y = z.side.get(("T", 1))
+    if (y.open) rest.union(Set((c.id, c.mine, soOf(y)))) else rest
+  // the model's receive at the one end; a credit or end chunk may carry any
+  // number the model's sender could have given it
+  pure def gRecv(c0: Set[CS], c1: Set[CS], m: Msg): bool =
+    c0.filter(c => c.id == m.ch.id and c.mine != m.ch.dir).exists(c => {
+      val rest = gSides(c0.exclude(Set(c)))
+      val nos = if (m.ch.flag == 1) Set(m.ch.no) else S::NOS
+      nos.exists(no => cRecv(gOne(gSide(c), no, m.ch.flag), "T", 1, "C", 1, no).exists(z => gSides(c1) == gAfter(rest, c, z)))
+    })
+  // the model's send at the one end, with the chunk it sends
+  pure def gSend(c0: Set[CS], c1: Set[CS], sent: Set[Msg]): bool =
+    c0.exists(c => Set(1, 2, 3).exists(kind => and {
+      sent.size() <= 1,
+      sent.forall(m => m.ch.id == c.id and m.ch.dir == c.mine and m.ch.flag == kind),
+      cSend(gOne(gSide(c), 1, 1), "T", 1, kind, if (kind == 2) 1 else 0).exists(z => gSides(c1) == gAfter(gSides(c0.exclude(Set(c))), c, z)),
+    }))
+  pure def gapEndOk(g0: GV, g1: GV, e: str): bool =
+    val q = if (e == R_CMD) R_TGT else R_CMD
+    val sent = g1.ch.get(q).exclude(g0.ch.get(q))
+    val c0 = g0.cs.get(e)
+    val c1 = g1.cs.get(e)
+    or {
+      not(g0.up.get(e) and not(g0.up.get(q))),
+      sent == Set() and (gSides(c1) == gSides(c0) or c1 == Set() or g0.ch.get(e).exists(m => gRecv(c0, c1, m))),
+      gSend(c0, c1, sent),
+    }
+  pure def gapOk(g0: GV, g1: GV): bool = gapEndOk(g0, g1, R_CMD) and gapEndOk(g0, g1, R_TGT)
+
   // ================================================================ the monitor
   var cBelS: Set[CX]
   var lBel: Set[LX]
   var fBel: Set[FX]
+  // the gap view before the last step
+  var gPre: Set[GV]
   def started3: (bool, bool, bool) = (cBelS != Set(), lBel != Set(), fBel != Set())
   def cNow: Set[CX] =
     val t = cProjOf(nodes)
@@ -424,13 +485,15 @@ module lstr_scen {
   def missNow: Set[str] =
     sMiss.union(if (linkCallStreams) Set() else Set("call")).union(if (linkLive) Set() else Set("live"))
          .union(if (linkStored) Set() else Set("stored")).union(if (streamsFixed) Set() else Set("fixed"))
+         .union(if (gPre.forall(g => gapOk(g, gvOf(nodes, net)))) Set() else Set("gap"))
   val streamsAll = missNow == Set()
-  action linkInitAction = all { init, cBelS' = Set(), lBel' = Set(), fBel' = Set(), sMiss' = Set() }
+  action linkInitAction = all { init, cBelS' = Set(), lBel' = Set(), fBel' = Set(), gPre' = Set(), sMiss' = Set() }
   action lk(a: bool): bool = all {
     a,
     cBelS' = { val b = cNow if (b == Set()) cBelS else b },
     lBel' = { val b = lNow if (b == Set()) lBel else b },
     fBel' = { val b = fNow if (b == Set()) fBel else b },
+    gPre' = Set(gvOf(nodes, net)),
     sMiss' = missNow,
   }
 
@@ -497,7 +560,8 @@ module lstr_scen {
   // The ends of a link go down in two events. r writes a chunk and its
   // link goes down; the chunk reaches a, whose link is still up, and a takes
   // it. The projection counts a stream as open only while the link is up at
-  // both ends, so this change at a is hidden from it (the run states it).
+  // both ends, so this change at a is hidden from it (the run states it);
+  // the gap property of the monitor checks it: the gap is reachable.
   run gapHiddenTest =
     streamed
       .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" })))
@@ -505,6 +569,36 @@ module lstr_scen {
       .then(lk(deliverChunk("r", "a", "CallChunk", 0, 1, 1)))
       .expect(nodes.get("a").cs.exists(c => c.hiIn == 1))
       .expect(streamsAll)
+
+  // Probe of the gap property: a grants r a second unit of credit, r writes
+  // two chunks and its link goes down; the network delivers only the second
+  // to a, whose link is still up. The core closes the stream (a number was
+  // skipped), as the model's receive does. Under the core mutant skip_ok a
+  // takes the chunk, and the gap property must report it (module
+  // lstr_probe_skip_ok). With the correct core this run holds. The run
+  // checks the gap property alone: the credit chunk is the red S3 of the
+  // call part (s3CreditReplayTest).
+  run gapSkipProbe =
+    streamed
+      .then(lk(take("a", { ...I, row: "OpMember", op: "credit", peer: "r" })))
+      .then(lk(deliverChunk("a", "r", "CallChunk", 0, 0, 2)))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" })))
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
+      .then(lk(deliverChunk("r", "a", "CallChunk", 0, 2, 1)))
+      .expect(not(missNow.contains("gap")))
+
+  // In the gap the still-up end a may still write on its stream (a send the
+  // model permits from a's own state), and its own link down closes the
+  // stream as the model's linkDown does; the gap property holds for both.
+  run gapSendTest =
+    streamed
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
+      .then(lk(take("a", { ...I, row: "OpMember", op: "write", peer: "r" })))
+      .expect(nodes.get("a").cs.exists(c => c.sent == 1))
+      .then(lk(take("a", { ...I, row: "LinkDown", peer: "r" })))
+      .expect(nodes.get("a").cs.size() == 0)
+      .expect(not(missNow.contains("gap")))
 
   // S3 (R-STR-2, R-STR-4, P14): a credit chunk replayed by the network adds
   // nothing; the sender holds only the credit its receiver granted, so an
@@ -633,3 +727,4 @@ module lstr_scen {
 }
 
 module lstr_scenarios { import lstr_scen(MUT = "none").* from "./link_streams" }
+module lstr_probe_skip_ok { import lstr_scen(MUT = "skip_ok").* from "./link_streams" }

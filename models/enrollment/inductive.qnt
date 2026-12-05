@@ -252,3 +252,13 @@ module probe_evict_new_ind {
 module probe_old_epoch_ind {
   import inductive(I_JOINERS = Set("j", "k"), I_PRESENCE = Set("k"), I_MAX_EP = 3, I_KEEP_EP = 2, I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "old_epoch").* from "./inductive"
 }
+// The size the link to the core needs (models/core/link_enrollment.qnt):
+// the joiners are the six device instances of the core's link instance
+// (three devices, two instances each), all with a user-presence key; the
+// root device's epochs are projected monotonically across its instances
+// and root changes, which takes four epochs at the core's sizes, with the
+// two retained keys of R-KEY-4; two requests per member at the Root, as the
+// core's QJ.
+module link_ind {
+  import inductive(I_JOINERS = Set("r1", "r2", "a1", "a2", "b1", "b2"), I_PRESENCE = Set("r1", "r2", "a1", "a2", "b1", "b2"), I_MAX_EP = 4, I_KEEP_EP = 2, I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 2, I_MUTANT = "none").* from "./inductive"
+}

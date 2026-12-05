@@ -12,10 +12,13 @@
 // IndInv, so fact 2 starts from every such state, reachable or not.
 module inductive {
   const I_MAX_NONCE: int
+  const I_MAX_EP: int
+  const I_RETAIN: int
   const I_MAX_RESETS: int
+  const I_PP0: (str, int) -> int
   const I_MUTANT: str
-  import calls(MAX_NONCE = I_MAX_NONCE, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = I_MAX_RESETS, MAX_HEV = 2,
-               MAX_PP = 2, MUTANT = I_MUTANT).* from "./calls"
+  import calls(MAX_NONCE = I_MAX_NONCE, MAX_EP = I_MAX_EP, RETAIN = I_RETAIN, MAX_CALLS = 2, MAX_RESETS = I_MAX_RESETS, MAX_HEV = 2,
+               MAX_PP = 2, PP0 = I_PP0, MUTANT = I_MUTANT).* from "./calls"
 
   // ------------------------------------------------------------ bounded types
   val ERAS = 0.to(MAX_RESETS)
@@ -250,12 +253,20 @@ module inductive {
   }
 }
 
-module tiny_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "none").* from "./inductive" }
-module small_ind { import inductive(I_MAX_NONCE = 7, I_MAX_RESETS = 2, I_MUTANT = "none").* from "./inductive" }
-module probe_no_reply_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_reply").* from "./inductive" }
-module probe_no_epoch_retry_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_epoch_retry").* from "./inductive" }
-module probe_strict_epoch_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "strict_epoch").* from "./inductive" }
-module probe_keep_in_flight_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "keep_in_flight").* from "./inductive" }
-module probe_no_answer_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_answer").* from "./inductive" }
-module probe_no_mismatch_retry_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "no_mismatch_retry").* from "./inductive" }
-module probe_reply_dropped_ind { import inductive(I_MAX_NONCE = 5, I_MAX_RESETS = 1, I_MUTANT = "reply_dropped").* from "./inductive" }
+module tiny_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }
+module small_ind { import inductive(I_MAX_NONCE = 7, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 2, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }
+module probe_no_reply_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "no_reply").* from "./inductive" }
+module probe_no_epoch_retry_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "no_epoch_retry").* from "./inductive" }
+module probe_strict_epoch_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "strict_epoch").* from "./inductive" }
+module probe_keep_in_flight_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "keep_in_flight").* from "./inductive" }
+module probe_no_answer_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "no_answer").* from "./inductive" }
+module probe_no_mismatch_retry_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "no_mismatch_retry").* from "./inductive" }
+module probe_reply_dropped_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 1, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "reply_dropped").* from "./inductive" }
+
+// The sizes of the link to the core (models/core/link_calls.qnt): the core's
+// nonces, epochs and retained epoch. In link_named_ind the core's root
+// device maps to `a` and keeps the passport of `a`; in link_unnamed_ind it
+// maps to the calls model's root device, whose passport names neither class
+// (the commanders are `b` alone in the core instance).
+module link_named_ind { import inductive(I_MAX_NONCE = 3, I_MAX_EP = 2, I_RETAIN = 1, I_MAX_RESETS = 2, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }
+module link_unnamed_ind { import inductive(I_MAX_NONCE = 3, I_MAX_EP = 2, I_RETAIN = 1, I_MAX_RESETS = 2, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 0, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }

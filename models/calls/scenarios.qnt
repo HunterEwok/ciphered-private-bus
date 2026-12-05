@@ -7,7 +7,7 @@
 module scen {
   const MUT: str
   import calls(MAX_NONCE = 7, MAX_EP = 3, RETAIN = 2, MAX_CALLS = 2, MAX_RESETS = 2, MAX_HEV = 2, MAX_PP = 2,
-               MUTANT = MUT).* from "./calls"
+               PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), MUTANT = MUT).* from "./calls"
 
   val ok = safety
   // Commander c starts its first call, which asks for a nonce; the target

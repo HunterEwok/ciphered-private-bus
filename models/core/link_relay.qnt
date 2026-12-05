@@ -13,79 +13,329 @@ module lrel_scen {
 
   val I = NOIN
 
+  val DMAP = Map("a" -> 1, "b" -> 2)
+  val L_MAX_ARR = 12
+  val L_DEPTH = 3
+
+  // ------------------------------------------------------------ the relay model
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = QM, BUS_BYTES = QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
+
+  // What the relay sends, as the link observes it: a grant ("g", channel,
+  // reader), publications of a channel ("p", channel, reader), or a frame
+  // for another device ("f", named sender, destination) with its kind.
+  type Snd = { k: str, a: int, b: int, chunk: bool, ch: int, uns: bool }
+  pure def sndG(c: int, y: int): Snd = { k: "g", a: c, b: y, chunk: false, ch: 0, uns: false }
+  pure def sndP(c: int, y: int): Snd = { k: "p", a: c, b: y, chunk: false, ch: 0, uns: false }
+  // The state of the relay model as a record, with `out`: what the relay
+  // sent in the steps since the last core step (ghost).
+  type RS = {
+    st: R::Store, hi: int -> int, dep: int -> int, kg: int -> int, fl: int -> int, arr: int,
+    conn: int -> bool, strm: int -> bool, revoked: int -> bool, listed: bool, proof: int -> bool, ev: int, out: Set[Snd],
+  }
+  val rsInit: RS = {
+    st: R::IDX.mapBy(i => R::NOOBJ), hi: R::CHS.mapBy(c => 0), dep: R::CHS.mapBy(c => 0), kg: R::CHS.mapBy(c => 0),
+    fl: R::CHS.mapBy(c => 0), arr: 0, conn: R::DEVS.mapBy(x => false), strm: R::DEVS.mapBy(x => false),
+    revoked: R::DEVS.mapBy(x => false), listed: true, proof: R::DEVS.mapBy(x => false), ev: 0, out: Set(),
+  }
+
+  // ------------------------------------------------- the relay steps, restated
+  // Each step of relay.qnt (MUTANT none) as a function of a state: the set
+  // of its successors, empty when it is not enabled. Only objects with a
+  // valid signature from the signer's own link are restated as arriving
+  // (the core drops every other one, and the model stores none of them).
+  // A grant follows the rule decided on 4 Dec (R3): one below the highest
+  // key generation the relay has accepted for the channel is dropped, for
+  // any reader.
+  pure def rStorable(x: RS, m: int): bool = x.listed and x.conn.get(m) and not(x.revoked.get(m)) and not(x.proof.get(m))
+  pure def rPlace(x: RS, s1: R::Store, k: (str, int, int), o: R::Obj, joins: bool, h: int -> int, dp: int -> int,
+                  g: int -> int, f: int -> int): Set[RS] =
+    val d = R::decide(s1, k, o.size, joins)
+    if (x.arr >= R::MAX_ARR) Set()
+    else if (d.ok) Set({ ...x, st: R::putObj(d.s, { ...o, on: true, key: k, arr: x.arr + 1 }), hi: h, dep: dp, kg: g, fl: f, arr: x.arr + 1 })
+    else Set(x)
+  pure def rHello(x: RS, y: int, s: bool): Set[RS] =
+    if (x.listed and not(x.conn.get(y)) and not(x.revoked.get(y)) and not(x.proof.get(y)))
+      Set({ ...x, conn: x.conn.set(y, true), strm: x.strm.set(y, s) })
+    else Set()
+  pure def rDown(x: RS, y: int): Set[RS] = if (x.conn.get(y)) Set({ ...x, conn: x.conn.set(y, false) }) else Set()
+  pure def rPub(x: RS, c: int, no: int, d: int, z: int, g: int): Set[RS] =
+    val m = R::src(c)
+    val k = ("p", c, no)
+    val newest = no > x.hi.get(c)
+    val genOk = x.kg.get(c) == 0 or g == x.kg.get(c)
+    val fresh = no >= x.fl.get(c) and genOk
+    val ns = R::held(x.st, c).union(Set(no))
+    val kept = R::keep(ns, if (newest) d else x.dep.get(c))
+    val gone = ns.exists(n => not(kept.contains(n)))
+    val f2 = if (gone and R::lowest(kept) > x.fl.get(c)) R::lowest(kept) else x.fl.get(c)
+    val s1 = R::IDX.mapBy(i => if (R::isPub(x.st.get(i), c) and not(kept.contains(x.st.get(i).key._3))) R::NOOBJ else x.st.get(i))
+    val readers = R::DEVS.filter(y => x.conn.get(y) and R::hasGrant(x.st, c, y))
+    if (not(rStorable(x, m))) Set()
+    else if (not(fresh)) Set(x)
+    else if (d == 0)
+      if (newest)
+        Set({ ...x, st: R::IDX.mapBy(i => if (R::isPub(x.st.get(i), c)) R::NOOBJ else x.st.get(i)), hi: x.hi.set(c, no), dep: x.dep.set(c, 0),
+              fl: x.fl.set(c, no + 1), out: x.out.union(readers.map(y => sndP(c, y))) })
+      else Set(x)
+    else if (R::has(x.st, k)) Set(x)
+    else if (not(kept.contains(no))) Set({ ...x, fl: x.fl.set(c, f2) })
+    else rPlace(x, s1, k, { ...R::NOOBJ, size: z, depth: d, gen: g }, false,
+           if (newest) x.hi.set(c, no) else x.hi, if (newest) x.dep.set(c, d) else x.dep, x.kg, x.fl.set(c, f2))
+  pure def rGrant(x: RS, c: int, r: int, g: int, f: int, n: int, cm: int): Set[RS] =
+    val m = R::src(c)
+    val k = ("g", c, r)
+    val h = R::objAt(x.st, k)
+    val clash = R::IDX.exists(i => R::isGrant(x.st.get(i), c) and x.st.get(i).gen == g and x.st.get(i).com != cm)
+    val drop = g < x.kg.get(c) or (h.on and g == h.gen and f < h.floor)
+    val higher = R::IDX.forall(i => not(R::isGrant(x.st.get(i), c)) or x.st.get(i).gen < g)
+    val raises = f > x.fl.get(c)
+    val up = g > x.kg.get(c)
+    val s0 = R::delKey(x.st, k)
+    val s1 = R::IDX.mapBy(i => if (higher and R::isGrant(s0.get(i), c) and s0.get(i).key != k) R::NOOBJ else s0.get(i))
+    val s2 = R::IDX.mapBy(i =>
+      if (R::isPub(s1.get(i), c) and ((raises and s1.get(i).key._3 < f) or (up and s1.get(i).gen != g))) R::NOOBJ else s1.get(i))
+    val stopped = R::IDX.mapBy(i => if (x.st.get(i).on and R::ofDev(x.st.get(i).key, m)) R::NOOBJ else x.st.get(i))
+    if (not(rStorable(x, m)) or m == r or x.revoked.get(r) or x.proof.get(r)) Set()
+    else if (clash) Set({ ...x, st: stopped, conn: x.conn.set(m, false), proof: x.proof.set(m, true) })
+    else if (drop) Set(x)
+    else rPlace(x, s2, k, { ...R::NOOBJ, size: 1, gen: g, floor: f, nonce: n, com: cm }, false, x.hi, x.dep,
+           x.kg.set(c, if (up) g else x.kg.get(c)), x.fl.set(c, if (raises) f else x.fl.get(c)))
+  pure def rReq(x: RS, m: int, c: int, n: int): Set[RS] =
+    val k = ("q", m, c)
+    if (not(rStorable(x, m)) or m == R::src(c) or x.revoked.get(R::src(c)) or x.proof.get(R::src(c))) Set()
+    else rPlace(x, R::delKey(x.st, k), k, { ...R::NOOBJ, size: 1, nonce: n }, false, x.hi, x.dep, x.kg, x.fl)
+  pure def rJoin(x: RS, m: int, i: int): Set[RS] =
+    val k = ("j", m, i)
+    if (not(rStorable(x, m))) Set()
+    else rPlace(x, R::delKey(x.st, k), k, { ...R::NOOBJ, size: 1 }, true, x.hi, x.dep, x.kg, x.fl)
+  // Serving sends the grants and then the retained publications (R-REL-3,
+  // R-REL-5); a key request answered by a grant with its nonce is deleted.
+  pure def rServe(x: RS, y: int): Set[RS] =
+    val sent = R::CHS.filter(c => R::held(x.st, c) != Set() and (R::src(c) == y or R::hasGrant(x.st, c, y)))
+    val answered = R::CHS.filter(c => if (R::asked(x.st, y, c) and R::hasGrant(x.st, c, y))
+                                        R::objAt(x.st, ("g", c, y)).nonce == R::objAt(x.st, ("q", y, c)).nonce else false)
+    val s2 = R::IDX.mapBy(i => if (x.st.get(i).on and x.st.get(i).key._1 == "q" and x.st.get(i).key._2 == y
+                                   and answered.contains(x.st.get(i).key._3)) R::NOOBJ else x.st.get(i))
+    if (not(x.listed) or not(x.conn.get(y))) Set()
+    else Set({ ...x, st: s2, out: x.out.union(R::CHS.filter(c => R::hasGrant(x.st, c, y)).map(c => sndG(c, y)))
+                                         .union(sent.filter(c => R::src(c) != y).map(c => sndP(c, y))) })
+  pure def rForward(x: RS, l: int, sd: int, dst: int, chunk: bool, ch: int, uns: bool): Set[RS] =
+    val live = ch != 0
+    val linkOk = not(chunk) or (x.strm.get(l) and x.strm.get(dst))
+    val liveOk = not(live) or (l == sd and R::hasGrant(x.st, ch, dst))
+    val unsignedOk = not(uns) or l == sd
+    if (x.listed and x.conn.get(l) and x.conn.get(dst) and l != dst and sd != dst and linkOk and liveOk and unsignedOk
+        and (not(live) or (chunk and R::src(ch) == sd)) and not(uns and chunk))
+      Set({ ...x, out: x.out.union(Set({ k: "f", a: sd, b: dst, chunk: chunk, ch: ch, uns: uns })) })
+    else Set()
+  pure def rRevoke(x: RS, y: int): Set[RS] =
+    if (x.ev >= R::MAX_EV or x.revoked.get(y)) Set()
+    else Set({ ...x, st: R::IDX.mapBy(i => if (x.st.get(i).on and R::ofDev(x.st.get(i).key, y)) R::NOOBJ else x.st.get(i)),
+               conn: x.conn.set(y, false), revoked: x.revoked.set(y, true), ev: x.ev + 1 })
+  pure def rUnlist(x: RS): Set[RS] =
+    if (x.ev >= R::MAX_EV or not(x.listed)) Set()
+    else Set({ ...x, st: R::IDX.mapBy(i => R::NOOBJ), conn: R::DEVS.mapBy(y => false), listed: false, ev: x.ev + 1 })
+  pure def rReboot(x: RS): Set[RS] =
+    if (R::DEVS.exists(y => x.conn.get(y))) Set({ ...x, conn: R::DEVS.mapBy(y => false) }) else Set()
+
+  // ------------------------------------------------- the observation
+  // What the core shows of a relay state: the stored objects with their
+  // header fields (not where they sit or when they arrived), per channel the
+  // highest number, its depth, the highest key generation and the floor,
+  // per device the link, whether it carries streams, revocation and stop,
+  // and whether the relay is listed. What it sent is compared separately.
+  type OObj = { key: (str, int, int), size: int, depth: int, gen: int, floor: int, nonce: int, com: int }
+  type RO = { objs: Set[OObj], hi: int -> int, dep: int -> int, kg: int -> int, fl: int -> int,
+              conn: int -> bool, strm: int -> bool, revoked: int -> bool, proof: int -> bool, listed: bool }
+  type RT = { o: RO, sent: Set[Snd] }
+  pure def oOf(o: R::Obj): OObj = { key: o.key, size: o.size, depth: o.depth, gen: o.gen, floor: o.floor, nonce: o.nonce, com: o.com }
+  pure def rObs(x: RS): RO =
+    { objs: R::IDX.filter(i => x.st.get(i).on).map(i => oOf(x.st.get(i))), hi: x.hi, dep: x.dep, kg: x.kg, fl: x.fl,
+      conn: x.conn, strm: R::DEVS.mapBy(y => x.conn.get(y) and x.strm.get(y)), revoked: x.revoked, proof: x.proof, listed: x.listed }
+  pure def rMatch(x: RS, t: RT): bool = rObs(x) == t.o and t.sent.subseteq(x.out)
+
+  // ------------------------------------------------- the projection
+  // core device -> relay device (DMAP, set by the scenario module); the
+  // relay is the root device r; a's channel is channel 1.
+  val RLY = "r"
+  pure def dm(d: str): int = if (DMAP.keys().contains(d)) DMAP.get(d) else 0
+  pure def chOf(d: str): int = if (d == "a") 1 else 0
+  pure def everIssued(iss: Set[Pp], d: str): bool = iss.exists(p => p.key.dev == d)
+  pure def oPub(x: Pub): OObj =
+    { key: ("p", chOf(x.src.dev), x.no), size: if (x.sk == 2) 2 else 1, depth: x.depth, gen: x.kg, floor: 0, nonce: 0, com: 0 }
+  pure def oGrant(g: Grant): OObj =
+    { key: ("g", chOf(g.src.dev), dm(g.rdr.dev)), size: 1, depth: 0, gen: g.kg, floor: g.floor, nonce: g.ep, com: g.kid }
+  pure def oReq(q: KReq): OObj = { key: ("q", dm(q.rdr.dev), chOf(q.src)), size: 1, depth: 0, gen: 0, floor: 0, nonce: q.ep, com: 0 }
+  pure def oJoin(j: Join): OObj = { key: ("j", dm(j.acc.dev), j.req.ik), size: 1, depth: 0, gen: 0, floor: 0, nonce: 0, com: 0 }
+  // What a frame the relay sent shows: only what it sends as a relay.
+  pure def sndOf(f: Frame): Set[Snd] =
+    val m = f.m
+    val y = dm(f.dst)
+    if (f.src != RLY or y == 0) Set()
+    else if (m.t == "KeyGrant" and m.gr.src.dev != RLY and m.gr.rdr.dev != RLY) Set(sndG(chOf(m.gr.src.dev), y))
+    else if (m.t == "Publication" and m.pub.src.dev != RLY) Set(sndP(chOf(m.pub.src.dev), y))
+    else if ((m.t == "Call" or m.t == "NonceRequest") and m.call.cmdr.dev != RLY and m.call.tgt != RLY)
+      Set({ k: "f", a: dm(m.call.cmdr.dev), b: y, chunk: false, ch: 0, uns: false })
+    else if ((m.t == "Nonce" or m.t == "Reply" or m.t == "Refusal") and m.call.cmdr.dev != RLY and m.call.tgt != RLY)
+      Set({ k: "f", a: dm(m.call.tgt), b: y, chunk: false, ch: 0, uns: m.t != "Reply" })
+    else if (m.t == "CallChunk" and m.ch.id.cmdr.dev != RLY and m.ch.id.tgt != RLY)
+      Set({ k: "f", a: dm(if (m.ch.dir == 1) m.ch.id.cmdr.dev else m.ch.id.tgt), b: y, chunk: true, ch: 0, uns: false })
+    else if (m.t == "ChanChunk" and m.ch.src.dev != RLY)
+      Set({ k: "f", a: dm(m.ch.src.dev), b: y, chunk: true, ch: chOf(m.ch.src.dev), uns: false })
+    else Set()
+  pure def rProjOf(ns: str -> Node, iss: Set[Pp], fresh: Set[Frame]): RT =
+    val n = ns.get(RLY)
+    val w = n.rw.get("a")
+    val gs = n.rg.filter(g => chOf(g.src.dev) != 0 and dm(g.rdr.dev) != 0)
+    val kgMax = gs.fold(w.kg, (a, g) => if (g.kg > a) g.kg else a)
+    pure def cdev(y: int): str = DMAP.keys().fold("", (acc, d) => if (DMAP.get(d) == y) d else acc)
+    { o: { objs: w.ret.map(x => oPub(x)).union(gs.map(g => oGrant(g)))
+                  .union(n.rq.filter(q => dm(q.rdr.dev) != 0 and chOf(q.src) != 0).map(q => oReq(q)))
+                  .union(n.rj.filter(j => dm(j.acc.dev) != 0).map(j => oJoin(j))),
+           hi: R::CHS.mapBy(c => if (c == 1) w.hi else 0), dep: R::CHS.mapBy(c => if (c == 1) w.depth else 0),
+           kg: R::CHS.mapBy(c => if (c == 1) kgMax else 0), fl: R::CHS.mapBy(c => if (c == 1) w.floor else 0),
+           conn: R::DEVS.mapBy(y => cdev(y) != "" and n.links.get(cdev(y)).done),
+           strm: R::DEVS.mapBy(y => cdev(y) != "" and withStreams(n, cdev(y))),
+           revoked: R::DEVS.mapBy(y => cdev(y) != "" and everIssued(iss, cdev(y))
+                                        and not(n.cache.union(Set(n.own)).exists(p => p.key.dev == cdev(y) and validIn(p, n.cp)))),
+           proof: R::DEVS.mapBy(y => cdev(y) != "" and n.stopped.exists(k => k.dev == cdev(y))),
+           listed: isRelay(RLY, n) },
+      sent: fresh.fold(Set(), (acc, f) => acc.union(sndOf(f))) }
+  // The link starts once the relay is a member with the relay right.
+  pure def rSetupOf(ns: str -> Node): bool = isRelay(RLY, ns.get(RLY))
+
+  // ------------------------------------------------- the search
+  pure def b2n(b: bool): int = if (b) 1 else 0
+  pure def rDist(x: RS, t: RT): int =
+    val a = rObs(x)
+    val b = t.o
+    a.objs.exclude(b.objs).size() + b.objs.exclude(a.objs).size() + t.sent.exclude(x.out).size() + b2n(a.listed != b.listed)
+      + R::CHS.fold(0, (s, c) => s + b2n(a.hi.get(c) != b.hi.get(c)) + b2n(a.dep.get(c) != b.dep.get(c)) + b2n(a.kg.get(c) != b.kg.get(c))
+                                   + b2n(a.fl.get(c) != b.fl.get(c)))
+      + R::DEVS.fold(0, (s, y) => s + b2n(a.conn.get(y) != b.conn.get(y)) + b2n(a.strm.get(y) != b.strm.get(y))
+                                    + b2n(a.revoked.get(y) != b.revoked.get(y)) + b2n(a.proof.get(y) != b.proof.get(y)))
+  // The steps worth trying from x toward t: their parameters are read off
+  // what t shows and x does not.
+  pure def rSucc1(x: RS, t: RT): Set[RS] =
+    val a = rObs(x)
+    val newObjs = t.o.objs.exclude(a.objs)
+    val chans = R::CHS.filter(c => a.hi.get(c) != t.o.hi.get(c) or a.fl.get(c) != t.o.fl.get(c) or a.dep.get(c) != t.o.dep.get(c))
+    R::DEVS.fold(Set(), (s, y) => s.union(rHello(x, y, t.o.strm.get(y))).union(rDown(x, y)).union(rServe(x, y)).union(rRevoke(x, y)))
+      .union(rUnlist(x)).union(rReboot(x))
+      .union(newObjs.fold(Set(), (s, o) =>
+        if (o.key._1 == "p") s.union(rPub(x, o.key._2, o.key._3, o.depth, o.size, o.gen))
+        else if (o.key._1 == "g") s.union(rGrant(x, o.key._2, o.key._3, o.gen, o.floor, o.nonce, o.com))
+        else if (o.key._1 == "q") s.union(rReq(x, o.key._2, o.key._3, o.nonce))
+        else s.union(rJoin(x, o.key._2, o.key._3))))
+      .union(chans.fold(Set(), (s, c) => s.union(tuples(R::NOS, R::DEPTHS, R::SIZES, R::GENS).fold(Set(), (u, p) =>
+        u.union(rPub(x, c, p._1, p._2, p._3, p._4))))))
+      // a stop: a grant whose commitment differs from a held one of its generation
+      .union(R::IDX.fold(Set(), (s, i) => if (R::isGrant(x.st.get(i), x.st.get(i).key._2))
+        s.union(rGrant(x, x.st.get(i).key._2, x.st.get(i).key._3, x.st.get(i).gen, x.st.get(i).floor, x.st.get(i).nonce, 3 - x.st.get(i).com))
+        else s))
+      .union(t.sent.exclude(x.out).fold(Set(), (s, f) =>
+        if (f.k == "f") R::DEVS.fold(s, (u, l) => u.union(rForward(x, l, f.a, f.b, f.chunk, f.ch, f.uns))) else s))
+  pure def rToward(xs: Set[RS], t: RT): Set[RS] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = rDist(x, t)
+      if (dx == 0) acc else acc.union(rSucc1(x, t).filter(y => rDist(y, t) < dx))
+    }))
+  pure def rSearch(xs: Set[RS], t: RT): Set[RS] =
+    1.to(L_DEPTH).fold(xs, (s, i) => rToward(s, t)).filter(y => rMatch(y, t))
+
+  // ------------------------------------------------- the monitor
+  // `rBel` holds the relay states that agree with the previous core state
+  // (empty before the link starts); `netPre` the frames present then.
+  var rBel: Set[RS]
+  var netPre: Set[Frame]
+  def rproj: RT = rProjOf(nodes, issued, net.exclude(netPre))
+  def rsetup: bool = rSetupOf(nodes)
+  pure def rNext(b: Set[RS], t: RT): Set[RS] =
+    val b0 = b.map(x => { ...x, out: Set() })
+    if (b0.exists(x => rMatch(x, t))) b0.filter(x => rMatch(x, t)) else rSearch(b0, t)
+  def rStarted: bool = rBel != Set()
+  def rBelNow: Set[RS] =
+    if (rStarted) rNext(rBel, rproj) else if (rsetup) rSearch(Set(rsInit), rproj) else Set()
+  val linkRelay = (not(rStarted) and not(rsetup)) or rBelNow != Set()
+  // whether the monitor failed at an earlier step of a scenario
+  var rMiss: bool
+  val relayAll = not(rMiss) and linkRelay
+  action linkInitAction = all { init, rBel' = Set(), netPre' = Set(), rMiss' = false }
+  action lk(a: bool): bool = all { a, rBel' = { val b = rBelNow if (b == Set()) rBel else b }, netPre' = net, rMiss' = (rMiss or not(linkRelay)) }
+
   run linked =
-    init
-      .then(take("r", { ...I, row: "OpNoBus", op: "createBus" }))
-      .then(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))
-      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
-      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliver("r", "a", "LinkInit"))
-      .then(deliver("a", "r", "LinkReply"))
-      .then(deliverX("a", "r", "Get", 6))
-      .then(deliver("r", "a", "IntroHello"))
-      .then(deliver("r", "a", "BusKeys"))
-      .then(take("a", { ...I, row: "TimeReset" }))
-      .then(deliverX("a", "r", "Get", 4))
-      .then(deliver("r", "a", "SealClaim"))
-      .then(take("a", { ...I, row: "TimeReset" }))
-      .then(deliver("a", "r", "IntroRequest"))
+    linkInitAction
+      .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" })))
+      .then(lk(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true })))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliver("r", "a", "LinkInit")))
+      .then(lk(deliver("a", "r", "LinkReply")))
+      .then(lk(deliverX("a", "r", "Get", 6)))
+      .then(lk(deliver("r", "a", "IntroHello")))
+      .then(lk(deliver("r", "a", "BusKeys")))
+      .then(lk(take("a", { ...I, row: "TimeReset" })))
+      .then(lk(deliverX("a", "r", "Get", 4)))
+      .then(lk(deliver("r", "a", "SealClaim")))
+      .then(lk(take("a", { ...I, row: "TimeReset" })))
+      .then(lk(deliver("a", "r", "IntroRequest")))
       .expect(nodes.get("r").jq.size() == 1 and safety)
-      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 1, s: 1 }, rights: FULL })))
       .expect(nodes.get("r").rop.kind == "admit")
-      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(lk(take("r", { ...I, row: "KeyResult" })))
       .expect(nodes.get("r").cp.no == 2)
-      .then(deliver("r", "a", "Checkpoint"))
+      .then(lk(deliver("r", "a", "Checkpoint")))
       .expect(targets(nodes.get("a")).exists(t => t.no == 2))
-      .then(deliverPage("a", "r", "Get", 0))
-      .then(deliverPage("a", "r", "Get", 1))
-      .then(deliverPage("r", "a", "Page", 0))
-      .then(deliverPage("r", "a", "Page", 1))
+      .then(lk(deliverPage("a", "r", "Get", 0)))
+      .then(lk(deliverPage("a", "r", "Get", 1)))
+      .then(lk(deliverPage("r", "a", "Page", 0)))
+      .then(lk(deliverPage("r", "a", "Page", 1)))
       .expect(nodes.get("a").cp.no == 2)
-      .then(deliver("r", "a", "Passport"))
+      .then(lk(deliver("r", "a", "Passport")))
       .expect(nodes.get("a").bus)
-      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
-      .then(take("a", { ...I, row: "LinkDown", peer: "r" }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
-      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliverCtx("r", "a", "LinkInit", BUSCTX))
-      .then(deliverCtx("a", "r", "LinkReply", BUSCTX))
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
+      .then(lk(take("a", { ...I, row: "LinkDown", peer: "r" })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true })))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliverCtx("r", "a", "LinkInit", BUSCTX)))
+      .then(lk(deliverCtx("a", "r", "LinkReply", BUSCTX)))
       .expect(nodes.get("r").links.get("a").ctx == BUSCTX and nodes.get("a").links.get("r").ctx == BUSCTX)
-      .then(deliverHello("a", "r"))
-      .then(deliverHello("r", "a"))
-      .then(deliverGetKey("a", "r", "r"))
-      .then(deliverPp("r", "a", "r"))
-      .then(deliverHello("r", "a"))
+      .then(lk(deliverHello("a", "r")))
+      .then(lk(deliverHello("r", "a")))
+      .then(lk(deliverGetKey("a", "r", "r")))
+      .then(lk(deliverPp("r", "a", "r")))
+      .then(lk(deliverHello("r", "a")))
       .expect(nodes.get("r").links.get("a").done and nodes.get("a").links.get("r").done)
   run introB =
     linked
-      .then(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))
-      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))
-      .then(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliver("r", "b", "LinkInit"))
-      .then(deliver("b", "r", "LinkReply"))
-      .then(deliverX("b", "r", "Get", 6))
-      .then(deliver("r", "b", "IntroHello"))
-      .then(deliver("r", "b", "BusKeys"))
-      .then(take("b", { ...I, row: "TimeReset" }))
-      .then(deliverX("b", "r", "Get", 4))
-      .then(deliver("r", "b", "SealClaim"))
-      .then(take("b", { ...I, row: "TimeReset" }))
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true })))
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliver("r", "b", "LinkInit")))
+      .then(lk(deliver("b", "r", "LinkReply")))
+      .then(lk(deliverX("b", "r", "Get", 6)))
+      .then(lk(deliver("r", "b", "IntroHello")))
+      .then(lk(deliver("r", "b", "BusKeys")))
+      .then(lk(take("b", { ...I, row: "TimeReset" })))
+      .then(lk(deliverX("b", "r", "Get", 4)))
+      .then(lk(deliver("r", "b", "SealClaim")))
+      .then(lk(take("b", { ...I, row: "TimeReset" })))
   run linked3 =
     introB
-      .then(deliver("b", "r", "IntroRequest"))
+      .then(lk(deliver("b", "r", "IntroRequest")))
       .expect(nodes.get("r").jq.size() == 1)
-      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL - RELAY }))
-      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL - RELAY })))
+      .then(lk(take("r", { ...I, row: "KeyResult" })))
       .expect(nodes.get("r").cp.no == 3)
-      .then(deliverCp("r", "b", 3))
-      .then(deliverGetPg("b", "r", 0, 3)).then(deliverGetPg("b", "r", 1, 3)).then(deliverGetPg("b", "r", 2, 3))
-      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 0)))
-      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 1)))
-      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 2)))
+      .then(lk(deliverCp("r", "b", 3)))
+      .then(lk(deliverGetPg("b", "r", 0, 3))).then(lk(deliverGetPg("b", "r", 1, 3))).then(lk(deliverGetPg("b", "r", 2, 3)))
+      .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 0))))
+      .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 1))))
+      .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 2))))
       .expect(nodes.get("b").cp.no == 3)
-      .then(deliverPp("r", "b", "b"))
+      .then(lk(deliverPp("r", "b", "b")))
       .expect(nodes.get("b").bus)
   action deliverGetClaim(src: str, dst: str, who: str): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Get" and f.m.x == 4 and f.m.key.dev == who)
@@ -102,36 +352,39 @@ module lrel_scen {
   // hellos done, a at checkpoint 3 with b's passport; a and b have no link.
   run relayed =
     linked3
-      .then(take("r", { ...I, row: "LinkDown", peer: "b" }))
-      .then(take("b", { ...I, row: "LinkDown", peer: "r" }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))
-      .then(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliverCtx("r", "b", "LinkInit", BUSCTX))
-      .then(deliverCtx("b", "r", "LinkReply", BUSCTX))
-      .then(deliverHello("b", "r"))
-      .then(deliverHello("r", "b"))
-      .then(deliverGetKey("b", "r", "r"))
-      .then(deliverPp("r", "b", "r"))
-      .then(deliverHello("r", "b"))
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "b" })))
+      .then(lk(take("b", { ...I, row: "LinkDown", peer: "r" })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true })))
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliverCtx("r", "b", "LinkInit", BUSCTX)))
+      .then(lk(deliverCtx("b", "r", "LinkReply", BUSCTX)))
+      .then(lk(deliverHello("b", "r")))
+      .then(lk(deliverHello("r", "b")))
+      .then(lk(deliverGetKey("b", "r", "r")))
+      .then(lk(deliverPp("r", "b", "r")))
+      .then(lk(deliverHello("r", "b")))
       .expect(nodes.get("r").links.get("b").done and nodes.get("b").links.get("r").done)
-      .then(deliverCp("r", "a", 3))
+      .then(lk(deliverCp("r", "a", 3)))
       .expect(nodes.get("a").cp.no == 3)
-      .then(take("a", { ...I, row: "OpMember", op: "learn" }))
-      .then(deliverX("a", "r", "Get", 5))
-      .then(deliverPp("r", "a", "b"))
+      .then(lk(take("a", { ...I, row: "OpMember", op: "learn" })))
+      .then(lk(deliverX("a", "r", "Get", 5)))
+      .then(lk(deliverPp("r", "a", "b")))
       .expect(not(nodes.get("a").links.get("b").up) and isRelay("r", nodes.get("r")))
+
+  // the relay model follows the core up to the base
+  run relayLinkedTest = relayed.expect(relayAll)
 
   // b subscribes to a's channel through r; a's grant for b reaches r.
   run relayGranted =
     relayed
-      .then(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
-      .then(deliver("b", "r", "KeyRequest"))
-      .then(deliver("r", "a", "KeyRequest"))
-      .then(deliverClaim("b", "r", "b"))
-      .then(deliverGetClaim("a", "r", "b"))
-      .then(deliverClaim("r", "a", "b"))
-      .then(deliver("r", "a", "KeyRequest"))
-      .then(deliver("a", "r", "KeyGrant"))
+      .then(lk(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" })))
+      .then(lk(deliver("b", "r", "KeyRequest")))
+      .then(lk(deliver("r", "a", "KeyRequest")))
+      .then(lk(deliverClaim("b", "r", "b")))
+      .then(lk(deliverGetClaim("a", "r", "b")))
+      .then(lk(deliverClaim("r", "a", "b")))
+      .then(lk(deliver("r", "a", "KeyRequest")))
+      .then(lk(deliver("a", "r", "KeyGrant")))
       .expect(nodes.get("r").rg.exists(g => g.rdr.dev == "b"))
 
   // R9 (R-REL-3): a key request is deleted once the relay has forwarded to
@@ -146,17 +399,17 @@ module lrel_scen {
   // relay stays within the member quota of a.
   run r7ChunksCountTest =
     relayed
-      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
-      .then(deliverNo("a", "r", 1))
+      .then(lk(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 })))
+      .then(lk(deliverNo("a", "r", 1)))
       .expect(nodes.get("r").rw.get("a").ret.size() == 1)
-      .then(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
-      .then(deliver("b", "r", "KeyRequest"))
-      .then(deliver("r", "a", "KeyRequest"))
-      .then(deliverClaim("b", "r", "b"))
-      .then(deliverGetClaim("a", "r", "b"))
-      .then(deliverClaim("r", "a", "b"))
-      .then(deliver("r", "a", "KeyRequest"))
-      .then(deliver("a", "r", "KeyGrant"))
+      .then(lk(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" })))
+      .then(lk(deliver("b", "r", "KeyRequest")))
+      .then(lk(deliver("r", "a", "KeyRequest")))
+      .then(lk(deliverClaim("b", "r", "b")))
+      .then(lk(deliverGetClaim("a", "r", "b")))
+      .then(lk(deliverClaim("r", "a", "b")))
+      .then(lk(deliver("r", "a", "KeyRequest")))
+      .then(lk(deliver("a", "r", "KeyGrant")))
       .expect(nodes.get("r").rg.exists(g => g.rdr.dev == "b"))
       .expect(useWithChunks(nodes.get("r"), "a") <= QM)
 
@@ -166,7 +419,7 @@ module lrel_scen {
   // first device key, sends r on a's link a publication of generation 2.
   run r4OtherGenTest =
     relayGranted
-      .then(deliverAdvAs("r", "a", m => m.t == "Publication" and m.pub.kg == 2 and m.pub.no == 1 and m.pub.depth == 1 and not(m.pub.clear)))
+      .then(lk(deliverAdvAs("r", "a", m => m.t == "Publication" and m.pub.kg == 2 and m.pub.no == 1 and m.pub.depth == 1 and not(m.pub.clear))))
       .expect(not(nodes.get("r").rw.get("a").ret.exists(x => x.kg == 2)))
 
   // T6 (R-STR-12, R-REL-5): a holder answers a chunk request only to a
@@ -176,14 +429,14 @@ module lrel_scen {
   // chunk 1 on b's link (b has no relay right and no grant).
   run t6HolderChecksTest =
     relayed
-      .then(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 }))
-      .then(deliverNo("a", "r", 1))
-      .then(deliverChunk("r", "a", "ChunkGet", 1, 1, 0))
-      .then(deliverChunk("r", "a", "ChunkGet", 1, 2, 0))
-      .then(deliverChunk("a", "r", "ChanChunk", 1, 1, 1))
-      .then(deliverChunk("a", "r", "ChanChunk", 1, 2, 1))
+      .then(lk(take("a", { ...I, row: "OpMember", op: "openStored", v: 1 })))
+      .then(lk(deliverNo("a", "r", 1)))
+      .then(lk(deliverChunk("r", "a", "ChunkGet", 1, 1, 0)))
+      .then(lk(deliverChunk("r", "a", "ChunkGet", 1, 2, 0)))
+      .then(lk(deliverChunk("a", "r", "ChanChunk", 1, 1, 1)))
+      .then(lk(deliverChunk("a", "r", "ChanChunk", 1, 2, 1)))
       .expect(nodes.get("r").rck.size() == 2 and not(nodes.get("r").rg.exists(g => g.rdr.dev == "b")))
-      .then(deliverAdvAs("r", "b", m => m.t == "ChunkGet" and m.ch.no == 1))
+      .then(lk(deliverAdvAs("r", "b", m => m.t == "ChunkGet" and m.ch.no == 1)))
       .expect(not(net.exists(f => f.src == "r" and f.dst == "b" and f.m.t == "ChanChunk")))
 }
 
@@ -201,79 +454,329 @@ module lrel4_scen {
 
   val I = NOIN
 
+  val DMAP = Map("a" -> 1, "b" -> 2, "c" -> 3)
+  val L_MAX_ARR = 12
+  val L_DEPTH = 3
+
+  // ------------------------------------------------------------ the relay model
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = QM, BUS_BYTES = QB, MAX_ARR = L_MAX_ARR, MAX_EV = 2, MUTANT = "none") as R from "../relay/relay"
+
+  // What the relay sends, as the link observes it: a grant ("g", channel,
+  // reader), publications of a channel ("p", channel, reader), or a frame
+  // for another device ("f", named sender, destination) with its kind.
+  type Snd = { k: str, a: int, b: int, chunk: bool, ch: int, uns: bool }
+  pure def sndG(c: int, y: int): Snd = { k: "g", a: c, b: y, chunk: false, ch: 0, uns: false }
+  pure def sndP(c: int, y: int): Snd = { k: "p", a: c, b: y, chunk: false, ch: 0, uns: false }
+  // The state of the relay model as a record, with `out`: what the relay
+  // sent in the steps since the last core step (ghost).
+  type RS = {
+    st: R::Store, hi: int -> int, dep: int -> int, kg: int -> int, fl: int -> int, arr: int,
+    conn: int -> bool, strm: int -> bool, revoked: int -> bool, listed: bool, proof: int -> bool, ev: int, out: Set[Snd],
+  }
+  val rsInit: RS = {
+    st: R::IDX.mapBy(i => R::NOOBJ), hi: R::CHS.mapBy(c => 0), dep: R::CHS.mapBy(c => 0), kg: R::CHS.mapBy(c => 0),
+    fl: R::CHS.mapBy(c => 0), arr: 0, conn: R::DEVS.mapBy(x => false), strm: R::DEVS.mapBy(x => false),
+    revoked: R::DEVS.mapBy(x => false), listed: true, proof: R::DEVS.mapBy(x => false), ev: 0, out: Set(),
+  }
+
+  // ------------------------------------------------- the relay steps, restated
+  // Each step of relay.qnt (MUTANT none) as a function of a state: the set
+  // of its successors, empty when it is not enabled. Only objects with a
+  // valid signature from the signer's own link are restated as arriving
+  // (the core drops every other one, and the model stores none of them).
+  // A grant follows the rule decided on 4 Dec (R3): one below the highest
+  // key generation the relay has accepted for the channel is dropped, for
+  // any reader.
+  pure def rStorable(x: RS, m: int): bool = x.listed and x.conn.get(m) and not(x.revoked.get(m)) and not(x.proof.get(m))
+  pure def rPlace(x: RS, s1: R::Store, k: (str, int, int), o: R::Obj, joins: bool, h: int -> int, dp: int -> int,
+                  g: int -> int, f: int -> int): Set[RS] =
+    val d = R::decide(s1, k, o.size, joins)
+    if (x.arr >= R::MAX_ARR) Set()
+    else if (d.ok) Set({ ...x, st: R::putObj(d.s, { ...o, on: true, key: k, arr: x.arr + 1 }), hi: h, dep: dp, kg: g, fl: f, arr: x.arr + 1 })
+    else Set(x)
+  pure def rHello(x: RS, y: int, s: bool): Set[RS] =
+    if (x.listed and not(x.conn.get(y)) and not(x.revoked.get(y)) and not(x.proof.get(y)))
+      Set({ ...x, conn: x.conn.set(y, true), strm: x.strm.set(y, s) })
+    else Set()
+  pure def rDown(x: RS, y: int): Set[RS] = if (x.conn.get(y)) Set({ ...x, conn: x.conn.set(y, false) }) else Set()
+  pure def rPub(x: RS, c: int, no: int, d: int, z: int, g: int): Set[RS] =
+    val m = R::src(c)
+    val k = ("p", c, no)
+    val newest = no > x.hi.get(c)
+    val genOk = x.kg.get(c) == 0 or g == x.kg.get(c)
+    val fresh = no >= x.fl.get(c) and genOk
+    val ns = R::held(x.st, c).union(Set(no))
+    val kept = R::keep(ns, if (newest) d else x.dep.get(c))
+    val gone = ns.exists(n => not(kept.contains(n)))
+    val f2 = if (gone and R::lowest(kept) > x.fl.get(c)) R::lowest(kept) else x.fl.get(c)
+    val s1 = R::IDX.mapBy(i => if (R::isPub(x.st.get(i), c) and not(kept.contains(x.st.get(i).key._3))) R::NOOBJ else x.st.get(i))
+    val readers = R::DEVS.filter(y => x.conn.get(y) and R::hasGrant(x.st, c, y))
+    if (not(rStorable(x, m))) Set()
+    else if (not(fresh)) Set(x)
+    else if (d == 0)
+      if (newest)
+        Set({ ...x, st: R::IDX.mapBy(i => if (R::isPub(x.st.get(i), c)) R::NOOBJ else x.st.get(i)), hi: x.hi.set(c, no), dep: x.dep.set(c, 0),
+              fl: x.fl.set(c, no + 1), out: x.out.union(readers.map(y => sndP(c, y))) })
+      else Set(x)
+    else if (R::has(x.st, k)) Set(x)
+    else if (not(kept.contains(no))) Set({ ...x, fl: x.fl.set(c, f2) })
+    else rPlace(x, s1, k, { ...R::NOOBJ, size: z, depth: d, gen: g }, false,
+           if (newest) x.hi.set(c, no) else x.hi, if (newest) x.dep.set(c, d) else x.dep, x.kg, x.fl.set(c, f2))
+  pure def rGrant(x: RS, c: int, r: int, g: int, f: int, n: int, cm: int): Set[RS] =
+    val m = R::src(c)
+    val k = ("g", c, r)
+    val h = R::objAt(x.st, k)
+    val clash = R::IDX.exists(i => R::isGrant(x.st.get(i), c) and x.st.get(i).gen == g and x.st.get(i).com != cm)
+    val drop = g < x.kg.get(c) or (h.on and g == h.gen and f < h.floor)
+    val higher = R::IDX.forall(i => not(R::isGrant(x.st.get(i), c)) or x.st.get(i).gen < g)
+    val raises = f > x.fl.get(c)
+    val up = g > x.kg.get(c)
+    val s0 = R::delKey(x.st, k)
+    val s1 = R::IDX.mapBy(i => if (higher and R::isGrant(s0.get(i), c) and s0.get(i).key != k) R::NOOBJ else s0.get(i))
+    val s2 = R::IDX.mapBy(i =>
+      if (R::isPub(s1.get(i), c) and ((raises and s1.get(i).key._3 < f) or (up and s1.get(i).gen != g))) R::NOOBJ else s1.get(i))
+    val stopped = R::IDX.mapBy(i => if (x.st.get(i).on and R::ofDev(x.st.get(i).key, m)) R::NOOBJ else x.st.get(i))
+    if (not(rStorable(x, m)) or m == r or x.revoked.get(r) or x.proof.get(r)) Set()
+    else if (clash) Set({ ...x, st: stopped, conn: x.conn.set(m, false), proof: x.proof.set(m, true) })
+    else if (drop) Set(x)
+    else rPlace(x, s2, k, { ...R::NOOBJ, size: 1, gen: g, floor: f, nonce: n, com: cm }, false, x.hi, x.dep,
+           x.kg.set(c, if (up) g else x.kg.get(c)), x.fl.set(c, if (raises) f else x.fl.get(c)))
+  pure def rReq(x: RS, m: int, c: int, n: int): Set[RS] =
+    val k = ("q", m, c)
+    if (not(rStorable(x, m)) or m == R::src(c) or x.revoked.get(R::src(c)) or x.proof.get(R::src(c))) Set()
+    else rPlace(x, R::delKey(x.st, k), k, { ...R::NOOBJ, size: 1, nonce: n }, false, x.hi, x.dep, x.kg, x.fl)
+  pure def rJoin(x: RS, m: int, i: int): Set[RS] =
+    val k = ("j", m, i)
+    if (not(rStorable(x, m))) Set()
+    else rPlace(x, R::delKey(x.st, k), k, { ...R::NOOBJ, size: 1 }, true, x.hi, x.dep, x.kg, x.fl)
+  // Serving sends the grants and then the retained publications (R-REL-3,
+  // R-REL-5); a key request answered by a grant with its nonce is deleted.
+  pure def rServe(x: RS, y: int): Set[RS] =
+    val sent = R::CHS.filter(c => R::held(x.st, c) != Set() and (R::src(c) == y or R::hasGrant(x.st, c, y)))
+    val answered = R::CHS.filter(c => if (R::asked(x.st, y, c) and R::hasGrant(x.st, c, y))
+                                        R::objAt(x.st, ("g", c, y)).nonce == R::objAt(x.st, ("q", y, c)).nonce else false)
+    val s2 = R::IDX.mapBy(i => if (x.st.get(i).on and x.st.get(i).key._1 == "q" and x.st.get(i).key._2 == y
+                                   and answered.contains(x.st.get(i).key._3)) R::NOOBJ else x.st.get(i))
+    if (not(x.listed) or not(x.conn.get(y))) Set()
+    else Set({ ...x, st: s2, out: x.out.union(R::CHS.filter(c => R::hasGrant(x.st, c, y)).map(c => sndG(c, y)))
+                                         .union(sent.filter(c => R::src(c) != y).map(c => sndP(c, y))) })
+  pure def rForward(x: RS, l: int, sd: int, dst: int, chunk: bool, ch: int, uns: bool): Set[RS] =
+    val live = ch != 0
+    val linkOk = not(chunk) or (x.strm.get(l) and x.strm.get(dst))
+    val liveOk = not(live) or (l == sd and R::hasGrant(x.st, ch, dst))
+    val unsignedOk = not(uns) or l == sd
+    if (x.listed and x.conn.get(l) and x.conn.get(dst) and l != dst and sd != dst and linkOk and liveOk and unsignedOk
+        and (not(live) or (chunk and R::src(ch) == sd)) and not(uns and chunk))
+      Set({ ...x, out: x.out.union(Set({ k: "f", a: sd, b: dst, chunk: chunk, ch: ch, uns: uns })) })
+    else Set()
+  pure def rRevoke(x: RS, y: int): Set[RS] =
+    if (x.ev >= R::MAX_EV or x.revoked.get(y)) Set()
+    else Set({ ...x, st: R::IDX.mapBy(i => if (x.st.get(i).on and R::ofDev(x.st.get(i).key, y)) R::NOOBJ else x.st.get(i)),
+               conn: x.conn.set(y, false), revoked: x.revoked.set(y, true), ev: x.ev + 1 })
+  pure def rUnlist(x: RS): Set[RS] =
+    if (x.ev >= R::MAX_EV or not(x.listed)) Set()
+    else Set({ ...x, st: R::IDX.mapBy(i => R::NOOBJ), conn: R::DEVS.mapBy(y => false), listed: false, ev: x.ev + 1 })
+  pure def rReboot(x: RS): Set[RS] =
+    if (R::DEVS.exists(y => x.conn.get(y))) Set({ ...x, conn: R::DEVS.mapBy(y => false) }) else Set()
+
+  // ------------------------------------------------- the observation
+  // What the core shows of a relay state: the stored objects with their
+  // header fields (not where they sit or when they arrived), per channel the
+  // highest number, its depth, the highest key generation and the floor,
+  // per device the link, whether it carries streams, revocation and stop,
+  // and whether the relay is listed. What it sent is compared separately.
+  type OObj = { key: (str, int, int), size: int, depth: int, gen: int, floor: int, nonce: int, com: int }
+  type RO = { objs: Set[OObj], hi: int -> int, dep: int -> int, kg: int -> int, fl: int -> int,
+              conn: int -> bool, strm: int -> bool, revoked: int -> bool, proof: int -> bool, listed: bool }
+  type RT = { o: RO, sent: Set[Snd] }
+  pure def oOf(o: R::Obj): OObj = { key: o.key, size: o.size, depth: o.depth, gen: o.gen, floor: o.floor, nonce: o.nonce, com: o.com }
+  pure def rObs(x: RS): RO =
+    { objs: R::IDX.filter(i => x.st.get(i).on).map(i => oOf(x.st.get(i))), hi: x.hi, dep: x.dep, kg: x.kg, fl: x.fl,
+      conn: x.conn, strm: R::DEVS.mapBy(y => x.conn.get(y) and x.strm.get(y)), revoked: x.revoked, proof: x.proof, listed: x.listed }
+  pure def rMatch(x: RS, t: RT): bool = rObs(x) == t.o and t.sent.subseteq(x.out)
+
+  // ------------------------------------------------- the projection
+  // core device -> relay device (DMAP, set by the scenario module); the
+  // relay is the root device r; a's channel is channel 1.
+  val RLY = "r"
+  pure def dm(d: str): int = if (DMAP.keys().contains(d)) DMAP.get(d) else 0
+  pure def chOf(d: str): int = if (d == "a") 1 else 0
+  pure def everIssued(iss: Set[Pp], d: str): bool = iss.exists(p => p.key.dev == d)
+  pure def oPub(x: Pub): OObj =
+    { key: ("p", chOf(x.src.dev), x.no), size: if (x.sk == 2) 2 else 1, depth: x.depth, gen: x.kg, floor: 0, nonce: 0, com: 0 }
+  pure def oGrant(g: Grant): OObj =
+    { key: ("g", chOf(g.src.dev), dm(g.rdr.dev)), size: 1, depth: 0, gen: g.kg, floor: g.floor, nonce: g.ep, com: g.kid }
+  pure def oReq(q: KReq): OObj = { key: ("q", dm(q.rdr.dev), chOf(q.src)), size: 1, depth: 0, gen: 0, floor: 0, nonce: q.ep, com: 0 }
+  pure def oJoin(j: Join): OObj = { key: ("j", dm(j.acc.dev), j.req.ik), size: 1, depth: 0, gen: 0, floor: 0, nonce: 0, com: 0 }
+  // What a frame the relay sent shows: only what it sends as a relay.
+  pure def sndOf(f: Frame): Set[Snd] =
+    val m = f.m
+    val y = dm(f.dst)
+    if (f.src != RLY or y == 0) Set()
+    else if (m.t == "KeyGrant" and m.gr.src.dev != RLY and m.gr.rdr.dev != RLY) Set(sndG(chOf(m.gr.src.dev), y))
+    else if (m.t == "Publication" and m.pub.src.dev != RLY) Set(sndP(chOf(m.pub.src.dev), y))
+    else if ((m.t == "Call" or m.t == "NonceRequest") and m.call.cmdr.dev != RLY and m.call.tgt != RLY)
+      Set({ k: "f", a: dm(m.call.cmdr.dev), b: y, chunk: false, ch: 0, uns: false })
+    else if ((m.t == "Nonce" or m.t == "Reply" or m.t == "Refusal") and m.call.cmdr.dev != RLY and m.call.tgt != RLY)
+      Set({ k: "f", a: dm(m.call.tgt), b: y, chunk: false, ch: 0, uns: m.t != "Reply" })
+    else if (m.t == "CallChunk" and m.ch.id.cmdr.dev != RLY and m.ch.id.tgt != RLY)
+      Set({ k: "f", a: dm(if (m.ch.dir == 1) m.ch.id.cmdr.dev else m.ch.id.tgt), b: y, chunk: true, ch: 0, uns: false })
+    else if (m.t == "ChanChunk" and m.ch.src.dev != RLY)
+      Set({ k: "f", a: dm(m.ch.src.dev), b: y, chunk: true, ch: chOf(m.ch.src.dev), uns: false })
+    else Set()
+  pure def rProjOf(ns: str -> Node, iss: Set[Pp], fresh: Set[Frame]): RT =
+    val n = ns.get(RLY)
+    val w = n.rw.get("a")
+    val gs = n.rg.filter(g => chOf(g.src.dev) != 0 and dm(g.rdr.dev) != 0)
+    val kgMax = gs.fold(w.kg, (a, g) => if (g.kg > a) g.kg else a)
+    pure def cdev(y: int): str = DMAP.keys().fold("", (acc, d) => if (DMAP.get(d) == y) d else acc)
+    { o: { objs: w.ret.map(x => oPub(x)).union(gs.map(g => oGrant(g)))
+                  .union(n.rq.filter(q => dm(q.rdr.dev) != 0 and chOf(q.src) != 0).map(q => oReq(q)))
+                  .union(n.rj.filter(j => dm(j.acc.dev) != 0).map(j => oJoin(j))),
+           hi: R::CHS.mapBy(c => if (c == 1) w.hi else 0), dep: R::CHS.mapBy(c => if (c == 1) w.depth else 0),
+           kg: R::CHS.mapBy(c => if (c == 1) kgMax else 0), fl: R::CHS.mapBy(c => if (c == 1) w.floor else 0),
+           conn: R::DEVS.mapBy(y => cdev(y) != "" and n.links.get(cdev(y)).done),
+           strm: R::DEVS.mapBy(y => cdev(y) != "" and withStreams(n, cdev(y))),
+           revoked: R::DEVS.mapBy(y => cdev(y) != "" and everIssued(iss, cdev(y))
+                                        and not(n.cache.union(Set(n.own)).exists(p => p.key.dev == cdev(y) and validIn(p, n.cp)))),
+           proof: R::DEVS.mapBy(y => cdev(y) != "" and n.stopped.exists(k => k.dev == cdev(y))),
+           listed: isRelay(RLY, n) },
+      sent: fresh.fold(Set(), (acc, f) => acc.union(sndOf(f))) }
+  // The link starts once the relay is a member with the relay right.
+  pure def rSetupOf(ns: str -> Node): bool = isRelay(RLY, ns.get(RLY))
+
+  // ------------------------------------------------- the search
+  pure def b2n(b: bool): int = if (b) 1 else 0
+  pure def rDist(x: RS, t: RT): int =
+    val a = rObs(x)
+    val b = t.o
+    a.objs.exclude(b.objs).size() + b.objs.exclude(a.objs).size() + t.sent.exclude(x.out).size() + b2n(a.listed != b.listed)
+      + R::CHS.fold(0, (s, c) => s + b2n(a.hi.get(c) != b.hi.get(c)) + b2n(a.dep.get(c) != b.dep.get(c)) + b2n(a.kg.get(c) != b.kg.get(c))
+                                   + b2n(a.fl.get(c) != b.fl.get(c)))
+      + R::DEVS.fold(0, (s, y) => s + b2n(a.conn.get(y) != b.conn.get(y)) + b2n(a.strm.get(y) != b.strm.get(y))
+                                    + b2n(a.revoked.get(y) != b.revoked.get(y)) + b2n(a.proof.get(y) != b.proof.get(y)))
+  // The steps worth trying from x toward t: their parameters are read off
+  // what t shows and x does not.
+  pure def rSucc1(x: RS, t: RT): Set[RS] =
+    val a = rObs(x)
+    val newObjs = t.o.objs.exclude(a.objs)
+    val chans = R::CHS.filter(c => a.hi.get(c) != t.o.hi.get(c) or a.fl.get(c) != t.o.fl.get(c) or a.dep.get(c) != t.o.dep.get(c))
+    R::DEVS.fold(Set(), (s, y) => s.union(rHello(x, y, t.o.strm.get(y))).union(rDown(x, y)).union(rServe(x, y)).union(rRevoke(x, y)))
+      .union(rUnlist(x)).union(rReboot(x))
+      .union(newObjs.fold(Set(), (s, o) =>
+        if (o.key._1 == "p") s.union(rPub(x, o.key._2, o.key._3, o.depth, o.size, o.gen))
+        else if (o.key._1 == "g") s.union(rGrant(x, o.key._2, o.key._3, o.gen, o.floor, o.nonce, o.com))
+        else if (o.key._1 == "q") s.union(rReq(x, o.key._2, o.key._3, o.nonce))
+        else s.union(rJoin(x, o.key._2, o.key._3))))
+      .union(chans.fold(Set(), (s, c) => s.union(tuples(R::NOS, R::DEPTHS, R::SIZES, R::GENS).fold(Set(), (u, p) =>
+        u.union(rPub(x, c, p._1, p._2, p._3, p._4))))))
+      // a stop: a grant whose commitment differs from a held one of its generation
+      .union(R::IDX.fold(Set(), (s, i) => if (R::isGrant(x.st.get(i), x.st.get(i).key._2))
+        s.union(rGrant(x, x.st.get(i).key._2, x.st.get(i).key._3, x.st.get(i).gen, x.st.get(i).floor, x.st.get(i).nonce, 3 - x.st.get(i).com))
+        else s))
+      .union(t.sent.exclude(x.out).fold(Set(), (s, f) =>
+        if (f.k == "f") R::DEVS.fold(s, (u, l) => u.union(rForward(x, l, f.a, f.b, f.chunk, f.ch, f.uns))) else s))
+  pure def rToward(xs: Set[RS], t: RT): Set[RS] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = rDist(x, t)
+      if (dx == 0) acc else acc.union(rSucc1(x, t).filter(y => rDist(y, t) < dx))
+    }))
+  pure def rSearch(xs: Set[RS], t: RT): Set[RS] =
+    1.to(L_DEPTH).fold(xs, (s, i) => rToward(s, t)).filter(y => rMatch(y, t))
+
+  // ------------------------------------------------- the monitor
+  // `rBel` holds the relay states that agree with the previous core state
+  // (empty before the link starts); `netPre` the frames present then.
+  var rBel: Set[RS]
+  var netPre: Set[Frame]
+  def rproj: RT = rProjOf(nodes, issued, net.exclude(netPre))
+  def rsetup: bool = rSetupOf(nodes)
+  pure def rNext(b: Set[RS], t: RT): Set[RS] =
+    val b0 = b.map(x => { ...x, out: Set() })
+    if (b0.exists(x => rMatch(x, t))) b0.filter(x => rMatch(x, t)) else rSearch(b0, t)
+  def rStarted: bool = rBel != Set()
+  def rBelNow: Set[RS] =
+    if (rStarted) rNext(rBel, rproj) else if (rsetup) rSearch(Set(rsInit), rproj) else Set()
+  val linkRelay = (not(rStarted) and not(rsetup)) or rBelNow != Set()
+  // whether the monitor failed at an earlier step of a scenario
+  var rMiss: bool
+  val relayAll = not(rMiss) and linkRelay
+  action linkInitAction = all { init, rBel' = Set(), netPre' = Set(), rMiss' = false }
+  action lk(a: bool): bool = all { a, rBel' = { val b = rBelNow if (b == Set()) rBel else b }, netPre' = net, rMiss' = (rMiss or not(linkRelay)) }
+
   run linked =
-    init
-      .then(take("r", { ...I, row: "OpNoBus", op: "createBus" }))
-      .then(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 }))
-      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
-      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliver("r", "a", "LinkInit"))
-      .then(deliver("a", "r", "LinkReply"))
-      .then(deliverX("a", "r", "Get", 6))
-      .then(deliver("r", "a", "IntroHello"))
-      .then(deliver("r", "a", "BusKeys"))
-      .then(take("a", { ...I, row: "TimeReset" }))
-      .then(deliverX("a", "r", "Get", 4))
-      .then(deliver("r", "a", "SealClaim"))
-      .then(take("a", { ...I, row: "TimeReset" }))
-      .then(deliver("a", "r", "IntroRequest"))
+    linkInitAction
+      .then(lk(take("r", { ...I, row: "OpNoBus", op: "createBus" })))
+      .then(lk(take("a", { ...I, row: "OpNoBus", op: "makeCode", ik: 1 })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 1, s: 1 })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true })))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliver("r", "a", "LinkInit")))
+      .then(lk(deliver("a", "r", "LinkReply")))
+      .then(lk(deliverX("a", "r", "Get", 6)))
+      .then(lk(deliver("r", "a", "IntroHello")))
+      .then(lk(deliver("r", "a", "BusKeys")))
+      .then(lk(take("a", { ...I, row: "TimeReset" })))
+      .then(lk(deliverX("a", "r", "Get", 4)))
+      .then(lk(deliver("r", "a", "SealClaim")))
+      .then(lk(take("a", { ...I, row: "TimeReset" })))
+      .then(lk(deliver("a", "r", "IntroRequest")))
       .expect(nodes.get("r").jq.size() == 1 and safety)
-      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 }))
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 })))
       .expect(nodes.get("r").rop.kind == "admit")
-      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(lk(take("r", { ...I, row: "KeyResult" })))
       .expect(nodes.get("r").cp.no == 2)
-      .then(deliver("r", "a", "Checkpoint"))
+      .then(lk(deliver("r", "a", "Checkpoint")))
       .expect(targets(nodes.get("a")).exists(t => t.no == 2))
-      .then(deliverPage("a", "r", "Get", 0))
-      .then(deliverPage("a", "r", "Get", 1))
-      .then(deliverPage("r", "a", "Page", 0))
-      .then(deliverPage("r", "a", "Page", 1))
+      .then(lk(deliverPage("a", "r", "Get", 0)))
+      .then(lk(deliverPage("a", "r", "Get", 1)))
+      .then(lk(deliverPage("r", "a", "Page", 0)))
+      .then(lk(deliverPage("r", "a", "Page", 1)))
       .expect(nodes.get("a").cp.no == 2)
-      .then(deliver("r", "a", "Passport"))
+      .then(lk(deliver("r", "a", "Passport")))
       .expect(nodes.get("a").bus)
-      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
-      .then(take("a", { ...I, row: "LinkDown", peer: "r" }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true }))
-      .then(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliverCtx("r", "a", "LinkInit", BUSCTX))
-      .then(deliverCtx("a", "r", "LinkReply", BUSCTX))
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
+      .then(lk(take("a", { ...I, row: "LinkDown", peer: "r" })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "a", init: true, streams: true })))
+      .then(lk(take("a", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliverCtx("r", "a", "LinkInit", BUSCTX)))
+      .then(lk(deliverCtx("a", "r", "LinkReply", BUSCTX)))
       .expect(nodes.get("r").links.get("a").ctx == BUSCTX and nodes.get("a").links.get("r").ctx == BUSCTX)
-      .then(deliverHello("a", "r"))
-      .then(deliverHello("r", "a"))
-      .then(deliverGetKey("a", "r", "r"))
-      .then(deliverPp("r", "a", "r"))
-      .then(deliverHello("r", "a"))
+      .then(lk(deliverHello("a", "r")))
+      .then(lk(deliverHello("r", "a")))
+      .then(lk(deliverGetKey("a", "r", "r")))
+      .then(lk(deliverPp("r", "a", "r")))
+      .then(lk(deliverHello("r", "a")))
       .expect(nodes.get("r").links.get("a").done and nodes.get("a").links.get("r").done)
   run introB =
     linked
-      .then(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 }))
-      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true }))
-      .then(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliver("r", "b", "LinkInit"))
-      .then(deliver("b", "r", "LinkReply"))
-      .then(deliverX("b", "r", "Get", 6))
-      .then(deliver("r", "b", "IntroHello"))
-      .then(deliver("r", "b", "BusKeys"))
-      .then(take("b", { ...I, row: "TimeReset" }))
-      .then(deliverX("b", "r", "Get", 4))
-      .then(deliver("r", "b", "SealClaim"))
-      .then(take("b", { ...I, row: "TimeReset" }))
+      .then(lk(take("b", { ...I, row: "OpNoBus", op: "makeCode", ik: 2 })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 2, s: 1 })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "b", init: true, streams: true })))
+      .then(lk(take("b", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliver("r", "b", "LinkInit")))
+      .then(lk(deliver("b", "r", "LinkReply")))
+      .then(lk(deliverX("b", "r", "Get", 6)))
+      .then(lk(deliver("r", "b", "IntroHello")))
+      .then(lk(deliver("r", "b", "BusKeys")))
+      .then(lk(take("b", { ...I, row: "TimeReset" })))
+      .then(lk(deliverX("b", "r", "Get", 4)))
+      .then(lk(deliver("r", "b", "SealClaim")))
+      .then(lk(take("b", { ...I, row: "TimeReset" })))
   run linked3 =
     introB
-      .then(deliver("b", "r", "IntroRequest"))
+      .then(lk(deliver("b", "r", "IntroRequest")))
       .expect(nodes.get("r").jq.size() == 1)
-      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL - RELAY }))
-      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "b", inc: 1, s: 1 }, rights: FULL - RELAY })))
+      .then(lk(take("r", { ...I, row: "KeyResult" })))
       .expect(nodes.get("r").cp.no == 3)
-      .then(deliverCp("r", "b", 3))
-      .then(deliverGetPg("b", "r", 0, 3)).then(deliverGetPg("b", "r", 1, 3)).then(deliverGetPg("b", "r", 2, 3))
-      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 0)))
-      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 1)))
-      .then(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 2)))
+      .then(lk(deliverCp("r", "b", 3)))
+      .then(lk(deliverGetPg("b", "r", 0, 3))).then(lk(deliverGetPg("b", "r", 1, 3))).then(lk(deliverGetPg("b", "r", 2, 3)))
+      .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 0))))
+      .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 1))))
+      .then(lk(deliverPg("r", "b", "Page", pageOf(nodes.get("r").cp, 2))))
       .expect(nodes.get("b").cp.no == 3)
-      .then(deliverPp("r", "b", "b"))
+      .then(lk(deliverPp("r", "b", "b")))
       .expect(nodes.get("b").bus)
   action deliverGetClaim(src: str, dst: str, who: str): bool = {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Get" and f.m.x == 4 and f.m.key.dev == who)
@@ -281,66 +784,66 @@ module lrel4_scen {
   }
   run introC =
     linked3
-      .then(take("c", { ...I, row: "OpNoBus", op: "makeCode", ik: 3 }))
-      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 3, s: 1 }))
-      .then(take("r", { ...I, row: "LinkUp", peer: "c", init: true, streams: true }))
-      .then(take("c", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliver("r", "c", "LinkInit"))
-      .then(deliver("c", "r", "LinkReply"))
-      .then(deliverX("c", "r", "Get", 6))
-      .then(deliver("r", "c", "IntroHello"))
-      .then(deliver("r", "c", "BusKeys"))
-      .then(take("c", { ...I, row: "TimeReset" }))
-      .then(deliverX("c", "r", "Get", 4))
-      .then(deliver("r", "c", "SealClaim"))
-      .then(take("c", { ...I, row: "TimeReset" }))
+      .then(lk(take("c", { ...I, row: "OpNoBus", op: "makeCode", ik: 3 })))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 3, s: 1 })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: "c", init: true, streams: true })))
+      .then(lk(take("c", { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliver("r", "c", "LinkInit")))
+      .then(lk(deliver("c", "r", "LinkReply")))
+      .then(lk(deliverX("c", "r", "Get", 6)))
+      .then(lk(deliver("r", "c", "IntroHello")))
+      .then(lk(deliver("r", "c", "BusKeys")))
+      .then(lk(take("c", { ...I, row: "TimeReset" })))
+      .then(lk(deliverX("c", "r", "Get", 4)))
+      .then(lk(deliver("r", "c", "SealClaim")))
+      .then(lk(take("c", { ...I, row: "TimeReset" })))
   run linked4 =
     introC
-      .then(deliver("c", "r", "IntroRequest"))
+      .then(lk(deliver("c", "r", "IntroRequest")))
       .expect(nodes.get("r").jq.size() == 1)
-      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "c", inc: 1, s: 1 }, rights: FULL - RELAY }))
-      .then(take("r", { ...I, row: "KeyResult" }))
+      .then(lk(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "c", inc: 1, s: 1 }, rights: FULL - RELAY })))
+      .then(lk(take("r", { ...I, row: "KeyResult" })))
       .expect(nodes.get("r").cp.no == 4)
-      .then(deliverCp("r", "c", 4))
-      .then(deliverGetPg("c", "r", 0, 4)).then(deliverGetPg("c", "r", 1, 4)).then(deliverGetPg("c", "r", 2, 4)).then(deliverGetPg("c", "r", 3, 4))
-      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 0)))
-      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 1)))
-      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 2)))
-      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 3)))
+      .then(lk(deliverCp("r", "c", 4)))
+      .then(lk(deliverGetPg("c", "r", 0, 4))).then(lk(deliverGetPg("c", "r", 1, 4))).then(lk(deliverGetPg("c", "r", 2, 4))).then(lk(deliverGetPg("c", "r", 3, 4)))
+      .then(lk(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 0))))
+      .then(lk(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 1))))
+      .then(lk(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 2))))
+      .then(lk(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 3))))
       .expect(nodes.get("c").cp.no == 4)
-      .then(deliverPp("r", "c", "c"))
+      .then(lk(deliverPp("r", "c", "c")))
       .expect(nodes.get("c").bus)
 
   // r and member p relink with the bus context and finish the hello.
   action relinkR(p: str): bool =
-    take("r", { ...I, row: "LinkDown", peer: p })
-      .then(take(p, { ...I, row: "LinkDown", peer: "r" }))
-      .then(take("r", { ...I, row: "LinkUp", peer: p, init: true, streams: true }))
-      .then(take(p, { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
-      .then(deliverCtx("r", p, "LinkInit", BUSCTX))
-      .then(deliverCtx(p, "r", "LinkReply", BUSCTX))
-      .then(deliverHello(p, "r"))
-      .then(deliverHello("r", p))
-      .then(deliverGetKey(p, "r", "r"))
-      .then(deliverPp("r", p, "r"))
-      .then(deliverHello("r", p))
+    lk(take("r", { ...I, row: "LinkDown", peer: p }))
+      .then(lk(take(p, { ...I, row: "LinkDown", peer: "r" })))
+      .then(lk(take("r", { ...I, row: "LinkUp", peer: p, init: true, streams: true })))
+      .then(lk(take(p, { ...I, row: "LinkUp", peer: "r", init: false, streams: true })))
+      .then(lk(deliverCtx("r", p, "LinkInit", BUSCTX)))
+      .then(lk(deliverCtx(p, "r", "LinkReply", BUSCTX)))
+      .then(lk(deliverHello(p, "r")))
+      .then(lk(deliverHello("r", p)))
+      .then(lk(deliverGetKey(p, "r", "r")))
+      .then(lk(deliverPp("r", p, "r")))
+      .then(lk(deliverHello("r", p)))
   // r relays between a and both b and c; a, b and c hold each other's
   // passports through r.
   run relayed4 =
     linked4
-      .then(deliverCp("r", "b", 4))
+      .then(lk(deliverCp("r", "b", 4)))
       .expect(nodes.get("b").cp.no == 4)
       .then(relinkR("b"))
       .then(relinkR("c"))
       .expect(nodes.get("r").links.get("b").done and nodes.get("r").links.get("c").done)
-      .then(deliverCp("r", "a", 3))
-      .then(deliverCp("r", "a", 4))
+      .then(lk(deliverCp("r", "a", 3)))
+      .then(lk(deliverCp("r", "a", 4)))
       .expect(nodes.get("a").cp.no == 4)
-      .then(take("a", { ...I, row: "OpMember", op: "learn" }))
-      .then(deliverGetPpNo("a", "r", 3))
-      .then(deliverGetPpNo("a", "r", 4))
-      .then(deliverPp("r", "a", "b"))
-      .then(deliverPp("r", "a", "c"))
+      .then(lk(take("a", { ...I, row: "OpMember", op: "learn" })))
+      .then(lk(deliverGetPpNo("a", "r", 3)))
+      .then(lk(deliverGetPpNo("a", "r", 4)))
+      .then(lk(deliverPp("r", "a", "b")))
+      .then(lk(deliverPp("r", "a", "c")))
       .expect(nodes.get("a").cache.exists(x => x.key.dev == "b") and nodes.get("a").cache.exists(x => x.key.dev == "c"))
 
   action deliverGetPpNo(src: str, dst: str, no: int): bool = {
@@ -360,6 +863,9 @@ module lrel4_scen {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "KeyGrant" and f.m.gr.rdr.dev == rdr and f.m.gr.kg == kg)
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "KeyGrant", peer: src, m: f.m }) }
   }
+
+  run relayLinked4Test = relayed4.expect(relayAll)
+
   // R3 (Ewok's decision of 4 Dec, R-REL-3): a relay drops a grant whose key
   // generation is below the highest it has seen for the channel, for any
   // reader, so a reader that was not granted the new key is served nothing.
@@ -367,27 +873,27 @@ module lrel4_scen {
   // and grants it to c, which r stores; then b's old grant reaches r.
   run r3LateGrantTest =
     relayed4
-      .then(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
-      .then(deliverReqOf("b", "r", "b"))
-      .then(deliverReqOf("r", "a", "b"))
-      .then(deliverClaim("b", "r", "b"))
-      .then(deliverGetClaim("a", "r", "b"))
-      .then(deliverClaim("r", "a", "b"))
-      .then(deliverReqOf("r", "a", "b"))
+      .then(lk(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" })))
+      .then(lk(deliverReqOf("b", "r", "b")))
+      .then(lk(deliverReqOf("r", "a", "b")))
+      .then(lk(deliverClaim("b", "r", "b")))
+      .then(lk(deliverGetClaim("a", "r", "b")))
+      .then(lk(deliverClaim("r", "a", "b")))
+      .then(lk(deliverReqOf("r", "a", "b")))
       .expect(net.exists(f => f.src == "a" and f.dst == "r" and f.m.t == "KeyGrant" and f.m.gr.rdr.dev == "b" and f.m.gr.kg == 1))
-      .then(take("a", { ...I, row: "OpMember", op: "newKey" }))
-      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .then(lk(take("a", { ...I, row: "OpMember", op: "newKey" })))
+      .then(lk(take("a", { ...I, row: "OpMember", op: "publish", v: 1 })))
       .expect(nodes.get("a").sch.kg == 2)
-      .then(take("c", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
-      .then(deliverReqOf("c", "r", "c"))
-      .then(deliverReqOf("r", "a", "c"))
-      .then(deliverClaim("c", "r", "c"))
-      .then(deliverGetClaim("a", "r", "c"))
-      .then(deliverClaim("r", "a", "c"))
-      .then(deliverReqOf("r", "a", "c"))
-      .then(deliverGrantOf("a", "r", "c", 2))
+      .then(lk(take("c", { ...I, row: "OpMember", op: "subscribe", peer: "a" })))
+      .then(lk(deliverReqOf("c", "r", "c")))
+      .then(lk(deliverReqOf("r", "a", "c")))
+      .then(lk(deliverClaim("c", "r", "c")))
+      .then(lk(deliverGetClaim("a", "r", "c")))
+      .then(lk(deliverClaim("r", "a", "c")))
+      .then(lk(deliverReqOf("r", "a", "c")))
+      .then(lk(deliverGrantOf("a", "r", "c", 2)))
       .expect(nodes.get("r").rg.exists(g => g.rdr.dev == "c" and g.kg == 2))
-      .then(deliverGrantOf("a", "r", "b", 1))
+      .then(lk(deliverGrantOf("a", "r", "b", 1)))
       .expect(not(nodes.get("r").rg.exists(g => g.rdr.dev == "b")))
       .expect(not(net.exists(f => f.src == "r" and f.dst == "b" and f.m.t == "KeyGrant")))
 
@@ -398,22 +904,22 @@ module lrel4_scen {
   // link.
   run r8UnsignedLinkTest =
     relayed4
-      .then(take("c", { ...I, row: "OpMember", op: "learn" }))
-      .then(deliverGetPpNo("c", "r", 2))
-      .then(deliverPp("r", "c", "a"))
+      .then(lk(take("c", { ...I, row: "OpMember", op: "learn" })))
+      .then(lk(deliverGetPpNo("c", "r", 2)))
+      .then(lk(deliverPp("r", "c", "a")))
       .expect(nodes.get("c").cache.exists(x => x.key.dev == "a" and x.cmd.contains("c")))
-      .then(take("c", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
+      .then(lk(take("c", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 })))
       .expect(nodes.get("c").fl.get("a").call.act == 1)
-      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
-      .then(deliverGetClaim("r", "a", "a"))
-      .then(deliverClaim("a", "r", "a"))
-      .then(deliverGetClaim("c", "r", "a"))
-      .then(deliverClaim("r", "c", "a"))
-      .then(deliverCallOf("c", "r", "NonceRequest", "c"))
-      .then(deliverCallOf("r", "a", "NonceRequest", "c"))
+      .then(lk(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 })))
+      .then(lk(deliverGetClaim("r", "a", "a")))
+      .then(lk(deliverClaim("a", "r", "a")))
+      .then(lk(deliverGetClaim("c", "r", "a")))
+      .then(lk(deliverClaim("r", "c", "a")))
+      .then(lk(deliverCallOf("c", "r", "NonceRequest", "c")))
+      .then(lk(deliverCallOf("r", "a", "NonceRequest", "c")))
       .expect(net.exists(f => f.src == "a" and f.dst == "r" and f.m.t == "Nonce" and f.m.call.cmdr.dev == "c"))
       .expect(not(net.exists(f => f.src == "r" and f.dst == "c" and f.m.t == "Nonce")))
-      .then(deliverAdvAs("r", "b", m => m.t == "Nonce" and m.call.cmdr.dev == "c"))
+      .then(lk(deliverAdvAs("r", "b", m => m.t == "Nonce" and m.call.cmdr.dev == "c")))
       .expect(not(net.exists(f => f.src == "r" and f.dst == "c" and f.m.t == "Nonce")))
 }
 

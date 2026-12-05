@@ -11,7 +11,18 @@ The scenarios `linked`, `introB` and `linked3` and the helper
 r holds the relay right (b is admitted without it), b and r are linked with the bus context, a learns
 b's passport, and a and b have no link, so everything between them passes
 r. The adversary holds the first device keys of a and b. The core runs at
-the scenario sizes (member quota 2, bus quota 3).
+the scenario sizes (member quota 2, bus quota 3). A second module adds a
+fourth device c (code 3), which exists only in this file, for the rules
+that need two readers or a third link.
+
+Every step of a scenario goes through the monitor of link_relay_mon.txt:
+the relay steps of relay.qnt restated as functions, the observation of a
+relay state, the projection of the core's relay r (its store, windows,
+links, revocations, stops, and what it sent as a relay in the step), and a
+belief set of relay states searched step by step. What the relay sent is
+compared as a subset: every frame the core's relay sends must be one the
+relay model sends in the matching steps. A grant follows the rule decided
+on 4 Dec (R3).
 Run with --check to verify that the file is up to date.
 """
 
@@ -39,6 +50,8 @@ module lrel_scen {
   val I = NOIN
 
 '''
+
+MON = (HERE / "link_relay_mon.txt").read_text()
 
 TAIL = '''
   // What relay n stores for member m, a stored publication counted with its
@@ -69,6 +82,9 @@ TAIL = '''
       .then(deliverX("a", "r", "Get", 5))
       .then(deliverPp("r", "a", "b"))
       .expect(not(nodes.get("a").links.get("b").up) and isRelay("r", nodes.get("r")))
+
+  // the relay model follows the core up to the base
+  run relayLinkedTest = relayed.expect(relayAll)
 
   // b subscribes to a's channel through r; a's grant for b reaches r.
   run relayGranted =
@@ -187,7 +203,7 @@ module lrel4_scen {
 
   // r and member p relink with the bus context and finish the hello.
   action relinkR(p: str): bool =
-    take("r", { ...I, row: "LinkDown", peer: p })
+    lk(take("r", { ...I, row: "LinkDown", peer: p }))
       .then(take(p, { ...I, row: "LinkDown", peer: "r" }))
       .then(take("r", { ...I, row: "LinkUp", peer: p, init: true, streams: true }))
       .then(take(p, { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
@@ -234,6 +250,9 @@ module lrel4_scen {
     val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "KeyGrant" and f.m.gr.rdr.dev == rdr and f.m.gr.kg == kg)
     all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "KeyGrant", peer: src, m: f.m }) }
   }
+
+  run relayLinked4Test = relayed4.expect(relayAll)
+
   // R3 (Ewok's decision of 4 Dec, R-REL-3): a relay drops a grant whose key
   // generation is below the highest it has seen for the channel, for any
   // reader, so a reader that was not granted the new key is served nothing.
@@ -316,7 +335,31 @@ def generate():
     adm = 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))'
     assert copies.count(adm) == 1
     copies4 = copies.replace(adm, 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 }))')
-    return HEAD + copies + "\n" + TAIL + FOUR.replace("%COPIES%", copies4)
+    mon3 = '  val DMAP = Map("a" -> 1, "b" -> 2)\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
+    mon4 = '  val DMAP = Map("a" -> 1, "b" -> 2, "c" -> 3)\n  val L_MAX_ARR = 12\n  val L_DEPTH = 3\n\n' + MON + "\n"
+    head = HEAD + mon3
+    four = FOUR.replace("%COPIES%", mon4 + copies4)
+    text = head + copies + "\n" + TAIL + four
+    text = text.replace("\n    init\n", "\n    linkInitAction\n")
+    return linked_steps(text)
+
+
+def linked_steps(text):
+    # every step of a run goes through the monitor: the argument of each
+    # .then( is wrapped in lk(...)
+    out, i = [], 0
+    while True:
+        j = text.find(".then(", i)
+        if j < 0:
+            out.append(text[i:])
+            return "".join(out)
+        k, depth = j + 6, 1
+        while depth:
+            depth += {"(": 1, ")": -1}.get(text[k], 0)
+            k += 1
+        arg = linked_steps(text[j + 6:k - 1])
+        out.append(text[i:j] + ".then(" + (arg if arg.startswith(("lk(", "relinkR(")) else "lk(" + arg + ")") + ")")
+        i = k
 
 
 if __name__ == "__main__":

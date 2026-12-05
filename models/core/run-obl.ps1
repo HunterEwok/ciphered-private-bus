@@ -74,6 +74,7 @@ switch ($Mode) {
     "co"         { $Inv = "co$B"; $Step = "bc$B"; $Pre = "coPre"; $Want = "holds" }
     "gap"        { $Inv = "gap$B"; $Want = "holds" }
     "unchanged"  { $Inv = "wit$B"; $Want = "holds" }
+    "progress"   { $Inv = $B; $Step = "bOpCreateBus"; $Len = 0; $Want = "holds" }
     default      { throw "unknown mode $Mode" }
 }
 $fileText = Get-Content (Join-Path $CoreDir $File) -Raw

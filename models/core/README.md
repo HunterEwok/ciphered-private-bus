@@ -207,6 +207,7 @@ each one expects:
 | `start`, `witstart` | from a state where the link has not started, the step starts it in the small model's initial state; such a step exists | HOLDS, WITNESS FOUND |
 | `co` | the core-only properties of the step (calls, relay, streams) | HOLDS |
 | `gap` | the gap property of the streams link | HOLDS |
+| `progress` | A10 through the link, no step: the named input of the stage lowers the measure (below) | HOLDS |
 
 The precondition of the channels, calls, relay and enrollment obligations
 includes the small model's inductive invariant at the link's size
@@ -225,6 +226,30 @@ needs the `obligation`, whose witness is the violation of `unchanged`. A
 `NO WITNESS`, `NEVER ENABLED` or `PRECONDITION EMPTY` is a gap to close with
 a larger instance, never a pass. `make_obl_plan.py` writes the plan for two
 machines.
+
+## No dead ends (A10) through the link
+
+A10 asks that from every reachable state some sequence of inputs completes
+every permitted operation. Each small model proves it as `IndInv implies
+Progress`: in every state a helpful input exists, and its outcome, computed
+by the reaction (a pure function), lowers a rank. The core inherits it per
+helpful input: from every state of the obligation precondition where the
+small model's Progress premise holds, a named core input taken by a named
+node lowers the lexicographic measure (failed nodes involved, the small
+model's rank of the projection, minus the stage of the core path that
+carries the helpful input). A strictly decreasing measure gives the
+sequence, so no fairness is assumed (the method of helpful directions with
+a ranking function, Manna and Pnueli). Each check is one reaction evaluated
+in the state itself (`progress`, length 0), so Apalache, which has no
+`ENABLED`, checks it as an invariant.
+
+Membership (`link_obl_membership.qnt`, `obl_tiny`): a current instance with
+a bus behind the last checkpoint L of its Root is served by the live Root:
+LinkUp at the Root as responder, LinkUp at the node, LinkInit, LinkReply,
+the node's hello below L, the Root's checkpoint L, then while the node
+obtains L its page request and the page (`prog_<device>_<stage>`); a failed
+node of the pair first starts. `progRoot_<device>` checks the core premise
+`cpRootHolds`: a live Root holds the checkpoint L it signed last.
 
 ## Properties of the core alone
 

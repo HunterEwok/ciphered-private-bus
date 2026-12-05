@@ -27,6 +27,10 @@
 #     gap         streams only: the gap property                    [HOLDS]
 #     unchanged   the step leaves the projection unchanged; a       [HOLDS, or VIOLATED
 #                 violation means the branch needs the obligation    = needs it]
+#     progress    A10 through the link (length 0): <branch> is the  [HOLDS]
+#                 name of the check (prog_<device>_<stage> or
+#                 progRoot_<device>); the input of the stage lowers the
+#                 measure (membership only so far)
 # A verdict other than the expected one is reported as such; NOT SHOWN means
 # the check ended without one (see check.log).
 # Tools: node and npm on PATH, JAVA and APALACHE (jar) in the environment.
@@ -78,6 +82,7 @@ case $MODE in
   co)         INV=co$B; STEP=bc$B; PRE=coPre; WANT=holds ;;
   gap)        INV=gap$B; WANT=holds ;;
   unchanged)  INV=wit$B; WANT=holds ;;
+  progress)   INV=$B; STEP=bOpCreateBus; LEN=0; WANT=holds ;;
   *) echo "unknown mode $MODE"; exit 1 ;;
 esac
 # membership: the witness compares the projections (a branch whose

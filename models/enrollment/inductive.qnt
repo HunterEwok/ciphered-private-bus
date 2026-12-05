@@ -11,11 +11,15 @@
 // indInit builds an arbitrary state of the bounded types that satisfies
 // IndInv, so fact 2 starts from every such state, reachable or not.
 module inductive {
+  const I_JOINERS: Set[str]
+  const I_PRESENCE: Set[str]
   const I_MAX_IK: int
   const I_MAX_GEN: int
+  const I_MAX_EP: int
+  const I_KEEP_EP: int
   const I_QJ: int
   const I_MUTANT: str
-  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("k"), MAX_IK = I_MAX_IK, MAX_GEN = I_MAX_GEN, MAX_EP = 2,
+  import enrollment(JOINERS = I_JOINERS, PRESENCE = I_PRESENCE, MAX_IK = I_MAX_IK, MAX_GEN = I_MAX_GEN, MAX_EP = I_MAX_EP, KEEP_EP = I_KEEP_EP,
                     QJ = I_QJ, MUTANT = I_MUTANT).* from "./enrollment"
 
   // ------------------------------------------------------------ bounded types
@@ -58,11 +62,16 @@ module inductive {
   // A waiting request: an honest key's carries what that device signed and
   // was made with its introduction; the adversary's key needs a copy of the
   // introduction; and no entry waits for a key that holds a passport.
-  pure def rqOk(ks: int -> Ik, n: int, p: str -> Pp, q: Q, x: (int, str, str)): bool =
+  pure def rqOk(ks: int -> Ik, n: int, p: str -> Pp, q: Q, x: (int, str, str),
+                s: (str, int, int, int) -> bool, g: int): bool =
     (not(q.on) and q == NOQ) or and {
       q.on, x._1 <= n, not(p.get(x._2).on),
       val k = ks.get(x._1)
-      if (JOINERS.contains(x._2)) q.pres == presOf(x._2) and q.name == x._2 and k.dev == x._2
+      if (JOINERS.contains(x._2)) and {
+        q.pres == presOf(x._2), q.name == x._2, k.dev == x._2,
+        // Rotation preserves opened requests and the record of all sends.
+        EPS.exists(e => s.get((x._2, x._1, g, e))),
+      }
       else k.adv and PRESALL.contains(q.pres) and NAMES.contains(q.name),
     }
   // A passport: issued by the Root, under an introduction that was made;
@@ -86,7 +95,7 @@ module inductive {
     CAK.forall(x => (ca.get(x) == 0 or ca.get(x) == g) and (ca.get(x) != 0 implies (x._1 <= n and ks.get(x._1).kind == "code"))),
     JOINERS.forall(j => devOk(d.get(j), j, ks, n, g, e)),
     SNT.forall(x => s.get(x) implies sentOk(ks, n, g, e, x)),
-    RQK.forall(x => rqOk(ks, n, p, q.get(x), x)),
+    RQK.forall(x => rqOk(ks, n, p, q.get(x), x, s, g)),
     ACCS.forall(a => RQK.filter(x => x._3 == a and q.get(x).on).size() <= QJ),
     KEYS.forall(k => ppOk(ks, n, p.get(k), k)),
     b == Set(), sn.subseteq(TAGS),
@@ -153,7 +162,7 @@ module inductive {
     if (x.mem) 0
     else if (p.get(d).on and x.gen == gen) 1
     else if (x.gen == 0) 6
-    else if (x.ep != ep) 5
+    else if (not(heldEpoch(x.ep))) 5
     else if (not(s.get((d, x.ik, x.gen, x.ep)))) 4
     else if (not(ACCS.exists(a => q.get((x.ik, d, a)).on))) 3
     else 2
@@ -223,19 +232,23 @@ module inductive {
 
 // The size of tiny.
 module tiny_ind {
-  import inductive(I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_JOINERS = Set("j", "k"), I_PRESENCE = Set("k"), I_MAX_EP = 3, I_KEEP_EP = 2, I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "none").* from "./inductive"
 }
 // The agreed size (README).
 module small_ind {
-  import inductive(I_MAX_IK = 4, I_MAX_GEN = 3, I_QJ = 2, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_JOINERS = Set("j", "k"), I_PRESENCE = Set("k"), I_MAX_EP = 3, I_KEEP_EP = 2, I_MAX_IK = 4, I_MAX_GEN = 3, I_QJ = 2, I_MUTANT = "none").* from "./inductive"
 }
 // Probe: a device keeps the first sealing key claim it got and never seals
 // its request again; "IndInv implies Progress" must fail.
 module probe_no_reseal_ind {
-  import inductive(I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "no_reseal").* from "./inductive"
+  import inductive(I_JOINERS = Set("j", "k"), I_PRESENCE = Set("k"), I_MAX_EP = 3, I_KEEP_EP = 2, I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "no_reseal").* from "./inductive"
 }
 // Probe: a full queue drops the new request instead of evicting one of the
 // same member's; "IndInv implies Progress" must fail.
 module probe_evict_new_ind {
-  import inductive(I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "evict_new").* from "./inductive"
+  import inductive(I_JOINERS = Set("j", "k"), I_PRESENCE = Set("k"), I_MAX_EP = 3, I_KEEP_EP = 2, I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "evict_new").* from "./inductive"
+}
+// Probe: receiving an honest replay after key erasure breaks the step monitor.
+module probe_old_epoch_ind {
+  import inductive(I_JOINERS = Set("j", "k"), I_PRESENCE = Set("k"), I_MAX_EP = 3, I_KEEP_EP = 2, I_MAX_IK = 3, I_MAX_GEN = 2, I_QJ = 1, I_MUTANT = "old_epoch").* from "./inductive"
 }

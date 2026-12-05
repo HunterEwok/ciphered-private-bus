@@ -139,6 +139,161 @@ TAIL = '''
 module lrel_scenarios { import lrel_scen(MUT = "none").* from "./link_relay" }
 '''
 
+FOUR = '''
+// Four devices: c is introduced like b (pairing code 3) and admitted
+// without the relay right; r relays between a and both b and c. Only this
+// module has the fourth device.
+module lrel4_scen {
+  const MUT: str
+  import core(DEVICES = Set("r", "a", "b", "c"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a", "b"),
+              ORDER = ["r", "a", "b", "c", "x"], MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              CACHE = 4, MAX_IK = 3, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b", "c"), MAX_N = 3,
+              QM = 2, QB = 4, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 4, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
+
+  val I = NOIN
+
+%COPIES%
+  run introC =
+    linked3
+      .then(take("c", { ...I, row: "OpNoBus", op: "makeCode", ik: 3 }))
+      .then(take("r", { ...I, row: "OpMember", op: "acceptCode", ik: 3, s: 1 }))
+      .then(take("r", { ...I, row: "LinkUp", peer: "c", init: true, streams: true }))
+      .then(take("c", { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliver("r", "c", "LinkInit"))
+      .then(deliver("c", "r", "LinkReply"))
+      .then(deliverX("c", "r", "Get", 6))
+      .then(deliver("r", "c", "IntroHello"))
+      .then(deliver("r", "c", "BusKeys"))
+      .then(take("c", { ...I, row: "TimeReset" }))
+      .then(deliverX("c", "r", "Get", 4))
+      .then(deliver("r", "c", "SealClaim"))
+      .then(take("c", { ...I, row: "TimeReset" }))
+  run linked4 =
+    introC
+      .then(deliver("c", "r", "IntroRequest"))
+      .expect(nodes.get("r").jq.size() == 1)
+      .then(take("r", { ...I, row: "OpRoot", op: "admit", jr: nodes.get("r").jq.fold(NOJR, (a, j) => j), key: { dev: "c", inc: 1, s: 1 }, rights: FULL - RELAY }))
+      .then(take("r", { ...I, row: "KeyResult" }))
+      .expect(nodes.get("r").cp.no == 4)
+      .then(deliverCp("r", "c", 4))
+      .then(deliverGetPg("c", "r", 0, 4)).then(deliverGetPg("c", "r", 1, 4)).then(deliverGetPg("c", "r", 2, 4)).then(deliverGetPg("c", "r", 3, 4))
+      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 0)))
+      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 1)))
+      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 2)))
+      .then(deliverPg("r", "c", "Page", pageOf(nodes.get("r").cp, 3)))
+      .expect(nodes.get("c").cp.no == 4)
+      .then(deliverPp("r", "c", "c"))
+      .expect(nodes.get("c").bus)
+
+  // r and member p relink with the bus context and finish the hello.
+  action relinkR(p: str): bool =
+    take("r", { ...I, row: "LinkDown", peer: p })
+      .then(take(p, { ...I, row: "LinkDown", peer: "r" }))
+      .then(take("r", { ...I, row: "LinkUp", peer: p, init: true, streams: true }))
+      .then(take(p, { ...I, row: "LinkUp", peer: "r", init: false, streams: true }))
+      .then(deliverCtx("r", p, "LinkInit", BUSCTX))
+      .then(deliverCtx(p, "r", "LinkReply", BUSCTX))
+      .then(deliverHello(p, "r"))
+      .then(deliverHello("r", p))
+      .then(deliverGetKey(p, "r", "r"))
+      .then(deliverPp("r", p, "r"))
+      .then(deliverHello("r", p))
+  // r relays between a and both b and c; a, b and c hold each other's
+  // passports through r.
+  run relayed4 =
+    linked4
+      .then(deliverCp("r", "b", 4))
+      .expect(nodes.get("b").cp.no == 4)
+      .then(relinkR("b"))
+      .then(relinkR("c"))
+      .expect(nodes.get("r").links.get("b").done and nodes.get("r").links.get("c").done)
+      .then(deliverCp("r", "a", 3))
+      .then(deliverCp("r", "a", 4))
+      .expect(nodes.get("a").cp.no == 4)
+      .then(take("a", { ...I, row: "OpMember", op: "learn" }))
+      .then(deliverGetPpNo("a", "r", 3))
+      .then(deliverGetPpNo("a", "r", 4))
+      .then(deliverPp("r", "a", "b"))
+      .then(deliverPp("r", "a", "c"))
+      .expect(nodes.get("a").cache.exists(x => x.key.dev == "b") and nodes.get("a").cache.exists(x => x.key.dev == "c"))
+
+  action deliverGetPpNo(src: str, dst: str, no: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "Get" and f.m.x == 5 and f.m.no == no)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "Get", peer: src, m: f.m }) }
+  }
+  // a frame of a call of commander cm
+  action deliverCallOf(src: str, dst: str, t: str, cm: str): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == t and f.m.call.cmdr.dev == cm)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: rowOf(t), peer: src, m: f.m }) }
+  }
+  action deliverReqOf(src: str, dst: str, rdr: str): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "KeyRequest" and f.m.kr.rdr.dev == rdr)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "KeyRequest", peer: src, m: f.m }) }
+  }
+  action deliverGrantOf(src: str, dst: str, rdr: str, kg: int): bool = {
+    val fs = net.filter(f => f.src == src and f.dst == dst and f.m.t == "KeyGrant" and f.m.gr.rdr.dev == rdr and f.m.gr.kg == kg)
+    all { fs != Set(), nondet f = fs.oneOf() take(dst, { ...NOIN, row: "KeyGrant", peer: src, m: f.m }) }
+  }
+  // R3 (Ewok's decision of 4 Dec, R-REL-3): a relay drops a grant whose key
+  // generation is below the highest it has seen for the channel, for any
+  // reader, so a reader that was not granted the new key is served nothing.
+  // a's grant of generation 1 for b is held back; a moves to generation 2
+  // and grants it to c, which r stores; then b's old grant reaches r.
+  run r3LateGrantTest =
+    relayed4
+      .then(take("b", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
+      .then(deliverReqOf("b", "r", "b"))
+      .then(deliverReqOf("r", "a", "b"))
+      .then(deliverClaim("b", "r", "b"))
+      .then(deliverGetClaim("a", "r", "b"))
+      .then(deliverClaim("r", "a", "b"))
+      .then(deliverReqOf("r", "a", "b"))
+      .expect(net.exists(f => f.src == "a" and f.dst == "r" and f.m.t == "KeyGrant" and f.m.gr.rdr.dev == "b" and f.m.gr.kg == 1))
+      .then(take("a", { ...I, row: "OpMember", op: "newKey" }))
+      .then(take("a", { ...I, row: "OpMember", op: "publish", v: 1 }))
+      .expect(nodes.get("a").sch.kg == 2)
+      .then(take("c", { ...I, row: "OpMember", op: "subscribe", peer: "a" }))
+      .then(deliverReqOf("c", "r", "c"))
+      .then(deliverReqOf("r", "a", "c"))
+      .then(deliverClaim("c", "r", "c"))
+      .then(deliverGetClaim("a", "r", "c"))
+      .then(deliverClaim("r", "a", "c"))
+      .then(deliverReqOf("r", "a", "c"))
+      .then(deliverGrantOf("a", "r", "c", 2))
+      .expect(nodes.get("r").rg.exists(g => g.rdr.dev == "c" and g.kg == 2))
+      .then(deliverGrantOf("a", "r", "b", 1))
+      .expect(not(nodes.get("r").rg.exists(g => g.rdr.dev == "b")))
+      .expect(not(net.exists(f => f.src == "r" and f.dst == "b" and f.m.t == "KeyGrant")))
+
+  // R8 (R-REL-8): an unsigned frame (a Nonce answer or a Refusal) is
+  // forwarded only if it arrived on the link of the device it names as its
+  // sender. c calls a through r; a's Nonce answer for c is on its way to r
+  // when the adversary, holding b's first device key, replays it on b's
+  // link.
+  run r8UnsignedLinkTest =
+    relayed4
+      .then(take("c", { ...I, row: "OpMember", op: "learn" }))
+      .then(deliverGetPpNo("c", "r", 2))
+      .then(deliverPp("r", "c", "a"))
+      .expect(nodes.get("c").cache.exists(x => x.key.dev == "a" and x.cmd.contains("c")))
+      .then(take("c", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
+      .expect(nodes.get("c").fl.get("a").call.act == 1)
+      .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1 }))
+      .then(deliverGetClaim("r", "a", "a"))
+      .then(deliverClaim("a", "r", "a"))
+      .then(deliverGetClaim("c", "r", "a"))
+      .then(deliverClaim("r", "c", "a"))
+      .then(deliverCallOf("c", "r", "NonceRequest", "c"))
+      .then(deliverCallOf("r", "a", "NonceRequest", "c"))
+      .expect(net.exists(f => f.src == "a" and f.dst == "r" and f.m.t == "Nonce" and f.m.call.cmdr.dev == "c"))
+      .expect(not(net.exists(f => f.src == "r" and f.dst == "c" and f.m.t == "Nonce")))
+      .then(deliverAdvAs("r", "b", m => m.t == "Nonce" and m.call.cmdr.dev == "c"))
+      .expect(not(net.exists(f => f.src == "r" and f.dst == "c" and f.m.t == "Nonce")))
+}
+
+module lrel4_scenarios { import lrel4_scen(MUT = "none").* from "./link_relay" }
+'''
+
 
 def run_text(s, name):
     start = s.index("  run %s =" % name)
@@ -156,7 +311,12 @@ def generate():
     a = s.index("  action deliverGetClaim(")
     b = s.index("\n  }\n", a) + 4
     parts.append(s[a:b].rstrip("\n"))
-    return HEAD + "\n".join(parts) + "\n" + TAIL
+    copies = "\n".join(parts)
+    # with four devices the owner names a's commanders at admission (v = 1)
+    adm = 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL }))'
+    assert copies.count(adm) == 1
+    copies4 = copies.replace(adm, 'key: { dev: "a", inc: 1, s: 1 }, rights: FULL, v: 1 }))')
+    return HEAD + copies + "\n" + TAIL + FOUR.replace("%COPIES%", copies4)
 
 
 if __name__ == "__main__":

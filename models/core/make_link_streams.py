@@ -57,6 +57,18 @@ TAIL = '''
   // the streams model follows the core up to the stream both ways
   run streamedLinkedTest = streamed.expect(streamsAll)
 
+  // The ends of a link go down in two events. r writes a chunk and its
+  // link goes down; the chunk reaches a, whose link is still up, and a takes
+  // it. The projection counts a stream as open only while the link is up at
+  // both ends, so this change at a is hidden from it (the run states it).
+  run gapHiddenTest =
+    streamed
+      .then(take("r", { ...I, row: "OpMember", op: "write", peer: "a" }))
+      .then(take("r", { ...I, row: "LinkDown", peer: "a" }))
+      .then(deliverChunk("r", "a", "CallChunk", 0, 1, 1))
+      .expect(nodes.get("a").cs.exists(c => c.hiIn == 1))
+      .expect(streamsAll)
+
   // S3 (R-STR-2, R-STR-4, P14): a credit chunk replayed by the network adds
   // nothing; the sender holds only the credit its receiver granted, so an
   // honest sender never writes beyond it. a grants one unit, the network

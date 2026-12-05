@@ -179,10 +179,14 @@ module lstr_scen {
       .union(cLinkDown(x)).union(cLinkNoStreams(x)).union(cUp(x))
       .union(S::PARTIES.fold(Set(), (s, p) => s.union(cReset(x, p))
         .union(Set("halt", "rootChange", "peerInvalid", "reboot").fold(Set(), (u, w) => u.union(cCloseAll(x, p, w))))))
+  // The core's application takes what a stream delivers in the step that
+  // delivers it.
+  pure def cEager(x: CX): CX =
+    { ...x, side: S::TK.mapBy(t => if (x.side.get(t).open) { ...x.side.get(t), held: 0 } else x.side.get(t)) }
   pure def cToward(xs: Set[CX], t: CO): Set[CX] =
     xs.union(xs.fold(Set(), (acc, x) => {
       val dx = cDist(cObs(x), t)
-      if (dx == 0) acc else acc.union(cSucc1(x).filter(y => cDist(cObs(y), t) < dx))
+      if (dx == 0) acc else acc.union(cSucc1(x).map(y => cEager(y)).filter(y => cDist(cObs(y), t) < dx))
     }))
   pure def cSearch(xs: Set[CX], t: CO): Set[CX] = 1.to(L_DEPTH).fold(xs, (s, i) => cToward(s, t)).filter(y => cObs(y) == t)
 
@@ -324,6 +328,68 @@ module lstr_scen {
   pure def fSearch(xs: Set[FX], t: FO): Set[FX] = 1.to(L_FDEPTH).fold(xs, (s, i) => fToward(s, t)).filter(y => fObs(y) == t)
   pure def fSetupOf(ns: str -> Node): bool = isMember("a", ns.get("a")) and isMember(R_HLD, ns.get(R_HLD)) and isMember(R_FRD, ns.get(R_FRD))
 
+  // ======================================================= the fixed orders
+  // The one-step obligations cannot search: from a state x of a part and the
+  // projection t after a core step, the steps of the part are applied in a
+  // fixed order of stages; a stage keeps its input and adds every result of
+  // one step of its kind that brings the observation closer to t (for the
+  // stored part, that does not take it further away: its source and relay
+  // steps change only ghost state on the way). The monitor checks in the
+  // scenarios that each fixed order finds what the search finds.
+  pure def cStage(xs: Set[CX], t: CO, f: (CX) => Set[CX]): Set[CX] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = cDist(cObs(x), t)
+      if (dx == 0) acc else acc.union(f(x).map(y => cEager(y)).filter(y => cDist(cObs(y), t) < dx))
+    }))
+  pure def gCEnv(x: CX): Set[CX] =
+    cLinkDown(x).union(cUp(x)).union(cLinkNoStreams(x))
+      .union(S::PARTIES.fold(Set(), (s, p) => s.union(cReset(x, p))
+        .union(Set("halt", "rootChange", "peerInvalid", "reboot").fold(Set(), (u, w) => u.union(cCloseAll(x, p, w))))))
+  pure def gCCmd(x: CX): Set[CX] =
+    tuples(S::MODES, S::MODES, S::CRS1).fold(Set(), (s, m) => s.union(cCall(x, m._1, m._2, m._3)))
+      .union(S::KS.fold(Set(), (s, k) => s.union(cReply(x, k)).union(cEnd(x, k))))
+  pure def gCTgt(x: CX): Set[CX] = tuples(S::KS, S::SIDS, S::CRS1).fold(Set(), (s, m) => s.union(cTgt(x, m._1, m._2, m._3)))
+  pure def gCSend(x: CX, p: str): Set[CX] =
+    tuples(S::SIDS, S::KINDS, S::CRS1).fold(Set(), (s, m) => s.union(cSend(x, p, m._1, m._2, m._3)).union(cSend(x, p, m._1, m._2, 0)))
+  pure def gCRecv(x: CX, p: str): Set[CX] =
+    S::CK.fold(Set(), (s, ck) => S::SIDS.fold(s, (u, sd) => u.union(cRecv(x, p, sd, ck._1, ck._2, ck._3))))
+  pure def cCanon(x: CX, t: CO): Set[CX] =
+    val s1 = cStage(Set(x), t, y => gCEnv(y))
+    val s2 = cStage(s1, t, y => gCCmd(y))
+    val s3 = cStage(s2, t, y => gCTgt(y))
+    val s4 = S::PARTIES.fold(s3, (xs, p) => cStage(xs, t, y => gCSend(y, p)))
+    S::PARTIES.fold(s4, (xs, p) => cStage(xs, t, y => gCRecv(y, p))).filter(y => cObs(y) == t)
+  pure def cFixedOk(x: CX, t: CO): bool = cObs(x) == t or cCanon(x, t) != Set()
+
+  pure def lEager(y: LX): LX = { val z = lRead(y) if (z == Set()) y else z.fold(y, (a, w) => w) }
+  pure def lStage(xs: Set[LX], t: LO, f: (LX) => Set[LX]): Set[LX] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = lDist(lObs(x), t)
+      if (dx == 0) acc else acc.union(f(x).map(y => lEager(y)).filter(y => lDist(lObs(y), t) < dx))
+    }))
+  pure def lCanon(x: LX, t: LO): Set[LX] =
+    val s1 = lStage(Set(x), t, y => lEnv(y).union(lSrcReboot(y)).union(lRdReboot(y)).union(lMark(y)))
+    val s2 = lStage(s1, t, y => S::DEPTHS.fold(Set(), (s, d) => s.union(lOpenAt(y, d))).union(lSend(y, true)).union(lSend(y, false)))
+    val s3 = lStage(s2, t, y => lAccept(y).union(lLeave(y)))
+    lStage(s3, t, y => lTake(y).union(S::NOS.fold(Set(), (s, n) => s.union(lRecv(y, n)))).union(lClose(y))).filter(y => lObs(y) == t)
+  pure def lFixedOk(x: LX, t: LO): bool = lObs(x) == t or lCanon(x, t) != Set()
+
+  pure def fStage(xs: Set[FX], t: FO, f: (FX) => Set[FX]): Set[FX] =
+    xs.union(xs.fold(Set(), (acc, x) => {
+      val dx = fDist(fObs(x), t)
+      if (dx == 0) acc else acc.union(f(x).filter(y => fDist(fObs(y), t) <= dx))
+    }))
+  pure def fCanon(x: FX, t: FO): Set[FX] =
+    val s1 = S::CHS.fold(Set(x), (xs, n) => fStage(xs, t, y => fMake(y, n)))
+    val s2 = fStage(fStage(s1, t, y => fPublish(y)), t, y => fRelayAccept(y))
+    val s3 = S::CHS.fold(s2, (xs, n) => fStage(fStage(xs, t, y => fRelayAsk(y, n)), t, y => fRelayGet(y, n)))
+    val s4 = fStage(fStage(s3, t, y => fRelayServe(y)), t, y => fStart(y))
+    val s5 = S::CHS.fold(s4, (xs, n) => fStage(fStage(xs, t, y => fAsk(y, n)), t, y => fGet(y, n)))
+    val s6 = S::CHS.fold(s5, (xs, n) => fStage(xs, t, y => fDeliver(y, n)))
+    val s7 = S::CHS.fold(fStage(s6, t, y => fEnd(y)), (xs, n) => fStage(xs, t, y => fLost(y, n)))
+    fStage(s7, t, y => fRelayDrop(y)).filter(y => fObs(y) == t)
+  pure def fFixedOk(x: FX, t: FO): bool = fObs(x) == t or fCanon(x, t) != Set()
+
   // ================================================================ the monitor
   var cBelS: Set[CX]
   var lBel: Set[LX]
@@ -347,11 +413,17 @@ module lstr_scen {
   val linkCallStreams = (cBelS == Set() and not(cSetupOf(nodes))) or cNow != Set()
   val linkLive = (lBel == Set() and not(lSetupOf(nodes))) or lNow != Set()
   val linkStored = (fBel == Set() and not(fSetupOf(nodes))) or fNow != Set()
+  // the fixed orders find a successor from some state of each set
+  val streamsFixed = and {
+    cBelS == Set() or cNow == Set() or cBelS.exists(x => cFixedOk(x, cProjOf(nodes))),
+    lBel == Set() or lNow == Set() or lBel.exists(x => lFixedOk(x, lProjOf(nodes))),
+    fBel == Set() or fNow == Set() or fBel.exists(x => fFixedOk(x, fProjOf(nodes))),
+  }
   // which parts failed at an earlier step of a scenario
   var sMiss: Set[str]
   def missNow: Set[str] =
     sMiss.union(if (linkCallStreams) Set() else Set("call")).union(if (linkLive) Set() else Set("live"))
-         .union(if (linkStored) Set() else Set("stored"))
+         .union(if (linkStored) Set() else Set("stored")).union(if (streamsFixed) Set() else Set("fixed"))
   val streamsAll = missNow == Set()
   action linkInitAction = all { init, cBelS' = Set(), lBel' = Set(), fBel' = Set(), sMiss' = Set() }
   action lk(a: bool): bool = all {
@@ -421,6 +493,18 @@ module lstr_scen {
 
   // the streams model follows the core up to the stream both ways
   run streamedLinkedTest = streamed.expect(streamsAll)
+
+  // The ends of a link go down in two events. r writes a chunk and its
+  // link goes down; the chunk reaches a, whose link is still up, and a takes
+  // it. The projection counts a stream as open only while the link is up at
+  // both ends, so this change at a is hidden from it (the run states it).
+  run gapHiddenTest =
+    streamed
+      .then(lk(take("r", { ...I, row: "OpMember", op: "write", peer: "a" })))
+      .then(lk(take("r", { ...I, row: "LinkDown", peer: "a" })))
+      .then(lk(deliverChunk("r", "a", "CallChunk", 0, 1, 1)))
+      .expect(nodes.get("a").cs.exists(c => c.hiIn == 1))
+      .expect(streamsAll)
 
   // S3 (R-STR-2, R-STR-4, P14): a credit chunk replayed by the network adds
   // nothing; the sender holds only the credit its receiver granted, so an

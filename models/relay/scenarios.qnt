@@ -6,7 +6,7 @@
 
 module scen {
   const MUT: str
-  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, MUTANT = MUT).* from "./relay"
+  import relay(MAX_NO = 3, MAX_GEN = 2, MEMBER_BYTES = 3, BUS_BYTES = 4, MAX_ARR = 12, MAX_EV = 3, STEP_MONITORS = true, MUTANT = MUT).* from "./relay"
 
   val ok = safety
   action linked(streams: bool): bool = init.then(hello(1, streams)).then(hello(2, streams)).then(hello(3, streams))

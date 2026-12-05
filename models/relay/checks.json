@@ -107,6 +107,58 @@
     "progressProbes": [
       "probe_refuse_early_ind",
       "probe_member_no_evict_ind"
+    ],
+    "lemmas": [
+      {
+        "name": "quota_own",
+        "step": "ind_quota_own",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_joins",
+        "step": "ind_quota_joins",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_newest",
+        "step": "ind_quota_newest",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order0",
+        "step": "ind_quota_order0",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order1",
+        "step": "ind_quota_order1",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order2",
+        "step": "ind_quota_order2",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_order3",
+        "step": "ind_quota_order3",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_fair",
+        "step": "ind_quota_fair",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_bus1",
+        "step": "ind_quota_bus1",
+        "invariant": "QuotaLemma"
+      },
+      {
+        "name": "quota_bus2",
+        "step": "ind_quota_bus2",
+        "invariant": "QuotaLemma"
+      }
     ]
   }
 }

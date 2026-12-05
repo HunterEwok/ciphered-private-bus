@@ -153,13 +153,21 @@ order: `restoredCopySignsFirstTest`, `restoredCopyMeetsFirstTest`, `restoredCopy
   `witnessRootChanged`, `witnessBurn`, `witnessObtained` (a target obtained by pages),
   `witnessRevokedHeld`, `witnessMember` (scenario `memberWitnessTest`), `witnessRootStop` (scenario `rootStopWitnessTest`),
   `witnessCpHalt` (a halt by rule 10', scenario `cpHaltWitnessTest`).
-- [`inductive.qnt`](inductive.qnt): the inductive invariant without the thief, three obligations,
-  the step split into its branches (`ind_<branch>`, one job each); the thief's branches and rule 0
-  are checked to have no transition from it. `Progress` follows from it; its probe `page_lost`
-  violates it, and the probes `no_complete` and `equal_wait` break the invariant after one
-  delivery of a checkpoint (`stepProbes` in `checks.json`).
-- `convergence` (A7) and the instances with the thief are checked by the simulator and by TLC
-  only; the inductive invariant does not include them.
+- [`inductive.qnt`](inductive.qnt): the inductive invariant, three obligations, the step split
+  into its branches (`ind_<branch>`, one job each).
+  - Without the thief (`tiny_ind`, `small_ind`): the thief's branches and rule 0 are checked to
+    have no transition from it. `Progress` follows from it; its probe `page_lost` violates it, and
+    the probes `no_complete` and `equal_wait` break the invariant after one delivery of a
+    checkpoint (`stepProbes` in `checks.json`).
+  - With the thief (`thief_ind` at the size of `thief`, `thief_small_ind` at the size of
+    `thief_small`; `inductive.thief` in `checks.json`): every branch is in the proof, the
+    thief's own, the deliveries of its checkpoints, pages and passports, and rule 0 at the Root.
+    The invariant adds the thief's pool, nodes that hold or target one of its checkpoints, halts
+    by rule 10', and a Root stopped by rule 0 with at most its proof checkpoint. A10 is not
+    claimed under the thief, since protection against a compromised root is a non-goal; there
+    `Progress` holds trivially.
+- `convergence` (A7) is checked by the simulator only and is not part of the inductive
+  invariant; with the thief it is not claimed (N4).
 - State: every checkpoint record exists once, in the honest history or in the thief's pool; a
   node stores only the numbers of its checkpoint and target and where each lives (`cno`, `cf`, `ck`,
   `tno`, `tf`, `tk`), and reads the records through `view`. The inductive invariant therefore

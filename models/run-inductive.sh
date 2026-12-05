@@ -57,9 +57,12 @@ say() { echo "$*" | tee -a "$LOG"; }
 mapfile -t LIST < <(node -e '
   const c = require(process.argv[1]).inductive, m = process.argv[2], o = [];
   o.push(["init", m, "modelInit", "modelStep", "IndInv", 0, "holds"]);
-  for (const s of c.steps) o.push([s.replace(/^step/, ""), m, "indInit", "ind_" + s, "IndInv", 1, "holds"]);
+  // an instance with the thief (inductive.thief.instances) takes every
+  // branch from inductive.thief.steps and has no disabled branch
+  const th = c.thief && c.thief.instances.includes(m);
+  for (const s of th ? c.thief.steps : c.steps) o.push([s.replace(/^step/, ""), m, "indInit", "ind_" + s, "IndInv", 1, "holds"]);
   for (const l of c.lemmas || []) o.push([l.name, m, "indInit", l.step, l.invariant, 1, "holds"]);
-  for (const s of c.disabledSteps || []) o.push([s.replace(/^step/, ""), m, "indInit", "ind_" + s, "IndInv", 1, "disabled"]);
+  for (const s of th ? [] : c.disabledSteps || []) o.push([s.replace(/^step/, ""), m, "indInit", "ind_" + s, "IndInv", 1, "disabled"]);
   o.push(["safety", m, "indInit", "modelStep", "modelSafety", 0, "holds"]);
   o.push(["Progress", m, "indInit", "modelStep", "Progress", 0, "holds"]);
   for (const p of c.progressProbes || []) o.push([p, p, "indInit", "modelStep", "Progress", 0, "violated"]);

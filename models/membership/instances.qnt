@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 //
 // Instances of the membership model. The sizes are argued by roles in
-// README.md. `tiny` is for the simulator and TLC, `small` is the size of the
+// README.md. `tiny` is for the simulator, `small` is the size of the
 // inductive proof, `thief` adds the thief of the root key of generation 1
 // and `thief_small` the thief of the root key of generation 2 (safety, A8,
 // P8, P5; not A10). Each `probe_*` holds one deliberate defect and must

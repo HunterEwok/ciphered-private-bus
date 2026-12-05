@@ -264,6 +264,16 @@ relay without the relay right holds nothing and has no link; and a channel holds
 publications as its governing depth, none above its newest number, none below its floor and, once it
 holds a grant, none of another generation.
 
+The eviction monitors of the quota step (`evictsOnlyOwn`, `joinsOnly`, `fairShare`, `evictOrder`,
+`newestKept`) are proved as a lemma, not inside the step. The inductive instance sets
+`STEP_MONITORS = false`. Every other monitor stays in the step. The lemma is ten parts of `evictPart`,
+whose union is `evictBad`. Each part `ind_quota_<part>` shows, for every store of `IndInv` and every key
+it does not hold, that the quota step `decide` does not violate that part. `ind_remove` shows that a
+store of `IndInv` with any one entry removed is again a store of `IndInv`. That covers every store a
+quota step starts from: the current one with its predecessor, publications below a floor or older
+generations removed. Each part has a witness (`lemmaProbes` in `checks.json`): a mutant of the quota
+step for which that part fails.
+
 `Progress` (A10): an object of a member that may store, whose own limit leaves room for it once the
 member phase has evicted what it may evict (for a join request, the member's other objects leave room
 for it), and whose member stays within its equal share of the bus even at its limit, is stored,

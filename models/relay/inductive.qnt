@@ -110,6 +110,14 @@ module inductive {
   action ind_quota_order3 = quotaStep("order3")
   action ind_quota_newest = quotaStep("newest")
   val QuotaLemma = not(broken.contains("quota"))
+  // The premise of the lemma, checked: removing any one entry from a store
+  // of IndInv gives a store of IndInv, so every store a quota step starts
+  // from (the current one with a predecessor, publications below a floor or
+  // older generations removed, one entry at a time) is one the lemma covers.
+  action ind_remove = {
+    nondet i = IDX.oneOf()
+    commit(st.set(i, NOOBJ), hi, dep, kg, fl, arr, conn, strm, revoked, listed, proof, ev, Set(), Set())
+  }
 
   action modelInit = init
   action modelStep = step
@@ -200,3 +208,18 @@ module tiny_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "none
 module small_ind { import inductive(I_MAX_ARR = 12, I_MAX_EV = 3, I_MUTANT = "none").* from "./inductive" }
 module probe_refuse_early_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "refuse_early").* from "./inductive" }
 module probe_member_no_evict_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "member_no_evict").* from "./inductive" }
+// Witness of the quota lemma: the mutant evict_other breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_evict_other_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_other").* from "./inductive" }
+// Witness of the quota lemma: the mutant join_evicts_any breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_join_evicts_any_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "join_evicts_any").* from "./inductive" }
+// Witness of the quota lemma: the mutant late_evicts breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_late_evicts_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "late_evicts").* from "./inductive" }
+// Witness of the quota lemma: the mutant evict_by_arrival breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_evict_by_arrival_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "evict_by_arrival").* from "./inductive" }
+// Witness of the quota lemma: the mutant unfair breaks the quota step, and its
+// lemma part must fail (checks.json lemmaProbes).
+module probe_unfair_ind { import inductive(I_MAX_ARR = 8, I_MAX_EV = 2, I_MUTANT = "unfair").* from "./inductive" }

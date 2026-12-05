@@ -63,6 +63,7 @@ mapfile -t LIST < <(node -e '
   o.push(["safety", m, "indInit", "modelStep", "modelSafety", 0, "holds"]);
   o.push(["Progress", m, "indInit", "modelStep", "Progress", 0, "holds"]);
   for (const p of c.progressProbes || []) o.push([p, p, "indInit", "modelStep", "Progress", 0, "violated"]);
+  for (const p of c.lemmaProbes || []) o.push([p.name, p.probe, "indInit", p.step, p.invariant, 1, "violated"]);
   for (const p of c.stepProbes || []) o.push([p.probe, p.probe, "indInit", "ind_" + p.step, "IndInv", 1, "violated"]);
   for (const j of o) console.log(j.join("|"));' "$M/checks.json" "$MAIN") || exit 1
 

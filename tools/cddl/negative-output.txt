@@ -1,6 +1,8 @@
 Passport, 129 permits                    encoder refused
 Get root change with device              rejected
-Get passport by number 0                 rejected
+Get passport by slot 0                   rejected
+Get passport by slot 32769               rejected
+Get page hashes without a root           rejected
 Command lossy from the target with credit rejected
 Command ordered from the target without credit rejected
 Command with one mode                    rejected
@@ -21,6 +23,8 @@ Unknown critical field 10 in Hello       rejected
 Extension field 300 in Hello             accepted
 HaltProof kind 6 with a P-256 signature  rejected
 HaltProof with an extension field        rejected
+HaltProof of two passports               rejected
+HaltProof with a path of 16 hashes       rejected
 Device identifier of 16 bytes            rejected
 DeviceProof claim with content hash      rejected
 gen 0                                    rejected
@@ -34,22 +38,31 @@ PubContent with a stream key             rejected
 PubContent stream secret 31 bytes        rejected
 Checkpoint with 33 invitations           rejected
 Checkpoint with empty invitations        rejected
-Checkpoint with 129 pages                encoder refused
-Checkpoint without pages                 rejected
-Checkpoint with a bitmap                 rejected
-Page of 8193 bytes                       rejected
+Checkpoint with slot count 0             rejected
+Checkpoint with slot count 32769         rejected
+Checkpoint without a table root          rejected
+Checkpoint with two changes              rejected
+Checkpoint with an entry of 39 bytes     rejected
+Checkpoint with a list of pages          rejected
+Page of 5121 bytes                       rejected
+Empty page                               rejected
+PageList of 8193 bytes                   rejected
+PageList with an extension field         rejected
 Page with an extension field             rejected
 Get page without an identifier           rejected
 Checkpoint with a root device            rejected
 JoinRequest without a request            rejected
 RootChange with algorithm 16             rejected
 Passport with unknown key algorithm      rejected
-Passport with an ML-DSA key of 1311 bytes rejected
-Passport with an SLH root signature      rejected
+Passport with an ML-DSA key of 1951 bytes rejected
+Passport with a Root signature           rejected
+Passport with rights                     rejected
+Passport with version 0                  rejected
+Passport with slot 0                     rejected
 RootChange naming an SLH root key        rejected
 RootChange with algorithm 4 of 4096 bytes rejected
 Auth with an SLH signature               rejected
-Auth with a signature of 2419 bytes      rejected
+Auth with a signature of 3308 bytes      rejected
 BusKeys with an SLH first root key       rejected
 IntroRequest enc 1479 bytes              rejected
 IntroAbort code 4                        rejected

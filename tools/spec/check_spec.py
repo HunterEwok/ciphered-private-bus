@@ -141,7 +141,7 @@ for name, text in DOCS.items():
 
 # ---- 7: sizes ---------------------------------------------------------------
 produced = set()
-for m in re.finditer(r"^.{30}\s+(\d+)\s+(\d+|same)\s+\d+\s+\d+\s+\d+\s+ok$", SIZES, re.M):
+for m in re.finditer(r"^.{30}\s+(\d+)\s+(\d+|same)\s+\d+\s+\d+\s+\d+\s+(?:\d+|same)\s+ok$", SIZES, re.M):
     produced |= {m.group(1), m.group(2)}
 produced.discard("same")
 produced |= set(re.findall(r"largest record (\d+)", SIZES))
@@ -158,7 +158,7 @@ def table_after(text, heading):
     return rows
 
 
-for heading in ("## C.2. Largest Instances", "have one size:"):
+for heading in ("## C.2. Largest Instances", "counted against the smaller frame, 16384 bytes:"):
     for row in table_after(APPC, heading)[2:]:
         cells = [c.strip() for c in row.strip("|").split("|")]
         for cell in cells[1:3]:

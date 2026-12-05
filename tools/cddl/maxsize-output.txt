@@ -1,42 +1,44 @@
-object                         classical post-quantum depth items   room  schema
-Passport                            7120        14330     4   128   2054  ok
-Checkpoint                          5581         7938     3   128   8446  ok
-RootChange                          8015         9263     3     3   7121  ok
-Call                                5506         7863     2     9   8521  ok
-SealClaim                           1379         3736     3     5  12648  ok
-JoinRequest                         1828        15000     2     5   1384  ok
-IntroHello                           116         2474     2     2  13910  ok
-IntroRequest                        1675        12490     3     5   3894  ok
-KeyRequest                           227         2585     2     7  13799  ok
-KeyGrant                            1456         3813     2    11  12571  ok
-Publication                         4469         8074     3    11   8310  ok
-Auth                                  70         2427     1     2  13957  ok
-BusKeys                              181         1429     2     5  14955  ok
-HaltProof(Passport)                  260         4974     1     7  11410  ok
-HaltProof(Checkpoint)                260         4974     1     7  11410  ok
-DeviceProof(Publication)             749         9209     2     9   7175  ok
-DeviceProof(KeyGrant)                707         6669     2     9   9715  ok
-DeviceProof(Chunk)                   746        10314     2    12   6070  ok
-DeviceProof(SealClaim)              2827         8789     2     7   7595  ok
-Refusal                             1522         3879     1     7  12505  ok
-IntroSealed (plaintext)              342         7552     2     5   8832  ok
-RootChange, unknown algorithm      12047         same     3     3   4337  ok
-LinkInit                            1225         same     2     2  15159  ok
-LinkReply                           1127         same     1     2  15257  ok
-Hello                                562         same     2   128  15822  ok
-Get                                   40         same     1     3  16344  ok
-Page                                8199         same     1     2   8185  ok
-NotFound                              74         same     1     6  16310  ok
-RelayRefusal                          40         same     1     3  16344  ok
-HaltProof(RootChange)              15840         same     1     7    544  ok
-ChunkGet                              72         same     1     5  16312  ok
-NonceRequest                         109         same     1     4  16275  ok
-Nonce                                127         same     1     5  16257  ok
-Reply                               4559         same     1     6  11825  ok
-IntroAbort                             6         same     1     2  16378  ok
-PubContent (plaintext)              4144         same     1     4  12240  ok
-Command (plaintext)                 4114         same     1     5  12270  ok
-ReplyPlain (plaintext)              4395         same     1     6  11989  ok
+object                         classical post-quantum depth items   room room pq  schema
+Passport                            7053        14075     3   128   9331   18692  ok
+Checkpoint                          1341         4587     3    32  15043   28180  ok
+RootChange                          8015         9903     3     3   8369   22864  ok
+Call                                5506         8752     2     9  10878   24015  ok
+SealClaim                           1379         4625     3     5  15005   28142  ok
+JoinRequest                         1828        20476     2     5  14556   12291  ok
+IntroHello                           116         3363     2     2  16268   29404  ok
+IntroRequest                        1675        17077     3     5  14709   15690  ok
+KeyRequest                           227         3474     2     7  16157   29293  ok
+KeyGrant                            1456         4702     2    11  14928   28065  ok
+Publication                         4469         9603     3    11  11915   23164  ok
+Auth                                  70         3316     1     2  16314   29451  ok
+BusKeys                              181         2069     2     5  16203   30698  ok
+HaltProof(Checkpoint)               3741        10233     2     6  12643   22534  ok
+DeviceProof(Publication)             749        12907     2     9  15635   19860  ok
+DeviceProof(KeyGrant)                707         9087     2     9  15677   23680  ok
+DeviceProof(Chunk)                   746        14261     2    12  15638   18506  ok
+DeviceProof(SealClaim)              2827        11207     2     7  13557   21560  ok
+Refusal                             1522         4768     1     7  14862   27999  ok
+IntroSealed (plaintext)              342        10610     2     5  16042   22157  ok
+RootChange, unknown algorithm      12047         same     3     3   4337    same  ok
+LinkInit                            1225         same     2     2  15159    same  ok
+LinkReply                           1127         same     1     2  15257    same  ok
+Hello                                562         same     2   128  15822    same  ok
+Get                                   40         same     1     3  16344    same  ok
+Page                                5127         same     1     2  11257    same  ok
+PageList                            8199         same     1     2   8185    same  ok
+NotFound                              74         same     1     6  16310    same  ok
+RelayRefusal                          40         same     1     3  16344    same  ok
+HaltProof(RootChange)              15840         same     1     7    544    same  ok
+ChunkGet                              72         same     1     5  16312    same  ok
+NonceRequest                         109         same     1     4  16275    same  ok
+Nonce                                127         same     1     5  16257    same  ok
+Reply                               4559         same     1     6  11825    same  ok
+IntroAbort                             6         same     1     2  16378    same  ok
+PubContent (plaintext)              4144         same     1     4  12240    same  ok
+Command (plaintext)                 4114         same     1     5  12270    same  ok
+ReplyPlain (plaintext)              4395         same     1     6  11989    same  ok
 
-Tightest with extension fields: JoinRequest, 15000 + 2 x 512 = 16024 bytes, 360 bytes of the frame left
-Link record: 26 bytes around the frame body; largest record 16410 bytes
+Tightest with extension fields, classical: RootChange, unknown algorithm, 12047 + 1 x 512 = 12559 bytes, 3825 bytes of the 16384-byte frame left
+Link record, classical: 26 bytes around the frame body; largest record 16410 bytes
+Tightest with extension fields, post-quantum: JoinRequest, 20476 + 2 x 512 = 21500 bytes, 11267 bytes of the 32767-byte frame left
+Link record, post-quantum: 26 bytes around the frame body; largest record 32793 bytes

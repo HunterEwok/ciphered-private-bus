@@ -8,7 +8,7 @@
 module lscen {
   const MUT: str
   import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
-              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 3, KEEP_EP = 2,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = false).* from "./core"
   import membership(DEVICES = Set("r1", "r2", "a1", "a2", "b1", "b2"), ADV = "x", ROOT1 = "r1", ROOTS = Set("a1", "a2", "r1", "r2"), MAX_GEN = 3, MAX_NO = 6,
                     SLOTS = 4, PAGE = 1, MAX_VER = 7, TK = 4, THIEF = true, THIEF_GEN = 1,
@@ -904,6 +904,7 @@ module lscen {
       .then(lk(deliverX("r", "a", "Get", 4))).expect(linkOk)
       .then(lk(deliverClaim("a", "r", "a"))).expect(linkOk)
       .then(lk(take("a", { ...I, row: "TimeRotate" }))).expect(linkOk)
+      .then(lk(take("a", { ...I, row: "TimeRotate" }))).expect(linkOk)
       .then(lk(deliver("r", "a", "NonceRequest"))).expect(linkOk)
       .then(lk(deliver("a", "r", "Nonce"))).expect(linkOk)
       .then(lk(deliver("r", "a", "Call"))).expect(linkOk)
@@ -1142,10 +1143,11 @@ module lscen {
       .then(lk(deliverX("b", "r", "Get", 4))).expect(linkOk)
       .then(lk(deliver("r", "b", "SealClaim"))).expect(linkOk)
       .then(lk(take("b", { ...I, row: "TimeReset" }))).expect(linkOk)
-  // R-KEY-4: the root device rotates its sealing epoch (one kept) before
-  // b's request, sealed to the erased epoch, arrives: it is not taken
+  // R-KEY-4: the root device rotates its sealing epoch twice (two kept)
+  // before b's request, sealed to the erased epoch, arrives: it is not taken
   run erasedEpoch =
     introB
+      .then(lk(take("r", { ...I, row: "TimeRotate" }))).expect(linkOk)
       .then(lk(take("r", { ...I, row: "TimeRotate" }))).expect(linkOk)
       .then(lk(deliver("b", "r", "IntroRequest"))).expect(linkOk)
   run erasedEpochTest = erasedEpoch.expect(nodes.get("r").jq == Set())

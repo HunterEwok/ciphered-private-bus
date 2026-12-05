@@ -619,7 +619,7 @@ module ch_self {
   import channels(DEVICES = Set("r", "b"), NO_READ = Set("r", "b"), MAX_RCH = 2, LATE = Set("r", "b"), MAX_KID = 2, MAX_NO = 3,
                   MAX_DEPTH = 2, BLOCK = 1, MAX_REQ = 2, MUTANT = "none").* from "../channels/channels"
   import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 3, L_KEEP_EP = 2,
              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
              L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 2, C_MAX_REQ = 2, C_OPEN = true, C_DEPTH = 1) as L from "./link_channels"
@@ -635,7 +635,7 @@ module ch_self {
 
 module link_ch_scen {
   import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 3, L_KEEP_EP = 2,
              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
              L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = true, C_DEPTH = 4).* from "./link_channels"
@@ -643,7 +643,7 @@ module link_ch_scen {
 
 module link_ch_scen_probe_no_window {
   import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 3, L_KEEP_EP = 2,
              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "no_window",
              L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = true, C_DEPTH = 4).* from "./link_channels"
@@ -651,7 +651,7 @@ module link_ch_scen_probe_no_window {
 
 module link_ch_scen_depth2 {
   import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 3, L_KEEP_EP = 2,
              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
              L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = false, C_DEPTH = 2).* from "./link_channels"
@@ -659,7 +659,7 @@ module link_ch_scen_depth2 {
 
 module link_ch_scen_cfg {
   import lch(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set(), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 2, L_KEEP_EP = 1,
+             L_MAX_GEN = 1, L_MAX_PP = 4, L_MAX_CP = 4, L_PAGE = 2, L_MAX_INC = 1, L_MAX_EP = 3, L_KEEP_EP = 2,
              L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none",
              L_CSRC = "a", L_CREADERS = Set("r", "b"), C_MAX_RCH = 3, C_MAX_REQ = 3, C_OPEN = false, C_DEPTH = 4).* from "./link_channels"

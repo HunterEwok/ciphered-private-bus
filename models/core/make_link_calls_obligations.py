@@ -76,7 +76,7 @@ TAIL_HEAD = '''  // ------------------------------------------------ the obligat
   // link has not started.
   // the ghost state also satisfies the inductive invariant of the small
   // model at the link's size (link_named_ind / link_unnamed_ind of models/calls)
-  import inductive(I_MAX_NONCE = 3, I_MAX_EP = 2, I_RETAIN = 1, I_MAX_RESETS = C_MAX_RESETS, I_PP0 = C_PP0, I_MUTANT = "none") as I from "../calls/inductive"
+  import inductive(I_MAX_NONCE = 3, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = C_MAX_RESETS, I_PP0 = C_PP0, I_MUTANT = "none") as I from "../calls/inductive"
   val oblPre = setup and kObs(cx) == proj and I::indInvOf(cx.slots, cx.tep, cx.issued, cx.owner, cx.nera, cx.era, cx.used, cx.shown, cx.pp, cx.valid, cx.ppv, cx.rep, cx.execd, cx.cm, cx.vw, cx.hev, cx.call, cx.body, Set(), Set())
   val oblPreStart = not(setup)
   action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, coNet' = net }

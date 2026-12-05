@@ -10,7 +10,7 @@
 module lrobl {
   const MUT: str
   import core(DEVICES = Set("r", "a", "b", "c"), REINST = Set("r", "a", "b", "c"), ADV = "x", ROOT1 = "r", ROOTS = Set(), COPIED = Set("a", "b"),
-              ORDER = ["r", "a", "b", "c", "x"], MAX_GEN = 1, MAX_PP = 4, MAX_CP = 4, PAGE = 2, MAX_INC = 1, MAX_EP = 2, KEEP_EP = 1,
+              ORDER = ["r", "a", "b", "c", "x"], MAX_GEN = 1, MAX_PP = 4, MAX_CP = 4, PAGE = 2, MAX_INC = 1, MAX_EP = 3, KEEP_EP = 2,
               CACHE = 4, MAX_IK = 3, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b", "c"), MAX_N = 3,
               QM = 2, QB = 4, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 4, THIEF = true, MUTANT = MUT, TRACK = false).* from "./core"
 

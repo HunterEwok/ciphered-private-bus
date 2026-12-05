@@ -268,5 +268,5 @@ module probe_reply_dropped_ind { import inductive(I_MAX_NONCE = 5, I_MAX_EP = 3,
 // device maps to `a` and keeps the passport of `a`; in link_unnamed_ind it
 // maps to the calls model's root device, whose passport names neither class
 // (the commanders are `b` alone in the core instance).
-module link_named_ind { import inductive(I_MAX_NONCE = 3, I_MAX_EP = 2, I_RETAIN = 1, I_MAX_RESETS = 2, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }
-module link_unnamed_ind { import inductive(I_MAX_NONCE = 3, I_MAX_EP = 2, I_RETAIN = 1, I_MAX_RESETS = 2, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 0, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }
+module link_named_ind { import inductive(I_MAX_NONCE = 3, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 2, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 1, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }
+module link_unnamed_ind { import inductive(I_MAX_NONCE = 3, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = 2, I_PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> 0, ("r", 2) -> 0, ("x", 1) -> 0, ("x", 2) -> 0), I_MUTANT = "none").* from "./inductive" }

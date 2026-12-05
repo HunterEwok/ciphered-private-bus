@@ -443,7 +443,8 @@ module lenr {
       .then(lk(deliver("r", "a", "SealClaim"))).expect(ok)
       .then(lk(take("a", { ...I, row: "TimeReset" }))).expect(ok)
       .then(lk(take("r", { ...I, row: "TimeRotate" }))).expect(ok)
-      .expect(nodes.get("r").ep == 2)
+      .then(lk(take("r", { ...I, row: "TimeRotate" }))).expect(ok)
+      .expect(nodes.get("r").ep == 3)
       .then(lk(deliver("a", "r", "IntroRequest"))).expect(ok)
       .expect(nodes.get("r").jq == Set())
 
@@ -654,11 +655,11 @@ module lenr {
 
 // The restated steps accept every step of the enrollment model itself.
 module enr_self {
-  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("j", "k"), MAX_IK = 3, MAX_GEN = 2, MAX_EP = 2, KEEP_EP = 1, QJ = 1, MUTANT = "none").* from "../enrollment/enrollment"
+  import enrollment(JOINERS = Set("j", "k"), PRESENCE = Set("j", "k"), MAX_IK = 3, MAX_GEN = 2, MAX_EP = 3, KEEP_EP = 2, QJ = 1, MUTANT = "none").* from "../enrollment/enrollment"
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 3, L_KEEP_EP = 2,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
-              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", E_QJ = 1, E_MAX_EP = 2,
+              L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", E_QJ = 1, E_MAX_EP = 3,
               L_JNAME = Map(("b", 1) -> "j", ("b", 2) -> "k"), L_JINST = Map("j" -> ("b", 1), "k" -> ("b", 2)),
               L_JOINERS = Set("j", "k")) as L from "./link_enrollment"
   var sPrev: L::ES
@@ -672,7 +673,7 @@ module enr_self {
 // are the joiners j and k.
 module link_enr_tiny {
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 3, L_KEEP_EP = 2,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", E_QJ = 2, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
@@ -683,7 +684,7 @@ module link_enr_tiny {
 // Scenarios: the core's scenario size (one slot per page), no copied key.
 module link_enr_scen {
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 3, L_KEEP_EP = 2,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "none", E_QJ = 2, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
@@ -693,7 +694,7 @@ module link_enr_scen {
 
 module link_enr_scen_probe_no_fingerprint {
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 3, L_KEEP_EP = 2,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "no_fingerprint", E_QJ = 2, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
@@ -703,7 +704,7 @@ module link_enr_scen_probe_no_fingerprint {
 
 module link_enr_scen_probe_erased_epoch {
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 3, L_KEEP_EP = 2,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "erased_epoch", E_QJ = 2, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),
@@ -713,7 +714,7 @@ module link_enr_scen_probe_erased_epoch {
 
 module link_enr_scen_probe_shared_queue {
   import lenr(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a", "r"), L_COPIED = Set(), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_MAX_GEN = 3, L_MAX_PP = 4, L_MAX_CP = 6, L_PAGE = 1, L_MAX_INC = 2, L_MAX_EP = 3, L_KEEP_EP = 2,
               L_CACHE = 3, L_MAX_IK = 3, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2), L_STAGE = 3, L_THIEF = false, L_MUTANT = "shared_queue", E_QJ = 2, E_MAX_EP = 4,
               L_JNAME = Map(("r", 1) -> "r1", ("r", 2) -> "r2", ("a", 1) -> "a1", ("a", 2) -> "a2", ("b", 1) -> "b1", ("b", 2) -> "b2"),

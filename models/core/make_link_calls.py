@@ -20,7 +20,7 @@ OUT = HERE / "link_calls.qnt"
 SCEN = HERE / "scenarios.qnt"
 
 MON = r'''  // ------------------------------------------------------------ the calls model
-  import calls(MAX_NONCE = 3, MAX_EP = 2, RETAIN = 1, MAX_CALLS = C_MAX_CALLS, MAX_RESETS = C_MAX_RESETS, MAX_HEV = C_MAX_HEV,
+  import calls(MAX_NONCE = 3, MAX_EP = 3, RETAIN = 2, MAX_CALLS = C_MAX_CALLS, MAX_RESETS = C_MAX_RESETS, MAX_HEV = C_MAX_HEV,
                MAX_PP = C_MAX_PP,
                PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> if (C_RNAME == "r") 0 else 1, ("r", 2) -> 0,
                          ("x", 1) -> 0, ("x", 2) -> 0),
@@ -369,7 +369,7 @@ module lcall_scen {
   const C_MAX_PP: int
   const C_DEPTH: int
   import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
-              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 3, KEEP_EP = 2,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = L_CMDRS, MAX_N = 3,
               QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
@@ -439,13 +439,14 @@ TAIL = '''
       .then(deliverX("r", "a", "Get", 4))
       .then(deliverClaim("a", "r", "a"))
       .then(take("a", { ...I, row: "TimeRotate" }))
+      .then(take("a", { ...I, row: "TimeRotate" }))
       .then(deliver("r", "a", "NonceRequest"))
       .then(deliver("a", "r", "Nonce"))
       .expect(nodes.get("r").fl.get("a").call.ep == 1)
       .expect(nodes.get("r").fl.get("a").call.sk == "dev")
       .then(deliverCallNonce("r", "a", 1))
       .expect(net.exists(f => f.m.t == "Refusal" and f.m.x == 1))
-      .then(deliverClaimEp("a", "r", 2))
+      .then(deliverClaimEp("a", "r", 3))
       .then(deliver("a", "r", "Refusal"))
       .expect(nodes.get("r").fl.get("a").rE)
 
@@ -461,6 +462,7 @@ TAIL = '''
       .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, init: true }))
       .then(deliverX("r", "a", "Get", 4))
       .then(deliverClaim("a", "r", "a"))
+      .then(take("a", { ...I, row: "TimeRotate" }))
       .then(take("a", { ...I, row: "TimeRotate" }))
       .then(deliver("r", "a", "NonceRequest"))
       .then(deliver("a", "r", "Nonce"))
@@ -482,6 +484,7 @@ TAIL = '''
       .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 2 }))
       .then(deliverX("r", "a", "Get", 4))
       .then(deliverClaim("a", "r", "a"))
+      .then(take("a", { ...I, row: "TimeRotate" }))
       .then(take("a", { ...I, row: "TimeRotate" }))
       .then(deliver("r", "a", "NonceRequest"))
       .then(deliver("a", "r", "Nonce"))
@@ -554,6 +557,7 @@ TAIL = '''
       .then(deliverX("r", "a", "Get", 4))
       .then(deliverClaim("a", "r", "a"))
       .then(take("a", { ...I, row: "TimeRotate" }))
+      .then(take("a", { ...I, row: "TimeRotate" }))
       .then(deliver("r", "a", "NonceRequest"))
       .then(deliver("a", "r", "Nonce"))
       .expect(nodes.get("r").fl.get("a").call.sk == "root")
@@ -580,6 +584,7 @@ TAIL = '''
       .then(take("r", { ...I, row: "OpMember", op: "invoke", peer: "a", v: 1, init: true }))
       .then(deliverX("r", "a", "Get", 4))
       .then(deliverClaim("a", "r", "a"))
+      .then(take("a", { ...I, row: "TimeRotate" }))
       .then(take("a", { ...I, row: "TimeRotate" }))
       .then(deliver("r", "a", "NonceRequest"))
       .then(deliver("a", "r", "Nonce"))

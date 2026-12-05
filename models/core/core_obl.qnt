@@ -350,7 +350,7 @@ module cobl {
 
 module cobl_tiny {
   import cobl(L_DEVICES = Set("r", "a", "b"), L_ADV = "x", L_ROOT1 = "r", L_ROOTS = Set("a"), L_COPIED = Set("a"), L_ORDER = ["r", "a", "b", "x"],
-              L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 2, L_KEEP_EP = 1,
+              L_MAX_GEN = 2, L_MAX_PP = 4, L_MAX_CP = 3, L_PAGE = 2, L_MAX_INC = 2, L_MAX_EP = 3, L_KEEP_EP = 2,
               L_CACHE = 3, L_MAX_IK = 2, L_CHSRC = Set("a"), L_MAX_KG = 2, L_MAX_NO = 3, L_MAX_DEPTH = 2, L_CALLT = Set("a"), L_CMDRS = Set("b"),
               L_MAX_N = 3, L_QM = 2, L_QB = 3, L_MAX_CH = 2, L_SUITES = Set(1, 2),
               L_STAGE = 3, L_THIEF = true, L_MUTANT = "none").* from "./core_obl"

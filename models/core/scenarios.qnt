@@ -9,7 +9,7 @@
 module scen {
   const MUT: str
   import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set("a", "r"), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
-              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 2, KEEP_EP = 1,
+              MAX_GEN = 3, MAX_PP = 4, MAX_CP = 6, PAGE = 1, MAX_INC = 2, MAX_EP = 3, KEEP_EP = 2,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = Set("b"), MAX_N = 3, QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = true).* from "./core"
 
   val I = NOIN
@@ -530,6 +530,7 @@ module scen {
       .then(deliverX("r", "a", "Get", 4))
       .then(deliverClaim("a", "r", "a"))
       .then(take("a", { ...I, row: "TimeRotate" }))
+      .then(take("a", { ...I, row: "TimeRotate" }))
       .then(deliver("r", "a", "NonceRequest"))
       .then(deliver("a", "r", "Nonce"))
       .then(deliver("r", "a", "Call"))
@@ -768,10 +769,11 @@ module scen {
       .then(deliverX("b", "r", "Get", 4))
       .then(deliver("r", "b", "SealClaim"))
       .then(take("b", { ...I, row: "TimeReset" }))
-  // R-KEY-4: the root device rotates its sealing epoch (one kept) before
-  // b's request, sealed to the erased epoch, arrives: it is not taken
+  // R-KEY-4: the root device rotates its sealing epoch twice (two kept)
+  // before b's request, sealed to the erased epoch, arrives: it is not taken
   run erasedEpoch =
     introB
+      .then(take("r", { ...I, row: "TimeRotate" }))
       .then(take("r", { ...I, row: "TimeRotate" }))
       .then(deliver("b", "r", "IntroRequest"))
   run erasedEpochTest = erasedEpoch.expect(nodes.get("r").jq == Set())

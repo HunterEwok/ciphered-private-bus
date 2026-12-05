@@ -235,7 +235,7 @@ module core {
     links: str -> Link,
     // root device (R-MEM-15, R-JOIN-9, R-JOIN-4)
     rNext: int, rCp: int, rTab: Set[Ent], rLast: int, rInv: Set[int], jq: Set[Join], rop: Op, cands: Set[Pp],
-    // rule 0: the Root stopped on a foreign checkpoint (persisted), the last
+    // R-MEM-20: the Root stopped on a foreign checkpoint (persisted), the last
     // number it had signed then, the number of its proof checkpoint (0
     // none), and the highest foreign number still to answer (not persisted)
     rStop: bool, rLim: int, rPf: int, rFor: int,
@@ -684,7 +684,7 @@ module core {
   pure def rootEntry(n: Node, pp: Pp): Ent =
     n.rTab.fold(NOENT, (a, e) => if (e.no == pp.no and e.st == 1 and e.pid == pidOf(pp)) e else a)
 
-  // Rule 0 (Root and foreign checkpoint): the Root never accepts a
+  // R-MEM-20 (Root and foreign checkpoint): the Root never accepts a
   // checkpoint; it only signs. At the root device of its generation, a
   // checkpoint of the generation with a valid Root signature and a number
   // above the last one the Root had signed (when it stopped: the last one
@@ -1955,7 +1955,7 @@ module core {
     // a halted node, or a root device that is no longer the Root, finishes
     // no operation
     else if ((isHalted(n) or not(isRootDev(d, n))) and MUTANT != "halted_signs") { ...drop({ ...n, rop: NOOP }), tags: Set("rootOpDropped") }
-    // rule 0: an operation of a stopped Root is not finished; its proof
+    // R-MEM-20: an operation of a stopped Root is not finished; its proof
     // checkpoint is asked for instead
     else if (n.rStop and n.rop.kind != "proof")
       { ...drop({ ...n, rop: if (n.rFor > 0 and n.rPf == 0) { ...NOOP, kind: "proof" } else NOOP }), tags: Set("rootOpDropped") }
@@ -2006,7 +2006,7 @@ module core {
     val r = i.row
     if (r == "Hello") haltAnswer(d, n, p, m.g)
     else if (r == "Get") onGet(d, n, p, m, false)
-    // rule 0 at a halted node of the root device: the Root only persists
+    // R-MEM-20 at a halted node of the root device: the Root only persists
     // that it stopped; the node's proof stands
     else if (r == "Checkpoint" and m.cp.gen == n.gen and m.cp.v == n.rv and knows(n, n.rk.s) and isForeign(d, n, m.cp))
       drop(stopRoot(n))
@@ -2163,7 +2163,7 @@ module core {
       else drop(n)
     else if (i.row == "OpRoot")
       if (col != "Member" or not(isRootDev(d, n))) drop(n)
-      // rule 0: a stopped Root signs no admission, change or revocation
+      // R-MEM-20: a stopped Root signs no admission, change or revocation
       else if (n.rStop) { ...drop(n), tags: Set("rootStopped") }
       else if (n.rop.kind != "none") { ...drop(n), tags: Set("rootBusy") }
       else if (i.op == "admit")
@@ -2993,7 +2993,7 @@ module core {
     val n = nodes.get(d)
     n.halt.kind == "rc" implies (n.rv == -1 and n.cp.no == 0 and n.cache == Set() and n.obt == NOCP and n.pages == Set() and n.rTab == Set()))
 
-  // Rule 0: the Root never takes a checkpoint above the last one it
+  // R-MEM-20: the Root never takes a checkpoint above the last one it
   // signed, as its own or as its target; it stops instead.
   val rootTakesNone = DEVICES.forall(d =>
     val n = nodes.get(d)

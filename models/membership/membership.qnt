@@ -132,7 +132,7 @@ module membership {
   // The Root of one generation: its device and variant, whether it exists,
   // the last number used (signed or burned), the last signed number, slot
   // count, table and invitations.
-  // Rule 0: `stop` is the persisted "halted" of the Root, `lim` the last
+  // R-MEM-20: `stop` is the persisted "halted" of the Root, `lim` the last
   // number it had signed when it stopped, `pno` the number of its proof
   // checkpoint (0 none).
   type Root = { dev: str, v: int, on: bool, no: int, last: int, cnt: int, tab: int -> Ent, inv: int, stop: bool, lim: int, pno: int }
@@ -142,7 +142,7 @@ module membership {
   val SLOTSET = 1.to(SLOTS)
   val PAGES = 0.to((SLOTS - 1) / PAGE)
   val NOS = 1.to(MAX_NO)
-  // the honest numbers: the Root's proof checkpoint of rule 0 may take the
+  // the honest numbers: the Root's proof checkpoint of R-MEM-20 may take the
   // number after the last one it signs otherwise
   val NOSX = 1.to(MAX_NO + 1)
   val HKEYS = tuples(GENS, NOSX)
@@ -334,7 +334,7 @@ module membership {
     else drop(n)
 
   // Rules 3, 4, 5', 10': a checkpoint of the node's generation. (A Root
-  // takes a checkpoint above its last signed one by rule 0, `rootForeign`.)
+  // takes a checkpoint above its last signed one by R-MEM-20, `rootForeign`.)
   pure def onCheckpoint(n: View, c: Cp): Out =
     if ((isHalted(n) and MUTANT != "halted_accepts") or c.gen != n.gen or c.v != n.rv) drop(n)
     else if (forkWith(n, c) and MUTANT != "no_halt") haltWith(n, { kind: "cp", gen: c.gen, v: c.v })
@@ -471,7 +471,7 @@ module membership {
   // with its variant and is not halted.
   pure def rootLive(ns: str -> Node, rt: Root, g: int): bool =
     rt.on and not(rt.stop) and ns.get(rt.dev).gen == g and ns.get(rt.dev).rv == rt.v and ns.get(rt.dev).halt.kind == "" and rt.no < MAX_NO
-  // Rule 0: at the root device of its generation, a checkpoint of the
+  // R-MEM-20: at the root device of its generation, a checkpoint of the
   // generation with a number above the last one the Root signed (before it
   // stopped), other than its own proof checkpoint, cannot be its own.
   pure def isForeign(ns: str -> Node, rts: int -> Root, d: str, c: Cp): bool =
@@ -554,7 +554,7 @@ module membership {
       nodes' = nodes, hist' = hist, tpool' = tpool, rcs' = rcs, hps' = hps, broken' = broken,
     }
   }
-  // Rule 0: the Root never accepts a checkpoint. On a foreign one with
+  // R-MEM-20: the Root never accepts a checkpoint. On a foreign one with
   // number N it (a) persists "halted", (b) signs one checkpoint without a
   // change, with its last one's slot count and table, previous = its last
   // signed, number max(N + 1, its next number), so its number differs from N
@@ -585,7 +585,7 @@ module membership {
       hist' = if (signs) hist.set((g, pn), p) else hist,
       nodes' = nodes.set(d, store(n3)),
       hps' = if (halts) hps.union(Set(h)) else hps,
-      // never two checkpoints under one number from the Root (rule 0, rule 9)
+      // never two checkpoints under one number from the Root (R-MEM-20, rule 9)
       broken' = broken.union(stepProblems(n, n3)).union(if (signs and hist.get((g, pn)) != NOCP) Set("oneUnderNumber") else Set()),
       seen' = seen.union(Set("rootStop")),
       tpool' = tpool, rcs' = rcs,
@@ -762,7 +762,7 @@ module membership {
     rt.on implies (val n = nv(rt.dev)
       n.gen > g or (n.gen == g and (n.rv == rt.v or isHalted(n)))))
   // R-JOIN-8, R-MEM-17: the root device of a generation, once its Root has
-  // signed a checkpoint, while its Root is not stopped by rule 0 and it
+  // signed a checkpoint, while its Root is not stopped by R-MEM-20 and it
   // holds that generation unhalted, holds a valid passport of its own.
   val rootHasPassport = GENS.forall(g =>
     val rt = roots.get(g)

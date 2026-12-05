@@ -20,7 +20,7 @@ module lkobl {
   const C_MAX_PP: int
   const C_DEPTH: int
   import core(DEVICES = Set("r", "a", "b"), REINST = Set("r", "a", "b"), ADV = "x", ROOT1 = "r", ROOTS = Set(), COPIED = Set("a"), ORDER = ["r", "a", "b", "x"],
-              MAX_GEN = 1, MAX_PP = 4, MAX_CP = 4, PAGE = 2, MAX_INC = 1, MAX_EP = 2, KEEP_EP = 1,
+              MAX_GEN = 1, MAX_PP = 4, MAX_CP = 4, PAGE = 2, MAX_INC = 1, MAX_EP = 3, KEEP_EP = 2,
               CACHE = 3, MAX_IK = 2, CHSRC = Set("a"), MAX_KG = 2, MAX_NO = 3, MAX_DEPTH = 2, CALLT = Set("a"), CMDRS = L_CMDRS, MAX_N = 3,
               QM = 2, QB = 3, MAX_CH = 2, SUITES = Set(1, 2), STAGE = 3, THIEF = true, MUTANT = MUT, TRACK = false).* from "./core"
 
@@ -119,7 +119,7 @@ module lkobl {
     coProp(p, actStep(d, n, br), o.n, o.f.filter(f => f.src == d), o.tags)
 
   // ------------------------------------------------------------ the calls model
-  import calls(MAX_NONCE = 3, MAX_EP = 2, RETAIN = 1, MAX_CALLS = C_MAX_CALLS, MAX_RESETS = C_MAX_RESETS, MAX_HEV = C_MAX_HEV,
+  import calls(MAX_NONCE = 3, MAX_EP = 3, RETAIN = 2, MAX_CALLS = C_MAX_CALLS, MAX_RESETS = C_MAX_RESETS, MAX_HEV = C_MAX_HEV,
                MAX_PP = C_MAX_PP,
                PP0 = Map(("a", 1) -> 1, ("a", 2) -> 2, ("b", 1) -> 1, ("b", 2) -> 0, ("r", 1) -> if (C_RNAME == "r") 0 else 1, ("r", 2) -> 0,
                          ("x", 1) -> 0, ("x", 2) -> 0),
@@ -418,7 +418,7 @@ module lkobl {
   // link has not started.
   // the ghost state also satisfies the inductive invariant of the small
   // model at the link's size (link_named_ind / link_unnamed_ind of models/calls)
-  import inductive(I_MAX_NONCE = 3, I_MAX_EP = 2, I_RETAIN = 1, I_MAX_RESETS = C_MAX_RESETS, I_PP0 = C_PP0, I_MUTANT = "none") as I from "../calls/inductive"
+  import inductive(I_MAX_NONCE = 3, I_MAX_EP = 3, I_RETAIN = 2, I_MAX_RESETS = C_MAX_RESETS, I_PP0 = C_PP0, I_MUTANT = "none") as I from "../calls/inductive"
   val oblPre = setup and kObs(cx) == proj and I::indInvOf(cx.slots, cx.tep, cx.issued, cx.owner, cx.nera, cx.era, cx.used, cx.shown, cx.pp, cx.valid, cx.ppv, cx.rep, cx.execd, cx.cm, cx.vw, cx.hev, cx.call, cx.body, Set(), Set())
   val oblPreStart = not(setup)
   action auxStep = all { cx' = cx, cxObs' = proj, taken' = true, coNet' = net }

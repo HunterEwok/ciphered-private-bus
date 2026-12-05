@@ -11,12 +11,18 @@
 // indInit builds an arbitrary state of the bounded types that satisfies
 // IndInv, so fact 2 starts from every such state, reachable or not.
 module inductive {
+  const I_DEVICES: Set[str]
+  const I_NO_READ: Set[str]
+  const I_LATE: Set[str]
+  const I_MAX_RCH: int
   const I_MAX_KID: int
   const I_MAX_NO: int
+  const I_MAX_DEPTH: int
+  const I_BLOCK: int
   const I_MAX_REQ: int
   const I_MUTANT: str
-  import channels(DEVICES = Set("a", "b", "n"), NO_READ = Set("n"), MAX_RCH = 2, LATE = Set("b"), MAX_KID = I_MAX_KID, MAX_NO = I_MAX_NO,
-                  MAX_DEPTH = 2, BLOCK = 2, MAX_REQ = I_MAX_REQ, MUTANT = I_MUTANT).* from "./channels"
+  import channels(DEVICES = I_DEVICES, NO_READ = I_NO_READ, MAX_RCH = I_MAX_RCH, LATE = I_LATE, MAX_KID = I_MAX_KID, MAX_NO = I_MAX_NO,
+                  MAX_DEPTH = I_MAX_DEPTH, BLOCK = I_BLOCK, MAX_REQ = I_MAX_REQ, MUTANT = I_MUTANT).* from "./channels"
 
   // ------------------------------------------------------------ bounded types
   val NOS0 = 0.to(MAX_NO)
@@ -237,24 +243,31 @@ module inductive {
 
 // The size of tiny.
 module tiny_ind {
-  import inductive(I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_DEVICES = Set("a", "b", "n"), I_NO_READ = Set("n"), I_LATE = Set("b"), I_MAX_RCH = 2, I_MAX_DEPTH = 2, I_BLOCK = 2, I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "none").* from "./inductive"
 }
 // The agreed size (README).
 module small_ind {
-  import inductive(I_MAX_KID = 3, I_MAX_NO = 5, I_MAX_REQ = 2, I_MUTANT = "none").* from "./inductive"
+  import inductive(I_DEVICES = Set("a", "b", "n"), I_NO_READ = Set("n"), I_LATE = Set("b"), I_MAX_RCH = 2, I_MAX_DEPTH = 2, I_BLOCK = 2, I_MAX_KID = 3, I_MAX_NO = 5, I_MAX_REQ = 2, I_MUTANT = "none").* from "./inductive"
 }
 // Probe: a reader rejects a grant of its own generation and key, so the
 // answer to its request never ends it; "IndInv implies Progress" must fail.
 module probe_reject_equal_gen_ind {
-  import inductive(I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "reject_equal_gen").* from "./inductive"
+  import inductive(I_DEVICES = Set("a", "b", "n"), I_NO_READ = Set("n"), I_LATE = Set("b"), I_MAX_RCH = 2, I_MAX_DEPTH = 2, I_BLOCK = 2, I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "reject_equal_gen").* from "./inductive"
 }
 // Probe: the source answers a key request without its nonce; "IndInv
 // implies Progress" must fail.
 module probe_answer_wrong_nonce_ind {
-  import inductive(I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "answer_wrong_nonce").* from "./inductive"
+  import inductive(I_DEVICES = Set("a", "b", "n"), I_NO_READ = Set("n"), I_LATE = Set("b"), I_MAX_RCH = 2, I_MAX_DEPTH = 2, I_BLOCK = 2, I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "answer_wrong_nonce").* from "./inductive"
 }
 // Probe: the source cannot make a new key while the channel is marked, so a
 // pending request is never answered; "IndInv implies Progress" must fail.
 module probe_rotate_blocked_ind {
-  import inductive(I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "rotate_blocked").* from "./inductive"
+  import inductive(I_DEVICES = Set("a", "b", "n"), I_NO_READ = Set("n"), I_LATE = Set("b"), I_MAX_RCH = 2, I_MAX_DEPTH = 2, I_BLOCK = 2, I_MAX_KID = 2, I_MAX_NO = 4, I_MAX_REQ = 1, I_MUTANT = "rotate_blocked").* from "./inductive"
+}
+// The instance the core model projects onto (models/core, step 2 of the
+// link): readers r and b, every passport starting at version 0 without the
+// read right and before admission, every number persisted (BLOCK 1).
+module link_ind {
+  import inductive(I_DEVICES = Set("r", "b"), I_NO_READ = Set("r", "b"), I_LATE = Set("r", "b"), I_MAX_RCH = 3, I_MAX_DEPTH = 2,
+                   I_BLOCK = 1, I_MAX_KID = 2, I_MAX_NO = 3, I_MAX_REQ = 3, I_MUTANT = "none").* from "./inductive"
 }

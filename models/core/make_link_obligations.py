@@ -210,13 +210,180 @@ def progress():
     return "".join(out)
 
 
+FORWARD = r"""
+  // ------------------------------------------------ forward simulation (experiment)
+  // The membership link by forward simulation (Abadi and Lamport, "The
+  // Existence of Refinement Mappings", 1991; Lamport, "Specifying Systems",
+  // 2002, section 5.8): the start is a state of the membership inductive
+  // invariant, and the core state is BUILT from it, instead of an arbitrary
+  // core state constrained by the invariant on its projection. One branch
+  // so far: delivery of a Checkpoint frame. Run by exp-fwd.sh:
+  //   length 0, expFalse    the start exists (expect violated)
+  //   length 0, expCouple   the projection of the built core state is the
+  //                         membership state (expect holds)
+  //   length 1, expWit      a step of the branch changes the projection (expect violated)
+  //   length 1, expObl      the projected pair is a membership step or a stutter (expect holds)
+  // Fields of the core outside membership keep their initial values: this
+  // measures size; it is not yet the obligation of record.
+  // the core variant of membership variant mv in generation g (inverse of hv)
+  pure def cv(g: int, mv: int): int = if (g < 2 or mv < 1) mv else if (mv == 1) L_HONV else 3 - L_HONV
+  pure def keyOfName(m: str): Key =
+    if (m == ADV) ADVKEY else { val di = L_INST.get(m) { dev: di._1, inc: di._2, s: 1 } }
+  pure def cPp(p: M::Pp): Pp =
+    if (p == M::NOPP) NOPP else { gen: p.gen, v: cv(p.gen, p.v), no: p.slot, ver: p.ver, key: keyOfName(p.dev), pres: false, cmd: Set() }
+  pure def cEnt(s: int, e: M::Ent): Ent =
+    { no: s, st: e.st, rights: if (e.pp == M::NOPP) 0 else 1, ver: e.ver, last: e.last, pid: pidOf(cPp(e.pp)) }
+  pure def cTab(t: int -> M::Ent): Set[Ent] = M::SLOTSET.filter(s => t.get(s).st != 0).map(s => cEnt(s, t.get(s)))
+  pure def cCp(c: M::Cp): Cp =
+    if (c == M::NOCP) NOCP
+    else if (c.no == 0) { ...NOCP, gen: c.gen, v: cv(c.gen, c.v) }
+    else { gen: c.gen, v: cv(c.gen, c.v), no: c.no, f: c.f, pno: c.pno, pf: c.pf, cnt: c.cnt, tab: cTab(c.tab),
+           ch: if (c.ch == 0) NOENT else cEnt(c.ch, c.tab.get(c.ch)), inv: if (c.inv == 1) Set(1) else Set() }
+  pure def cHp(h: M::Hp): Hp = { kind: h.kind, gen: h.gen, v: if (h.kind == "cp") cv(h.gen, h.v) else h.v }
+  pure def cRc(r: M::Rc): Rc = { gen: r.gen, v: cv(r.gen, r.v), rk: keyOfName(r.rk) }
+
+  // The core node of membership node m.
+  pure def cNode(m: str, a: MS): Node =
+    val n = a.nodes.get(m)
+    val w = M::view(a.hist, a.tpool, n)
+    val di = L_INST.get(m)
+    val d = di._1
+    val n0 = initNode(d)
+    val r = a.roots.get(w.gen)
+    val isRoot = r != M::NOROOT and r.dev == m and w.rv == r.v
+    val cp = cCp(w.cp)
+    val obt = cCp(w.tgt)
+    { ...n0, inc: di._2, suite: 1, bus: true, gen: w.gen, rv: cv(w.gen, w.rv),
+      cp: cp, obt: if (w.tgt == M::NOCP) NOCP else obt,
+      pages: w.stage.map(k => pageOf(obt, k)),
+      own: cPp(w.own), cache: M::SLOTSET.filter(s => w.cache.get(s) != M::NOPP).map(s => cPp(w.cache.get(s))),
+      halt: cHp(w.halt),
+      rk: if (isRoot) { dev: d, inc: di._2, s: 1 } else NOKEY,
+      rCp: if (isRoot) r.no else 0, rLast: if (isRoot) r.last else 0, rNext: if (isRoot) r.cnt + 1 else 1,
+      rTab: if (isRoot) cTab(r.tab) else Set(), rInv: if (isRoot and r.inv == 1) Set(1) else Set(),
+      rStop: isRoot and r.stop, rLim: if (isRoot) r.lim else 0, rPf: if (isRoot) r.pno else 0 }
+
+  // ------------------------------------------------------------ the run
+  // The start: a membership state of the inductive invariant, drawn field
+  // by field as in inductive.qnt (indInit, without the thief), and the core
+  // state built from it, with one Checkpoint frame of the honest history in
+  // flight between two devices.
+  action expInit = {
+    nondet hOn = setOfMaps(M::HKEYS, Set(false, true)).oneOf()
+    nondet hPno = setOfMaps(M::HKEYS, I::NOS0).oneOf()
+    nondet hCnt = setOfMaps(M::HKEYS, 0.to(M::SLOTS)).oneOf()
+    nondet hCh = setOfMaps(M::HKEYS, 0.to(M::SLOTS)).oneOf()
+    nondet hInv = setOfMaps(M::HKEYS, Set(0, 1)).oneOf()
+    val HS = tuples(M::HKEYS, M::SLOTSET)
+    nondet hSt = setOfMaps(HS, Set(0, 1, 2)).oneOf()
+    nondet hRt = setOfMaps(HS, M::RIGHTS).oneOf()
+    nondet hVer = setOfMaps(HS, 0.to(M::MAX_VER)).oneOf()
+    nondet hLast = setOfMaps(HS, I::NOS0).oneOf()
+    nondet hDev = setOfMaps(HS, M::ALLDEV).oneOf()
+    nondet hPerm = setOfMaps(HS, M::PERMS).oneOf()
+    nondet hBurn = setOfMaps(HS, Set(false, true)).oneOf()
+    val hInit = M::HKEYS.mapBy(k => if (not(hOn.get(k))) M::NOCP else
+      { gen: k._1, v: M::rootVar(k._1), no: k._2, f: 1, pno: hPno.get(k), pf: 1, cnt: hCnt.get(k),
+        tab: M::SLOTSET.mapBy(s => I::mkEnt(hSt.get((k, s)), hRt.get((k, s)), hVer.get((k, s)), hLast.get((k, s)), hDev.get((k, s)), hPerm.get((k, s)),
+                                     k._1, M::rootVar(k._1), s, hBurn.get((k, s)))),
+        ch: hCh.get(k), inv: hInv.get(k), k: 0 })
+    val tInit = M::TKEYS.mapBy(k => M::NOCP)
+    nondet rOn = setOfMaps(M::GENS, Set(false, true)).oneOf()
+    nondet rNo = setOfMaps(M::GENS, I::NOS0).oneOf()
+    nondet rLast = setOfMaps(M::GENS, I::NOS0).oneOf()
+    nondet rLim = setOfMaps(M::GENS, I::NOS0).oneOf()
+    nondet rPno = setOfMaps(M::GENS, I::NOS0).oneOf()
+    nondet rCnt = setOfMaps(M::GENS, 0.to(M::SLOTS)).oneOf()
+    nondet rInv = setOfMaps(M::GENS, Set(0, 1)).oneOf()
+    val RS = tuples(M::GENS, M::SLOTSET)
+    nondet rSt = setOfMaps(RS, Set(0, 1, 2)).oneOf()
+    nondet rRt = setOfMaps(RS, M::RIGHTS).oneOf()
+    nondet rVer = setOfMaps(RS, 0.to(M::MAX_VER)).oneOf()
+    nondet rLst = setOfMaps(RS, I::NOS0).oneOf()
+    nondet rDv = setOfMaps(RS, M::ALLDEV).oneOf()
+    nondet rPerm = setOfMaps(RS, M::PERMS).oneOf()
+    nondet rBurn = setOfMaps(RS, Set(false, true)).oneOf()
+    nondet rDev = setOfMaps(M::GENS, M::ROOTS).oneOf()
+    val rts = M::GENS.mapBy(g => if (not(rOn.get(g))) M::NOROOT else
+      { dev: if (g == 1) M::ROOT1 else rDev.get(g), v: M::rootVar(g), on: true, no: rNo.get(g), last: rLast.get(g), cnt: rCnt.get(g),
+        tab: M::SLOTSET.mapBy(s => I::mkEnt(rSt.get((g, s)), rRt.get((g, s)), rVer.get((g, s)), rLst.get((g, s)), rDv.get((g, s)), rPerm.get((g, s)),
+                                     g, M::rootVar(g), s, rBurn.get((g, s)))), inv: rInv.get(g),
+        stop: false, lim: rLim.get(g), pno: rPno.get(g) })
+    nondet rc1 = setOfMaps(M::GENS, Set(false, true)).oneOf()
+    nondet rc2 = setOfMaps(M::GENS, Set(false, true)).oneOf()
+    val rs = M::GENS.filter(g => rc1.get(g)).map(g => { gen: g, v: 1, rk: rDev.get(g) })
+      .union(M::GENS.filter(g => rc2.get(g)).map(g => { gen: g, v: 2, rk: ADV }))
+    nondet hpOn = setOfMaps(M::GENS, Set(false, true)).oneOf()
+    val hs = M::GENS.filter(g => hpOn.get(g)).map(g => { kind: "rc", gen: g, v: 0 })
+    nondet nGen = setOfMaps(M::DEVICES, M::GENS).oneOf()
+    nondet nRv = setOfMaps(M::DEVICES, Set(0, 1, 2, -1)).oneOf()
+    nondet nCp = setOfMaps(M::DEVICES, I::NOS0).oneOf()
+    nondet nCk = setOfMaps(M::DEVICES, 0.to(M::TK)).oneOf()
+    nondet nTgt = setOfMaps(M::DEVICES, I::NOS0).oneOf()
+    nondet nTk = setOfMaps(M::DEVICES, 0.to(M::TK)).oneOf()
+    nondet nStage = setOfMaps(tuples(M::DEVICES, M::PAGES), Set(false, true)).oneOf()
+    nondet nHalt = setOfMaps(M::DEVICES, Set("", "rc")).oneOf()
+    nondet nOwnOn = setOfMaps(M::DEVICES, Set(false, true)).oneOf()
+    nondet nOwnG = setOfMaps(M::DEVICES, M::GENS).oneOf()
+    nondet nOwnV = setOfMaps(M::DEVICES, Set(0, 1, 2)).oneOf()
+    nondet nOwnS = setOfMaps(M::DEVICES, M::SLOTSET).oneOf()
+    nondet nOwnVer = setOfMaps(M::DEVICES, I::VERS).oneOf()
+    nondet nOwnP = setOfMaps(M::DEVICES, M::PERMS).oneOf()
+    nondet nCache = setOfMaps(tuples(M::DEVICES, M::SLOTSET), Set(false, true)).oneOf()
+    nondet nCVer = setOfMaps(tuples(M::DEVICES, M::SLOTSET), I::VERS).oneOf()
+    nondet nCDev = setOfMaps(tuples(M::DEVICES, M::SLOTSET), M::ALLDEV).oneOf()
+    nondet nCPerm = setOfMaps(tuples(M::DEVICES, M::SLOTSET), M::PERMS).oneOf()
+    val ns = M::DEVICES.mapBy(d =>
+      val g = nGen.get(d)
+      val c = nCp.get(d)
+      { gen: g, rv: nRv.get(d), cno: c, cf: 1, ck: nCk.get(d),
+        tno: nTgt.get(d), tf: if (nTgt.get(d) == 0) 0 else 1, tk: nTk.get(d),
+        stage: M::PAGES.filter(k => nStage.get((d, k))),
+        own: if (nOwnOn.get(d)) { gen: nOwnG.get(d), v: nOwnV.get(d), slot: nOwnS.get(d), ver: nOwnVer.get(d), dev: d, perm: nOwnP.get(d) } else M::NOPP,
+        cache: M::SLOTSET.mapBy(s => if (nCache.get((d, s)) and c > 0)
+                 { gen: g, v: M::rootVar(g), slot: s, ver: nCVer.get((d, s)), dev: nCDev.get((d, s)), perm: nCPerm.get((d, s)) }
+               else M::NOPP),
+        halt: if (nHalt.get(d) == "rc") { kind: "rc", gen: g, v: 0 } else M::NOHP,
+        rcp: Set(), rrc: Set(), rhp: Set() })
+    val a: MS = { nodes: ns, roots: rts, hist: hInit, tpool: tInit, rcs: rs, hps: hs }
+    val hc = M::HKEYS.filter(k => hInit.get(k) != M::NOCP).map(k => cCp(hInit.get(k)))
+    nondet src = DEVICES.oneOf()
+    nondet dst = DEVICES.oneOf()
+    nondet k = M::HKEYS.oneOf()
+    all {
+      I::indInvOf(ns, rts, hInit, tInit, rs, hs, Set(), Set()),
+      hInit.get(k) != M::NOCP, src != dst,
+      nodes' = DEVICES.mapBy(d => cNode(L_NAME.get((d, 1)), a)),
+      history' = hc,
+      rcs' = rs.map(r => cRc(r)),
+      net' = Set({ src: src, dst: dst, m: { ...msg("Checkpoint"), cp: cCp(hInit.get(k)) } }),
+      ikNext' = 0, advIk' = Set(), issued' = Set(), got' = Set(), execd' = Set(), delivered' = Set(),
+      named' = DEVICES.map(d => { dev: d, inc: 1, s: 1 }), broken' = Set(), seen' = Set(),
+      mPrev' = a, rootMem' = rts, hpMem' = hs, nodeMem' = ns, tMem' = tInit, mPrev2' = a, mBad' = List(),
+      netPrev' = Set(), taken' = false,
+    }
+  }
+
+  action expStep = bDeliverCheckpoint
+
+  // ------------------------------------------------------------ checks
+  // length 0: the start exists (expect violated); the build couples (expect holds)
+  val expFalse = false
+  val expCouple = proj == mPrev
+  // length 1: a step of the branch changes the projection (expect violated);
+  // the projected pair is a membership step or a stutter (expect holds)
+  val expWit = not(taken) or mPrev == proj
+  val expObl = invDeliverCheckpoint
+"""
+
+
 def tail():
     out = [TAIL_HEAD]
     for name, act, obl in BRANCHES:
         out.append("  val inv%s = { val x = mPrev val y = proj if (oblPre) %s else %s }\n" % (name, obl, obl))
         out.append("  val wit%s = %s\n" % (name, "not(taken)" if obl == "x == y" else "mPrev == proj"))
         out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
-    return "".join(out) + progress() + TAIL_END
+    return "".join(out) + progress() + FORWARD + TAIL_END
 
 INSTANCE = '''
 // The size of the membership inductive proof (tiny_ind of models/membership).

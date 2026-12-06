@@ -80,7 +80,35 @@ def free_start():
     a = "      nodes' = DEVICES.mapBy(d => cNode(L_NAME.get((d, 1)), a)),\n"
     assert a in init
     init = init.replace(a, "      nodes' = DEVICES.mapBy(d => cFree(cNode(L_NAME.get((d, 1)), a), d, lk, fl, st, ep, rf, ok, os, orr, oi, od)),\n")
-    return "\n  // ------------------------------------------------ the free start\n" + init
+    out = ["\n  // ------------------------------------------------ the free start\n", init]
+    # one frame of each membership row in flight, as the invariants of the
+    # core allow it: a page of an honest checkpoint (C3), a passport of an
+    # honest table, a root change record the owner signed (C4), a halt proof
+    # a node holds or the membership state names
+    net0 = "      net' = Set({ src: src, dst: dst, m: { ...msg(\"Checkpoint\"), cp: cCp(hInit.get(k)) } }),\n"
+    pre0 = "      hInit.get(k) != M::NOCP, src != dst,\n"
+    assert net0 in init and pre0 in init
+    rows = {
+        "Page": ("    nondet pk = 1.to(L_MAX_PP).oneOf()\n",
+                 "pk >= 1 and pageNos(cCp(hInit.get(k))).contains(pk)",
+                 "{ ...msg(\"Page\"), no: pk, page: pageOf(cCp(hInit.get(k)), pk) }"),
+        "Passport": ("    nondet ps = M::SLOTSET.oneOf()\n",
+                     "hInit.get(k).tab.get(ps).pp != M::NOPP",
+                     "{ ...msg(\"Passport\"), pp: cPp(hInit.get(k).tab.get(ps).pp) }"),
+        "RootChange": ("    nondet rr = M::GENS.oneOf()\n",
+                       "rc1.get(rr)",
+                       "{ ...msg(\"RootChange\"), rc: cRc({ gen: rr, v: 1, rk: rDev.get(rr) }) }"),
+        "HaltProof": ("    nondet hd = M::DEVICES.oneOf()\n",
+                      "ns.get(hd).halt != M::NOHP",
+                      "{ ...msg(\"HaltProof\"), hp: cHp(ns.get(hd).halt) }"),
+    }
+    for t, (nd, guard, m) in rows.items():
+        x = init.replace("  action expInitFree = {\n", "  action expInitFree%s = {\n" % t + nd, 1)
+        x = x.replace(pre0, "      hInit.get(k) != M::NOCP, src != dst, %s,\n" % guard)
+        x = x.replace(net0, "      net' = Set({ src: src, dst: dst, m: %s }),\n" % m)
+        out.append(x)
+        out.append("  action expStep%s = bDeliver%s\n  val expObl%s = invDeliver%s\n\n" % (t, t, t, t))
+    return "".join(out)
 
 
 def profile():

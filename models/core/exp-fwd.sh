@@ -10,7 +10,7 @@
 #   expCouple length 0  the build couples (proj = state)     [HOLDS]
 #   expWit    length 1  a step changes the projection        [VIOLATED]
 #   expObl    length 1  the step is a membership step        [HOLDS]
-# Usage: [OBL=link_obl_mem.qnt] [INIT=expInitFree] bash exp-fwd.sh <models dir> <work dir> [check ...]
+# Usage: [OBL=link_obl_mem.qnt] [INIT=expInitFree] [ROW=Page] bash exp-fwd.sh <models dir> <work dir> [check ...]
 # OBL names the obligations file: link_obl_mem.qnt runs over the core slice;
 # INIT the start: expInit (the core state built from the membership state)
 # or expInitFree (the fields the projection does not read left free).
@@ -19,17 +19,21 @@ set -u
 MODELS=$(cd "$1" && pwd) || exit 1
 W=$2; shift 2
 CHECKS=${*:-expFalse expCouple expWit expObl}
+# ROW: a membership row other than Checkpoint (Page, Passport, RootChange,
+# HaltProof) checks the delivery of that row from its free start
+ROW=${ROW:-}
+INIT=${INIT:-$( [ -n "$ROW" ] && echo "expInitFree$ROW" || echo expInit )}
 : "${JAVA:?set JAVA to the java binary}" "${APALACHE:?set APALACHE to apalache.jar}"
 mkdir -p "$W" && W=$(cd "$W" && pwd) || exit 1
 cd "$MODELS/core" || exit 1
 MEM_GB=$(awk '/MemTotal/ {print int($2 / 1048576)}' /proc/meminfo)
 HEAP=$(( MEM_GB > 40 ? MEM_GB - 20 : MEM_GB / 2 ))
-echo "forward simulation, ${OBL:-link_obl_membership.qnt} ${INIT:-expInit} obl_tiny, deliver Checkpoint, commit $(git -C "$MODELS" rev-parse --short HEAD), heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
+echo "forward simulation, ${OBL:-link_obl_membership.qnt} $INIT obl_tiny, deliver ${ROW:-Checkpoint}, commit $(git -C "$MODELS" rev-parse --short HEAD), heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
 python3 make_core_mem.py --check && python3 make_link_obligations.py --check || exit 1
 S=$(date +%s)
 QJSON="$W/obl.qnt.json" NODE_OPTIONS="--require $MODELS/stream-ir.js --max-old-space-size=16000" \
-  ../node_modules/.bin/quint compile --target=tlaplus --main=obl_tiny --init="${INIT:-expInit}" --step=expStep \
-  --invariant=expFalse,expCouple,expWit,expObl "${OBL:-link_obl_membership.qnt}" > /dev/null 2> "$W/compile.err" && test -s "$W/obl.qnt.json" \
+  ../node_modules/.bin/quint compile --target=tlaplus --main=obl_tiny --init="$INIT" --step=expStep$ROW \
+  --invariant=expFalse,expCouple,expWit,expObl$ROW "${OBL:-link_obl_membership.qnt}" > /dev/null 2> "$W/compile.err" && test -s "$W/obl.qnt.json" \
   || { echo "COMPILE FAILED"; tail -5 "$W/compile.err"; exit 1; }
 echo "compiled in $(( $(date +%s) - S )) s, $(du -m "$W/obl.qnt.json" | cut -f1) MB"
 cd "$W" || exit 1
@@ -46,7 +50,7 @@ for C in $CHECKS; do
     done ) &
   HB=$!
   /usr/bin/time -v "$JAVA" -Xmx${HEAP}g -Xss16m -jar "$APALACHE" check --no-deadlock --init=q_init --next=q_step \
-    --inv=$L$C --length=$LEN obl.tla > $C.log 2> $C.time
+    --inv=$L$C$( [ $C = expObl ] && echo "$ROW" ) --length=$LEN obl.tla > $C.log 2> $C.time
   RC=$?
   kill $HB 2>/dev/null
   if grep -q 'EXITCODE: ERROR (12)' $C.log; then GOT=violated; elif grep -q 'EXITCODE: OK' $C.log; then GOT=holds; else GOT=none; fi

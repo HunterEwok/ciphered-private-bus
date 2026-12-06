@@ -84,6 +84,7 @@ switch ($Mode) {
     "gap"        { $Inv = "gap$B"; $Want = "holds" }
     "unchanged"  { $Inv = "wit$B"; $Want = "holds" }
     "progress"   { $Inv = $B; $Step = "bOpCreateBus"; $Len = 0; $Want = "holds" }
+    "initpre"    { $Inv = $B; $Pre = $B; $Step = "bOpCreateBus"; $Check = "False"; $Len = 0; $Want = "violated" }
     default      { throw "unknown mode $Mode" }
 }
 $fileText = Get-Content (Join-Path $CoreDir $File) -Raw
@@ -203,6 +204,7 @@ $text = Get-Content $log -Raw
 $got = if ($text -match 'EXITCODE: ERROR \(12\)') { "violated" } elseif ($text -match 'EXITCODE: OK') { "holds" } else { "none" }
 $v = switch ("${Mode}:$got") {
     "init:violated" { "SATISFIABLE" } "init:holds" { "PRECONDITION EMPTY" }
+    "initpre:violated" { "SATISFIABLE" } "initpre:holds" { "PRECONDITION EMPTY" }
     "taken:violated" { "ENABLED" } "taken:holds" { "NEVER ENABLED" }
     "witness:violated" { "WITNESS FOUND" } "witness:holds" { "NO WITNESS" }
     "witstart:violated" { "WITNESS FOUND" } "witstart:holds" { "NO WITNESS" }

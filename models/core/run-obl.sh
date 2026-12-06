@@ -31,6 +31,9 @@
 #                 name of the check (prog_<device>_<stage> or
 #                 progRoot_<device>); the input of the stage lowers the
 #                 measure (membership only so far)
+#     initpre     as init, with <branch> as the precondition (any     [VIOLATED]
+#                 value of the instance): to find which part of a
+#                 precondition makes the check heavy
 # A verdict other than the expected one is reported as such; NOT SHOWN means
 # the check ended without one (see check.log).
 # Every map of a ghost state of a small model is built key by key over its
@@ -96,6 +99,7 @@ case $MODE in
   gap)        INV=gap$B; WANT=holds ;;
   unchanged)  INV=wit$B; WANT=holds ;;
   progress)   INV=$B; STEP=bOpCreateBus; LEN=0; WANT=holds ;;
+  initpre)    INV=$B; PRE=$B; STEP=bOpCreateBus; CHECK=False; LEN=0; WANT=violated ;;
   *) echo "unknown mode $MODE"; exit 1 ;;
 esac
 # membership: the witness compares the projections (a branch whose
@@ -161,7 +165,7 @@ echo "check rc=$RC $(grep -E 'Elapsed|Maximum resident' check.time | tr -s ' ' |
 grep -v '^ *>' check.log | grep -E 'EXITCODE|Checker reports|error|Error' | head -5
 if grep -q 'EXITCODE: ERROR (12)' check.log; then GOT=violated; elif grep -q 'EXITCODE: OK' check.log; then GOT=holds; else GOT=none; fi
 case "$MODE:$GOT" in
-  init:violated) V="SATISFIABLE" ;; init:holds) V="PRECONDITION EMPTY" ;;
+  init:violated|initpre:violated) V="SATISFIABLE" ;; init:holds|initpre:holds) V="PRECONDITION EMPTY" ;;
   taken:violated) V="ENABLED" ;; taken:holds) V="NEVER ENABLED" ;;
   witness:violated|witstart:violated) V="WITNESS FOUND" ;; witness:holds|witstart:holds) V="NO WITNESS" ;;
   unchanged:holds) V="UNCHANGED" ;; unchanged:violated) V="CHANGES THE PROJECTION" ;;

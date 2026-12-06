@@ -402,6 +402,78 @@ module lobl {
   val invFaultHaltProof = { val x = mPrev val y = proj if (oblPre) x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelHp(x, d).exists(z => mRestart(z, d).contains(y))) else x == y or M::DEVICES.exists(d => mDelHp(x, d).contains(y)) or M::DEVICES.exists(d => mRestart(x, d).contains(y) or mDelHp(x, d).exists(z => mRestart(z, d).contains(y))) }
   val witFaultHaltProof = mPrev == proj
   action bFaultHaltProof = all { faultRow("HaltProof"), auxStep }
+  val invFaultBusKeys = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultBusKeys = mPrev == proj
+  action bFaultBusKeys = all { faultRow("BusKeys"), auxStep }
+  val invFaultCall = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultCall = mPrev == proj
+  action bFaultCall = all { faultRow("Call"), auxStep }
+  val invFaultCallChunk = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultCallChunk = mPrev == proj
+  action bFaultCallChunk = all { faultRow("CallChunk"), auxStep }
+  val invFaultChanChunk = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultChanChunk = mPrev == proj
+  action bFaultChanChunk = all { faultRow("ChanChunk"), auxStep }
+  val invFaultChunkGet = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultChunkGet = mPrev == proj
+  action bFaultChunkGet = all { faultRow("ChunkGet"), auxStep }
+  val invFaultDeviceProof = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultDeviceProof = mPrev == proj
+  action bFaultDeviceProof = all { faultRow("DeviceProof"), auxStep }
+  val invFaultGet = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultGet = mPrev == proj
+  action bFaultGet = all { faultRow("Get"), auxStep }
+  val invFaultHello = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultHello = mPrev == proj
+  action bFaultHello = all { faultRow("Hello"), auxStep }
+  val invFaultIntroAbort = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultIntroAbort = mPrev == proj
+  action bFaultIntroAbort = all { faultRow("IntroAbort"), auxStep }
+  val invFaultIntroHello = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultIntroHello = mPrev == proj
+  action bFaultIntroHello = all { faultRow("IntroHello"), auxStep }
+  val invFaultIntroRequest = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultIntroRequest = mPrev == proj
+  action bFaultIntroRequest = all { faultRow("IntroRequest"), auxStep }
+  val invFaultJoinRequest = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultJoinRequest = mPrev == proj
+  action bFaultJoinRequest = all { faultRow("JoinRequest"), auxStep }
+  val invFaultKeyGrant = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultKeyGrant = mPrev == proj
+  action bFaultKeyGrant = all { faultRow("KeyGrant"), auxStep }
+  val invFaultKeyRequest = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultKeyRequest = mPrev == proj
+  action bFaultKeyRequest = all { faultRow("KeyRequest"), auxStep }
+  val invFaultLinkInit = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultLinkInit = mPrev == proj
+  action bFaultLinkInit = all { faultRow("LinkInit"), auxStep }
+  val invFaultLinkReply = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultLinkReply = mPrev == proj
+  action bFaultLinkReply = all { faultRow("LinkReply"), auxStep }
+  val invFaultNonce = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultNonce = mPrev == proj
+  action bFaultNonce = all { faultRow("Nonce"), auxStep }
+  val invFaultNonceRequest = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultNonceRequest = mPrev == proj
+  action bFaultNonceRequest = all { faultRow("NonceRequest"), auxStep }
+  val invFaultNotFound = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultNotFound = mPrev == proj
+  action bFaultNotFound = all { faultRow("NotFound"), auxStep }
+  val invFaultPublication = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultPublication = mPrev == proj
+  action bFaultPublication = all { faultRow("Publication"), auxStep }
+  val invFaultRefusal = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultRefusal = mPrev == proj
+  action bFaultRefusal = all { faultRow("Refusal"), auxStep }
+  val invFaultRelayRefusal = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultRelayRefusal = mPrev == proj
+  action bFaultRelayRefusal = all { faultRow("RelayRefusal"), auxStep }
+  val invFaultReply = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultReply = mPrev == proj
+  action bFaultReply = all { faultRow("Reply"), auxStep }
+  val invFaultSealClaim = { val x = mPrev val y = proj if (oblPre) oblStart(x, y) else oblStart(x, y) }
+  val witFaultSealClaim = mPrev == proj
+  action bFaultSealClaim = all { faultRow("SealClaim"), auxStep }
   val invOpCreateBus = { val x = mPrev val y = proj if (oblPre) x == y else x == y }
   val witOpCreateBus = not(taken)
   action bOpCreateBus = all { stepOpCreateBus, auxStep }

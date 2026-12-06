@@ -26,6 +26,11 @@ SRC = HERE / "link_membership.qnt"
 OUT = HERE / "link_obl_membership.qnt"
 
 ROWS = {"Passport": "Pp", "Checkpoint": "Cp", "Page": "Page", "RootChange": "Rc", "HaltProof": "Hp"}
+# The frame kinds of the core step that are not membership frames.
+OTHER_ROWS = ["BusKeys", "Call", "CallChunk", "ChanChunk", "ChunkGet", "DeviceProof", "Get", "Hello",
+              "IntroAbort", "IntroHello", "IntroRequest", "JoinRequest", "KeyGrant", "KeyRequest", "LinkInit",
+              "LinkReply", "Nonce", "NonceRequest", "NotFound", "Publication", "Refusal", "RelayRefusal",
+              "Reply", "SealClaim"]
 
 
 def row(k):
@@ -44,6 +49,10 @@ BRANCHES = (
     + [("Adv" + k, 'advRow("%s")' % k, row(k)) for k in ROWS]
     + [("Copied" + k, 'copiedRow("%s")' % k, row(k)) for k in ROWS]
     + [("Fault" + k, 'faultRow("%s")' % k, fault(k)) for k in ROWS]
+    # A fault on a frame the membership does not read: the frame is not
+    # taken, no frame goes out, and a power loss clears the node's cache,
+    # obtained checkpoint and pages (persisted), which the projection reads.
+    + [("Fault" + k, 'faultRow("%s")' % k, "oblStart(x, y)") for k in OTHER_ROWS]
     + [("OpCreateBus", "stepOpCreateBus", "x == y"),
        ("OpRootChange", "stepOpRootChange", "oblOpRootChange(x, y)"),
        ("HostKeyResult", "stepHostKeyResult", "oblKeyResult(x, y)"),

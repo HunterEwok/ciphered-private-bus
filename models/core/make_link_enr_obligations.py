@@ -54,8 +54,10 @@ TAIL_HEAD = '''
   // The precondition (conjoined by the run script's initial predicate): the
   // enrollment state before the step is the projection of the core state
   // with the memories, and it satisfies the inductive invariant.
-  val oblPre = ePrev == proj
-    and I::indInvOf(ePrev.gen, ePrev.ep, ePrev.ikNext, ePrev.iks, ePrev.codeAt, ePrev.dv, ePrev.sent, ePrev.rq, ePrev.pp, Set(), Set())
+  val oblPre = oblPreProj and oblPreInd
+  // its two parts, each usable alone as a precondition (mode initpre)
+  val oblPreProj = ePrev == proj
+  val oblPreInd = I::indInvOf(ePrev.gen, ePrev.ep, ePrev.ikNext, ePrev.iks, ePrev.codeAt, ePrev.dv, ePrev.sent, ePrev.rq, ePrev.pp, Set(), Set())
   action auxStep = all {
     ePrev' = proj, ropPrev' = rootOp(nodes), ePrev2' = ePrev, madeMem' = made, repPrev' = repOf(nodes), taken' = true,
   }

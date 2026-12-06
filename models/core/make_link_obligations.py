@@ -494,6 +494,11 @@ FORWARD = r"""
       // node is among the halt proofs (the projection collects those)
       hOn.get((1, 1)),
       M::DEVICES.forall(d => ns.get(d).halt == M::NOHP or hs.contains(ns.get(d).halt)),
+      // a staged page differs from that page of the node's checkpoint: the
+      // core node holds an equal page through its checkpoint, so the
+      // projection never shows such a page as staged
+      M::DEVICES.forall(d => { val w = M::view(hInit, tInit, ns.get(d))
+        w.stage.forall(k => M::pageOf(w.cp, k) != M::pageOf(w.tgt, k)) }),
       hInit.get(k) != M::NOCP, src != dst,
       nodes' = DEVICES.mapBy(d => cNode(L_NAME.get((d, 1)), a)),
       history' = hc,

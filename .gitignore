@@ -27,3 +27,6 @@ __pycache__/
 _apalache-out/
 node_modules/
 states/
+
+# Node packages of the model tools
+node_modules

@@ -495,6 +495,7 @@ def generate_mem(text):
     text = text.replace("  import core(", "  import core_mem(", 1)
     text = text.replace('from "./link_obl_membership"', 'from "./link_obl_mem"')
     text = make_core_mem.drop_vars(text, make_core_mem.DROP_VARS)
+    text = make_core_mem.pid_to_pp(text)
     # A10 through the link reads link frames, which the slice does not keep
     a = text.index("  // ------------------------------------------------ A10 through the link")
     b = text.index("  // ------------------------------------------------ forward simulation")

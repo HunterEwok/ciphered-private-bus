@@ -82,7 +82,7 @@ module lobl {
     if (p == NOPP) M::NOPP else { gen: p.gen, v: hv(p.gen, p.v), slot: p.no, ver: p.ver, dev: nm(p.key), perm: 0 }
   pure def pEnt(e: Ent): M::Ent =
     if (e == NOENT) M::NOENT
-    else { st: e.st, rights: if (e.pid == 0) 0 else 1, ver: e.ver, last: e.last, pp: pPp(ppOf(e.pid)) }
+    else { st: e.st, rights: if (e.pp == NOPP) 0 else 1, ver: e.ver, last: e.last, pp: pPp(e.pp) }
   pure def pTab(t: Set[Ent]): int -> M::Ent =
     M::SLOTSET.mapBy(s => pEnt(t.fold(NOENT, (a, e) => if (e.no == s) e else a)))
   pure def pInv(inv: Set[int]): int = inv.size() % 2
@@ -515,7 +515,7 @@ module lobl {
   pure def cPp(p: M::Pp): Pp =
     if (p == M::NOPP) NOPP else { gen: p.gen, v: cv(p.gen, p.v), no: p.slot, ver: p.ver, key: keyOfName(p.dev), pres: false, cmd: Set() }
   pure def cEnt(s: int, e: M::Ent): Ent =
-    { no: s, st: e.st, rights: if (e.pp == M::NOPP) 0 else 1, ver: e.ver, last: e.last, pid: pidOf(cPp(e.pp)) }
+    { no: s, st: e.st, rights: if (e.pp == M::NOPP) 0 else 1, ver: e.ver, last: e.last, pp: (cPp(e.pp)) }
   pure def cTab(t: int -> M::Ent): Set[Ent] = M::SLOTSET.filter(s => t.get(s).st != 0).map(s => cEnt(s, t.get(s)))
   pure def cCp(c: M::Cp): Cp =
     if (c == M::NOCP) NOCP
@@ -662,7 +662,7 @@ module lobl {
   // P3: plus the passport identifiers (pidOf); expInit adds history, root
   // changes and one frame. Each is run at length 0 with expFalse.
   pure def cEntZ(s: int, e: M::Ent): Ent =
-    { no: s, st: e.st, rights: if (e.pp == M::NOPP) 0 else 1, ver: e.ver, last: e.last, pid: 0 }
+    { no: s, st: e.st, rights: if (e.pp == M::NOPP) 0 else 1, ver: e.ver, last: e.last, pp: NOPP }
   pure def cTabZ(t: int -> M::Ent): Set[Ent] = M::SLOTSET.filter(s => t.get(s).st != 0).map(s => cEntZ(s, t.get(s)))
   pure def cCpZ(c: M::Cp): Cp =
     if (c == M::NOCP) NOCP

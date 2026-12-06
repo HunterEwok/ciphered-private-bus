@@ -12,8 +12,10 @@
 #   expObl    length 1  the step is a membership step        [HOLDS]
 # -Obl names the obligations file (link_obl_mem.qnt: over the core slice);
 # -Row a membership row other than Checkpoint (Page, Passport, RootChange,
-# HaltProof), checked from its free start expInitFree<Row>; -Init another
-# start.
+# HaltProof) or a branch of the core step (DeliverPage, AdvCheckpoint,
+# FaultPassport, OpRootChange, HostStart, FaultOther = the faults on the 24
+# other kinds, ...), checked from its free start expInitFree<Row>; -Init
+# another start.
 #
 # Example:
 #   powershell -ExecutionPolicy Bypass -File models\core\exp-fwd.ps1 `
@@ -42,6 +44,7 @@ function Say([string]$Text) { Write-Host ("[{0}] {1}" -f (Get-Date -Format "HH:m
 if (-not $Init) { $Init = if ($Row) { "expInitFree$Row" } else { "expInit" } }
 $Step = "expStep$Row"
 $OblInv = "expObl$Row"
+$WitInv = "expWit$Row"
 
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
@@ -105,7 +108,7 @@ $env:QJSON = $json
 $t0 = Get-Date
 Push-Location $CoreDir
 $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-try { & $quint compile --target=tlaplus --main=obl_tiny "--init=$Init" "--step=$Step" "--invariant=expFalse,expCouple,expWit,$OblInv" $Obl 2> (Join-Path $WorkDir "compile.err") | Out-Null }
+try { & $quint compile --target=tlaplus --main=obl_tiny "--init=$Init" "--step=$Step" "--invariant=expFalse,expCouple,$WitInv,$OblInv" $Obl 2> (Join-Path $WorkDir "compile.err") | Out-Null }
 finally { $ErrorActionPreference = $saved; Pop-Location; $env:NODE_OPTIONS = $savedNode; Remove-Item Env:QJSON }
 if (-not (Test-Path $json) -or (Get-Item $json).Length -eq 0) { Get-Content (Join-Path $WorkDir "compile.err") -Tail 5 | Out-Host; throw "COMPILE FAILED" }
 Say ("compiled in {0:N0} s, {1:N0} MB" -f ((Get-Date) - $t0).TotalSeconds, ((Get-Item $json).Length / 1MB))
@@ -119,7 +122,7 @@ $L = "obl_tiny_lobl_"
 foreach ($C in $Checks) {
     $len = if ($C -eq "expFalse" -or $C -eq "expCouple") { 0 } else { 1 }
     $want = if ($C -eq "expFalse" -or $C -eq "expWit") { "violated" } else { "holds" }
-    $inv = if ($C -eq "expObl") { "$L$OblInv" } else { "$L$C" }
+    $inv = if ($C -eq "expObl") { "$L$OblInv" } elseif ($C -eq "expWit") { "$L$WitInv" } else { "$L$C" }
     $log = Join-Path $WorkDir "$C.log"
     Say "=== $C length $len (expect $want)"
     $jargs = @("-Xmx$($heapGb)g", "-Xss16m", "-jar", "`"$($jar.FullName)`"", "check", "--no-deadlock", "--init=q_init", "--next=q_step", "--inv=$inv", "--length=$len", "obl.tla")

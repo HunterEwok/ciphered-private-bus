@@ -20,7 +20,10 @@ MODELS=$(cd "$1" && pwd) || exit 1
 W=$2; shift 2
 CHECKS=${*:-expFalse expCouple expWit expObl}
 # ROW: a membership row other than Checkpoint (Page, Passport, RootChange,
-# HaltProof) checks the delivery of that row from its free start
+# HaltProof) checks the delivery of that row from its free start; a branch
+# name of the core step (DeliverPage, AdvCheckpoint, FaultPassport,
+# OpRootChange, HostStart, FaultOther = the faults on the 24 other kinds, ...)
+# checks that branch from its free start
 ROW=${ROW:-}
 INIT=${INIT:-$( [ -n "$ROW" ] && echo "expInitFree$ROW" || echo expInit )}
 : "${JAVA:?set JAVA to the java binary}" "${APALACHE:?set APALACHE to apalache.jar}"
@@ -33,7 +36,7 @@ python3 make_core_mem.py --check && python3 make_link_obligations.py --check || 
 S=$(date +%s)
 QJSON="$W/obl.qnt.json" NODE_OPTIONS="--require $MODELS/stream-ir.js --max-old-space-size=16000" \
   ../node_modules/.bin/quint compile --target=tlaplus --main=obl_tiny --init="$INIT" --step=expStep$ROW \
-  --invariant=expFalse,expCouple,expWit,expObl$ROW "${OBL:-link_obl_membership.qnt}" > /dev/null 2> "$W/compile.err" && test -s "$W/obl.qnt.json" \
+  --invariant=expFalse,expCouple,expWit$ROW,expObl$ROW "${OBL:-link_obl_membership.qnt}" > /dev/null 2> "$W/compile.err" && test -s "$W/obl.qnt.json" \
   || { echo "COMPILE FAILED"; tail -5 "$W/compile.err"; exit 1; }
 echo "compiled in $(( $(date +%s) - S )) s, $(du -m "$W/obl.qnt.json" | cut -f1) MB"
 cd "$W" || exit 1
@@ -50,7 +53,7 @@ for C in $CHECKS; do
     done ) &
   HB=$!
   /usr/bin/time -v "$JAVA" -Xmx${HEAP}g -Xss16m -jar "$APALACHE" check --no-deadlock --init=q_init --next=q_step \
-    --inv=$L$C$( [ $C = expObl ] && echo "$ROW" ) --length=$LEN obl.tla > $C.log 2> $C.time
+    --inv=$L$C$( [ $C = expObl ] || [ $C = expWit ] && echo "$ROW" ) --length=$LEN obl.tla > $C.log 2> $C.time
   RC=$?
   kill $HB 2>/dev/null
   if grep -q 'EXITCODE: ERROR (12)' $C.log; then GOT=violated; elif grep -q 'EXITCODE: OK' $C.log; then GOT=holds; else GOT=none; fi

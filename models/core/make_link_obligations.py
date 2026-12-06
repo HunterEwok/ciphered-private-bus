@@ -107,7 +107,25 @@ def free_start():
         x = x.replace(pre0, "      hInit.get(k) != M::NOCP, src != dst, %s,\n" % guard)
         x = x.replace(net0, "      net' = Set({ src: src, dst: dst, m: %s }),\n" % m)
         out.append(x)
-        out.append("  action expStep%s = bDeliver%s\n  val expObl%s = invDeliver%s\n\n" % (t, t, t, t))
+        out.append("  action expStep%s = bDeliver%s\n  val expObl%s = invDeliver%s\n  val expWit%s = witDeliver%s\n\n" % (t, t, t, t, t, t))
+    # one frame of a kind the membership does not read; the slice keeps no
+    # reaction to these kinds, so the content of the frame is blank
+    x = init.replace("  action expInitFree = {\n", "  action expInitFreeOther = {\n"
+                     "    nondet okd = Set(%s).oneOf()\n" % ", ".join('"%s"' % k for k in OTHER_ROWS), 1)
+    x = x.replace(net0, "      net' = Set({ src: src, dst: dst, m: msg(okd) }),\n")
+    out.append(x)
+    # every branch of the core step from the free start that has its frame
+    out.append("  // ------------------------------------------- each branch, from its free start\n")
+    for name, _, _ in BRANCHES:
+        t = next((t for t in ROWS if name.endswith(t) and name[:-len(t)] in ("Deliver", "Adv", "Copied", "Fault")), None)
+        start = ("expInitFree" + ("" if t == "Checkpoint" else t)) if t else ("expInitFreeOther" if name[len("Fault"):] in OTHER_ROWS else "expInitFree")
+        out.append("  action expInitFree%s = %s\n  action expStep%s = b%s\n  val expObl%s = inv%s\n  val expWit%s = wit%s\n"
+                   % (name, start, name, name, name, name, name, name))
+    # the faults on the other kinds together: one obligation for all of them
+    out.append("  action expInitFreeFaultOther = expInitFreeOther\n"
+               "  action expStepFaultOther = any { %s }\n"
+               "  val expOblFaultOther = { val x = mPrev val y = proj oblStart(x, y) }\n"
+               "  val expWitFaultOther = mPrev == proj\n\n" % ", ".join("bFault" + k for k in OTHER_ROWS))
     return "".join(out)
 
 

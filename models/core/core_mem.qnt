@@ -236,7 +236,7 @@ module core_mem {
     // ghost: records processed, kept only when TRACK (A7)
     links: str -> Link,
     // root device (R-MEM-15, R-JOIN-9, R-JOIN-4)
-    rNext: int, rCp: int, rTab: Set[Ent], rLast: int, rInv: Set[int], jq: Set[Join], rop: Op, cands: Set[Pp],
+    rNext: int, rCp: int, rTab: Set[Ent], rLast: int, rInv: Set[int], rop: Op, 
     // R-MEM-20: the Root stopped on a foreign checkpoint (persisted), the last
     // number it had signed then, the number of its proof checkpoint (0
     // none), and the highest foreign number still to answer (not persisted)
@@ -387,7 +387,7 @@ module core_mem {
     { ...n, gen: g, rv: v, cp: { ...NOCP, gen: g, v: v }, obt: NOCP, pages: Set(),
       cache: Set(), halt: halted, stopped: Set(), 
       intro: NOINTRO, 
-      rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP,
+      rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), rop: NOOP,
       rStop: false, rLim: 0, rPf: 0, rFor: 0,
       
       
@@ -395,7 +395,7 @@ module core_mem {
       
       
       // passports of the previous generation stay as candidates (R-MEM-18)
-      cands: n.cache.union(n.cands).filter(x => x.key.dev != d),
+      
       links: n.links.keys().mapBy(p => { ...n.links.get(p), done: false, off: NOCP }) }
 
   // Accept a checkpoint (rules 3 and 4): halt instead if a slot changed in a
@@ -502,7 +502,7 @@ module core_mem {
       
       
       
-      pages: Set(), jq: Set(), cands: Set(), rop: NOOP, rFor: 0,
+      pages: Set(), rop: NOOP, rFor: 0,
       intro: if (n.intro.kind == "inv") n.intro else NOINTRO, failed: false}
 
   // The node as a new instance with a new device key (R-CORE-10, R-KEY-1).
@@ -510,7 +510,7 @@ module core_mem {
     { ...n, inc: inc, suite: suite, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, pages: Set(), own: NOPP, cache: Set(),
       halt: NOHP, stopped: Set(), ep: 1, failed: false, 
       links: n.links.keys().mapBy(p => NOLINK),
-      rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
+      rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), rop: NOOP, 
       rStop: false, rLim: 0, rPf: 0, rFor: 0,
       intro: NOINTRO, rk: NOKEY,
       
@@ -584,7 +584,7 @@ module core_mem {
     val e = rootEntry(n0, o.pp)
     if (o.kind == "proof") rootProof(d, n0)
     else if (o.kind == "admit" and canIssue(n0, 1) and not(n0.stopped.contains(o.key)) and (o.key.s == n0.rk.s or MUTANT == "any_suite"))
-      rootAdmit(d, { ...n0, jq: n0.jq.filter(j => j.req.key != o.key) }, o.key, o.rights, o.pres, o.cmd, n0.rInv.exclude(Set(o.ik)))
+      rootAdmit(d, { ...n0}, o.key, o.rights, o.pres, o.cmd, n0.rInv.exclude(Set(o.ik)))
     // rule 8: same slot, version one up, the new passport identifier
     else if (o.kind == "rights" and canIssue(n0, 0) and e != NOENT and not(n0.stopped.contains(o.pp.key)))
       val pp = { ...o.pp, ver: e.ver + 1, cmd: o.cmd }
@@ -943,7 +943,7 @@ module core_mem {
   pure def initNode(d: str): Node = {
     ...fresh({ inc: 1, suite: 1, bus: false, gen: 0, rv: 0, cp: NOCP, obt: NOCP, pages: Set(), own: NOPP, cache: Set(),
       halt: NOHP, stopped: Set(), ep: 1, failed: false, 
-      links: ALL.mapBy(p => NOLINK), rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), jq: Set(), rop: NOOP, cands: Set(),
+      links: ALL.mapBy(p => NOLINK), rNext: 1, rCp: 0, rTab: Set(), rLast: 0, rInv: Set(), rop: NOOP, 
       rStop: false, rLim: 0, rPf: 0, rFor: 0,
       intro: NOINTRO, rk: NOKEY,
       

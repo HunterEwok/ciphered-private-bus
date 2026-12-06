@@ -31,6 +31,9 @@ STEP = ["stepOpCreateBus", "stepOpRootChange", "stepHostKeyResult", "stepHostSta
         "stepThiefBranch"] + ['stepFrame("%s")' % t for t in MEM_ROWS] + ['faultRow("%s")' % t for t in OTHER_ROWS]
 DROP_NODE = ["proofs", "claims", "rec", "codes", "fwd", "idle", "sch", "subs", "rch", "slots", "slotKey", "nc",
              "held", "heldKey", "fl", "rg", "rw", "rq", "rj", "cs", "slv", "opens", "rlv", "ft", "rck",
+             # read by no kept guard and not by the projection (join requests,
+             # candidates of a new generation)
+             "jq", "cands",
              # message fields of rows outside the slice
              "dp", "cl", "ir", "ctxs", "gr", "pub", "kr", "call", "jr"]
 

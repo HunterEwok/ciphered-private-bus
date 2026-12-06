@@ -45,6 +45,8 @@ if (-not $Init) { $Init = if ($Row) { "expInitFree$Row" } else { "expInit" } }
 $Step = "expStep$Row"
 $OblInv = "expObl$Row"
 $WitInv = "expWit$Row"
+# the invariants to compile: the four checks and any other check named
+$Invs = (@("expFalse", "expCouple", $WitInv, $OblInv) + ($Checks | Where-Object { $_ -notin @("expFalse", "expCouple", "expWit", "expObl") })) -join ","
 
 New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $WorkDir = (Resolve-Path $WorkDir).Path
@@ -108,7 +110,7 @@ $env:QJSON = $json
 $t0 = Get-Date
 Push-Location $CoreDir
 $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-try { & $quint compile --target=tlaplus --main=obl_tiny "--init=$Init" "--step=$Step" "--invariant=expFalse,expCouple,$WitInv,$OblInv" $Obl 2> (Join-Path $WorkDir "compile.err") | Out-Null }
+try { & $quint compile --target=tlaplus --main=obl_tiny "--init=$Init" "--step=$Step" "--invariant=$Invs" $Obl 2> (Join-Path $WorkDir "compile.err") | Out-Null }
 finally { $ErrorActionPreference = $saved; Pop-Location; $env:NODE_OPTIONS = $savedNode; Remove-Item Env:QJSON }
 if (-not (Test-Path $json) -or (Get-Item $json).Length -eq 0) { Get-Content (Join-Path $WorkDir "compile.err") -Tail 5 | Out-Host; throw "COMPILE FAILED" }
 Say ("compiled in {0:N0} s, {1:N0} MB" -f ((Get-Date) - $t0).TotalSeconds, ((Get-Item $json).Length / 1MB))
@@ -120,7 +122,7 @@ Remove-Item $json
 
 $L = "obl_tiny_lobl_"
 foreach ($C in $Checks) {
-    $len = if ($C -eq "expFalse" -or $C -eq "expCouple") { 0 } else { 1 }
+    $len = if ($C -eq "expFalse" -or $C -like "expCouple*") { 0 } else { 1 }
     $want = if ($C -eq "expFalse" -or $C -eq "expWit") { "violated" } else { "holds" }
     $inv = if ($C -eq "expObl") { "$L$OblInv" } elseif ($C -eq "expWit") { "$L$WitInv" } else { "$L$C" }
     $log = Join-Path $WorkDir "$C.log"

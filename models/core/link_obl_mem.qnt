@@ -682,6 +682,11 @@ module lobl {
   // length 0: the start exists (expect violated); the build couples (expect holds)
   val expFalse = false
   val expCouple = proj == mPrev
+  // the same, in parts (smaller proofs, and a failure names its part)
+  val expCoupleNodes = M::DEVICES.forall(m => proj.nodes.get(m) == mPrev.nodes.get(m))
+  val expCoupleRoots = proj.roots == mPrev.roots
+  val expCoupleHist = proj.hist == mPrev.hist and proj.tpool == mPrev.tpool
+  val expCoupleRest = proj.rcs == mPrev.rcs and proj.hps == mPrev.hps
   // length 1: a step of the branch changes the projection (expect violated);
   // the projected pair is a membership step or a stutter (expect holds)
   val expWit = not(taken) or mPrev == proj

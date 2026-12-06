@@ -33,10 +33,13 @@ MEM_GB=$(awk '/MemTotal/ {print int($2 / 1048576)}' /proc/meminfo)
 HEAP=$(( MEM_GB > 40 ? MEM_GB - 20 : MEM_GB / 2 ))
 echo "forward simulation, ${OBL:-link_obl_membership.qnt} $INIT obl_tiny, deliver ${ROW:-Checkpoint}, commit $(git -C "$MODELS" rev-parse --short HEAD), heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
 python3 make_core_mem.py --check && python3 make_link_obligations.py --check || exit 1
+# the invariants to compile: the four checks and any other check named
+INVS=expFalse,expCouple,expWit$ROW,expObl$ROW
+for C in $CHECKS; do case $C in expFalse|expCouple|expWit|expObl) ;; *) INVS=$INVS,$C ;; esac; done
 S=$(date +%s)
 QJSON="$W/obl.qnt.json" NODE_OPTIONS="--require $MODELS/stream-ir.js --max-old-space-size=16000" \
   ../node_modules/.bin/quint compile --target=tlaplus --main=obl_tiny --init="$INIT" --step=expStep$ROW \
-  --invariant=expFalse,expCouple,expWit$ROW,expObl$ROW "${OBL:-link_obl_membership.qnt}" > /dev/null 2> "$W/compile.err" && test -s "$W/obl.qnt.json" \
+  --invariant=$INVS "${OBL:-link_obl_membership.qnt}" > /dev/null 2> "$W/compile.err" && test -s "$W/obl.qnt.json" \
   || { echo "COMPILE FAILED"; tail -5 "$W/compile.err"; exit 1; }
 echo "compiled in $(( $(date +%s) - S )) s, $(du -m "$W/obl.qnt.json" | cut -f1) MB"
 cd "$W" || exit 1
@@ -45,7 +48,7 @@ cd "$W" || exit 1
 rm -f obl.qnt.json
 L=obl_tiny_lobl_
 for C in $CHECKS; do
-  case $C in expFalse|expCouple) LEN=0 ;; *) LEN=1 ;; esac
+  case $C in expFalse|expCouple*) LEN=0 ;; *) LEN=1 ;; esac
   case $C in expFalse|expWit) WANT=violated ;; *) WANT=holds ;; esac
   echo "=== $C length $LEN (expect $WANT) start $(date +%H:%M)"
   ( while sleep 300; do

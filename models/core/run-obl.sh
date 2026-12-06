@@ -125,7 +125,7 @@ QJSON="$W/obl.qnt.json" NODE_OPTIONS="--require $MODELS/stream-ir.js --max-old-s
   || { echo "COMPILE FAILED"; tail -5 "$W/compile.err"; exit 1; }
 echo "compiled in $(( $(date +%s) - S )) s, $(du -m "$W/obl.qnt.json" | cut -f1) MB"
 cd "$W" || exit 1
-"$JAVA" -Xmx16g -jar "$APALACHE" parse --output=obl.tla obl.qnt.json > parse.log 2>&1 && test -s obl.tla \
+"$JAVA" -Xmx${HEAP}g -Xss16m -jar "$APALACHE" parse --output=obl.tla obl.qnt.json > parse.log 2>&1 && test -s obl.tla \
   || { echo "PARSE FAILED"; tail -5 parse.log; exit 1; }
 rm -f obl.qnt.json
 P=${INST}_${MOD}_${MOD}_core_; L=${INST}_${MOD}_
@@ -167,4 +167,6 @@ case "$MODE:$GOT" in
   unchanged:holds) V="UNCHANGED" ;; unchanged:violated) V="CHANGES THE PROJECTION" ;;
   *:holds) V="HOLDS" ;; *:violated) V="VIOLATED" ;; *) V="NOT SHOWN" ;;
 esac
+# no verdict: show the end of the logs so the cause is visible at once
+[ "$GOT" = none ] && { echo "--- check.log (end)"; grep -v '^ *>' check.log | tail -15; echo "--- check.time (end)"; tail -5 check.time; }
 echo "VERDICT $V (expected $WANT, got $GOT)"

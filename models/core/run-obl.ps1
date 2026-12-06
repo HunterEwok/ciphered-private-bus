@@ -151,7 +151,7 @@ if (-not (Test-Path $json)) { Get-Content (Join-Path $RunDir "compile.err") -Tai
 Say ("Compiled in {0:N0} s, {1:N0} MB" -f ((Get-Date) - $t0).TotalSeconds, ((Get-Item $json).Length / 1MB))
 Push-Location $RunDir
 $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-try { & $Java "-Xmx16g" -jar $jar.FullName parse --output=obl.tla $json *> parse.log } finally { $ErrorActionPreference = $saved; Pop-Location }
+try { & $Java "-Xmx$($heapGb)g" "-Xss16m" -jar $jar.FullName parse --output=obl.tla $json *> parse.log } finally { $ErrorActionPreference = $saved; Pop-Location }
 if (-not (Test-Path (Join-Path $RunDir "obl.tla"))) { Get-Content (Join-Path $RunDir "parse.log") -Tail 10 | Out-Host; Say "VERDICT NOT SHOWN (parse failed)"; exit 1 }
 Remove-Item $json
 
@@ -208,5 +208,10 @@ $v = switch ("${Mode}:$got") {
     "witstart:violated" { "WITNESS FOUND" } "witstart:holds" { "NO WITNESS" }
     "unchanged:holds" { "UNCHANGED" } "unchanged:violated" { "CHANGES THE PROJECTION" }
     default { if ($got -eq "holds") { "HOLDS" } elseif ($got -eq "violated") { "VIOLATED" } else { "NOT SHOWN" } }
+}
+if ($got -eq "none") {
+    # no verdict: show the end of the logs so the cause is visible at once
+    Write-Host "--- check.log (end)"; Get-Content $log -Tail 40 | Where-Object { $_ -notmatch '^\s*>' } | Select-Object -Last 15 | Out-Host
+    Write-Host "--- check.err (end)"; Get-Content (Join-Path $RunDir "check.err") -Tail 10 -ErrorAction SilentlyContinue | Out-Host
 }
 Write-Host "VERDICT $v (expected $Want, got $got)"

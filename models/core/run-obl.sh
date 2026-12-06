@@ -31,7 +31,7 @@
 #                 name of the check (prog_<device>_<stage> or
 #                 progRoot_<device>); the input of the stage lowers the
 #                 measure (membership only so far)
-#     initpre     as init, with <branch> as the precondition (any     [VIOLATED]
+#     initpre     as init, with <branch> as the precondition (any     [SATISFIABLE]
 #                 value of the instance): to find which part of a
 #                 precondition makes the check heavy
 # A verdict other than the expected one is reported as such; NOT SHOWN means

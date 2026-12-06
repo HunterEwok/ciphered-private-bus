@@ -211,7 +211,7 @@ domain admits. The modes and the verdict each one expects:
 | `co` | the core-only properties of the step (calls, relay, streams) | HOLDS |
 | `gap` | the gap property of the streams link | HOLDS |
 | `progress` | A10 through the link, no step: the named input of the stage lowers the measure (below) | HOLDS |
-| `initpre` | As `init`, with the named value of the instance as the precondition: finds which part of a precondition makes the check heavy | VIOLATED |
+| `initpre` | as `init`, with the named value of the instance as the precondition: finds which part of a precondition makes the check heavy | SATISFIABLE |
 
 The precondition of the channels, calls, relay and enrollment obligations
 includes the small model's inductive invariant at the link's size

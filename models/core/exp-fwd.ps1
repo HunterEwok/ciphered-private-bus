@@ -79,14 +79,22 @@ $rowName = if ($Row) { $Row } else { "Checkpoint" }
 Say ("forward simulation, $Obl $Init obl_tiny, deliver $rowName, commit $commit, heap $heapGb GB of $memGb GB, $useCores of $cores cores, Apalache $apalache")
 
 # the generated files must match their generators (where Python is present)
-$py = Get-Command python -ErrorAction SilentlyContinue
+# (the Windows Store alias "python" exists without Python: it must answer)
+$py = $null
+foreach ($cand in @("python", "python3", "py")) {
+    $cmd = Get-Command $cand -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $cmd) { continue }
+    $saved = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    try { $out = "$(& $cmd.Source -c "print('py-ok')" 2>$null)".Trim() } catch { $out = "" } finally { $ErrorActionPreference = $saved }
+    if ($out -eq "py-ok") { $py = $cmd.Source; break }
+}
 if ($py) {
     Push-Location $CoreDir
     try {
-        & $py.Source make_core_mem.py --check; if ($LASTEXITCODE) { throw "core_mem.qnt is not up to date" }
-        & $py.Source make_link_obligations.py --check; if ($LASTEXITCODE) { throw "the obligations are not up to date" }
+        & $py make_core_mem.py --check; if ($LASTEXITCODE) { throw "core_mem.qnt is not up to date" }
+        & $py make_link_obligations.py --check; if ($LASTEXITCODE) { throw "the obligations are not up to date" }
     } finally { Pop-Location }
-} else { Say "no python: the generated files are taken as committed" }
+} else { Say "no working python: the generated files are taken as committed" }
 
 # Compile through stream-ir.js, then print the TLA+ module with Apalache.
 $json = Join-Path $WorkDir "obl.qnt.json"

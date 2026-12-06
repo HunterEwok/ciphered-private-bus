@@ -62,6 +62,27 @@ BRANCHES = (
        ("Thief", "stepThiefBranch", "oblThief(x, y)")])
 
 
+def free_start():
+    """expInitFree: expInit with the free fields of cFree."""
+    f = FORWARD
+    init = f[f.index("  action expInit = {"):f.index("  action expStep")]
+    init = init.replace("  action expInit = {\n", "  action expInitFree = {\n"
+        "    nondet lk = setOfMaps(tuples(DEVICES, ALL), Set(false, true)).oneOf()\n"
+        "    nondet fl = setOfMaps(DEVICES, Set(false, true)).oneOf()\n"
+        "    nondet st = setOfMaps(tuples(DEVICES, ALL), Set(false, true)).oneOf()\n"
+        "    nondet ep = setOfMaps(DEVICES, 1.to(L_MAX_EP)).oneOf()\n"
+        "    nondet rf = setOfMaps(DEVICES, 0.to(L_MAX_CP)).oneOf()\n"
+        "    nondet ok = setOfMaps(DEVICES, Set(\"none\", \"proof\", \"admit\", \"rights\", \"revoke\", \"invite\", \"cancel\")).oneOf()\n"
+        "    nondet os = setOfMaps(DEVICES, 1.to(L_MAX_PP)).oneOf()\n"
+        "    nondet orr = setOfMaps(DEVICES, Set(FULL, PUBLISH + RELAY)).oneOf()\n"
+        "    nondet oi = setOfMaps(DEVICES, 1.to(L_MAX_IK)).oneOf()\n"
+        "    nondet od = setOfMaps(DEVICES, ALL).oneOf()\n", 1)
+    a = "      nodes' = DEVICES.mapBy(d => cNode(L_NAME.get((d, 1)), a)),\n"
+    assert a in init
+    init = init.replace(a, "      nodes' = DEVICES.mapBy(d => cFree(cNode(L_NAME.get((d, 1)), a), d, lk, fl, st, ep, rf, ok, os, orr, oi, od)),\n")
+    return "\n  // ------------------------------------------------ the free start\n" + init
+
+
 def profile():
     """Profiling starts for the forward simulation: the same start as expInit
     with parts of the core build left out, to measure which part costs."""
@@ -312,6 +333,31 @@ FORWARD = r"""
   // by field as in inductive.qnt (indInit, without the thief), and the core
   // state built from it, with one Checkpoint frame of the honest history in
   // flight between two devices.
+  // The start with the fields the projection does not read left free
+  // (forward simulation needs every core state coupled to a membership
+  // state, not one): whether a link is keyed (its offer and hello choose
+  // only which Get frames go out, which nothing in the slice reads back), a
+  // storage failure, stopped device keys, the sealing epoch, and at the
+  // Root its waiting operation and the highest foreign number to answer.
+  // Join requests and candidates stay empty for now.
+  pure def cOp(kind: str, n: Node, s: int, rights: int, ik: int, k: Key): Op =
+    val e = n.rTab.fold(NOENT, (acc, x) => if (x.no == s and x.st == 1) x else acc)
+    if (kind == "proof") { ...NOOP, kind: "proof" }
+    else if (kind == "admit") { ...NOOP, kind: "admit", key: k, rights: rights, ik: ik, fp: k }
+    else if (kind == "rights" and e != NOENT) { ...NOOP, kind: "rights", pp: ppOf(e.pid), rights: rights }
+    else if (kind == "revoke" and e != NOENT) { ...NOOP, kind: "revoke", pp: ppOf(e.pid) }
+    else if (kind == "invite") { ...NOOP, kind: "invite", ik: ik }
+    else if (kind == "cancel") { ...NOOP, kind: "cancel", ik: ik }
+    else NOOP
+  pure def devKey(p: str): Key = if (p == ADV) ADVKEY else { dev: p, inc: 1, s: 1 }
+  pure def cFree(n: Node, d: str, lk: (str, str) -> bool, fl: str -> bool, st: (str, str) -> bool, ep: str -> int,
+                 rf: str -> int, ok: str -> str, os: str -> int, orr: str -> int, oi: str -> int, od: str -> str): Node =
+    val root = n.rk == { dev: d, inc: n.inc, s: 1 }
+    { ...n, links: n.links.keys().mapBy(p => { ...NOLINK, up: lk.get((d, p)), keyed: lk.get((d, p)), done: lk.get((d, p)) }),
+      failed: fl.get(d), stopped: ALL.filter(p => st.get((d, p))).map(p => devKey(p)), ep: ep.get(d),
+      rFor: if (root) rf.get(d) else 0,
+      rop: if (root) cOp(ok.get(d), n, os.get(d), orr.get(d), oi.get(d), devKey(od.get(d))) else NOOP }
+
   action expInit = {
     nondet hOn = setOfMaps(M::HKEYS, Set(false, true)).oneOf()
     nondet hPno = setOfMaps(M::HKEYS, I::NOS0).oneOf()
@@ -427,7 +473,7 @@ def tail():
         out.append("  val inv%s = { val x = mPrev val y = proj if (oblPre) %s else %s }\n" % (name, obl, obl))
         out.append("  val wit%s = %s\n" % (name, "not(taken)" if obl == "x == y" else "mPrev == proj"))
         out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
-    return "".join(out) + progress() + FORWARD + profile() + TAIL_END
+    return "".join(out) + progress() + FORWARD + free_start() + profile() + TAIL_END
 
 INSTANCE = '''
 // The size of the membership inductive proof (tiny_ind of models/membership).

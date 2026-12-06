@@ -10,8 +10,10 @@
 #   expCouple length 0  the build couples (proj = state)     [HOLDS]
 #   expWit    length 1  a step changes the projection        [VIOLATED]
 #   expObl    length 1  the step is a membership step        [HOLDS]
-# Usage: [OBL=link_obl_mem.qnt] bash exp-fwd.sh <models dir> <work dir> [check ...]
-# OBL names the obligations file: link_obl_mem.qnt runs over the core slice.
+# Usage: [OBL=link_obl_mem.qnt] [INIT=expInitFree] bash exp-fwd.sh <models dir> <work dir> [check ...]
+# OBL names the obligations file: link_obl_mem.qnt runs over the core slice;
+# INIT the start: expInit (the core state built from the membership state)
+# or expInitFree (the fields the projection does not read left free).
 # Tools: node and npm on PATH, JAVA and APALACHE (jar) in the environment.
 set -u
 MODELS=$(cd "$1" && pwd) || exit 1
@@ -22,11 +24,11 @@ mkdir -p "$W" && W=$(cd "$W" && pwd) || exit 1
 cd "$MODELS/core" || exit 1
 MEM_GB=$(awk '/MemTotal/ {print int($2 / 1048576)}' /proc/meminfo)
 HEAP=$(( MEM_GB > 40 ? MEM_GB - 20 : MEM_GB / 2 ))
-echo "forward simulation, ${OBL:-link_obl_membership.qnt} obl_tiny, deliver Checkpoint, commit $(git -C "$MODELS" rev-parse --short HEAD), heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
+echo "forward simulation, ${OBL:-link_obl_membership.qnt} ${INIT:-expInit} obl_tiny, deliver Checkpoint, commit $(git -C "$MODELS" rev-parse --short HEAD), heap ${HEAP}g of ${MEM_GB}g, $(date '+%F %H:%M')"
 python3 make_core_mem.py --check && python3 make_link_obligations.py --check || exit 1
 S=$(date +%s)
 QJSON="$W/obl.qnt.json" NODE_OPTIONS="--require $MODELS/stream-ir.js --max-old-space-size=16000" \
-  ../node_modules/.bin/quint compile --target=tlaplus --main=obl_tiny --init=expInit --step=expStep \
+  ../node_modules/.bin/quint compile --target=tlaplus --main=obl_tiny --init="${INIT:-expInit}" --step=expStep \
   --invariant=expFalse,expCouple,expWit,expObl "${OBL:-link_obl_membership.qnt}" > /dev/null 2> "$W/compile.err" && test -s "$W/obl.qnt.json" \
   || { echo "COMPILE FAILED"; tail -5 "$W/compile.err"; exit 1; }
 echo "compiled in $(( $(date +%s) - S )) s, $(du -m "$W/obl.qnt.json" | cut -f1) MB"

@@ -488,6 +488,12 @@ FORWARD = r"""
     nondet k = M::HKEYS.oneOf()
     all {
       I::indInvOf(ns, rts, hInit, tInit, rs, hs, Set(), Set()),
+      // what the core has whenever the bus exists and the induction does not
+      // state: the first checkpoint is in the history (the projection reads
+      // the existence of the bus from it), and the halt proof of a halted
+      // node is among the halt proofs (the projection collects those)
+      hOn.get((1, 1)),
+      M::DEVICES.forall(d => ns.get(d).halt == M::NOHP or hs.contains(ns.get(d).halt)),
       hInit.get(k) != M::NOCP, src != dst,
       nodes' = DEVICES.mapBy(d => cNode(L_NAME.get((d, 1)), a)),
       history' = hc,

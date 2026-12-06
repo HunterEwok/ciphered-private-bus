@@ -60,6 +60,40 @@ BRANCHES = (
        ("HostNewInstance", "stepHostNewInstance", "x == y"),
        ("Thief", "stepThiefBranch", "oblThief(x, y)")])
 
+
+def profile():
+    """Profiling starts for the forward simulation: the same start as expInit
+    with parts of the core build left out, to measure which part costs."""
+    f = FORWARD
+    a = f.index("  action expInit = {")
+    b = f.index("  action expStep")
+    init = f[a:b]
+    h0 = f.index("  pure def cEnt(")
+    h1 = f.index("  // ------------------------------------------------------------ the run")
+    helpers = f[h0:h1]
+    z = helpers.replace("pid: pidOf(cPp(e.pp))", "pid: 0")
+    for n in ["cEnt", "cTab", "cCp", "cHp", "cRc", "cNode"]:
+        z = z.replace(n + "(", n + "Z(")
+    build = ("      nodes' = DEVICES.mapBy(d => cNode(L_NAME.get((d, 1)), a)),\n"
+             "      history' = hc,\n"
+             "      rcs' = rs.map(r => cRc(r)),\n"
+             "      net' = Set({ src: src, dst: dst, m: { ...msg(\"Checkpoint\"), cp: cCp(hInit.get(k)) } }),\n")
+    assert build in init
+    rest = ("      history' = Set(),\n      rcs' = Set(),\n      net' = Set(),\n")
+    variants = [
+        ("P1", "      nodes' = DEVICES.mapBy(d => initNode(d)),\n" + rest),
+        ("P2", "      nodes' = DEVICES.mapBy(d => cNodeZ(L_NAME.get((d, 1)), a)),\n" + rest),
+        ("P3", "      nodes' = DEVICES.mapBy(d => cNode(L_NAME.get((d, 1)), a)),\n" + rest),
+    ]
+    out = ["\n  // ------------------------------------------------ profiling starts\n"
+           "  // P1: the membership state only (core variables at their initial values);\n"
+           "  // P2: plus the nodes built from it, passport identifiers 0;\n"
+           "  // P3: plus the passport identifiers (pidOf); expInit adds history, root\n"
+           "  // changes and one frame. Each is run at length 0 with expFalse.\n", z]
+    for name, body in variants:
+        out.append(init.replace("action expInit =", "action expInit" + name + " =").replace(build, body))
+    return "".join(out)
+
 TAIL_HEAD = '''
   // ------------------------------------------------ the branches
   // Each branch action takes one branch of the core step and stores the
@@ -392,7 +426,7 @@ def tail():
         out.append("  val inv%s = { val x = mPrev val y = proj if (oblPre) %s else %s }\n" % (name, obl, obl))
         out.append("  val wit%s = %s\n" % (name, "not(taken)" if obl == "x == y" else "mPrev == proj"))
         out.append("  action b%s = all { %s, auxStep }\n" % (name, act))
-    return "".join(out) + progress() + FORWARD + TAIL_END
+    return "".join(out) + progress() + FORWARD + profile() + TAIL_END
 
 INSTANCE = '''
 // The size of the membership inductive proof (tiny_ind of models/membership).

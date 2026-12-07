@@ -829,6 +829,8 @@ module lobl {
   // length 1: a step of the branch changes the projection (expect violated);
   // the projected pair is a membership step or a stutter (expect holds)
   val expWit = not(taken) or mPrev == proj
+  // length 1, cheaper: a step of the branch is possible at all (expect violated)
+  val expTaken = not(taken)
   val expObl = invDeliverCheckpoint
 
   // ------------------------------------------------ the free start

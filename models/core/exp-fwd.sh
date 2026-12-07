@@ -49,7 +49,7 @@ rm -f obl.qnt.json
 L=obl_tiny_lobl_
 for C in $CHECKS; do
   case $C in expFalse|expCouple*) LEN=0 ;; *) LEN=1 ;; esac
-  case $C in expFalse|expWit) WANT=violated ;; *) WANT=holds ;; esac
+  case $C in expFalse|expWit|expTaken) WANT=violated ;; *) WANT=holds ;; esac
   echo "=== $C length $LEN (expect $WANT) start $(date +%H:%M)"
   ( while sleep 300; do
       echo "  alive $(date +%H:%M) $(grep -v '^ *>' $C.log | tail -1 | cut -c1-60) rss_mb=$(( $(ps -o rss= -C java | sort -n | tail -1) / 1024 ))"

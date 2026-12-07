@@ -123,7 +123,7 @@ Remove-Item $json
 $L = "obl_tiny_lobl_"
 foreach ($C in $Checks) {
     $len = if ($C -eq "expFalse" -or $C -like "expCouple*") { 0 } else { 1 }
-    $want = if ($C -eq "expFalse" -or $C -eq "expWit") { "violated" } else { "holds" }
+    $want = if ($C -eq "expFalse" -or $C -eq "expWit" -or $C -eq "expTaken") { "violated" } else { "holds" }
     $inv = if ($C -eq "expObl") { "$L$OblInv" } elseif ($C -eq "expWit") { "$L$WitInv" } else { "$L$C" }
     $log = Join-Path $WorkDir "$C.log"
     Say "=== $C length $len (expect $want)"

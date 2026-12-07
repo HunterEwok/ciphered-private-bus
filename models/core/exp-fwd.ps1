@@ -38,6 +38,8 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# -File passes "a,b" as one string: split it into the check names
+$Checks = @($Checks | ForEach-Object { $_ -split "," } | Where-Object { $_ })
 $CoreDir = $PSScriptRoot
 $ModelsDir = Split-Path -Parent $CoreDir
 function Say([string]$Text) { Write-Host ("[{0}] {1}" -f (Get-Date -Format "HH:mm:ss"), $Text) }

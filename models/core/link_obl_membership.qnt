@@ -833,6 +833,51 @@ module lobl {
   val expTaken = not(taken)
   val expObl = invDeliverCheckpoint
 
+  // ------------------------------------------------ one delivery, one target
+  // Row "Fwd": the delivery of a Checkpoint frame from the free start
+  // (expInitFree: the links keyed or not, freely; from expInit every link is
+  // NOLINK, so the core drops every frame and the step is always a stutter).
+  // The obligation names ONE membership target, built from the frame the
+  // core delivered, instead of the set of all membership successors:
+  //  - the target is the stutter x, or an element of mCommit(x, m, o) with
+  //    the checkpoint in the pools, not foreign and not missed (an element of
+  //    mDelCp(x, m)), or an element of mRootForeign(x, m, c, 1) with the
+  //    checkpoint in the pools (an element of mRootForeigns(x)); so
+  //    "ok and proj == target" implies invDeliverCheckpoint, whatever the
+  //    choice of the target; a wrong choice only shows as a violation;
+  //  - the start puts exactly one frame in net (net' = Set({ ... })), so the
+  //    delivered frame is the one frame of netPrev, and the checks below,
+  //    one per part of the state, all speak of that frame;
+  //  - auxStepFwd keeps mPrev instead of recomputing proj of the state before
+  //    the step: expCouple* (proj == mPrev on the same start) proves them
+  //    equal, so this step stores the same values as auxStep.
+  pure def one(s: Set[MS], x: MS): (bool, MS) = (s != Set(), s.fold(x, (acc, e) => e))
+  pure def cpTarget(x: MS, m: str, c: M::Cp, active: bool): (bool, MS) =
+    val a = mv(x, m)
+    val o = M::onCheckpoint(a, c)
+    val missed = not(M::isHalted(a)) and c.gen == a.gen and c.v == a.rv and M::forkWithRule(a, c, true) and not(M::isHalted(o.n))
+    if (not(active) or not(M::isIn(x.hist, x.tpool, c))) (true, x)
+    else if (M::isForeign(x.nodes, x.roots, m, c)) one(mRootForeign(x, m, c, 1), x)
+    else if (missed) (true, x)
+    else one(mCommit(x, m, o), x)
+  pure def isCpIn(f: Frame): bool = f.m.t == "Checkpoint" and DEVICES.contains(f.dst)
+  // the frame is taken (not dropped) when its link at the receiver is keyed
+  def fwdTarget(f: Frame): (bool, MS) =
+    val n = nodes.get(f.dst)
+    cpTarget(mPrev, L_NAME.get((f.dst, n.inc)), pCp(f.m.cp, mPrev.tpool), n.links.get(f.src).keyed)
+  action auxStepFwd = all { mPrev' = mPrev, rootMem' = rootMem, hpMem' = hpMem, nodeMem' = nodeMem, tMem' = tMem,
+                            mPrev2' = mPrev, mBad' = mBad, netPrev' = net, taken' = true }
+  action expInitFreeFwd = expInitFree
+  action expStepFwd = all { deliverRow("Checkpoint"), auxStepFwd }
+  val expOblFwdOk = not(taken) or netPrev.exists(f => isCpIn(f) and fwdTarget(f)._1)
+  val expOblFwdNodes = not(taken) or netPrev.exists(f => isCpIn(f) and { val t = fwdTarget(f)._2 M::DEVICES.forall(m => proj.nodes.get(m) == t.nodes.get(m)) })
+  val expOblFwdRoots = not(taken) or netPrev.exists(f => isCpIn(f) and proj.roots == fwdTarget(f)._2.roots)
+  val expOblFwdHist = not(taken) or netPrev.exists(f => isCpIn(f) and { val t = fwdTarget(f)._2 proj.hist == t.hist and proj.tpool == t.tpool })
+  val expOblFwdRest = not(taken) or netPrev.exists(f => isCpIn(f) and { val t = fwdTarget(f)._2 proj.rcs == t.rcs and proj.hps == t.hps })
+  val expOblFwd = expOblFwdOk and expOblFwdNodes and expOblFwdRoots and expOblFwdHist and expOblFwdRest
+  // the witness: some delivery reaches a target other than the stutter
+  val expWitFwd = not(taken) or netPrev.forall(f => not(isCpIn(f)) or fwdTarget(f)._2 == mPrev)
+
   // ------------------------------------------------ the free start
   action expInitFree = {
     nondet lk = setOfMaps(tuples(DEVICES, ALL), Set(false, true)).oneOf()

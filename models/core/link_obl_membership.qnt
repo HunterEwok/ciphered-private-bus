@@ -673,7 +673,11 @@ module lobl {
       pages: w.stage.map(k => pageOf(obt, k)),
       own: cPp(w.own), cache: M::SLOTSET.filter(s => w.cache.get(s) != M::NOPP).map(s => cPp(w.cache.get(s))),
       halt: cHp(w.halt),
-      rk: if (isRoot) { dev: d, inc: di._2, s: 1 } else NOKEY,
+      // every node of the bus knows the root key of the generation it holds
+      // (core: bus creation, root change record, introduction); none when
+      // halted by two root change records
+      rk: if (w.rv == -1) NOKEY else if (w.gen == 1) keyOfName(M::ROOT1)
+          else a.rcs.fold(NOKEY, (acc, x) => if (x.gen == w.gen and x.v == w.rv) keyOfName(x.rk) else acc),
       rCp: if (isRoot) r.no else 0, rLast: if (isRoot) r.last else 0, rNext: if (isRoot) r.cnt + 1 else 1,
       rTab: if (isRoot) cTab(r.tab) else Set(), rInv: if (isRoot and r.inv == 1) Set(1) else Set(),
       rStop: isRoot and r.stop, rLim: if (isRoot) r.lim else 0, rPf: if (isRoot) r.pno else 0 }
@@ -1896,7 +1900,11 @@ module lobl {
       pages: w.stage.map(k => pageOf(obt, k)),
       own: cPp(w.own), cache: M::SLOTSET.filter(s => w.cache.get(s) != M::NOPP).map(s => cPp(w.cache.get(s))),
       halt: cHpZ(w.halt),
-      rk: if (isRoot) { dev: d, inc: di._2, s: 1 } else NOKEY,
+      // every node of the bus knows the root key of the generation it holds
+      // (core: bus creation, root change record, introduction); none when
+      // halted by two root change records
+      rk: if (w.rv == -1) NOKEY else if (w.gen == 1) keyOfName(M::ROOT1)
+          else a.rcs.fold(NOKEY, (acc, x) => if (x.gen == w.gen and x.v == w.rv) keyOfName(x.rk) else acc),
       rCp: if (isRoot) r.no else 0, rLast: if (isRoot) r.last else 0, rNext: if (isRoot) r.cnt + 1 else 1,
       rTab: if (isRoot) cTabZ(r.tab) else Set(), rInv: if (isRoot and r.inv == 1) Set(1) else Set(),
       rStop: isRoot and r.stop, rLim: if (isRoot) r.lim else 0, rPf: if (isRoot) r.pno else 0 }

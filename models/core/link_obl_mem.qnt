@@ -726,23 +726,78 @@ module lobl {
     else if (M::isForeign(x.nodes, x.roots, m, c)) one(mRootForeign(x, m, c, 1), x)
     else if (missed) (true, x)
     else one(mCommit(x, m, o), x)
-  pure def isCpIn(f: Frame): bool = f.m.t == "Checkpoint" and DEVICES.contains(f.dst)
+  pure def rowIn(t: str, f: Frame): bool = f.m.t == t and DEVICES.contains(f.dst)
+  // the other rows: the item the frame carries, when it is one the membership
+  // state offers (a page or passport of the pools, a record or proof of the
+  // sets); otherwise the target is the stutter
+  pure def pageTarget(x: MS, m: str, no: int, es: Set[Ent], active: bool): (bool, MS) =
+    val pg = { k: no, es: M::pageSlots(no).mapBy(s => pTab(es).get(s)) }
+    if (not(active) or not(mPool(x).exists(c => M::pageNos(c).contains(no) and M::pageOf(c, no) == pg))) (true, x)
+    else one(mCommit(x, m, M::onPage(mv(x, m), pg)), x)
+  pure def ppTarget(x: MS, m: str, p: M::Pp, active: bool): (bool, MS) =
+    if (not(active) or p == M::NOPP or not(mPool(x).exists(c => M::SLOTSET.exists(s => c.tab.get(s).pp == p)))) (true, x)
+    else one(mCommit(x, m, M::onPassport(m, mv(x, m), p)), x)
+  pure def rcTarget(x: MS, m: str, r: M::Rc, active: bool): (bool, MS) =
+    if (not(active) or not(x.rcs.contains(r))) (true, x) else one(mCommit(x, m, M::onRootChange(mv(x, m), r)), x)
+  pure def hpTarget(x: MS, m: str, h: M::Hp, active: bool): (bool, MS) =
+    if (not(active) or not(x.hps.contains(h))) (true, x) else one(mCommit(x, m, M::onHaltProof(mv(x, m), h)), x)
   // the frame is taken (not dropped) when its link at the receiver is keyed
-  def fwdTarget(f: Frame): (bool, MS) =
+  def rowTarget(t: str, f: Frame): (bool, MS) =
     val n = nodes.get(f.dst)
-    cpTarget(mPrev, L_NAME.get((f.dst, n.inc)), pCp(f.m.cp, mPrev.tpool), n.links.get(f.src).keyed)
+    val m = L_NAME.get((f.dst, n.inc))
+    val act = n.links.get(f.src).keyed
+    if (t == "Checkpoint") cpTarget(mPrev, m, pCp(f.m.cp, mPrev.tpool), act)
+    else if (t == "Page") pageTarget(mPrev, m, f.m.no, f.m.page, act)
+    else if (t == "Passport") ppTarget(mPrev, m, pPp(f.m.pp), act)
+    else if (t == "RootChange") rcTarget(mPrev, m, pRc(f.m.rc), act)
+    else hpTarget(mPrev, m, pHp(f.m.hp), act)
   action auxStepFwd = all { mPrev' = mPrev, rootMem' = rootMem, hpMem' = hpMem, nodeMem' = nodeMem, tMem' = tMem,
                             mPrev2' = mPrev, mBad' = mBad, netPrev' = net, taken' = true }
   action expInitFreeFwd = expInitFree
   action expStepFwd = all { deliverRow("Checkpoint"), auxStepFwd }
-  val expOblFwdOk = not(taken) or netPrev.exists(f => isCpIn(f) and fwdTarget(f)._1)
-  val expOblFwdNodes = not(taken) or netPrev.exists(f => isCpIn(f) and { val t = fwdTarget(f)._2 M::DEVICES.forall(m => proj.nodes.get(m) == t.nodes.get(m)) })
-  val expOblFwdRoots = not(taken) or netPrev.exists(f => isCpIn(f) and proj.roots == fwdTarget(f)._2.roots)
-  val expOblFwdHist = not(taken) or netPrev.exists(f => isCpIn(f) and { val t = fwdTarget(f)._2 proj.hist == t.hist and proj.tpool == t.tpool })
-  val expOblFwdRest = not(taken) or netPrev.exists(f => isCpIn(f) and { val t = fwdTarget(f)._2 proj.rcs == t.rcs and proj.hps == t.hps })
+  val expOblFwdOk = not(taken) or netPrev.exists(f => rowIn("Checkpoint", f) and rowTarget("Checkpoint", f)._1)
+  val expOblFwdNodes = not(taken) or netPrev.exists(f => rowIn("Checkpoint", f) and { val t = rowTarget("Checkpoint", f)._2 M::DEVICES.forall(m => proj.nodes.get(m) == t.nodes.get(m)) })
+  val expOblFwdRoots = not(taken) or netPrev.exists(f => rowIn("Checkpoint", f) and proj.roots == rowTarget("Checkpoint", f)._2.roots)
+  val expOblFwdHist = not(taken) or netPrev.exists(f => rowIn("Checkpoint", f) and { val t = rowTarget("Checkpoint", f)._2 proj.hist == t.hist and proj.tpool == t.tpool })
+  val expOblFwdRest = not(taken) or netPrev.exists(f => rowIn("Checkpoint", f) and { val t = rowTarget("Checkpoint", f)._2 proj.rcs == t.rcs and proj.hps == t.hps })
   val expOblFwd = expOblFwdOk and expOblFwdNodes and expOblFwdRoots and expOblFwdHist and expOblFwdRest
-  // the witness: some delivery reaches a target other than the stutter
-  val expWitFwd = not(taken) or netPrev.forall(f => not(isCpIn(f)) or fwdTarget(f)._2 == mPrev)
+  val expWitFwd = not(taken) or netPrev.forall(f => not(rowIn("Checkpoint", f)) or rowTarget("Checkpoint", f)._2 == mPrev)
+  action expInitFreeFwdPage = expInitFreePage
+  action expStepFwdPage = all { deliverRow("Page"), auxStepFwd }
+  val expOblFwdPageOk = not(taken) or netPrev.exists(f => rowIn("Page", f) and rowTarget("Page", f)._1)
+  val expOblFwdPageNodes = not(taken) or netPrev.exists(f => rowIn("Page", f) and { val t = rowTarget("Page", f)._2 M::DEVICES.forall(m => proj.nodes.get(m) == t.nodes.get(m)) })
+  val expOblFwdPageRoots = not(taken) or netPrev.exists(f => rowIn("Page", f) and proj.roots == rowTarget("Page", f)._2.roots)
+  val expOblFwdPageHist = not(taken) or netPrev.exists(f => rowIn("Page", f) and { val t = rowTarget("Page", f)._2 proj.hist == t.hist and proj.tpool == t.tpool })
+  val expOblFwdPageRest = not(taken) or netPrev.exists(f => rowIn("Page", f) and { val t = rowTarget("Page", f)._2 proj.rcs == t.rcs and proj.hps == t.hps })
+  val expOblFwdPage = expOblFwdPageOk and expOblFwdPageNodes and expOblFwdPageRoots and expOblFwdPageHist and expOblFwdPageRest
+  val expWitFwdPage = not(taken) or netPrev.forall(f => not(rowIn("Page", f)) or rowTarget("Page", f)._2 == mPrev)
+  action expInitFreeFwdPassport = expInitFreePassport
+  action expStepFwdPassport = all { deliverRow("Passport"), auxStepFwd }
+  val expOblFwdPassportOk = not(taken) or netPrev.exists(f => rowIn("Passport", f) and rowTarget("Passport", f)._1)
+  val expOblFwdPassportNodes = not(taken) or netPrev.exists(f => rowIn("Passport", f) and { val t = rowTarget("Passport", f)._2 M::DEVICES.forall(m => proj.nodes.get(m) == t.nodes.get(m)) })
+  val expOblFwdPassportRoots = not(taken) or netPrev.exists(f => rowIn("Passport", f) and proj.roots == rowTarget("Passport", f)._2.roots)
+  val expOblFwdPassportHist = not(taken) or netPrev.exists(f => rowIn("Passport", f) and { val t = rowTarget("Passport", f)._2 proj.hist == t.hist and proj.tpool == t.tpool })
+  val expOblFwdPassportRest = not(taken) or netPrev.exists(f => rowIn("Passport", f) and { val t = rowTarget("Passport", f)._2 proj.rcs == t.rcs and proj.hps == t.hps })
+  val expOblFwdPassport = expOblFwdPassportOk and expOblFwdPassportNodes and expOblFwdPassportRoots and expOblFwdPassportHist and expOblFwdPassportRest
+  val expWitFwdPassport = not(taken) or netPrev.forall(f => not(rowIn("Passport", f)) or rowTarget("Passport", f)._2 == mPrev)
+  action expInitFreeFwdRootChange = expInitFreeRootChange
+  action expStepFwdRootChange = all { deliverRow("RootChange"), auxStepFwd }
+  val expOblFwdRootChangeOk = not(taken) or netPrev.exists(f => rowIn("RootChange", f) and rowTarget("RootChange", f)._1)
+  val expOblFwdRootChangeNodes = not(taken) or netPrev.exists(f => rowIn("RootChange", f) and { val t = rowTarget("RootChange", f)._2 M::DEVICES.forall(m => proj.nodes.get(m) == t.nodes.get(m)) })
+  val expOblFwdRootChangeRoots = not(taken) or netPrev.exists(f => rowIn("RootChange", f) and proj.roots == rowTarget("RootChange", f)._2.roots)
+  val expOblFwdRootChangeHist = not(taken) or netPrev.exists(f => rowIn("RootChange", f) and { val t = rowTarget("RootChange", f)._2 proj.hist == t.hist and proj.tpool == t.tpool })
+  val expOblFwdRootChangeRest = not(taken) or netPrev.exists(f => rowIn("RootChange", f) and { val t = rowTarget("RootChange", f)._2 proj.rcs == t.rcs and proj.hps == t.hps })
+  val expOblFwdRootChange = expOblFwdRootChangeOk and expOblFwdRootChangeNodes and expOblFwdRootChangeRoots and expOblFwdRootChangeHist and expOblFwdRootChangeRest
+  val expWitFwdRootChange = not(taken) or netPrev.forall(f => not(rowIn("RootChange", f)) or rowTarget("RootChange", f)._2 == mPrev)
+  action expInitFreeFwdHaltProof = expInitFreeHaltProof
+  action expStepFwdHaltProof = all { deliverRow("HaltProof"), auxStepFwd }
+  val expOblFwdHaltProofOk = not(taken) or netPrev.exists(f => rowIn("HaltProof", f) and rowTarget("HaltProof", f)._1)
+  val expOblFwdHaltProofNodes = not(taken) or netPrev.exists(f => rowIn("HaltProof", f) and { val t = rowTarget("HaltProof", f)._2 M::DEVICES.forall(m => proj.nodes.get(m) == t.nodes.get(m)) })
+  val expOblFwdHaltProofRoots = not(taken) or netPrev.exists(f => rowIn("HaltProof", f) and proj.roots == rowTarget("HaltProof", f)._2.roots)
+  val expOblFwdHaltProofHist = not(taken) or netPrev.exists(f => rowIn("HaltProof", f) and { val t = rowTarget("HaltProof", f)._2 proj.hist == t.hist and proj.tpool == t.tpool })
+  val expOblFwdHaltProofRest = not(taken) or netPrev.exists(f => rowIn("HaltProof", f) and { val t = rowTarget("HaltProof", f)._2 proj.rcs == t.rcs and proj.hps == t.hps })
+  val expOblFwdHaltProof = expOblFwdHaltProofOk and expOblFwdHaltProofNodes and expOblFwdHaltProofRoots and expOblFwdHaltProofHist and expOblFwdHaltProofRest
+  val expWitFwdHaltProof = not(taken) or netPrev.forall(f => not(rowIn("HaltProof", f)) or rowTarget("HaltProof", f)._2 == mPrev)
 
   // ------------------------------------------------ the free start
   action expInitFree = {

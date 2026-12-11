@@ -15,7 +15,9 @@
 #     one device and one session), can be made only by the main host of that state, or by the adversary once
 #     that main host is captured;
 #  3. a message "from d" can be made only by d, or by the adversary if d is captured; what proves the origin of
-#     a message covers every field of it, and a message of one kind is never taken for a message of another;
+#     a message covers every field of it, and a message of one kind is never taken for a message of another.
+#     A greeting or a data packet from d to t is proved with a key that d and t share, so t can make it too;
+#     only t takes it, and a captured device takes nothing here, so the model does not name that maker;
 #  4. the network belongs to the adversary: anything ever sent may reach anyone, any time, many times;
 #  5. a device never draws the same session number twice, and nobody announces a session number of an
 #     uncaptured device before the device has drawn it (once it is drawn, anybody may announce it); where the

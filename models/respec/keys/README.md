@@ -39,7 +39,8 @@ this form.
    property is named by at least one variant, so no lemma holds for a reason other than the rule
    it is there for.
 
-`JOBS` sets how many checks run at the same time and `CORES` the cores of one prover; neither
+`JOBS` sets how many checks run at the same time, `CORES` the cores of one prover and `MEM` its
+largest heap; none
 changes an answer. The tools: Tamarin 1.12.0 and Maude 3.5.1.
 
 ## What the model leaves out

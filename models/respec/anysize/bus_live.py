@@ -11,8 +11,9 @@ for n in names:
     head = m.group(0)
     new_head = head.rstrip("\n") + ", fired\n  new(fired) &\n"
     t = src.replace(head, new_head)
-    t = t.replace("mutable relation unconf() ", "mutable relation fired()\nmutable relation unconf() ", 1)
-    t = t.replace("init !unconf\n", "init !unconf\ninit !fired\n", 1)
+    assert t.count("mutable relation dup() ") == 1 and t.count("init !dup\n") == 1
+    t = t.replace("mutable relation dup() ", "mutable relation fired()\nmutable relation dup() ", 1)
+    t = t.replace("init !dup\n", "init !dup\ninit !fired\n", 1)
     t += "safety [never_fired] !fired\n"
     open(f"{sys.argv[1]}/live_{n}.pyv", "w").write(t)
     print(n)

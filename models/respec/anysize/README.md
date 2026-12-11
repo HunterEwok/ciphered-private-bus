@@ -3,8 +3,8 @@
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
 one-way stars under it, star decisions of the main host, device sessions, transfers with a declared
 length and the receiver's limit, and an adversary that owns the network and may capture any device.
-It is the only record of the model. `../star/bus.qnt` is an earlier record of the same automaton in
-Quint, checked at three devices; it is kept for reference and is not maintained.
+It is the only record of the model. `../star/bus.qnt` is an earlier record in Quint, checked at three
+devices; it is kept for reference, is not maintained and differs from this model.
 
 Devices, main states, star decisions, sessions, transfers and packets are unbounded sorts. The proof
 therefore holds for any number of each.
@@ -12,24 +12,31 @@ therefore holds for any number of each.
 ## What is checked
 
 `sh check_bus.sh` prints the hash of the model (comments and blank lines do not count), one `PASS` or
-`FAIL` line per check, and ends with `ALL PASS`.
+`FAIL` line per check, the number of checks, and ends with `ALL PASS`.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
-   preserved by every transition. The `safety` lines are the properties of the bus; the `invariant`
-   lines are auxiliary facts the induction needs.
-2. **Every transition can be taken.** For each transition, a copy of the model claims it never fires;
-   the proof of that claim must fail at that transition. This shows no guard contradicts the invariants.
-3. **The expected situations are reachable.** `bus_traces.pyv.part` holds six runs the solver must build
-   from the initial state: data in the sender's own star; a star handed to another host and used;
-   acceptance after a restart; a packet of a captured device accepted; the group closed and a device
-   learning it; a star decision of a captured main host taken by an honest device.
-4. **Every rule is needed.** `bus_mutants.py` removes one rule at a time (18 variants) and names the
-   property the rule is there for. The proof of each variant must fail on that property. For the four
-   variants where the proof fails first on an auxiliary fact, `bus_mutant_traces.py` holds a run of the
-   variant that violates the named property itself.
+   preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
+   (`aux_...`) are auxiliary facts the induction needs.
+2. **Every step can be taken.** For each step, a copy of the model claims it never fires; the proof of
+   that claim must fail at that step. This shows no condition contradicts the proved facts.
+3. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
+   build from the initial state.
+4. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
+   impossible, and one of them is also claimed to exist, to see the search report it as absent.
+5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the property the rule is
+   there for. The proof of that property must fail on the variant. Where the property is still
+   preserved step by step, because the removed rule breaks an auxiliary fact first,
+   `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
+6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
+   (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
+   of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.
+   `bus_sweep_expected.txt` lists the only removals allowed to pass, with the reason: a condition that
+   only says whose step it is, or a removal that makes the bus do less, in which case a named run of
+   check 3 must become impossible. Any other removal that passes, or a listed one that stops passing,
+   fails the check.
 
-Checks 2 to 4 guard against an empty proof: a model in which nothing can happen, or a property that
-cannot fail, would pass check 1 alone.
+Checks 2 to 6 guard against an empty proof: a model in which nothing can happen, a property that
+cannot fail, or a rule no property needs would pass check 1 alone.
 
 ## Tool
 
@@ -37,10 +44,15 @@ mypyvy (https://github.com/wilcoxjay/mypyvy, commit cd80557) with Z3 (`pip insta
 typing_extensions networkx`). Run: `MYPYVY=/path/to/mypyvy sh check_bus.sh`.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
-"all ok" is a proof; the solver could in principle answer "unknown", which the script reports as `FAIL`.
+"all ok" is a proof. The solver may give no answer on a variant whose proof fails; check 6 then asks
+the same question one property at a time, and reports `FAIL` if no answer comes.
+
+mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
+property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.
 
 ## Limits
 
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
+- The assumptions on the environment are listed at the top of `bus.pyv`.
 - `star.pyv` with `check.sh` and `mutants.py` is the same method on a single star.

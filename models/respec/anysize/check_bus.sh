@@ -1,50 +1,96 @@
 #!/bin/sh
-# Whole check of bus.pyv: the proof for any size, and checks that the proof is not empty.
-# usage: MYPYVY=/path/to/mypyvy sh check_bus.sh     (one PASS/FAIL line per check; no time limits)
+# Whole check of bus.pyv: the proof for any size, and the checks that the proof is not empty.
+# usage: MYPYVY=/path/to/mypyvy sh check_bus.sh     (one PASS/FAIL line per check; ends with ALL PASS)
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 M=${MYPYVY:-/tmp/mypyvy}; T=$(mktemp -d); fail=0
-V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-exit-on-error --no-minimize-models"
+V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
 X="python3 $M/src/mypyvy.py trace --no-minimize-models"
 found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 errors"; }
+absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
+bad() { echo "FAIL $1"; fail=1; }
+# a helper that fails, or a list that comes out empty, is a failure of the whole check
+made() { [ -s "$1" ] || bad "nothing to check in $1"; }
 echo "file  $(sha256sum bus.pyv | cut -d' ' -f1)  bus.pyv"
 # the hash of the model itself: comments and blank lines do not count
 echo "model $(sed -e 's/#.*$//' -e 's/[[:space:]]*$//' bus.pyv | grep -v '^$' | sha256sum | cut -d' ' -f1)  bus.pyv without comments"
 
 # 1. the proof
 $V bus.pyv > $T/proof.out 2>&1
-if tail -n 1 $T/proof.out | grep -q "all ok!"; then echo "PASS proof: $(grep -c '\.\.\. ok' $T/proof.out) obligations"; else echo "FAIL proof"; fail=1; fi
+if tail -n 1 $T/proof.out | grep -q "all ok!"; then echo "PASS proof: $(grep -c '\.\.\. ok' $T/proof.out) obligations"; else bad "proof"; fi
 
-# 2. every transition can be taken from a state where all invariants hold
-python3 bus_live.py $T > $T/live.list
+# 2. every step can be taken from a state where all proved facts hold
+python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
 while read n; do
-  if $V --check-transition $n --check-invariant never_fired $T/live_$n.pyv 2>&1 | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS can fire: $n"; else echo "FAIL cannot fire: $n"; fail=1; fi
+  if $V --check-transition $n --check-invariant never_fired $T/live_$n.pyv 2>&1 | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS can fire: $n"; else bad "cannot fire: $n"; fi
 done < $T/live.list
 
-# 3. the expected situations are reachable (one file per situation)
-python3 - "$T" <<'P' > $T/wit.list
+# 3. the expected situations are reachable, 4. the forbidden ones are not (one file per run)
+python3 - "$T" <<'P'
 import re, sys
-base = open('bus.pyv').read(); part = open('bus_traces.pyv.part').read()
-runs = [c for c in re.split(r'\n(?=# \S)', part.strip()) if 'sat trace' in c]
-for i, c in enumerate(runs, 1):
-    open(f"{sys.argv[1]}/wit_{i}.pyv", 'w').write(base + '\n' + c + '\n')
-    print(i, c.split('\n')[0].lstrip('# '))
+base = open('bus.pyv').read()
+for nm in ('bus_traces', 'bus_impossible'):
+    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if 'sat trace' in c]
+    with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
+        for i, c in enumerate(runs, 1):
+            open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + c + '\n')
+            open(f"{sys.argv[1]}/{nm}_{i}.part", 'w').write('\n' + c + '\n')
+            lst.write(f"{i} {c.splitlines()[0].lstrip('# ')}\n")
 P
+[ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
 while read i what; do
-  if found $T/wit_$i.pyv; then echo "PASS reachable: $what"; else echo "FAIL not reachable: $what"; fail=1; fi
-done < $T/wit.list
-# control of the search itself: a situation that must be impossible is reported as such
-{ cat bus.pyv; printf '\nsat trace {\n  owner_decide\n  join\n  learn\n  recv_g_der\n  assert exists K, L. acc_g(K, L)\n}\n'; } > $T/neg.pyv
-if $X $T/neg.pyv 2>&1 | grep -q "trace declared sat but was unsat"; then echo "PASS control: a greeting nobody sent is not accepted"; else echo "FAIL control: the search accepts an impossible run"; fail=1; fi
+  if found $T/bus_traces_$i.pyv; then echo "PASS reachable $i: $what"; else bad "not reachable $i: $what"; fi
+done < $T/bus_traces.list
+while read i what; do
+  if found $T/bus_impossible_$i.pyv; then echo "PASS impossible $i: $what"; else bad "possible $i: $what"; fi
+done < $T/bus_impossible.list
+# control of the search itself: the first forbidden run, claimed to exist, must be reported as absent
+sed 's/^unsat trace/sat trace/' $T/bus_impossible_1.pyv > $T/control.pyv
+if absent $T/control.pyv; then echo "PASS control: a run that does not exist is reported as absent"; else bad "control: the search accepts a run that does not exist"; fi
 
-# 4. every rule removal breaks the proof, on the property the rule is there for
-python3 bus_mutants.py $T > $T/mut.list
-python3 bus_mutant_traces.py $T > $T/harm.list
+# 5. the named rules: removing one breaks the proof of the property it is there for, or a run violating that property exists
+python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list
+python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 while read n p; do
-  $V $T/mut_$n.pyv > $T/mut_$n.out 2>&1
-  if grep -q "invariant $p is not preserved" $T/mut_$n.out; then echo "PASS removal $n breaks $p (proof fails on it)"
-  elif grep -q "^$n $p\$" $T/harm.list && grep -q "is not preserved" $T/mut_$n.out; then
-    if found $T/harm_$n.pyv; then echo "PASS removal $n breaks $p (proof fails, run violating it found)"; else echo "FAIL removal $n: no run violating $p"; fail=1; fi
-  else echo "FAIL removal $n does not break $p"; fail=1; fi
+  if $V --check-invariant $p $T/mut_$n.pyv 2>&1 | grep -q "invariant $p is not preserved"; then echo "PASS removal $n breaks $p (its proof fails)"
+  elif grep -q "^$n $p\$" $T/harm.list && found $T/harm_$n.pyv; then echo "PASS removal $n breaks $p (run violating it found)"
+  else bad "removal $n does not break $p"; fi
 done < $T/mut.list
+
+# 6. every single removal: each condition and each memory change of each step of the bus, one at a time.
+#    The proof must fail; the removals listed in bus_sweep_expected.txt are the only ones allowed to pass,
+#    and a "witness N" removal must make run N of step 3 impossible.
+mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list
+names=$(grep -o '^\(safety\|invariant\) \[[a-z_0-9]*\]' bus.pyv | sed 's/.*\[\(.*\)\]/\1/')
+breaks() {   # $1 = variant: does its proof fail? If the solver gives no answer in 5 minutes, ask property by property.
+  tr=${1%%__*}
+  if command -v timeout > /dev/null; then timeout 300 $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1; else $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1; fi
+  if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
+  if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
+  for p in $names; do
+    r=$($V --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
+    if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
+    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then return 2; fi
+  done
+  return 1
+}
+while read n; do
+  what=$(cat $T/sw/$n.txt)
+  exp=$(grep "^$n " bus_sweep_expected.txt | cut -d' ' -f2-)
+  breaks $n; r=$?
+  if [ $r = 2 ]; then bad "single removal $n ($what): no answer from the solver"
+  elif [ $r = 0 ]; then
+    if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else bad "single removal $n ($what): listed as allowed, but the proof fails"; fi
+  else
+    case "$exp" in
+      marker) echo "PASS single removal $n ($what): allowed, says whose step it is";;
+      witness*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
+        if absent $T/sw/kill_$n.pyv; then echo "PASS single removal $n ($what): allowed, makes run $i impossible"; else bad "single removal $n ($what): run $i still exists"; fi;;
+      *) bad "single removal $n ($what): the proof still passes";;
+    esac
+  fi
+done < $T/sw.list
+grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/sw.list || echo "FAIL listed removal $n does not exist"; done > $T/stale.out
+if [ -s $T/stale.out ]; then cat $T/stale.out; fail=1; fi
+echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fail

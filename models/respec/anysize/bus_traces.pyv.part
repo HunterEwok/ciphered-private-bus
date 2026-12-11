@@ -1,19 +1,16 @@
-
 # ---------- witnesses: the situations are reachable ----------
-# a packet with data goes through the sender's own star
+# a packet with data goes through the own star of a sender that is not the main host, with no report from the main host
 sat trace {
   owner_decide
   join
   join
   learn
   learn
-  say_hello
-  peer_learn
   greet_der
   recv_g_der
   send_der
   recv_d_der
-  assert exists K, Q, C. acc_d(K, Q, C)
+  assert exists K, Q, C. acc_d(K, Q, C) & !bad(k_from(K)) & !host(k_epoch(K), k_root(K))
 }
 # the main host hands a star to another host; that host sends in it and the packet is accepted
 sat trace {
@@ -31,10 +28,9 @@ sat trace {
   host_report_dec
   s_learn_dec
   s_learn_dec
-  peer_learn
   greet_dec
   recv_g_dec
-  assert exists K, L, S. acc_g_dec(K, L, S) & s_host(S) != s_root(S)
+  assert exists K, L, S. acc_g_dec(K, L, S) & s_host(S) != s_root(S) & !bad(k_from(K))
 }
 # after a restart the device takes a report for its new session and accepts again
 sat trace {
@@ -47,10 +43,9 @@ sat trace {
   say_hello
   host_report_none
   s_learn_none
-  peer_learn
   greet_der
   recv_g_der
-  assert exists K, L. acc_g_der(K, L) & k_rs(K) != zero_s & !host(k_epoch(K), k_root(K))
+  assert exists K, L. acc_g_der(K, L) & k_rs(K) != zero_s & !host(k_epoch(K), k_root(K)) & !bad(k_from(K))
 }
 # the adversary holding a device gets its packet accepted
 sat trace {
@@ -83,4 +78,75 @@ sat trace {
   adv_report_dec
   s_learn_dec
   assert exists D, S. sknown(D, S) & !bad(D) & !s_honest(S)
+}
+# two devices have the same session number
+sat trace {
+  restart
+  restart
+  assert exists D1, D2. D1 != D2 & boot(D1) = boot(D2) & boot(D1) != zero_s
+}
+# the main host restarts and reads its own decision back
+sat trace {
+  owner_decide
+  join
+  learn
+  host_star
+  restart
+  say_hello
+  host_report_dec
+  s_learn_dec
+  assert exists H, S. host(known(H), H) & sknown(H, S) & boot(H) != zero_s & !bad(H)
+}
+# a device learns that the main host closed a star
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_star
+  say_hello
+  host_report_dec
+  s_learn_dec
+  assert exists D, S. sknown(D, S) & s_closed(S) & !bad(D) & !host(known(D), D)
+}
+# a device held a decision on a star, accepted a new main state, and accepts in that star as the new state gives it
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_star
+  say_hello
+  host_report_dec
+  s_learn_dec
+  owner_decide
+  learn
+  compromise
+  adv_send_g
+  recv_g_der
+  assert exists K, L, S, N. acc_g_der(K, L) & s_honest(S) & s_root(S) = k_root(K) & s_epoch(S) != k_epoch(K) & hrep_dec(k_to(K), N, S) &
+    !host(k_epoch(K), k_root(K))
+}
+# after a restart a sender opens a transfer under a number it used before the restart
+sat trace {
+  owner_decide
+  join
+  learn
+  greet_der
+  restart
+  greet_der
+  assert exists K1, K2, L1, L2. sent_g(K1, L1) & sent_g(K2, L2) & k_from(K1) = k_from(K2) & k_ss(K1) != k_ss(K2) & k_tid(K1) = k_tid(K2)
+}
+# after a new main state a sender opens a transfer under a number it used in the old state
+sat trace {
+  owner_decide
+  join
+  learn
+  greet_der
+  owner_decide
+  learn
+  greet_der
+  assert exists K1, K2, L1, L2. sent_g(K1, L1) & sent_g(K2, L2) & k_from(K1) = k_from(K2) & k_epoch(K1) != k_epoch(K2) & k_tid(K1) = k_tid(K2)
 }

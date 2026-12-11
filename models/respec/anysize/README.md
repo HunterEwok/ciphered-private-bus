@@ -12,7 +12,8 @@ therefore holds for any number of each.
 ## What is checked
 
 `sh check_bus.sh` prints the hash of the model (comments and blank lines do not count), one `PASS` or
-`FAIL` line per check, the number of checks, and ends with `ALL PASS`.
+`FAIL` line per check, the number of checks, and ends with `ALL PASS`. `JOBS` sets how many checks run at the
+same time; every check is a separate run of the solver on its own file, so it changes no answer.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines

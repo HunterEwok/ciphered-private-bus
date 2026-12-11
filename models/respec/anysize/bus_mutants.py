@@ -3,7 +3,8 @@
 The proof of each named property must fail on the variant; where the proof of the variant fails only on an
 auxiliary fact, bus_mutant_traces.py holds a run of the variant that violates the named property.
 Every `safety` line of bus.pyv must be named here at least once: check_bus.sh fails otherwise.
-usage: python3 bus_mutants.py <out-dir>   (writes mut_<name>.pyv and prints 'name property', one line per pair)"""
+usage: python3 bus_mutants.py <out-dir>   (writes mut_<name>.pyv and alarm.list ('step property name'), and prints
+'name property', one line per pair)"""
 import sys
 src = open('bus.pyv').read()
 DEC = "definition allowed_dec(e: epoch, s: sd, f: dev, t: dev) =\n  base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & f = s_host(s) & !host(e, s_host(s))\n"
@@ -49,6 +50,8 @@ MUTS = {
   'recv_ignores_decision': ('recv_no_star_rollback', [("  usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &\n", "  usable(k_to(k), k_root(k)) &\n", 2)]),
   'send_unconfirmed': ('send_no_star_rollback', [("  usable(k_from(k), k_root(k)) & uses_der(k_from(k), k_root(k)) &\n", "  uses_der(k_from(k), k_root(k)) &\n", 2)]),
   'send_ignores_decision': ('send_no_star_rollback', [("  usable(k_from(k), k_root(k)) & uses_der(k_from(k), k_root(k)) &\n", "  usable(k_from(k), k_root(k)) &\n", 2)]),
+  'recv_old_decision': ('recv_no_star_rollback', [("  uses_dec(k_to(k), s) & s_root(s) = k_root(k) &\n", "  s_root(s) = k_root(k) &\n", 2)]),
+  'send_old_decision': ('send_no_star_rollback', [("  uses_dec(k_from(k), s) & s_root(s) = k_root(k) &\n", "  s_root(s) = k_root(k) &\n", 2)]),
   'hello_predicted': ('recv_no_star_rollback', [("  (bad(d) | used_s(d, s)) & (new(hello(D, S))", "  (new(hello(D, S))", 1)]),
   # accepting
   'recv_no_check_der': ('accept_g_der accept_d_der human_g_der human_d_der', [("  allowed_der(known(k_to(k)), k_root(k), k_from(k), k_to(k)) &\n", "", 2)]),
@@ -81,7 +84,30 @@ MUTS = {
   'tid_reuse': ('one_length', [("  !le_t(k_tid(k), next_t(k_from(k))) &\n", "", 2)]),
   'send_over_length': ('send_length', [("  mine(k, len) & !bad(k_from(k)) & q != zero_q & le_q(q, len) &\n", "  mine(k, len) & !bad(k_from(k)) & q != zero_q &\n", 2)]),
 }
+# The alarms. Five properties say "this flag is never raised"; such a property is empty at a step that does not
+# raise the flag. For every step that sends or accepts a packet and every flag it must carry: the removal that
+# lets the step do the forbidden thing, after which the property must fail at that very step.
+SEND = ['greet_der', 'greet_dec', 'send_der', 'send_dec']
+RECV = ['recv_g_der', 'recv_g_dec', 'recv_d_der', 'recv_d_dec']
+ALARMS = {}
+for st in SEND:
+    ALARMS[(st, 'send_no_star_rollback')] = 'send_ignores_decision' if st.endswith('_der') else 'send_old_decision'
+for st in RECV:
+    ALARMS[(st, 'recv_no_star_rollback')] = 'recv_ignores_decision' if st.endswith('_der') else 'recv_old_decision'
+    ALARMS[(st, 'this_session')] = 'no_session' if st.startswith('recv_g') else 'no_greeting'
+    ALARMS[(st, 'this_state')] = 'no_state' if st.startswith('recv_g') else 'no_greeting'
+    ALARMS[(st, 'at_most_once')] = 'two_lengths' if st.startswith('recv_g') else 'no_once'
 if __name__ == '__main__':
+    import re
+    steps = re.findall(r'^transition (\w+)\(', src, re.M)
+    assert [t for t in steps if t.startswith(('greet_', 'send_'))] == SEND, steps
+    assert [t for t in steps if t.startswith('recv_')] == RECV, steps
+    flags = dict(re.findall(r'^safety \[(\w+)\] !(\w+)$', src, re.M))
+    assert sorted(flags) == sorted({p for _, p in ALARMS}), flags
+    with open(f"{sys.argv[1]}/alarm.list", "w") as f:
+        for (st, p), name in ALARMS.items():
+            assert name in MUTS, name
+            f.write(f"{st} {p} {name}\n")
     for name, (prop, subs) in MUTS.items():
         t = src
         for old, new, n in subs:

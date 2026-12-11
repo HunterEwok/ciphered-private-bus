@@ -30,6 +30,11 @@ therefore holds for any number of each.
    Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
    Three of the removals lift an assumption on the environment instead of a rule of the bus
    (`forge_packet`, `session_reuse`, `hello_predicted`): they show which property rests on it.
+   Five properties have the form "this flag is never raised" (no use of an older star state when sending
+   and when accepting, this session, this main state, at most once). Such a property says nothing at a
+   step that does not raise its flag. For every step that sends or accepts a packet and every flag it
+   must carry, `bus_mutants.py` names the removal that lets that step do the forbidden thing; the
+   property must then fail at that very step.
 6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
    (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
    of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.

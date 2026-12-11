@@ -59,6 +59,12 @@ done < $T/mut.list
 for p in $(grep -o '^safety \[[a-z_0-9]*\]' bus.pyv | sed 's/.*\[\(.*\)\]/\1/'); do
   grep -q " $p\$" $T/mut.list || bad "no removal is named for the property $p"
 done
+# every property of the form "this flag is never raised" fails at each step that must raise the flag
+made $T/alarm.list
+while read st p n; do
+  if $V --check-transition $st --check-invariant $p $T/mut_$n.pyv 2>&1 | grep -q "invariant $p is not preserved by transition $st"; then echo "PASS alarm $p is raised by $st (removal $n)"
+  else bad "alarm $p is not raised by $st (removal $n)"; fi
+done < $T/alarm.list
 
 # 6. every single removal: each condition and each memory change of each step of the bus, one at a time.
 #    The proof must fail; the removals listed in bus_sweep_expected.txt are the only ones allowed to pass,
@@ -96,6 +102,6 @@ while read n; do
 done < $T/sw.list
 grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/sw.list || echo "FAIL listed removal $n does not exist"; done > $T/stale.out
 if [ -s $T/stale.out ]; then cat $T/stale.out; fail=1; fi
-echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
+echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 [ $fail = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fail

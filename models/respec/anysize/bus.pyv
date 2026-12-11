@@ -17,10 +17,11 @@
 #  3. a message "from d" can be made only by d, or by the adversary if d is captured; what proves the origin of
 #     a message covers every field of it, and a message of one kind is never taken for a message of another;
 #  4. the network belongs to the adversary: anything ever sent may reach anyone, any time, many times;
-#  5. a device never draws the same session number twice, and nobody names a session number of an
-#     uncaptured device before the device has drawn it (once it is drawn, anybody may name it); where the
+#  5. a device never draws the same session number twice, and nobody announces a session number of an
+#     uncaptured device before the device has drawn it (once it is drawn, anybody may announce it); where the
 #     next number can be guessed, as with a start counter, this means the announcement of a session number
-#     is itself a message "from d" in the sense of 3;
+#     is itself a message "from d" in the sense of 3. What a captured device makes may carry any session
+#     number, drawn or not: a packet of a captured sender, a report of a captured main host;
 #  6. the main host keeps its own star decisions and their numbers in persistent memory;
 #  7. a device that holds the number of a main state knows that whole state (main host, members, rights),
 #     also after a restart;

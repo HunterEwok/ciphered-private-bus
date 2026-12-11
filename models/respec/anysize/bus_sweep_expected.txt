@@ -7,7 +7,6 @@ host_report_dec__g2 marker
 host_report_none__g1 marker
 host_star__g1 marker
 learn__g1 marker
-restart__g1 marker
 s_learn_dec__g2 marker
 s_learn_none__g2 marker
 say_hello__g1 marker

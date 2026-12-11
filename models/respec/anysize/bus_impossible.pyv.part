@@ -120,3 +120,18 @@ unsat trace {
   recv_d_der
   assert exists K, Q, C. acc_d(K, Q, C) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
 }
+# a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the restart
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  restart
+  compromise
+  adv_send_d
+  recv_d_der
+  assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) != boot(k_from(K))
+}

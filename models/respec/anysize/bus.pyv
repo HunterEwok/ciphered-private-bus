@@ -26,7 +26,12 @@
 #  7. a device that holds the number of a main state knows that whole state (main host, members, rights),
 #     also after a restart;
 #  8. within one session and one main state a device loses nothing it has not chosen to forget: the number of
-#     the last transfer it opened, its floors, the transfers it holds open and the packets accepted in them.
+#     the last transfer it opened, its floors, the transfers it holds open and the packets accepted in them;
+#  9. a device takes a new key at every start, keeps it in volatile memory only and proves the origin of its
+#     greetings and data packets with it; the persistent key only vouches for the key of a session. So the
+#     adversary that captures a device makes packets of that device for the session in which it was captured
+#     and for session numbers the device has not drawn, and not for the sessions it ended before the capture
+#     (RFC 8446, Appendix E.1: a long-term key compromised later does not compromise an erased session key).
 #
 # Form: "the next number" of a main state, of a star decision or of a transfer is any number above the
 # used ones; a session number is any number the device has not drawn before; a star decision and a
@@ -120,6 +125,7 @@ mutable relation bound(dev)               # devices that learned the owner's key
 mutable function known(dev): epoch        # persistent: main state accepted by each device
 mutable function max_known(dev): epoch    # ghost: highest main state a device ever accepted
 mutable relation bad(dev)
+mutable relation gone(dev, sess)          # ghost: sessions a device ended before it was captured; their keys are erased
 
 mutable function boot(dev): sess          # session number drawn at start
 mutable relation used_s(dev, sess)        # session numbers a device has drawn (assumption: never drawn twice)
@@ -193,6 +199,7 @@ init !bound(D)
 init known(D) = zero
 init max_known(D) = zero
 init !bad(D)
+init !gone(D, S)
 init used_s(D, S) <-> S = boot(D)
 init !hello(D, S)
 init top_n(E, R) = zero_n
@@ -278,8 +285,9 @@ transition learn(d: dev, e: epoch)
 
 # A device restarts: only the main state survives; it draws a new session number.
 transition restart(d: dev, s: sess)
-  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen, floor_t
+  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone
   !bad(d) & !used_s(d, s) &
+  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d)) &
   (new(boot(D)) = if D = d then s else boot(D)) &
   (new(used_s(D, X)) <-> used_s(D, X) | D = d & X = s) &
   (new(sknown(D, S)) <-> sknown(D, S) & D != d) &
@@ -419,14 +427,15 @@ transition send_dec(k: key, len: seqn, q: seqn, s: sd)
   (new(net_d(K, Q)) <-> net_d(K, Q) | K = k & Q = q) &
   (new(sent_d(K, Q)) <-> sent_d(K, Q) | K = k & Q = q)
 
-# The adversary creates any packet in the name of a compromised device.
+# The adversary creates any packet in the name of a captured device, except in a session the device ended
+# before it was captured: the key of that session is erased.
 transition adv_send_g(k: key, len: seqn)
   modifies net_g
-  bad(k_from(k)) & (new(net_g(K, L)) <-> net_g(K, L) | K = k & L = len)
+  bad(k_from(k)) & !gone(k_from(k), k_ss(k)) & (new(net_g(K, L)) <-> net_g(K, L) | K = k & L = len)
 
 transition adv_send_d(k: key, q: seqn)
   modifies net_d
-  bad(k_from(k)) & (new(net_d(K, Q)) <-> net_d(K, Q) | K = k & Q = q)
+  bad(k_from(k)) & !gone(k_from(k), k_ss(k)) & (new(net_d(K, Q)) <-> net_d(K, Q) | K = k & Q = q)
 
 transition compromise(d: dev)
   modifies bad
@@ -563,6 +572,9 @@ safety [human_d_dec] acc_d_dec(K, Q, S) & host(k_epoch(K), H) & !bad(H) ->
   s_honest(S) & s_epoch(S) = k_epoch(K) & !s_closed(S) & s_host(S) = k_from(K) & right(k_epoch(K), s_root(S), k_to(K))
 safety [authentic_g] acc_g(K, L) -> bad(k_from(K)) | sent_g(K, L)
 safety [authentic_d] acc_d(K, Q, C) -> bad(k_from(K)) | sent_d(K, Q)
+# a capture does not reach back: in a session the sender ended before it was captured, only what it sent itself is accepted
+safety [ended_session_g] acc_g(K, L) & gone(k_from(K), k_ss(K)) -> sent_g(K, L)
+safety [ended_session_d] acc_d(K, Q, C) & gone(k_from(K), k_ss(K)) -> sent_d(K, Q)
 safety [send_main_host_own_star] sent_g(K, L) & host(k_epoch(K), k_from(K)) -> k_root(K) = k_from(K)
 # Every packet of an honest sender was allowed by its main state and the star state the sender held then.
 invariant [aux_send_g_some] sent_g(K, L) -> sent_g_der(K, L) | (exists S. sent_g_dec(K, L, S))
@@ -619,8 +631,8 @@ invariant [aux_none_fresh] hrep_none(D, boot(D), known(D), R) & ever_n(D, R, N) 
 invariant [aux_dec_fresh] hrep_dec(D, boot(D), S) & s_epoch(S) = known(D) & ever_n(D, s_root(S), N) & !conf(D, s_root(S)) &
   !bad(D) & host(known(D), H) & !bad(H) -> le_n(N, s_n(S))
 # packets
-invariant [aux_net_g] net_g(K, L) -> bad(k_from(K)) | sent_g(K, L)
-invariant [aux_net_d] net_d(K, Q) -> bad(k_from(K)) | sent_d(K, Q)
+invariant [aux_net_g] net_g(K, L) -> bad(k_from(K)) & !gone(k_from(K), k_ss(K)) | sent_g(K, L)
+invariant [aux_net_d] net_d(K, Q) -> bad(k_from(K)) & !gone(k_from(K), k_ss(K)) | sent_d(K, Q)
 invariant [aux_sent_issued] (sent_g(K, L) | sent_d(K, Q)) -> issued(k_epoch(K))
 invariant [aux_sent_past] sent_g(K, L) -> used_s(k_from(K), k_ss(K)) & le_e(k_epoch(K), known(k_from(K)))
 invariant [aux_sent_now] sent_g(K, L) & !bad(k_from(K)) & k_ss(K) = boot(k_from(K)) & k_epoch(K) = known(k_from(K)) ->

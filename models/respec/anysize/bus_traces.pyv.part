@@ -261,3 +261,28 @@ sat trace {
   assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
     k_epoch(K1) != k_epoch(K2) & k_epoch(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
 }
+# a device is captured; data it never sent is accepted in a transfer it opened in the session in which it was captured
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  compromise
+  adv_send_d
+  recv_d_der
+  assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) = boot(k_from(K))
+}
+# a device restarts and is captured later; the adversary opens a transfer under a session number the device never drew
+sat trace {
+  owner_decide
+  join
+  learn
+  restart
+  compromise
+  adv_send_g
+  recv_g_der
+  assert exists K, L, S. acc_g(K, L) & gone(k_from(K), S) & !used_s(k_from(K), k_ss(K))
+}

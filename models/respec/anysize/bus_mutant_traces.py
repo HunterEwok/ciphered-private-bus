@@ -181,6 +181,32 @@ T = [
   recv_d_dec
   assert exists K, Q, C. acc_d(K, Q, C) & host(k_epoch(K), k_from(K)) & k_root(K) != k_from(K)
 }"""),
+ # the key of an ended session survives: a device captured after a restart opens a transfer in its earlier session
+ ('old_session_key', 'ended_session_g', """sat trace {
+  owner_decide
+  join
+  learn
+  restart
+  compromise
+  adv_send_g
+  recv_g_der
+  assert exists K, L. acc_g(K, L) & gone(k_from(K), k_ss(K)) & !sent_g(K, L)
+}"""),
+ # ... and adds data to a transfer it opened before the restart
+ ('old_session_key', 'ended_session_d', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  restart
+  compromise
+  adv_send_d
+  recv_d_der
+  assert exists K, Q, C. acc_d(K, Q, C) & gone(k_from(K), k_ss(K)) & !sent_d(K, Q)
+}"""),
 ]
 for name, prop, tr in T:
     src = open(f"{sys.argv[1]}/mut_{name}.pyv").read()

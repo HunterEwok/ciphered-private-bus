@@ -7,7 +7,7 @@ import re, sys
 src = open('bus.pyv').read()
 GHOST = {'max_known','s_legit','hrep_dec','hrep_none','ever_n','sent_g','sent_d','sent_d_len','acc_g','acc_g_der','acc_g_dec',
          'acc_d','acc_d_der','acc_d_dec','acc_d_len','dup','roll_r','roll_s','old_sess','old_state','used_s','net_g','net_d',
-         'rep_dec','rep_none','hello','issued','bad','sent_g_der','sent_g_dec','sent_d_der','sent_d_dec'}
+         'rep_dec','rep_none','hello','issued','bad','gone','sent_g_der','sent_g_dec','sent_d_der','sent_d_dec'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:

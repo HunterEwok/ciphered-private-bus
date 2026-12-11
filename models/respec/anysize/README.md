@@ -2,7 +2,7 @@
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
 one-way stars under it, star decisions of the main host, device sessions, transfers with a declared
-length, the receiver's limit and the receiver's window of remembered transfers and packets, and an adversary that owns the network and may capture any device.
+length, the receiver's limit and the receiver's window of remembered transfers and packets, and an adversary that owns the network and may capture any device at any time.
 It is the only record of the model. `../star/bus.qnt` is an earlier record in Quint, checked at three
 devices; it is kept for reference, is not maintained and differs from this model.
 
@@ -28,8 +28,9 @@ therefore holds for any number of each.
    preserved step by step, because the removed rule breaks an auxiliary fact first,
    `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
    Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
-   Three of the removals lift an assumption on the environment instead of a rule of the bus
-   (`forge_packet`, `session_reuse`, `hello_predicted`): they show which property rests on it.
+   Four of the removals lift an assumption on the environment instead of a rule of the bus
+   (`forge_packet`, `session_reuse`, `hello_predicted`, `old_session_key`): they show which property
+   rests on it.
    Five properties have the form "this flag is never raised" (no use of an older star state when sending
    and when accepting, this session, this main state, at most once). Such a property says nothing at a
    step that does not raise its flag. For every step that sends or accepts a packet and every flag it

@@ -1,0 +1,71 @@
+# The bus model proved for any size
+
+`bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
+one-way stars under it, star decisions of the main host, device sessions, transfers with a declared
+length, the receiver's limit and the receiver's window of remembered transfers and packets, and an adversary that owns the network and may capture any device at any time.
+It is the only record of the model.
+
+Devices, main states, star decisions, sessions, transfers and packets are unbounded sorts. The proof
+therefore holds for any number of each.
+
+## What is checked
+
+`sh check_bus.sh` prints the hash of the model (comments and blank lines do not count), one `PASS` or
+`FAIL` line per check, the number of checks, and ends with `ALL PASS`. `JOBS` sets how many checks run at the
+same time; every check is a separate run of the solver on its own file, so it changes no answer.
+
+1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
+   preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
+   (`aux_...`) are auxiliary facts the induction needs.
+2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
+   build from the initial state.
+3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
+   impossible, and one of them is also claimed to exist, to see the search report it as absent.
+4. **Every step can be taken.** A step of a reachable run found in check 2 is taken in a reachable
+   state. For a step no run names, a copy of the model claims it never fires; the proof of that claim
+   must fail at that step, which shows the step can be taken from a state where all proved facts hold.
+   Either way no condition of the step contradicts the proved facts.
+5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the properties the rule
+   is there for. The proof of each named property must fail on the variant. Where the property is still
+   preserved step by step, because the removed rule breaks an auxiliary fact first,
+   `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
+   Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
+   Four of the removals lift an assumption on the environment instead of a rule of the bus
+   (`forge_packet`, `session_reuse`, `hello_predicted`, `old_session_key`): they show which property
+   rests on it.
+   Five properties have the form "this flag is never raised" (no use of an older star state when sending
+   and when accepting, this session, this main state, at most once). Such a property says nothing at a
+   step that does not raise its flag. For every step that sends or accepts a packet and every flag it
+   must carry, `bus_mutants.py` names the removal that lets that step do the forbidden thing; the
+   property must then fail at that very step.
+6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
+   (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
+   of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.
+   `bus_sweep_expected.txt` lists the only removals allowed to pass, with the reason: a condition that
+   only says whose step it is; a removal that makes the bus do less, in which case a named run of
+   check 2 must become impossible; or a cell that a forgetting step drops only to free memory. Any
+   other removal that passes, or a listed one that stops passing, fails the check.
+   For a removal named in `bus_sweep_runs.pyv.part` the failure of the proof is shown by a run instead
+   of by the solver's answer on one step: the run ends in a state where a proved property is false; it
+   must be found on the variant and be absent on the model.
+
+Checks 2 to 6 guard against an empty proof: a model in which nothing can happen, a property that
+cannot fail, or a rule no property needs would pass check 1 alone.
+
+## Tool
+
+mypyvy (https://github.com/wilcoxjay/mypyvy, commit cd80557) with Z3 (`pip install z3-solver
+typing_extensions networkx`). Run: `MYPYVY=/path/to/mypyvy sh check_bus.sh`.
+
+mypyvy does not check that the verification conditions lie in a decidable fragment. A result
+"all ok" is a proof. The solver may give no answer on a variant whose proof fails; check 6 then asks
+the same question one property at a time, and reports `FAIL` if no answer comes.
+
+mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
+property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.
+
+## Limits
+
+- The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
+  cryptographic algorithms and liveness are not in the model.
+- The assumptions on the environment are listed at the top of `bus.pyv`.

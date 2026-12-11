@@ -24,13 +24,17 @@
 #  6. the main host keeps its own star decisions and their numbers in persistent memory;
 #  7. a device that holds the number of a main state knows that whole state (main host, members, rights),
 #     also after a restart;
-#  8. within one session and one main state a device forgets no transfer it opened or accepted and no data
-#     packet it accepted.
+#  8. within one session and one main state a device loses nothing it has not chosen to forget: the number of
+#     the last transfer it opened, its floors, the transfers it holds open and the packets accepted in them.
 #
 # Form: "the next number" of a main state, of a star decision or of a transfer is any number above the
 # used ones; a session number is any number the device has not drawn before; a star decision and a
 # transfer key are elements with fields, and equal fields mean the same element; the receiver's packet
-# limit for a transfer is the set of ranks below `lim`: every accepted data packet takes its own rank.
+# limit for a transfer is the set of ranks below `lim`: every accepted data packet takes the next rank.
+# A receiver may forget. It keeps a floor of transfer numbers for each sender in each star and a floor of packet
+# numbers for each open transfer, takes nothing numbered at or below a floor, and may raise a floor at any time,
+# dropping what lies at or below it; a sliding window (RFC 4303, 3.4.3) is one way to do this. After a restart a
+# sender starts its transfer numbers anew; a receiver that did not restart takes them only above its floor.
 # Lines marked "ghost" are not memory of any device.
 
 sort dev
@@ -80,6 +84,8 @@ axiom le_c(X, X)
 axiom le_c(X, Y) & le_c(Y, Z) -> le_c(X, Z)
 axiom le_c(X, Y) & le_c(Y, X) -> X = Y
 axiom le_c(X, Y) | le_c(Y, X)
+immutable constant zero_c: cnt
+axiom le_c(zero_c, X)
 
 # fields of a star decision
 immutable function s_epoch(sd): epoch
@@ -141,9 +147,11 @@ mutable relation sent_g_dec(key, seqn, sd)  # ghost: ... while the sender held t
 mutable relation sent_d_der(key, seqn)    # ghost
 mutable relation sent_d_dec(key, seqn, sd)  # ghost
 mutable relation sent_d_len(key, seqn, seqn)  # ghost: ... with the declared length of its transfer
-mutable relation open(key, seqn)          # greetings accepted in this session (receiver = k_to)
-mutable relation seen(key, seqn)          # data packets accepted in this session
-mutable relation rank(key, seqn, cnt)     # rank of an accepted data packet; read only together with `seen`
+mutable relation open(key, seqn)          # greetings accepted in this session (receiver = k_to) and not forgotten
+mutable relation seen(key, seqn)          # data packets accepted in this session and not forgotten
+mutable function floor_t(dev, dev, dev): tid  # receiver, root, sender: transfer numbers up to this one are refused
+mutable function floor_q(key): seqn       # packet numbers of this transfer up to this one are refused
+mutable function last_c(key): cnt         # rank of the last data packet accepted in this transfer (zero_c: none)
 
 mutable relation acc_g(key, seqn)         # ghost: greeting accepted, ever
 mutable relation acc_g_der(key, seqn)     # ghost: ... while the receiver used the derived star
@@ -210,7 +218,9 @@ init !sent_d_dec(K, Q, S)
 init !sent_d_len(K, Q, L)
 init !open(K, L)
 init !seen(K, Q)
-init !rank(K, Q, C)
+init floor_t(D, R, F) = zero_t
+init floor_q(K) = zero_q
+init last_c(K) = zero_c
 init !acc_g(K, L)
 init !acc_g_der(K, L)
 init !acc_g_dec(K, L, S)
@@ -251,7 +261,7 @@ transition join(d: dev)
 
 # A device accepts a newer state approved by the owner; everything of the old state is dropped.
 transition learn(d: dev, e: epoch)
-  modifies known, max_known, sknown, held_n, ever_n, conf, next_t, mine, open, seen
+  modifies known, max_known, sknown, held_n, ever_n, conf, next_t, mine, open, seen, floor_t
   !bad(d) & !le_e(e, known(d)) & bound(d) & issued(e) &
   (new(known(D)) = if D = d then e else known(D)) &
   (new(max_known(D)) = if D = d & !le_e(e, max_known(d)) then e else max_known(D)) &
@@ -262,11 +272,12 @@ transition learn(d: dev, e: epoch)
   (new(next_t(D)) = if D = d then zero_t else next_t(D)) &
   (new(mine(K, L)) <-> mine(K, L) & k_from(K) != d) &
   (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &
-  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d)
+  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &
+  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))
 
 # A device restarts: only the main state survives; it draws a new session number.
 transition restart(d: dev, s: sess)
-  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen
+  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen, floor_t
   !bad(d) & !used_s(d, s) &
   (new(boot(D)) = if D = d then s else boot(D)) &
   (new(used_s(D, X)) <-> used_s(D, X) | D = d & X = s) &
@@ -276,7 +287,8 @@ transition restart(d: dev, s: sess)
   (new(next_t(D)) = if D = d then zero_t else next_t(D)) &
   (new(mine(K, L)) <-> mine(K, L) & k_from(K) != d) &
   (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &
-  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d)
+  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &
+  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))
 
 # A device announces its session number. How a sender comes to know the session number of a receiver
 # is not modelled: a greeting may name any number, and only the right one is accepted.
@@ -425,7 +437,7 @@ transition recv_g_der(k: key, len: seqn)
   net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &
   allowed_der(known(k_to(k)), k_root(k), k_from(k), k_to(k)) &
-  (forall L. !open(k, L)) &
+  (forall L. !open(k, L)) & !le_t(k_tid(k), floor_t(k_to(k), k_root(k), k_from(k))) &
   (new(open(K, L)) <-> open(K, L) | K = k & L = len) &
   (new(acc_g(K, L)) <-> acc_g(K, L) | K = k & L = len) &
   (new(acc_g_der(K, L)) <-> acc_g_der(K, L) | K = k & L = len) &
@@ -439,7 +451,7 @@ transition recv_g_dec(k: key, len: seqn, s: sd)
   net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   uses_dec(k_to(k), s) & s_root(s) = k_root(k) &
   allowed_dec(known(k_to(k)), s, k_from(k), k_to(k)) &
-  (forall L. !open(k, L)) &
+  (forall L. !open(k, L)) & !le_t(k_tid(k), floor_t(k_to(k), k_root(k), k_from(k))) &
   (new(open(K, L)) <-> open(K, L) | K = k & L = len) &
   (new(acc_g(K, L)) <-> acc_g(K, L) | K = k & L = len) &
   (new(acc_g_dec(K, L, S)) <-> acc_g_dec(K, L, S) | K = k & L = len & S = s) &
@@ -448,18 +460,34 @@ transition recv_g_dec(k: key, len: seqn, s: sd)
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(dup) <-> dup | (exists L. acc_g(k, L)))
 
-# A data packet is accepted once, inside an open transfer, within its length and the receiver's limit:
-# every accepted packet of a transfer takes its own rank below the limit.
+# The receiver forgets: it raises its floor for one sender in one star and drops every transfer of that sender
+# numbered up to the new floor; or it raises the floor of one transfer and drops the packets numbered up to it.
+# How far and when is its own choice (a sliding window is one such choice).
+transition forget_t(d: dev, r: dev, f: dev, t: tid)
+  modifies floor_t, open, seen
+  !bad(d) & !le_t(t, floor_t(d, r, f)) &
+  (new(floor_t(D, R, F)) = if D = d & R = r & F = f then t else floor_t(D, R, F)) &
+  (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & k_root(K) = r & k_from(K) = f & le_t(k_tid(K), t))) &
+  (new(seen(K, Q)) <-> seen(K, Q) & !(k_to(K) = d & k_root(K) = r & k_from(K) = f & le_t(k_tid(K), t)))
+
+transition forget_q(k: key, q: seqn)
+  modifies floor_q, seen
+  !bad(k_to(k)) & !le_q(q, floor_q(k)) &
+  (new(floor_q(K)) = if K = k then q else floor_q(K)) &
+  (new(seen(K, Q)) <-> seen(K, Q) & !(K = k & le_q(Q, q)))
+
+# A data packet is accepted once, inside an open transfer, above the floor of that transfer, within its length
+# and the receiver's limit: every accepted packet of a transfer takes the next rank below the limit.
 transition recv_d_der(k: key, q: seqn, len: seqn, c: cnt)
-  modifies seen, rank, acc_d, acc_d_der, acc_d_len, dup, roll_r, old_sess, old_state
-  net_d(k, q) & !bad(k_to(k)) & q != zero_q & open(k, len) &
-  le_q(q, len) &
+  modifies seen, last_c, acc_d, acc_d_der, acc_d_len, dup, roll_r, old_sess, old_state
+  net_d(k, q) & !bad(k_to(k)) & open(k, len) &
+  !le_q(q, floor_q(k)) & le_q(q, len) &
   usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &
   allowed_der(known(k_to(k)), k_root(k), k_from(k), k_to(k)) &
-  c != lim(k) & le_c(c, lim(k)) & (forall Q. seen(k, Q) -> !rank(k, Q, c)) &
+  !le_c(c, last_c(k)) & c != lim(k) & le_c(c, lim(k)) &
   !seen(k, q) &
   (new(seen(K, Q)) <-> seen(K, Q) | K = k & Q = q) &
-  (new(rank(K, Q, C)) <-> rank(K, Q, C) & !(K = k & Q = q) | K = k & Q = q & C = c) &
+  (new(last_c(K)) = if K = k then c else last_c(K)) &
   (new(acc_d(K, Q, C)) <-> acc_d(K, Q, C) | K = k & Q = q & C = c) &
   (new(acc_d_der(K, Q)) <-> acc_d_der(K, Q) | K = k & Q = q) &
   (new(acc_d_len(K, Q, L)) <-> acc_d_len(K, Q, L) | K = k & Q = q & L = len) &
@@ -469,15 +497,15 @@ transition recv_d_der(k: key, q: seqn, len: seqn, c: cnt)
   (new(dup) <-> dup | (exists C. acc_d(k, q, C)))
 
 transition recv_d_dec(k: key, q: seqn, len: seqn, c: cnt, s: sd)
-  modifies seen, rank, acc_d, acc_d_dec, acc_d_len, dup, roll_r, old_sess, old_state
-  net_d(k, q) & !bad(k_to(k)) & q != zero_q & open(k, len) &
-  le_q(q, len) &
+  modifies seen, last_c, acc_d, acc_d_dec, acc_d_len, dup, roll_r, old_sess, old_state
+  net_d(k, q) & !bad(k_to(k)) & open(k, len) &
+  !le_q(q, floor_q(k)) & le_q(q, len) &
   uses_dec(k_to(k), s) & s_root(s) = k_root(k) &
   allowed_dec(known(k_to(k)), s, k_from(k), k_to(k)) &
-  c != lim(k) & le_c(c, lim(k)) & (forall Q. seen(k, Q) -> !rank(k, Q, c)) &
+  !le_c(c, last_c(k)) & c != lim(k) & le_c(c, lim(k)) &
   !seen(k, q) &
   (new(seen(K, Q)) <-> seen(K, Q) | K = k & Q = q) &
-  (new(rank(K, Q, C)) <-> rank(K, Q, C) & !(K = k & Q = q) | K = k & Q = q & C = c) &
+  (new(last_c(K)) = if K = k then c else last_c(K)) &
   (new(acc_d(K, Q, C)) <-> acc_d(K, Q, C) | K = k & Q = q & C = c) &
   (new(acc_d_dec(K, Q, S)) <-> acc_d_dec(K, Q, S) | K = k & Q = q & S = s) &
   (new(roll_r) <-> roll_r | (exists N. ever_n(k_to(k), k_root(k), N) & !le_n(N, s_n(s))) & (exists H. host(known(k_to(k)), H) & !bad(H))) &
@@ -599,9 +627,10 @@ invariant [aux_sent_now] sent_g(K, L) & !bad(k_from(K)) & k_ss(K) = boot(k_from(
 invariant [aux_mine] mine(K, L) & !bad(k_from(K)) -> sent_g(K, L) & k_ss(K) = boot(k_from(K)) & k_epoch(K) = known(k_from(K))
 invariant [aux_sent_dec_legit] (sent_g_dec(K, L, S) | sent_d_dec(K, Q, S)) -> s_legit(S)
 invariant [aux_acc_dec_legit] (acc_g_dec(K, L, S) | acc_d_dec(K, Q, S)) -> s_legit(S)
-invariant [aux_open] open(K, L) & !bad(k_to(K)) -> current(K) & acc_g(K, L)
+invariant [aux_open] open(K, L) & !bad(k_to(K)) -> current(K) & acc_g(K, L) & !le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
 invariant [aux_open_one] open(K, L1) & open(K, L2) & !bad(k_to(K)) -> L1 = L2
-invariant [aux_seen] seen(K, Q) & !bad(k_to(K)) -> current(K) & (exists L. open(K, L)) & (exists C. rank(K, Q, C) & acc_d(K, Q, C))
+invariant [aux_seen] seen(K, Q) & !bad(k_to(K)) -> current(K) & (exists L. open(K, L)) & (exists C. acc_d(K, Q, C))
 invariant [aux_acc_past] (acc_g(K, L) | acc_d(K, Q, C)) -> le_e(k_epoch(K), known(k_to(K))) & used_s(k_to(K), k_rs(K))
-invariant [aux_acc_g_now] acc_g(K, L) & current(K) -> open(K, L)
-invariant [aux_acc_d_now] acc_d(K, Q, C) & current(K) -> seen(K, Q) & rank(K, Q, C)
+invariant [aux_acc_g_now] acc_g(K, L) & current(K) -> open(K, L) | le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
+invariant [aux_acc_d_now] acc_d(K, Q, C) & current(K) -> seen(K, Q) | le_q(Q, floor_q(K)) | le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
+invariant [aux_acc_rank] acc_d(K, Q, C) -> le_c(C, last_c(K))

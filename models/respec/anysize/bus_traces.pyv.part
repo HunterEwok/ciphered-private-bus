@@ -177,3 +177,88 @@ sat trace {
   recv_d_dec
   assert exists K, L, Q, S2, S3. acc_g_der(K, L) & acc_d_dec(K, Q, S3) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_epoch(K), k_to(K)) & s_honest(S2) & s_honest(S3) & s_root(S2) = k_root(K) & s_epoch(S2) = k_epoch(K) & s_closed(S2) & !le_n(s_n(S3), s_n(S2)) & ever_n(k_to(K), k_root(K), s_n(S2)) & ever_n(k_from(K), k_root(K), s_n(S2))
 }
+# the receiver forgets a transfer, and the same sender opens the next one
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  forget_t
+  greet_der
+  recv_g_der
+  assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
+    le_t(k_tid(K1), floor_t(k_to(K1), k_root(K1), k_from(K1))) & !le_t(k_tid(K2), floor_t(k_to(K2), k_root(K2), k_from(K2))) & !bad(k_from(K1))
+}
+# the receiver forgets a transfer, its sender restarts and opens a transfer above the forgotten number: it is accepted
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  forget_t
+  restart
+  greet_der
+  recv_g_der
+  assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
+    k_ss(K1) != k_ss(K2) & k_rs(K1) = k_rs(K2) & le_t(k_tid(K1), floor_t(k_to(K1), k_root(K1), k_from(K1))) & !bad(k_from(K1))
+}
+# the receiver forgets the first packets of a transfer and accepts a later one
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  send_der
+  recv_d_der
+  forget_q
+  send_der
+  recv_d_der
+  assert exists K, Q1, Q2, C1, C2. acc_d(K, Q1, C1) & acc_d(K, Q2, C2) & le_q(Q1, floor_q(K)) & !le_q(Q2, floor_q(K)) & !bad(k_from(K))
+}
+# the receiver forgets a transfer and restarts; the sender restarts too and its transfer under a number not above the
+# forgotten one is accepted in the new session
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  forget_t
+  assert exists K, L. acc_g(K, L) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
+  restart
+  restart
+  greet_der
+  recv_g_der
+  assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
+    k_rs(K1) != k_rs(K2) & k_rs(K2) = boot(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
+}
+# the receiver forgets a transfer; after a new main state a transfer under a number not above the forgotten one is accepted
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  forget_t
+  assert exists K, L. acc_g(K, L) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
+  owner_decide
+  learn
+  learn
+  greet_der
+  recv_g_der
+  assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
+    k_epoch(K1) != k_epoch(K2) & k_epoch(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
+}

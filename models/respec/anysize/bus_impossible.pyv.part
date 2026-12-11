@@ -82,3 +82,42 @@ unsat trace {
   assert exists S, D. s_honest(S) & sknown(D, S) & !bad(D) &
     (!member(s_epoch(S), s_root(S)) | !s_closed(S) & (host(s_epoch(S), s_host(S)) | !member(s_epoch(S), s_host(S))))
 }
+# the greeting of a transfer the receiver has forgotten is accepted again
+unsat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_send_g
+  recv_g_der
+  forget_t
+  recv_g_der
+  assert dup
+}
+# a data packet the receiver has forgotten is accepted again
+unsat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_send_g
+  recv_g_der
+  adv_send_d
+  recv_d_der
+  forget_q
+  recv_d_der
+  assert dup
+}
+# a data packet of a transfer the receiver has forgotten is accepted
+unsat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_send_g
+  recv_g_der
+  adv_send_d
+  forget_t
+  recv_d_der
+  assert exists K, Q, C. acc_d(K, Q, C) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
+}

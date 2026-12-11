@@ -15,7 +15,7 @@ def send_dec(body):   # the same for senders
     return [(DEC, DEC + "definition allowed_dec_send(e: epoch, s: sd, f: dev, t: dev) =\n  " + body + "\n", 1),
             ("  allowed_dec(known(k_from(k)), s, k_from(k), k_to(k)) &\n", "  allowed_dec_send(known(k_from(k)), s, k_from(k), k_to(k)) &\n", 2)]
 SHAPE = "  member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s)) & s_host(s) != h) &\n"
-RANK = "  c != lim(k) & le_c(c, lim(k)) & (forall Q. seen(k, Q) -> !rank(k, Q, c)) &\n"
+RANK = "  !le_c(c, last_c(k)) & c != lim(k) & le_c(c, lim(k)) &\n"
 MUTS = {
   # the owner and the main state
   'no_sig': ('only_owner', [("!le_e(e, known(d)) & bound(d) & issued(e) &", "!le_e(e, known(d)) & bound(d) &", 1)]),
@@ -43,7 +43,7 @@ MUTS = {
   'honest_host_any_star': ('human_g_dec human_d_dec', [("  s_legit(s) & host(s_epoch(s), h) & bad(h) &\n", "  s_legit(s) &\n", 1), ("  host(s_epoch(s), h) & bad(h) &\n  (new(s_legit(S))", "  bad(h) &\n  (new(s_legit(S))", 1)]),
   # no use of an older star state, also after a restart
   'no_report_none': ('recv_no_star_rollback', [("  rep_none(d, boot(d), known(d), r) & !bad(d) &\n", "  !bad(d) &\n", 1)]),
-  'restart_keeps_conf': ('recv_no_star_rollback', [("  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen\n", "  modifies boot, used_s, sknown, held_n, next_t, mine, open, seen\n", 1),
+  'restart_keeps_conf': ('recv_no_star_rollback', [("  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen, floor_t\n", "  modifies boot, used_s, sknown, held_n, next_t, mine, open, seen, floor_t\n", 1),
                                                    ("  (new(conf(D, R)) <-> conf(D, R) & D != d) &\n", "", 1)]),
   'recv_unconfirmed': ('recv_no_star_rollback', [("  usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &\n", "  uses_der(k_to(k), k_root(k)) &\n", 2)]),
   'recv_ignores_decision': ('recv_no_star_rollback', [("  usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &\n", "  usable(k_to(k), k_root(k)) &\n", 2)]),
@@ -59,15 +59,17 @@ MUTS = {
   'main_host_in_child': ('main_host_own_star_g main_host_own_star_d', recv_dec("base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & f = s_host(s)")),
   'no_state': ('this_state', [("  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", "  net_g(k, len) & !bad(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", 2)]),
   'no_session': ('this_session', [("  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", "  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) &\n", 2)]),
-  'restart_keeps_open': ('this_session', [("  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen\n", "  modifies boot, used_s, sknown, held_n, conf, next_t, mine, seen\n", 1),
-                                          ("  (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &\n  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d)\n\n# A device announces", "  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d)\n\n# A device announces", 1)]),
+  'restart_keeps_open': ('this_session', [("  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen, floor_t\n", "  modifies boot, used_s, sknown, held_n, conf, next_t, mine, seen, floor_t\n", 1),
+                                          ("  (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &\n  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &\n  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))\n\n# A device announces",
+                                           "  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &\n  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))\n\n# A device announces", 1)]),
   'session_reuse': ('at_most_once', [("  !bad(d) & !used_s(d, s) &\n", "  !bad(d) &\n", 1)]),
-  'two_lengths': ('at_most_once', [("  (forall L. !open(k, L)) &\n", "  !open(k, len) &\n", 2)]),
+  'two_lengths': ('at_most_once', [("  (forall L. !open(k, L)) & !le_t(", "  !open(k, len) & !le_t(", 2)]),
+  'no_floor_t': ('at_most_once', [("  (forall L. !open(k, L)) & !le_t(k_tid(k), floor_t(k_to(k), k_root(k), k_from(k))) &\n", "  (forall L. !open(k, L)) &\n", 2)]),
+  'no_floor_q': ('at_most_once length', [("  !le_q(q, floor_q(k)) & le_q(q, len) &\n", "  le_q(q, len) &\n", 2)]),
   'no_once': ('at_most_once limit_one_packet_one_rank', [("  !seen(k, q) &\n", "", 2)]),
-  'no_greeting': ('after_greeting', [("  net_d(k, q) & !bad(k_to(k)) & q != zero_q & open(k, len) &\n", "  net_d(k, q) & !bad(k_to(k)) & q != zero_q &\n", 2)]),
-  'no_len': ('length', [("  le_q(q, len) &\n  usable(k_to(k)", "  usable(k_to(k)", 1)]),
-  'packet_zero': ('length', [("  net_d(k, q) & !bad(k_to(k)) & q != zero_q & open(k, len) &\n", "  net_d(k, q) & !bad(k_to(k)) & open(k, len) &\n", 2)]),
-  'no_limit': ('limit_below', [(RANK, "  (forall Q. seen(k, Q) -> !rank(k, Q, c)) &\n", 2)]),
+  'no_greeting': ('after_greeting', [("  net_d(k, q) & !bad(k_to(k)) & open(k, len) &\n", "  net_d(k, q) & !bad(k_to(k)) &\n", 2)]),
+  'no_len': ('length', [("  !le_q(q, floor_q(k)) & le_q(q, len) &\n  usable(k_to(k)", "  !le_q(q, floor_q(k)) &\n  usable(k_to(k)", 1)]),
+  'no_limit': ('limit_below', [(RANK, "  !le_c(c, last_c(k)) &\n", 2)]),
   'same_rank': ('limit_one_rank_one_packet', [(RANK, "  c != lim(k) & le_c(c, lim(k)) &\n", 2)]),
   # sending
   'sender_no_check': ('send_g_der', [("  allowed_der(known(k_from(k)), k_root(k), k_from(k), k_to(k)) &\n  (new(sent_g_der", "  (new(sent_g_der", 1)]),

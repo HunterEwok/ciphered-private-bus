@@ -2,7 +2,7 @@
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
 one-way stars under it, star decisions of the main host, device sessions, transfers with a declared
-length and the receiver's limit, and an adversary that owns the network and may capture any device.
+length, the receiver's limit and the receiver's window of remembered transfers and packets, and an adversary that owns the network and may capture any device.
 It is the only record of the model. `../star/bus.qnt` is an earlier record in Quint, checked at three
 devices; it is kept for reference, is not maintained and differs from this model.
 
@@ -34,9 +34,9 @@ therefore holds for any number of each.
    (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
    of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.
    `bus_sweep_expected.txt` lists the only removals allowed to pass, with the reason: a condition that
-   only says whose step it is, or a removal that makes the bus do less, in which case a named run of
-   check 3 must become impossible. Any other removal that passes, or a listed one that stops passing,
-   fails the check.
+   only says whose step it is; a removal that makes the bus do less, in which case a named run of
+   check 3 must become impossible; or a cell that a forgetting step drops only to free memory. Any
+   other removal that passes, or a listed one that stops passing, fails the check.
 
 Checks 2 to 6 guard against an empty proof: a model in which nothing can happen, a property that
 cannot fail, or a rule no property needs would pass check 1 alone.

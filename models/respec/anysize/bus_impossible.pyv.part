@@ -67,8 +67,7 @@ unsat trace {
   recv_g_der
   assert exists K, L, S. acc_g_der(K, L) & used_s(k_to(K), S) & S != k_rs(K) & !host(k_epoch(K), k_root(K))
 }
-# the honest main host decides on the star of a device outside the group, or names itself or a device outside the
-# group as the host of a star, and a device holds that decision
+# a device holds a decision of the honest main host with a root or a host outside the group, or the main host as host
 unsat trace {
   owner_decide
   join

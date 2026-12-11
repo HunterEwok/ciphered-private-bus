@@ -224,8 +224,7 @@ sat trace {
   recv_d_der
   assert exists K, Q1, Q2, C1, C2. acc_d(K, Q1, C1) & acc_d(K, Q2, C2) & le_q(Q1, floor_q(K)) & !le_q(Q2, floor_q(K)) & !bad(k_from(K))
 }
-# the receiver forgets a transfer and restarts; the sender restarts too and its transfer under a number not above the
-# forgotten one is accepted in the new session
+# receiver forgets a transfer and restarts; sender restarts too; its transfer not above the forgotten number is accepted
 sat trace {
   owner_decide
   join

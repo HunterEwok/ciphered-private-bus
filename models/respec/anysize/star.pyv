@@ -1,0 +1,146 @@
+# One star group for any number of devices, any number of owner decisions and any number of packets.
+# Same automaton as respec/star/star.qnt. Differences of form only:
+#  - devices, decision numbers and packet ids are unbounded sorts, not fixed sets;
+#  - a decision is identified by its number; its fields are relations indexed by that number;
+#  - the next decision number is any number above all issued ones (the Quint model takes exactly +1).
+
+sort dev
+sort epoch
+sort pid
+
+immutable relation le(epoch, epoch) @no_minimize
+axiom le(X, X)
+axiom le(X, Y) & le(Y, Z) -> le(X, Z)
+axiom le(X, Y) & le(Y, X) -> X = Y
+axiom le(X, Y) | le(Y, X)
+immutable constant zero: epoch
+axiom le(zero, X)
+
+# decisions signed by the owner
+mutable relation issued(epoch)
+mutable relation host(epoch, dev)
+mutable relation member(epoch, dev)
+mutable relation right(epoch, dev, dev)
+mutable relation closed_at(epoch)
+mutable relation owner_closed()
+
+mutable function known(dev): epoch        # last decision accepted by each device (zero: none)
+mutable relation bad(dev)                 # compromised devices
+mutable relation net(epoch, dev, dev, pid)          # every packet ever put on the network: epoch, from, to, id
+mutable relation sent_honest(epoch, dev, dev, pid)  # ghost: packets created by a core that was honest then
+mutable relation acc(dev, epoch, dev, pid, epoch)   # ghost: receiver, packet epoch, from, id, receiver's epoch then
+mutable function max_known(dev): epoch    # ghost: highest decision a device ever accepted
+mutable relation saw_close(dev)           # ghost: devices that accepted the closing
+mutable relation dup()                    # ghost: some packet was accepted a second time
+
+definition allowed(e: epoch, f: dev, t: dev) =
+  !closed_at(e) & e != zero & member(e, f) & member(e, t) & right(e, f, t) & (host(e, f) | host(e, t))
+
+init !issued(E)
+init !host(E, D)
+init !member(E, D)
+init !right(E, D1, D2)
+init !closed_at(E)
+init !owner_closed
+init known(D) = zero
+init !bad(D)
+init !net(E, F, T, I)
+init !sent_honest(E, F, T, I)
+init !acc(D, E, F, I, A)
+init max_known(D) = zero
+init !saw_close(D)
+init !dup
+
+# The owner approves a whole new state: host, members, rights (members and rights are arbitrary).
+transition owner_decide(e: epoch, h: dev)
+  modifies issued, host, member, right
+  !owner_closed & e != zero & (forall E. issued(E) -> !le(e, E)) &
+  (new(issued(E)) <-> issued(E) | E = e) &
+  (new(host(E, D)) <-> host(E, D) & E != e | E = e & D = h) &
+  (E != e -> (new(member(E, D)) <-> member(E, D))) &
+  new(member(e, h)) &
+  (E != e -> (new(right(E, D1, D2)) <-> right(E, D1, D2)))
+
+transition owner_close(e: epoch)
+  modifies issued, host, member, right, closed_at, owner_closed
+  !owner_closed & e != zero & (forall E. issued(E) -> !le(e, E)) &
+  (new(issued(E)) <-> issued(E) | E = e) &
+  (new(host(E, D)) <-> host(E, D) & E != e) &
+  (new(member(E, D)) <-> member(E, D) & E != e) &
+  (new(right(E, D1, D2)) <-> right(E, D1, D2) & E != e) &
+  (new(closed_at(E)) <-> closed_at(E) | E = e) &
+  new(owner_closed)
+
+# Any issued decision may reach any device at any time.
+transition learn(d: dev, e: epoch)
+  modifies known, max_known, saw_close
+  !bad(d) & !closed_at(known(d)) & issued(e) & !le(e, known(d)) &
+  (new(known(D)) = if D = d then e else known(D)) &
+  (new(max_known(D)) = if D = d & !le(e, max_known(d)) then e else max_known(D)) &
+  (new(saw_close(D)) <-> saw_close(D) | D = d & closed_at(e))
+
+# An honest core sends only what its accepted state allows.
+transition send(f: dev, t: dev, i: pid)
+  modifies net, sent_honest
+  !bad(f) & f != t & allowed(known(f), f, t) &
+  (new(net(E, F, T, I)) <-> net(E, F, T, I) | E = known(f) & F = f & T = t & I = i) &
+  (new(sent_honest(E, F, T, I)) <-> sent_honest(E, F, T, I) | E = known(f) & F = f & T = t & I = i)
+
+# The adversary creates any packet in the name of a compromised device.
+transition adv_send(f: dev, t: dev, e: epoch, i: pid)
+  modifies net
+  bad(f) &
+  (new(net(E, F, T, I)) <-> net(E, F, T, I) | E = e & F = f & T = t & I = i)
+
+transition compromise(d: dev)
+  modifies bad
+  new(bad(D)) <-> bad(D) | D = d
+
+# An honest core accepts a packet at most once and only by its accepted state.
+transition receive(e: epoch, f: dev, d: dev, i: pid)
+  modifies acc, dup
+  net(e, f, d, i) & !bad(d) & e = known(d) & allowed(known(d), f, d) &
+  (forall A. !acc(d, e, f, i, A)) &
+  (new(acc(D, E, F, I, A)) <-> acc(D, E, F, I, A) | D = d & E = e & F = f & I = i & A = known(d)) &
+  (new(dup) <-> dup | (exists A. acc(d, e, f, i, A)))
+
+# ---------- properties ----------
+safety [only_owner] known(D) = zero | issued(known(D))
+safety [no_rollback] bad(D) | known(D) = max_known(D)
+safety [accept_by_state] acc(D, E, F, I, A) -> E = A & allowed(A, F, D)
+safety [only_with_host] acc(D, E, F, I, A) -> host(A, F) | host(A, D)
+safety [authentic] acc(D, E, F, I, A) -> bad(F) | sent_honest(E, F, D, I)
+safety [send_by_state] sent_honest(E, F, T, I) -> allowed(E, F, T)
+safety [closed_final_acc] acc(D, E, F, I, A) -> !closed_at(A)
+safety [closed_final_known] saw_close(D) -> bad(D) | closed_at(known(D))
+safety [at_most_once] !dup
+
+# ---------- strengthening ----------
+invariant !issued(zero)
+invariant member(E, D) -> issued(E)
+invariant net(E, F, T, I) -> bad(F) | sent_honest(E, F, T, I)
+
+# ---------- witnesses: the situations are reachable ----------
+sat trace {
+  owner_decide
+  learn
+  learn
+  send
+  receive
+  assert exists D, E, F, I, A. acc(D, E, F, I, A)
+}
+sat trace {
+  owner_decide
+  learn
+  owner_close
+  learn
+  assert exists D. saw_close(D) & closed_at(known(D))
+}
+sat trace {
+  owner_decide
+  learn
+  compromise
+  adv_send
+  receive
+  assert exists D, E, F, I, A. acc(D, E, F, I, A) & bad(F) & !sent_honest(E, F, D, I)
+}

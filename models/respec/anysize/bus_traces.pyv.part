@@ -1,0 +1,86 @@
+
+# ---------- witnesses: the situations are reachable ----------
+# a packet with data goes through the sender's own star
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  peer_learn
+  greet_der
+  recv_g_der
+  send_der
+  recv_d_der
+  assert exists K, Q, C. acc_d(K, Q, C)
+}
+# the main host hands a star to another host; that host sends in it and the packet is accepted
+sat trace {
+  owner_decide
+  join
+  join
+  join
+  learn
+  learn
+  learn
+  host_star
+  say_hello
+  say_hello
+  host_report_dec
+  host_report_dec
+  s_learn_dec
+  s_learn_dec
+  peer_learn
+  greet_dec
+  recv_g_dec
+  assert exists K, L, S. acc_g_dec(K, L, S) & s_host(S) != s_root(S)
+}
+# after a restart the device takes a report for its new session and accepts again
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  restart
+  say_hello
+  host_report_none
+  s_learn_none
+  peer_learn
+  greet_der
+  recv_g_der
+  assert exists K, L. acc_g_der(K, L) & k_rs(K) != zero_s & !host(k_epoch(K), k_root(K))
+}
+# the adversary holding a device gets its packet accepted
+sat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_send_g
+  recv_g_der
+  assert exists K, L. acc_g(K, L) & bad(k_from(K)) & !sent_g(K, L)
+}
+# the owner closes the group and a device learns it
+sat trace {
+  owner_decide
+  join
+  learn
+  owner_close
+  learn
+  assert exists D. closed_at(known(D))
+}
+# the adversary holding the main host makes a decision and a report, and a device takes them
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  compromise
+  adv_star
+  adv_report_dec
+  s_learn_dec
+  assert exists D, S. sknown(D, S) & !bad(D) & !s_honest(S)
+}

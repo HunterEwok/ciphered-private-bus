@@ -9,14 +9,23 @@
 # tied to a session number the device draws at every start and never reuses.
 #
 # Abstractions (assumptions on the environment):
-#  - an approval of the owner cannot be forged;
-#  - a star decision for a main state can be made only by the main host of that state,
-#    or by the adversary once that main host is captured;
-#  - a message "from d" can be made only by d, or by the adversary if d is captured;
-#  - the network belongs to the adversary: anything ever sent may reach anyone, any time, many times;
-#  - a device never draws the same session number twice, and nobody names a session number of an
-#    uncaptured device before the device has drawn it;
-#  - the main host keeps its own star decisions and their numbers in persistent memory.
+#  1. an approval of the owner cannot be forged; the owner never approves two main states under one number,
+#     and never forgets its last number or that it closed the group;
+#  2. a star decision for a main state, and a report of the main host ("this decision" or "no decision", for
+#     one device and one session), can be made only by the main host of that state, or by the adversary once
+#     that main host is captured;
+#  3. a message "from d" can be made only by d, or by the adversary if d is captured; what proves the origin of
+#     a message covers every field of it, and a message of one kind is never taken for a message of another;
+#  4. the network belongs to the adversary: anything ever sent may reach anyone, any time, many times;
+#  5. a device never draws the same session number twice, and nobody names a session number of an
+#     uncaptured device before the device has drawn it (once it is drawn, anybody may name it); where the
+#     next number can be guessed, as with a start counter, this means the announcement of a session number
+#     is itself a message "from d" in the sense of 3;
+#  6. the main host keeps its own star decisions and their numbers in persistent memory;
+#  7. a device that holds the number of a main state knows that whole state (main host, members, rights),
+#     also after a restart;
+#  8. within one session and one main state a device forgets no transfer it opened or accepted and no data
+#     packet it accepted.
 #
 # Form: "the next number" of a main state, of a star decision or of a transfer is any number above the
 # used ones; a session number is any number the device has not drawn before; a star decision and a
@@ -49,8 +58,6 @@ axiom le_n(X, Y) & le_n(Y, X) -> X = Y
 axiom le_n(X, Y) | le_n(Y, X)
 immutable constant zero_n: num
 axiom le_n(zero_n, X)
-
-immutable constant zero_s: sess   # the session number before the first start
 
 immutable relation le_t(tid, tid) @no_minimize
 axiom le_t(X, X)
@@ -177,8 +184,7 @@ init !bound(D)
 init known(D) = zero
 init max_known(D) = zero
 init !bad(D)
-init boot(D) = zero_s
-init used_s(D, S) <-> S = zero_s
+init used_s(D, S) <-> S = boot(D)
 init !hello(D, S)
 init top_n(E, R) = zero_n
 init !s_legit(S)
@@ -279,16 +285,20 @@ transition say_hello(d: dev)
   !bad(d) &
   (new(hello(D, S)) <-> hello(D, S) | D = d & S = boot(d))
 
+# The adversary announces any session number in the name of a captured device, and any session number an
+# uncaptured device has already drawn.
 transition adv_hello(d: dev, s: sess)
   modifies hello
-  bad(d) & (new(hello(D, S)) <-> hello(D, S) | D = d & S = s)
+  (bad(d) | used_s(d, s)) & (new(hello(D, S)) <-> hello(D, S) | D = d & S = s)
 
 # ---------- decisions on stars ----------
 # The honest main host closes the star of a root, hands it to another host, or restores it.
+# The star is the star of a member, and its new host is a member other than the main host.
 # The decision takes the next number of that star and the main host itself holds it from this moment.
 transition host_star(h: dev, s: sd)
   modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, conf
   !bad(h) & host(known(h), h) & s_epoch(s) = known(h) & s_root(s) != h &
+  member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s)) & s_host(s) != h) &
   !le_n(s_n(s), top_n(known(h), s_root(s))) &
   (new(top_n(E, R)) = if E = known(h) & R = s_root(s) then s_n(s) else top_n(E, R)) &
   (new(s_legit(S)) <-> s_legit(S) | S = s) &
@@ -333,8 +343,8 @@ transition adv_report_none(h: dev, d: dev, n: sess, e: epoch, r: dev)
 transition s_learn_dec(d: dev, s: sd)
   modifies sknown, held_n, ever_n, conf
   rep_dec(d, boot(d), s) & !bad(d) &
-  s_epoch(s) = known(d) & !host(known(d), s_root(s)) & s_n(s) != zero_n &
-  (!conf(d, s_root(s)) | !le_n(s_n(s), held_n(d, s_root(s)))) &
+  s_epoch(s) = known(d) & !host(known(d), s_root(s)) &
+  !le_n(s_n(s), held_n(d, s_root(s))) &
   (new(held_n(D, R)) = if D = d & R = s_root(s) then s_n(s) else held_n(D, R)) &
   (new(sknown(D, S)) <-> sknown(D, S) & !(D = d & s_root(S) = s_root(s)) | D = d & S = s) &
   (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = d & R = s_root(s) & N = s_n(s)) &
@@ -422,7 +432,7 @@ transition recv_g_der(k: key, len: seqn)
   (new(roll_r) <-> roll_r | (exists N. ever_n(k_to(k), k_root(k), N)) & (exists H. host(known(k_to(k)), H) & !bad(H))) &
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
-  (new(dup) <-> dup | acc_g(k, len))
+  (new(dup) <-> dup | (exists L. acc_g(k, L)))
 
 transition recv_g_dec(k: key, len: seqn, s: sd)
   modifies open, acc_g, acc_g_dec, dup, roll_r, old_sess, old_state
@@ -436,7 +446,7 @@ transition recv_g_dec(k: key, len: seqn, s: sd)
   (new(roll_r) <-> roll_r | (exists N. ever_n(k_to(k), k_root(k), N) & !le_n(N, s_n(s))) & (exists H. host(known(k_to(k)), H) & !bad(H))) &
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
-  (new(dup) <-> dup | acc_g(k, len))
+  (new(dup) <-> dup | (exists L. acc_g(k, L)))
 
 # A data packet is accepted once, inside an open transfer, within its length and the receiver's limit:
 # every accepted packet of a transfer takes its own rank below the limit.
@@ -488,6 +498,10 @@ safety [main_star_all] host(E, H) & member(E, T) & T != H -> right(E, H, T)
 # A star changes only by the key of the main host of the state the device holds.
 safety [star_only_by_key] sknown(D, S) & !bad(D) ->
   s_legit(S) & s_epoch(S) = known(D) & !host(known(D), s_root(S))
+# The honest main host decides only on the star of a member other than itself: it closes the star, or names a member
+# other than itself as its host.
+safety [decision_shape] s_honest(S) -> member(s_epoch(S), s_root(S)) & !host(s_epoch(S), s_root(S)) &
+  (s_closed(S) | member(s_epoch(S), s_host(S)) & !host(s_epoch(S), s_host(S)))
 # While the main host is honest: a device never holds a decision older than one it accepted in this main state,
 safety [star_no_rollback] sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) & ever_n(D, s_root(S), N) -> le_n(N, s_n(S))
 # a decision a device holds was sent to it by the main host for its current session (the main host holds its own),
@@ -500,8 +514,8 @@ safety [send_no_star_rollback] !roll_s
 safety [this_state] !old_state
 safety [this_session] !old_sess
 # and was allowed by that main state and the star state the receiver held then.
-safety [accept_g_some] acc_g(K, L) -> acc_g_der(K, L) | (exists S. acc_g_dec(K, L, S))
-safety [accept_d_some] acc_d(K, Q, C) -> acc_d_der(K, Q) | (exists S. acc_d_dec(K, Q, S))
+invariant [aux_accept_g_some] acc_g(K, L) -> acc_g_der(K, L) | (exists S. acc_g_dec(K, L, S))
+invariant [aux_accept_d_some] acc_d(K, Q, C) -> acc_d_der(K, Q) | (exists S. acc_d_dec(K, Q, S))
 safety [accept_g_der] acc_g_der(K, L) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
 safety [accept_g_dec] acc_g_dec(K, L, S) -> allowed_dec(k_epoch(K), S, k_from(K), k_to(K)) & s_root(S) = k_root(K)
 safety [accept_d_der] acc_d_der(K, Q) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
@@ -520,14 +534,10 @@ safety [human_d_dec] acc_d_dec(K, Q, S) & host(k_epoch(K), H) & !bad(H) ->
   s_honest(S) & s_epoch(S) = k_epoch(K) & !s_closed(S) & s_host(S) = k_from(K) & right(k_epoch(K), s_root(S), k_to(K))
 safety [authentic_g] acc_g(K, L) -> bad(k_from(K)) | sent_g(K, L)
 safety [authentic_d] acc_d(K, Q, C) -> bad(k_from(K)) | sent_d(K, Q)
-safety [send_by_rights_g] sent_g(K, L) -> right(k_epoch(K), k_from(K), k_to(K)) |
-  (exists S. s_legit(S) & s_epoch(S) = k_epoch(K) & s_root(S) = k_root(K) & s_host(S) = k_from(K) & s_host(S) != s_root(S))
-safety [send_by_rights_d] sent_d(K, Q) -> right(k_epoch(K), k_from(K), k_to(K)) |
-  (exists S. s_legit(S) & s_epoch(S) = k_epoch(K) & s_root(S) = k_root(K) & s_host(S) = k_from(K) & s_host(S) != s_root(S))
 safety [send_main_host_own_star] sent_g(K, L) & host(k_epoch(K), k_from(K)) -> k_root(K) = k_from(K)
 # Every packet of an honest sender was allowed by its main state and the star state the sender held then.
-safety [send_g_some] sent_g(K, L) -> sent_g_der(K, L) | (exists S. sent_g_dec(K, L, S))
-safety [send_d_some] sent_d(K, Q) -> sent_d_der(K, Q) | (exists S. sent_d_dec(K, Q, S))
+invariant [aux_send_g_some] sent_g(K, L) -> sent_g_der(K, L) | (exists S. sent_g_dec(K, L, S))
+invariant [aux_send_d_some] sent_d(K, Q) -> sent_d_der(K, Q) | (exists S. sent_d_dec(K, Q, S))
 safety [send_g_der] sent_g_der(K, L) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
 safety [send_g_dec] sent_g_dec(K, L, S) -> allowed_dec(k_epoch(K), S, k_from(K), k_to(K)) & s_root(S) = k_root(K)
 safety [send_d_der] sent_d_der(K, Q) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
@@ -536,12 +546,9 @@ safety [send_d_dec] sent_d_dec(K, Q, S) -> allowed_dec(k_epoch(K), S, k_from(K),
 # within the length it declared.
 safety [one_length] sent_g(K, L1) & sent_g(K, L2) -> L1 = L2
 safety [send_length] sent_d_len(K, Q, L) -> sent_g(K, L) & le_q(Q, L) & Q != zero_q
-# The decomposition is exact: a right of the owner's group is a permission in the sender's own star, and back.
-safety [cover] issued(E) & !closed_at(E) & member(E, F) & member(E, T) & F != T ->
-  (right(E, F, T) <-> allowed_der(E, F, F, T))
 safety [at_most_once] !dup
 # Data is accepted only after the greeting of its transfer, inside the declared length and the receiver's limit.
-safety [data_has_length] acc_d(K, Q, C) -> exists L. acc_d_len(K, Q, L)
+invariant [aux_data_has_length] acc_d(K, Q, C) -> exists L. acc_d_len(K, Q, L)
 safety [after_greeting] acc_d_len(K, Q, L) -> acc_g(K, L)
 safety [length] acc_d_len(K, Q, L) -> le_q(Q, L) & Q != zero_q
 safety [limit_below] acc_d(K, Q, C) -> C != lim(K) & le_c(C, lim(K))

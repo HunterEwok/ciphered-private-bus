@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Variants of bus.pyv with one rule removed, each with the property the rule is there for.
-The proof of the named property must fail on the variant; where the proof of the variant fails only on an
+"""Variants of bus.pyv with one rule removed, each with the properties the rule is there for.
+The proof of each named property must fail on the variant; where the proof of the variant fails only on an
 auxiliary fact, bus_mutant_traces.py holds a run of the variant that violates the named property.
-usage: python3 bus_mutants.py <out-dir>   (writes mut_<name>.pyv and prints 'name property')"""
+Every `safety` line of bus.pyv must be named here at least once: check_bus.sh fails otherwise.
+usage: python3 bus_mutants.py <out-dir>   (writes mut_<name>.pyv and prints 'name property', one line per pair)"""
 import sys
 src = open('bus.pyv').read()
 DEC = "definition allowed_dec(e: epoch, s: sd, f: dev, t: dev) =\n  base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & f = s_host(s) & !host(e, s_host(s))\n"
@@ -10,6 +11,10 @@ assert src.count(DEC) == 1
 def recv_dec(body):   # receivers use another rule for stars by decision; senders and the properties keep the real one
     return [(DEC, DEC + "definition allowed_dec_recv(e: epoch, s: sd, f: dev, t: dev) =\n  " + body + "\n", 1),
             ("  allowed_dec(known(k_to(k)), s, k_from(k), k_to(k)) &\n", "  allowed_dec_recv(known(k_to(k)), s, k_from(k), k_to(k)) &\n", 2)]
+def send_dec(body):   # the same for senders
+    return [(DEC, DEC + "definition allowed_dec_send(e: epoch, s: sd, f: dev, t: dev) =\n  " + body + "\n", 1),
+            ("  allowed_dec(known(k_from(k)), s, k_from(k), k_to(k)) &\n", "  allowed_dec_send(known(k_from(k)), s, k_from(k), k_to(k)) &\n", 2)]
+SHAPE = "  member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s)) & s_host(s) != h) &\n"
 RANK = "  c != lim(k) & le_c(c, lim(k)) & (forall Q. seen(k, Q) -> !rank(k, Q, c)) &\n"
 MUTS = {
   # the owner and the main state
@@ -18,19 +23,24 @@ MUTS = {
   'main_rollback': ('no_rollback', [("  !bad(d) & !le_e(e, known(d)) & bound(d)", "  !bad(d) & bound(d)", 1)]),
   'owner_after_close': ('closed_is_last', [("transition owner_decide(e: epoch, h: dev)\n  modifies issued, host, member, right\n  !owner_closed & e != zero",
                                              "transition owner_decide(e: epoch, h: dev)\n  modifies issued, host, member, right\n  e != zero", 1)]),
+  'close_existing': ('closed_empty', [("transition owner_close(e: epoch)\n  modifies issued, closed_at, owner_closed\n  !owner_closed & e != zero & (forall E. issued(E) -> !le_e(e, E)) &\n",
+                                       "transition owner_close(e: epoch)\n  modifies issued, closed_at, owner_closed\n  !owner_closed & e != zero &\n", 1)]),
   'main_star_part': ('main_star_all', [("  (new(member(e, D)) & D != h -> new(right(e, h, D))) &\n", "", 1)]),
   # star decisions
   'keep_stars': ('star_only_by_key', [("  (new(sknown(D, S)) <-> sknown(D, S) & D != d) &\n  (new(held_n(D, R)) = if D = d then zero_n else held_n(D, R)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) & D != d) &\n  (new(conf(D, R)) <-> conf(D, R) | D = d) &\n",
                                       "  (new(sknown(D, S)) <-> sknown(D, S)) &\n  (new(held_n(D, R)) = held_n(D, R)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) & D != d) &\n  (new(conf(D, R)) <-> conf(D, R) | D = d) &\n", 1)]),
-  'other_state': ('star_only_by_key', [("  s_epoch(s) = known(d) & !host(known(d), s_root(s)) & s_n(s) != zero_n &\n", "  !host(known(d), s_root(s)) & s_n(s) != zero_n &\n", 1)]),
+  'other_state': ('star_only_by_key', [("  s_epoch(s) = known(d) & !host(known(d), s_root(s)) &\n", "  !host(known(d), s_root(s)) &\n", 1)]),
+  'host_any_decision': ('decision_shape', [(SHAPE, "", 1)]),
+  'host_names_itself': ('decision_shape', [(SHAPE, "  member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s))) &\n", 1)]),
+  'host_names_outsider': ('decision_shape', [(SHAPE, "  member(known(h), s_root(s)) & (s_closed(s) | s_host(s) != h) &\n", 1)]),
   'forge': ('star_only_by_key', [("  s_legit(s) & host(s_epoch(s), h) & bad(h) &\n", "  bad(h) &\n", 1)]),
-  'star_rollback': ('star_no_rollback', [("  (!conf(d, s_root(s)) | !le_n(s_n(s), held_n(d, s_root(s)))) &\n", "", 1)]),
+  'star_rollback': ('star_no_rollback', [("  !le_n(s_n(s), held_n(d, s_root(s))) &\n", "", 1)]),
   'host_not_itself': ('star_no_rollback', [("  (new(sknown(D, S)) <-> sknown(D, S) & !(D = h & s_root(S) = s_root(s)) | D = h & S = s) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &\n  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s))\n",
                                             "  (new(sknown(D, S)) <-> sknown(D, S)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &\n  (new(conf(D, R)) <-> conf(D, R))\n", 1),
                                            ("  (new(held_n(D, R)) = if D = h & R = s_root(s) then s_n(s) else held_n(D, R)) &\n", "  (new(held_n(D, R)) = held_n(D, R)) &\n", 1)]),
   'old_report': ('fresh_star', [("transition s_learn_dec(d: dev, s: sd)\n  modifies sknown, held_n, ever_n, conf\n  rep_dec(d, boot(d), s) &",
                                  "transition s_learn_dec(d: dev, s: sd, n: sess)\n  modifies sknown, held_n, ever_n, conf\n  rep_dec(d, n, s) &", 1)]),
-  'honest_host_any_star': ('human_g_dec', [("  s_legit(s) & host(s_epoch(s), h) & bad(h) &\n", "  s_legit(s) &\n", 1), ("  host(s_epoch(s), h) & bad(h) &\n  (new(s_legit(S))", "  bad(h) &\n  (new(s_legit(S))", 1)]),
+  'honest_host_any_star': ('human_g_dec human_d_dec', [("  s_legit(s) & host(s_epoch(s), h) & bad(h) &\n", "  s_legit(s) &\n", 1), ("  host(s_epoch(s), h) & bad(h) &\n  (new(s_legit(S))", "  bad(h) &\n  (new(s_legit(S))", 1)]),
   # no use of an older star state, also after a restart
   'no_report_none': ('recv_no_star_rollback', [("  rep_none(d, boot(d), known(d), r) & !bad(d) &\n", "  !bad(d) &\n", 1)]),
   'restart_keeps_conf': ('recv_no_star_rollback', [("  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen\n", "  modifies boot, used_s, sknown, held_n, next_t, mine, open, seen\n", 1),
@@ -39,15 +49,21 @@ MUTS = {
   'recv_ignores_decision': ('recv_no_star_rollback', [("  usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &\n", "  usable(k_to(k), k_root(k)) &\n", 2)]),
   'send_unconfirmed': ('send_no_star_rollback', [("  usable(k_from(k), k_root(k)) & uses_der(k_from(k), k_root(k)) &\n", "  uses_der(k_from(k), k_root(k)) &\n", 2)]),
   'send_ignores_decision': ('send_no_star_rollback', [("  usable(k_from(k), k_root(k)) & uses_der(k_from(k), k_root(k)) &\n", "  usable(k_from(k), k_root(k)) &\n", 2)]),
+  'hello_predicted': ('recv_no_star_rollback', [("  (bad(d) | used_s(d, s)) & (new(hello(D, S))", "  (new(hello(D, S))", 1)]),
   # accepting
-  'no_host': ('accept_g_dec', recv_dec("base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & !host(e, s_host(s))")),
-  'no_close': ('accept_g_dec', recv_dec("base(e, s_root(s), f, t) & s_epoch(s) = e & f = s_host(s) & !host(e, s_host(s))")),
-  'main_host_in_child': ('main_host_own_star_g', recv_dec("base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & f = s_host(s)")),
+  'recv_no_check_der': ('accept_g_der accept_d_der human_g_der human_d_der', [("  allowed_der(known(k_to(k)), k_root(k), k_from(k), k_to(k)) &\n", "", 2)]),
+  'recv_dec_no_right': ('human_g_dec human_d_dec', recv_dec("e != zero & !closed_at(e) & f != t & member(e, f) & member(e, t) & member(e, s_root(s)) & t != s_root(s) & !s_closed(s) & s_epoch(s) = e & f = s_host(s) & !host(e, s_host(s))")),
+  'forge_packet': ('authentic_g authentic_d', [("  bad(k_from(k)) & (new(net_g(K, L))", "  (new(net_g(K, L))", 1), ("  bad(k_from(k)) & (new(net_d(K, Q))", "  (new(net_d(K, Q))", 1)]),
+  'no_host': ('accept_g_dec accept_d_dec', recv_dec("base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & !host(e, s_host(s))")),
+  'no_close': ('accept_g_dec accept_d_dec', recv_dec("base(e, s_root(s), f, t) & s_epoch(s) = e & f = s_host(s) & !host(e, s_host(s))")),
+  'main_host_in_child': ('main_host_own_star_g main_host_own_star_d', recv_dec("base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & f = s_host(s)")),
   'no_state': ('this_state', [("  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", "  net_g(k, len) & !bad(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", 2)]),
   'no_session': ('this_session', [("  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", "  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) &\n", 2)]),
   'restart_keeps_open': ('this_session', [("  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen\n", "  modifies boot, used_s, sknown, held_n, conf, next_t, mine, seen\n", 1),
                                           ("  (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &\n  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d)\n\n# A device announces", "  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d)\n\n# A device announces", 1)]),
-  'no_once': ('at_most_once', [("  !seen(k, q) &\n", "", 2)]),
+  'session_reuse': ('at_most_once', [("  !bad(d) & !used_s(d, s) &\n", "  !bad(d) &\n", 1)]),
+  'two_lengths': ('at_most_once', [("  (forall L. !open(k, L)) &\n", "  !open(k, len) &\n", 2)]),
+  'no_once': ('at_most_once limit_one_packet_one_rank', [("  !seen(k, q) &\n", "", 2)]),
   'no_greeting': ('after_greeting', [("  net_d(k, q) & !bad(k_to(k)) & q != zero_q & open(k, len) &\n", "  net_d(k, q) & !bad(k_to(k)) & q != zero_q &\n", 2)]),
   'no_len': ('length', [("  le_q(q, len) &\n  usable(k_to(k)", "  usable(k_to(k)", 1)]),
   'packet_zero': ('length', [("  net_d(k, q) & !bad(k_to(k)) & q != zero_q & open(k, len) &\n", "  net_d(k, q) & !bad(k_to(k)) & open(k, len) &\n", 2)]),
@@ -55,6 +71,10 @@ MUTS = {
   'same_rank': ('limit_one_rank_one_packet', [(RANK, "  c != lim(k) & le_c(c, lim(k)) &\n", 2)]),
   # sending
   'sender_no_check': ('send_g_der', [("  allowed_der(known(k_from(k)), k_root(k), k_from(k), k_to(k)) &\n  (new(sent_g_der", "  (new(sent_g_der", 1)]),
+  'greet_no_check_dec': ('send_g_dec', [("  allowed_dec(known(k_from(k)), s, k_from(k), k_to(k)) &\n  (new(sent_g_dec", "  (new(sent_g_dec", 1)]),
+  'send_no_check_der': ('send_d_der', [("  allowed_der(known(k_from(k)), k_root(k), k_from(k), k_to(k)) &\n  (new(sent_d_der", "  (new(sent_d_der", 1)]),
+  'main_host_sends_in_child': ('send_main_host_own_star', [(SHAPE, "  member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s))) &\n", 1)] +
+                               send_dec("base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & f = s_host(s)")),
   'send_after_change': ('send_d_dec', [("  allowed_dec(known(k_from(k)), s, k_from(k), k_to(k)) &\n  (new(sent_d_dec", "  (new(sent_d_dec", 1)]),
   'tid_reuse': ('one_length', [("  !le_t(k_tid(k), next_t(k_from(k))) &\n", "", 2)]),
   'send_over_length': ('send_length', [("  mine(k, len) & !bad(k_from(k)) & q != zero_q & le_q(q, len) &\n", "  mine(k, len) & !bad(k_from(k)) & q != zero_q &\n", 2)]),
@@ -66,4 +86,5 @@ if __name__ == '__main__':
             assert t.count(old) == n, (name, old, t.count(old))
             t = t.replace(old, new)
         open(f"{sys.argv[1]}/mut_{name}.pyv", "w").write(t)
-        print(name, prop)
+        for p in prop.split():
+            print(name, p)

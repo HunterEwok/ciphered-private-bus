@@ -23,10 +23,13 @@ therefore holds for any number of each.
    build from the initial state.
 4. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
    impossible, and one of them is also claimed to exist, to see the search report it as absent.
-5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the property the rule is
-   there for. The proof of that property must fail on the variant. Where the property is still
+5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the properties the rule
+   is there for. The proof of each named property must fail on the variant. Where the property is still
    preserved step by step, because the removed rule breaks an auxiliary fact first,
    `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
+   Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
+   Three of the removals lift an assumption on the environment instead of a rule of the bus
+   (`forge_packet`, `session_reuse`, `hello_predicted`): they show which property rests on it.
 6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
    (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
    of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.

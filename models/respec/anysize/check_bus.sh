@@ -47,14 +47,18 @@ done < $T/bus_impossible.list
 sed 's/^unsat trace/sat trace/' $T/bus_impossible_1.pyv > $T/control.pyv
 if absent $T/control.pyv; then echo "PASS control: a run that does not exist is reported as absent"; else bad "control: the search accepts a run that does not exist"; fi
 
-# 5. the named rules: removing one breaks the proof of the property it is there for, or a run violating that property exists
+# 5. the named rules: removing one breaks the proof of each property it is there for, or a run violating that property
+#    exists; and every `safety` line of the model has at least one removal that breaks it
 python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 while read n p; do
   if $V --check-invariant $p $T/mut_$n.pyv 2>&1 | grep -q "invariant $p is not preserved"; then echo "PASS removal $n breaks $p (its proof fails)"
-  elif grep -q "^$n $p\$" $T/harm.list && found $T/harm_$n.pyv; then echo "PASS removal $n breaks $p (run violating it found)"
+  elif grep -q "^$n $p\$" $T/harm.list && found $T/harm_${n}__$p.pyv; then echo "PASS removal $n breaks $p (run violating it found)"
   else bad "removal $n does not break $p"; fi
 done < $T/mut.list
+for p in $(grep -o '^safety \[[a-z_0-9]*\]' bus.pyv | sed 's/.*\[\(.*\)\]/\1/'); do
+  grep -q " $p\$" $T/mut.list || bad "no removal is named for the property $p"
+done
 
 # 6. every single removal: each condition and each memory change of each step of the bus, one at a time.
 #    The proof must fail; the removals listed in bus_sweep_expected.txt are the only ones allowed to pass,

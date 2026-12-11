@@ -65,5 +65,20 @@ unsat trace {
   compromise
   adv_send_g
   recv_g_der
-  assert exists K, L. acc_g_der(K, L) & k_rs(K) != zero_s & !host(k_epoch(K), k_root(K))
+  assert exists K, L, S. acc_g_der(K, L) & used_s(k_to(K), S) & S != k_rs(K) & !host(k_epoch(K), k_root(K))
+}
+# the honest main host decides on the star of a device outside the group, or names itself or a device outside the
+# group as the host of a star, and a device holds that decision
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  host_star
+  host_report_dec
+  s_learn_dec
+  assert exists S, D. s_honest(S) & sknown(D, S) & !bad(D) &
+    (!member(s_epoch(S), s_root(S)) | !s_closed(S) & (host(s_epoch(S), s_host(S)) | !member(s_epoch(S), s_host(S))))
 }

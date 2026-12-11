@@ -45,7 +45,7 @@ sat trace {
   s_learn_none
   greet_der
   recv_g_der
-  assert exists K, L. acc_g_der(K, L) & k_rs(K) != zero_s & !host(k_epoch(K), k_root(K)) & !bad(k_from(K))
+  assert exists K, L, S. acc_g_der(K, L) & used_s(k_to(K), S) & S != k_rs(K) & !host(k_epoch(K), k_root(K)) & !bad(k_from(K))
 }
 # the adversary holding a device gets its packet accepted
 sat trace {
@@ -83,7 +83,7 @@ sat trace {
 sat trace {
   restart
   restart
-  assert exists D1, D2. D1 != D2 & boot(D1) = boot(D2) & boot(D1) != zero_s
+  assert exists D1, D2, S1, S2. D1 != D2 & boot(D1) = boot(D2) & used_s(D1, S1) & S1 != boot(D1) & used_s(D2, S2) & S2 != boot(D2)
 }
 # the main host restarts and reads its own decision back
 sat trace {
@@ -95,7 +95,7 @@ sat trace {
   say_hello
   host_report_dec
   s_learn_dec
-  assert exists H, S. host(known(H), H) & sknown(H, S) & boot(H) != zero_s & !bad(H)
+  assert exists H, S, S1. host(known(H), H) & sknown(H, S) & used_s(H, S1) & S1 != boot(H) & !bad(H)
 }
 # a device learns that the main host closed a star
 sat trace {

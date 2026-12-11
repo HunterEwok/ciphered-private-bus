@@ -46,6 +46,9 @@ same time; every check is a separate run of the solver on its own file, so it ch
    only says whose step it is; a removal that makes the bus do less, in which case a named run of
    check 2 must become impossible; or a cell that a forgetting step drops only to free memory. Any
    other removal that passes, or a listed one that stops passing, fails the check.
+   For a removal named in `bus_sweep_runs.pyv.part` the failure of the proof is shown by a run instead
+   of by the solver's answer on one step: the run ends in a state where a proved property is false; it
+   must be found on the variant and be absent on the model.
 
 Checks 2 to 6 guard against an empty proof: a model in which nothing can happen, a property that
 cannot fail, or a rule no property needs would pass check 1 alone.

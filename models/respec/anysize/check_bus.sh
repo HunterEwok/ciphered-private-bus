@@ -62,9 +62,17 @@ one() {
   single)   # 6. every single removal: each condition and each memory change of each step of the bus, one at a time.
             #    The proof must fail; the removals listed in bus_sweep_expected.txt are the only ones allowed to pass,
             #    and a "witness N" removal must make run N of check 2 impossible.
+            #    For a removal named in bus_sweep_runs.pyv.part the failure is shown by a run instead: it ends in a
+            #    state where a proved property is false, is found on the variant and is absent on the model.
     n=$2; what=$(cat $T/sw/$n.txt); exp=$(grep "^$n " bus_sweep_expected.txt | cut -d' ' -f2-)
-    breaks $n; r=$?
-    if [ $r = 2 ]; then echo "FAIL single removal $n ($what): no answer from the solver on $(tr '\n' ' ' < $T/sw/$n.slow)"
+    p=$(grep "^$n " $T/swrun.list | cut -d' ' -f2)
+    if [ -n "$p" ]; then cat $T/sw/$n.pyv $T/swrun_$n.part > $T/sw/broken_$n.pyv; r=3; else breaks $n; r=$?; fi
+    if [ $r = 3 ]; then
+      if [ -n "$exp" ]; then echo "FAIL single removal $n ($what): listed as allowed, and a run is named in which $p is false"
+      elif ! found $T/sw/broken_$n.pyv; then echo "FAIL single removal $n ($what): the run in which $p is false is not found"
+      elif ! absent $T/swrun_$n.pyv; then echo "FAIL single removal $n ($what): the model itself has the run in which $p is false"
+      else echo "PASS single removal $n ($what): proof fails (run in which $p is false found; the model has no such run)"; fi
+    elif [ $r = 2 ]; then echo "FAIL single removal $n ($what): no answer from the solver on $(tr '\n' ' ' < $T/sw/$n.slow)"
     elif [ $r = 0 ]; then
       if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else echo "FAIL single removal $n ($what): listed as allowed, but the proof fails"; fi
     else
@@ -107,6 +115,13 @@ for nm in ('bus_traces', 'bus_impossible'):
             lst.write(f"{i} {c.splitlines()[0].lstrip('# ')}\n")
             if nm == 'bus_traces':
                 open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
+with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
+    for c in re.split(r'\n(?=# \S)', open('bus_sweep_runs.pyv.part').read().strip()):
+        if 'sat trace' in c:
+            n, p = c.splitlines()[0].lstrip('# ').split()
+            open(f"{sys.argv[1]}/swrun_{n}.pyv", 'w').write(base + '\n' + c + '\n')
+            open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
+            lst.write(f"{n} {p}\n")
 P
 [ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
 python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
@@ -120,6 +135,10 @@ for m in re.finditer(r'^(?:safety|invariant) \[([a-z_0-9]+)\](.*(?:\n[ \t]+\S.*)
     print(m.group(1), ' '.join(sorted(set(re.findall(r'[a-z_][a-z_0-9]*', m.group(2))))))
 P
 [ $? = 0 ] || bad "listing the properties"; made $T/mentions
+while read n p; do
+  grep -q "^$n\$" $T/sw.list || bad "bus_sweep_runs.pyv.part names $n, which is not a single removal"
+  grep -q "^$p " $T/mentions || bad "bus_sweep_runs.pyv.part names $p, which is not a property"
+done < $T/swrun.list
 
 # checks 1 to 3 and the control
 { echo proof; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first

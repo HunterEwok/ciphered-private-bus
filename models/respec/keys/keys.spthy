@@ -50,6 +50,7 @@
  *   STATE_UNSIGNED        a main state is taken without the owner's signature   -> state_authentic
  *   STAR_ANY_MEMBER       a star decision is taken from any member              -> star_authentic
  *   HELLO_UNSIGNED        a session is learned without a signature              -> session_announced
+ *   HELLO_UNSIGNED        the same defect, seen from the encapsulated secret    -> session_secret
  *   HELLO_OPEN_ADDRESSEE  the signature does not cover the addressee            -> announcement_agreement
  *   ONE_SECRET            the packet key uses the sender's secret only          -> packet_authentic
  *   HEADER_OPEN           the packet authentication leaves out the header       -> packet_authentic
@@ -166,6 +167,45 @@ restriction Named:
   "All f x #i. NameOk(f, x) @ i ==> f = x | f = 'any'"
 #endif
 
+// A variant is searched for its counterexample in a small world: two devices, one session of each.
+// A variant about sessions and packets has no introduction and one packet sent; a variant about the
+// introduction has one invitation and no group exchange. A variant about the addressee of an
+// announcement or about packets has, besides, one owner whose key is not revealed, members that are
+// devices and no capture of a session; only the variant whose counterexample needs it keeps the
+// capture of a persistent key.
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | HELLO_UNSIGNED | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_NO_SECRET | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY
+restriction TwoDevices:
+  "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
+restriction OneSessionEach:
+  "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
+#endif
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | HELLO_UNSIGNED | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
+restriction NoIntroduction:
+  "All inv H fN N fH #i. Invited(inv, H, fN, N, fH) @ i ==> F"
+restriction OnePacket:
+  "All k1 h1 m1 k2 h2 m2 #x #y. Sent(k1, h1, m1) @ x & Sent(k2, h2, m2) @ y ==> #x = #y"
+#endif
+#ifdef HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
+restriction OneOwner:
+  "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
+restriction NoOwnerReveal:
+  "All O #i. RevealOwner(O) @ i ==> F"
+restriction NoSessionCapture:
+  "All D ek #i. CapturedSess(D, ek) @ i ==> F"
+restriction MembersAreDevices:
+  "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
+#endif
+#ifdef HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
+restriction NoCapture:
+  "All D #i. Captured(D) @ i ==> F"
+#endif
+#ifdef INTRO_NO_SECRET | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY
+restriction OneInvitation:
+  "All i1 H1 f1 N1 g1 i2 H2 f2 N2 g2 #x #y. Invited(i1, H1, f1, N1, g1) @ x & Invited(i2, H2, f2, N2, g2) @ y ==> #x = #y"
+restriction NoGroupExchange:
+  "All A B ek #i. Learn(A, B, ek) @ i ==> F"
+#endif
+
 /* ------------------------------------------------------- owner and devices */
 
 rule Owner:
@@ -252,9 +292,24 @@ rule CaptureSecret:
   --[ Use(~sk), CapturedSess(D, pk(~sk)) ]->
     [ Out(~ss) ]
 
-// A learns a session of a member B from any announcement of B and answers it once.
+// A learns a session of a member B from an announcement of B addressed to nobody, or to A's own
+// session, and answers it once. An announcement addressed to another session is not taken.
 rule Answer:
   let ekA = pk(skA)
+      to  = <B, ekB, aenc(~ss, ekB), $f>
+  in
+    [ !Ltk(A, ltkA), !Sess(A, skA), !Peer(A, O, e, H, B), In(<B, ekB, 'any', sigB>), Fr(~ss) ]
+  --[ Use(skA),
+      EqHello(verify(sigB, hello(ekB, 'any'), B), true),
+      Once(<'answer', skA, B, ekB>),
+      Learn(A, B, ekB),
+      Answered(A, ekA, B, ekB, ~ss, $f) ]->
+    [ !Made(A, skA, B, ekB, ~ss, 'none'),
+      Out(<A, ekA, to, sign(hello(ekA, to), ltkA)>) ]
+
+rule AnswerBack:
+  let ekA = pk(skA)
+      toB = <A, ekA, c, fB>
       to  = <B, ekB, aenc(~ss, ekB), $f>
   in
     [ !Ltk(A, ltkA), !Sess(A, skA), !Peer(A, O, e, H, B), In(<B, ekB, toB, sigB>), Fr(~ss) ]
@@ -419,8 +474,8 @@ rule IntroDone:
 
 /* ---------------------------------------------------------------------- lemmas */
 
-// The order of the search for the lemmas about packets: first where the packet came from, then
-// who knows its key. It changes how fast a proof is found, not what is proved.
+// The order of the search. It changes how fast an answer is found, not what the answer is.
+// First where the packet came from, then who knows its key.
 tactic: packets
 presort: S
 prio:
@@ -436,9 +491,54 @@ prio:
 prio:
   regex "!KU\( ~ltk"
 
+// For the secrecy of a packet: the same, and how a device came into its group is asked last. The
+// counterexample of the variant is built faster in the first order.
+#ifdef CLEAR_PACKET
+tactic: sessions
+presort: S
+prio:
+  regex "!KU\( senc\("
+prio:
+  regex "!KU\( h\(<'key'"
+prio:
+  regex "!KU\( ~inv"
+prio:
+  regex "!KU\( ~ss"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ltk"
+#else
+tactic: sessions
+presort: S
+prio:
+  regex "!KU\( senc\("
+prio:
+  regex "!KU\( h\(<'key'"
+prio:
+  regex "!KU\( ~inv"
+prio:
+  regex "!KU\( ~ss"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ltk"
+deprio:
+  regex "= 'any'\)"
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!InvHost\("
+deprio:
+  regex "!InvNew\("
+deprio:
+  regex "!Bound\("
+#endif
 
-// The paths can be walked with no capture and no leak.
-// An introduction, then a greeting one way and a data packet the other way between the same sessions.
+// The paths can be walked with no capture and no leak, in a world with one owner and one session of
+// each device.
+// An introduction with the only invitation, then a greeting one way and a data packet the other way
+// between the same sessions.
 lemma executable_introduction: exists-trace
   "Ex H ekH N ekN name inv e r t q m1 m2 #a #b #c.
       Application(H, ekH, N, ekN, name, inv) @ a
@@ -446,21 +546,30 @@ lemma executable_introduction: exists-trace
     & Received('data', <e, r, H, ekH, N, ekN, t, q>, m2) @ c
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
-    & not (Ex O #x. RevealOwner(O) @ x)
-    & not (Ex i #x. LeakInv(i) @ x)"
+    & not (Ex O2 #x. RevealOwner(O2) @ x)
+    & not (Ex i #x. LeakInv(i) @ x)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All i1 H1 f1 N1 g1 i2 H2 f2 N2 g2 #x #y. Invited(i1, H1, f1, N1, g1) @ x & Invited(i2, H2, f2, N2, g2) @ y ==> #x = #y)
+    & not (Ex A B ek #x. Learn(A, B, ek) @ x)"
 
 // Two members learn a main state, exchange announcements, one takes a data packet of the other and
-// a star decision of the main host.
+// a star decision of the main host. No introduction.
 lemma executable_group: exists-trace
-  "Ex O e H A ekA B ekB r t q m root n host closed #a #b #c #d.
+  "Ex O e H A ekA B ekB r t q m ss f root n host closed #a #b #c #d.
       Learned(B, O, e, H, A) @ a
-    & Answered(A, ekA, B, ekB, m, 'none') @ b
+    & Answered(A, ekA, B, ekB, ss, f) @ b
     & Received('data', <e, r, A, ekA, B, ekB, t, q>, m) @ c
     & LearnedStar(B, O, e, H, root, n, host, closed) @ d
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O2 #x. RevealOwner(O2) @ x)
-    & not (Ex i ek inv #x. IntroHello(i, ek, inv) @ x)"
+    & not (Ex i #x. LeakInv(i) @ x)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z)
+    & (All k1 h1 m1 k2 h2 m2 #x #y. Sent(k1, h1, m1) @ x & Sent(k2, h2, m2) @ y ==> #x = #y)
+    & not (Ex i H1 f1 N1 g1 #x. Invited(i, H1, f1, N1, g1) @ x)"
 
 // Assumption 1: an approval of the owner cannot be forged.
 lemma state_authentic:
@@ -486,6 +595,15 @@ lemma announcement_agreement:
       (Ex #j. Answered(B, ekB, A, ekA, ss, f) @ j & #j < #i)
     | (Ex #r. Captured(B) @ r & #r < #i)"
 
+// A secret encapsulated to a session of a device is known to the two sessions only. The exceptions:
+// one of the two sessions was captured while it ran; or the device was captured before and the
+// session is one it never drew. The lemmas about packets use this one.
+lemma session_secret [reuse]:
+  "All A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d ==>
+      (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
+    | (Ex #x. CapturedSess(B, ekB) @ x & #x < #k)
+    | ((Ex #r. Captured(B) @ r & #r < #i) & not (Ex #s. Start(B, ekB) @ s))"
+
 // Assumptions 3 and 9: a packet taken as "from session ekA of A" was sent by that session, with the
 // same kind, header and body. The exceptions: that session, or the receiving one, was captured
 // while it ran; or A was captured and ekA is a session A never drew.
@@ -500,7 +618,7 @@ lemma packet_authentic [heuristic={packets}]:
 // Goal 7: the body of a packet is read only by its receiver. The exceptions: one of the two sessions
 // was captured while it ran; or B was captured before the packet was sent and ekB is a session B
 // never drew.
-lemma packet_secret [heuristic={packets}]:
+lemma packet_secret [heuristic={sessions}]:
   "All kind e r A ekA B ekB t q m #i #k #d.
       Sent(kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
       (Ex #x. CapturedSess(A, ekA) @ x)
@@ -513,13 +631,13 @@ lemma invitation_secret [reuse]:
       (Ex #l. LeakInv(inv) @ l & #l < #k)"
 
 // The new device takes a group only from a main host that holds the same invitation.
-lemma introduction_device [heuristic={packets}]:
+lemma introduction_device [heuristic={packets}, hide_lemma=session_secret]:
   "All N ekN H ekH inv O #i. IntroTaken(N, ekN, H, ekH, inv, O) @ i ==>
       (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j & #j < #i)
     | (Ex #l. LeakInv(inv) @ l & #l < #i)"
 
 // The main host files an application only for a device that took the group with the same invitation.
-lemma introduction_host [heuristic={packets}]:
+lemma introduction_host [heuristic={packets}, hide_lemma=session_secret]:
   "All H ekH N ekN name inv #i. Application(H, ekH, N, ekN, name, inv) @ i ==>
       (Ex O #j. IntroTaken(N, ekN, H, ekH, inv, O) @ j & #j < #i)
     | (Ex #l. LeakInv(inv) @ l & #l < #i)"

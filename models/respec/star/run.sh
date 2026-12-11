@@ -19,7 +19,7 @@ chk mut_keep_stars AcceptByState violation stepHonest
 chk mut_forge StarOnlyByKey violation
 chk mut_no_close AcceptByState violation stepHonest
 chk mut_no_session AtMostOnce violation stepHonest
-chk mut_old_report StarOnlyByKey violation
+chk mut_old_report FreshStar violation
 chk mut_no_fresh FreshAfterRestart violation
 chk mut_no_len LengthBound violation
 chk mut_no_sig OnlyOwner violation

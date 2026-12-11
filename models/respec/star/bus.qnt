@@ -60,6 +60,7 @@ module bus {
   var hellos: Set[Hello]          // session numbers announced on the network
   var peer: Dev -> (Dev -> int)   // volatile: session number of each receiver as the sender heard it (-1: not heard)
   var reports: Set[Rep]           // reports of the main host on the network
+  var honestReps: Set[Rep]        // ghost: reports made by an honest main host
   var conf: Dev -> Set[Dev]       // volatile: stars whose state is known in this session
   var nextT: Dev -> int           // volatile: last transfer this device opened in this session
   var open: Dev -> Set[Pkt]       // volatile: greetings accepted
@@ -118,7 +119,7 @@ module bus {
     accepted' = DEV.mapBy(d => Set()), maxKnown' = DEV.mapBy(d => 0),
     fake' = Set(), bound' = Set(), nextT' = DEV.mapBy(d => 0),
     boot' = DEV.mapBy(d => 0), fresh' = 0, hellos' = Set(), peer' = DEV.mapBy(d => DEV.mapBy(x => -1)),
-    reports' = Set(), conf' = DEV.mapBy(d => Set()),
+    reports' = Set(), honestReps' = Set(), conf' = DEV.mapBy(d => Set()),
     open' = DEV.mapBy(d => Set()), seen' = DEV.mapBy(d => Set()), mine' = DEV.mapBy(d => Set()), dup' = false,
   }
 
@@ -132,7 +133,7 @@ module bus {
       ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net,
       sentHonest' = sentHonest, accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -142,7 +143,7 @@ module bus {
     ownerClosed' = true, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
     known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net,
     sentHonest' = sentHonest, accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
   }
 
   // First joining happens outside the bus: the device learns the group and the owner's key.
@@ -154,7 +155,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -170,7 +171,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown,
-      bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -187,7 +188,7 @@ module bus {
       sKnown' = if (M_KEEP_STARS) sKnown else sKnown.set(d, DEV.mapBy(x => noS(x))),
       sMax' = if (M_KEEP_STARS) sMax else sMax.set(d, DEV.mapBy(x => 0)),
       nextT' = nextT.set(d, 0), conf' = conf.set(d, DEV),
-      boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports,
+      boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps,
       open' = open.set(d, Set()), seen' = seen.set(d, Set()), mine' = mine.set(d, Set()),
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       bad' = bad, net' = net, sentHonest' = sentHonest, accepted' = accepted,
@@ -208,7 +209,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, hellos' = hellos, reports' = reports, dup' = dup,
+      fake' = fake, bound' = bound, hellos' = hellos, reports' = reports, honestReps' = honestReps, dup' = dup,
     }
   }
 
@@ -221,7 +222,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown, fake' = fake, bound' = bound,
-      boot' = boot, fresh' = fresh, peer' = peer, reports' = reports, conf' = conf,
+      boot' = boot, fresh' = fresh, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf,
       nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
@@ -234,7 +235,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown, fake' = fake, bound' = bound,
-      boot' = boot, fresh' = fresh, peer' = peer, reports' = reports, conf' = conf,
+      boot' = boot, fresh' = fresh, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf,
       nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
@@ -249,7 +250,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown, fake' = fake, bound' = bound,
-      boot' = boot, fresh' = fresh, hellos' = hellos, reports' = reports, conf' = conf,
+      boot' = boot, fresh' = fresh, hellos' = hellos, reports' = reports, honestReps' = honestReps, conf' = conf,
       nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
@@ -269,7 +270,7 @@ module bus {
       sIssued' = sIssued.union(Set(s)), sLegit' = sLegit.union(Set(s)), sHonest' = sHonest.union(Set(s)),
       issued' = issued, ownerClosed' = ownerClosed, known' = known, sKnown' = sKnown, sMax' = sMax,
       bad' = bad, net' = net, sentHonest' = sentHonest, accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -289,7 +290,7 @@ module bus {
       sHonest' = sHonest,
       issued' = issued, ownerClosed' = ownerClosed, known' = known, sKnown' = sKnown, sMax' = sMax,
       bad' = bad, net' = net, sentHonest' = sentHonest, accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -303,6 +304,7 @@ module bus {
     all {
       not(h.in(bad)), m.epoch > 0, not(m.closed), m.host == h, r != h, r.in(m.members),
       reports' = reports.union(Set({ to: x.from, sess: x.n, s: s })),
+      honestReps' = honestReps.union(Set({ to: x.from, sess: x.n, s: s })),
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown, fake' = fake, bound' = bound,
@@ -319,7 +321,7 @@ module bus {
     all {
       s.in(sLegit) or M_FORGE,
       recOf(s.epoch).host.in(bad) or M_FORGE,
-      reports' = reports.union(Set({ to: d, sess: n, s: s })),
+      reports' = reports.union(Set({ to: d, sess: n, s: s })), honestReps' = honestReps,
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown, fake' = fake, bound' = bound,
@@ -345,7 +347,7 @@ module bus {
       conf' = conf.set(d, conf.get(d).union(Set(s.root))),
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, bad' = bad, net' = net, sentHonest' = sentHonest, accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps,
       nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
@@ -365,7 +367,7 @@ module bus {
       net' = net.union(Set(p)), sentHonest' = sentHonest.union(Set(p)),
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, open' = open, seen' = seen, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, open' = open, seen' = seen, dup' = dup,
     }
   }
 
@@ -381,7 +383,7 @@ module bus {
       net' = net.union(Set(p)), sentHonest' = sentHonest.union(Set(p)),
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -400,7 +402,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -411,7 +413,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, net' = net, sentHonest' = sentHonest,
       accepted' = accepted, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, seen' = seen, mine' = mine, dup' = dup,
     }
   }
 
@@ -437,7 +439,7 @@ module bus {
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net,
       sentHonest' = sentHonest, maxKnown' = maxKnown,
       fake' = fake, bound' = bound, nextT' = nextT, seen' = seen, mine' = mine,
-      boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf,
+      boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf,
     }
   }
 
@@ -462,7 +464,7 @@ module bus {
       issued' = issued, ownerClosed' = ownerClosed, sIssued' = sIssued, sLegit' = sLegit, sHonest' = sHonest,
       known' = known, sKnown' = sKnown, sMax' = sMax, bad' = bad, net' = net,
       sentHonest' = sentHonest, maxKnown' = maxKnown,
-      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, conf' = conf, nextT' = nextT, open' = open, mine' = mine,
+      fake' = fake, bound' = bound, boot' = boot, fresh' = fresh, hellos' = hellos, peer' = peer, reports' = reports, honestReps' = honestReps, conf' = conf, nextT' = nextT, open' = open, mine' = mine,
     }
   }
 
@@ -483,6 +485,11 @@ module bus {
   val StarOnlyByKey = DEV.forall(d => d.in(bad) or DEV.forall(r =>
     sKnown.get(d).get(r).n == 0 or sKnown.get(d).get(r).in(sLegit)))
   val StarNoRollback = DEV.forall(d => d.in(bad) or DEV.forall(r => sKnown.get(d).get(r).n == sMax.get(d).get(r)))
+  // While the main host is honest, a decision on a star that a device uses was sent by the main host
+  // for the device's current session, that is, it was current after the device last started.
+  val FreshStar = DEV.forall(d => d.in(bad) or recOf(known.get(d).epoch).host.in(bad) or DEV.forall(r =>
+    sKnown.get(d).get(r).n == 0 or
+    honestReps.exists(rp => rp.to == d and rp.sess == boot.get(d) and rp.s == sKnown.get(d).get(r))))
   // After a restart a star is used only with a report of the main host made for the new session.
   val FreshAfterRestart = DEV.forall(d => accepted.get(d).forall(a => a.conf))
   // Every accepted packet was allowed by the main state and the star state the receiver held then.
@@ -510,7 +517,50 @@ module bus {
   // A device that never joined holds no state of the group.
   val JoinFirst = DEV.forall(d => d.in(bound) or d.in(bad) or known.get(d) == noM)
   val Safety = and { OnlyOwner, NoRollback, StarOnlyByKey, StarNoRollback, AcceptByState, HumanView, Authentic,
-    SendByRights, Cover, AtMostOnce, LengthBound, JoinFirst, FreshAfterRestart }
+    SendByRights, Cover, AtMostOnce, LengthBound, JoinFirst, FreshAfterRestart, FreshStar }
+
+  // ---------- strengthening for the inductive proof ----------
+  // Facts about the state that the properties rest on. IndInv = Safety and Aux is meant to be inductive:
+  // it holds at init and every step keeps it.
+  val AuxMain = and {
+    issued.forall(a => a.epoch >= 1 and issued.forall(b => a.epoch == b.epoch implies a == b)),
+    DEV.forall(d => known.get(d) == noM or known.get(d).in(issued)),
+    fresh >= 0, fresh <= MAXB, DEV.forall(d => boot.get(d) >= 0 and boot.get(d) <= fresh),
+  }
+  val AuxStar = and {
+    sHonest.subseteq(sLegit), sLegit.subseteq(sIssued),
+    sLegit.forall(s => s.n >= 1 and issued.exists(m => m.epoch == s.epoch)),
+    sLegit.forall(s => recOf(s.epoch).host.in(bad) or s.in(sHonest)),
+    reports.forall(rp => rp.s.n == 0 or rp.s.in(sLegit)),
+    honestReps.subseteq(reports),
+    reports.forall(rp => rp.s.n == 0 or recOf(rp.s.epoch).host.in(bad) or rp.in(honestReps)),
+    DEV.forall(d => d.in(bad) or DEV.forall(r => and {
+      sKnown.get(d).get(r).root == r,
+      sKnown.get(d).get(r).n == 0 or sKnown.get(d).get(r).epoch == known.get(d).epoch,
+    })),
+  }
+  val AuxNet = and {
+    sentHonest.subseteq(net),
+    net.forall(p => p.from.in(bad) or p.in(sentHonest)),
+    DEV.forall(f => f.in(bad) or mine.get(f).forall(g => and {
+      g.seq == 0, g.from == f, g.in(sentHonest), g.ss == boot.get(f), g.epoch == known.get(f).epoch })),
+  }
+  val AuxRecv = DEV.forall(d => and {
+    accepted.get(d).forall(a => and {
+      a.pkt.to == d, a.pkt.epoch == a.at, a.at >= 1, a.at <= known.get(d).epoch, a.pkt.rs <= boot.get(d),
+      d.in(bad) or a.at != known.get(d).epoch or a.pkt.rs != boot.get(d) or
+        (if (a.pkt.seq == 0) a.pkt.in(open.get(d)) else a.pkt.in(seen.get(d))),
+    }),
+    d.in(bad) or open.get(d).forall(g => and {
+      g.seq == 0, g.to == d, g.rs == boot.get(d), g.epoch == known.get(d).epoch,
+      accepted.get(d).exists(a => a.pkt == g and a.len == g.len) }),
+    d.in(bad) or seen.get(d).forall(p => and {
+      p.seq >= 1,
+      open.get(d).exists(g => sameT(g, p) and p.seq <= g.len),
+      accepted.get(d).exists(a => a.pkt == p) }),
+  })
+  val Aux = and { AuxMain, AuxStar, AuxNet, AuxRecv }
+  val IndInv = and { Safety, Aux }
 
   // ---------- witnesses (each must FAIL: the situation is reachable) ----------
   val witChildAccept = DEV.forall(d => accepted.get(d).forall(a => a.s.root == recOf(a.at).host))

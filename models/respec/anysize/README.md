@@ -17,12 +17,14 @@ therefore holds for any number of each.
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
    (`aux_...`) are auxiliary facts the induction needs.
-2. **Every step can be taken.** For each step, a copy of the model claims it never fires; the proof of
-   that claim must fail at that step. This shows no condition contradicts the proved facts.
-3. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
+2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
    build from the initial state.
-4. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
+3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
    impossible, and one of them is also claimed to exist, to see the search report it as absent.
+4. **Every step can be taken.** A step of a reachable run found in check 2 is taken in a reachable
+   state. For a step no run names, a copy of the model claims it never fires; the proof of that claim
+   must fail at that step, which shows the step can be taken from a state where all proved facts hold.
+   Either way no condition of the step contradicts the proved facts.
 5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the properties the rule
    is there for. The proof of each named property must fail on the variant. Where the property is still
    preserved step by step, because the removed rule breaks an auxiliary fact first,
@@ -41,7 +43,7 @@ therefore holds for any number of each.
    of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.
    `bus_sweep_expected.txt` lists the only removals allowed to pass, with the reason: a condition that
    only says whose step it is; a removal that makes the bus do less, in which case a named run of
-   check 3 must become impossible; or a cell that a forgetting step drops only to free memory. Any
+   check 2 must become impossible; or a cell that a forgetting step drops only to free memory. Any
    other removal that passes, or a listed one that stops passing, fails the check.
 
 Checks 2 to 6 guard against an empty proof: a model in which nothing can happen, a property that

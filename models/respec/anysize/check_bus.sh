@@ -18,13 +18,7 @@ echo "model $(sed -e 's/#.*$//' -e 's/[[:space:]]*$//' bus.pyv | grep -v '^$' | 
 $V bus.pyv > $T/proof.out 2>&1
 if tail -n 1 $T/proof.out | grep -q "all ok!"; then echo "PASS proof: $(grep -c '\.\.\. ok' $T/proof.out) obligations"; else bad "proof"; fi
 
-# 2. every step can be taken from a state where all proved facts hold
-python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
-while read n; do
-  if $V --check-transition $n --check-invariant never_fired $T/live_$n.pyv 2>&1 | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS can fire: $n"; else bad "cannot fire: $n"; fi
-done < $T/live.list
-
-# 3. the expected situations are reachable, 4. the forbidden ones are not (one file per run)
+# 2. the expected situations are reachable, 3. the forbidden ones are not (one file per run)
 python3 - "$T" <<'P'
 import re, sys
 base = open('bus.pyv').read()
@@ -35,10 +29,12 @@ for nm in ('bus_traces', 'bus_impossible'):
             open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + c + '\n')
             open(f"{sys.argv[1]}/{nm}_{i}.part", 'w').write('\n' + c + '\n')
             lst.write(f"{i} {c.splitlines()[0].lstrip('# ')}\n")
+            if nm == 'bus_traces':
+                open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
 P
 [ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
 while read i what; do
-  if found $T/bus_traces_$i.pyv; then echo "PASS reachable $i: $what"; else bad "not reachable $i: $what"; fi
+  if found $T/bus_traces_$i.pyv; then echo "PASS reachable $i: $what"; echo "$i $(cat $T/steps_$i)" >> $T/taken.list; else bad "not reachable $i: $what"; fi
 done < $T/bus_traces.list
 while read i what; do
   if found $T/bus_impossible_$i.pyv; then echo "PASS impossible $i: $what"; else bad "possible $i: $what"; fi
@@ -46,6 +42,16 @@ done < $T/bus_impossible.list
 # control of the search itself: the first forbidden run, claimed to exist, must be reported as absent
 sed 's/^unsat trace/sat trace/' $T/bus_impossible_1.pyv > $T/control.pyv
 if absent $T/control.pyv; then echo "PASS control: a run that does not exist is reported as absent"; else bad "control: the search accepts a run that does not exist"; fi
+
+# 4. every step can be taken: it is a step of a reachable run found above, or, for a step no run names, the claim
+#    "this step never fires" fails at that step, so the step can be taken from a state where all proved facts hold
+python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list; touch $T/taken.list
+while read n; do
+  i=$(grep -E " $n( |\$)" $T/taken.list | head -n 1 | cut -d' ' -f1)
+  if [ -n "$i" ]; then echo "PASS can fire: $n (a step of reachable run $i)"
+  elif $V --check-transition $n --check-invariant never_fired $T/live_$n.pyv 2>&1 | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS can fire: $n (from a state where all proved facts hold)"
+  else bad "cannot fire: $n"; fi
+done < $T/live.list
 
 # 5. the named rules: removing one breaks the proof of each property it is there for, or a run violating that property
 #    exists; and every `safety` line of the model has at least one removal that breaks it

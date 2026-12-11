@@ -12,16 +12,21 @@ found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 error
 absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 
 # ---------- one check: prints its line ----------
-breaks() {   # $1 = variant: does its proof fail? If the solver gives no answer in a minute, ask property by property.
-  tr=${1%%__*}
-  if command -v timeout > /dev/null; then timeout 60 $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1; else $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1; fi
+lim() { if command -v timeout > /dev/null; then timeout 60 "$@"; else "$@"; fi; }
+breaks() {   # $1 = variant: does its proof fail? The whole step is asked first. If the solver gives no answer in
+             # a minute, the properties are asked one at a time, a minute each, those that speak of the memory the
+             # variant keeps first: one property that fails is enough, whatever the solver says of the others.
+  tr=${1%%__*}; x=-; case "$1" in *__u_*) x=${1##*__u_};; esac
+  lim $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
   if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
   if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
-  for p in $(cat $T/names); do
-    r=$($V --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
+  : > $T/sw/$1.slow
+  for p in $(grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1); do
+    r=$(lim $V --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
     if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
-    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then return 2; fi
+    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.slow; fi
   done
+  if [ -s $T/sw/$1.slow ]; then return 2; fi
   return 1
 }
 one() {
@@ -59,7 +64,7 @@ one() {
             #    and a "witness N" removal must make run N of check 2 impossible.
     n=$2; what=$(cat $T/sw/$n.txt); exp=$(grep "^$n " bus_sweep_expected.txt | cut -d' ' -f2-)
     breaks $n; r=$?
-    if [ $r = 2 ]; then echo "FAIL single removal $n ($what): no answer from the solver"
+    if [ $r = 2 ]; then echo "FAIL single removal $n ($what): no answer from the solver on $(tr '\n' ' ' < $T/sw/$n.slow)"
     elif [ $r = 0 ]; then
       if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else echo "FAIL single removal $n ($what): listed as allowed, but the proof fails"; fi
     else
@@ -108,7 +113,13 @@ python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
 python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list; made $T/alarm.list
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list
-grep -o '^\(safety\|invariant\) \[[a-z_0-9]*\]' bus.pyv | sed 's/.*\[\(.*\)\]/\1/' > $T/names
+# every property with the names it speaks of
+python3 - > $T/mentions <<'P'
+import re
+for m in re.finditer(r'^(?:safety|invariant) \[([a-z_0-9]+)\](.*(?:\n[ \t]+\S.*)*)', open('bus.pyv').read(), re.M):
+    print(m.group(1), ' '.join(sorted(set(re.findall(r'[a-z_][a-z_0-9]*', m.group(2))))))
+P
+[ $? = 0 ] || bad "listing the properties"; made $T/mentions
 
 # checks 1 to 3 and the control
 { echo proof; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first

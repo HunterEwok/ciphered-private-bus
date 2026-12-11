@@ -26,8 +26,9 @@ Ciphered Private Bus (**CPB**) defines a transport-independent logical communica
 
 ## Contributing
 
-Contributions are welcome, provided changes are discussed in an issue before opening a pull
-request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and code conventions.
+Bug reports, questions, and proposals are welcome as issues. Code from outside is not
+accepted: the repository is written by its maintainer alone. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Security
 

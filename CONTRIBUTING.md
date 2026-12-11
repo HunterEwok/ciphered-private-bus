@@ -9,19 +9,25 @@ Thank you for your interest in **Ciphered Private Bus** (**CPB**). For general h
 - **Ideas, protocol questions, and proposals:** open an issue using the **Feature request** form.
 - **Security vulnerabilities:** do not open a public issue; follow [SECURITY.md](SECURITY.md).
 
-## Pull requests (discuss first)
+## Outside code is not accepted
 
-**Please open an issue and discuss your change before opening a pull request.**
+CPB is open source, not open contribution. Everyone may use, study, modify, and redistribute
+it under [MPL-2.0](LICENSE), and build it into their own projects as source or as a package.
+The repository itself is written by its maintainer alone:
 
-Unsolicited pull requests that introduce unagreed protocol changes, new dependencies, or
-architectural shifts may be closed without review. Discussing in an issue first ensures
-the change aligns with the specification, threat model, and roadmap.
+- **Pull requests from outside are closed without review**, whatever their size or quality.
+- **Patches attached to issues are not merged.** Describe the problem; the maintainer writes
+  the change.
 
-By submitting a pull request, you agree that:
+This keeps every line of the code and of the specification under one copyright holder, so
+the provenance of the whole project is clear to everyone who depends on it.
 
-- Your **code and test vector** contributions are licensed under [MPL-2.0](LICENSE).
-- Your **specification and documentation** contributions in `docs/` are licensed under
-  [CC BY 4.0](LICENSES/CC-BY-4.0.txt).
+What helps most is a precise report: what you did, what you expected, what happened, and
+the version or commit you used.
+
+## Maintainer workflow
+
+The rest of this file records the conventions the maintainer follows.
 
 ## Local setup
 

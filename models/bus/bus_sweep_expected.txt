@@ -21,7 +21,6 @@ forget_t__g1 marker
 forget_q__g1 marker
 forget_q__u_seen memory
 restart__u_floor_t memory
-restart__u_peer witness 22
 take_hello__g1 marker
 take_hello__u_floor_t witness 15
 learn__u_floor_t witness 18

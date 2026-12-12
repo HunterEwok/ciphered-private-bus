@@ -34,3 +34,53 @@ sat trace {
   restart
   assert exists D, S, H. sknown(D, S) & !bad(D) & D != H & host(known(D), H) & !bad(H) & !hrep_dec(D, boot(D), S)
 }
+
+# restart__u_seen aux_seen
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  take_hello
+  recv_g_der
+  send_der
+  recv_d_der
+  restart
+  assert exists K, Q. seen(K, Q) & !bad(k_to(K)) & (forall L. !open(K, L))
+}
+
+# restart__u_conf recv_no_star_rollback
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_star
+  say_hello
+  host_report_dec
+  s_learn_dec
+  restart
+  compromise
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g_der
+  assert roll_r
+}
+
+# take_hello__g2 announced_first
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  take_hello
+  recv_g_der
+  assert exists K, L. acc_g(K, L) & !hello(k_from(K), k_ss(K))
+}

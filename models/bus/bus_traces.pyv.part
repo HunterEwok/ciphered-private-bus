@@ -224,7 +224,7 @@ sat trace {
   take_hello
   recv_g_der
   assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
-    k_ss(K1) != k_ss(K2) & k_rs(K1) = k_rs(K2) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
+    gone(k_from(K1), k_ss(K1)) & k_ss(K2) = boot(k_from(K2)) & k_rs(K1) = k_rs(K2) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
 }
 # the receiver forgets the first packets of a transfer and accepts a later one
 sat trace {

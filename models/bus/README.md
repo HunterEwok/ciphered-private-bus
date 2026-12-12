@@ -1,8 +1,11 @@
 # The bus model proved for any size
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
-one-way stars under it, star decisions of the main host, device sessions, transfers with a declared
-length, the receiver's limit and the receiver's window of remembered transfers and packets, and an adversary that owns the network and may capture any device at any time.
+one-way stars under it, star decisions of the main host, the closing of the group under the greatest
+state number, device sessions and their order, the one session of each sender a receiver holds,
+transfers with a declared length and an end mark, the receiver's limit and the receiver's window of
+remembered transfers and packets, and an adversary that owns the network and may capture any device
+at any time.
 It is the only record of the model.
 
 Devices, main states, star decisions, sessions, transfers and packets are unbounded sorts. The proof
@@ -30,11 +33,11 @@ same time; every check is a separate run of the solver on its own file, so it ch
    preserved step by step, because the removed rule breaks an auxiliary fact first,
    `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
    Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
-   Four of the removals lift an assumption on the environment instead of a rule of the bus
-   (`forge_packet`, `session_reuse`, `hello_predicted`, `old_session_key`): they show which property
-   rests on it.
-   Five properties have the form "this flag is never raised" (no use of an older star state when sending
-   and when accepting, this session, this main state, at most once). Such a property says nothing at a
+   Six of the removals lift an assumption on the environment instead of a rule of the bus
+   (`forge_packet`, `session_reuse`, `hello_predicted`, `old_session_key`, `host_forgets`,
+   `transfer_lost`): they show which property rests on it.
+   Six properties have the form "this flag is never raised" (no use of an older star state when sending
+   and when accepting, this session, this main state, at most once, no older session of a sender). Such a property says nothing at a
    step that does not raise its flag. For every step that sends or accepts a packet and every flag it
    must carry, `bus_mutants.py` names the removal that lets that step do the forbidden thing; the
    property must then fail at that very step.

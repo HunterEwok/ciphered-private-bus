@@ -1,7 +1,8 @@
 # The keys and messages of the bus
 
 `keys.spthy` is the symbolic model (Tamarin) of what proves the origin of the messages of the bus:
-the owner's approval of a main state and of the closing of the group, a list of star decisions and
+the owner's approval of a main state and of the closing of the group, the change of the owner key
+to a successor key, a list of star decisions and
 a report of the main host, a session announcement, a packet of a transfer, and the introduction of
 a new device to a group by an invitation.
 `../bus/bus.pyv` is the model of the bus itself; it takes these facts as assumptions on the
@@ -13,7 +14,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 
 ## The design in the model
 
-- The owner has a signing key and chooses the suite number of its group. A device has a persistent
+- The owner has a signing key and chooses the suite number of its group. An era is the time of one
+  owner key; the group is the public half of the owner key together with the number of the era, and
+  every approval of the owner names both. A device has a persistent
   signing key. At every start it takes a session key, a key pair of a key encapsulation mechanism,
   kept in volatile memory only, and a start number it has never used.
 - The owner signs a main state as the root of a hash tree, with the number and the main host of the
@@ -40,6 +43,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   from a session of the main host of the main state the device holds, carrying the signed list.
   The model takes a list one entry at a time, each entry signed with the main state and the number
   of its list; which list is the newer is in `../bus/bus.pyv`.
+- The owner may hand the group to a successor key. The successor key signs the first main state of
+  the next era, which names the group it follows; the owner of the era signs once in the era the
+  record of the change, which names the successor key, its era and suite, and that first state by
+  hash. A device that holds both, with the suite of its group, moves to the group of the next era
+  with the same persistent key and is not introduced again. The order of the eras, and that a
+  device takes nothing of an earlier era, are in `../bus/bus.pyv`.
 - Two announcements of one device with one start number and two session keys are seen only after
   its persistent key is captured; a device that sees them tells its application.
 - In an introduction the new device announces its session with the number of the invitation and a
@@ -55,9 +64,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 `sh check_keys.sh` prints one `PASS` or `FAIL` line per check and ends with `ALL PASS`.
 
 1. **Well-formedness.** The model and every variant pass the checks of the prover.
-2. **Lemmas.** Every lemma is verified. Two of them are runs the prover must build: an introduction
-   that ends with the application of the new device, and two members that learn a main state,
-   exchange announcements, pass a data packet and take a report with a star decision. Three are used
+2. **Lemmas.** Every lemma is verified. Three of them are runs the prover must build: an introduction
+   that ends with the application of the new device, two members that learn a main state,
+   exchange announcements, pass a data packet and take a report with a star decision, and a device
+   that moves to the next era and takes a line of its first main state. The first two, and the run
+   of an introduction under a revealed owner key, are shown in one era. Three are used
    by other lemmas: the secret encapsulated to a session and the secret of an invitation stay with
    their holders, and a session of an uncaptured device is announced only by that device.
    A lemma that states a property names its exceptions, such as a session captured while it ran.

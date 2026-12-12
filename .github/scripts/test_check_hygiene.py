@@ -6,14 +6,25 @@
 
 from __future__ import annotations
 
+import os
+import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_hygiene as h  # noqa: E402
+
+
+def setUpModule() -> None:  # noqa: N802 (unittest hook)
+    # The terminology checks run Vale; without it the tests cannot say anything.
+    try:
+        h.vale_executable()
+    except h.ValeUnavailable as exc:
+        raise RuntimeError(f"the hygiene tests need Vale: {exc}") from exc
 
 
 def text_errors(text: str) -> list[str]:
@@ -163,6 +174,167 @@ class BranchTests(unittest.TestCase):
         h.check_push([f"refs/heads/x {head} refs/heads/codex/new {head}"], errors)
         self.assertNotEqual(errors, [])
 
+
+def term_errors(text: str) -> list[str]:
+    errors: list[str] = []
+    h.check_terms("t", text, errors)
+    return errors
+
+
+class ExtraRules:
+    """Applies extra Vale rules, with neutral sample words, for the duration of a test."""
+
+    TERMS = """extends: substitution
+message: "Use the established term '%[1]s' instead of '%[2]s'."
+level: error
+ignorecase: true
+swap:
+  frobnicators?: device   # sample entry
+  blue widgets?: endpoint   # sample entry
+"""
+
+    def __enter__(self) -> "ExtraRules":
+        self._tmp = tempfile.TemporaryDirectory()
+        Path(self._tmp.name, "Terms.yml").write_text(self.TERMS, encoding="utf-8")
+        self._saved = os.environ.get("HYGIENE_EXTRA_RULES")
+        os.environ["HYGIENE_EXTRA_RULES"] = self._tmp.name
+        h._vale_config.clear()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        if self._saved is None:
+            os.environ.pop("HYGIENE_EXTRA_RULES", None)
+        else:
+            os.environ["HYGIENE_EXTRA_RULES"] = self._saved
+        h._vale_config.clear()
+        self._tmp.cleanup()
+
+
+class TerminologyTests(unittest.TestCase):
+    def test_replaced_names_fail(self) -> None:
+        with ExtraRules():
+            for text in [
+                "Each frobnicator has an address.",
+                "Frobnicators are listed.",
+                "The BLUE WIDGET accepts data.",
+                "Two blue widgets with one number.",
+            ]:
+                errors = term_errors(text)
+                self.assertNotEqual(errors, [], text)
+                self.assertTrue(all("Extra.Terms" in e for e in errors), errors)
+                self.assertTrue(any("established term" in e for e in errors), errors)
+
+    def test_similar_words_pass(self) -> None:
+        with ExtraRules():
+            for text in [
+                "A frob is not listed; frobnication neither.",
+                "The widget is blue, the device is green.",
+                "",
+            ]:
+                self.assertEqual(term_errors(text), [], text)
+
+    def test_extra_rules_apply_only_when_set(self) -> None:
+        os.environ.pop("HYGIENE_EXTRA_RULES", None)
+        h._vale_config.clear()
+        self.assertEqual(term_errors("Each frobnicator has an address."), [])
+
+    def test_missing_extra_rules_directory_fails(self) -> None:
+        saved = os.environ.get("HYGIENE_EXTRA_RULES")
+        os.environ["HYGIENE_EXTRA_RULES"] = "/nonexistent/hygiene-rules"
+        h._vale_config.clear()
+        try:
+            errors = term_errors("text")
+        finally:
+            if saved is None:
+                os.environ.pop("HYGIENE_EXTRA_RULES", None)
+            else:
+                os.environ["HYGIENE_EXTRA_RULES"] = saved
+            h._vale_config.clear()
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("HYGIENE_EXTRA_RULES", errors[0])
+
+    def test_record_references_fail(self) -> None:
+        for text in [
+            "As agreed in decision 12, the key rotates.",
+            "Decisions 3-5 changed the window.",
+            "See decision #7.",
+            "See decision no. 4.",
+        ]:
+            errors = term_errors(text)
+            self.assertNotEqual(errors, [], text)
+            self.assertTrue(all("CPB.InternalRecords" in e for e in errors), errors)
+
+    def test_ordinary_text_about_decisions_passes(self) -> None:
+        for text in [
+            "The decision is recorded in the membership log.",
+            "Each decision carries a number.",
+            "Section 3 describes the decision procedure.",
+        ]:
+            self.assertEqual(term_errors(text), [], text)
+
+    def test_error_names_the_line(self) -> None:
+        errors = term_errors("first line\nsecond line, see decision 2\n")
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith("t:2: "), errors)
+
+    def test_files_are_read_as_plain_text(self) -> None:
+        # Code, comments, strings, and code spans are all public text.
+        samples = {
+            "a.md": "Use `decision 1` here.\n",
+            "b.py": 'x = "decision 1"\n',
+            "c.rs": "/* decision 1 */\nfn f() {}\n",
+            "d.spthy": "/* decision 1 */\n",
+            "e.pyv": "# decision 1\n",
+            "f.pyv.part": "# decision 1\n",
+            "g.txt": "decision 1\n",
+            "h.yml": "name: decision 1\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, body in samples.items():
+                path = Path(tmp) / name
+                path.write_text(body, encoding="utf-8")
+                paths.append(str(path))
+            errors: list[str] = []
+            h.check_terms_in_files(paths, errors)
+        for name in samples:
+            self.assertTrue(any(name + ":" in e for e in errors), (name, errors))
+
+    def test_file_names_are_checked(self) -> None:
+        with ExtraRules():
+            errors = path_errors("models/frobnicator.pyv")
+            self.assertEqual(len(errors), 1, errors)
+            self.assertTrue(errors[0].startswith("path models/frobnicator.pyv: "), errors)
+            self.assertEqual(path_errors("models/frob.pyv"), [])
+
+    def test_branch_names_are_checked(self) -> None:
+        self.assertNotEqual(branch_errors("docs/decision-12"), [])
+        with ExtraRules():
+            self.assertNotEqual(branch_errors("feat/frobnicator-root"), [])
+            self.assertEqual(branch_errors("feat/restart-window"), [])
+
+    def test_rule_directory_is_not_checked_against_itself(self) -> None:
+        self.assertTrue(".github/vale/README.md".startswith(h.VALE_EXEMPT_PREFIXES))
+        self.assertTrue((h.REPO_ROOT / ".github/vale/CPB/InternalRecords.yml").is_file())
+
+    def test_term_entries_have_a_term_and_a_source(self) -> None:
+        terms = h.REPO_ROOT / ".github/vale/CPB/Terms.yml"
+        if not terms.exists():
+            self.skipTest("no established terms are listed yet")
+        text = terms.read_text(encoding="utf-8")
+        entries = re.findall(r"(?m)^  (?!#)(\S.*?):[ \t]*(.*?)[ \t]*(?:#[ \t]*(.*?))?[ \t]*$", text.split("swap:", 1)[1])
+        self.assertNotEqual(entries, [])
+        for name, term, source in entries:
+            self.assertTrue(term, name)
+            self.assertTrue(source, name)
+
+    def test_install_script_pins_a_supported_version(self) -> None:
+        script = (h.REPO_ROOT / ".github/scripts/install_vale.sh").read_text(encoding="utf-8")
+        m = re.search(r"(?m)^VALE_VERSION=(\d+)\.(\d+)\.(\d+)$", script)
+        self.assertIsNotNone(m)
+        self.assertGreaterEqual(tuple(int(x) for x in m.groups()), h.VALE_MIN_VERSION)
+        workflow = (h.REPO_ROOT / ".github/workflows/hygiene.yml").read_text(encoding="utf-8")
+        self.assertIn("sh .github/scripts/install_vale.sh", workflow)
 
 if __name__ == "__main__":
     unittest.main()

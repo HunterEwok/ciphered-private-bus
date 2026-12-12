@@ -226,7 +226,7 @@ unsat trace {
 # a main state other than the closing takes the greatest number
 unsat trace {
   owner_decide
-  assert exists D. host(top, D) | member(top, D)
+  assert exists D, E. is_top(E) & (host(E, D) | member(E, D))
 }
 # a device took the announcement of a newer session of the main host and still accepts a report made in the session the main host ended
 unsat trace {
@@ -304,4 +304,80 @@ unsat trace {
   host_list
   host_report
   assert exists H, N, B. host(l_epoch(B), H) & hrep_list(H, N, B)
+}
+# a device that moved to the next era takes the closing of the era it left
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  owner_close
+  learn
+  assert exists D, W. left(D, W) & closed_at(known(D)) & e_era(known(D)) = W
+}
+# a device that took the closing of its era moves to the next one
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_close
+  learn
+  owner_first
+  owner_hand
+  move
+  assert exists D, E1, E2. moved(D, E1, E2) & ended(D)
+}
+# a device moves by a record that names another suite than the group's
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  assert exists D, E1, E2. moved(D, E1, E2) & hs(E1) != g_suite
+}
+# a device moves and the main host, members or rights change with the move
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  assert exists D, E1, E2, D1, D2. moved(D, E1, E2) & (!(member(E1, D1) <-> member(E2, D1)) | !(host(E1, D1) <-> host(E2, D1)) | !(right(E1, D1, D2) <-> right(E2, D1, D2)))
+}
+# after the group moved, an uncaptured device accepts a greeting from a session drawn in the earlier era
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  take_hello
+  owner_first
+  owner_hand
+  move
+  restart
+  move
+  restart
+  greet_der
+  say_hello
+  take_hello
+  recv_g_der
+  assert exists K, L. acc_g(K, L) & !bad(k_from(K)) & s_era(k_from(K), k_ss(K)) != e_era(k_epoch(K))
+}
+# a device that moved to the next era opens a transfer before it starts a new session
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  greet_der
+  assert exists K, L. sent_g(K, L) & pending(k_from(K))
 }

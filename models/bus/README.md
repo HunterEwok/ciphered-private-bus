@@ -2,14 +2,15 @@
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
 one-way stars under it, star decisions of the main host and its numbered lists of them, the closing
-of the group under the greatest state number, device sessions and their order, the one session of
+of the group under the greatest state number of an era, the change of the owner key to a successor key
+that opens the next era and the move of a device to it, device sessions and their order, the one session of
 each other device a device holds, reports of the main host tied to its session, transfers with a
 declared length and an end mark, the receiver's limit and the receiver's window of remembered
 transfers and packets, and an adversary that owns the network and may capture any device
 at any time.
 It is the only record of the model.
 
-Devices, main states, star decisions, lists, sessions, transfers and packets are unbounded sorts. The proof
+Devices, eras, main states, star decisions, lists, sessions, transfers and packets are unbounded sorts. The proof
 therefore holds for any number of each.
 
 ## What is checked

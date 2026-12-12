@@ -375,6 +375,16 @@ T = [
   recv_g_der
   assert dup
 }"""),
+ # a successor key names as the earlier era one that is not before its own: a device moves back to an earlier era
+ ('era_back', 'no_way_back', """sat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  assert exists D, W. left(D, W) & !(le_a(W, oera(D)) & W != oera(D))
+}"""),
 ]
 for name, prop, tr in T:
     src = open(f"{sys.argv[1]}/mut_{name}.pyv").read()

@@ -8,11 +8,23 @@
 # A device keeps the number of the last accepted main state, the number of the last list of star decisions it
 # accepted in that state, and a start counter across a restart; everything else is tied to the session number,
 # which is the value of the counter at that start.
+# An era is the time of one owner key. The owner of an era may hand the group to a successor key: the successor
+# key approves the first main state of the next era, which names the era before it, and the owner of the era
+# approves a record of the change that names that state, with the same main host, members and rights. A device
+# that holds both moves to the next era: it holds the successor key and the first state, starts a new session and
+# takes nothing of an earlier era again. A device that has not moved goes on in its era.
 #
 # Abstractions (assumptions on the environment):
-#  1. an approval of the owner cannot be forged; the owner never approves two main states under one number
-#     and never forgets its last number. The closing of the group has the greatest number, which no other
-#     main state takes: the owner may approve it in advance, and whoever holds it may make it public;
+#  1. an approval of an owner key cannot be forged, and every owner key of the chain keeps to this: it never
+#     approves two main states under one number of its era and never forgets its last number. The closing of an
+#     era has the greatest number of the era, which no other main state takes: the owner may approve it in advance,
+#     and whoever holds it may make it public. The record of a change of the owner key has the one number of its
+#     era for it, above every main state of the era and below the closing. Every approval of an owner carries the
+#     number of its era, so a key that is the owner key again in a later era gives that era nothing it approved
+#     before (a signature names its context: RFC 8446, 4.4.3; the epoch is in what is signed: RFC 9420, 8.1).
+#     The number of an era never wraps: the next era is above the one it follows, and in the era with the
+#     greatest number of the format the owner approves no record of a change (RFC 9147, 4.2.1). The model has
+#     no greatest era; the removal `era_back` shows what rests on the order;
 #  2. a star decision for a main state, and a list of star decisions for a main state, can be made only by the
 #     main host of that state, or by the adversary once that main host is captured. A list is signed with the
 #     persistent key of the main host as a whole: its main state, its number, and for every star the decision
@@ -46,8 +58,11 @@
 #     (RFC 8446, Appendix E.1: a long-term key compromised later does not compromise an erased session key).
 #     The same holds for the reports of a captured main host.
 #
-# Form: "the next number" of a main state, of a star decision or of a transfer is any number above the
-# used ones; a session number is any number above the last one the device drew; a star decision and a
+# Form: the number of a main state is a pair of its era and its number in the era, in lexicographic order;
+# a move to the next era and the start of the new session are one step of the bus and two steps here, `move` and
+# `restart`: between them the device takes no step, so every run of the bus is a run of the model, and the
+# properties hold in the state between the two as well;
+# "the next number" of a main state, of a star decision or of a transfer is any number above the used ones; a session number is any number above the last one the device drew; a star decision and a
 # transfer key are elements with fields, and equal fields mean the same element; the receiver's packet
 # limit for a transfer is the set of ranks below `lim`: every accepted data packet takes the next rank.
 # A receiver may forget. It keeps a floor of transfer numbers for each sender in each star and a floor of packet
@@ -90,6 +105,8 @@ sort key     # a transfer: epoch, root, from, to, sender session, receiver sessi
 sort mark    # what a data packet says of itself: the last one of its transfer, or not
 sort lst     # a list of star decisions signed by a main host
 sort lnum    # number of a list
+sort era     # an era: the time of one owner key of the group
+sort suite   # a suite number
 
 immutable relation le_e(epoch, epoch) @no_minimize
 axiom le_e(X, X)
@@ -98,9 +115,32 @@ axiom le_e(X, Y) & le_e(Y, X) -> X = Y
 axiom le_e(X, Y) | le_e(Y, X)
 immutable constant zero: epoch
 axiom le_e(zero, X)
-immutable constant top: epoch   # the number of the closing: the greatest one
-axiom le_e(X, top)
-axiom top != zero
+# The number of a main state is a pair: its era and its number in the era. Every number of a later era is above
+# every number of an earlier one; numbers in one era are compared as they are.
+immutable relation le_a(era, era) @no_minimize
+axiom le_a(X, X)
+axiom le_a(X, Y) & le_a(Y, Z) -> le_a(X, Z)
+axiom le_a(X, Y) & le_a(Y, X) -> X = Y
+axiom le_a(X, Y) | le_a(Y, X)
+immutable function e_era(epoch): era
+axiom le_a(e_era(X), e_era(Y)) & e_era(X) != e_era(Y) -> le_e(X, Y) & X != Y
+axiom le_a(e_era(zero), W)
+# the number of the closing in an era: the greatest one of that era
+immutable relation is_top(epoch)
+axiom is_top(X) & e_era(Y) = e_era(X) -> le_e(Y, X)
+axiom is_top(X) & is_top(Y) & e_era(X) = e_era(Y) -> X = Y
+# the number of the record of a change of the owner key: one in an era, above every main state of that era and
+# below its closing
+immutable relation is_hand(epoch)
+axiom is_hand(X) & e_era(Y) = e_era(X) & !is_top(Y) -> le_e(Y, X)
+axiom is_hand(X) & is_hand(Y) & e_era(X) = e_era(Y) -> X = Y
+axiom !(is_hand(X) & is_top(X))
+# the number of the first main state of an era that follows a change of the owner key
+immutable relation is_first(epoch)
+axiom is_first(X) & is_first(Y) & e_era(X) = e_era(Y) -> X = Y
+axiom !(is_first(X) & is_hand(X)) & !(is_first(X) & is_top(X))
+axiom !is_top(zero) & !is_hand(zero) & !is_first(zero)
+immutable constant g_suite: suite   # the suite of the group
 
 immutable relation le_n(num, num) @no_minimize
 axiom le_n(X, X)
@@ -187,6 +227,16 @@ mutable relation member(epoch, dev)
 mutable relation right(epoch, dev, dev)
 mutable relation closed_at(epoch)
 mutable relation bound(dev)               # devices that learned the owner's key at first joining
+mutable function oera(dev): era           # persistent: the era a device holds, with its owner key (before joining: the one it will learn)
+mutable relation first_from(epoch, era)   # first main states of an era that follows a change of the owner key, with the era they name as the earlier one
+mutable relation handed(epoch, epoch)     # records of a change of the owner key, with the first main state they name
+mutable relation same(epoch)              # of such a record: its main host, members and rights are those of the first state it names
+mutable function hs(epoch): suite         # of such a record: the suite of the successor key
+mutable relation moved(dev, epoch, epoch) # ghost: a device moved to the next era by this record and first main state
+mutable relation left(dev, era)           # ghost: eras a device held and moved away from
+mutable relation pending(dev)             # persistent: a device that moved to the next era and has not started a session yet
+mutable relation acted(dev)               # ghost: a device took a step while it had to start a session
+mutable relation ended(dev)               # ghost: devices that took the closing of their era
 mutable function known(dev): epoch        # persistent: main state accepted by each device
 mutable function max_known(dev): epoch    # ghost: highest main state a device ever accepted
 mutable relation bad(dev)
@@ -194,6 +244,7 @@ mutable relation gone(dev, sess)          # ghost: sessions a device ended befor
 
 mutable function boot(dev): sess          # persistent: the start counter, the session number of this start
 mutable relation used_s(dev, sess)        # ghost: session numbers a device has drawn
+mutable function s_era(dev, sess): era    # ghost: the era a device held when it drew a session number
 mutable relation hello(dev, sess)         # session numbers announced on the network
 mutable relation peer(dev, dev, sess)     # receiver, sender: the one session of the sender the receiver holds
 mutable relation has_peer(dev, dev)       # ghost: the receiver holds a session of the sender
@@ -275,6 +326,15 @@ init !member(E, D)
 init !right(E, D1, D2)
 init !closed_at(E)
 init !bound(D)
+init !first_from(E, W)
+init !handed(E1, E2)
+init !same(E)
+init !moved(D, E1, E2)
+init !left(D, W)
+init !pending(D)
+init !acted(D)
+init !ended(D)
+init s_era(D, boot(D)) = oera(D)
 init known(D) = zero
 init max_known(D) = zero
 init !bad(D)
@@ -338,10 +398,10 @@ init !late_to
 
 # ---------- the owner ----------
 # A new main state: the main host may send to every member (its star holds the whole group). It takes a number
-# above every main state approved before and never the number of the closing.
+# of its era above every main state approved before in that era and never the number of the closing.
 transition owner_decide(e: epoch, h: dev)
   modifies issued, host, member, right
-  e != zero & e != top & (forall E. issued(E) & E != top -> !le_e(e, E)) &
+  e != zero & !is_top(e) & (forall E. issued(E) & e_era(E) = e_era(e) & !is_top(E) -> !le_e(e, E)) &
   (new(issued(E)) <-> issued(E) | E = e) &
   (new(host(E, D)) <-> host(E, D) & E != e | E = e & D = h) &
   (E != e -> (new(member(E, D)) <-> member(E, D))) &
@@ -349,23 +409,56 @@ transition owner_decide(e: epoch, h: dev)
   (new(member(e, D)) & D != h -> new(right(e, h, D))) &
   (E != e -> (new(right(E, D1, D2)) <-> right(E, D1, D2)))
 
-# Closing the group: a main state with no host, no members and no rights, under the greatest number. The owner
-# approves it when it creates the group and keeps it apart; this step makes it public.
+# Closing the group: a main state with no host, no members and no rights, under the greatest number of its era.
+# The owner approves it at the start of the era and keeps it apart; this step makes it public.
 transition owner_close(e: epoch)
   modifies issued, closed_at
-  e = top &
+  is_top(e) &
   (new(issued(E)) <-> issued(E) | E = e) &
   (new(closed_at(E)) <-> closed_at(E) | E = e)
+
+# The successor key approves the first main state of a new era, which names the era before it; nothing is approved
+# in the new era before it. Its main host, members and rights are those the group moves with.
+transition owner_first(f: epoch, w: era, h: dev)
+  modifies issued, host, member, right, first_from
+  is_first(f) & le_a(w, e_era(f)) & w != e_era(f) & (forall E. issued(E) -> e_era(E) != e_era(f)) &
+  (new(issued(E)) <-> issued(E) | E = f) &
+  (new(first_from(E, W)) <-> first_from(E, W) | E = f & W = w) &
+  (new(host(E, D)) <-> host(E, D) & E != f | E = f & D = h) &
+  (E != f -> (new(member(E, D)) <-> member(E, D))) &
+  new(member(f, h)) &
+  (new(member(f, D)) & D != h -> new(right(f, h, D))) &
+  (E != f -> (new(right(E, D1, D2)) <-> right(E, D1, D2)))
+
+# The record of a change of the owner key, approved by the key of its era under the one number of the era for it: a
+# main state that also names, by its hash, an approved first main state of a later era, and the suite of the
+# successor key. Its main host, members and rights are the owner's choice; whether they are those of the first
+# state is a fact of the two (`same`) that a device can check: equal lines give equal roots.
+transition owner_hand(r: epoch, f: epoch, u: suite, h: dev)
+  modifies issued, host, member, right, handed, same, hs
+  is_hand(r) & !issued(r) & issued(f) &
+  (new(issued(E)) <-> issued(E) | E = r) &
+  (new(handed(E1, E2)) <-> handed(E1, E2) | E1 = r & E2 = f) &
+  (new(hs(E)) = if E = r then u else hs(E)) &
+  (new(host(E, D)) <-> host(E, D) & E != r | E = r & D = h) &
+  (E != r -> (new(member(E, D)) <-> member(E, D))) &
+  new(member(r, h)) &
+  (new(member(r, D)) & D != h -> new(right(r, h, D))) &
+  (E != r -> (new(right(E, D1, D2)) <-> right(E, D1, D2))) &
+  (new(same(E)) <-> same(E) & E != r | E = r & (forall D. new(host(r, D)) <-> host(f, D)) &
+    (forall D. new(member(r, D)) <-> member(f, D)) & (forall D1, D2. new(right(r, D1, D2)) <-> right(f, D1, D2)))
 
 # First joining happens outside the bus.
 transition join(d: dev)
   modifies bound
   new(bound(D)) <-> bound(D) | D = d
 
-# A device accepts a newer state approved by the owner; everything of the old state is dropped.
+# A device accepts a newer state of the era it holds; everything of the old state is dropped. A record of a change
+# of the owner key is not a state it takes.
 transition learn(d: dev, e: epoch)
-  modifies known, max_known, sknown, held_n, ever_n, conf, next_t, mine, open, seen, floor_t, held_l, ever_l
-  !bad(d) & !le_e(e, known(d)) & bound(d) & issued(e) &
+  modifies known, max_known, ended, sknown, held_n, ever_n, conf, next_t, mine, open, seen, floor_t, held_l, ever_l, acted
+  !bad(d) & !le_e(e, known(d)) & bound(d) & issued(e) & e_era(e) = oera(d) & !is_hand(e) &
+  (new(ended(D)) <-> ended(D) | D = d & closed_at(e)) &
   (new(held_l(D)) = if D = d then zero_l else held_l(D)) &
   (new(ever_l(D, V)) <-> ever_l(D, V) & D != d) &
   (new(known(D)) = if D = d then e else known(D)) &
@@ -378,12 +471,17 @@ transition learn(d: dev, e: epoch)
   (new(mine(K, L)) <-> mine(K, L) & k_from(K) != d) &
   (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &
   (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &
-  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))
+  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F)) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
-# A device restarts: only the main state and the start counter survive; the counter goes up.
+# A device restarts: only the main state and the start counter survive; the counter goes up. This is also the new
+# session a device starts after it moved to the next era.
 transition restart(d: dev, s: sess)
-  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted
+  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending
   !bad(d) & !le_s(s, boot(d)) &
+  (new(pending(D)) <-> pending(D) & D != d) &
+  (new(s_era(D, X)) = if D = d & X = s then oera(d) else s_era(D, X)) &
   (new(peer(D, F, X)) <-> peer(D, F, X) & D != d) &
   (new(adopted(D, F, X)) <-> adopted(D, F, X) & D != d) &
   (new(has_peer(D, F)) <-> has_peer(D, F) & D != d) &
@@ -399,12 +497,44 @@ transition restart(d: dev, s: sess)
   (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &
   (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))
 
+# A device moves to the next era: it holds the record of the change approved in the era it holds, numbered above
+# the state it holds, and the first main state of a later era that the record names, which names the era the
+# device holds. The record names the suite of the group, and its main host, members and rights are those of the
+# first state. The device then holds the new era with the successor key and the first state, drops everything of
+# the old state, as when it accepts a new state, and has to start a new session: until it does, it takes no other
+# step.
+transition move(d: dev, r: epoch, f: epoch)
+  modifies oera, left, moved, pending, known, max_known, held_l, ever_l, conf, held_n, ever_n, sknown, next_t, floor_t, seen, open, mine, acted
+  !bad(d) & bound(d) & handed(r, f) & e_era(r) = oera(d) & !le_e(r, known(d)) & first_from(f, oera(d)) &
+  hs(r) = g_suite & same(r) &
+  (new(oera(D)) = if D = d then e_era(f) else oera(D)) &
+  (new(left(D, W)) <-> left(D, W) | D = d & W = oera(d)) &
+  (new(moved(D, E1, E2)) <-> moved(D, E1, E2) | D = d & E1 = r & E2 = f) &
+  (new(pending(D)) <-> pending(D) | D = d) &
+  (new(known(D)) = if D = d then f else known(D)) &
+  (new(max_known(D)) = if D = d & !le_e(f, max_known(d)) then f else max_known(D)) &
+  (new(held_l(D)) = if D = d then zero_l else held_l(D)) &
+  (new(ever_l(D, V)) <-> ever_l(D, V) & D != d) &
+  (new(conf(D, R)) <-> conf(D, R) | D = d) &
+  (new(held_n(D, R)) = if D = d then zero_n else held_n(D, R)) &
+  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) & D != d) &
+  (new(sknown(D, S)) <-> sknown(D, S) & D != d) &
+  (new(next_t(D)) = if D = d then zero_t else next_t(D)) &
+  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F)) &
+  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &
+  (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &
+  (new(mine(K, L)) <-> mine(K, L) & k_from(K) != d) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+
 # A device announces its session number. A sender that holds no session of a receiver may name any number in
 # a greeting, and only the right one is accepted.
 transition say_hello(d: dev)
-  modifies hello
+  modifies hello, acted
   !bad(d) &
-  (new(hello(D, S)) <-> hello(D, S) | D = d & S = boot(d))
+  (new(hello(D, S)) <-> hello(D, S) | D = d & S = boot(d)) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
 # The adversary announces any session number of any device, also one the device has not drawn (wider than 5).
 transition adv_hello(d: dev, s: sess)
@@ -415,21 +545,23 @@ transition adv_hello(d: dev, s: sess)
 # device: a newer one replaces it; what the device received in the older one is dropped, its floor of transfer
 # numbers too. What it had opened to the older one it uses no more: every sending step checks the session held.
 transition take_hello(d: dev, f: dev, s: sess)
-  modifies peer, has_peer, adopted, open, seen, floor_t
+  modifies peer, has_peer, adopted, open, seen, floor_t, acted
   !bad(d) & hello(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &
   (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = d & F = f) | D = d & F = f & S = s) &
   (new(adopted(D, F, S)) <-> adopted(D, F, S) | D = d & F = f & S = s) &
   (new(has_peer(D, F)) <-> has_peer(D, F) | D = d & F = f) &
   (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & k_from(K) = f)) &
   (new(seen(K, Q)) <-> seen(K, Q) & !(k_to(K) = d & k_from(K) = f)) &
-  (new(floor_t(D, R, F)) = if D = d & F = f then zero_t else floor_t(D, R, F))
+  (new(floor_t(D, R, F)) = if D = d & F = f then zero_t else floor_t(D, R, F)) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
 # ---------- decisions on stars ----------
 # The honest main host closes the star of a root, hands it to another host, or restores it.
 # The star is the star of a member, and its new host is a member other than the main host.
 # The decision takes the next number of that star and the main host itself holds it from this moment.
 transition host_star(h: dev, s: sd)
-  modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, conf
+  modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, conf, acted
   !bad(h) & host(known(h), h) & s_epoch(s) = known(h) & s_root(s) != h &
   member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s)) & s_host(s) != h) &
   !le_n(s_n(s), top_n(known(h), s_root(s))) &
@@ -439,7 +571,9 @@ transition host_star(h: dev, s: sd)
   (new(held_n(D, R)) = if D = h & R = s_root(s) then s_n(s) else held_n(D, R)) &
   (new(sknown(D, S)) <-> sknown(D, S) & !(D = h & s_root(S) = s_root(s)) | D = h & S = s) &
   (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &
-  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s))
+  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s)) &
+  !pending(h) &
+  (new(acted(D)) <-> acted(D) | D = h & pending(h))
 
 # The adversary holding the main host of a state creates any star decision for that state.
 transition adv_star(h: dev, s: sd)
@@ -450,13 +584,15 @@ transition adv_star(h: dev, s: sd)
 # The honest main host signs a list of its current decisions, one for each star it has decided on, with the main
 # state it holds and the next number of its lists.
 transition host_list(h: dev, l: lst)
-  modifies ltop, l_legit, l_honest
+  modifies ltop, l_legit, l_honest, acted
   !bad(h) & host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
   (forall S. l_has(l, S) <-> s_honest(S) & s_epoch(S) = known(h) & s_n(S) = top_n(known(h), s_root(S))) &
   (forall R. l_nof(l, R) = top_n(known(h), R)) &
   (new(ltop(E)) = if E = known(h) then l_num(l) else ltop(E)) &
   (new(l_legit(B)) <-> l_legit(B) | B = l) &
-  (new(l_honest(B)) <-> l_honest(B) | B = l)
+  (new(l_honest(B)) <-> l_honest(B) | B = l) &
+  !pending(h) &
+  (new(acted(D)) <-> acted(D) | D = h & pending(h))
 
 # The adversary holding the main host of a state signs any list for that state; the decisions in it are signed with it.
 transition adv_list(h: dev, l: lst)
@@ -467,11 +603,13 @@ transition adv_list(h: dev, l: lst)
 
 # The honest main host answers an announced session with a list it signed for its main state.
 transition host_report(h: dev, d: dev, n: sess, l: lst)
-  modifies rep_list, hrep_list, hrep_dec
+  modifies rep_list, hrep_list, hrep_dec, acted
   !bad(h) & host(known(h), h) & hello(d, n) & d != h & l_honest(l) & l_epoch(l) = known(h) &
   (new(rep_list(D, N, M, B)) <-> rep_list(D, N, M, B) | D = d & N = n & M = boot(h) & B = l) &
   (new(hrep_list(D, N, B)) <-> hrep_list(D, N, B) | D = d & N = n & B = l) &
-  (new(hrep_dec(D, N, S)) <-> hrep_dec(D, N, S) | D = d & N = n & l_has(l, S))
+  (new(hrep_dec(D, N, S)) <-> hrep_dec(D, N, S) | D = d & N = n & l_has(l, S)) &
+  !pending(h) &
+  (new(acted(D)) <-> acted(D) | D = h & pending(h))
 
 # The adversary holding the main host puts any list signed with the main host's key in a report for any session of a
 # device. A report is a packet: it comes from a session of the main host, and not from one the main host ended
@@ -483,24 +621,28 @@ transition adv_report(h: dev, d: dev, n: sess, m: sess, l: lst)
 
 # The main host reads its own decisions from its persistent memory; it takes no report from itself.
 transition host_recall_dec(h: dev, s: sd)
-  modifies sknown, held_n, ever_n, conf
+  modifies sknown, held_n, ever_n, conf, acted
   !bad(h) & host(known(h), h) &
   s_honest(s) & s_epoch(s) = known(h) & s_n(s) = top_n(known(h), s_root(s)) &
   (new(held_n(D, R)) = if D = h & R = s_root(s) then s_n(s) else held_n(D, R)) &
   (new(sknown(D, S)) <-> sknown(D, S) & !(D = h & s_root(S) = s_root(s)) | D = h & S = s) &
   (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &
-  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s))
+  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s)) &
+  !pending(h) &
+  (new(acted(D)) <-> acted(D) | D = h & pending(h))
 
 transition host_recall_none(h: dev, r: dev)
-  modifies conf
+  modifies conf, acted
   !bad(h) & host(known(h), h) & top_n(known(h), r) = zero_n &
-  (new(conf(D, R)) <-> conf(D, R) | D = h & R = r)
+  (new(conf(D, R)) <-> conf(D, R) | D = h & R = r) &
+  !pending(h) &
+  (new(acted(D)) <-> acted(D) | D = h & pending(h))
 
 # A device accepts a report of the main host made for its current session, from the session of the main host it
 # holds, with a list for its current main state numbered not below the last list it accepted in that state. The list
 # gives the state of every star: the decision in it, or none. The main host's own star has none.
 transition take_list(d: dev, m: sess, l: lst)
-  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer
+  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer, acted
   rep_list(d, boot(d), m, l) & !bad(d) & l_epoch(l) = known(d) & le_l(held_l(d), l_num(l)) &
   (exists H. host(known(d), H) & peer(d, H, m)) &
   (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))) &
@@ -509,12 +651,14 @@ transition take_list(d: dev, m: sess, l: lst)
   (new(held_n(D, R)) = if D = d & !host(known(d), R) then l_nof(l, R) else if D = d then zero_n else held_n(D, R)) &
   (new(sknown(D, S)) <-> sknown(D, S) & D != d | D = d & l_has(l, S) & !host(known(d), s_root(S))) &
   (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = d & N = l_nof(l, R) & N != zero_n & !host(known(d), R)) &
-  (new(conf(D, R)) <-> conf(D, R) | D = d)
+  (new(conf(D, R)) <-> conf(D, R) | D = d) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
 # ---------- transfers ----------
 # An honest device opens a transfer in a star it may send in: the greeting declares the length.
 transition greet_der(k: key, len: seqn)
-  modifies next_t, mine, net_g, sent_g, sent_g_der, roll_s, late_to
+  modifies next_t, mine, net_g, sent_g, sent_g_der, roll_s, late_to, acted
   !bad(k_from(k)) & k_epoch(k) = known(k_from(k)) & k_ss(k) = boot(k_from(k)) &
   !le_t(k_tid(k), next_t(k_from(k))) &
   (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
@@ -526,10 +670,12 @@ transition greet_der(k: key, len: seqn)
   (new(next_t(D)) = if D = k_from(k) then k_tid(k) else next_t(D)) &
   (new(mine(K, L)) <-> mine(K, L) | K = k & L = len) &
   (new(net_g(K, L)) <-> net_g(K, L) | K = k & L = len) &
-  (new(sent_g(K, L)) <-> sent_g(K, L) | K = k & L = len)
+  (new(sent_g(K, L)) <-> sent_g(K, L) | K = k & L = len) &
+  !pending(k_from(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))
 
 transition greet_dec(k: key, len: seqn, s: sd)
-  modifies next_t, mine, net_g, sent_g, sent_g_dec, roll_s, late_to
+  modifies next_t, mine, net_g, sent_g, sent_g_dec, roll_s, late_to, acted
   !bad(k_from(k)) & k_epoch(k) = known(k_from(k)) & k_ss(k) = boot(k_from(k)) &
   !le_t(k_tid(k), next_t(k_from(k))) &
   (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
@@ -541,13 +687,15 @@ transition greet_dec(k: key, len: seqn, s: sd)
   (new(next_t(D)) = if D = k_from(k) then k_tid(k) else next_t(D)) &
   (new(mine(K, L)) <-> mine(K, L) | K = k & L = len) &
   (new(net_g(K, L)) <-> net_g(K, L) | K = k & L = len) &
-  (new(sent_g(K, L)) <-> sent_g(K, L) | K = k & L = len)
+  (new(sent_g(K, L)) <-> sent_g(K, L) | K = k & L = len) &
+  !pending(k_from(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))
 
 # An honest device sends a data packet of a transfer it opened, within the declared length. It may mark the
 # packet as the last one of the transfer if its number is above every number sent; after that it sends nothing
 # more in this transfer.
 transition send_der(k: key, len: seqn, q: seqn, m: mark)
-  modifies net_d, net_dl, sent_d, sent_d_der, sent_d_len, sent_end, fin, last_q, roll_s, late_to
+  modifies net_d, net_dl, sent_d, sent_d_der, sent_d_len, sent_end, fin, last_q, roll_s, late_to, acted
   mine(k, len) & !bad(k_from(k)) & q != zero_q & le_q(q, len) &
   !fin(k) & (m = last -> !le_q(q, last_q(k))) &
   (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
@@ -562,10 +710,12 @@ transition send_der(k: key, len: seqn, q: seqn, m: mark)
   (new(net_d(K, Q)) <-> net_d(K, Q) | K = k & Q = q & m != last) &
   (new(net_dl(K, Q)) <-> net_dl(K, Q) | K = k & Q = q & m = last) &
   (new(sent_end(K, Q)) <-> sent_end(K, Q) | K = k & Q = q & m = last) &
-  (new(sent_d(K, Q)) <-> sent_d(K, Q) | K = k & Q = q)
+  (new(sent_d(K, Q)) <-> sent_d(K, Q) | K = k & Q = q) &
+  !pending(k_from(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))
 
 transition send_dec(k: key, len: seqn, q: seqn, s: sd, m: mark)
-  modifies net_d, net_dl, sent_d, sent_d_dec, sent_d_len, sent_end, fin, last_q, roll_s, late_to
+  modifies net_d, net_dl, sent_d, sent_d_dec, sent_d_len, sent_end, fin, last_q, roll_s, late_to, acted
   mine(k, len) & !bad(k_from(k)) & q != zero_q & le_q(q, len) &
   !fin(k) & (m = last -> !le_q(q, last_q(k))) &
   (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
@@ -580,7 +730,9 @@ transition send_dec(k: key, len: seqn, q: seqn, s: sd, m: mark)
   (new(net_d(K, Q)) <-> net_d(K, Q) | K = k & Q = q & m != last) &
   (new(net_dl(K, Q)) <-> net_dl(K, Q) | K = k & Q = q & m = last) &
   (new(sent_end(K, Q)) <-> sent_end(K, Q) | K = k & Q = q & m = last) &
-  (new(sent_d(K, Q)) <-> sent_d(K, Q) | K = k & Q = q)
+  (new(sent_d(K, Q)) <-> sent_d(K, Q) | K = k & Q = q) &
+  !pending(k_from(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))
 
 # The adversary creates any packet in the name of a captured device, except in a session the device ended
 # before it was captured: the key of that session is erased.
@@ -602,7 +754,7 @@ transition compromise(d: dev)
 
 # Accepting a greeting opens the transfer. It is taken only from the session of the sender the receiver holds.
 transition recv_g_der(k: key, len: seqn)
-  modifies open, acc_g, acc_g_der, dup, roll_r, old_sess, old_state, old_peer
+  modifies open, acc_g, acc_g_der, dup, roll_r, old_sess, old_state, old_peer, acted
   net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   peer(k_to(k), k_from(k), k_ss(k)) &
   usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &
@@ -615,10 +767,12 @@ transition recv_g_der(k: key, len: seqn)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
-  (new(dup) <-> dup | (exists L. acc_g(k, L)))
+  (new(dup) <-> dup | (exists L. acc_g(k, L))) &
+  !pending(k_to(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
 
 transition recv_g_dec(k: key, len: seqn, s: sd)
-  modifies open, acc_g, acc_g_dec, dup, roll_r, old_sess, old_state, old_peer
+  modifies open, acc_g, acc_g_dec, dup, roll_r, old_sess, old_state, old_peer, acted
   net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   peer(k_to(k), k_from(k), k_ss(k)) &
   uses_dec(k_to(k), s) & s_root(s) = k_root(k) &
@@ -631,29 +785,35 @@ transition recv_g_dec(k: key, len: seqn, s: sd)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
-  (new(dup) <-> dup | (exists L. acc_g(k, L)))
+  (new(dup) <-> dup | (exists L. acc_g(k, L))) &
+  !pending(k_to(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
 
 # The receiver forgets: it raises its floor for one sender in one star and drops every transfer of that sender
 # numbered up to the new floor; or it raises the floor of one transfer and drops the packets numbered up to it.
 # How far and when is its own choice (a sliding window is one such choice).
 transition forget_t(d: dev, r: dev, f: dev, t: tid)
-  modifies floor_t, open, seen
+  modifies floor_t, open, seen, acted
   !bad(d) & !le_t(t, floor_t(d, r, f)) &
   (new(floor_t(D, R, F)) = if D = d & R = r & F = f then t else floor_t(D, R, F)) &
   (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & k_root(K) = r & k_from(K) = f & le_t(k_tid(K), t))) &
-  (new(seen(K, Q)) <-> seen(K, Q) & !(k_to(K) = d & k_root(K) = r & k_from(K) = f & le_t(k_tid(K), t)))
+  (new(seen(K, Q)) <-> seen(K, Q) & !(k_to(K) = d & k_root(K) = r & k_from(K) = f & le_t(k_tid(K), t))) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
 transition forget_q(k: key, q: seqn)
-  modifies floor_q, seen
+  modifies floor_q, seen, acted
   !bad(k_to(k)) & !le_q(q, floor_q(k)) &
   (new(floor_q(K)) = if K = k then q else floor_q(K)) &
-  (new(seen(K, Q)) <-> seen(K, Q) & !(K = k & le_q(Q, q)))
+  (new(seen(K, Q)) <-> seen(K, Q) & !(K = k & le_q(Q, q))) &
+  !pending(k_to(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
 
 # A data packet is accepted once, inside an open transfer, above the floor of that transfer, within its length
 # and the receiver's limit: every accepted packet of a transfer takes the next rank below the limit. It is taken
 # with the end mark or without it, as it was made.
 transition recv_d_der(k: key, q: seqn, len: seqn, c: cnt, m: mark)
-  modifies seen, last_c, acc_d, acc_d_der, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer
+  modifies seen, last_c, acc_d, acc_d_der, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer, acted
   (m = last & net_dl(k, q) | m != last & net_d(k, q)) & !bad(k_to(k)) & open(k, len) &
   !le_q(q, floor_q(k)) & le_q(q, len) &
   usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &
@@ -671,10 +831,12 @@ transition recv_d_der(k: key, q: seqn, len: seqn, c: cnt, m: mark)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
-  (new(dup) <-> dup | (exists C. acc_d(k, q, C)))
+  (new(dup) <-> dup | (exists C. acc_d(k, q, C))) &
+  !pending(k_to(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
 
 transition recv_d_dec(k: key, q: seqn, len: seqn, c: cnt, s: sd, m: mark)
-  modifies seen, last_c, acc_d, acc_d_dec, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer
+  modifies seen, last_c, acc_d, acc_d_dec, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer, acted
   (m = last & net_dl(k, q) | m != last & net_d(k, q)) & !bad(k_to(k)) & open(k, len) &
   !le_q(q, floor_q(k)) & le_q(q, len) &
   uses_dec(k_to(k), s) & s_root(s) = k_root(k) &
@@ -692,7 +854,9 @@ transition recv_d_dec(k: key, q: seqn, len: seqn, c: cnt, s: sd, m: mark)
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
   (new(acc_d_len(K, Q, L)) <-> acc_d_len(K, Q, L) | K = k & Q = q & L = len) &
-  (new(dup) <-> dup | (exists C. acc_d(k, q, C)))
+  (new(dup) <-> dup | (exists C. acc_d(k, q, C))) &
+  !pending(k_to(k)) &
+  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
 
 # ---------- properties ----------
 safety [only_owner] known(D) = zero | issued(known(D))
@@ -700,8 +864,32 @@ safety [no_rollback] known(D) = max_known(D)
 safety [join_first] known(D) != zero -> bound(D)
 # Closing the group is the last main state, and it has no host, no members and no rights. No other main state
 # takes its number.
-safety [closed_is_last] closed_at(E) & issued(E2) -> le_e(E2, E)
-safety [top_is_closing] issued(top) -> closed_at(top)
+safety [closed_is_last] closed_at(E) & issued(E2) & e_era(E2) = e_era(E) -> le_e(E2, E)
+safety [top_is_closing] is_top(E) & issued(E) -> closed_at(E)
+# A device holds a main state of the era it holds, and never a record of a change of the owner key as a state.
+safety [held_era] known(D) != zero -> e_era(known(D)) = oera(D)
+safety [no_record_held] !is_hand(known(D))
+# A device moves to the next era only by the record approved in the era it held, which names the first main state
+# of a later era; that state names the era the device held, and the record names the suite of the group. The
+# move changes neither the main host nor the members nor the rights.
+safety [move_by_record] moved(D, E1, E2) -> handed(E1, E2) & is_hand(E1) & issued(E1) & first_from(E2, e_era(E1)) & hs(E1) = g_suite
+safety [move_keeps_rights] moved(D, E1, E2) ->
+  (forall D1. host(E1, D1) <-> host(E2, D1)) & (forall D1. member(E1, D1) <-> member(E2, D1)) &
+  (forall D1, D2. right(E1, D1, D2) <-> right(E2, D1, D2))
+# A device never returns to an era it moved away from, and takes nothing of it: neither a main state nor the
+# closing, also when the key of that era is the owner key again in a later era.
+# The closing is final: a device that took it holds it, and moves to no later era.
+safety [closing_final] ended(D) -> closed_at(known(D))
+# The first main state of an era that follows a change of the owner key is the first one of that era.
+safety [first_is_first] first_from(E1, W) & issued(E2) & e_era(E2) = e_era(E1) -> le_e(E1, E2)
+safety [no_way_back] left(D, W) -> le_a(W, oera(D)) & W != oera(D)
+safety [left_era_void] left(D, W) -> known(D) != zero & e_era(known(D)) != W
+# Every session belongs to one era: a packet is sent and accepted only in sessions drawn in the era of the main
+# state the packet was made for.
+safety [session_one_era_s] (sent_g(K, L) | sent_d(K, Q)) -> s_era(k_from(K), k_ss(K)) = e_era(k_epoch(K))
+safety [session_one_era_r] (acc_g(K, L) | acc_d(K, Q, C)) -> s_era(k_to(K), k_rs(K)) = e_era(k_epoch(K))
+# A device that moved to the next era takes no step before it starts a new session.
+safety [waits_for_session] !acted(D)
 safety [closed_empty] closed_at(E) -> !host(E, D) & !member(E, D) & !right(E, D1, D2)
 # The star of the main host holds the whole group.
 safety [main_star_all] host(E, H) & member(E, T) & T != H -> right(E, H, T)
@@ -792,7 +980,14 @@ safety [limit_one_packet_one_rank] acc_d(K, Q, C1) & acc_d(K, Q, C2) -> C1 = C2
 
 # ---------- auxiliary facts for the induction ----------
 invariant [aux_zero_unissued] !issued(zero)
-invariant [aux_closed_issued] closed_at(E) -> issued(E) & E = top
+invariant [aux_closed_issued] closed_at(E) -> issued(E) & is_top(E)
+invariant [aux_first_from] first_from(E1, W) -> issued(E1) & is_first(E1) & le_a(W, e_era(E1)) & W != e_era(E1)
+invariant [aux_handed] handed(E1, E2) -> issued(E1) & is_hand(E1) & issued(E2)
+invariant [aux_same] same(E1) & handed(E1, E2) ->
+  (forall D. host(E1, D) <-> host(E2, D)) & (forall D. member(E1, D) <-> member(E2, D)) &
+  (forall D1, D2. right(E1, D1, D2) <-> right(E2, D1, D2))
+invariant [aux_handed_one] handed(E, E1) & handed(E, E2) -> E1 = E2
+invariant [aux_boot_era] !pending(D) -> s_era(D, boot(D)) = oera(D)
 invariant [aux_member_issued] member(E, D) -> issued(E)
 invariant [aux_host_issued] host(E, D) -> issued(E)
 invariant [aux_right_issued] right(E, D1, D2) -> issued(E)
@@ -845,6 +1040,7 @@ invariant [aux_sent_high] sent_d(K, Q) -> le_q(Q, last_q(K))
 invariant [aux_acc_plain] acc_plain(K, Q) -> bad(k_from(K)) & !gone(k_from(K), k_ss(K)) | sent_d(K, Q) & !sent_end(K, Q)
 invariant [aux_sent_issued] (sent_g(K, L) | sent_d(K, Q)) -> issued(k_epoch(K))
 invariant [aux_sent_past] sent_g(K, L) -> used_s(k_from(K), k_ss(K)) & le_e(k_epoch(K), known(k_from(K)))
+invariant [aux_sent_d_used] sent_d(K, Q) -> used_s(k_from(K), k_ss(K))
 invariant [aux_sent_now] sent_g(K, L) & !bad(k_from(K)) & k_ss(K) = boot(k_from(K)) & k_epoch(K) = known(k_from(K)) ->
   mine(K, L) & le_t(k_tid(K), next_t(k_from(K)))
 invariant [aux_mine] mine(K, L) & !bad(k_from(K)) -> sent_g(K, L) & k_ss(K) = boot(k_from(K)) & k_epoch(K) = known(k_from(K))

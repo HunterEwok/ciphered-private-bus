@@ -6,7 +6,9 @@
 
 Enforces English-only text, no traces of AI tooling (notices, trailers, chat links,
 model names, tool configuration files, bot identities), clean commit identities, and no
-local paths or leaked secrets.
+local paths or leaked secrets. Vale (https://vale.sh) checks the terminology of every
+tracked text file, file name, commit message, branch name, and pull request text against
+the project's rules in .github/vale/CPB/ (configuration: .vale.ini).
 
 Modes:
   check_hygiene.py                    tracked files, commits (BASE_SHA..HEAD_SHA), PR text
@@ -22,14 +24,20 @@ Environment:
   PR_TITLE, PR_BODY        pull request text to check
   PR_BRANCH                pull request source branch name to check
   HYGIENE_STRICT_AUTHORS   "1" to accept only the maintainer's commit identities
+  VALE                     the Vale executable to run (default: "vale" on PATH)
+  HYGIENE_EXTRA_RULES      a directory of additional Vale rule files (*.yml) to apply
 """
 
 from __future__ import annotations
 
+import atexit
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # Identities accepted when HYGIENE_STRICT_AUTHORS=1 (the maintainer's own pull requests).
@@ -128,6 +136,17 @@ SELF_EXEMPT = {
     ".github/scripts/test_check_hygiene.py",
 }
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+VALE_CONFIG = REPO_ROOT / ".vale.ini"
+# Directories whose files state the terminology rules themselves.
+VALE_EXEMPT_PREFIXES = (".github/vale/",)
+# Oldest Vale that reads the rules; CI installs the version pinned in install_vale.sh.
+VALE_MIN_VERSION = (3, 0, 0)
+VALE_INSTALL_HINT = (
+    "install Vale: `brew install vale` on macOS, or `sh .github/scripts/install_vale.sh` "
+    "with Go installed"
+)
+
 
 def check_text(label: str, text: str, errors: list[str], *, check_scripts: bool = True) -> None:
     if check_scripts:
@@ -145,6 +164,118 @@ def check_text(label: str, text: str, errors: list[str], *, check_scripts: bool 
         m = pattern.search(text)
         if m:
             errors.append(f"{label}: forbidden {desc}: {m.group(0)!r}")
+
+
+class ValeUnavailable(Exception):
+    """Vale is missing, too old, or failed to run."""
+
+
+_vale_checked: list[str] = []
+
+
+def vale_executable() -> str:
+    """Returns the path of a usable Vale executable or raises ValeUnavailable."""
+    if _vale_checked:
+        return _vale_checked[0]
+    exe = shutil.which(os.environ.get("VALE", "vale"))
+    if not exe:
+        raise ValeUnavailable(f"Vale is not installed; {VALE_INSTALL_HINT}")
+    res = subprocess.run([exe, "--version"], capture_output=True, text=True)
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", res.stdout)
+    if not m or tuple(int(x) for x in m.groups()) < VALE_MIN_VERSION:
+        found = res.stdout.strip() or res.stderr.strip()
+        raise ValeUnavailable(f"Vale {'.'.join(map(str, VALE_MIN_VERSION))} or later is needed, found {found!r}; "
+                              f"{VALE_INSTALL_HINT}")
+    _vale_checked.append(exe)
+    return exe
+
+
+_vale_config: list[str] = []
+
+
+def vale_config() -> str:
+    """Returns the Vale configuration to use: the project's, or a copy that adds the extra rules."""
+    if _vale_config:
+        return _vale_config[0]
+    extra = os.environ.get("HYGIENE_EXTRA_RULES", "").strip()
+    if not extra:
+        _vale_config.append(str(VALE_CONFIG))
+        return _vale_config[0]
+    extra_dir = Path(extra).expanduser().resolve()
+    if not extra_dir.is_dir():
+        raise ValeUnavailable(f"HYGIENE_EXTRA_RULES is not a directory: {extra}")
+    styles = Path(tempfile.mkdtemp(prefix="hygiene-vale-"))
+    atexit.register(shutil.rmtree, styles, True)
+    (styles / "CPB").symlink_to(REPO_ROOT / ".github/vale/CPB", target_is_directory=True)
+    (styles / "Extra").symlink_to(extra_dir, target_is_directory=True)
+    text = VALE_CONFIG.read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^StylesPath\s*=.*$", f"StylesPath = {styles}", text)
+    text = re.sub(r"(?m)^BasedOnStyles\s*=.*$", "BasedOnStyles = CPB, Extra", text)
+    config = styles / "vale.ini"
+    config.write_text(text, encoding="utf-8")
+    _vale_config.append(str(config))
+    return _vale_config[0]
+
+
+def run_vale(args: list[str], stdin: str | None = None) -> dict[str, list[dict]]:
+    """Runs Vale with the project configuration and returns its alerts by file."""
+    exe = vale_executable()
+    res = subprocess.run(
+        [exe, "--config", vale_config(), "--output=JSON", *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+    )
+    # Exit status 1 means alerts were found; anything else is a failure of Vale itself.
+    if res.returncode not in (0, 1):
+        raise ValeUnavailable(f"Vale failed (exit status {res.returncode}): {res.stderr.strip() or res.stdout.strip()}")
+    try:
+        return json.loads(res.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValeUnavailable(f"Vale output is not JSON ({exc}): {res.stdout[:200]!r}") from exc
+
+
+def report_unavailable(label: str, exc: ValeUnavailable, errors: list[str]) -> None:
+    """Reports a missing or broken Vale once, not once per checked text."""
+    message = f"terminology check: {exc}"
+    if message not in errors:
+        errors.append(message)
+
+
+def report_vale(label: str, alerts: list[dict], errors: list[str]) -> None:
+    for alert in alerts:
+        errors.append(f"{label}:{alert.get('Line', '?')}: {alert.get('Message', '')} [{alert.get('Check', 'Vale')}]")
+
+
+def check_terms(label: str, text: str, errors: list[str]) -> None:
+    """Checks free text (commit message, branch name, pull request text) with Vale."""
+    if not text.strip():
+        return
+    try:
+        result = run_vale(["--ext=.txt"], stdin=text)
+    except ValeUnavailable as exc:
+        report_unavailable(label, exc, errors)
+        return
+    for alerts in result.values():
+        report_vale(label, alerts, errors)
+
+
+def check_terms_in_files(paths: list[str], errors: list[str]) -> None:
+    """Checks the given text files with Vale in one run."""
+    if not paths:
+        return
+    try:
+        result = run_vale(["--"] + paths)
+    except ValeUnavailable as exc:
+        report_unavailable("files", exc, errors)
+        return
+    for name, alerts in sorted(result.items()):
+        report_vale(normalize_path(os.path.relpath(name) if os.path.isabs(name) else name), alerts, errors)
+
+
+def words_of_name(name: str) -> str:
+    """Splits a branch or file name into words, so "feat/some_name-x" is read as "feat some name x"."""
+    return re.sub(r"[-_/.]+", " ", name)
 
 
 def check_identity(label: str, name: str, email: str, errors: list[str], *, strict: bool) -> None:
@@ -166,6 +297,7 @@ def check_branch(label: str, branch: str, errors: list[str]) -> None:
     if m:
         errors.append(f"{label} {branch!r}: branch name points at an AI tool ({m.group(0).strip('/')!r})")
     check_text(label, branch, errors)
+    check_terms(f"{label} {branch!r}", words_of_name(branch), errors)
 
 
 def check_local_branch(errors: list[str]) -> None:
@@ -182,6 +314,15 @@ def check_paths(paths: list[str], errors: list[str]) -> None:
         if FORBIDDEN_PATH_RE.search(rel):
             errors.append(f"{rel}: AI tool configuration file must not be committed")
         check_text(f"path {rel}", rel, errors)
+    named = [rel for rel in paths if not rel.startswith(VALE_EXEMPT_PREFIXES)]
+    if named:
+        # One line per path, so an alert's line number points at the path.
+        errors_before = len(errors)
+        check_terms("file names", "\n".join(words_of_name(rel) for rel in named), errors)
+        for i in range(errors_before, len(errors)):
+            m = re.match(r"file names:(\d+): (.*)", errors[i])
+            if m and int(m.group(1)) <= len(named):
+                errors[i] = f"path {named[int(m.group(1)) - 1]}: {m.group(2)}"
 
 
 def tracked_files() -> list[str]:
@@ -192,6 +333,7 @@ def tracked_files() -> list[str]:
 def check_tracked_files(errors: list[str]) -> None:
     paths = tracked_files()
     check_paths(paths, errors)
+    text_files: list[str] = []
     for rel in paths:
         if rel in SELF_EXEMPT:
             continue
@@ -207,6 +349,9 @@ def check_tracked_files(errors: list[str]) -> None:
             errors.append(f"{rel}: file is not valid UTF-8")
             continue
         check_text(rel, text, errors)
+        if not rel.startswith(VALE_EXEMPT_PREFIXES):
+            text_files.append(rel)
+    check_terms_in_files(text_files, errors)
 
 
 def check_commits(base: str, head: str, errors: list[str], *, strict: bool) -> None:
@@ -233,6 +378,7 @@ def check_commits(base: str, head: str, errors: list[str], *, strict: bool) -> N
         for name, email in CO_AUTHOR_RE.findall(msg):
             check_identity(f"commit {short} co-author", name, email, errors, strict=strict)
         check_text(f"commit {short}", msg, errors)
+        check_terms(f"commit {short}", msg, errors)
 
 
 def check_local_identity(errors: list[str]) -> None:
@@ -286,8 +432,10 @@ def main(argv: list[str]) -> int:
     pr_body = os.environ.get("PR_BODY", "")
     if pr_title:
         check_text("PR title", pr_title, errors)
+        check_terms("PR title", pr_title, errors)
     if pr_body:
         check_text("PR description", pr_body, errors)
+        check_terms("PR description", pr_body, errors)
     check_branch("PR branch", os.environ.get("PR_BRANCH", ""), errors)
 
     if len(argv) == 2 and argv[0] == "--commit-msg":
@@ -295,6 +443,7 @@ def main(argv: list[str]) -> int:
         # Comment lines are stripped by git before the commit is recorded.
         msg = "\n".join(line for line in msg.splitlines() if not line.startswith("#"))
         check_text("commit message", msg, errors)
+        check_terms("commit message", msg, errors)
         for name, email in CO_AUTHOR_RE.findall(msg):
             check_identity("commit message co-author", name, email, errors, strict=False)
     elif argv == ["--pre-commit"]:

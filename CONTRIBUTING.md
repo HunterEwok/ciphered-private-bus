@@ -41,6 +41,9 @@ The rest of this file records the conventions the maintainer follows.
 
   The hooks run the same hygiene check as CI (`.github/scripts/check_hygiene.py`) before
   each commit, on each commit message, and on the branch name and commits of each push.
+- Install [Vale](https://vale.sh), which the hygiene check runs for terminology: `brew install
+  vale` on macOS, or `sh .github/scripts/install_vale.sh` with Go installed (CI uses the
+  version pinned in that script).
 - Before pushing, run:
 
   ```sh
@@ -69,6 +72,12 @@ The rest of this file records the conventions the maintainer follows.
   model names, tool configuration files, bot identities, or tool-named branches), local
   filesystem paths, and secrets in files, commit messages, and pull request text. Keep editor- and tool-specific
   files out of the repository; use `.git/info/exclude` for local ignores.
+- <a id="terminology"></a>**Terminology.** Public text uses the established terms of the field,
+  each with a source: USB 2.0, D-Bus, IETF RFCs, and the like. The repository holds
+  documents about the bus itself, so it does not refer to records kept outside it. Vale
+  checks this in files, file names, commit messages, branch names, and pull request text;
+  the rules and how to add a term are in [`.github/vale/`](.github/vale/README.md). Run
+  `vale <file>` to check one file.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests.
 - **Commit messages.** Short summary line in the imperative mood (e.g., `"Add frame header
   parser"`), followed by a blank line and details if needed.

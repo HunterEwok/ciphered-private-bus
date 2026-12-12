@@ -20,12 +20,16 @@ jobs:
   hygiene:
     name: hygiene
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Install Vale
+        run: |
+          sh .github/scripts/install_vale.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Test the hygiene checker
         run: python3 -m unittest discover -s .github/scripts
       - name: Check repository, commit, and PR hygiene

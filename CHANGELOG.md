@@ -7,6 +7,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 ## [Unreleased]
 
 ### Added
+- Goals and glossary of the bus in `docs/spec/`: what the bus guarantees, against whom, and
+  the terms the specification is written in.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every

@@ -51,7 +51,8 @@ grep -E '^ \*   [A-Z_]+ .* keeps [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]
 # 4. each variant that drops one of two lines keeps its lemma
 grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's/$/ model/' > $T/lemmas
 [ -s $T/lemmas ] || bad "no lemmas found"
-cat $T/wf $T/lemmas $T/variants $T/kept > $T/jobs
+# the runs to be built go last: they are the longest checks and must not hold the places of the others
+{ cat $T/wf; grep -v '^executable_' $T/lemmas; cat $T/variants $T/kept; grep '^executable_' $T/lemmas; } > $T/jobs
 xargs -P $J -L 1 sh "$0" one < $T/jobs | tee -a $T/all.out
 # the checks with no answer under MEM, one at a time with the heap MEM2
 if [ -s $T/again ]; then

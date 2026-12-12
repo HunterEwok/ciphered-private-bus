@@ -8,12 +8,17 @@
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
 # too, the same obligations, as a check of the answers of the first one. With it mypyvy also asks that solver
 # for the answer on a run where Z3 gives none; the runs answered so are counted and named at the end.
+# The runs of SECOND are asked of that solver first: Z3 needs far longer for them. They are named at the end too.
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
 [ -z "$CVC4" ] || PATH=$CVC4:$PATH
+SECOND="bus_traces_2.pyv harm_host_forgets__star_no_rollback.pyv"
 search() {
-  o=$(python3 $M/src/mypyvy.py trace --no-minimize-models "$1" 2>&1)
-  case "$o" in *"Solver.check: cvc4 result"*) echo "${1##*/}" >> $T/second.list;; esac
+  f=${1##*/}; s=
+  [ -z "$CVC4" ] || case " $SECOND " in *" $f "*) s=--cvc4;; esac
+  o=$(python3 $M/src/mypyvy.py trace --no-minimize-models $s "$1" 2>&1)
+  if [ -n "$s" ]; then echo "$f" >> $T/second.first
+  else case "$o" in *"Solver.check: cvc4 result"*) echo "$f" >> $T/second.list;; esac; fi
   printf '%s\n' "$o"
 }
 X=search
@@ -180,6 +185,7 @@ grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/s
 # every check gave its line
 want=$(cat $T/first $T/second | wc -l | tr -d ' '); got=$(grep -c '^\(PASS\|FAIL\) ' $T/all.out)
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
+[ ! -s $T/second.first ] || echo "runs asked of the second solver first: $(sort -u $T/second.first | wc -l | tr -d ' '): $(sort -u $T/second.first | tr '\n' ' ')"
 [ ! -s $T/second.list ] || echo "runs answered by the second solver where the first gave no answer: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
 echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi

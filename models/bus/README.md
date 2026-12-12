@@ -68,8 +68,10 @@ With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the
 second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly
 passed by one solver would have to be wrongly passed by the other too. The runs of checks 2 to 6 are
 built by Z3; where Z3 gives no answer on a run, mypyvy asks CVC4 for it, and the check names at its
-end every run answered so. A solver that gives no answer on a run is reported as such, not as a run
-that does not exist.
+end every run answered so. Two runs are asked of CVC4 first, because Z3 needs far longer for them:
+reachable run 2 and the run that shows the harm of the removal `host_forgets`; the check names them
+at its end as well. Without `CVC4` every run is asked of Z3. A solver that gives no answer on a run
+is reported as such, not as a run that does not exist.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. The solver may give no answer on a variant whose proof fails; check 6 then asks

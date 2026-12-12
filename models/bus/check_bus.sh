@@ -28,18 +28,34 @@ absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 
 # ---------- one check: prints its line ----------
 lim() { if [ "$L" != 0 ] && command -v timeout > /dev/null; then timeout $L "$@"; else "$@"; fi; }
-breaks() {   # $1 = variant: does its proof fail? The whole step is asked first. If the solver gives no answer in
-             # a minute, the properties are asked one at a time, a minute each, those that speak of the memory the
-             # variant keeps first: one property that fails is enough, whatever the solver says of the others.
+ask() {   # $@ = a question to `verify` whose answer may be a state the solver has to find (a proof that fails).
+          # Whether the solver finds such a state at once or wanders for a long time depends on its random seed,
+          # so the question is put with the seeds 0 to 3, twenty seconds each, then two minutes each, and then
+          # with seed 0 and no limit on the time. The first answer is taken: a state found under any seed is a
+          # state, and a proof completed under any seed is a proof.
+  if command -v timeout > /dev/null; then
+    for t in 20 120; do for sd in 0 1 2 3; do
+      o=$(timeout $t $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
+    done; done
+  fi
+  $V "$@" 2>&1
+}
+breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 to 3 of the
+             # solver, a minute each. If none gives an answer, the properties are asked one at a time, a minute
+             # each, those that speak of the memory the variant keeps first: one property that fails is enough,
+             # whatever the solver says of the others.
              # What had no answer in its minute is asked again with ten minutes, and then with no limit on the
              # time: the answer does not depend on how busy the machine is, and "no answer" is left only where
              # the solver itself ends without one.
   tr=${1%%__*}; x=-; case "$1" in *__u_*) x=${1##*__u_};; esac
   grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1 > $T/sw/$1.slow; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1 >> $T/sw/$1.slow
   for L in 60 600 0; do
-    lim $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
-    if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
-    if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
+    for sd in 0 1 2 3; do
+      lim $V --seed $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
+      if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
+      if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
+      [ $L != 0 ] || break
+    done
     : > $T/sw/$1.none
     for p in $(cat $T/sw/$1.slow); do
       r=$(lim $V --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
@@ -80,17 +96,17 @@ one() {
           #    "this step never fires" fails at that step, so the step can be taken from a state where all proved facts hold
     n=$2; i=$(grep -E " $n( |\$)" $T/taken.sorted | head -n 1 | cut -d' ' -f1)
     if [ -n "$i" ]; then echo "PASS can fire: $n (a step of reachable run $i)"
-    elif $V --check-transition $n --check-invariant never_fired $T/live_$n.pyv 2>&1 | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS can fire: $n (from a state where all proved facts hold)"
+    elif ask --check-transition $n --check-invariant never_fired $T/live_$n.pyv | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS can fire: $n (from a state where all proved facts hold)"
     else echo "FAIL cannot fire: $n"; fi;;
   removal)   # 5. the named rules: removing one breaks the proof of each property it is there for, or a run violating
              #    that property exists
     n=$2; p=$3
-    if $V --check-invariant $p $T/mut_$n.pyv 2>&1 | grep -q "invariant $p is not preserved"; then echo "PASS removal $n breaks $p (its proof fails)"
+    if ask --check-invariant $p $T/mut_$n.pyv | grep -q "invariant $p is not preserved"; then echo "PASS removal $n breaks $p (its proof fails)"
     elif grep -q "^$n $p\$" $T/harm.list && found $T/harm_${n}__$p.pyv; then echo "PASS removal $n breaks $p (run violating it found)"
     else echo "FAIL removal $n does not break $p"; fi;;
   alarm)   # every property of the form "this flag is never raised" fails at each step that must raise the flag
     st=$2; p=$3; n=$4
-    if $V --check-transition $st --check-invariant $p $T/mut_$n.pyv 2>&1 | grep -q "invariant $p is not preserved by transition $st"; then echo "PASS alarm $p is raised by $st (removal $n)"
+    if ask --check-transition $st --check-invariant $p $T/mut_$n.pyv | grep -q "invariant $p is not preserved by transition $st"; then echo "PASS alarm $p is raised by $st (removal $n)"
     else echo "FAIL alarm $p is not raised by $st (removal $n)"; fi;;
   single)   # 6. every single removal: each condition and each memory change of each step of the bus, one at a time.
             #    The proof must fail; the removals listed in bus_sweep_expected.txt are the only ones allowed to pass,

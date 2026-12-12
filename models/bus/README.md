@@ -78,8 +78,13 @@ reachable runs 2, 13, 28 and 32 and the runs that show the harm of the removals 
 is reported as such, not as a run that does not exist.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
-"all ok" is a proof. The solver may give no answer on a variant whose proof fails; check 6 then asks
-the same question one property at a time, and reports `FAIL` if no answer comes.
+"all ok" is a proof. Where the proof of a variant must fail (checks 4 to 6), the solver has to find a
+state, and whether it finds one at once or wanders for a long time depends on its random seed. Such
+a question is therefore put with the seeds 0 to 3, a short time each, then a longer time each, then
+with no limit; the first answer is taken, since a state found under any seed is a state and a proof
+completed under any seed is a proof. The solver may still give no answer on a variant whose proof
+fails; check 6 then asks the same question one property at a time, and reports `FAIL` if no answer
+comes.
 
 mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
 property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.

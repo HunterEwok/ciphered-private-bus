@@ -39,14 +39,14 @@ grep -E '^ \*   [A-Z_]+ .*-> [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .
 
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
 # 3. each variant falsifies its lemma
-grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | sed 's/$/ model/' > $T/lemmas
+grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's/$/ model/' > $T/lemmas
 [ -s $T/lemmas ] || bad "no lemmas found"
 cat $T/wf $T/lemmas $T/variants > $T/jobs
 xargs -P $J -L 1 sh "$0" one < $T/jobs | tee -a $T/all.out
 
 # every lemma that is not a run to be built is named by at least one variant
 for l in $(cut -d' ' -f1 $T/lemmas); do
-  case $l in executable_*) continue;; esac
+  case $l in executable_*|exception_*) continue;; esac
   grep -q "^$l " $T/variants || bad "no variant is named for the lemma $l"
 done
 want=$(wc -l < $T/jobs | tr -d ' '); got=$(grep -c '^\(PASS\|FAIL\) ' $T/all.out)

@@ -1,67 +1,119 @@
 /*
  * The keys and messages of the bus: what proves the origin of a main state, of a star decision,
- * of a session announcement and of a packet, and how a new device is introduced to a group.
+ * of a report of the main host, of a session announcement and of a packet, and how a new device
+ * is introduced to a group.
  * A symbolic model: the primitives are perfect, and every message is a term the adversary may
  * read, keep, repeat and build from what it knows.
  *
  * Keys.
- *  - The owner has a signing key. It approves main states.
+ *  - The owner has a signing key. It approves main states and the closing of the group. The group
+ *    is named by the public half. The owner chooses the suite number of the group with the key.
  *  - A device has a persistent signing key; the device is named by its public half.
  *  - A device takes a session key at every start: a key pair of a key encapsulation mechanism,
- *    kept in volatile memory only. The session is named by the public half.
+ *    kept in volatile memory only. The session is named by the public half. With it the device
+ *    takes a start number that it has never used before.
  * Messages.
- *  - A session announcement is signed with the persistent key: the session key and an addressee.
- *    The addressee is nobody, or the number of an invitation, or one session of one device
- *    together with a secret encapsulated to that session's key and the number above which the
- *    signer takes transfers of that device.
+ *  - Every signed message begins with a label, the suite number, the group and the key of the
+ *    signer. The label stands for the label and the version of the format.
+ *  - A session announcement is signed with the persistent key: the session key, the start number
+ *    and an addressee. The addressee is nobody, or one session of one device together with a
+ *    secret encapsulated to that session's key and the number above which the signer takes
+ *    transfers of that device.
  *  - A device that learns a session of a group member answers it once with an announcement
  *    addressed to that session, and takes one announcement addressed to its own session from it.
  *  - The key of the packets from one session to another is derived from both encapsulated
- *    secrets, both devices and both session keys. A packet is encrypted and authenticated with
- *    it; the authentication covers the kind of the packet and its whole header.
- *  - A star decision is signed by the main host of its main state.
- *  - An introduction is the same exchange of announcements with the invitation secret added to
- *    the derivation of the key. The new device announces its session with the number of the
- *    invitation, the main host answers, and each side shows the other one packet under the key:
- *    the main host gives the key of the owner, the new device gives its name.
+ *    secrets, a label of the exchange (two members, or an introduction with its invitation
+ *    secret), the suite number, the group and what the two addressed announcements say: both
+ *    devices, both session keys, both start numbers and both numbers named. A packet is encrypted
+ *    and authenticated with it; the authentication covers the kind of the packet and its whole
+ *    header.
+ *  - A star decision is signed by the main host of its main state. A device takes a decision, or
+ *    the word that there is none, only from a report: a packet of its own kind from a session of
+ *    the main host of the main state the device holds to the session of the device.
+ *  - An introduction. The new device announces its session with the number of the invitation and
+ *    a tag made from the invitation secret; the host answers only a candidate whose tag is right.
+ *    The two then exchange addressed announcements that carry the number of the invitation, and
+ *    the invitation secret is added to the derivation of the key. Each side shows the other one
+ *    packet under the key: the host gives a line of a main state that names the host as main
+ *    host, the new device gives its name. The new device takes the group only when the owner's
+ *    signature on that line is right.
+ *  - An invitation may name the key of the new device, the key of the host and the group; a side
+ *    takes only what its invitation names. An invitation made by the main host names both the
+ *    host and the group.
  *
  * Abstractions, each stated here so that a reader can check them:
  *  - A main state is approved one line at a time: its number, its main host and one member.
  *    The lines of one number name one main host. Rights are left to the state model, so a device
- *    answers every member.
- *  - The numbers in a packet header (main state, star, transfer, packet) and the number named in
- *    an announcement are opaque public terms; windows and limits are left to the state model.
+ *    answers every member of every main state it has learned. The closing of the group is one
+ *    signed message with a number; how it relates to the lines of that number is left to the
+ *    state model.
+ *  - The owner signs every line the network asks for, except a second main host under one number.
+ *    This gives the adversary the choices of the owner. An application of a new device and an
+ *    approval of the owner are not linked here.
+ *  - The numbers in a packet header (main state, star, transfer, packet), the number named in an
+ *    announcement, the start number and the suite number are opaque public terms; windows, limits
+ *    and the order of start numbers are left to the state model. That a device never uses a start
+ *    number twice is a fact about its persistent memory and is a restriction here. The number of
+ *    the main state a device holds is not carried in an announcement here.
  *  - A key encapsulation is the public-key encryption of a fresh secret. The adversary may also
- *    encapsulate a secret of its choice, which a real mechanism does not allow.
+ *    encapsulate a secret of its choice, which a real mechanism does not allow. A ciphertext is a
+ *    function of the secret and the key, so the key of the packets names the two ciphertexts by
+ *    naming the secrets and the session keys.
  *  - A session number is the session key itself, and a device is its public key; the hashes that
  *    shorten them are left out.
- *  - Receivers match every field untyped: the adversary may send any term.
- *  - The key a new device takes as the key of the owner is the key of some owner. This loses
- *    nothing: an owner of the adversary is an owner whose key is revealed.
- *  - The carrier of an invitation is outside the bus: both sides simply hold the secret.
- *    The time limit of an invitation is left out.
+ *  - A receiver matches a field untyped, so the adversary may send any term in it, except a field
+ *    that has one form in the real message: the number of a main state, a suite number and what a
+ *    star decision says are public values, and a group is a public key, of any holder. The owner's
+ *    signature on a line a device keeps is checked by its form. Without these forms the prover does
+ *    not finish its account of what the adversary can take out of the messages.
+ *  - Any device of a group may hold an invitation as the host. This is more than the rule of the
+ *    bus, by which only the main host does; what a new device can check of that rule is the lemma
+ *    introduction_main_host.
+ *  - The carrier of an invitation is outside the bus: both sides simply hold the secret, and what
+ *    the invitation names is true. The time limit of an invitation is left out. An invitation at
+ *    the host lives in the memory of the session that made it.
+ *  - A device belongs to one group: a run in which a device is offered a second group is left out,
+ *    not checked.
  *  - Capture. `Capture` gives the persistent key of a device. `CaptureSession` and `CaptureSecret`
  *    give what a running session holds in volatile memory: the session key and the secrets it
  *    encapsulated. The adversary that captures a device takes all three. A session that has ended
  *    can no longer be captured: its memory is erased.
- *    `RevealOwner` gives the owner's key, `LeakInvite` an invitation secret.
+ *    `RevealOwner` gives the owner's key. `LeakInvite` gives an invitation secret, read from its
+ *    carrier or from the memory of a captured device.
+ *
+ * Bound twice. Three rules have a second line behind them, so a variant that drops one line only
+ * falsifies nothing: the group is named in the announcements and in the key of the packets; the
+ * invitation secret is in the tag of the candidate and in the key; the two devices and the two
+ * session keys are in the key and in the authenticated header.
  *
  * Variants with one defect each, selected with -D; each must falsify the lemma named:
  *   STATE_UNSIGNED        a main state is taken without the owner's signature   -> state_authentic
- *   STAR_ANY_MEMBER       a star decision is taken from any member              -> star_authentic
- *   HELLO_UNSIGNED        a session is learned without a signature              -> session_announced
+ *   STATE_UNSIGNED        the same defect, seen from the closing of the group   -> closing_authentic
+ *   STAR_ANY_MEMBER       a star decision signed by any member is taken         -> star_authentic
+ *   STAR_UNSIGNED         a star decision is taken without a signature          -> star_authentic
+ *   REPORT_OPEN           a report is taken outside the packet protection       -> report_authentic
+ *   REPORT_ANY_SENDER     a report is taken from the session of any member      -> report_from_main_host
+ *   HELLO_UNSIGNED        no signature of a group announcement is checked       -> session_announced
  *   HELLO_UNSIGNED        the same defect, seen from the encapsulated secret    -> session_secret
+ *   HELLO_UNSIGNED        the same defect, seen from the body of a packet       -> packet_secret
+ *   HELLO_OPEN_NUMBER     the signature does not cover the start number         -> session_announced
  *   HELLO_OPEN_ADDRESSEE  the signature does not cover the addressee            -> announcement_agreement
  *   ONE_SECRET            the packet key uses the sender's secret only          -> packet_authentic
  *   HEADER_OPEN           the packet authentication leaves out the header       -> packet_authentic
  *   SAME_KIND             a greeting and a data packet carry one kind label     -> packet_authentic
+ *   GROUP_UNBOUND         neither announcements nor the key name the group      -> packet_authentic
  *   CLEAR_PACKET          the body of a packet is sent beside the packet        -> packet_secret
- *   INTRO_NO_SECRET       the invitation secret is not in the key               -> introduction_device
- *   INTRO_NO_SECRET       the same defect, seen from the main host              -> introduction_host
- *   INTRO_UNSIGNED        the main host takes a candidate without a signature   -> introduction_key_holder
+ *   INTRO_NO_SECRET       the invitation secret is in neither tag nor key       -> introduction_device
+ *   INTRO_NO_SECRET       the same defect, seen from the host                   -> introduction_host
+ *   INTRO_NO_BINDER       the candidate's announcement carries no tag           -> invitation_binder
+ *   INTRO_UNSIGNED        the host takes a candidate without a signature        -> introduction_key_holder
  *   INTRO_NUMBER_SECRET   the invitation number is the secret itself            -> invitation_secret
  *   INTRO_REUSE           a successful introduction leaves the invitation open  -> invitation_once
- *   INTRO_ANY_KEY         the key named in an invitation is not compared        -> invitation_named
+ *   INTRO_ANY_KEY         the host does not compare the device key named        -> invitation_named
+ *   INTRO_ANY_HOST        the new device does not compare the host key named    -> invitation_named_host
+ *   INTRO_HOST_UNSIGNED   the new device takes a host without a signature       -> introduction_named_host
+ *   INTRO_ANY_GROUP       the new device does not compare the group named       -> invitation_named_group
+ *   INTRO_NO_STATE        the new device takes a group without a main state     -> introduction_main_host
  */
 
 theory BusKeys
@@ -71,23 +123,53 @@ builtins: hashing, signing, asymmetric-encryption, symmetric-encryption
 
 /* ---------------------------------------------------------------- formats */
 
-// What the signature of an announcement covers.
+// What the signature of an announcement in a group covers: the suite number s, the group O, the
+// signer D, its session key, its start number and the addressee.
 #ifdef HELLO_OPEN_ADDRESSEE
-macros: hello(ek, to) = <'hello', ek>
-#else
-macros: hello(ek, to) = <'hello', ek, to>
+macros: hello(s, O, D, ek, c, to) = <'hello', s, O, D, ek, c>
+#endif
+#ifdef HELLO_OPEN_NUMBER
+macros: hello(s, O, D, ek, c, to) = <'hello', s, O, D, ek, to>
+#endif
+#ifdef GROUP_UNBOUND
+macros: hello(s, O, D, ek, c, to) = <'hello', D, ek, c, to>
+#endif
+#ifdef not HELLO_OPEN_ADDRESSEE & not HELLO_OPEN_NUMBER & not GROUP_UNBOUND
+macros: hello(s, O, D, ek, c, to) = <'hello', s, O, D, ek, c, to>
 #endif
 
-// The key of the packets from session ekA of A to session ekB of B. `sa` is the secret A
-// encapsulated to ekB, `sb` the secret B encapsulated to ekA, `psk` an invitation secret or 'none'.
-#ifdef ONE_SECRET
-macros: key(psk, sa, sb, A, ekA, B, ekB) = h(<'key', psk, sa, A, ekA, B, ekB>)
+// What the signatures of an introduction cover. A candidate may not know the group yet: its first
+// announcement names the invitation by its number n and carries the tag b. The two addressed
+// announcements name the group and the number of the invitation.
+macros: candidate(D, ek, c, n, b) = <'candidate', D, ek, c, n, b>
+macros: introhello(s, O, D, ek, c, n, to) = <'introhello', s, O, D, ek, c, n, to>
+
+// The tag of a candidate: made from the invitation secret over what the candidate announces.
+#ifdef INTRO_NO_SECRET | INTRO_NO_BINDER
+macros: binder(inv, D, ek, c) = 'none'
+#else
+macros: binder(inv, D, ek, c) = h(<'binder', inv, D, ek, c>)
 #endif
+
+// The label of an exchange in the key: 'pair' for two members, this one for an introduction.
 #ifdef INTRO_NO_SECRET
-macros: key(psk, sa, sb, A, ekA, B, ekB) = h(<'key', sa, sb, A, ekA, B, ekB>)
+macros: intro(inv) = 'intro'
+#else
+macros: intro(inv) = <'intro', inv>
 #endif
-#ifdef not ONE_SECRET & not INTRO_NO_SECRET
-macros: key(psk, sa, sb, A, ekA, B, ekB) = h(<'key', psk, sa, sb, A, ekA, B, ekB>)
+
+// The key of the packets from session ekA of A to session ekB of B. `x` is the label of the
+// exchange, `s` and `O` the suite number and the group, `sa` the secret A encapsulated to ekB and
+// `sb` the secret B encapsulated to ekA; cA, ya and cB, yb are the start number and the number
+// named in the addressed announcement of A and of B.
+#ifdef ONE_SECRET
+macros: key(x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb) = h(<'key', x, s, O, sa, A, ekA, cA, ya, B, ekB, cB, yb>)
+#endif
+#ifdef GROUP_UNBOUND
+macros: key(x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb) = h(<'key', x, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb>)
+#endif
+#ifdef not ONE_SECRET & not GROUP_UNBOUND
+macros: key(x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb) = h(<'key', x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb>)
 #endif
 
 // A packet: its kind and header in the clear, and the authenticated encryption of the body, which
@@ -127,9 +209,9 @@ restriction Inequality:
 restriction Once:
   "All x #i #j. Once(x) @ i & Once(x) @ j ==> #i = #j"
 
-// The check of the owner's signature on a main state, of the signature on an announcement a
-// session is learned from, and of the signatures of a candidate in an introduction. A variant
-// drops a check by dropping its restriction.
+// The check of the owner's signature on a main state and on a closing, of the signature on an
+// announcement of a member, of the signatures of a candidate and of the signature of the host in
+// an introduction, and of the signature on a star decision. A variant drops a check by dropping its restriction.
 #ifdef not STATE_UNSIGNED
 restriction StateSigned:
   "All x y #i. EqState(x, y) @ i ==> x = y"
@@ -142,12 +224,20 @@ restriction HelloSigned:
 restriction CandidateSigned:
   "All x y #i. EqCandidate(x, y) @ i ==> x = y"
 #endif
+#ifdef not INTRO_HOST_UNSIGNED
+restriction HostSigned:
+  "All x y #i. EqHost(x, y) @ i ==> x = y"
+#endif
+#ifdef not STAR_UNSIGNED
+restriction StarSigned:
+  "All x y #i. EqStar(x, y) @ i ==> x = y"
+#endif
 
 // A session that has ended does nothing more and cannot be captured.
 restriction EndedSession:
   "All sk #i #j. Ended(sk) @ i & Use(sk) @ j ==> #j < #i"
 
-// A successful introduction closes the invitation: the main host does nothing more with it.
+// A successful introduction closes the invitation: the host does nothing more with it.
 #ifdef not INTRO_REUSE
 restriction ClosedInvitation:
   "All inv #i #j. Closed(inv) @ i & Open(inv) @ j ==> #j < #i | #j = #i"
@@ -161,60 +251,78 @@ restriction OneStatePerNumber:
 restriction OneGroup:
   "All D O1 O2 #i #j. Binds(D, O1) @ i & Binds(D, O2) @ j ==> O1 = O2"
 
-// An invitation names the key of the other side, or nobody.
+// What an invitation names is true: the key of the other side or the group, or nothing.
+restriction Truthful:
+  "All f x #i. Truly(f, x) @ i ==> f = x | f = 'any'"
+
+// A side takes only what its invitation names. A variant drops one comparison.
 #ifdef not INTRO_ANY_KEY
-restriction Named:
-  "All f x #i. NameOk(f, x) @ i ==> f = x | f = 'any'"
+restriction NamedDevice:
+  "All f x #i. NameDevice(f, x) @ i ==> f = x | f = 'any'"
+#endif
+#ifdef not INTRO_ANY_HOST
+restriction NamedHost:
+  "All f x #i. NameHost(f, x) @ i ==> f = x | f = 'any'"
+#endif
+#ifdef not INTRO_ANY_GROUP
+restriction NamedGroup:
+  "All f x #i. NameGroup(f, x) @ i ==> f = x | f = 'any'"
 #endif
 
 // A variant is searched for its counterexample in a small world: two devices, one session of each.
-// A variant about sessions and packets has no introduction and one packet sent; a variant about the
-// introduction has one invitation and no group exchange. A variant about the addressee of an
-// announcement or about packets has, besides, one owner whose key is not revealed, members that are
-// devices and no capture of a session; only the variant whose counterexample needs it keeps the
-// capture of a persistent key.
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | HELLO_UNSIGNED | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_NO_SECRET | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY
+// A variant about sessions, packets and reports has no introduction and one packet sent; a variant
+// about the introduction has one invitation and no group exchange. Most variants have, besides, one
+// owner whose key is not revealed and members that are devices; a variant keeps the capture of a
+// persistent key or of a session only where its counterexample needs it.
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_NO_SECRET | INTRO_NO_BINDER | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | HELLO_UNSIGNED | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
 restriction NoIntroduction:
-  "All inv H fN N fH #i. Invited(inv, H, fN, N, fH) @ i ==> F"
+  "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
-  "All k1 h1 m1 k2 h2 m2 #x #y. Sent(k1, h1, m1) @ x & Sent(k2, h2, m2) @ y ==> #x = #y"
+  "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
+#endif
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
+#endif
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
+#endif
+#ifdef STAR_UNSIGNED | REPORT_OPEN | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
+#ifdef STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
-#ifdef INTRO_NO_SECRET | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY
+#ifdef INTRO_NO_SECRET | INTRO_NO_BINDER | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
 restriction OneInvitation:
-  "All i1 H1 f1 N1 g1 i2 H2 f2 N2 g2 #x #y. Invited(i1, H1, f1, N1, g1) @ x & Invited(i2, H2, f2, N2, g2) @ y ==> #x = #y"
+  "All i1 H1 f1 N1 g1 q1 O1 i2 H2 f2 N2 g2 q2 O2 #x #y. Invited(i1, H1, f1, N1, g1, q1, O1) @ x & Invited(i2, H2, f2, N2, g2, q2, O2) @ y ==> #x = #y"
 restriction NoGroupExchange:
-  "All A B ek #i. Learn(A, B, ek) @ i ==> F"
+  "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
 /* ------------------------------------------------------- owner and devices */
 
+// The owner takes its key and chooses the suite number of its group.
 rule Owner:
     [ Fr(~ok) ]
   --[ Owner(pk(~ok)) ]->
-    [ !OwnerLtk(~ok), !OwnerPk(pk(~ok)), Out(pk(~ok)) ]
+    [ !OwnerLtk(~ok, $s), !OwnerPk(pk(~ok), $s), Out(pk(~ok)) ]
 
 rule RevealOwner:
-    [ !OwnerLtk(~ok) ]
+    [ !OwnerLtk(~ok, s) ]
   --[ RevealOwner(pk(~ok)) ]->
     [ Out(~ok) ]
 
@@ -230,65 +338,73 @@ rule Capture:
 
 // The owner creates the group on a device: that device learns the owner's key directly.
 rule Found:
-    [ !OwnerPk(O), !Ltk(D, ltk) ]
+    [ !OwnerPk(O, s), !Ltk(D, ltk) ]
   --[ Binds(D, O), Founded(D, O) ]->
-    [ !Bound(D, O) ]
+    [ !Bound(D, O, s) ]
 
-// The owner approves a line of a main state: number e, main host H, member D.
+// The owner approves a line of a main state: number e, main host H, member D. A number is a public
+// value.
 rule Approve:
-    [ !OwnerLtk(ok), In(<e, H, D>) ]
-  --[ Approved(pk(ok), e, H, D) ]->
-    [ Out(sign(<'state', e, H, D>, ok)) ]
+    [ !OwnerLtk(ok, s), In(<$e, H, D>) ]
+  --[ Approved(pk(ok), $e, H, D) ]->
+    [ Out(sign(<'state', s, pk(ok), $e, H, D>, ok)) ]
 
+// A device keeps a line it has learned together with the owner's signature. Here the signature is
+// checked by its form, which is the same check: the line is given on to a new device.
+#ifdef STATE_UNSIGNED
 rule LearnState:
-    [ !Bound(A, O), In(<e, H, D, sig>) ]
-  --[ EqState(verify(sig, <'state', e, H, D>, O), true),
-      Learned(A, O, e, H, D) ]->
-    [ !Peer(A, O, e, H, D) ]
-
-/* -------------------------------------------------------------- star decisions */
-
-rule Decide:
-    [ !Peer(H, O, e, H, D), !Ltk(H, ltk), In(<root, n, host, closed>) ]
-  --[ Decided(H, O, e, root, n, host, closed) ]->
-    [ Out(sign(<'star', O, e, root, n, host, closed>, ltk)) ]
-
-#ifdef STAR_ANY_MEMBER
-rule LearnStar:
-    [ !Peer(A, O, e, H, D), In(<root, n, host, closed, sig>) ]
-  --[ Eq(verify(sig, <'star', O, e, root, n, host, closed>, D), true),
-      LearnedStar(A, O, e, H, root, n, host, closed) ]->
-    [ ]
+    [ !Bound(A, O, s), In(<$e, H, D, sig>) ]
+  --[ Learned(A, O, $e, H, D) ]->
+    [ !Peer(A, O, s, $e, H, D), !Line(A, O, $e, H, D, sig) ]
 #else
-rule LearnStar:
-    [ !Peer(A, O, e, H, D), In(<root, n, host, closed, sig>) ]
-  --[ Eq(verify(sig, <'star', O, e, root, n, host, closed>, H), true),
-      LearnedStar(A, O, e, H, root, n, host, closed) ]->
-    [ ]
+rule LearnState:
+  let O   = pk(ok)
+      sig = sign(<'state', s, O, $e, H, D>, ok)
+  in
+    [ !Bound(A, O, s), In(<$e, H, D, sig>) ]
+  --[ Learned(A, O, $e, H, D) ]->
+    [ !Peer(A, O, s, $e, H, D), !Line(A, O, $e, H, D, sig) ]
 #endif
+
+// The owner closes the group under the number e.
+rule ApproveClosing:
+    [ !OwnerLtk(ok, s), In($e) ]
+  --[ ApprovedClosing(pk(ok), $e) ]->
+    [ Out(sign(<'closing', s, pk(ok), $e>, ok)) ]
+
+rule LearnClosing:
+    [ !Bound(A, O, s), In(<$e, sig>) ]
+  --[ EqState(verify(sig, <'closing', s, O, $e>, O), true),
+      LearnedClosing(A, O, $e) ]->
+    [ ]
 
 /* -------------------------------------------------------------------- sessions */
 
-// A start: a new session key, announced to nobody in particular.
+// A start: a new session key and a start number the device has not used.
 rule Start:
     [ !Ltk(D, ltk), Fr(~sk) ]
-  --[ Start(D, pk(~sk)), Use(~sk) ]->
-    [ !Sess(D, ~sk),
-      Out(<D, pk(~sk), 'any', sign(hello(pk(~sk), 'any'), ltk)>) ]
+  --[ Start(D, pk(~sk)), StartNo(D, pk(~sk), $c), Once(<'start', D, $c>), Use(~sk) ]->
+    [ !Sess(D, ~sk, $c) ]
+
+// A member announces its session to nobody in particular.
+rule Announce:
+    [ !Sess(D, sk, c), !Ltk(D, ltk), !Bound(D, O, s) ]
+  --[ Use(sk) ]->
+    [ Out(<D, pk(sk), c, 'any', sign(hello(s, O, D, pk(sk), c, 'any'), ltk)>) ]
 
 // A restart or a power loss: the session key and everything made with it are gone.
 rule End:
-    [ !Sess(D, sk) ]
+    [ !Sess(D, sk, c) ]
   --[ Ended(sk) ]->
     [ ]
 
 rule CaptureSession:
-    [ !Sess(D, ~sk) ]
+    [ !Sess(D, ~sk, c) ]
   --[ Use(~sk), CapturedSess(D, pk(~sk)) ]->
     [ Out(~sk) ]
 
 rule CaptureSecret:
-    [ !Made(D, ~sk, B, ekB, ~ss, psk) ]
+    [ !Made(D, ~sk, B, ekB, ~ss, f, x, s, O) ]
   --[ Use(~sk), CapturedSess(D, pk(~sk)) ]->
     [ Out(~ss) ]
 
@@ -298,185 +414,385 @@ rule Answer:
   let ekA = pk(skA)
       to  = <B, ekB, aenc(~ss, ekB), $f>
   in
-    [ !Ltk(A, ltkA), !Sess(A, skA), !Peer(A, O, e, H, B), In(<B, ekB, 'any', sigB>), Fr(~ss) ]
+    [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, 'any', sigB>), Fr(~ss) ]
   --[ Use(skA),
-      EqHello(verify(sigB, hello(ekB, 'any'), B), true),
+      EqHello(verify(sigB, hello(s, O, B, ekB, cB, 'any'), B), true),
       Once(<'answer', skA, B, ekB>),
-      Learn(A, B, ekB),
+      Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss, $f) ]->
-    [ !Made(A, skA, B, ekB, ~ss, 'none'),
-      Out(<A, ekA, to, sign(hello(ekA, to), ltkA)>) ]
+    [ !Made(A, skA, B, ekB, ~ss, $f, 'pair', s, O),
+      Out(<A, ekA, cA, to, sign(hello(s, O, A, ekA, cA, to), ltkA)>) ]
 
 rule AnswerBack:
   let ekA = pk(skA)
-      toB = <A, ekA, c, fB>
+      toB = <A, ekA, ct, fB>
       to  = <B, ekB, aenc(~ss, ekB), $f>
   in
-    [ !Ltk(A, ltkA), !Sess(A, skA), !Peer(A, O, e, H, B), In(<B, ekB, toB, sigB>), Fr(~ss) ]
+    [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, toB, sigB>), Fr(~ss) ]
   --[ Use(skA),
-      EqHello(verify(sigB, hello(ekB, toB), B), true),
+      EqHello(verify(sigB, hello(s, O, B, ekB, cB, toB), B), true),
       Once(<'answer', skA, B, ekB>),
-      Learn(A, B, ekB),
+      Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss, $f) ]->
-    [ !Made(A, skA, B, ekB, ~ss, 'none'),
-      Out(<A, ekA, to, sign(hello(ekA, to), ltkA)>) ]
+    [ !Made(A, skA, B, ekB, ~ss, $f, 'pair', s, O),
+      Out(<A, ekA, cA, to, sign(hello(s, O, A, ekA, cA, to), ltkA)>) ]
 
 // A takes one announcement of B addressed to its own session.
 rule Accept:
   let ekA = pk(skA)
       to  = <A, ekA, aenc(ss, ekA), f>
   in
-    [ !Sess(A, skA), !Peer(A, O, e, H, B), In(<B, ekB, to, sigB>) ]
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, to, sigB>) ]
   --[ Use(skA),
-      Eq(verify(sigB, hello(ekB, to), B), true),
+      EqHello(verify(sigB, hello(s, O, B, ekB, cB, to), B), true),
       Once(<'accept', skA, B, ekB>),
       Accepted(A, ekA, B, ekB, ss, f) ]->
-    [ !Got(A, skA, B, ekB, ss) ]
+    [ !Got(A, skA, B, ekB, ss, f, cB) ]
 
 /* --------------------------------------------------------------------- packets */
 
 rule SendGreeting:
   let ekA = pk(skA)
       hdr = <$e, $r, A, ekA, B, ekB, $t, $q>
-      k   = key(psk, mine, theirs, A, ekA, B, ekB)
+      k   = key(x, s, O, mine, theirs, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(A, skA), !Made(A, skA, B, ekB, mine, psk), !Got(A, skA, B, ekB, theirs), Fr(~m) ]
-  --[ Use(skA), Sent('greeting', hdr, ~m) ]->
+    [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, ya, x, s, O), !Got(A, skA, B, ekB, theirs, yb, cB), Fr(~m) ]
+  --[ Use(skA), Sent(O, 'greeting', hdr, ~m) ]->
     [ Out(packet('greeting', hdr, ~m, k)) ]
 
 rule SendData:
   let ekA = pk(skA)
       hdr = <$e, $r, A, ekA, B, ekB, $t, $q>
-      k   = key(psk, mine, theirs, A, ekA, B, ekB)
+      k   = key(x, s, O, mine, theirs, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(A, skA), !Made(A, skA, B, ekB, mine, psk), !Got(A, skA, B, ekB, theirs), Fr(~m) ]
-  --[ Use(skA), Sent('data', hdr, ~m) ]->
+    [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, ya, x, s, O), !Got(A, skA, B, ekB, theirs, yb, cB), Fr(~m) ]
+  --[ Use(skA), Sent(O, 'data', hdr, ~m) ]->
     [ Out(packet('data', hdr, ~m, k)), Out(beside(~m)) ]
 
 rule ReceiveGreeting:
   let ekB = pk(skB)
       hdr = <e, r, A, ekA, B, ekB, t, q>
-      k   = key(psk, theirs, mine, A, ekA, B, ekB)
+      k   = key(x, s, O, theirs, mine, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(B, skB), !Made(B, skB, A, ekA, mine, psk), !Got(B, skB, A, ekA, theirs),
+    [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, yb, x, s, O), !Got(B, skB, A, ekA, theirs, ya, cA),
       In(packet('greeting', hdr, m, k)) ]
-  --[ Use(skB), Received('greeting', hdr, m) ]->
+  --[ Use(skB), Received(O, 'greeting', hdr, m) ]->
     [ ]
 
 rule ReceiveData:
   let ekB = pk(skB)
       hdr = <e, r, A, ekA, B, ekB, t, q>
-      k   = key(psk, theirs, mine, A, ekA, B, ekB)
+      k   = key(x, s, O, theirs, mine, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(B, skB), !Made(B, skB, A, ekA, mine, psk), !Got(B, skB, A, ekA, theirs),
+    [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, yb, x, s, O), !Got(B, skB, A, ekA, theirs, ya, cA),
       In(packet('data', hdr, m, k)) ]
-  --[ Use(skB), Received('data', hdr, m) ]->
+  --[ Use(skB), Received(O, 'data', hdr, m) ]->
     [ ]
+
+/* ------------------------------------------------- star decisions and reports */
+
+// The main host of a main state makes a decision about the star `root` and signs it. What a
+// decision says is public values: the name of the star, a number, the name of a host, a mark.
+rule Decide:
+  let sig = sign(<'star', s, O, H, e, $root, $n, $host, $closed>, ltk)
+  in
+    [ !Peer(H, O, s, e, H, D), !Ltk(H, ltk) ]
+  --[ Decided(H, O, e, $root, $n, $host, $closed) ]->
+    [ !Decision(H, O, s, e, $root, $n, $host, $closed, sig), Out(sig) ]
+
+// A report: the main host tells one session of a device its decision about a star, or that it has
+// none. The header names the main state and the star.
+rule SendReport:
+  let ekH  = pk(skH)
+      hdr  = <e, root, H, ekH, A, ekA, $t, $q>
+      body = <'decision', n, host, closed, sig>
+      k    = key(x, s, O, mine, theirs, H, ekH, cH, yh, A, ekA, cA, ya)
+  in
+    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, yh, x, s, O), !Got(H, skH, A, ekA, theirs, ya, cA),
+      !Decision(H, O, s, e, root, n, host, closed, sig) ]
+  --[ Use(skH), Reported(H, ekH, A, ekA, O, e, root, <'decision', n, host, closed>) ]->
+    [ Out(packet('report', hdr, body, k)) ]
+
+rule SendNoDecision:
+  let ekH  = pk(skH)
+      hdr  = <e, $root, H, ekH, A, ekA, $t, $q>
+      k    = key(x, s, O, mine, theirs, H, ekH, cH, yh, A, ekA, cA, ya)
+  in
+    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, yh, x, s, O), !Got(H, skH, A, ekA, theirs, ya, cA),
+      !Peer(H, O, s, e, H, D) ]
+  --[ Use(skH), Reported(H, ekH, A, ekA, O, e, $root, 'nodecision') ]->
+    [ Out(packet('report', hdr, 'nodecision', k)) ]
+
+// A device takes a report from a session of the main host of a main state it holds, addressed to
+// its own session, and checks the signature of the main host on the decision.
+#ifdef STAR_ANY_MEMBER
+rule ReceiveReport:
+  let ekA  = pk(skA)
+      hdr  = <e, root, H, ekH, A, ekA, t, q>
+      body = <'decision', n, host, closed, sig>
+      k    = key(x, s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
+  in
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, x, s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
+  --[ Use(skA),
+      EqStar(verify(sig, <'star', s, O, D, e, root, n, host, closed>, D), true),
+      LearnedStar(A, O, e, H, root, n, host, closed),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'decision', n, host, closed>) ]->
+    [ ]
+#endif
+#ifdef REPORT_OPEN
+rule ReceiveReport:
+  let ekA  = pk(skA)
+      hdr  = <e, root, H, ekH, A, ekA, t, q>
+      body = <'decision', n, host, closed, sig>
+  in
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, body>) ]
+  --[ Use(skA),
+      EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
+      LearnedStar(A, O, e, H, root, n, host, closed),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'decision', n, host, closed>) ]->
+    [ ]
+#endif
+#ifdef REPORT_ANY_SENDER
+rule ReceiveReport:
+  let ekA  = pk(skA)
+      hdr  = <e, root, M, ekM, A, ekA, t, q>
+      body = <'decision', n, host, closed, sig>
+      k    = key(x, s, O, theirs, mine, M, ekM, cM, ym, A, ekA, cA, ya)
+  in
+    [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, ya, x, s, O), !Got(A, skA, M, ekM, theirs, ym, cM),
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
+  --[ Use(skA),
+      EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
+      LearnedStar(A, O, e, H, root, n, host, closed),
+      ReportTaken(A, ekA, M, ekM, O, e, root, <'decision', n, host, closed>) ]->
+    [ ]
+#endif
+#ifdef not STAR_ANY_MEMBER & not REPORT_OPEN & not REPORT_ANY_SENDER
+rule ReceiveReport:
+  let ekA  = pk(skA)
+      hdr  = <e, root, H, ekH, A, ekA, t, q>
+      body = <'decision', n, host, closed, sig>
+      k    = key(x, s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
+  in
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, x, s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
+  --[ Use(skA),
+      EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
+      LearnedStar(A, O, e, H, root, n, host, closed),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'decision', n, host, closed>) ]->
+    [ ]
+#endif
+
+#ifdef REPORT_OPEN
+rule ReceiveNoDecision:
+  let ekA  = pk(skA)
+      hdr  = <e, root, H, ekH, A, ekA, t, q>
+  in
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, 'nodecision'>) ]
+  --[ Use(skA), ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') ]->
+    [ ]
+#else
+rule ReceiveNoDecision:
+  let ekA  = pk(skA)
+      hdr  = <e, root, H, ekH, A, ekA, t, q>
+      k    = key(x, s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
+  in
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, x, s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, 'nodecision', k)) ]
+  --[ Use(skA), ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') ]->
+    [ ]
+#endif
 
 /* ---------------------------------------------------------------- introduction */
 
-// An invitation: a secret held by the main host H and by another device N, the new one. Either side may
-// have made it; the carrier is outside the bus. fN and fH are the keys it names, or 'any'.
+// An invitation: a secret held by a device H of a group, the host, and by another device N, the
+// new one. Either side may have made it; the carrier is outside the bus. fN and fH are the keys
+// it names and fG the group, each with its suite number, or 'any'. The host keeps it in the
+// memory of its session.
 rule Invite:
-    [ Fr(~inv), !Bound(H, O), !Ltk(N, ltkN), In(<fN, fH>) ]
-  --[ Invited(~inv, H, fN, N, fH), NameOk(fN, N), NameOk(fH, H), Neq(H, N) ]->
-    [ !InvHost(H, ~inv, fN), !InvNew(N, ~inv, fH), !InvSecret(~inv) ]
+    [ Fr(~inv), !Bound(H, O, s), !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
+  --[ Use(skH), Invited(~inv, H, fN, N, fH, fG, O),
+      Truly(fN, N), Truly(fH, H), Truly(fG, <s, O>), Neq(H, N) ]->
+    [ !InvHost(H, skH, ~inv, fN, O, s), !InvNew(N, ~inv, fH, fG), !InvSecret(~inv) ]
 
 rule LeakInvite:
     [ !InvSecret(~inv) ]
   --[ LeakInv(~inv) ]->
     [ Out(~inv) ]
 
-// The new device announces its session with the number of the invitation.
+// The new device announces its session with the number of the invitation and the tag.
 rule IntroHello:
-  let to = <'invite', number(inv)>
+  let ekN = pk(skN)
+      n   = number(inv)
+      b   = binder(inv, N, ekN, cN)
   in
-    [ !InvNew(N, inv, fH), !Ltk(N, ltkN), !Sess(N, skN) ]
-  --[ Use(skN), IntroHello(N, pk(skN), inv) ]->
-    [ Out(<N, pk(skN), to, sign(hello(pk(skN), to), ltkN)>) ]
+    [ !InvNew(N, inv, fH, fG), !Ltk(N, ltkN), !Sess(N, skN, cN) ]
+  --[ Use(skN), IntroHello(N, ekN, inv) ]->
+    [ Out(<N, ekN, cN, n, b, sign(candidate(N, ekN, cN, n, b), ltkN)>) ]
 
-// The main host answers a candidate; the invitation stays open.
+// The host answers a candidate whose tag is right; the invitation stays open. The answer carries
+// the suite number and the group in the clear: a candidate may not know them yet. A suite number is
+// a public value and a group is a public key.
 rule IntroAnswerHost:
   let ekH = pk(skH)
-      toN = <'invite', number(inv)>
+      O   = pk(ok)
+      s   = $s
+      n   = number(inv)
+      b   = binder(inv, N, ekN, cN)
       to  = <N, ekN, aenc(~ss, ekN), 'none'>
   in
-    [ !InvHost(H, inv, fN), !Ltk(H, ltkH), !Sess(H, skH), In(<N, ekN, toN, sigN>), Fr(~ss) ]
+    [ !InvHost(H, skH, inv, fN, O, s), !Ltk(H, ltkH), !Sess(H, skH, cH), In(<N, ekN, cN, n, b, sigN>), Fr(~ss) ]
   --[ Use(skH), Open(inv),
-      EqCandidate(verify(sigN, hello(ekN, toN), N), true),
-      NameOk(fN, N),
+      EqCandidate(verify(sigN, candidate(N, ekN, cN, n, b), N), true),
+      NameDevice(fN, N),
       Once(<'answer', skH, N, ekN>),
-      Answered(H, ekH, N, ekN, ~ss, 'none') ]->
-    [ !Made(H, skH, N, ekN, ~ss, inv),
-      Out(<H, ekH, to, sign(hello(ekH, to), ltkH)>) ]
+      Answered(H, ekH, N, ekN, ~ss, 'none'),
+      HostAnswered(H, N, ekN, inv) ]->
+    [ !Made(H, skH, N, ekN, ~ss, 'none', intro(inv), s, O),
+      Out(<H, ekH, cH, s, O, n, to, sign(introhello(s, O, H, ekH, cH, n, to), ltkH)>) ]
 
 // The new device takes the answer and answers it.
 rule IntroAnswerNew:
   let ekN  = pk(skN)
+      O    = pk(ok)
+      s    = $s
+      n    = number(inv)
       toIn = <N, ekN, aenc(ssH, ekN), f>
       to   = <H, ekH, aenc(~ss, ekH), 'none'>
   in
-    [ !InvNew(N, inv, fH), !Ltk(N, ltkN), !Sess(N, skN), In(<H, ekH, toIn, sigH>), Fr(~ss) ]
+    [ !InvNew(N, inv, fH, fG), !Ltk(N, ltkN), !Sess(N, skN, cN), In(<H, ekH, cH, s, O, n, toIn, sigH>), Fr(~ss) ]
   --[ Use(skN),
-      Eq(verify(sigH, hello(ekH, toIn), H), true),
-      NameOk(fH, H),
+      EqHost(verify(sigH, introhello(s, O, H, ekH, cH, n, toIn), H), true),
+      NameHost(fH, H), NameGroup(fG, <s, O>),
       Once(<'answer', skN, H, ekH>), Once(<'accept', skN, H, ekH>),
-      Answered(N, ekN, H, ekH, ~ss, 'none') ]->
-    [ !Made(N, skN, H, ekH, ~ss, inv), !Got(N, skN, H, ekH, ssH),
-      Out(<N, ekN, to, sign(hello(ekN, to), ltkN)>) ]
+      Answered(N, ekN, H, ekH, ~ss, 'none'),
+      Accepted(N, ekN, H, ekH, ssH, f) ]->
+    [ !Made(N, skN, H, ekH, ~ss, 'none', intro(inv), s, O), !Got(N, skN, H, ekH, ssH, f, cH),
+      Out(<N, ekN, cN, n, to, sign(introhello(s, O, N, ekN, cN, n, to), ltkN)>) ]
 
 rule IntroAcceptHost:
   let ekH  = pk(skH)
+      n    = number(inv)
       toIn = <H, ekH, aenc(ssN, ekH), f>
   in
-    [ !Sess(H, skH), !Made(H, skH, N, ekN, mine, inv), In(<N, ekN, toIn, sigN>) ]
-  --[ Use(skH),
-      EqCandidate(verify(sigN, hello(ekN, toIn), N), true),
-      Once(<'accept', skH, N, ekN>) ]->
-    [ !Got(H, skH, N, ekN, ssN) ]
+    [ !InvHost(H, skH, inv, fN, O, s), !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O),
+      In(<N, ekN, cN, n, toIn, sigN>) ]
+  --[ Use(skH), Open(inv),
+      EqCandidate(verify(sigN, introhello(s, O, N, ekN, cN, n, toIn), N), true),
+      Once(<'accept', skH, N, ekN>),
+      Accepted(H, ekH, N, ekN, ssN, f) ]->
+    [ !Got(H, skH, N, ekN, ssN, f, cN) ]
 
-// The main host shows it knows the secret and gives the key of the owner.
+// The host shows it knows the secret and gives a line of a main state that names it as main host.
+#ifdef INTRO_NO_STATE
 rule IntroGive:
   let ekH = pk(skH)
       hdr = <H, ekH, N, ekN>
-      k   = key(inv, mine, theirs, H, ekH, N, ekN)
+      k   = key(intro(inv), s, O, mine, theirs, H, ekH, cH, yh, N, ekN, cN, yn)
   in
-    [ !InvHost(H, inv, fN), !Bound(H, O), !Sess(H, skH),
-      !Made(H, skH, N, ekN, mine, inv), !Got(H, skH, N, ekN, theirs) ]
+    [ !InvHost(H, skH, inv, fN, O, s), !Sess(H, skH, cH),
+      !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, yn, cN) ]
   --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
-    [ Out(packet('intro', hdr, O, k)) ]
+    [ Out(packet('intro', hdr, 'nostate', k)) ]
+#else
+rule IntroGive:
+  let ekH = pk(skH)
+      hdr = <H, ekH, N, ekN>
+      k   = key(intro(inv), s, O, mine, theirs, H, ekH, cH, yh, N, ekN, cN, yn)
+  in
+    [ !InvHost(H, skH, inv, fN, O, s), !Sess(H, skH, cH), !Line(H, O, e, H, D, sig),
+      !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, yn, cN) ]
+  --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
+    [ Out(packet('intro', hdr, <e, D, sig>, k)) ]
+#endif
 
-// The new device takes the group and shows it knows the secret.
+// The new device checks the owner's signature on the line, takes the group and shows it knows the
+// secret.
+#ifdef INTRO_NO_STATE
 rule IntroTake:
   let ekN  = pk(skN)
       hdr  = <H, ekH, N, ekN>
-      kIn  = key(inv, theirs, mine, H, ekH, N, ekN)
+      kIn  = key(intro(inv), s, O, theirs, mine, H, ekH, cH, yh, N, ekN, cN, yn)
       hdr2 = <N, ekN, H, ekH>
-      kOut = key(inv, mine, theirs, N, ekN, H, ekH)
+      kOut = key(intro(inv), s, O, mine, theirs, N, ekN, cN, yn, H, ekH, cH, yh)
   in
-    [ !InvNew(N, inv, fH), !OwnerPk(O), !Sess(N, skN),
-      !Made(N, skN, H, ekH, mine, inv), !Got(N, skN, H, ekH, theirs),
-      In(packet('intro', hdr, O, kIn)) ]
-  --[ Use(skN), Binds(N, O), IntroTaken(N, ekN, H, ekH, inv, O) ]->
-    [ !Bound(N, O), Out(packet('introack', hdr2, $name, kOut)) ]
+    [ !InvNew(N, inv, fH, fG), !Sess(N, skN, cN),
+      !Made(N, skN, H, ekH, mine, yn, intro(inv), s, O), !Got(N, skN, H, ekH, theirs, yh, cH),
+      In(packet('intro', hdr, 'nostate', kIn)) ]
+  --[ Use(skN), Binds(N, O), IntroTaken(N, ekN, H, ekH, inv, O),
+      Applied(N, ekN, H, ekH, inv, O, $name) ]->
+    [ !Bound(N, O, s), Out(packet('introack', hdr2, $name, kOut)) ]
+#else
+rule IntroTake:
+  let ekN  = pk(skN)
+      hdr  = <H, ekH, N, ekN>
+      kIn  = key(intro(inv), s, O, theirs, mine, H, ekH, cH, yh, N, ekN, cN, yn)
+      hdr2 = <N, ekN, H, ekH>
+      kOut = key(intro(inv), s, O, mine, theirs, N, ekN, cN, yn, H, ekH, cH, yh)
+  in
+    [ !InvNew(N, inv, fH, fG), !Sess(N, skN, cN),
+      !Made(N, skN, H, ekH, mine, yn, intro(inv), s, O), !Got(N, skN, H, ekH, theirs, yh, cH),
+      In(packet('intro', hdr, <e, D, sig>, kIn)) ]
+  --[ Use(skN),
+      EqState(verify(sig, <'state', s, O, e, H, D>, O), true),
+      Binds(N, O), IntroTaken(N, ekN, H, ekH, inv, O),
+      Applied(N, ekN, H, ekH, inv, O, $name) ]->
+    [ !Bound(N, O, s), Out(packet('introack', hdr2, $name, kOut)) ]
+#endif
 
-// The main host files the application; the invitation is closed.
+// The host files the application; the invitation is closed.
 rule IntroDone:
   let ekH  = pk(skH)
       hdr2 = <N, ekN, H, ekH>
-      kIn  = key(inv, theirs, mine, N, ekN, H, ekH)
+      kIn  = key(intro(inv), s, O, theirs, mine, N, ekN, cN, yn, H, ekH, cH, yh)
   in
-    [ !InvHost(H, inv, fN), !Sess(H, skH),
-      !Made(H, skH, N, ekN, mine, inv), !Got(H, skH, N, ekN, theirs),
+    [ !InvHost(H, skH, inv, fN, O, s), !Sess(H, skH, cH),
+      !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, yn, cN),
       In(packet('introack', hdr2, name, kIn)) ]
-  --[ Use(skH), Open(inv), Closed(inv), Application(H, ekH, N, ekN, name, inv) ]->
+  --[ Use(skH), Open(inv), Closed(inv), Application(H, ekH, N, ekN, name, inv, O) ]->
     [ ]
 
 /* ---------------------------------------------------------------------- lemmas */
 
 // The order of the search. It changes how fast an answer is found, not what the answer is.
-// First where the packet came from, then who knows its key.
+// First where the packet came from, then who knows its key; how a device came into its group is
+// asked last.
 tactic: packets
+presort: S
+prio:
+  regex "!KU\( senc\(<'data'"
+prio:
+  regex "!KU\( senc\(<'greeting'"
+prio:
+  regex "!KU\( senc\(<'report'"
+prio:
+  regex "!KU\( senc\(<'packet'"
+prio:
+  regex "!KU\( h\(<'key'"
+prio:
+  regex "!KU\( ~inv"
+prio:
+  regex "!KU\( ~ss"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ltk"
+deprio:
+  regex "!KU\( senc\(<'intro"
+deprio:
+  regex "!KU\( sign\(<'state'"
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!InvHost\("
+deprio:
+  regex "!InvNew\("
+deprio:
+  regex "!Bound\("
+
+// For a packet of an introduction: the same order, with every packet first.
+tactic: introductions
 presort: S
 prio:
   regex "!KU\( senc\("
@@ -490,6 +806,89 @@ prio:
   regex "!KU\( ~sk"
 prio:
   regex "!KU\( ~ltk"
+
+// For a lemma that rests on a signature: first who made the signature.
+tactic: signatures
+presort: S
+prio:
+  regex "!KU\( sign\("
+prio:
+  regex "!KU\( senc\("
+prio:
+  regex "!Decision\("
+prio:
+  regex "!KU\( ~ss"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ltk"
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!InvHost\("
+deprio:
+  regex "!InvNew\("
+deprio:
+  regex "!Bound\("
+
+// For a lemma about the line of a main state a new device takes: first who signed a line, then
+// where the packet with the line came from. The other order follows a host that was itself
+// introduced, and the host of that host, without end.
+tactic: states
+presort: S
+prio:
+  regex "!KU\( ~ok"
+prio:
+  regex "!KU\( sign\(<'state'"
+prio:
+  regex "!KU\( senc\(<'intro'"
+prio:
+  regex "!Line\("
+deprio:
+  regex "= 'any'\)"
+deprio:
+  regex "!InvNew\("
+deprio:
+  regex "!InvHost\("
+deprio:
+  regex "!Sess\("
+deprio:
+  regex "!Made\("
+deprio:
+  regex "!Got\("
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!Bound\("
+
+// For the secrecy of an encapsulated secret: first who knows the secret and the session key, then
+// who signed the announcement; how a device came into its group is asked last.
+tactic: secrets
+presort: S
+prio:
+  regex "!KU\( ~ss"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ltk"
+prio:
+  regex "!KU\( sign\(<'hello'"
+prio:
+  regex "!KU\( sign\(<'candidate'"
+prio:
+  regex "!KU\( sign\(<'introhello'"
+deprio:
+  regex "!KU\( sign\(<'state'"
+deprio:
+  regex "!KU\( senc\("
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!InvHost\("
+deprio:
+  regex "!InvNew\("
+deprio:
+  regex "!Bound\("
 
 // For the secrecy of a packet: the same, and how a device came into its group is asked last. The
 // counterexample of the variant is built faster in the first order.
@@ -512,7 +911,13 @@ prio:
 tactic: sessions
 presort: S
 prio:
-  regex "!KU\( senc\("
+  regex "!KU\( senc\(<'data'"
+prio:
+  regex "!KU\( senc\(<'greeting'"
+prio:
+  regex "!KU\( senc\(<'report'"
+prio:
+  regex "!KU\( senc\(<'packet'"
 prio:
   regex "!KU\( h\(<'key'"
 prio:
@@ -526,6 +931,10 @@ prio:
 deprio:
   regex "= 'any'\)"
 deprio:
+  regex "!KU\( senc\(<'intro"
+deprio:
+  regex "!KU\( sign\(<'state'"
+deprio:
   regex "!Peer\("
 deprio:
   regex "!InvHost\("
@@ -537,39 +946,40 @@ deprio:
 
 // The paths can be walked with no capture and no leak, in a world with one owner and one session of
 // each device.
-// An introduction with the only invitation, then a greeting one way and a data packet the other way
-// between the same sessions.
+// An introduction with the only invitation, which names the host and the group, then a greeting one
+// way and a data packet the other way between the same sessions.
 lemma executable_introduction: exists-trace
-  "Ex H ekH N ekN name inv e r t q m1 m2 #a #b #c.
-      Application(H, ekH, N, ekN, name, inv) @ a
-    & Received('greeting', <e, r, N, ekN, H, ekH, t, q>, m1) @ b
-    & Received('data', <e, r, H, ekH, N, ekN, t, q>, m2) @ c
+  "Ex H ekH N ekN name inv O s fN e r t q m1 m2 #a #b #c #v.
+      Application(H, ekH, N, ekN, name, inv, O) @ a
+    & Invited(inv, H, fN, N, H, <s, O>, O) @ v
+    & Received(O, 'greeting', <e, r, N, ekN, H, ekH, t, q>, m1) @ b
+    & Received(O, 'data', <e, r, H, ekH, N, ekN, t, q>, m2) @ c
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O2 #x. RevealOwner(O2) @ x)
     & not (Ex i #x. LeakInv(i) @ x)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All i1 H1 f1 N1 g1 i2 H2 f2 N2 g2 #x #y. Invited(i1, H1, f1, N1, g1) @ x & Invited(i2, H2, f2, N2, g2) @ y ==> #x = #y)
-    & not (Ex A B ek #x. Learn(A, B, ek) @ x)"
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
-// Two members learn a main state, exchange announcements, one takes a data packet of the other and
-// a star decision of the main host. No introduction.
+// Two members learn a main state and exchange announcements; one of them is the main host. The
+// other takes a data packet and a report with a star decision from it. No introduction.
 lemma executable_group: exists-trace
-  "Ex O e H A ekA B ekB r t q m ss f root n host closed #a #b #c #d.
-      Learned(B, O, e, H, A) @ a
-    & Answered(A, ekA, B, ekB, ss, f) @ b
-    & Received('data', <e, r, A, ekA, B, ekB, t, q>, m) @ c
-    & LearnedStar(B, O, e, H, root, n, host, closed) @ d
+  "Ex O e H ekH B ekB r t q m ss f c root n host closed #a #b #c1 #d.
+      Learned(B, O, e, H, H) @ a
+    & Learn(B, H, ekH, c) @ b
+    & Answered(H, ekH, B, ekB, ss, f) @ b
+    & Received(O, 'data', <e, r, H, ekH, B, ekB, t, q>, m) @ c1
+    & ReportTaken(B, ekB, H, ekH, O, e, root, <'decision', n, host, closed>) @ d
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O2 #x. RevealOwner(O2) @ x)
-    & not (Ex i #x. LeakInv(i) @ x)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z)
-    & (All k1 h1 m1 k2 h2 m2 #x #y. Sent(k1, h1, m1) @ x & Sent(k2, h2, m2) @ y ==> #x = #y)
-    & not (Ex i H1 f1 N1 g1 #x. Invited(i, H1, f1, N1, g1) @ x)"
+    & (All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)"
 
 // Assumption 1: an approval of the owner cannot be forged.
 lemma state_authentic:
@@ -577,19 +987,28 @@ lemma state_authentic:
       (Ex #j. Approved(O, e, H, D) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 
-// Assumption 2: a star decision is made only by the main host of its main state.
-lemma star_authentic:
+// The same for the closing of the group.
+lemma closing_authentic:
+  "All A O e #i #o. LearnedClosing(A, O, e) @ i & Owner(O) @ o ==>
+      (Ex #j. ApprovedClosing(O, e) @ j & #j < #i)
+    | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+
+// Assumption 2, first half: a star decision is made only by the main host of its main state. A
+// captured session of the main host does not make one.
+lemma star_authentic [heuristic={signatures}]:
   "All A O e H root n host closed #i #d. LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d ==>
       (Ex #j. Decided(H, O, e, root, n, host, closed) @ j & #j < #i)
     | (Ex #r. Captured(H) @ r & #r < #i)"
 
-// Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it.
+// Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
+// or under a start number other than the one the device drew it with.
 lemma session_announced:
-  "All A B ekB #i #d. Learn(A, B, ekB) @ i & Device(B) @ d ==>
-      (Ex #j. Start(B, ekB) @ j & #j < #i)
+  "All A B ekB c #i #d. Learn(A, B, ekB, c) @ i & Device(B) @ d ==>
+      (Ex #j. StartNo(B, ekB, c) @ j & #j < #i)
     | (Ex #r. Captured(B) @ r & #r < #i)"
 
-// An announcement addressed to a session, with its secret and its number, is the one its signer made.
+// An announcement addressed to a session, with its secret and its number, is the one its signer
+// made. This holds for the announcements of two members and for those of an introduction.
 lemma announcement_agreement:
   "All A ekA B ekB ss f #i #d. Accepted(A, ekA, B, ekB, ss, f) @ i & Device(B) @ d ==>
       (Ex #j. Answered(B, ekB, A, ekA, ss, f) @ j & #j < #i)
@@ -598,19 +1017,29 @@ lemma announcement_agreement:
 // A secret encapsulated to a session of a device is known to the two sessions only. The exceptions:
 // one of the two sessions was captured while it ran; or the device was captured before and the
 // session is one it never drew. The lemmas about packets use this one.
-lemma session_secret [reuse]:
+// A variant whose defect falsifies it states it without `reuse`, so nothing there rests on it.
+#ifdef HELLO_UNSIGNED | INTRO_UNSIGNED | INTRO_HOST_UNSIGNED
+lemma session_secret [heuristic={secrets}]:
   "All A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d ==>
       (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
     | (Ex #x. CapturedSess(B, ekB) @ x & #x < #k)
     | ((Ex #r. Captured(B) @ r & #r < #i) & not (Ex #s. Start(B, ekB) @ s))"
+#else
+lemma session_secret [reuse, heuristic={secrets}]:
+  "All A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d ==>
+      (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
+    | (Ex #x. CapturedSess(B, ekB) @ x & #x < #k)
+    | ((Ex #r. Captured(B) @ r & #r < #i) & not (Ex #s. Start(B, ekB) @ s))"
+#endif
 
-// Assumptions 3 and 9: a packet taken as "from session ekA of A" was sent by that session, with the
-// same kind, header and body. The exceptions: that session, or the receiving one, was captured
-// while it ran; or A was captured and ekA is a session A never drew.
+// Assumptions 3 and 9: a packet taken in a group as "from session ekA of A" was sent by that
+// session in the same group, with the same kind, header and body. The exceptions: that session,
+// or the receiving one, was captured while it ran; or A was captured and ekA is a session A never
+// drew.
 lemma packet_authentic [heuristic={packets}]:
-  "All kind e r A ekA B ekB t q m #i #d.
-      Received(kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
-      (Ex #j. Sent(kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
+  "All O kind e r A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
+      (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
     | (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
     | ((Ex #x. Captured(A) @ x & #x < #i) & not (Ex #s. Start(A, ekA) @ s))"
@@ -619,42 +1048,329 @@ lemma packet_authentic [heuristic={packets}]:
 // was captured while it ran; or B was captured before the packet was sent and ekB is a session B
 // never drew.
 lemma packet_secret [heuristic={sessions}]:
-  "All kind e r A ekA B ekB t q m #i #k #d.
-      Sent(kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
+  "All O kind e r A ekA B ekB t q m #i #k #d.
+      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
       (Ex #x. CapturedSess(A, ekA) @ x)
     | (Ex #x. CapturedSess(B, ekB) @ x)
     | ((Ex #x. Captured(B) @ x & #x < #i) & not (Ex #s. Start(B, ekB) @ s))"
 
+// Assumption 2, second half: a report taken by a session of a device as "from session ekH of H"
+// was made by that session for the session of the device, about the same main state and star and
+// with the same content. The exceptions are those of a packet.
+lemma report_authentic [heuristic={packets}]:
+  "All A ekA H ekH O e root what #i #d.
+      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d ==>
+      (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j & #j < #i)
+    | (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
+    | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
+    | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s))"
+
+// A report is taken only from the main host of a main state the device has learned.
+lemma report_from_main_host:
+  "All A ekA H ekH O e root what #i. ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i ==>
+      (Ex D #l. Learned(A, O, e, H, D) @ l & #l < #i)"
+
 // The secret of an invitation is not learned from the messages. The lemmas below use this one.
 lemma invitation_secret [reuse]:
-  "All inv H fN N fH #i #k. Invited(inv, H, fN, N, fH) @ i & KU(inv) @ k ==>
+  "All inv H fN N fH fG O #i #k. Invited(inv, H, fN, N, fH, fG, O) @ i & KU(inv) @ k ==>
       (Ex #l. LeakInv(inv) @ l & #l < #k)"
 
-// The new device takes a group only from a main host that holds the same invitation.
-lemma introduction_device [heuristic={packets}, hide_lemma=session_secret]:
+// The host answers only a candidate that made its announcement with the secret of the invitation.
+lemma invitation_binder:
+  "All H N ekN inv #i. HostAnswered(H, N, ekN, inv) @ i ==>
+      (Ex #j. IntroHello(N, ekN, inv) @ j & #j < #i)
+    | (Ex #l. LeakInv(inv) @ l & #l < #i)"
+
+// The new device takes a group only from a host that holds the same invitation.
+lemma introduction_device [heuristic={introductions}, hide_lemma=session_secret]:
   "All N ekN H ekH inv O #i. IntroTaken(N, ekN, H, ekH, inv, O) @ i ==>
       (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j & #j < #i)
     | (Ex #l. LeakInv(inv) @ l & #l < #i)"
 
-// The main host files an application only for a device that took the group with the same invitation.
-lemma introduction_host [heuristic={packets}, hide_lemma=session_secret]:
-  "All H ekH N ekN name inv #i. Application(H, ekH, N, ekN, name, inv) @ i ==>
-      (Ex O #j. IntroTaken(N, ekN, H, ekH, inv, O) @ j & #j < #i)
+// With an invitation that names the host, the new device takes a group from that host and no
+// other, whoever knows the secret and whatever is captured.
+lemma invitation_named_host:
+  "All N ekN H ekH inv O H0 fN N0 fH fG O0 #i #v.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, fH, fG, O0) @ v & not (fH = 'any') ==> H = fH"
+
+// With an invitation that names the host, a secret that was only read gives nothing: the new
+// device takes a group only from that host, unless the secret was read and, besides, one of the two
+// sessions was captured while it ran, or the host was captured and the session is one it never drew.
+lemma introduction_named_host [heuristic={introductions}]:
+  "All N ekN H ekH inv O H0 fN N0 fG O0 #i #v.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, H, fG, O0) @ v ==>
+      (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j & #j < #i)
+    | ( (Ex #l. LeakInv(inv) @ l & #l < #i)
+      & ( (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
+        | (Ex #x. CapturedSess(N, ekN) @ x & #x < #i)
+        | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s)) ) )"
+
+// With an invitation that names the group, the new device takes that group and no other, whoever
+// knows the secret and whatever is captured.
+lemma invitation_named_group:
+  "All N ekN H ekH inv O H0 fN N0 fH fG O0 #i #v.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, fH, fG, O0) @ v & not (fG = 'any') ==> O = O0"
+
+// The new device takes a group only from a device the owner of that group named as main host.
+lemma introduction_main_host [heuristic={states}]:
+  "All N ekN H ekH inv O #i #o. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o ==>
+      (Ex e D #j. Approved(O, e, H, D) @ j & #j < #i)
+    | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+
+// The host files an application only for a device that took the group of the host with the same
+// invitation and sent that name.
+lemma introduction_host [heuristic={introductions}, hide_lemma=session_secret]:
+  "All H ekH N ekN name inv O #i. Application(H, ekH, N, ekN, name, inv, O) @ i ==>
+      (Ex #j. Applied(N, ekN, H, ekH, inv, O, name) @ j & #j < #i)
     | (Ex #l. LeakInv(inv) @ l & #l < #i)"
 
-// Even with the secret leaked, nobody is introduced under the key of an uncaptured device that
-// did not itself announce a session for this invitation.
+// Even with the secret leaked, nobody is introduced under the key of an uncaptured device unless
+// that device announced the session of the application for this invitation.
 lemma introduction_key_holder:
-  "All H ekH N ekN name inv #i #d. Application(H, ekH, N, ekN, name, inv) @ i & Device(N) @ d ==>
-      (Ex ek #j. IntroHello(N, ek, inv) @ j & #j < #i)
+  "All H ekH N ekN name inv O #i #d. Application(H, ekH, N, ekN, name, inv, O) @ i & Device(N) @ d ==>
+      (Ex #j. IntroHello(N, ekN, inv) @ j & #j < #i)
     | (Ex #r. Captured(N) @ r & #r < #i)"
 
+// The rule that closes an invitation: the host files one application for it. In the variant the
+// same application is filed twice.
 lemma invitation_once:
-  "All H1 ekH1 N1 ekN1 name1 H2 ekH2 N2 ekN2 name2 inv #i #j.
-      Application(H1, ekH1, N1, ekN1, name1, inv) @ i & Application(H2, ekH2, N2, ekN2, name2, inv) @ j ==> #i = #j"
+  "All H1 ekH1 N1 ekN1 name1 O1 H2 ekH2 N2 ekN2 name2 O2 inv #i #j.
+      Application(H1, ekH1, N1, ekN1, name1, inv, O1) @ i & Application(H2, ekH2, N2, ekN2, name2, inv, O2) @ j ==> #i = #j"
 
 lemma invitation_named:
-  "All H ekH N2 ekN name inv H0 fN N fH #i #j.
-      Application(H, ekH, N2, ekN, name, inv) @ i & Invited(inv, H0, fN, N, fH) @ j & not (fN = 'any') ==> N2 = fN"
+  "All H ekH N2 ekN name inv O H0 fN N fH fG O0 #i #j.
+      Application(H, ekH, N2, ekN, name, inv, O) @ i & Invited(inv, H0, fN, N, fH, fG, O0) @ j & not (fN = 'any') ==> N2 = fN"
+
+/* ------------------------------------------------------------------ exceptions */
+
+// Every exception a lemma above names can happen: a run for each, in a small world. A lemma with an
+// exception that no run reaches would say less than it seems to.
+
+lemma exception_state_owner_key: exists-trace
+  "Ex A O e H D #i #o #r. Learned(A, O, e, H, D) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
+    & not (Ex #j. Approved(O, e, H, D) @ j)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_closing_owner_key: exists-trace
+  "Ex A O e #i #o #r. LearnedClosing(A, O, e) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
+    & not (Ex #j. ApprovedClosing(O, e) @ j)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_star_captured_host: exists-trace
+  "Ex A O e H root n host closed #i #d #r.
+      LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d & Captured(H) @ r & #r < #i
+    & not (Ex #j. Decided(H, O, e, root, n, host, closed) @ j)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_session_announced_captured: exists-trace
+  "Ex A B ekB c #i #d #r. Learn(A, B, ekB, c) @ i & Device(B) @ d & Captured(B) @ r & #r < #i
+    & not (Ex #j. StartNo(B, ekB, c) @ j)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_announcement_captured: exists-trace
+  "Ex A ekA B ekB ss f #i #d #r. Accepted(A, ekA, B, ekB, ss, f) @ i & Device(B) @ d & Captured(B) @ r & #r < #i
+    & not (Ex #j. Answered(B, ekB, A, ekA, ss, f) @ j)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_session_secret_sender_session: exists-trace
+  "Ex A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d
+    & (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
+    & not (Ex #x. CapturedSess(B, ekB) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_session_secret_receiver_session: exists-trace
+  "Ex A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d
+    & (Ex #x. CapturedSess(B, ekB) @ x & #x < #k)
+    & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_session_secret_undrawn_session: exists-trace
+  "Ex A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d
+    & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_packet_authentic_sender_session: exists-trace
+  "Ex O kind e r A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
+    & not (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j)
+    & (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
+    & not (Ex #x. CapturedSess(B, ekB) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_packet_authentic_receiver_session: exists-trace
+  "Ex O kind e r A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
+    & not (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j)
+    & (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
+    & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_packet_authentic_undrawn_session: exists-trace
+  "Ex O kind e r A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
+    & not (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j)
+    & (Ex #x. Captured(A) @ x & #x < #i) & not (Ex #x. Start(A, ekA) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_packet_secret_sender_session: exists-trace
+  "Ex O kind e r A ekA B ekB t q m #i #k #d.
+      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
+    & (Ex #x. CapturedSess(A, ekA) @ x)
+    & not (Ex #x. CapturedSess(B, ekB) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_packet_secret_receiver_session: exists-trace
+  "Ex O kind e r A ekA B ekB t q m #i #k #d.
+      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
+    & (Ex #x. CapturedSess(B, ekB) @ x)
+    & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_packet_secret_undrawn_session: exists-trace
+  "Ex O kind e r A ekA B ekB t q m #i #k #d.
+      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
+    & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_report_sender_session: exists-trace
+  "Ex A ekA H ekH O e root what #i #d.
+      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d
+    & not (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j)
+    & (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
+    & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_report_receiver_session: exists-trace
+  "Ex A ekA H ekH O e root what #i #d.
+      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d
+    & not (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j)
+    & (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
+    & not (Ex #x. CapturedSess(H, ekH) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_report_undrawn_session: exists-trace
+  "Ex A ekA H ekH O e root what #i #d.
+      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d
+    & not (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j)
+    & (Ex #x. Captured(H) @ x & #x < #i) & not (Ex #x. Start(H, ekH) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_invitation_secret_leaked: exists-trace
+  "Ex inv H fN N fH fG O #i #k #l. Invited(inv, H, fN, N, fH, fG, O) @ i & KU(inv) @ k & LeakInv(inv) @ l & #l < #k
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_invitation_binder_leaked: exists-trace
+  "Ex H N ekN inv #i #l. HostAnswered(H, N, ekN, inv) @ i & LeakInv(inv) @ l & #l < #i
+    & not (Ex #j. IntroHello(N, ekN, inv) @ j)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_introduction_device_leaked: exists-trace
+  "Ex N ekN H ekH inv O #i #l. IntroTaken(N, ekN, H, ekH, inv, O) @ i & LeakInv(inv) @ l & #l < #i
+    & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_named_host_host_session: exists-trace
+  "Ex N ekN H ekH inv O H0 fN N0 fG O0 #i #v #l.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, H, fG, O0) @ v & LeakInv(inv) @ l & #l < #i
+    & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
+    & (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
+    & not (Ex #x. CapturedSess(N, ekN) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_named_host_device_session: exists-trace
+  "Ex N ekN H ekH inv O H0 fN N0 fG O0 #i #v #l.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, H, fG, O0) @ v & LeakInv(inv) @ l & #l < #i
+    & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
+    & (Ex #x. CapturedSess(N, ekN) @ x & #x < #i)
+    & not (Ex #x. CapturedSess(H, ekH) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_named_host_undrawn_session: exists-trace
+  "Ex N ekN H ekH inv O H0 fN N0 fG O0 #i #v #l.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, H, fG, O0) @ v & LeakInv(inv) @ l & #l < #i
+    & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
+    & (Ex #x. Captured(H) @ x & #x < #i) & not (Ex #x. Start(H, ekH) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_main_host_owner_key: exists-trace
+  "Ex N ekN H ekH inv O #i #o #r. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
+    & not (Ex e D #j. Approved(O, e, H, D) @ j)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_introduction_host_leaked: exists-trace
+  "Ex H ekH N ekN name inv O #i #l. Application(H, ekH, N, ekN, name, inv, O) @ i & LeakInv(inv) @ l & #l < #i
+    & not (Ex #j. Applied(N, ekN, H, ekH, inv, O, name) @ j)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+lemma exception_key_holder_captured: exists-trace
+  "Ex H ekH N ekN name inv O #i #d #r. Application(H, ekH, N, ekN, name, inv, O) @ i & Device(N) @ d & Captured(N) @ r & #r < #i
+    & not (Ex #j. IntroHello(N, ekN, inv) @ j)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 end

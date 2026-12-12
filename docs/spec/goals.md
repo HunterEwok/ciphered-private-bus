@@ -15,7 +15,7 @@ The specification describes how the bus handles the group and its permissions, s
 
 The bus is designed for groups in which devices of different sizes operate together, from a microcontroller without an operating system to a server. The smallest device can be a group member under the same rules as the others, with its memory and timing limits stated on the basis of measurements.
 
-The bus has one kind of transfer, which is finite and has a maximum length stated at the beginning. The bus does not distinguish between types of data. The application builds everything else from transfers, using two transfers for a command and response, with the second identifying the first, one long transfer for a file, and a series of finite transfers for a stream. The bus makes no guarantees about bandwidth or delivery time.
+The bus has one kind of transfer, which is finite and has a maximum length stated at the beginning. The bus does not distinguish between types of data. The application builds everything else from transfers, using two transfers for a command and response, which the application protocol relates to each other, one long transfer for a file, and a series of finite transfers for a stream. The bus makes no guarantees about bandwidth or delivery time.
 
 *USB 2.0: 3.2, 4.7; RFC 8216: 1, 2 (a stream as a series of finite segments).*
 
@@ -87,9 +87,9 @@ Data goes directly from the sender to the receiver. Neither the host nor any oth
 
 Transfers proceed concurrently. The outcome of a transfer depends only on the transfer itself, the group state, and the sessions of its sender and receiver. A change in the group state or a restart of the sender or receiver ends the transfer, and the application starts it again.
 
-The bus reports the packet number and the end-of-transfer flag to the application when it accepts a packet. A transfer can identify another transfer to which it responds. The bus does not interpret the payload.
+The bus reports the packet number and the end-of-transfer flag to the application when it accepts a packet. The setup packet states the number of the application protocol by which the application reads the payload of the packets of the transfer. The bus interprets neither this number nor the payload.
 
-*USB 2.0: 3.3, 4.5, 5.3.2, 5.4; D-Bus specification (a reply identifies the request number); RFC 9293: 3.5.1 (a party that learns of the other party's restart ends the old connection).*
+*USB 2.0: 3.3, 4.5, 5.3.2, 5.4; RFC 791: 3.1 (the Protocol field indicates the next level protocol); RFC 9293: 3.5.1 (a party that learns of the other party's restart ends the old connection).*
 
 ### 4. Flow Control
 

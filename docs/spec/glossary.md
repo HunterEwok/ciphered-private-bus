@@ -5,6 +5,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 
 - **Acceptance of a packet.** The CPB logical device gives the payload to the application and applies the list of suspensions and replacements to the information it holds about the group. If the CPB logical device discards a packet, it does not accept it. (USB: approx. accept as opposed to discard; D-Bus: approx. delivered)
 - **Application.** A program on a group member that uses the bus through the CPB logical device. (USB: approx. client software; D-Bus: application)
+- **Application protocol.** The rules by which applications read the payload of the packets of a transfer. The setup packet identifies the application protocol by a number. The bus does not interpret this number. (USB: approx. device class; D-Bus: approx. interface; RFC 791: approx. protocol)
 - **Attacker.** A party that acts against the group from outside or through devices in the group. The attacker can receive any packet on the network and can delete, modify, create, delay, and replay packets, including in another party's name. The attacker can control any number of devices in the group and send and receive packets on their behalf. The attacker cannot break the cryptography the bus uses. (Dolev and Yao, 1983: saboteur; RFC 3552: attacker; USB: none; D-Bus: approx. attacker)
 - **Boot count.** A number that a device increments each time it starts.
 - **Bootstrapping.** An exchange between a new device and the host, after which the device knows the group and the host knows the device.
@@ -36,7 +37,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Session announcement.** A message from a group member about its new session.
 - **Session key pair.** A key pair that a device generates for one session and keeps only in volatile memory.
 - **Session lifetime.** The maximum duration of operation within a single session.
-- **Setup packet.** The first packet of a transfer, in which the sender tells the receiver the maximum transfer length in packets. (USB: approx. Setup stage; TLS: approx. handshake)
+- **Setup packet.** The first packet of a transfer, in which the sender tells the receiver the maximum transfer length in packets and the application protocol number. (USB: approx. Setup stage; TLS: approx. handshake)
 - **Specification version.** Three numbers separated by periods, giving the major version, minor version, and patch number. A change to the major version carries no guarantee of compatibility with earlier versions. A change to the minor version or patch number does not disrupt exchange. (SemVer 2.0.0: MAJOR.MINOR.PATCH; USB: approx. bcdUSB; D-Bus: approx. major protocol version)
 - **Suspension.** The host stops a group member's outgoing transfers. The host can cancel the suspension. (USB: approx. selective suspend; RFC 5280: approx. certificateHold; D-Bus: none)
 - **Transfer.** A sequence of numbered packets from one sender, with a maximum length specified in the setup packet. (USB: approx. transfer; D-Bus: none)

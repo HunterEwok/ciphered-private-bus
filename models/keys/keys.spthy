@@ -1095,7 +1095,8 @@ lemma executable_introduction: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 // Two members learn a main state and exchange announcements; one of them is the main host. The
-// other takes a data packet and a report with a star decision from it. No introduction.
+// other takes a data packet and a report with a star decision from it. No introduction, and no tree
+// other than the owner's.
 lemma executable_group: exists-trace
   "Ex O e H ekH B ekB r t q m ssB ssH c l root n host closed #a #b #b2 #b3 #c1 #d.
       Learned(B, O, e, H, H) @ a & not (B = H)
@@ -1110,7 +1111,8 @@ lemma executable_group: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z)
     & (All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y)
-    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)"
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)"
 
 // Assumption 1: an approval of the owner cannot be forged.
 lemma state_authentic:

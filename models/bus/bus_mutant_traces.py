@@ -10,6 +10,8 @@ T = [
   owner_decide
   join
   learn
+  say_hello
+  take_hello
   compromise
   adv_report_dec
   s_learn_dec
@@ -20,6 +22,8 @@ T = [
   owner_decide
   join
   learn
+  say_hello
+  take_hello
   compromise
   adv_star
   adv_report_dec
@@ -39,9 +43,12 @@ T = [
   learn
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   restart
+  take_hello
   s_learn_none
   compromise
   adv_send_g
@@ -59,6 +66,8 @@ T = [
   learn
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   restart
@@ -120,6 +129,8 @@ T = [
   owner_decide
   join
   learn
+  say_hello
+  take_hello
   compromise
   adv_star
   adv_report_dec
@@ -161,9 +172,12 @@ T = [
   host_report_none
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   restart
+  take_hello
   s_learn_none
   compromise
   adv_send_g
@@ -194,11 +208,11 @@ T = [
   learn
   compromise
   adv_star
+  adv_hello
+  take_hello
   adv_report_dec
   s_learn_dec
   adv_send_g
-  adv_hello
-  take_hello
   recv_g_dec
   adv_send_d
   recv_d_dec
@@ -281,6 +295,23 @@ T = [
   recv_g_der
   assert old_peer
 }"""),
+ # no sending step checks the session of the receiver that the sender holds: it sends in a transfer it opened to
+ # the older session after it took the announcement of the newer one
+ ('to_older_session', 'receiver_session', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  take_hello
+  greet_der
+  restart
+  say_hello
+  take_hello
+  send_der
+  assert late_to
+}"""),
  # the main host forgets its decisions at a restart and gives a decision on a star a number it used before: a device
  # that held a later decision takes the earlier number after its own restart
  ('host_forgets', 'star_no_rollback', """sat trace {
@@ -291,12 +322,16 @@ T = [
   learn
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   restart
   host_star
   restart
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   assert exists D, S, N, H. sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) & ever_n(D, s_root(S), N) & !le_n(N, s_n(S))

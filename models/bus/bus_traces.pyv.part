@@ -25,12 +25,14 @@ sat trace {
   host_star
   say_hello
   say_hello
+  say_hello
+  take_hello
+  take_hello
   host_report_dec
   host_report_dec
   s_learn_dec
   s_learn_dec
   greet_dec
-  say_hello
   take_hello
   recv_g_dec
   assert exists K, L, S. acc_g_dec(K, L, S) & s_host(S) != s_root(S) & !bad(k_from(K))
@@ -40,10 +42,14 @@ sat trace {
   owner_decide
   join
   join
+  join
+  learn
   learn
   learn
   restart
   say_hello
+  say_hello
+  take_hello
   host_report_none
   s_learn_none
   greet_der
@@ -82,6 +88,8 @@ sat trace {
   learn
   compromise
   adv_star
+  adv_hello
+  take_hello
   adv_report_dec
   s_learn_dec
   assert exists D, S. sknown(D, S) & !bad(D) & !s_honest(S)
@@ -99,9 +107,7 @@ sat trace {
   learn
   host_star
   restart
-  say_hello
-  host_report_dec
-  s_learn_dec
+  host_recall_dec
   assert exists H, S, S1. host(known(H), H) & sknown(H, S) & used_s(H, S1) & S1 != boot(H) & !bad(H)
 }
 # a device learns that the main host closed a star
@@ -113,6 +119,8 @@ sat trace {
   learn
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   assert exists D, S. sknown(D, S) & s_closed(S) & !bad(D) & !host(known(D), D)
@@ -126,6 +134,8 @@ sat trace {
   learn
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   owner_decide
@@ -176,6 +186,8 @@ sat trace {
   host_star
   say_hello
   say_hello
+  take_hello
+  take_hello
   host_report_dec
   host_report_dec
   s_learn_dec
@@ -305,7 +317,7 @@ sat trace {
   recv_d_der
   assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) = boot(k_from(K))
 }
-# a device restarts and is captured later; the adversary opens a transfer under a session number the device never drew
+# a device restarts and is captured later; the adversary announces a session number the device never drew and makes a greeting under it; an uncaptured receiver takes the announcement and accepts the greeting
 sat trace {
   owner_decide
   join
@@ -361,4 +373,52 @@ sat trace {
   learn
   learn
   assert exists D, E. closed_at(known(D)) & issued(E) & E != zero & E != top & bound(D)
+}
+# the main host restarts; a device takes the announcement of its new session and then a report made in that session
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  take_hello
+  restart
+  say_hello
+  take_hello
+  assert exists D, H, X. D != H & host(known(D), H) & gone(H, X) & peer(D, H, boot(H)) & adopted(D, H, X) & !bad(D) & !bad(H)
+  host_star
+  say_hello
+  host_report_dec
+  s_learn_dec
+  assert exists D, H, X, S. D != H & host(known(D), H) & gone(H, X) & peer(D, H, boot(H)) & sknown(D, S) & !bad(D) & !bad(H)
+}
+# the main host restarts and reads from its own memory that it has made no decision on a star
+sat trace {
+  owner_decide
+  join
+  learn
+  restart
+  host_recall_none
+  assert exists H, R, X. host(known(H), H) & R != H & conf(H, R) & gone(H, X) & !bad(H)
+}
+# a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts, the sender takes the announcement of the new session and opens a transfer to that one, and it is accepted
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  take_hello
+  greet_der
+  restart
+  say_hello
+  take_hello
+  greet_der
+  say_hello
+  take_hello
+  recv_g_der
+  assert exists K1, K2, L1, L2. sent_g(K1, L1) & sent_g(K2, L2) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) &
+    gone(k_to(K1), k_rs(K1)) & k_rs(K2) = boot(k_to(K2)) & peer(k_from(K2), k_to(K2), k_rs(K2)) & !bad(k_from(K1))
 }

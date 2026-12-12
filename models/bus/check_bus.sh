@@ -6,10 +6,17 @@
 # solver on its own file, so the order and the number of jobs do not change any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
-# too, the same obligations, as a check of the answers of the first one.
+# too, the same obligations, as a check of the answers of the first one. With it mypyvy also asks that solver
+# for the answer on a run where Z3 gives none; the runs answered so are counted and named at the end.
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
-X="python3 $M/src/mypyvy.py trace --no-minimize-models"
+[ -z "$CVC4" ] || PATH=$CVC4:$PATH
+search() {
+  o=$(python3 $M/src/mypyvy.py trace --no-minimize-models "$1" 2>&1)
+  case "$o" in *"Solver.check: cvc4 result"*) echo "${1##*/}" >> $T/second.list;; esac
+  printf '%s\n' "$o"
+}
+X=search
 found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 errors"; }
 absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 
@@ -173,6 +180,7 @@ grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/s
 # every check gave its line
 want=$(cat $T/first $T/second | wc -l | tr -d ' '); got=$(grep -c '^\(PASS\|FAIL\) ' $T/all.out)
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
+[ ! -s $T/second.list ] || echo "runs answered by the second solver where the first gave no answer: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
 echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
 echo "ALL PASS"

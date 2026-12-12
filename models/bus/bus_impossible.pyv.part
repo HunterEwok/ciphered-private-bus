@@ -16,10 +16,7 @@ unsat trace {
   learn
   learn
   host_star
-  say_hello
-  say_hello
-  host_report_dec
-  s_learn_dec
+  host_recall_dec
   greet_dec
   assert exists K, L. sent_g(K, L) & host(k_epoch(K), k_from(K)) & k_root(K) != k_from(K)
 }
@@ -84,6 +81,8 @@ unsat trace {
   learn
   learn
   say_hello
+  say_hello
+  take_hello
   host_star
   host_report_dec
   s_learn_dec
@@ -227,4 +226,78 @@ unsat trace {
 unsat trace {
   owner_decide
   assert exists D. host(top, D) | member(top, D)
+}
+# a device took the announcement of a newer session of the main host and still accepts a report made in the session the main host ended
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  host_star
+  host_report_dec
+  restart
+  say_hello
+  take_hello
+  assert exists D, H, Y. host(known(D), H) & D != H & !bad(H) & peer(D, H, boot(H)) & gone(H, Y) & (forall S. !sknown(D, S))
+  s_learn_dec
+  assert exists D, S. sknown(D, S) & !host(known(D), D) & !bad(D)
+}
+# a device accepts a report of the main host and holds no session of the main host
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  host_star
+  host_report_dec
+  s_learn_dec
+  assert exists D, S. sknown(D, S) & !host(known(D), D) & !bad(D)
+}
+# a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the older session
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  take_hello
+  greet_der
+  restart
+  say_hello
+  take_hello
+  send_der
+  assert exists K, Q, S. sent_d(K, Q) & !bad(k_from(K)) & peer(k_from(K), k_to(K), S) & !le_s(S, k_rs(K))
+}
+# a sender holds a session of a receiver and opens a transfer to an older session of that receiver
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  restart
+  say_hello
+  take_hello
+  greet_der
+  assert exists K, L, S. sent_g(K, L) & !bad(k_from(K)) & peer(k_from(K), k_to(K), S) & !le_s(S, k_rs(K))
+}
+# a device takes its own announcement
+unsat trace {
+  say_hello
+  take_hello
+  assert exists D, S. peer(D, D, S)
+}
+# the main host makes a report for itself
+unsat trace {
+  owner_decide
+  join
+  learn
+  say_hello
+  host_report_none
+  assert exists H, N, E, R. host(E, H) & hrep_none(H, N, E, R)
 }

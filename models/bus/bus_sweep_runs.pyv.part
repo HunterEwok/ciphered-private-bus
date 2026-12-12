@@ -29,6 +29,8 @@ sat trace {
   learn
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   restart
@@ -61,6 +63,8 @@ sat trace {
   learn
   host_star
   say_hello
+  say_hello
+  take_hello
   host_report_dec
   s_learn_dec
   restart

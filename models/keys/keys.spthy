@@ -273,7 +273,8 @@ restriction NamedGroup:
 // A variant about sessions, packets and reports has no introduction and one packet sent; a variant
 // about the introduction has one invitation and no group exchange. Most variants have, besides, one
 // owner whose key is not revealed and members that are devices; a variant keeps the capture of a
-// persistent key or of a session only where its counterexample needs it.
+// persistent key or of a session, the leak of an invitation and an invitation that leaves a name
+// out only where its counterexample needs it.
 #ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_NO_SECRET | INTRO_NO_BINDER | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
@@ -286,15 +287,15 @@ restriction NoIntroduction:
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
@@ -302,9 +303,17 @@ restriction NoSessionCapture:
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
+#ifdef STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
+#endif
+#ifdef INTRO_REUSE | INTRO_NO_STATE
+restriction NoLeak:
+  "All inv #i. LeakInv(inv) @ i ==> F"
+#endif
+#ifdef INTRO_REUSE | INTRO_NO_STATE | INTRO_ANY_KEY
+restriction NamesAll:
+  "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> not (fN = 'any') & not (fH = 'any') & not (fG = 'any')"
 #endif
 #ifdef INTRO_NO_SECRET | INTRO_NO_BINDER | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
 restriction OneInvitation:
@@ -437,7 +446,8 @@ rule AnswerBack:
     [ !Made(A, skA, B, ekB, ~ss, $f, 'pair', s, O),
       Out(<A, ekA, cA, to, sign(hello(s, O, A, ekA, cA, to), ltkA)>) ]
 
-// A takes one announcement of B addressed to its own session.
+// A takes one announcement of B addressed to its own session. It learns the session of B from it,
+// as from an announcement it answers.
 rule Accept:
   let ekA = pk(skA)
       to  = <A, ekA, aenc(ss, ekA), f>
@@ -446,6 +456,7 @@ rule Accept:
   --[ Use(skA),
       EqHello(verify(sigB, hello(s, O, B, ekB, cB, to), B), true),
       Once(<'accept', skA, B, ekB>),
+      Learn(A, B, ekB, cB),
       Accepted(A, ekA, B, ekB, ss, f) ]->
     [ !Got(A, skA, B, ekB, ss, f, cB) ]
 
@@ -949,9 +960,9 @@ deprio:
 // An introduction with the only invitation, which names the host and the group, then a greeting one
 // way and a data packet the other way between the same sessions.
 lemma executable_introduction: exists-trace
-  "Ex H ekH N ekN name inv O s fN e r t q m1 m2 #a #b #c #v.
+  "Ex H ekH N ekN name inv O s e r t q m1 m2 #a #b #c #v.
       Application(H, ekH, N, ekN, name, inv, O) @ a
-    & Invited(inv, H, fN, N, H, <s, O>, O) @ v
+    & Invited(inv, H, N, N, H, <s, O>, O) @ v
     & Received(O, 'greeting', <e, r, N, ekN, H, ekH, t, q>, m1) @ b
     & Received(O, 'data', <e, r, H, ekH, N, ekN, t, q>, m2) @ c
     & not (Ex D #x. Captured(D) @ x)
@@ -1112,10 +1123,17 @@ lemma invitation_named_group:
       IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, fH, fG, O0) @ v & not (fG = 'any') ==> O = O0"
 
 // The new device takes a group only from a device the owner of that group named as main host.
+#ifdef INTRO_NO_STATE
+lemma introduction_main_host:
+  "All N ekN H ekH inv O #i #o. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o ==>
+      (Ex e D #j. Approved(O, e, H, D) @ j & #j < #i)
+    | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+#else
 lemma introduction_main_host [heuristic={states}]:
   "All N ekN H ekH inv O #i #o. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o ==>
       (Ex e D #j. Approved(O, e, H, D) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+#endif
 
 // The host files an application only for a device that took the group of the host with the same
 // invitation and sent that name.
@@ -1169,7 +1187,8 @@ lemma exception_star_captured_host: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_session_announced_captured: exists-trace
-  "Ex A B ekB c #i #d #r. Learn(A, B, ekB, c) @ i & Device(B) @ d & Captured(B) @ r & #r < #i
+  "Ex A ekA B ekB c ss f #i #d #r. Learn(A, B, ekB, c) @ i & Answered(A, ekA, B, ekB, ss, f) @ i
+    & Device(B) @ d & Captured(B) @ r & #r < #i
     & not (Ex #j. StartNo(B, ekB, c) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
@@ -1303,63 +1322,73 @@ lemma exception_invitation_secret_leaked: exists-trace
 lemma exception_invitation_binder_leaked: exists-trace
   "Ex H N ekN inv #i #l. HostAnswered(H, N, ekN, inv) @ i & LeakInv(inv) @ l & #l < #i
     & not (Ex #j. IntroHello(N, ekN, inv) @ j)
+    & not (Ex D #x. Captured(D) @ x) & not (Ex D ek #x. CapturedSess(D, ek) @ x) & not (Ex P #x. RevealOwner(P) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 lemma exception_introduction_device_leaked: exists-trace
-  "Ex N ekN H ekH inv O #i #l. IntroTaken(N, ekN, H, ekH, inv, O) @ i & LeakInv(inv) @ l & #l < #i
+  "Ex N ekN H ekH inv O H0 s #i #l #v. IntroTaken(N, ekN, H, ekH, inv, O) @ i & LeakInv(inv) @ l & #l < #i
+    & Invited(inv, H0, N, N, 'any', <s, O>, O) @ v
     & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
+    & not (Ex D #x. Captured(D) @ x) & not (Ex D ek #x. CapturedSess(D, ek) @ x) & not (Ex P #x. RevealOwner(P) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 lemma exception_named_host_host_session: exists-trace
-  "Ex N ekN H ekH inv O H0 fN N0 fG O0 #i #v #l.
-      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, H, fG, O0) @ v & LeakInv(inv) @ l & #l < #i
+  "Ex N ekN H ekH inv O s #i #v #l.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H, N, N, H, <s, O>, O) @ v & LeakInv(inv) @ l & #l < #i
     & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
     & (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
     & not (Ex #x. CapturedSess(N, ekN) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 lemma exception_named_host_device_session: exists-trace
-  "Ex N ekN H ekH inv O H0 fN N0 fG O0 #i #v #l.
-      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, H, fG, O0) @ v & LeakInv(inv) @ l & #l < #i
+  "Ex N ekN H ekH inv O s #i #v #l.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H, N, N, H, <s, O>, O) @ v & LeakInv(inv) @ l & #l < #i
     & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
     & (Ex #x. CapturedSess(N, ekN) @ x & #x < #i)
     & not (Ex #x. CapturedSess(H, ekH) @ x) & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 lemma exception_named_host_undrawn_session: exists-trace
-  "Ex N ekN H ekH inv O H0 fN N0 fG O0 #i #v #l.
-      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, H, fG, O0) @ v & LeakInv(inv) @ l & #l < #i
+  "Ex N ekN H ekH inv O s #i #v #l.
+      IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H, N, N, H, <s, O>, O) @ v & LeakInv(inv) @ l & #l < #i
     & not (Ex #j. IntroGiven(H, ekH, N, ekN, inv, O) @ j)
     & (Ex #x. Captured(H) @ x & #x < #i) & not (Ex #x. Start(H, ekH) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 lemma exception_main_host_owner_key: exists-trace
-  "Ex N ekN H ekH inv O #i #o #r. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
+  "Ex N ekN H ekH inv O s #i #o #r #v. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
+    & Invited(inv, H, N, N, H, <s, O>, O) @ v
     & not (Ex e D #j. Approved(O, e, H, D) @ j)
+    & not (Ex D #x. Captured(D) @ x) & not (Ex D ek #x. CapturedSess(D, ek) @ x) & not (Ex j #x. LeakInv(j) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
 
 lemma exception_introduction_host_leaked: exists-trace
-  "Ex H ekH N ekN name inv O #i #l. Application(H, ekH, N, ekN, name, inv, O) @ i & LeakInv(inv) @ l & #l < #i
+  "Ex H ekH N ekN name inv O N0 s #i #l #v. Application(H, ekH, N, ekN, name, inv, O) @ i & LeakInv(inv) @ l & #l < #i
+    & Invited(inv, H, 'any', N0, H, <s, O>, O) @ v
     & not (Ex #j. Applied(N, ekN, H, ekH, inv, O, name) @ j)
+    & not (Ex D #x. Captured(D) @ x) & not (Ex D ek #x. CapturedSess(D, ek) @ x) & not (Ex P #x. RevealOwner(P) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)

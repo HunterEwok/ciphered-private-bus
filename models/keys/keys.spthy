@@ -14,19 +14,27 @@
  *    takes a start number that it has never used before.
  * Messages.
  *  - Every signed message begins with a label, the suite number, the group and the key of the
- *    signer. The label stands for the label and the version of the format.
+ *    signer. The label stands for the label and the version of the format. The first announcement
+ *    of a new device, which may not know the suite number and the group yet, has in their place
+ *    what its invitation names of them; they are not sent, the host holds the same invitation
+ *    (RFC 8446, 4.4.3: what is signed says in which context the signature was made).
  *  - A session announcement is signed with the persistent key: the session key, the start number
  *    and an addressee. The addressee is nobody, or one session of one device together with a
  *    secret encapsulated to that session's key and the number above which the signer takes
  *    transfers of that device.
  *  - A device that learns a session of a group member answers it once with an announcement
  *    addressed to that session, and takes one announcement addressed to its own session from it.
+ *    A device makes no exchange with itself: it answers and takes the announcements of other
+ *    devices only (a party that accepts its own messages can be made to answer itself: RFC 9257,
+ *    4.1).
  *  - The key of the packets from one session to another is derived from both encapsulated
  *    secrets, a label of the exchange (two members, or an introduction with its invitation
  *    secret), the suite number, the group and what the two addressed announcements say: both
  *    devices, both session keys, both start numbers and both numbers named. A packet is encrypted
  *    and authenticated with it; the authentication covers the kind of the packet and its whole
- *    header.
+ *    header. A greeting, a data packet and a report are taken only under the key of an exchange
+ *    of two members; under the key of an introduction nothing is taken but the two packets of the
+ *    introduction (RFC 8446, 7.3: each kind of record has its own secret).
  *  - A star decision is signed by the main host of its main state. A device takes a decision, or
  *    the word that there is none, only from a report: a packet of its own kind from a session of
  *    the main host of the main state the device holds to the session of the device.
@@ -74,6 +82,16 @@
  *    the host lives in the memory of the session that made it.
  *  - A device belongs to one group: a run in which a device is offered a second group is left out,
  *    not checked.
+ *  - A start does not end the earlier session of the device: `End` is a step of its own, so two
+ *    sessions of one device may run at once. A device that has learned a line of a main state or
+ *    a star decision keeps using it after a newer one: which one is the latest, and the order of
+ *    sessions, are left to the state model.
+ *  - The new device may take the host's packet of an introduction again and answer it again; the
+ *    host files one application.
+ *  - In a star decision the star and its host are public names, not keys of devices.
+ *  - A ciphertext made for a session key opens to its secret with that key and to nothing else.
+ *  - `Found`: the device on which the owner creates the group learns the owner's key directly;
+ *    that step is trusted.
  *  - Capture. `Capture` gives the persistent key of a device. `CaptureSession` and `CaptureSecret`
  *    give what a running session holds in volatile memory: the session key and the secrets it
  *    encapsulated. The adversary that captures a device takes all three. A session that has ended
@@ -81,17 +99,21 @@
  *    `RevealOwner` gives the owner's key. `LeakInvite` gives an invitation secret, read from its
  *    carrier or from the memory of a captured device.
  *
- * Bound twice. Three rules have a second line behind them, so a variant that drops one line only
- * falsifies nothing: the group is named in the announcements and in the key of the packets; the
- * invitation secret is in the tag of the candidate and in the key; the two devices and the two
- * session keys are in the key and in the authenticated header.
+ * Bound twice. Two rules have a second line behind them, so a variant that drops that line alone
+ * keeps the lemma. The group is named in the signed announcements and in the key of the packets:
+ * the lemma holds with either line dropped and fails with both. The key of a new device is shown by
+ * the signature of its first announcement, and the lemma fails without it; the signature of its
+ * addressed announcement is a second line, and the lemma holds without it. What the invitation
+ * names of the suite and the group is in the signature of the first announcement of a new device
+ * and already follows from the tag, so no variant of that line falsifies a lemma. The invitation
+ * secret has two lines with a job each: the tag of the candidate and the key of the packets.
  *
  * Variants with one defect each, selected with -D; each must falsify the lemma named:
  *   STATE_UNSIGNED        a main state is taken without the owner's signature   -> state_authentic
- *   STATE_UNSIGNED        the same defect, seen from the closing of the group   -> closing_authentic
+ *   CLOSING_UNSIGNED      the closing is taken without the owner's signature    -> closing_authentic
  *   STAR_ANY_MEMBER       a star decision signed by any member is taken         -> star_authentic
  *   STAR_UNSIGNED         a star decision is taken without a signature          -> star_authentic
- *   REPORT_OPEN           a report is taken outside the packet protection       -> report_authentic
+ *   REPORT_OPEN           a report is taken in the clear, with no exchange      -> report_authentic
  *   REPORT_ANY_SENDER     a report is taken from the session of any member      -> report_from_main_host
  *   HELLO_UNSIGNED        no signature of a group announcement is checked       -> session_announced
  *   HELLO_UNSIGNED        the same defect, seen from the encapsulated secret    -> session_secret
@@ -103,10 +125,12 @@
  *   SAME_KIND             a greeting and a data packet carry one kind label     -> packet_authentic
  *   GROUP_UNBOUND         neither announcements nor the key name the group      -> packet_authentic
  *   CLEAR_PACKET          the body of a packet is sent beside the packet        -> packet_secret
- *   INTRO_NO_SECRET       the invitation secret is in neither tag nor key       -> introduction_device
- *   INTRO_NO_SECRET       the same defect, seen from the host                   -> introduction_host
+ *   SELF_EXCHANGE         a device answers its own announcement                 -> no_self_exchange
+ *   PACKET_ANY_EXCHANGE   a packet is taken under the key of an introduction    -> members_only
  *   INTRO_NO_BINDER       the candidate's announcement carries no tag           -> invitation_binder
- *   INTRO_UNSIGNED        the host takes a candidate without a signature        -> introduction_key_holder
+ *   INTRO_TAG_ONLY        the invitation secret is in the tag, not in the key   -> introduction_device
+ *   INTRO_TAG_ONLY        the same defect, seen from the host                   -> introduction_host
+ *   INTRO_FIRST_UNSIGNED  the host takes a first announcement without signature -> introduction_key_holder
  *   INTRO_NUMBER_SECRET   the invitation number is the secret itself            -> invitation_secret
  *   INTRO_REUSE           a successful introduction leaves the invitation open  -> invitation_once
  *   INTRO_ANY_KEY         the host does not compare the device key named        -> invitation_named
@@ -114,6 +138,12 @@
  *   INTRO_HOST_UNSIGNED   the new device takes a host without a signature       -> introduction_named_host
  *   INTRO_ANY_GROUP       the new device does not compare the group named       -> invitation_named_group
  *   INTRO_NO_STATE        the new device takes a group without a main state     -> introduction_main_host
+ *
+ * Variants that drop one of two lines; each must keep the lemma named, in the small world of the
+ * variant that falsifies it:
+ *   GROUP_NOT_SIGNED      the announcements do not name the group               keeps packet_authentic
+ *   GROUP_NOT_IN_KEY      the key of the packets does not name the group        keeps packet_authentic
+ *   INTRO_SECOND_UNSIGNED the host takes an addressed announcement unsigned     keeps introduction_key_holder
  */
 
 theory BusKeys
@@ -131,28 +161,28 @@ macros: hello(s, O, D, ek, c, to) = <'hello', s, O, D, ek, c>
 #ifdef HELLO_OPEN_NUMBER
 macros: hello(s, O, D, ek, c, to) = <'hello', s, O, D, ek, to>
 #endif
-#ifdef GROUP_UNBOUND
+#ifdef GROUP_UNBOUND | GROUP_NOT_SIGNED
 macros: hello(s, O, D, ek, c, to) = <'hello', D, ek, c, to>
 #endif
-#ifdef not HELLO_OPEN_ADDRESSEE & not HELLO_OPEN_NUMBER & not GROUP_UNBOUND
+#ifdef not HELLO_OPEN_ADDRESSEE & not HELLO_OPEN_NUMBER & not GROUP_UNBOUND & not GROUP_NOT_SIGNED
 macros: hello(s, O, D, ek, c, to) = <'hello', s, O, D, ek, c, to>
 #endif
 
 // What the signatures of an introduction cover. A candidate may not know the group yet: its first
 // announcement names the invitation by its number n and carries the tag b. The two addressed
 // announcements name the group and the number of the invitation.
-macros: candidate(D, ek, c, n, b) = <'candidate', D, ek, c, n, b>
+macros: candidate(g, D, ek, c, n, b) = <'candidate', g, D, ek, c, n, b>
 macros: introhello(s, O, D, ek, c, n, to) = <'introhello', s, O, D, ek, c, n, to>
 
 // The tag of a candidate: made from the invitation secret over what the candidate announces.
-#ifdef INTRO_NO_SECRET | INTRO_NO_BINDER
+#ifdef INTRO_NO_BINDER
 macros: binder(inv, D, ek, c) = 'none'
 #else
 macros: binder(inv, D, ek, c) = h(<'binder', inv, D, ek, c>)
 #endif
 
 // The label of an exchange in the key: 'pair' for two members, this one for an introduction.
-#ifdef INTRO_NO_SECRET
+#ifdef INTRO_TAG_ONLY
 macros: intro(inv) = 'intro'
 #else
 macros: intro(inv) = <'intro', inv>
@@ -165,10 +195,10 @@ macros: intro(inv) = <'intro', inv>
 #ifdef ONE_SECRET
 macros: key(x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb) = h(<'key', x, s, O, sa, A, ekA, cA, ya, B, ekB, cB, yb>)
 #endif
-#ifdef GROUP_UNBOUND
+#ifdef GROUP_UNBOUND | GROUP_NOT_IN_KEY
 macros: key(x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb) = h(<'key', x, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb>)
 #endif
-#ifdef not ONE_SECRET & not GROUP_UNBOUND
+#ifdef not ONE_SECRET & not GROUP_UNBOUND & not GROUP_NOT_IN_KEY
 macros: key(x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb) = h(<'key', x, s, O, sa, sb, A, ekA, cA, ya, B, ekB, cB, yb>)
 #endif
 
@@ -185,6 +215,12 @@ macros: packet(kind, hdr, m, k) = <kind, hdr, senc(<kind, h(hdr), m>, k)>
 #endif
 
 // What travels beside a data packet: nothing of its body.
+#ifdef PACKET_ANY_EXCHANGE
+macros: exch(x) = x
+#else
+macros: exch(x) = 'pair'
+#endif
+
 #ifdef CLEAR_PACKET
 macros: beside(m) = m
 #else
@@ -212,17 +248,23 @@ restriction Once:
 // The check of the owner's signature on a main state and on a closing, of the signature on an
 // announcement of a member, of the signatures of a candidate and of the signature of the host in
 // an introduction, and of the signature on a star decision. A variant drops a check by dropping its restriction.
-#ifdef not STATE_UNSIGNED
-restriction StateSigned:
+restriction LineSigned:
   "All x y #i. EqState(x, y) @ i ==> x = y"
+#ifdef not CLOSING_UNSIGNED
+restriction ClosingSigned:
+  "All x y #i. EqClosing(x, y) @ i ==> x = y"
 #endif
 #ifdef not HELLO_UNSIGNED
 restriction HelloSigned:
   "All x y #i. EqHello(x, y) @ i ==> x = y"
 #endif
-#ifdef not INTRO_UNSIGNED
+#ifdef not INTRO_FIRST_UNSIGNED
 restriction CandidateSigned:
   "All x y #i. EqCandidate(x, y) @ i ==> x = y"
+#endif
+#ifdef not INTRO_SECOND_UNSIGNED
+restriction CandidateSignedAgain:
+  "All x y #i. EqCandidateAgain(x, y) @ i ==> x = y"
 #endif
 #ifdef not INTRO_HOST_UNSIGNED
 restriction HostSigned:
@@ -231,6 +273,13 @@ restriction HostSigned:
 #ifdef not STAR_UNSIGNED
 restriction StarSigned:
   "All x y #i. EqStar(x, y) @ i ==> x = y"
+#endif
+
+// A device makes no exchange with itself: it answers and takes the announcements of other devices
+// only. The variant drops the comparison.
+#ifdef not SELF_EXCHANGE
+restriction OtherDevice:
+  "All x #i. Other(x, x) @ i ==> F"
 #endif
 
 // A session that has ended does nothing more and cannot be captured.
@@ -275,47 +324,47 @@ restriction NamedGroup:
 // owner whose key is not revealed and members that are devices; a variant keeps the capture of a
 // persistent key or of a session, the leak of an invitation and an invitation that leaves a name
 // out only where its counterexample needs it.
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_NO_SECRET | INTRO_NO_BINDER | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED
 restriction NoIntroduction:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef STAR_UNSIGNED | REPORT_OPEN | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET
+#ifdef STAR_UNSIGNED | REPORT_OPEN | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
-#ifdef INTRO_REUSE | INTRO_NO_STATE
+#ifdef INTRO_REUSE | INTRO_NO_STATE | PACKET_ANY_EXCHANGE
 restriction NoLeak:
   "All inv #i. LeakInv(inv) @ i ==> F"
 #endif
-#ifdef INTRO_REUSE | INTRO_NO_STATE | INTRO_ANY_KEY
+#ifdef INTRO_REUSE | INTRO_NO_STATE | INTRO_ANY_KEY | PACKET_ANY_EXCHANGE
 restriction NamesAll:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> not (fN = 'any') & not (fH = 'any') & not (fG = 'any')"
 #endif
-#ifdef INTRO_NO_SECRET | INTRO_NO_BINDER | INTRO_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
+#ifdef INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | PACKET_ANY_EXCHANGE
 restriction OneInvitation:
   "All i1 H1 f1 N1 g1 q1 O1 i2 H2 f2 N2 g2 q2 O2 #x #y. Invited(i1, H1, f1, N1, g1, q1, O1) @ x & Invited(i2, H2, f2, N2, g2, q2, O2) @ y ==> #x = #y"
 restriction NoGroupExchange:
@@ -383,7 +432,7 @@ rule ApproveClosing:
 
 rule LearnClosing:
     [ !Bound(A, O, s), In(<$e, sig>) ]
-  --[ EqState(verify(sig, <'closing', s, O, $e>, O), true),
+  --[ EqClosing(verify(sig, <'closing', s, O, $e>, O), true),
       LearnedClosing(A, O, $e) ]->
     [ ]
 
@@ -426,7 +475,7 @@ rule Answer:
     [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, 'any', sigB>), Fr(~ss) ]
   --[ Use(skA),
       EqHello(verify(sigB, hello(s, O, B, ekB, cB, 'any'), B), true),
-      Once(<'answer', skA, B, ekB>),
+      Once(<'answer', skA, B, ekB>), Other(A, B),
       Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss, $f) ]->
     [ !Made(A, skA, B, ekB, ~ss, $f, 'pair', s, O),
@@ -440,7 +489,7 @@ rule AnswerBack:
     [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, toB, sigB>), Fr(~ss) ]
   --[ Use(skA),
       EqHello(verify(sigB, hello(s, O, B, ekB, cB, toB), B), true),
-      Once(<'answer', skA, B, ekB>),
+      Once(<'answer', skA, B, ekB>), Other(A, B),
       Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss, $f) ]->
     [ !Made(A, skA, B, ekB, ~ss, $f, 'pair', s, O),
@@ -455,7 +504,7 @@ rule Accept:
     [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, to, sigB>) ]
   --[ Use(skA),
       EqHello(verify(sigB, hello(s, O, B, ekB, cB, to), B), true),
-      Once(<'accept', skA, B, ekB>),
+      Once(<'accept', skA, B, ekB>), Other(A, B),
       Learn(A, B, ekB, cB),
       Accepted(A, ekA, B, ekB, ss, f) ]->
     [ !Got(A, skA, B, ekB, ss, f, cB) ]
@@ -465,27 +514,27 @@ rule Accept:
 rule SendGreeting:
   let ekA = pk(skA)
       hdr = <$e, $r, A, ekA, B, ekB, $t, $q>
-      k   = key(x, s, O, mine, theirs, A, ekA, cA, ya, B, ekB, cB, yb)
+      k   = key(exch(x), s, O, mine, theirs, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, ya, x, s, O), !Got(A, skA, B, ekB, theirs, yb, cB), Fr(~m) ]
+    [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, ya, exch(x), s, O), !Got(A, skA, B, ekB, theirs, yb, cB), Fr(~m) ]
   --[ Use(skA), Sent(O, 'greeting', hdr, ~m) ]->
     [ Out(packet('greeting', hdr, ~m, k)) ]
 
 rule SendData:
   let ekA = pk(skA)
       hdr = <$e, $r, A, ekA, B, ekB, $t, $q>
-      k   = key(x, s, O, mine, theirs, A, ekA, cA, ya, B, ekB, cB, yb)
+      k   = key(exch(x), s, O, mine, theirs, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, ya, x, s, O), !Got(A, skA, B, ekB, theirs, yb, cB), Fr(~m) ]
+    [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, ya, exch(x), s, O), !Got(A, skA, B, ekB, theirs, yb, cB), Fr(~m) ]
   --[ Use(skA), Sent(O, 'data', hdr, ~m) ]->
     [ Out(packet('data', hdr, ~m, k)), Out(beside(~m)) ]
 
 rule ReceiveGreeting:
   let ekB = pk(skB)
       hdr = <e, r, A, ekA, B, ekB, t, q>
-      k   = key(x, s, O, theirs, mine, A, ekA, cA, ya, B, ekB, cB, yb)
+      k   = key(exch(x), s, O, theirs, mine, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, yb, x, s, O), !Got(B, skB, A, ekA, theirs, ya, cA),
+    [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, yb, exch(x), s, O), !Got(B, skB, A, ekA, theirs, ya, cA),
       In(packet('greeting', hdr, m, k)) ]
   --[ Use(skB), Received(O, 'greeting', hdr, m) ]->
     [ ]
@@ -493,9 +542,9 @@ rule ReceiveGreeting:
 rule ReceiveData:
   let ekB = pk(skB)
       hdr = <e, r, A, ekA, B, ekB, t, q>
-      k   = key(x, s, O, theirs, mine, A, ekA, cA, ya, B, ekB, cB, yb)
+      k   = key(exch(x), s, O, theirs, mine, A, ekA, cA, ya, B, ekB, cB, yb)
   in
-    [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, yb, x, s, O), !Got(B, skB, A, ekA, theirs, ya, cA),
+    [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, yb, exch(x), s, O), !Got(B, skB, A, ekA, theirs, ya, cA),
       In(packet('data', hdr, m, k)) ]
   --[ Use(skB), Received(O, 'data', hdr, m) ]->
     [ ]
@@ -517,9 +566,9 @@ rule SendReport:
   let ekH  = pk(skH)
       hdr  = <e, root, H, ekH, A, ekA, $t, $q>
       body = <'decision', n, host, closed, sig>
-      k    = key(x, s, O, mine, theirs, H, ekH, cH, yh, A, ekA, cA, ya)
+      k    = key(exch(x), s, O, mine, theirs, H, ekH, cH, yh, A, ekA, cA, ya)
   in
-    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, yh, x, s, O), !Got(H, skH, A, ekA, theirs, ya, cA),
+    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, yh, exch(x), s, O), !Got(H, skH, A, ekA, theirs, ya, cA),
       !Decision(H, O, s, e, root, n, host, closed, sig) ]
   --[ Use(skH), Reported(H, ekH, A, ekA, O, e, root, <'decision', n, host, closed>) ]->
     [ Out(packet('report', hdr, body, k)) ]
@@ -527,9 +576,9 @@ rule SendReport:
 rule SendNoDecision:
   let ekH  = pk(skH)
       hdr  = <e, $root, H, ekH, A, ekA, $t, $q>
-      k    = key(x, s, O, mine, theirs, H, ekH, cH, yh, A, ekA, cA, ya)
+      k    = key(exch(x), s, O, mine, theirs, H, ekH, cH, yh, A, ekA, cA, ya)
   in
-    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, yh, x, s, O), !Got(H, skH, A, ekA, theirs, ya, cA),
+    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, yh, exch(x), s, O), !Got(H, skH, A, ekA, theirs, ya, cA),
       !Peer(H, O, s, e, H, D) ]
   --[ Use(skH), Reported(H, ekH, A, ekA, O, e, $root, 'nodecision') ]->
     [ Out(packet('report', hdr, 'nodecision', k)) ]
@@ -541,9 +590,9 @@ rule ReceiveReport:
   let ekA  = pk(skA)
       hdr  = <e, root, H, ekH, A, ekA, t, q>
       body = <'decision', n, host, closed, sig>
-      k    = key(x, s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
+      k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, x, s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, exch(x), s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
       !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
   --[ Use(skA),
       EqStar(verify(sig, <'star', s, O, D, e, root, n, host, closed>, D), true),
@@ -569,9 +618,9 @@ rule ReceiveReport:
   let ekA  = pk(skA)
       hdr  = <e, root, M, ekM, A, ekA, t, q>
       body = <'decision', n, host, closed, sig>
-      k    = key(x, s, O, theirs, mine, M, ekM, cM, ym, A, ekA, cA, ya)
+      k    = key(exch(x), s, O, theirs, mine, M, ekM, cM, ym, A, ekA, cA, ya)
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, ya, x, s, O), !Got(A, skA, M, ekM, theirs, ym, cM),
+    [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, ya, exch(x), s, O), !Got(A, skA, M, ekM, theirs, ym, cM),
       !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
   --[ Use(skA),
       EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
@@ -584,9 +633,9 @@ rule ReceiveReport:
   let ekA  = pk(skA)
       hdr  = <e, root, H, ekH, A, ekA, t, q>
       body = <'decision', n, host, closed, sig>
-      k    = key(x, s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
+      k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, x, s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, exch(x), s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
       !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
   --[ Use(skA),
       EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
@@ -607,9 +656,9 @@ rule ReceiveNoDecision:
 rule ReceiveNoDecision:
   let ekA  = pk(skA)
       hdr  = <e, root, H, ekH, A, ekA, t, q>
-      k    = key(x, s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
+      k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, yh, A, ekA, cA, ya)
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, x, s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, ya, exch(x), s, O), !Got(A, skA, H, ekH, theirs, yh, cH),
       !Peer(A, O, s, e, H, D), In(packet('report', hdr, 'nodecision', k)) ]
   --[ Use(skA), ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') ]->
     [ ]
@@ -625,7 +674,7 @@ rule Invite:
     [ Fr(~inv), !Bound(H, O, s), !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
   --[ Use(skH), Invited(~inv, H, fN, N, fH, fG, O),
       Truly(fN, N), Truly(fH, H), Truly(fG, <s, O>), Neq(H, N) ]->
-    [ !InvHost(H, skH, ~inv, fN, O, s), !InvNew(N, ~inv, fH, fG), !InvSecret(~inv) ]
+    [ !InvHost(H, skH, ~inv, fN, fG, O, s), !InvNew(N, ~inv, fH, fG), !InvSecret(~inv) ]
 
 rule LeakInvite:
     [ !InvSecret(~inv) ]
@@ -640,7 +689,7 @@ rule IntroHello:
   in
     [ !InvNew(N, inv, fH, fG), !Ltk(N, ltkN), !Sess(N, skN, cN) ]
   --[ Use(skN), IntroHello(N, ekN, inv) ]->
-    [ Out(<N, ekN, cN, n, b, sign(candidate(N, ekN, cN, n, b), ltkN)>) ]
+    [ Out(<N, ekN, cN, n, b, sign(candidate(fG, N, ekN, cN, n, b), ltkN)>) ]
 
 // The host answers a candidate whose tag is right; the invitation stays open. The answer carries
 // the suite number and the group in the clear: a candidate may not know them yet. A suite number is
@@ -653,11 +702,11 @@ rule IntroAnswerHost:
       b   = binder(inv, N, ekN, cN)
       to  = <N, ekN, aenc(~ss, ekN), 'none'>
   in
-    [ !InvHost(H, skH, inv, fN, O, s), !Ltk(H, ltkH), !Sess(H, skH, cH), In(<N, ekN, cN, n, b, sigN>), Fr(~ss) ]
+    [ !InvHost(H, skH, inv, fN, fG, O, s), !Ltk(H, ltkH), !Sess(H, skH, cH), In(<N, ekN, cN, n, b, sigN>), Fr(~ss) ]
   --[ Use(skH), Open(inv),
-      EqCandidate(verify(sigN, candidate(N, ekN, cN, n, b), N), true),
+      EqCandidate(verify(sigN, candidate(fG, N, ekN, cN, n, b), N), true),
       NameDevice(fN, N),
-      Once(<'answer', skH, N, ekN>),
+      Once(<'answer', skH, N, ekN>), Other(H, N),
       Answered(H, ekH, N, ekN, ~ss, 'none'),
       HostAnswered(H, N, ekN, inv) ]->
     [ !Made(H, skH, N, ekN, ~ss, 'none', intro(inv), s, O),
@@ -676,7 +725,7 @@ rule IntroAnswerNew:
   --[ Use(skN),
       EqHost(verify(sigH, introhello(s, O, H, ekH, cH, n, toIn), H), true),
       NameHost(fH, H), NameGroup(fG, <s, O>),
-      Once(<'answer', skN, H, ekH>), Once(<'accept', skN, H, ekH>),
+      Once(<'answer', skN, H, ekH>), Once(<'accept', skN, H, ekH>), Other(N, H),
       Answered(N, ekN, H, ekH, ~ss, 'none'),
       Accepted(N, ekN, H, ekH, ssH, f) ]->
     [ !Made(N, skN, H, ekH, ~ss, 'none', intro(inv), s, O), !Got(N, skN, H, ekH, ssH, f, cH),
@@ -687,11 +736,11 @@ rule IntroAcceptHost:
       n    = number(inv)
       toIn = <H, ekH, aenc(ssN, ekH), f>
   in
-    [ !InvHost(H, skH, inv, fN, O, s), !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O),
+    [ !InvHost(H, skH, inv, fN, fG, O, s), !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O),
       In(<N, ekN, cN, n, toIn, sigN>) ]
   --[ Use(skH), Open(inv),
-      EqCandidate(verify(sigN, introhello(s, O, N, ekN, cN, n, toIn), N), true),
-      Once(<'accept', skH, N, ekN>),
+      EqCandidateAgain(verify(sigN, introhello(s, O, N, ekN, cN, n, toIn), N), true),
+      Once(<'accept', skH, N, ekN>), Other(H, N),
       Accepted(H, ekH, N, ekN, ssN, f) ]->
     [ !Got(H, skH, N, ekN, ssN, f, cN) ]
 
@@ -702,7 +751,7 @@ rule IntroGive:
       hdr = <H, ekH, N, ekN>
       k   = key(intro(inv), s, O, mine, theirs, H, ekH, cH, yh, N, ekN, cN, yn)
   in
-    [ !InvHost(H, skH, inv, fN, O, s), !Sess(H, skH, cH),
+    [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH),
       !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, yn, cN) ]
   --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
     [ Out(packet('intro', hdr, 'nostate', k)) ]
@@ -712,7 +761,7 @@ rule IntroGive:
       hdr = <H, ekH, N, ekN>
       k   = key(intro(inv), s, O, mine, theirs, H, ekH, cH, yh, N, ekN, cN, yn)
   in
-    [ !InvHost(H, skH, inv, fN, O, s), !Sess(H, skH, cH), !Line(H, O, e, H, D, sig),
+    [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH), !Line(H, O, e, H, D, sig),
       !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, yn, cN) ]
   --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
     [ Out(packet('intro', hdr, <e, D, sig>, k)) ]
@@ -758,7 +807,7 @@ rule IntroDone:
       hdr2 = <N, ekN, H, ekH>
       kIn  = key(intro(inv), s, O, theirs, mine, N, ekN, cN, yn, H, ekH, cH, yh)
   in
-    [ !InvHost(H, skH, inv, fN, O, s), !Sess(H, skH, cH),
+    [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH),
       !Made(H, skH, N, ekN, mine, yh, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, yn, cN),
       In(packet('introack', hdr2, name, kIn)) ]
   --[ Use(skH), Open(inv), Closed(inv), Application(H, ekH, N, ekN, name, inv, O) ]->
@@ -957,14 +1006,13 @@ deprio:
 
 // The paths can be walked with no capture and no leak, in a world with one owner and one session of
 // each device.
-// An introduction with the only invitation, which names the host and the group, then a greeting one
-// way and a data packet the other way between the same sessions.
+// An introduction with the only invitation, which names the host and the group: the new device takes
+// the group and the host files its application.
 lemma executable_introduction: exists-trace
-  "Ex H ekH N ekN name inv O s e r t q m1 m2 #a #b #c #v.
+  "Ex H ekH N ekN name inv O s #a #t #v.
       Application(H, ekH, N, ekN, name, inv, O) @ a
+    & IntroTaken(N, ekN, H, ekH, inv, O) @ t
     & Invited(inv, H, N, N, H, <s, O>, O) @ v
-    & Received(O, 'greeting', <e, r, N, ekN, H, ekH, t, q>, m1) @ b
-    & Received(O, 'data', <e, r, H, ekH, N, ekN, t, q>, m2) @ c
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O2 #x. RevealOwner(O2) @ x)
@@ -1019,6 +1067,11 @@ lemma star_authentic [heuristic={signatures}]:
     | (Ex #r. Captured(H) @ r & #r < #i)"
 #endif
 
+// A device makes no exchange with itself.
+lemma no_self_exchange:
+  "(All A ekA B ekB ss f #i. Answered(A, ekA, B, ekB, ss, f) @ i ==> not (A = B))
+ & (All A ekA B ekB ss f #i. Accepted(A, ekA, B, ekB, ss, f) @ i ==> not (A = B))"
+
 // Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
 // or under a start number other than the one the device drew it with.
 lemma session_announced:
@@ -1037,7 +1090,7 @@ lemma announcement_agreement:
 // one of the two sessions was captured while it ran; or the device was captured before and the
 // session is one it never drew. The lemmas about packets use this one.
 // A variant whose defect falsifies it states it without `reuse`, so nothing there rests on it.
-#ifdef HELLO_UNSIGNED | INTRO_UNSIGNED | INTRO_HOST_UNSIGNED
+#ifdef HELLO_UNSIGNED | INTRO_FIRST_UNSIGNED | INTRO_HOST_UNSIGNED
 lemma session_secret [heuristic={secrets}]:
   "All A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d ==>
       (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
@@ -1099,6 +1152,15 @@ lemma report_authentic [heuristic={packets}]:
 lemma report_from_main_host:
   "All A ekA H ekH O e root what #i. ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i ==>
       (Ex D #l. Learned(A, O, e, H, D) @ l & #l < #i)"
+
+// A packet or a report is taken only under the exchange of two members: the receiver has learned the
+// session of the sender from an announcement in the group. Under the key of an introduction nothing
+// is taken but the two packets of the introduction.
+lemma members_only:
+  "(All O kind e r A ekA B ekB t q m #i. Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i ==>
+      (Ex c #j. Learn(B, A, ekA, c) @ j & #j < #i))
+ & (All A ekA H ekH O e root what #i. ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i ==>
+      (Ex c #j. Learn(A, H, ekH, c) @ j & #j < #i))"
 
 // The secret of an invitation is not learned from the messages. The lemmas below use this one.
 lemma invitation_secret [reuse]:
@@ -1225,7 +1287,7 @@ lemma exception_session_announced_captured: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_announcement_captured: exists-trace
-  "Ex A ekA B ekB ss f #i #d #r. Accepted(A, ekA, B, ekB, ss, f) @ i & Device(B) @ d & Captured(B) @ r & #r < #i
+  "Ex A ekA B ekB ss f #i #d #r. Accepted(A, ekA, B, ekB, ss, f) @ i & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
     & not (Ex #j. Answered(B, ekB, A, ekA, ss, f) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
@@ -1249,7 +1311,7 @@ lemma exception_session_secret_receiver_session: exists-trace
 
 lemma exception_session_secret_undrawn_session: exists-trace
   "Ex A ekA B ekB ss f #i #k #d. Answered(A, ekA, B, ekB, ss, f) @ i & KU(ss) @ k & Device(B) @ d
-    & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x)
+    & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x) & not (A = B)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
@@ -1299,7 +1361,7 @@ lemma exception_packet_authentic_undrawn_session: exists-trace
   "Ex O kind e r A ekA B ekB t q m #i #d.
       Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
     & not (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j)
-    & (Ex #x. Captured(A) @ x & #x < #i) & not (Ex #x. Start(A, ekA) @ x)
+    & (Ex #x. Captured(A) @ x & #x < #i) & not (Ex #x. Start(A, ekA) @ x) & not (A = B)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
@@ -1348,7 +1410,7 @@ lemma exception_packet_secret_receiver_session: exists-trace
 lemma exception_packet_secret_undrawn_session: exists-trace
   "Ex O kind e r A ekA B ekB t q m #i #k #d.
       Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
-    & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x)
+    & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x) & not (A = B)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
@@ -1398,7 +1460,7 @@ lemma exception_report_undrawn_session: exists-trace
   "Ex A ekA H ekH O e root what #i #d.
       ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d
     & not (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j)
-    & (Ex #x. Captured(H) @ x & #x < #i) & not (Ex #x. Start(H, ekH) @ x)
+    & (Ex #x. Captured(H) @ x & #x < #i) & not (Ex #x. Start(H, ekH) @ x) & not (A = H)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)

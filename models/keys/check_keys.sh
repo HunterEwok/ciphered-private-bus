@@ -1,6 +1,7 @@
 #!/bin/sh
-# Whole check of keys.spthy: every lemma holds on the model, and each variant with one defect falsifies
-# the lemma named for it in the header of the model.
+# Whole check of keys.spthy: every lemma holds on the model, each variant with one defect falsifies the
+# lemma named for it in the header of the model, and each variant that drops one of two lines keeps the
+# lemma named for it there.
 # usage: TAMARIN=/path/to/dir JOBS=4 CORES=4 MEM=8G sh check_keys.sh
 # One PASS/FAIL line per check, printed as the check ends; the last line is ALL PASS or SOME FAILED.
 # TAMARIN is a folder with tamarin-prover 1.12.0 and maude 3.5.1; it is put first on PATH.
@@ -10,7 +11,7 @@
 PATH=${TAMARIN:-/tmp/tam}:$PATH; LANG=C.UTF-8; export PATH LANG
 J=${JOBS:-1}
 
-one() {   # $1 = lemma or "wellformed", $2 = variant or "model"
+one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" for a variant that must keep the lemma
   l=$1; v=$2; d=""; [ "$v" = model ] || d="-D$v"
   if [ "$l" = wellformed ]; then
     if tamarin-prover keys.spthy --derivcheck-timeout=0 $d 2> /dev/null | grep -q "All wellformedness checks were successful"; then echo "PASS well-formed: $v"; else echo "FAIL not well-formed: $v"; fi
@@ -20,6 +21,8 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model"
   r=$(grep -E "^  $l \(" $T/$v.$l.out | sed 's/^ *//')
   if [ "$v" = model ]; then
     case "$r" in *": verified"*) echo "PASS lemma $r";; *) echo "FAIL lemma $l: ${r:-no answer}";; esac
+  elif [ "$3" = keeps ]; then
+    case "$r" in *": verified"*) echo "PASS variant $v keeps $r";; *) echo "FAIL variant $v does not keep $l: ${r:-no answer}";; esac
   else
     case "$r" in *": falsified"*) echo "PASS variant $v breaks $r";; *) echo "FAIL variant $v does not break $l: ${r:-no answer}";; esac
   fi
@@ -35,13 +38,16 @@ echo "tool  $(tamarin-prover --version 2>/dev/null | grep -o 'tamarin-prover [0-
 # 1. the model and every variant pass the well-formedness checks of the prover
 grep -E '^ \*   [A-Z_]+ .*-> [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .*-> ([a-z_]+)$/\2 \1/' > $T/variants
 [ -s $T/variants ] || bad "no variants found"
-{ echo model; cut -d' ' -f2 $T/variants | sort -u; } | sed 's/^/wellformed /' > $T/wf
+grep -E '^ \*   [A-Z_]+ .* keeps [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .* keeps ([a-z_]+)$/\2 \1 keeps/' > $T/kept
+[ -s $T/kept ] || bad "no variants that keep a lemma found"
+{ echo model; cat $T/variants $T/kept | cut -d' ' -f2 | sort -u; } | sed 's/^/wellformed /' > $T/wf
 
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
-# 3. each variant falsifies its lemma
+# 3. each variant with one defect falsifies its lemma,
+# 4. each variant that drops one of two lines keeps its lemma
 grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's/$/ model/' > $T/lemmas
 [ -s $T/lemmas ] || bad "no lemmas found"
-cat $T/wf $T/lemmas $T/variants > $T/jobs
+cat $T/wf $T/lemmas $T/variants $T/kept > $T/jobs
 xargs -P $J -L 1 sh "$0" one < $T/jobs | tee -a $T/all.out
 
 # every lemma that is not a run to be built is named by at least one variant
@@ -51,6 +57,6 @@ for l in $(cut -d' ' -f1 $T/lemmas); do
 done
 want=$(wc -l < $T/jobs | tr -d ' '); got=$(grep -c '^\(PASS\|FAIL\) ' $T/all.out)
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
-echo "checks: $(wc -l < $T/lemmas | tr -d ' ') lemmas, $(wc -l < $T/variants | tr -d ' ') variants, and the well-formedness of each"
+echo "checks: $(wc -l < $T/lemmas | tr -d ' ') lemmas, $(wc -l < $T/variants | tr -d ' ') variants that break a lemma, $(wc -l < $T/kept | tr -d ' ') that keep one, and the well-formedness of each"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
 echo "ALL PASS"

@@ -17,17 +17,20 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   signing key. At every start it takes a session key, a key pair of a key encapsulation mechanism,
   kept in volatile memory only, and a start number it has never used.
 - Every signed message begins with a label, the suite number, the group and the key of the signer.
+  The first announcement of a new device has, in place of the suite number and the group, what its
+  invitation names of them.
 - A session announcement is signed with the persistent key. It carries the session key, the start
   number and an addressee: nobody, or one session of one device together with a secret encapsulated
   to that session and the number above which the signer takes transfers of that device.
 - A device answers a session of a group member once, with an announcement addressed to it. It
   answers an announcement addressed to nobody or to its own session; an announcement addressed to
-  another session is not taken.
+  another session is not taken. A device makes no exchange with itself.
 - The key of the packets from one session to another is derived from the two encapsulated secrets,
   a label of the exchange, the suite number, the group and what the two addressed announcements
   say: both devices, both session keys, both start numbers and both numbers named. A packet is
   encrypted and authenticated with it; the authentication covers the kind of the packet and its
-  header.
+  header. A greeting, a data packet and a report are taken only under the key of an exchange of two
+  members; under the key of an introduction only the two packets of the introduction are.
 - A star decision is signed by the main host. A device takes a decision, or the word that there is
   none, only from a report: a packet of its own kind from a session of the main host of the main
   state the device holds.
@@ -45,8 +48,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 
 1. **Well-formedness.** The model and every variant pass the checks of the prover.
 2. **Lemmas.** Every lemma is verified. Two of them are runs the prover must build: an introduction
-   followed by packets both ways, and two members that learn a main state, exchange announcements,
-   pass a data packet and take a report with a star decision. Two are used by other lemmas: the
+   that ends with the application of the new device, and two members that learn a main state,
+   exchange announcements, pass a data packet and take a report with a star decision. Two are used by other lemmas: the
    secret encapsulated to a session and the secret of an invitation stay with their holders.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
@@ -57,6 +60,10 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    adversary than the counterexample needs. A run of the small world is a run of the variant, so
    the counterexample stands. Every lemma that states a property is named by at least one variant,
    so no lemma holds for a reason other than the rule it is there for.
+4. **Rules bound twice.** Where a rule has a second line behind it, the header lists the variants
+   that drop one of the two lines and the lemma each must keep; the prover must verify it, in the
+   same small world as the variant that drops both lines, which is in the list of 3. The two answers
+   are of one world: with one line dropped the lemma holds there, with both it does not.
 
 `JOBS` sets how many checks run at the same time, `CORES` the cores of one prover and `MEM` its
 largest heap; none changes an answer. The tools: Tamarin 1.12.0, and Maude 3.5.1, which Tamarin

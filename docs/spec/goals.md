@@ -73,7 +73,7 @@ Only the group owner approves the group state. A group member accepts a group st
 
 A permission is one-way, so permission for one group member to send to another does not give the other permission to send in response. The host has permission to send to every group member.
 
-A new device joins the group through bootstrapping with an invitation from the host. An invitation is valid for one device and for a limited time. Bootstrapping grants the device no permissions because only a group state that the group owner approves grants permissions.
+A new device is bootstrapped into the group with an invitation from the host. Only a group state that the group owner approves makes it a group member. An invitation is valid for one device and for a limited time. Bootstrapping grants the device no permissions because only a group state that the group owner approves grants permissions.
 
 A device in groups belonging to two group owners acts as two independent group members with no shared state.
 

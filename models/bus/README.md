@@ -21,7 +21,8 @@ same time; every check is a separate run of the solver on its own file, so it ch
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
    (`aux_...`) are auxiliary facts the induction needs.
 2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
-   build from the initial state.
+   build from the initial state. A long run may also state what holds part of the way; the solver
+   must then build a run that passes through such states, which shortens its search.
 3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
    impossible, and one of them is also claimed to exist, to see the search report it as absent.
 4. **Every step can be taken.** A step of a reachable run found in check 2 is taken in a reachable
@@ -59,6 +60,12 @@ cannot fail, or a rule no property needs would pass check 1 alone.
 
 mypyvy (https://github.com/wilcoxjay/mypyvy, commit cd80557) with Z3 (`pip install z3-solver
 typing_extensions networkx`). Run: `MYPYVY=/path/to/mypyvy sh check_bus.sh`.
+
+With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the proof is asked of a
+second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly
+passed by one solver would have to be wrongly passed by the other too. The runs of checks 2 to 6 are
+built by Z3 only. A solver that gives no answer on a run is reported as such, not as a run that
+does not exist.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. The solver may give no answer on a variant whose proof fails; check 6 then asks

@@ -5,6 +5,8 @@
 # JOBS is the number of checks run at the same time (default 1). Every check is a separate run of the
 # solver on its own file, so the order and the number of jobs do not change any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
+# CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
+# too, the same obligations, as a check of the answers of the first one.
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
 X="python3 $M/src/mypyvy.py trace --no-minimize-models"
@@ -34,12 +36,23 @@ one() {
   proof)   # 1. the proof
     $V bus.pyv > $T/proof.out 2>&1
     if tail -n 1 $T/proof.out | grep -q "all ok!"; then echo "PASS proof: $(grep -c '\.\.\. ok' $T/proof.out) obligations"; else echo "FAIL proof"; fi;;
+  proof2)   # 1. once more, every obligation asked of the second solver
+    PATH=$CVC4:$PATH $V --cvc4 bus.pyv > $T/proof2.out 2>&1
+    if tail -n 1 $T/proof2.out | grep -q "all ok!"; then echo "PASS proof, second solver ($($CVC4/cvc4 --version | head -n 1 | grep -o 'CVC4 version [0-9.]*')): $(grep -c '\.\.\. ok' $T/proof2.out) obligations"; else echo "FAIL proof, second solver"; fi;;
   reachable)   # 2. the expected situations are reachable
     i=$2; what=$(grep "^$i " $T/bus_traces.list | cut -d' ' -f2-)
-    if found $T/bus_traces_$i.pyv; then echo "$i $(cat $T/steps_$i)" >> $T/taken.list; echo "PASS reachable $i: $what"; else echo "FAIL not reachable $i: $what"; fi;;
+    case "$($X $T/bus_traces_$i.pyv 2>&1)" in
+      *"checked 1 traces and found 0 errors") echo "$i $(cat $T/steps_$i)" >> $T/taken.list; echo "PASS reachable $i: $what";;
+      *"trace declared sat but was unsat"*) echo "FAIL not reachable $i: $what";;
+      *) echo "FAIL no answer from the solver on reachable $i: $what";;
+    esac;;
   impossible)   # 3. the forbidden ones are not
     i=$2; what=$(grep "^$i " $T/bus_impossible.list | cut -d' ' -f2-)
-    if found $T/bus_impossible_$i.pyv; then echo "PASS impossible $i: $what"; else echo "FAIL possible $i: $what"; fi;;
+    case "$($X $T/bus_impossible_$i.pyv 2>&1)" in
+      *"checked 1 traces and found 0 errors") echo "PASS impossible $i: $what";;
+      *"trace declared unsat but was sat"*) echo "FAIL possible $i: $what";;
+      *) echo "FAIL no answer from the solver on impossible $i: $what";;
+    esac;;
   control)   # control of the search itself: the first forbidden run, claimed to exist, must be reported as absent
     sed 's/^unsat trace/sat trace/' $T/bus_impossible_1.pyv > $T/control.pyv
     if absent $T/control.pyv; then echo "PASS control: a run that does not exist is reported as absent"; else echo "FAIL control: the search accepts a run that does not exist"; fi;;
@@ -90,13 +103,14 @@ one() {
 if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; one "$@"; exit 0; fi
 
 # ---------- the whole check ----------
-T=$(mktemp -d); CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY
+T=$(mktemp -d); CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY CVC4
 bad() { echo "FAIL $1" | tee -a $T/all.out; }
 # a helper that fails, or a list that comes out empty, is a failure of the whole check
 made() { [ -s "$1" ] || bad "nothing to check in $1"; }
 # the checks of a list, JOBS at a time; each prints one line
 run() { xargs -P $J -L 1 sh "$0" one < "$1" | tee -a $T/all.out; }
 : > $T/all.out; : > $T/taken.list
+[ -z "$CVC4" ] || [ -x "$CVC4/cvc4" ] || bad "no cvc4 program in $CVC4"
 echo "file  $(sha256sum bus.pyv | cut -d' ' -f1)  bus.pyv"
 # the hash of the model itself: comments and blank lines do not count
 echo "model $(sed -e 's/#.*$//' -e 's/[[:space:]]*$//' bus.pyv | grep -v '^$' | sha256sum | cut -d' ' -f1)  bus.pyv without comments"
@@ -141,7 +155,7 @@ while read n p; do
 done < $T/swrun.list
 
 # checks 1 to 3 and the control
-{ echo proof; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first
+{ echo proof; [ -z "$CVC4" ] || echo proof2; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first
 run $T/first
 sort -n $T/taken.list > $T/taken.sorted
 

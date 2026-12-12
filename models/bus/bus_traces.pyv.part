@@ -172,6 +172,7 @@ sat trace {
   say_hello
   take_hello
   recv_g_der
+  assert exists K, L. acc_g_der(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_epoch(K), k_to(K)) & !host(k_epoch(K), k_from(K))
   host_star
   say_hello
   say_hello
@@ -179,6 +180,7 @@ sat trace {
   host_report_dec
   s_learn_dec
   s_learn_dec
+  assert exists K, L, S2. acc_g_der(K, L) & s_honest(S2) & s_closed(S2) & s_root(S2) = k_root(K) & s_epoch(S2) = k_epoch(K) & sknown(k_from(K), S2) & sknown(k_to(K), S2)
   host_star
   host_report_dec
   host_report_dec

@@ -26,22 +26,29 @@ found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 error
 absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 
 # ---------- one check: prints its line ----------
-lim() { if command -v timeout > /dev/null; then timeout 60 "$@"; else "$@"; fi; }
+lim() { if [ "$L" != 0 ] && command -v timeout > /dev/null; then timeout $L "$@"; else "$@"; fi; }
 breaks() {   # $1 = variant: does its proof fail? The whole step is asked first. If the solver gives no answer in
              # a minute, the properties are asked one at a time, a minute each, those that speak of the memory the
              # variant keeps first: one property that fails is enough, whatever the solver says of the others.
+             # What had no answer in its minute is asked again with ten minutes, and then with no limit on the
+             # time: the answer does not depend on how busy the machine is, and "no answer" is left only where
+             # the solver itself ends without one.
   tr=${1%%__*}; x=-; case "$1" in *__u_*) x=${1##*__u_};; esac
-  lim $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
-  if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
-  if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
-  : > $T/sw/$1.slow
-  for p in $(grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1); do
-    r=$(lim $V --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
-    if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
-    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.slow; fi
+  grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1 > $T/sw/$1.slow; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1 >> $T/sw/$1.slow
+  for L in 60 600 0; do
+    lim $V --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
+    if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
+    if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
+    : > $T/sw/$1.none
+    for p in $(cat $T/sw/$1.slow); do
+      r=$(lim $V --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
+      if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
+      if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi
+    done
+    if [ ! -s $T/sw/$1.none ]; then return 1; fi
+    cp $T/sw/$1.none $T/sw/$1.slow
   done
-  if [ -s $T/sw/$1.slow ]; then return 2; fi
-  return 1
+  return 2
 }
 one() {
   case "$1" in
@@ -97,7 +104,7 @@ one() {
       elif ! found $T/sw/broken_$n.pyv; then echo "FAIL single removal $n ($what): the run in which $p is false is not found"
       elif ! absent $T/swrun_$n.pyv; then echo "FAIL single removal $n ($what): the model itself has the run in which $p is false"
       else echo "PASS single removal $n ($what): proof fails (run in which $p is false found; the model has no such run)"; fi
-    elif [ $r = 2 ]; then echo "FAIL single removal $n ($what): no answer from the solver on $(tr '\n' ' ' < $T/sw/$n.slow)"
+    elif [ $r = 2 ]; then echo "FAIL single removal $n ($what): no answer from the solver on $(tr '\n' ' ' < $T/sw/$n.none)"
     elif [ $r = 0 ]; then
       if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else echo "FAIL single removal $n ($what): listed as allowed, but the proof fails"; fi
     else

@@ -75,7 +75,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    are of one world: with one line dropped the lemma holds there, with both it does not.
 
 `JOBS` sets how many checks run at the same time, `CORES` the cores of one prover and `MEM` its
-largest heap; none changes an answer. The tools: Tamarin 1.12.0, and Maude 3.5.1, which Tamarin
+largest heap; none changes an answer. A check that ends with no answer under `MEM` is asked again
+after the others, alone, with the heap `MEM2` (no limit when it is not set). The tools: Tamarin 1.12.0, and Maude 3.5.1, which Tamarin
 starts itself. The programs, the methods and the literature are listed in
 [`../README.md`](../README.md#tools-methods-and-references).
 

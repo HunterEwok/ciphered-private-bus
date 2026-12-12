@@ -6,7 +6,8 @@
 # One PASS/FAIL line per check, printed as the check ends; the last line is ALL PASS or SOME FAILED.
 # TAMARIN is a folder with tamarin-prover 1.12.0 and maude 3.5.1; it is put first on PATH.
 # JOBS is the number of checks run at the same time (default 1), CORES the cores of one prover (default 2),
-# MEM the largest heap of one prover (default: no limit; a prover that needs more ends with no answer, a FAIL).
+# MEM the largest heap of one prover (default: no limit). A check that ends with no answer under MEM is asked
+# again after the others, alone, with the heap MEM2 (default: no limit); no answer there is a FAIL.
 # Every check is a separate run of the prover, so the number of jobs does not change any answer.
 PATH=${TAMARIN:-/tmp/tam}:$PATH; LANG=C.UTF-8; export PATH LANG
 J=${JOBS:-1}
@@ -19,6 +20,7 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
   fi
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1
   r=$(grep -E "^  $l \(" $T/$v.$l.out | sed 's/^ *//')
+  if [ -z "$r" ] && [ -n "$MEM" ] && [ -z "$AGAIN" ]; then echo "$l $v $3" >> $T/again; return; fi
   if [ "$v" = model ]; then
     case "$r" in *": verified"*) echo "PASS lemma $r";; *) echo "FAIL lemma $l: ${r:-no answer}";; esac
   elif [ "$3" = keeps ]; then
@@ -29,7 +31,7 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
 }
 if [ "$1" = one ]; then T=$CHECK_KEYS_DIR; shift; one "$@"; exit 0; fi
 
-T=$(mktemp -d); CHECK_KEYS_DIR=$T; export CHECK_KEYS_DIR CORES MEM
+T=$(mktemp -d); CHECK_KEYS_DIR=$T; export CHECK_KEYS_DIR CORES MEM; unset AGAIN
 bad() { echo "FAIL $1" | tee -a $T/all.out; }
 : > $T/all.out
 echo "file  $(sha256sum keys.spthy | cut -d' ' -f1)  keys.spthy"
@@ -49,6 +51,12 @@ grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's
 [ -s $T/lemmas ] || bad "no lemmas found"
 cat $T/wf $T/lemmas $T/variants $T/kept > $T/jobs
 xargs -P $J -L 1 sh "$0" one < $T/jobs | tee -a $T/all.out
+# the checks with no answer under MEM, one at a time with the heap MEM2
+if [ -s $T/again ]; then
+  echo "asked again alone with a larger heap: $(wc -l < $T/again | tr -d ' '): $(cut -d' ' -f1,2 $T/again | tr '\n' ';')"
+  AGAIN=1; MEM=$MEM2; export AGAIN MEM
+  xargs -P 1 -L 1 sh "$0" one < $T/again | tee -a $T/all.out
+fi
 
 # every lemma that is not a run to be built is named by at least one variant
 for l in $(cut -d' ' -f1 $T/lemmas); do

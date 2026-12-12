@@ -34,9 +34,11 @@
  *    a data packet and a report are taken only under the key of an exchange of two members; under
  *    the key of an introduction nothing is taken but the two packets of the introduction
  *    (RFC 8446, 7.3: each kind of record has its own secret).
- *  - A star decision is signed by the main host of its main state. A device takes a decision, or
- *    the word that there is none, only from a report: a packet of its own kind from a session of
- *    the main host of the main state the device holds to the session of the device.
+ *  - The main host of a main state signs a numbered list of its star decisions as a whole: the
+ *    main state, the number of the list, and for every star the decision about it or the word
+ *    that there is none. A device takes a decision, or the word that there is none, only from a
+ *    report: a packet of its own kind from a session of the main host of the main state the device
+ *    holds to the session of the device, carrying the signed list.
  *  - An introduction. The new device announces its session with the number of the invitation and
  *    a tag made from the invitation secret; the host answers only a candidate whose tag is right.
  *    The two then exchange addressed announcements that carry the number of the invitation, and
@@ -88,6 +90,14 @@
  *  - The new device may take the host's packet of an introduction again and answer it again; the
  *    host files one application.
  *  - In a star decision the star and its host are public names, not keys of devices.
+ *  - A list is modelled one entry at a time, each entry signed with the main state and the number
+ *    of its list. Which stars a list holds, that the main host signs no two lists under one number,
+ *    and that a device takes no list numbered below the last one it took, are left to the state
+ *    model.
+ *  - A device that sees two announcements of one device with one start number and two session
+ *    keys keeps both and tells its application, and that device stops until the owner introduces
+ *    it again with a new key: these reactions are left to the state model; here the lemma
+ *    copied_key_evidence shows that the sign is never seen without a capture.
  *  - A ciphertext made for a session key opens to its secret with that key and to nothing else.
  *  - `Found`: the device on which the owner creates the group learns the owner's key directly;
  *    that step is trusted.
@@ -112,12 +122,15 @@
  *   CLOSING_UNSIGNED      the closing is taken without the owner's signature    -> closing_authentic
  *   STAR_ANY_MEMBER       a star decision signed by any member is taken         -> star_authentic
  *   STAR_UNSIGNED         a star decision is taken without a signature          -> star_authentic
+ *   NONE_UNSIGNED         the word "no decision" is taken without a signature   -> list_authentic
+ *   LIST_NUMBER_OPEN      the signature on a list does not cover its number     -> list_authentic
  *   REPORT_OPEN           a report is taken in the clear, with no exchange      -> report_authentic
  *   REPORT_ANY_SENDER     a report is taken from the session of any member      -> report_from_main_host
  *   HELLO_UNSIGNED        no signature of a group announcement is checked       -> session_announced
  *   HELLO_UNSIGNED        the same defect, seen from the encapsulated secret    -> session_secret
  *   HELLO_UNSIGNED        the same defect, seen from the body of a packet       -> packet_secret
  *   HELLO_OPEN_NUMBER     the signature does not cover the start number         -> session_announced
+ *   START_REUSE           a device uses a start number twice                    -> copied_key_evidence
  *   HELLO_OPEN_ADDRESSEE  the signature does not cover the addressee            -> announcement_agreement
  *   ONE_SECRET            the packet key uses the sender's secret only          -> packet_authentic
  *   HEADER_OPEN           the packet authentication leaves out the header       -> packet_authentic
@@ -225,6 +238,14 @@ macros: beside(m) = m
 macros: beside(m) = 'nothing'
 #endif
 
+// What the main host signs of a list of its star decisions: its main state, the list number l, and
+// for one star the decision about it or the word that there is none.
+#ifdef LIST_NUMBER_OPEN
+macros: entry(s, O, H, e, l, root, what) = <'list', s, O, H, e, root, what>
+#else
+macros: entry(s, O, H, e, l, root, what) = <'list', s, O, H, e, l, root, what>
+#endif
+
 // The number of an invitation.
 #ifdef INTRO_NUMBER_SECRET
 macros: number(inv) = inv
@@ -245,7 +266,8 @@ restriction Once:
 
 // The check of the owner's signature on a main state and on a closing, of the signature on an
 // announcement of a member, of the signatures of a candidate and of the signature of the host in
-// an introduction, and of the signature on a star decision. A variant drops a check by dropping its restriction.
+// an introduction, and of the signature on an entry of a list of star decisions. A variant drops a check by
+// dropping its restriction.
 restriction LineSigned:
   "All x y #i. EqState(x, y) @ i ==> x = y"
 #ifdef not CLOSING_UNSIGNED
@@ -271,6 +293,10 @@ restriction HostSigned:
 #ifdef not STAR_UNSIGNED
 restriction StarSigned:
   "All x y #i. EqStar(x, y) @ i ==> x = y"
+#endif
+#ifdef not NONE_UNSIGNED
+restriction NoneSigned:
+  "All x y #i. EqNone(x, y) @ i ==> x = y"
 #endif
 
 // A device makes no exchange with itself: it answers and takes the announcements of other devices
@@ -322,35 +348,35 @@ restriction NamedGroup:
 // owner whose key is not revealed and members that are devices; a variant keeps the capture of a
 // persistent key or of a session, the leak of an invitation and an invitation that leaves a name
 // out only where its counterexample needs it.
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED
+#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | START_REUSE | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED
 restriction NoIntroduction:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef STAR_UNSIGNED | REPORT_OPEN | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE
+#ifdef STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -436,11 +462,19 @@ rule LearnClosing:
 
 /* -------------------------------------------------------------------- sessions */
 
-// A start: a new session key and a start number the device has not used.
+// A start: a new session key and a start number the device has not used. The variant uses a
+// start number again.
+#ifdef START_REUSE
+rule Start:
+    [ !Ltk(D, ltk), Fr(~sk) ]
+  --[ Start(D, pk(~sk)), StartNo(D, pk(~sk), $c), Use(~sk) ]->
+    [ !Sess(D, ~sk, $c) ]
+#else
 rule Start:
     [ !Ltk(D, ltk), Fr(~sk) ]
   --[ Start(D, pk(~sk)), StartNo(D, pk(~sk), $c), Once(<'start', D, $c>), Use(~sk) ]->
     [ !Sess(D, ~sk, $c) ]
+#endif
 
 // A member announces its session to nobody in particular.
 rule Announce:
@@ -549,96 +583,102 @@ rule ReceiveData:
 
 /* ------------------------------------------------- star decisions and reports */
 
-// The main host of a main state makes a decision about the star `root` and signs it. What a
-// decision says is public values: the name of the star, a number, the name of a host, a mark.
-rule Decide:
-  let sig = sign(<'star', s, O, H, e, $root, $n, $host, $closed>, ltk)
+// The main host of a main state keeps a numbered list of its star decisions, signed as a whole. A
+// list is modelled one entry at a time: an entry names the main state, the list number and one
+// star, with the decision about it or the word that there is none, and is signed with all of that.
+// Which stars a list holds, and which of two lists is the newer, are left to the state model.
+// What a decision says is public values: the name of the star, a number, the name of a host, a
+// mark.
+rule ListDecision:
+  let what = <'decision', $n, $host, $closed>
+      sig  = sign(entry(s, O, H, e, $l, $root, what), ltk)
   in
     [ !Peer(H, O, s, e, H, D), !Ltk(H, ltk) ]
-  --[ Decided(H, O, e, $root, $n, $host, $closed) ]->
-    [ !Decision(H, O, s, e, $root, $n, $host, $closed, sig), Out(sig) ]
+  --[ Decided(H, O, e, $root, $n, $host, $closed), Listed(H, O, e, $l, $root, what) ]->
+    [ !Entry(H, O, s, e, $l, $root, what, sig), Out(sig) ]
 
-// A report: the main host tells one session of a device its decision about a star, or that it has
-// none. The header names the main state and the star.
+rule ListNone:
+  let sig = sign(entry(s, O, H, e, $l, $root, 'nodecision'), ltk)
+  in
+    [ !Peer(H, O, s, e, H, D), !Ltk(H, ltk) ]
+  --[ Listed(H, O, e, $l, $root, 'nodecision') ]->
+    [ !Entry(H, O, s, e, $l, $root, 'nodecision', sig), Out(sig) ]
+
+// A report: the main host gives one session of a device an entry of a list with its signature. The
+// header names the main state and the star.
 rule SendReport:
   let ekH  = pk(skH)
       hdr  = <e, root, H, ekH, A, ekA, $t, $q>
-      body = <'decision', n, host, closed, sig>
       k    = key(exch(x), s, O, mine, theirs, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, O), !Got(H, skH, A, ekA, theirs, cA),
-      !Decision(H, O, s, e, root, n, host, closed, sig) ]
-  --[ Use(skH), Reported(H, ekH, A, ekA, O, e, root, <'decision', n, host, closed>) ]->
-    [ Out(packet('report', hdr, body, k)) ]
-
-rule SendNoDecision:
-  let ekH  = pk(skH)
-      hdr  = <e, $root, H, ekH, A, ekA, $t, $q>
-      k    = key(exch(x), s, O, mine, theirs, H, ekH, cH, A, ekA, cA)
-  in
-    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, O), !Got(H, skH, A, ekA, theirs, cA),
-      !Peer(H, O, s, e, H, D) ]
-  --[ Use(skH), Reported(H, ekH, A, ekA, O, e, $root, 'nodecision') ]->
-    [ Out(packet('report', hdr, 'nodecision', k)) ]
+      !Entry(H, O, s, e, l, root, what, sig) ]
+  --[ Use(skH), Reported(H, ekH, A, ekA, O, e, root, <'list', l, what>) ]->
+    [ Out(packet('report', hdr, <'list', l, what, sig>, k)) ]
 
 // A device takes a report from a session of the main host of a main state it holds, addressed to
-// its own session, and checks the signature of the main host on the decision.
+// its own session, and checks the signature of the main host on the entry: on a decision, and on
+// the word that there is none.
 #ifdef STAR_ANY_MEMBER
 rule ReceiveReport:
   let ekA  = pk(skA)
       hdr  = <e, root, H, ekH, A, ekA, t, q>
-      body = <'decision', n, host, closed, sig>
+      what = <'decision', n, host, closed>
       k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, what, sig>, k)) ]
   --[ Use(skA),
-      EqStar(verify(sig, <'star', s, O, D, e, root, n, host, closed>, D), true),
+      EqStar(verify(sig, entry(s, O, D, e, l, root, what), D), true),
       LearnedStar(A, O, e, H, root, n, host, closed),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'decision', n, host, closed>) ]->
+      ListTaken(A, O, e, H, l, root, what),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, what>) ]->
     [ ]
 #endif
 #ifdef REPORT_OPEN
 rule ReceiveReport:
   let ekA  = pk(skA)
       hdr  = <e, root, H, ekH, A, ekA, t, q>
-      body = <'decision', n, host, closed, sig>
+      what = <'decision', n, host, closed>
   in
-    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, body>) ]
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, <'list', l, what, sig>>) ]
   --[ Use(skA),
-      EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
+      EqStar(verify(sig, entry(s, O, H, e, l, root, what), H), true),
       LearnedStar(A, O, e, H, root, n, host, closed),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'decision', n, host, closed>) ]->
+      ListTaken(A, O, e, H, l, root, what),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, what>) ]->
     [ ]
 #endif
 #ifdef REPORT_ANY_SENDER
 rule ReceiveReport:
   let ekA  = pk(skA)
       hdr  = <e, root, M, ekM, A, ekA, t, q>
-      body = <'decision', n, host, closed, sig>
+      what = <'decision', n, host, closed>
       k    = key(exch(x), s, O, theirs, mine, M, ekM, cM, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, O), !Got(A, skA, M, ekM, theirs, cM),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, what, sig>, k)) ]
   --[ Use(skA),
-      EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
+      EqStar(verify(sig, entry(s, O, H, e, l, root, what), H), true),
       LearnedStar(A, O, e, H, root, n, host, closed),
-      ReportTaken(A, ekA, M, ekM, O, e, root, <'decision', n, host, closed>) ]->
+      ListTaken(A, O, e, H, l, root, what),
+      ReportTaken(A, ekA, M, ekM, O, e, root, <'list', l, what>) ]->
     [ ]
 #endif
 #ifdef not STAR_ANY_MEMBER & not REPORT_OPEN & not REPORT_ANY_SENDER
 rule ReceiveReport:
   let ekA  = pk(skA)
       hdr  = <e, root, H, ekH, A, ekA, t, q>
-      body = <'decision', n, host, closed, sig>
+      what = <'decision', n, host, closed>
       k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, body, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, what, sig>, k)) ]
   --[ Use(skA),
-      EqStar(verify(sig, <'star', s, O, H, e, root, n, host, closed>, H), true),
+      EqStar(verify(sig, entry(s, O, H, e, l, root, what), H), true),
       LearnedStar(A, O, e, H, root, n, host, closed),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'decision', n, host, closed>) ]->
+      ListTaken(A, O, e, H, l, root, what),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, what>) ]->
     [ ]
 #endif
 
@@ -647,8 +687,11 @@ rule ReceiveNoDecision:
   let ekA  = pk(skA)
       hdr  = <e, root, H, ekH, A, ekA, t, q>
   in
-    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, 'nodecision'>) ]
-  --[ Use(skA), ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') ]->
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, <'list', l, 'nodecision', sig>>) ]
+  --[ Use(skA),
+      EqNone(verify(sig, entry(s, O, H, e, l, root, 'nodecision'), H), true),
+      ListTaken(A, O, e, H, l, root, 'nodecision'),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) ]->
     [ ]
 #else
 rule ReceiveNoDecision:
@@ -657,8 +700,11 @@ rule ReceiveNoDecision:
       k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, 'nodecision', k)) ]
-  --[ Use(skA), ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') ]->
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, 'nodecision', sig>, k)) ]
+  --[ Use(skA),
+      EqNone(verify(sig, entry(s, O, H, e, l, root, 'nodecision'), H), true),
+      ListTaken(A, O, e, H, l, root, 'nodecision'),
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) ]->
     [ ]
 #endif
 
@@ -873,7 +919,7 @@ prio:
 prio:
   regex "!KU\( senc\("
 prio:
-  regex "!Decision\("
+  regex "!Entry\("
 prio:
   regex "!KU\( ~ss"
 prio:
@@ -1023,12 +1069,12 @@ lemma executable_introduction: exists-trace
 // Two members learn a main state and exchange announcements; one of them is the main host. The
 // other takes a data packet and a report with a star decision from it. No introduction.
 lemma executable_group: exists-trace
-  "Ex O e H ekH B ekB r t q m ssB ssH c root n host closed #a #b #b2 #b3 #c1 #d.
+  "Ex O e H ekH B ekB r t q m ssB ssH c l root n host closed #a #b #b2 #b3 #c1 #d.
       Learned(B, O, e, H, H) @ a & not (B = H)
     & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB) @ b
     & Answered(H, ekH, B, ekB, ssH) @ b2 & Accepted(B, ekB, H, ekH, ssH) @ b3
     & Received(O, 'data', <e, r, H, ekH, B, ekB, t, q>, m) @ c1
-    & ReportTaken(B, ekB, H, ekH, O, e, root, <'decision', n, host, closed>) @ d
+    & ReportTaken(B, ekB, H, ekH, O, e, root, <'list', l, <'decision', n, host, closed>>) @ d
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O2 #x. RevealOwner(O2) @ x)
@@ -1050,7 +1096,7 @@ lemma closing_authentic:
       (Ex #j. ApprovedClosing(O, e) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 
-// Assumption 2, first half: a star decision is made only by the main host of its main state. A
+// Assumption 2, first part: a star decision is made only by the main host of its main state. A
 // captured session of the main host does not make one.
 // The variant STAR_ANY_MEMBER is searched in the default order of the prover.
 #ifdef STAR_ANY_MEMBER
@@ -1065,17 +1111,26 @@ lemma star_authentic [heuristic={signatures}]:
     | (Ex #r. Captured(H) @ r & #r < #i)"
 #endif
 
+// Assumption 2, second part: an entry of a list, a decision or the word that there is none, is
+// taken under a list number only as the main host of its main state signed it under that number. A
+// captured session of the main host does not make one.
+// The variants NONE_UNSIGNED and LIST_NUMBER_OPEN are searched in the default order of the prover.
+#ifdef NONE_UNSIGNED | LIST_NUMBER_OPEN
+lemma list_authentic:
+  "All A O e H l root what #i #d. ListTaken(A, O, e, H, l, root, what) @ i & Device(H) @ d ==>
+      (Ex #j. Listed(H, O, e, l, root, what) @ j & #j < #i)
+    | (Ex #r. Captured(H) @ r & #r < #i)"
+#else
+lemma list_authentic [heuristic={signatures}]:
+  "All A O e H l root what #i #d. ListTaken(A, O, e, H, l, root, what) @ i & Device(H) @ d ==>
+      (Ex #j. Listed(H, O, e, l, root, what) @ j & #j < #i)
+    | (Ex #r. Captured(H) @ r & #r < #i)"
+#endif
+
 // A device makes no exchange with itself.
 lemma no_self_exchange:
   "(All A ekA B ekB ss #i. Answered(A, ekA, B, ekB, ss) @ i ==> not (A = B))
  & (All A ekA B ekB ss #i. Accepted(A, ekA, B, ekB, ss) @ i ==> not (A = B))"
-
-// Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
-// or under a start number other than the one the device drew it with.
-lemma session_announced:
-  "All A B ekB c #i #d. Learn(A, B, ekB, c) @ i & Device(B) @ d ==>
-      (Ex #j. StartNo(B, ekB, c) @ j & #j < #i)
-    | (Ex #r. Captured(B) @ r & #r < #i)"
 
 // An announcement addressed to a session, with its secret, is the one its signer
 // made. This holds for the announcements of two members and for those of an introduction.
@@ -1135,7 +1190,7 @@ lemma packet_secret [heuristic={sessions}]:
     | (Ex #x. CapturedSess(B, ekB) @ x)
     | ((Ex #x. Captured(B) @ x & #x < #i) & not (Ex #s. Start(B, ekB) @ s))"
 
-// Assumption 2, second half: a report taken by a session of a device as "from session ekH of H"
+// Assumption 2, third part: a report taken by a session of a device as "from session ekH of H"
 // was made by that session for the session of the device, about the same main state and star and
 // with the same content. The exceptions are those of a packet.
 lemma report_authentic [heuristic={packets}]:
@@ -1276,6 +1331,25 @@ lemma exception_star_captured_host: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
+lemma exception_list_captured_host: exists-trace
+  "Ex A ekA O e H ekH l root ssA ssX #i #d #r #l1 #a1 #a2.
+      ListTaken(A, O, e, H, l, root, 'nodecision') @ i & Device(H) @ d & Captured(H) @ r & #r < #i & not (A = H)
+    & Learned(A, O, e, H, H) @ l1
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Accepted(A, ekA, H, ekH, ssX) @ a2
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a2)
+    & not (Ex ek #x. Start(H, ek) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & (All D #x. Captured(D) @ x ==> D = H)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 l2 r2 w2 #x. Listed(H2, O2, e2, l2, r2, w2) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
 lemma exception_session_announced_captured: exists-trace
   "Ex A ekA B ekB c ss #i #d #r. Learn(A, B, ekB, c) @ i & Answered(A, ekA, B, ekB, ss) @ i
     & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
@@ -1283,6 +1357,15 @@ lemma exception_session_announced_captured: exists-trace
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+
+lemma exception_copied_key: exists-trace
+  "Ex A ekA B ek1 ek2 c ss1 ss2 #i #j #d #r. Learn(A, B, ek1, c) @ i & Answered(A, ekA, B, ek1, ss1) @ i
+    & Learn(A, B, ek2, c) @ j & Answered(A, ekA, B, ek2, ss2) @ j & not (ek1 = ek2)
+    & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
+    & not (Ex ek #x. Start(B, ek) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek3 ek4 #x #y. Start(D, ek3) @ x & Start(D, ek4) @ y ==> #x = #y)"
 
 lemma exception_announcement_captured: exists-trace
   "Ex A ekA B ekB ss #i #d #r. Accepted(A, ekA, B, ekB, ss) @ i & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
@@ -1415,8 +1498,10 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_report_sender_session: exists-trace
-  "Ex A ekA H ekH O e root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3.
-      ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') @ i & Device(H) @ d & not (A = H)
+  "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) @ i & Device(H) @ d & not (A = H)
+    & Listed(H, O, e, l, root, 'nodecision') @ e1
+    & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
     & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(A, ekA, H, ekH, ssH) @ a3
@@ -1435,8 +1520,10 @@ lemma exception_report_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_report_receiver_session: exists-trace
-  "Ex A ekA H ekH O e root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3.
-      ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') @ i & Device(H) @ d & not (A = H)
+  "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) @ i & Device(H) @ d & not (A = H)
+    & Listed(H, O, e, l, root, 'nodecision') @ e1
+    & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
     & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(A, ekA, H, ekH, ssH) @ a3
@@ -1553,5 +1640,28 @@ lemma exception_key_holder_captured: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+
+// Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
+// or under a start number other than the one the device drew it with.
+// The lemma below uses this one. A variant whose defect falsifies it states it without `reuse`.
+#ifdef HELLO_UNSIGNED | HELLO_OPEN_NUMBER
+lemma session_announced:
+  "All A B ekB c #i #d. Learn(A, B, ekB, c) @ i & Device(B) @ d ==>
+      (Ex #j. StartNo(B, ekB, c) @ j & #j < #i)
+    | (Ex #r. Captured(B) @ r & #r < #i)"
+#else
+lemma session_announced [reuse]:
+  "All A B ekB c #i #d. Learn(A, B, ekB, c) @ i & Device(B) @ d ==>
+      (Ex #j. StartNo(B, ekB, c) @ j & #j < #i)
+    | (Ex #r. Captured(B) @ r & #r < #i)"
+#endif
+
+// Two announcements of one device with one start number and two session keys show that the
+// persistent key of the device is in other hands: a device that sees them keeps both and tells its
+// application, and the device itself stops until the owner introduces it again with a new key.
+lemma copied_key_evidence:
+  "All A1 A2 B ek1 ek2 c #i #j #d. Learn(A1, B, ek1, c) @ i & Learn(A2, B, ek2, c) @ j & Device(B) @ d
+      & not (ek1 = ek2) ==>
+      (Ex #r. Captured(B) @ r & #r < #i) | (Ex #r. Captured(B) @ r & #r < #j)"
 
 end

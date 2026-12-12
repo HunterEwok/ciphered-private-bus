@@ -1,9 +1,9 @@
 # The keys and messages of the bus
 
 `keys.spthy` is the symbolic model (Tamarin) of what proves the origin of the messages of the bus:
-the owner's approval of a main state and of the closing of the group, a star decision and a report
-of the main host, a session announcement, a packet of a transfer, and the introduction of a new
-device to a group by an invitation.
+the owner's approval of a main state and of the closing of the group, a list of star decisions and
+a report of the main host, a session announcement, a packet of a transfer, and the introduction of
+a new device to a group by an invitation.
 `../bus/bus.pyv` is the model of the bus itself; it takes these facts as assumptions on the
 environment (assumptions 1, 2, 3, 5 and 9 in its header). Here they are lemmas.
 
@@ -31,9 +31,14 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   encrypted and authenticated with it; the authentication covers the kind of the packet and its
   header. A greeting, a data packet and a report are taken only under the key of an exchange of two
   members; under the key of an introduction only the two packets of the introduction are.
-- A star decision is signed by the main host. A device takes a decision, or the word that there is
-  none, only from a report: a packet of its own kind from a session of the main host of the main
-  state the device holds.
+- The main host signs a numbered list of its star decisions as a whole: the main state, the number
+  of the list, and for every star the decision about it or the word that there is none. A device
+  takes a decision, or the word that there is none, only from a report: a packet of its own kind
+  from a session of the main host of the main state the device holds, carrying the signed list.
+  The model takes a list one entry at a time, each entry signed with the main state and the number
+  of its list; which list is the newer is in `../bus/bus.pyv`.
+- Two announcements of one device with one start number and two session keys are seen only after
+  its persistent key is captured; a device that sees them tells its application.
 - In an introduction the new device announces its session with the number of the invitation and a
   tag made from the invitation secret, and the host answers only a candidate whose tag is right.
   The two exchange addressed announcements, and the invitation secret is added to the key. The host
@@ -49,8 +54,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 1. **Well-formedness.** The model and every variant pass the checks of the prover.
 2. **Lemmas.** Every lemma is verified. Two of them are runs the prover must build: an introduction
    that ends with the application of the new device, and two members that learn a main state,
-   exchange announcements, pass a data packet and take a report with a star decision. Two are used by other lemmas: the
-   secret encapsulated to a session and the secret of an invitation stay with their holders.
+   exchange announcements, pass a data packet and take a report with a star decision. Three are used
+   by other lemmas: the secret encapsulated to a session and the secret of an invitation stay with
+   their holders, and a session of an uncaptured device is announced only by that device.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma: an exception no run reaches would make the lemma say less than it seems to.

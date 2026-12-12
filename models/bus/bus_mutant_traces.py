@@ -13,8 +13,9 @@ T = [
   say_hello
   take_hello
   compromise
-  adv_report_dec
-  s_learn_dec
+  adv_list
+  adv_report
+  take_list
   assert exists D, S. sknown(D, S) & !bad(D) & !s_legit(S)
 }"""),
  # a captured device that is not the main host makes star decisions while the main host is honest
@@ -26,16 +27,18 @@ T = [
   take_hello
   compromise
   adv_star
-  adv_report_dec
-  s_learn_dec
+  adv_list
+  adv_report
+  take_list
   adv_send_g
   adv_hello
   take_hello
   recv_g_dec
   assert exists K, L, S, H. acc_g_dec(K, L, S) & host(k_epoch(K), H) & !bad(H) & !s_honest(S)
 }"""),
- # "no decision" taken without a report: after a restart a device accepts in a star the honest main host closed
- ('no_report_none', 'recv_no_star_rollback', """sat trace {
+ # a list taken without a report: after a restart a device takes a list the main host never signed, with no
+ # decision on a star the honest main host closed, and accepts in that star
+ ('no_report', 'recv_no_star_rollback', """sat trace {
   owner_decide
   join
   join
@@ -45,11 +48,12 @@ T = [
   say_hello
   say_hello
   take_hello
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
   restart
   take_hello
-  s_learn_none
+  take_list
   compromise
   adv_send_g
   adv_hello
@@ -68,8 +72,9 @@ T = [
   say_hello
   say_hello
   take_hello
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
   restart
   compromise
   adv_send_g
@@ -133,8 +138,9 @@ T = [
   take_hello
   compromise
   adv_star
-  adv_report_dec
-  s_learn_dec
+  adv_list
+  adv_report
+  take_list
   adv_send_g
   adv_hello
   take_hello
@@ -160,32 +166,6 @@ T = [
   recv_g_der
   assert dup
 }"""),
- # a session number is named before the device draws it: "no decision", reported before the main host closed the
- # star, is accepted after a restart into that session
- ('hello_predicted', 'recv_no_star_rollback', """sat trace {
-  owner_decide
-  join
-  join
-  learn
-  learn
-  adv_hello
-  host_report_none
-  host_star
-  say_hello
-  say_hello
-  take_hello
-  host_report_dec
-  s_learn_dec
-  restart
-  take_hello
-  s_learn_none
-  compromise
-  adv_send_g
-  adv_hello
-  take_hello
-  recv_g_der
-  assert roll_r
-}"""),
  # a receiver that does not look at the rights of the star's root: the data follow the greeting
  ('recv_dec_no_right', 'human_d_dec', """sat trace {
   owner_decide
@@ -210,8 +190,9 @@ T = [
   adv_star
   adv_hello
   take_hello
-  adv_report_dec
-  s_learn_dec
+  adv_list
+  adv_report
+  take_list
   adv_send_g
   recv_g_dec
   adv_send_d
@@ -324,16 +305,60 @@ T = [
   say_hello
   say_hello
   take_hello
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
   restart
   host_star
   restart
   say_hello
   say_hello
   take_hello
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
+  assert exists D, S, N, H. sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) & ever_n(D, s_root(S), N) & !le_n(N, s_n(S))
+}"""),
+ # the main host puts an older decision on a star into a newer list: a device that took the newer decision
+ # takes the older one back
+ ('host_lists_old', 'star_no_rollback', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_star
+  host_star
+  say_hello
+  say_hello
+  take_hello
+  host_list
+  host_report
+  take_list
+  host_list
+  host_report
+  take_list
+  assert exists D, S, N, H. sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) & ever_n(D, s_root(S), N) & !le_n(N, s_n(S))
+}"""),
+ # the main host signs two lists under one number: a device that took the list with the newer decision takes
+ # the one with the older decision
+ ('list_number_reuse', 'star_no_rollback', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_star
+  say_hello
+  say_hello
+  take_hello
+  host_list
+  host_star
+  host_list
+  host_report
+  take_list
+  host_report
+  take_list
   assert exists D, S, N, H. sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) & ever_n(D, s_root(S), N) & !le_n(N, s_n(S))
 }"""),
  # the receiver loses an open transfer and its floor stays: the greeting is accepted again

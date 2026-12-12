@@ -32,19 +32,25 @@ MUTS = {
   # star decisions
   'keep_stars': ('star_only_by_key', [("  (new(sknown(D, S)) <-> sknown(D, S) & D != d) &\n  (new(held_n(D, R)) = if D = d then zero_n else held_n(D, R)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) & D != d) &\n  (new(conf(D, R)) <-> conf(D, R) | D = d) &\n",
                                       "  (new(sknown(D, S)) <-> sknown(D, S)) &\n  (new(held_n(D, R)) = held_n(D, R)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) & D != d) &\n  (new(conf(D, R)) <-> conf(D, R) | D = d) &\n", 1)]),
-  'other_state': ('star_only_by_key', [("  s_epoch(s) = known(d) & !host(known(d), s_root(s)) &\n", "  !host(known(d), s_root(s)) &\n", 1)]),
+  'other_state': ('star_only_by_key', [("  rep_list(d, boot(d), m, l) & !bad(d) & l_epoch(l) = known(d) & le_l(", "  rep_list(d, boot(d), m, l) & !bad(d) & le_l(", 1)]),
   'host_any_decision': ('decision_shape', [(SHAPE, "", 1)]),
   'host_names_itself': ('decision_shape', [(SHAPE, "  member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s))) &\n", 1)]),
   'host_names_outsider': ('decision_shape', [(SHAPE, "  member(known(h), s_root(s)) & (s_closed(s) | s_host(s) != h) &\n", 1)]),
-  'forge': ('star_only_by_key', [("  s_legit(s) & host(s_epoch(s), h) & bad(h) & !gone(h, m) &\n", "  bad(h) &\n", 1)]),
-  'star_rollback': ('star_no_rollback', [("  !le_n(s_n(s), held_n(d, s_root(s))) &\n", "", 1)]),
+  'forge': ('star_only_by_key', [("  l_legit(l) & host(l_epoch(l), h) & bad(h) & !gone(h, m) &\n", "  bad(h) &\n", 1)]),
+  'list_rollback': ('list_no_rollback star_no_rollback', [(" & le_l(held_l(d), l_num(l)) &\n", " &\n", 1)]),
+  'restart_forgets_list': ('list_no_rollback', [(RESTART, RESTART.replace("gone, peer, has_peer, adopted", "gone, peer, has_peer, adopted, held_l") + "  new(held_l(d)) = zero_l & (forall D. D != d -> new(held_l(D)) = held_l(D)) &\n", 1)]),
+  'host_lists_old': ('star_no_rollback', [("  (forall S. l_has(l, S) <-> s_honest(S) & s_epoch(S) = known(h) & s_n(S) = top_n(known(h), s_root(S))) &\n  (forall R. l_nof(l, R) = top_n(known(h), R)) &\n",
+                                         "  (forall S. l_has(l, S) -> s_honest(S) & s_epoch(S) = known(h) & le_n(s_n(S), top_n(known(h), s_root(S)))) &\n  (forall R. le_n(l_nof(l, R), top_n(known(h), R))) &\n", 1)]),
+  'list_number_reuse': ('star_no_rollback', [("  !bad(h) & host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n", "  !bad(h) & host(known(h), h) & l_epoch(l) = known(h) &\n", 1)]),
   'host_not_itself': ('star_no_rollback', [("  (new(s_honest(S)) <-> s_honest(S) | S = s) &\n  (new(held_n(D, R)) = if D = h & R = s_root(s) then s_n(s) else held_n(D, R)) &\n  (new(sknown(D, S)) <-> sknown(D, S) & !(D = h & s_root(S) = s_root(s)) | D = h & S = s) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &\n  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s))\n",
                                             "  (new(s_honest(S)) <-> s_honest(S) | S = s) &\n  (new(held_n(D, R)) = held_n(D, R)) &\n  (new(sknown(D, S)) <-> sknown(D, S)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &\n  (new(conf(D, R)) <-> conf(D, R))\n", 1)]),
-  'old_report': ('fresh_star', [("transition s_learn_dec(d: dev, m: sess, s: sd)\n  modifies sknown, held_n, ever_n, conf, old_peer\n  rep_dec(d, boot(d), m, s) &",
-                                 "transition s_learn_dec(d: dev, m: sess, s: sd, n: sess)\n  modifies sknown, held_n, ever_n, conf, old_peer\n  rep_dec(d, n, m, s) &", 1)]),
-  'honest_host_any_star': ('human_g_dec human_d_dec', [("  s_legit(s) & host(s_epoch(s), h) & bad(h) & !gone(h, m) &\n", "  s_legit(s) &\n", 1), ("  host(s_epoch(s), h) & bad(h) &\n  (new(s_legit(S))", "  bad(h) &\n  (new(s_legit(S))", 1)]),
+  'old_report': ('fresh_star', [("transition take_list(d: dev, m: sess, l: lst)\n  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer\n  rep_list(d, boot(d), m, l) &",
+                                 "transition take_list(d: dev, m: sess, l: lst, n: sess)\n  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer\n  rep_list(d, n, m, l) &", 1)]),
+  'honest_host_any_star': ('human_g_dec human_d_dec', [("  l_legit(l) & host(l_epoch(l), h) & bad(h) & !gone(h, m) &\n", "  l_legit(l) &\n", 1),
+                                                       ("  host(l_epoch(l), h) & bad(h) &\n  (new(l_legit(B))", "  bad(h) &\n  (new(l_legit(B))", 1),
+                                                       ("  host(s_epoch(s), h) & bad(h) &\n  (new(s_legit(S))", "  bad(h) &\n  (new(s_legit(S))", 1)]),
   # no use of an older star state, also after a restart
-  'no_report_none': ('recv_no_star_rollback', [("  rep_none(d, boot(d), m, known(d), r) & !bad(d) &\n", "  !bad(d) &\n", 1)]),
+  'no_report': ('recv_no_star_rollback', [("  rep_list(d, boot(d), m, l) & !bad(d) &", "  !bad(d) &", 1)]),
   'restart_keeps_conf': ('recv_no_star_rollback', [("  modifies boot, used_s, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted\n", "  modifies boot, used_s, sknown, held_n, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted\n", 1),
                                                    ("  (new(conf(D, R)) <-> conf(D, R) & D != d) &\n", "", 1)]),
   'recv_unconfirmed': ('recv_no_star_rollback', [("  usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &\n", "  uses_der(k_to(k), k_root(k)) &\n", 2)]),
@@ -53,7 +59,6 @@ MUTS = {
   'send_ignores_decision': ('send_no_star_rollback', [("  usable(k_from(k), k_root(k)) & uses_der(k_from(k), k_root(k)) &\n", "  usable(k_from(k), k_root(k)) &\n", 2)]),
   'recv_old_decision': ('recv_no_star_rollback', [("  uses_dec(k_to(k), s) & s_root(s) = k_root(k) &\n", "  s_root(s) = k_root(k) &\n", 2)]),
   'send_old_decision': ('send_no_star_rollback', [("  uses_dec(k_from(k), s) & s_root(s) = k_root(k) &\n", "  s_root(s) = k_root(k) &\n", 2)]),
-  'hello_predicted': ('recv_no_star_rollback', [("  (bad(d) | used_s(d, s)) & (new(hello(D, S))", "  (new(hello(D, S))", 1)]),
   # accepting
   'recv_no_check_der': ('accept_g_der accept_d_der human_g_der human_d_der', [("  allowed_der(known(k_to(k)), k_root(k), k_from(k), k_to(k)) &\n", "", 2)]),
   'recv_dec_no_right': ('human_g_dec human_d_dec', recv_dec("e != zero & !closed_at(e) & f != t & member(e, f) & member(e, t) & member(e, s_root(s)) & t != s_root(s) & !s_closed(s) & s_epoch(s) = e & f = s_host(s) & !host(e, s_host(s))")),
@@ -86,11 +91,9 @@ MUTS = {
   'take_older_hello': ('peer_session', [("  !bad(d) & hello(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &\n", "  !bad(d) & hello(f, s) & d != f &\n", 1)]),
   'self_hello': ('no_own_session', [("  !bad(d) & hello(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &\n", "  !bad(d) & hello(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) &\n", 1)]),
   # a report of the main host is a packet of a session of the main host
-  'report_any_session': ('peer_session', [("  (exists H. host(known(d), H) & peer(d, H, m)) &\n", "", 2)]),
-  'old_session_report': ('ended_session_report_dec ended_session_report_none', [("  s_legit(s) & host(s_epoch(s), h) & bad(h) & !gone(h, m) &\n", "  s_legit(s) & host(s_epoch(s), h) & bad(h) &\n", 1),
-                                                                                ("  host(e, h) & bad(h) & !gone(h, m) &\n", "  host(e, h) & bad(h) &\n", 1)]),
-  'report_to_itself': ('no_own_report_dec no_own_report_none', [("  s_honest(s) & s_epoch(s) = known(h) & s_n(s) = top_n(known(h), s_root(s)) & d != h &\n", "  s_honest(s) & s_epoch(s) = known(h) & s_n(s) = top_n(known(h), s_root(s)) &\n", 1),
-                                                                ("  !bad(h) & host(known(h), h) & hello(d, n) & top_n(known(h), r) = zero_n & d != h &\n", "  !bad(h) & host(known(h), h) & hello(d, n) & top_n(known(h), r) = zero_n &\n", 1)]),
+  'report_any_session': ('peer_session', [("  (exists H. host(known(d), H) & peer(d, H, m)) &\n", "", 1)]),
+  'old_session_report': ('ended_session_report', [("  l_legit(l) & host(l_epoch(l), h) & bad(h) & !gone(h, m) &\n", "  l_legit(l) & host(l_epoch(l), h) & bad(h) &\n", 1)]),
+  'report_to_itself': ('no_own_report', [("hello(d, n) & d != h & l_honest(l)", "hello(d, n) & l_honest(l)", 1)]),
   # the one session of a receiver
   'to_older_session': ('receiver_session', [(TO, "", 4)]),
   # an assumption on the memory of a device lifted: the main host forgets its decisions at a restart (assumption 6);
@@ -129,8 +132,7 @@ for st in RECV:
     ALARMS[(st, 'this_state')] = 'no_state' if st.startswith('recv_g') else 'no_greeting'
     ALARMS[(st, 'at_most_once')] = 'two_lengths' if st.startswith('recv_g') else 'no_once'
     ALARMS[(st, 'peer_session')] = 'any_peer_session' if st.startswith('recv_g') else 'no_greeting'
-for st in ('s_learn_dec', 's_learn_none'):
-    ALARMS[(st, 'peer_session')] = 'report_any_session'
+ALARMS[('take_list', 'peer_session')] = 'report_any_session'
 if __name__ == '__main__':
     import re
     steps = re.findall(r'^transition (\w+)\(', src, re.M)

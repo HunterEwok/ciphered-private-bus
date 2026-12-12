@@ -31,8 +31,9 @@ sat trace {
   say_hello
   say_hello
   take_hello
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
   restart
   assert exists D, S, H. sknown(D, S) & !bad(D) & D != H & host(known(D), H) & !bad(H) & !hrep_dec(D, boot(D), S)
 }
@@ -65,8 +66,9 @@ sat trace {
   say_hello
   say_hello
   take_hello
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
   restart
   compromise
   adv_send_g

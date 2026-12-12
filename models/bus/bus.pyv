@@ -5,28 +5,32 @@
 # a device knows the main state. The main host holds the recovery key of every star except its own:
 # with it the main host closes a star, hands it to another host, or restores it. The main host sends
 # only in its own star, and that star holds the whole group.
-# A device keeps the number of the last accepted main state and a start counter across a restart;
-# everything else is tied to the session number, which is the value of the counter at that start.
+# A device keeps the number of the last accepted main state, the number of the last list of star decisions it
+# accepted in that state, and a start counter across a restart; everything else is tied to the session number,
+# which is the value of the counter at that start.
 #
 # Abstractions (assumptions on the environment):
 #  1. an approval of the owner cannot be forged; the owner never approves two main states under one number
 #     and never forgets its last number. The closing of the group has the greatest number, which no other
 #     main state takes: the owner may approve it in advance, and whoever holds it may make it public;
-#  2. a star decision for a main state, and a report of the main host ("this decision" or "no decision", for
-#     one device and one session), can be made only by the main host of that state, or by the adversary once
-#     that main host is captured. A report is a packet of a session of the main host in the sense of 9: it
-#     carries that session, and its origin is proved with the key of that session;
+#  2. a star decision for a main state, and a list of star decisions for a main state, can be made only by the
+#     main host of that state, or by the adversary once that main host is captured. A list is signed with the
+#     persistent key of the main host as a whole: its main state, its number, and for every star the decision
+#     in it or none. A report of the main host carries one list to one session of one device; it is a packet
+#     of a session of the main host in the sense of 9: it carries that session, and its origin is proved with
+#     the key of that session;
 #  3. a message "from d" can be made only by d, or by the adversary if d is captured; what proves the origin of
 #     a message covers every field of it, and a message of one kind is never taken for a message of another.
 #     A greeting or a data packet from d to t is proved with a key that d and t share, so t can make it too;
 #     only t takes it, and a captured device takes nothing here, so the model does not name that maker;
 #  4. the network belongs to the adversary: anything ever sent may reach anyone, any time, many times;
-#  5. the start counter of a device only goes up, so a device never draws the same session number twice; and
-#     nobody announces a session number of an uncaptured device before the device has drawn it (once it is
-#     drawn, anybody may announce it): the next number can be guessed, so the announcement of a session number
-#     is itself a message "from d" in the sense of 3. What a captured device makes may carry any session
-#     number, drawn or not: a packet of a captured sender, a report of a captured main host;
-#  6. the main host keeps its own star decisions and their numbers in persistent memory;
+#  5. the start counter of a device only goes up, so a device never draws the same session number twice. What a
+#     captured device makes may carry any session number, drawn or not: a packet of a captured sender, a report
+#     of a captured main host. An announcement of a session number is a message "from d" in the sense of 3, so
+#     nobody announces a session number of an uncaptured device before the device has drawn it; the model does
+#     not use this: the adversary here announces any session number of any device, and every property holds;
+#  6. the main host keeps its own star decisions, their numbers and the number of its last list in persistent
+#     memory, and signs no two lists under one number in one main state;
 #  7. a device that holds the number of a main state knows that whole state (main host, members, rights),
 #     also after a restart;
 #  8. within one session and one main state a device loses nothing it has not chosen to forget: the number of
@@ -54,16 +58,20 @@
 # RFC 9293, 3.5.1). A sender that holds no session of a receiver may name any: only the right one is accepted.
 # The last data packet of a transfer may carry an end mark; the mark is a field of the packet in the sense of 3.
 # A report of the main host is a message of its own kind, outside the transfers; a device takes it only from the
-# session of the main host it holds. The main host makes no report for itself and takes none: it reads its own
-# decisions from its persistent memory (6) by a step of its own (a party that accepts its own messages can be made
-# to answer itself: RFC 9257, 4.1). A captured device takes no step of its own: whatever it could still do, the
-# steps of the adversary do in its name.
+# session of the main host it holds. The list in it numbers its decisions as a whole: the main host signs a new
+# list, with the next number, whenever it wants its current decisions known; a device takes a list for its main
+# state numbered not below the last one it took in that state, also after a restart, and with it the state of
+# every star at once: the decision in it, or none (a certificate revocation list is a signed list of what is in
+# force, RFC 5280, 3.3, and carries "a monotonically increasing sequence number", 5.2.3). The main host makes no
+# report for itself and takes none: it reads its own decisions from its persistent memory (6) by a step of its
+# own (a party that accepts its own messages can be made to answer itself: RFC 9257, 4.1). A captured device takes
+# no step of its own: whatever it could still do, the steps of the adversary do in its name.
 # The model is wider than the bus in five places; each adds only refusals or memory, and every property is proved
 # with it: a device that never joined the group takes announcements; the main host answers any announced session,
 # also of a device outside the group, which holds no main state and takes nothing; a receiver may raise the floor
-# of packet numbers of a transfer it has not opened, also for a session it has not drawn; a report "no decision"
-# may be taken again, and taking it again changes nothing; a sender keeps the record of a transfer it opened to
-# an older session of a receiver, which no step uses again.
+# of packet numbers of a transfer it has not opened, also for a session it has not drawn; the main host may report
+# any list it signed for its main state, not only its last one; a sender keeps the record of a transfer it opened
+# to an older session of a receiver, which no step uses again.
 # Lines marked "ghost" are not memory of any device.
 
 sort dev
@@ -76,6 +84,8 @@ sort cnt     # rank of an accepted data packet in its transfer
 sort sd      # a star decision
 sort key     # a transfer: epoch, root, from, to, sender session, receiver session, transfer number
 sort mark    # what a data packet says of itself: the last one of its transfer, or not
+sort lst     # a list of star decisions signed by a main host
+sort lnum    # number of a list
 
 immutable relation le_e(epoch, epoch) @no_minimize
 axiom le_e(X, X)
@@ -101,6 +111,14 @@ axiom le_s(X, X)
 axiom le_s(X, Y) & le_s(Y, Z) -> le_s(X, Z)
 axiom le_s(X, Y) & le_s(Y, X) -> X = Y
 axiom le_s(X, Y) | le_s(Y, X)
+
+immutable relation le_l(lnum, lnum) @no_minimize
+axiom le_l(X, X)
+axiom le_l(X, Y) & le_l(Y, Z) -> le_l(X, Z)
+axiom le_l(X, Y) & le_l(Y, X) -> X = Y
+axiom le_l(X, Y) | le_l(Y, X)
+immutable constant zero_l: lnum
+axiom le_l(zero_l, X)
 
 immutable relation le_t(tid, tid) @no_minimize
 axiom le_t(X, X)
@@ -134,6 +152,16 @@ immutable function s_host(sd): dev
 immutable relation s_closed(sd)
 axiom s_epoch(S1) = s_epoch(S2) & s_root(S1) = s_root(S2) & s_n(S1) = s_n(S2) & s_host(S1) = s_host(S2) &
   (s_closed(S1) <-> s_closed(S2)) -> S1 = S2
+axiom s_n(S) != zero_n   # zero_n is "no decision"; a decision takes a number above it
+
+# fields of a list: its main state, its number, the decisions in it (at most one for each star), and for
+# each star the number of its decision in the list (zero_n: none)
+immutable function l_epoch(lst): epoch
+immutable function l_num(lst): lnum
+immutable relation l_has(lst, sd)
+immutable function l_nof(lst, dev): num
+axiom l_has(B, S) -> s_epoch(S) = l_epoch(B) & l_nof(B, s_root(S)) = s_n(S)
+axiom l_has(B, S1) & l_has(B, S2) & s_root(S1) = s_root(S2) -> S1 = S2
 
 # fields of a transfer key
 immutable function k_epoch(key): epoch
@@ -170,10 +198,14 @@ mutable relation adopted(dev, dev, sess)  # ghost: sessions of a sender whose an
 mutable function top_n(epoch, dev): num   # memory of the main host: number of its last decision on a star (zero_n: none)
 mutable relation s_legit(sd)              # ghost: made with the main host's key
 mutable relation s_honest(sd)             # memory of the main host: decisions it made while honest
-mutable relation rep_dec(dev, sess, sess, sd)       # report: to, its session, the session of the main host it comes from, the decision
-mutable relation rep_none(dev, sess, sess, epoch, dev)  # report: to, its session, the session of the main host, main state, root: no decision
-mutable relation hrep_dec(dev, sess, sd)            # ghost: reports made by an honest main host: to, its session, the decision
-mutable relation hrep_none(dev, sess, epoch, dev)   # ghost
+mutable function ltop(epoch): lnum       # memory of the main host: number of its last list in a main state (zero_l: none)
+mutable relation l_legit(lst)             # ghost: signed with the main host's key
+mutable relation l_honest(lst)            # ghost: signed by the main host while honest
+mutable relation rep_list(dev, sess, sess, lst)  # report: to, its session, the session of the main host it comes from, the list
+mutable relation hrep_list(dev, sess, lst)  # ghost: reports made by an honest main host: to, its session, the list
+mutable relation hrep_dec(dev, sess, sd)    # ghost: ... a decision in that list
+mutable function held_l(dev): lnum        # persistent: number of the last list a device accepted in its main state (zero_l: none)
+mutable relation ever_l(dev, lnum)        # ghost: list numbers a device accepted in this main state, in any session
 mutable relation sknown(dev, sd)          # star decision a device holds (root = s_root)
 mutable function held_n(dev, dev): num    # number of the decision a device holds for a root (zero_n: none)
 mutable relation ever_n(dev, dev, num)    # ghost: decision numbers a device accepted for a root in this main state, in any session
@@ -251,10 +283,14 @@ init !has_peer(D, F)
 init top_n(E, R) = zero_n
 init !s_legit(S)
 init !s_honest(S)
-init !rep_dec(D, S, M, X)
-init !rep_none(D, S, M, E, R)
+init ltop(E) = zero_l
+init !l_legit(B)
+init !l_honest(B)
+init !rep_list(D, S, M, B)
+init !hrep_list(D, S, B)
 init !hrep_dec(D, S, X)
-init !hrep_none(D, S, E, R)
+init held_l(D) = zero_l
+init !ever_l(D, V)
 init !sknown(D, S)
 init held_n(D, R) = zero_n
 init !ever_n(D, R, N)
@@ -324,8 +360,10 @@ transition join(d: dev)
 
 # A device accepts a newer state approved by the owner; everything of the old state is dropped.
 transition learn(d: dev, e: epoch)
-  modifies known, max_known, sknown, held_n, ever_n, conf, next_t, mine, open, seen, floor_t
+  modifies known, max_known, sknown, held_n, ever_n, conf, next_t, mine, open, seen, floor_t, held_l, ever_l
   !bad(d) & !le_e(e, known(d)) & bound(d) & issued(e) &
+  (new(held_l(D)) = if D = d then zero_l else held_l(D)) &
+  (new(ever_l(D, V)) <-> ever_l(D, V) & D != d) &
   (new(known(D)) = if D = d then e else known(D)) &
   (new(max_known(D)) = if D = d & !le_e(e, max_known(d)) then e else max_known(D)) &
   (new(sknown(D, S)) <-> sknown(D, S) & D != d) &
@@ -364,11 +402,10 @@ transition say_hello(d: dev)
   !bad(d) &
   (new(hello(D, S)) <-> hello(D, S) | D = d & S = boot(d))
 
-# The adversary announces any session number in the name of a captured device, and any session number an
-# uncaptured device has already drawn.
+# The adversary announces any session number of any device, also one the device has not drawn (wider than 5).
 transition adv_hello(d: dev, s: sess)
   modifies hello
-  (bad(d) | used_s(d, s)) & (new(hello(D, S)) <-> hello(D, S) | D = d & S = s)
+  (new(hello(D, S)) <-> hello(D, S) | D = d & S = s)
 
 # A device takes the announcement of a session of another device, never of itself. It holds one session of each
 # device: a newer one replaces it; what the device received in the older one is dropped, its floor of transfer
@@ -406,32 +443,39 @@ transition adv_star(h: dev, s: sd)
   host(s_epoch(s), h) & bad(h) &
   (new(s_legit(S)) <-> s_legit(S) | S = s)
 
-# The honest main host answers an announced session with its current decision on one star, or with "no decision".
-transition host_report_dec(h: dev, d: dev, n: sess, s: sd)
-  modifies rep_dec, hrep_dec
-  !bad(h) & host(known(h), h) & hello(d, n) &
-  s_honest(s) & s_epoch(s) = known(h) & s_n(s) = top_n(known(h), s_root(s)) & d != h &
-  (new(rep_dec(D, N, M, S)) <-> rep_dec(D, N, M, S) | D = d & N = n & M = boot(h) & S = s) &
-  (new(hrep_dec(D, N, S)) <-> hrep_dec(D, N, S) | D = d & N = n & S = s)
+# The honest main host signs a list of its current decisions, one for each star it has decided on, with the main
+# state it holds and the next number of its lists.
+transition host_list(h: dev, l: lst)
+  modifies ltop, l_legit, l_honest
+  !bad(h) & host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
+  (forall S. l_has(l, S) <-> s_honest(S) & s_epoch(S) = known(h) & s_n(S) = top_n(known(h), s_root(S))) &
+  (forall R. l_nof(l, R) = top_n(known(h), R)) &
+  (new(ltop(E)) = if E = known(h) then l_num(l) else ltop(E)) &
+  (new(l_legit(B)) <-> l_legit(B) | B = l) &
+  (new(l_honest(B)) <-> l_honest(B) | B = l)
 
-transition host_report_none(h: dev, d: dev, n: sess, r: dev)
-  modifies rep_none, hrep_none
-  !bad(h) & host(known(h), h) & hello(d, n) & top_n(known(h), r) = zero_n & d != h &
-  (new(rep_none(D, N, M, E, R)) <-> rep_none(D, N, M, E, R) | D = d & N = n & M = boot(h) & E = known(h) & R = r) &
-  (new(hrep_none(D, N, E, R)) <-> hrep_none(D, N, E, R) | D = d & N = n & E = known(h) & R = r)
+# The adversary holding the main host of a state signs any list for that state; the decisions in it are signed with it.
+transition adv_list(h: dev, l: lst)
+  modifies l_legit, s_legit
+  host(l_epoch(l), h) & bad(h) &
+  (new(l_legit(B)) <-> l_legit(B) | B = l) &
+  (new(s_legit(S)) <-> s_legit(S) | l_has(l, S))
 
-# The adversary holding the main host puts any decision it has, or "no decision", in a report for any session of
-# a device. A report is a packet: it comes from a session of the main host, and not from one the main host ended
+# The honest main host answers an announced session with a list it signed for its main state.
+transition host_report(h: dev, d: dev, n: sess, l: lst)
+  modifies rep_list, hrep_list, hrep_dec
+  !bad(h) & host(known(h), h) & hello(d, n) & d != h & l_honest(l) & l_epoch(l) = known(h) &
+  (new(rep_list(D, N, M, B)) <-> rep_list(D, N, M, B) | D = d & N = n & M = boot(h) & B = l) &
+  (new(hrep_list(D, N, B)) <-> hrep_list(D, N, B) | D = d & N = n & B = l) &
+  (new(hrep_dec(D, N, S)) <-> hrep_dec(D, N, S) | D = d & N = n & l_has(l, S))
+
+# The adversary holding the main host puts any list signed with the main host's key in a report for any session of a
+# device. A report is a packet: it comes from a session of the main host, and not from one the main host ended
 # before it was captured.
-transition adv_report_dec(h: dev, d: dev, n: sess, m: sess, s: sd)
-  modifies rep_dec
-  s_legit(s) & host(s_epoch(s), h) & bad(h) & !gone(h, m) &
-  (new(rep_dec(D, N, M, S)) <-> rep_dec(D, N, M, S) | D = d & N = n & M = m & S = s)
-
-transition adv_report_none(h: dev, d: dev, n: sess, m: sess, e: epoch, r: dev)
-  modifies rep_none
-  host(e, h) & bad(h) & !gone(h, m) &
-  (new(rep_none(D, N, M, E, R)) <-> rep_none(D, N, M, E, R) | D = d & N = n & M = m & E = e & R = r)
+transition adv_report(h: dev, d: dev, n: sess, m: sess, l: lst)
+  modifies rep_list
+  l_legit(l) & host(l_epoch(l), h) & bad(h) & !gone(h, m) &
+  (new(rep_list(D, N, M, B)) <-> rep_list(D, N, M, B) | D = d & N = n & M = m & B = l)
 
 # The main host reads its own decisions from its persistent memory; it takes no report from itself.
 transition host_recall_dec(h: dev, s: sd)
@@ -448,26 +492,20 @@ transition host_recall_none(h: dev, r: dev)
   !bad(h) & host(known(h), h) & top_n(known(h), r) = zero_n &
   (new(conf(D, R)) <-> conf(D, R) | D = h & R = r)
 
-# A device accepts a report of the main host made for its current session and its current main state, from the
-# session of the main host it holds.
-transition s_learn_dec(d: dev, m: sess, s: sd)
-  modifies sknown, held_n, ever_n, conf, old_peer
-  rep_dec(d, boot(d), m, s) & !bad(d) &
-  s_epoch(s) = known(d) & !host(known(d), s_root(s)) &
-  !le_n(s_n(s), held_n(d, s_root(s))) &
+# A device accepts a report of the main host made for its current session, from the session of the main host it
+# holds, with a list for its current main state numbered not below the last list it accepted in that state. The list
+# gives the state of every star: the decision in it, or none. The main host's own star has none.
+transition take_list(d: dev, m: sess, l: lst)
+  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer
+  rep_list(d, boot(d), m, l) & !bad(d) & l_epoch(l) = known(d) & le_l(held_l(d), l_num(l)) &
   (exists H. host(known(d), H) & peer(d, H, m)) &
   (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))) &
-  (new(held_n(D, R)) = if D = d & R = s_root(s) then s_n(s) else held_n(D, R)) &
-  (new(sknown(D, S)) <-> sknown(D, S) & !(D = d & s_root(S) = s_root(s)) | D = d & S = s) &
-  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = d & R = s_root(s) & N = s_n(s)) &
-  (new(conf(D, R)) <-> conf(D, R) | D = d & R = s_root(s))
-
-transition s_learn_none(d: dev, m: sess, r: dev)
-  modifies conf, old_peer
-  rep_none(d, boot(d), m, known(d), r) & !bad(d) &
-  (exists H. host(known(d), H) & peer(d, H, m)) &
-  (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))) &
-  (new(conf(D, R)) <-> conf(D, R) | D = d & R = r)
+  (new(held_l(D)) = if D = d then l_num(l) else held_l(D)) &
+  (new(ever_l(D, V)) <-> ever_l(D, V) | D = d & V = l_num(l)) &
+  (new(held_n(D, R)) = if D = d & !host(known(d), R) then l_nof(l, R) else if D = d then zero_n else held_n(D, R)) &
+  (new(sknown(D, S)) <-> sknown(D, S) & D != d | D = d & l_has(l, S) & !host(known(d), s_root(S))) &
+  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = d & N = l_nof(l, R) & N != zero_n & !host(known(d), R)) &
+  (new(conf(D, R)) <-> conf(D, R) | D = d)
 
 # ---------- transfers ----------
 # An honest device opens a transfer in a star it may send in: the greeting declares the length.
@@ -675,8 +713,9 @@ safety [star_no_rollback] sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) &
 # a decision a device holds was sent to it by the main host for its current session (the main host holds its own),
 safety [fresh_star] sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) -> hrep_dec(D, boot(D), S) | D = H & s_honest(S)
 # the main host makes no report for itself: it reads its own decisions from its memory,
-safety [no_own_report_dec] hrep_dec(D, X, S) -> !host(s_epoch(S), D)
-safety [no_own_report_none] hrep_none(D, X, E, R) -> !host(E, D)
+safety [no_own_report] hrep_list(D, X, B) -> !host(l_epoch(B), D)
+# A device never accepts a list numbered below one it accepted in this main state, also after a restart.
+safety [list_no_rollback] ever_l(D, V) & !bad(D) -> le_l(V, held_l(D))
 # and no packet is accepted or sent by a star state older than one the device accepted in this main state,
 # also after a restart.
 safety [recv_no_star_rollback] !roll_r
@@ -718,8 +757,7 @@ safety [authentic_d] acc_d(K, Q, C) -> bad(k_from(K)) | sent_d(K, Q)
 # a capture does not reach back: in a session the sender ended before it was captured, only what it sent itself is accepted
 safety [ended_session_g] acc_g(K, L) & gone(k_from(K), k_ss(K)) -> sent_g(K, L)
 safety [ended_session_d] acc_d(K, Q, C) & gone(k_from(K), k_ss(K)) -> sent_d(K, Q)
-safety [ended_session_report_dec] rep_dec(D, X, M, S) & host(s_epoch(S), H) & gone(H, M) -> hrep_dec(D, X, S)
-safety [ended_session_report_none] rep_none(D, X, M, E, R) & host(E, H) & gone(H, M) -> hrep_none(D, X, E, R)
+safety [ended_session_report] rep_list(D, X, M, B) & host(l_epoch(B), H) & gone(H, M) -> hrep_list(D, X, B)
 # The end mark is part of the packet: it is accepted only if the sender made it, and the mark of an uncaptured
 # sender is never taken off.
 safety [authentic_end] acc_end(K, Q) -> bad(k_from(K)) | sent_end(K, Q)
@@ -759,12 +797,20 @@ invariant [aux_one_host] host(E, D1) & host(E, D2) -> D1 = D2
 invariant [aux_legit_issued] s_legit(S) -> issued(s_epoch(S)) & !closed_at(s_epoch(S))
 invariant [aux_honest] s_honest(S) -> s_legit(S) & s_n(S) != zero_n & le_n(s_n(S), top_n(s_epoch(S), s_root(S)))
 invariant [aux_legit_honest_host] s_legit(S) & host(s_epoch(S), H) & !bad(H) -> s_honest(S)
-invariant [aux_rep_legit] rep_dec(D, N, M, S) -> s_legit(S)
+invariant [aux_l_legit] l_legit(B) -> issued(l_epoch(B)) & !closed_at(l_epoch(B))
+invariant [aux_l_has_legit] l_legit(B) & l_has(B, S) -> s_legit(S)
+invariant [aux_l_legit_honest_host] l_legit(B) & host(l_epoch(B), H) & !bad(H) -> l_honest(B)
+invariant [aux_l_honest] l_honest(B) -> l_legit(B) & l_num(B) != zero_l & le_l(l_num(B), ltop(l_epoch(B))) &
+  le_n(l_nof(B, R), top_n(l_epoch(B), R))
+invariant [aux_l_has_honest] l_honest(B) & l_has(B, S) -> s_honest(S)
+# the lists of an honest main host only go up, star by star
+invariant [aux_l_mono] l_honest(B1) & l_honest(B2) & l_epoch(B1) = l_epoch(B2) & le_l(l_num(B1), l_num(B2)) ->
+  le_n(l_nof(B1, R), l_nof(B2, R))
+invariant [aux_rep_list] rep_list(D, N, M, B) -> l_legit(B)
+invariant [aux_rep_honest_host] rep_list(D, N, M, B) & host(l_epoch(B), H) & !bad(H) -> hrep_list(D, N, B)
+invariant [aux_hrep_list] hrep_list(D, N, B) -> l_honest(B) & hello(D, N)
+invariant [aux_hrep_list_dec] hrep_list(D, N, B) & l_has(B, S) -> hrep_dec(D, N, S)
 invariant [aux_hrep_dec] hrep_dec(D, N, S) -> s_honest(S) & hello(D, N)
-invariant [aux_rep_honest_host] rep_dec(D, N, M, S) & host(s_epoch(S), H) & !bad(H) -> hrep_dec(D, N, S)
-invariant [aux_hrep_none] hrep_none(D, N, E, R) -> hello(D, N) & issued(E)
-invariant [aux_rep_none_issued] rep_none(D, N, M, E, R) -> issued(E)
-invariant [aux_rep_none_honest_host] rep_none(D, N, M, E, R) & host(E, H) & !bad(H) -> hrep_none(D, N, E, R)
 # sessions
 invariant [aux_boot_used] used_s(D, boot(D))
 invariant [aux_used_below] used_s(D, S) -> le_s(S, boot(D))
@@ -772,7 +818,6 @@ invariant [aux_peer_one] peer(D, F, S1) & peer(D, F, S2) -> S1 = S2
 invariant [aux_peer_hello] peer(D, F, S) -> hello(F, S) & adopted(D, F, S)
 invariant [aux_adopted] adopted(D, F, X) -> has_peer(D, F) & (peer(D, F, S) -> le_s(X, S))
 invariant [aux_has_peer] has_peer(D, F) -> exists S. peer(D, F, S)
-invariant [aux_hello_used] hello(D, N) & !bad(D) -> used_s(D, N)
 # what a device holds on a star
 invariant [aux_held] sknown(D, S) & !bad(D) ->
   conf(D, s_root(S)) & ever_n(D, s_root(S), s_n(S)) & s_n(S) = held_n(D, s_root(S)) & s_n(S) != zero_n
@@ -783,10 +828,10 @@ invariant [aux_ever_not_main] ever_n(D, R, N) & !bad(D) -> !host(known(D), R)
 invariant [aux_ever_top] ever_n(D, R, N) & !bad(D) & host(known(D), H) & !bad(H) -> N != zero_n & le_n(N, top_n(known(D), R))
 # a device that knows the state of a star holds the highest number it accepted for it,
 invariant [aux_ever_held] ever_n(D, R, N) & conf(D, R) & !bad(D) & host(known(D), H) & !bad(H) -> le_n(N, held_n(D, R))
-# and a report for the current session is not older than anything the device accepted before it.
-invariant [aux_none_fresh] hrep_none(D, boot(D), known(D), R) & ever_n(D, R, N) & !bad(D) & host(known(D), H) & !bad(H) -> conf(D, R)
-invariant [aux_dec_fresh] hrep_dec(D, boot(D), S) & s_epoch(S) = known(D) & ever_n(D, s_root(S), N) & !conf(D, s_root(S)) &
-  !bad(D) & host(known(D), H) & !bad(H) -> le_n(N, s_n(S))
+# and a list of the main host numbered not below the last one a device accepted is not older than anything the
+# device accepted in this main state.
+invariant [aux_ever_list] ever_n(D, R, N) & !bad(D) & host(known(D), H) & !bad(H) & D != H & l_honest(B) &
+  l_epoch(B) = known(D) & le_l(held_l(D), l_num(B)) -> le_n(N, l_nof(B, R))
 # packets
 invariant [aux_net_g] net_g(K, L) -> bad(k_from(K)) & !gone(k_from(K), k_ss(K)) | sent_g(K, L)
 invariant [aux_net_d] net_d(K, Q) -> bad(k_from(K)) & !gone(k_from(K), k_ss(K)) | sent_d(K, Q) & !sent_end(K, Q)

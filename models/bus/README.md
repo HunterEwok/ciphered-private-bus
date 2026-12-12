@@ -1,14 +1,15 @@
 # The bus model proved for any size
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
-one-way stars under it, star decisions of the main host, the closing of the group under the greatest
-state number, device sessions and their order, the one session of each other device a device holds,
-reports of the main host tied to its session, transfers with a declared length and an end mark, the receiver's limit and the receiver's window of
-remembered transfers and packets, and an adversary that owns the network and may capture any device
+one-way stars under it, star decisions of the main host and its numbered lists of them, the closing
+of the group under the greatest state number, device sessions and their order, the one session of
+each other device a device holds, reports of the main host tied to its session, transfers with a
+declared length and an end mark, the receiver's limit and the receiver's window of remembered
+transfers and packets, and an adversary that owns the network and may capture any device
 at any time.
 It is the only record of the model.
 
-Devices, main states, star decisions, sessions, transfers and packets are unbounded sorts. The proof
+Devices, main states, star decisions, lists, sessions, transfers and packets are unbounded sorts. The proof
 therefore holds for any number of each.
 
 ## What is checked
@@ -36,8 +37,8 @@ same time; every check is a separate run of the solver on its own file, so it ch
    `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
    Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
    Eight of the removals lift an assumption on the environment instead of a rule of the bus
-   (`forge_packet`, `session_reuse`, `hello_predicted`, `old_session_key`, `old_session_report`,
-   `host_forgets`, `stale_state`, `transfer_lost`): they show which property rests on it.
+   (`forge_packet`, `session_reuse`, `old_session_key`, `old_session_report`, `host_forgets`,
+   `list_number_reuse`, `stale_state`, `transfer_lost`): they show which property rests on it.
    Seven properties have the form "this flag is never raised" (no use of an older star state when
    sending and when accepting, this session, this main state, at most once, no older session of a
    sender, no older session of a receiver). Such a property says nothing at a step that does not raise
@@ -68,9 +69,9 @@ With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the
 second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly
 passed by one solver would have to be wrongly passed by the other too. The runs of checks 2 to 6 are
 built by Z3; where Z3 gives no answer on a run, mypyvy asks CVC4 for it, and the check names at its
-end every run answered so. Three runs are asked of CVC4 first, because Z3 needs far longer for them:
-reachable runs 2 and 13 and the run that shows the harm of the removal `host_forgets`; the check
-names them at its end as well. Without `CVC4` every run is asked of Z3. A solver that gives no answer on a run
+end every run answered so. Four runs are asked of CVC4 first, because Z3 needs far longer for them:
+reachable runs 2 and 13 and the runs that show the harm of the removals `host_forgets` and
+`no_report`; the check names them at its end as well. Without `CVC4` every run is asked of Z3. A solver that gives no answer on a run
 is reported as such, not as a run that does not exist.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result

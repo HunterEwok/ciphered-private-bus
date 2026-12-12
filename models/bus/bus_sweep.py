@@ -5,9 +5,9 @@ Ghost cells and the cells of the network are not varied.
 usage: python3 bus_sweep.py <out-dir>   (writes <step>__<tag>.pyv and .txt, prints the names)"""
 import re, sys
 src = open('bus.pyv').read()
-GHOST = {'max_known','s_legit','hrep_dec','hrep_none','ever_n','sent_g','sent_d','sent_d_len','acc_g','acc_g_der','acc_g_dec',
+GHOST = {'max_known','s_legit','hrep_dec','ever_n','sent_g','sent_d','sent_d_len','acc_g','acc_g_der','acc_g_dec',
          'acc_d','acc_d_der','acc_d_dec','acc_d_len','dup','roll_r','roll_s','old_sess','old_state','used_s','net_g','net_d',
-         'rep_dec','rep_none','hello','issued','bad','gone','sent_g_der','sent_g_dec','sent_d_der','sent_d_dec',
+         'rep_list','hrep_list','l_legit','l_honest','ever_l','hello','issued','bad','gone','sent_g_der','sent_g_dec','sent_d_der','sent_d_dec',
          'net_dl','sent_end','acc_end','acc_plain','adopted','has_peer','old_peer','late_to'}
 def split_top(s):
     out, depth, cur = [], 0, ''

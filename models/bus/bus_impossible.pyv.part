@@ -84,8 +84,9 @@ unsat trace {
   say_hello
   take_hello
   host_star
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
   assert exists S, D. s_honest(S) & sknown(D, S) & !bad(D) &
     (!member(s_epoch(S), s_root(S)) | !s_closed(S) & (host(s_epoch(S), s_host(S)) | !member(s_epoch(S), s_host(S))))
 }
@@ -236,12 +237,13 @@ unsat trace {
   learn
   say_hello
   host_star
-  host_report_dec
+  host_list
+  host_report
   restart
   say_hello
   take_hello
   assert exists D, H, Y. host(known(D), H) & D != H & !bad(H) & peer(D, H, boot(H)) & gone(H, Y) & (forall S. !sknown(D, S))
-  s_learn_dec
+  take_list
   assert exists D, S. sknown(D, S) & !host(known(D), D) & !bad(D)
 }
 # a device accepts a report of the main host and holds no session of the main host
@@ -253,8 +255,9 @@ unsat trace {
   learn
   say_hello
   host_star
-  host_report_dec
-  s_learn_dec
+  host_list
+  host_report
+  take_list
   assert exists D, S. sknown(D, S) & !host(known(D), D) & !bad(D)
 }
 # a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the older session
@@ -298,6 +301,7 @@ unsat trace {
   join
   learn
   say_hello
-  host_report_none
-  assert exists H, N, E, R. host(E, H) & hrep_none(H, N, E, R)
+  host_list
+  host_report
+  assert exists H, N, B. host(l_epoch(B), H) & hrep_list(H, N, B)
 }

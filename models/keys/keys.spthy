@@ -303,7 +303,7 @@ restriction NoSessionCapture:
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | CLEAR_PACKET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -977,10 +977,10 @@ lemma executable_introduction: exists-trace
 // Two members learn a main state and exchange announcements; one of them is the main host. The
 // other takes a data packet and a report with a star decision from it. No introduction.
 lemma executable_group: exists-trace
-  "Ex O e H ekH B ekB r t q m ss f c root n host closed #a #b #c1 #d.
-      Learned(B, O, e, H, H) @ a
-    & Learn(B, H, ekH, c) @ b
-    & Answered(H, ekH, B, ekB, ss, f) @ b
+  "Ex O e H ekH B ekB r t q m ssB fb ssH fh c root n host closed #a #b #b2 #b3 #c1 #d.
+      Learned(B, O, e, H, H) @ a & not (B = H)
+    & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB, fb) @ b
+    & Answered(H, ekH, B, ekB, ssH, fh) @ b2 & Accepted(B, ekB, H, ekH, ssH, fh) @ b3
     & Received(O, 'data', <e, r, H, ekH, B, ekB, t, q>, m) @ c1
     & ReportTaken(B, ekB, H, ekH, O, e, root, <'decision', n, host, closed>) @ d
     & not (Ex D #x. Captured(D) @ x)
@@ -1006,10 +1006,18 @@ lemma closing_authentic:
 
 // Assumption 2, first half: a star decision is made only by the main host of its main state. A
 // captured session of the main host does not make one.
+// The variant STAR_ANY_MEMBER is searched in the default order of the prover.
+#ifdef STAR_ANY_MEMBER
+lemma star_authentic:
+  "All A O e H root n host closed #i #d. LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d ==>
+      (Ex #j. Decided(H, O, e, root, n, host, closed) @ j & #j < #i)
+    | (Ex #r. Captured(H) @ r & #r < #i)"
+#else
 lemma star_authentic [heuristic={signatures}]:
   "All A O e H root n host closed #i #d. LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d ==>
       (Ex #j. Decided(H, O, e, root, n, host, closed) @ j & #j < #i)
     | (Ex #r. Captured(H) @ r & #r < #i)"
+#endif
 
 // Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
 // or under a start number other than the one the device drew it with.
@@ -1047,6 +1055,16 @@ lemma session_secret [reuse, heuristic={secrets}]:
 // session in the same group, with the same kind, header and body. The exceptions: that session,
 // or the receiving one, was captured while it ran; or A was captured and ekA is a session A never
 // drew.
+// The variant SAME_KIND is searched in the default order of the prover.
+#ifdef SAME_KIND
+lemma packet_authentic:
+  "All O kind e r A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
+      (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
+    | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
+    | (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
+    | ((Ex #x. Captured(A) @ x & #x < #i) & not (Ex #s. Start(A, ekA) @ s))"
+#else
 lemma packet_authentic [heuristic={packets}]:
   "All O kind e r A ekA B ekB t q m #i #d.
       Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
@@ -1054,6 +1072,7 @@ lemma packet_authentic [heuristic={packets}]:
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
     | (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
     | ((Ex #x. Captured(A) @ x & #x < #i) & not (Ex #s. Start(A, ekA) @ s))"
+#endif
 
 // Goal 7: the body of a packet is read only by its receiver. The exceptions: one of the two sessions
 // was captured while it ran; or B was captured before the packet was sent and ekB is a session B
@@ -1179,16 +1198,27 @@ lemma exception_closing_owner_key: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_star_captured_host: exists-trace
-  "Ex A O e H root n host closed #i #d #r.
-      LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d & Captured(H) @ r & #r < #i
-    & not (Ex #j. Decided(H, O, e, root, n, host, closed) @ j)
+  "Ex A ekA O e H ekH root n host closed ssA fa ssX fx #i #d #r #l1 #a1 #a2.
+      LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d & Captured(H) @ r & #r < #i & not (A = H)
+    & Learned(A, O, e, H, H) @ l1
+    & Answered(A, ekA, H, ekH, ssA, fa) @ a1 & Accepted(A, ekA, H, ekH, ssX, fx) @ a2
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 v5 #x. Answered(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a1)
+    & (All v0 v1 v2 v3 v4 v5 #x. Accepted(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a2)
+    & not (Ex ek #x. Start(H, ek) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & (All D #x. Captured(D) @ x ==> D = H)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_session_announced_captured: exists-trace
   "Ex A ekA B ekB c ss f #i #d #r. Learn(A, B, ekB, c) @ i & Answered(A, ekA, B, ekB, ss, f) @ i
-    & Device(B) @ d & Captured(B) @ r & #r < #i
+    & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
     & not (Ex #j. StartNo(B, ekB, c) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
@@ -1226,22 +1256,42 @@ lemma exception_session_secret_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_packet_authentic_sender_session: exists-trace
-  "Ex O kind e r A ekA B ekB t q m #i #d.
-      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
-    & not (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j)
+  "Ex O e r A ekA B ekB t q m ssA fa ssB fb #i #d #l1 #l2 #a1 #a2 #a3.
+      Received(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
+    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
+    & Answered(B, ekB, A, ekA, ssB, fb) @ a1 & Answered(A, ekA, B, ekB, ssA, fa) @ a2
+    & Accepted(B, ekB, A, ekA, ssA, fa) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Answered(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Accepted(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
-    & not (Ex #x. CapturedSess(B, ekB) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = A & ek = ekA)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_packet_authentic_receiver_session: exists-trace
-  "Ex O kind e r A ekA B ekB t q m #i #d.
-      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
-    & not (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j)
+  "Ex O e r A ekA B ekB t q m ssA fa ssB fb #i #d #l1 #l2 #a1 #a2 #a3.
+      Received(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
+    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
+    & Answered(B, ekB, A, ekA, ssB, fb) @ a1 & Answered(A, ekA, B, ekB, ssA, fa) @ a2
+    & Accepted(B, ekB, A, ekA, ssA, fa) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Answered(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Accepted(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
-    & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = B & ek = ekB)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
@@ -1256,20 +1306,42 @@ lemma exception_packet_authentic_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_packet_secret_sender_session: exists-trace
-  "Ex O kind e r A ekA B ekB t q m #i #k #d.
-      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
+  "Ex O e r A ekA B ekB t q m ssA fa ssB fb #i #k #d #l1 #l2 #a1 #a2 #a3.
+      Sent(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
+    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
+    & Answered(B, ekB, A, ekA, ssB, fb) @ a1 & Answered(A, ekA, B, ekB, ssA, fa) @ a2
+    & Accepted(A, ekA, B, ekB, ssB, fb) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Answered(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Accepted(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(A, ekA) @ x)
-    & not (Ex #x. CapturedSess(B, ekB) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = A & ek = ekA)
+    & (All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_packet_secret_receiver_session: exists-trace
-  "Ex O kind e r A ekA B ekB t q m #i #k #d.
-      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
+  "Ex O e r A ekA B ekB t q m ssA fa ssB fb #i #k #d #l1 #l2 #a1 #a2 #a3.
+      Sent(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
+    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
+    & Answered(B, ekB, A, ekA, ssB, fb) @ a1 & Answered(A, ekA, B, ekB, ssA, fa) @ a2
+    & Accepted(A, ekA, B, ekB, ssB, fb) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Answered(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Accepted(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(B, ekB) @ x)
-    & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = B & ek = ekB)
+    & (All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
@@ -1283,22 +1355,42 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_report_sender_session: exists-trace
-  "Ex A ekA H ekH O e root what #i #d.
-      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d
-    & not (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j)
+  "Ex A ekA H ekH O e root ssA fa ssH fh #i #d #l1 #l2 #a1 #a2 #a3.
+      ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') @ i & Device(H) @ d & not (A = H)
+    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
+    & Answered(A, ekA, H, ekH, ssA, fa) @ a1 & Answered(H, ekH, A, ekA, ssH, fh) @ a2
+    & Accepted(A, ekA, H, ekH, ssH, fh) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Answered(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Accepted(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
-    & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = H & ek = ekH)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_report_receiver_session: exists-trace
-  "Ex A ekA H ekH O e root what #i #d.
-      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d
-    & not (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j)
+  "Ex A ekA H ekH O e root ssA fa ssH fh #i #d #l1 #l2 #a1 #a2 #a3.
+      ReportTaken(A, ekA, H, ekH, O, e, root, 'nodecision') @ i & Device(H) @ d & not (A = H)
+    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
+    & Answered(A, ekA, H, ekH, ssA, fa) @ a1 & Answered(H, ekH, A, ekA, ssH, fh) @ a2
+    & Accepted(A, ekA, H, ekH, ssH, fh) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Answered(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 v5 #x. Accepted(v0, v1, v2, v3, v4, v5) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
-    & not (Ex #x. CapturedSess(H, ekH) @ x) & not (Ex D #x. Captured(D) @ x)
+    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = A & ek = ekA)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 

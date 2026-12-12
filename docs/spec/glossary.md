@@ -15,6 +15,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Device.** The entity on which the CPB logical device operates. A device named in the group state is a group member. (USB: device; D-Bus: approx. connection)
 - **Display name.** A name for the group or a group member for people to use. The group owner supplies it with the group state. The bus does not use the display name to determine its behavior. (USB: approx. string descriptor)
 - **End-of-transfer flag.** A marker on the last packet of a transfer.
+- **Epoch.** The period during which one owner key is in use. Epochs are numbered from zero, and an owner key update begins the next epoch. Everything the group owner approves states the epoch number. (RFC 9147: epoch)
 - **Failure.** A device behaves differently from what the CPB logical device defines. For example, one device sends two contradictory packets. (USB: approx. faulty device; D-Bus: none; Avizienis et al., 2004: approx. service failure)
 - **Flow control.** The means by which the receiver sets how many packets it accepts for a transfer. (USB: flow control; D-Bus: none)
 - **Group.** The group members named in the group state that the group owner has approved. (USB: approx. devices attached to a bus; D-Bus: approx. connections)
@@ -26,7 +27,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Interface.** The input signals the CPB logical device accepts and the outputs it produces. Applications and transports interact with the bus only through the interface. All group members share the same interface. (USB: approx. USBDI; D-Bus: none)
 - **Invitation.** What the host issues for one bootstrapping exchange.
 - **Owner key.** The key with which the group owner approves group states. A group member learns it during bootstrapping.
-- **Owner key update.** The group's transition to a new owner key, approved with both the old and new keys. (RFC 4210: approx. root CA key update)
+- **Owner key update.** The group's transition to a new owner key, approved with both the old and new keys. It begins a new epoch. (RFC 4210: approx. root CA key update)
 - **Packet.** A unit of a transfer. The transfer and the packet's number within it identify the packet. It contains control information that the bus reads, the payload, and data for verification. (USB: packet; D-Bus: approx. message)
 - **Payload.** Application data inside a packet. (USB: data payload; D-Bus: message body)
 - **Permission.** A grant from the group owner that allows a group member to send transfers to a specific receiver. A permission is one-way. The host has permission to send to every group member. (USB: none; D-Bus: approx. security policy)

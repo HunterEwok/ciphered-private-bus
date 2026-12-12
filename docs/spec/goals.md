@@ -156,11 +156,11 @@ Suspensions and replacements are numbered. A group member learns of them only fr
 
 With a new group state, the group owner makes any device that the state names as a group member the host, even if the former host is lost entirely. The group owner may approve such a state in advance.
 
-The group owner can update the owner key, moving the group to a new key with its group members making the transition without going through bootstrapping again. Both the old and new keys approve the owner key update. After the transition, a group member accepts nothing approved with the old key, and the transition is irreversible.
+The group owner can update the owner key, moving the group to a new key with its group members making the transition without going through bootstrapping again. Both the old and new keys approve the owner key update. An owner key update begins a new epoch. Everything the group owner approves states the epoch number, and a group member accepts only what was approved in its epoch. There is no return to an earlier epoch, even when a former key becomes the owner key again.
 
 The group owner can close the group. Group closure is the final group state, after which a group member accepts no further states or packets. The group owner may approve group closure in advance.
 
-*RFC 6781: 4.2.4 (standby key signed in advance).*
+*RFC 6781: 4.2.4 (standby key signed in advance); RFC 9147: 2 and 4.2 (an epoch is one set of keys, and its number grows with each change of keys).*
 
 ## Outside the Bus
 

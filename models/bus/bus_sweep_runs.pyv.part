@@ -1,0 +1,19 @@
+# ---------- single removals shown by a run ----------
+# A removal whose proof fails, shown by a run instead of by the solver's answer on one step: the run ends in a
+# state where the named proved property is false. It must be found on the variant and be absent on the model.
+# The line before a run is "# <removal> <property>".
+
+# forget_t__u_seen aux_seen
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  recv_g_der
+  send_der
+  recv_d_der
+  forget_t
+  assert exists K, Q. seen(K, Q) & !bad(k_to(K)) & (forall L. !open(K, L))
+}

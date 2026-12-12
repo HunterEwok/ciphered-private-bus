@@ -20,7 +20,8 @@ Ciphered Private Bus (**CPB**) defines a transport-independent logical communica
 
 | Path | Contents | License |
 |---|---|---|
-| `docs/` | Formal protocol specification, threat model, cryptography | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| `docs/` | Specification and documentation | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| `models/` | Formal models of the bus and their checks | [MPL-2.0](LICENSE) |
 | `testdata/` | Interoperability and conformance test vectors | [MPL-2.0](LICENSE) |
 | `crates/` | Rust reference implementation (Cargo workspace) | [MPL-2.0](LICENSE) |
 

@@ -7,10 +7,10 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Application.** A program on a group member that uses the bus through the CPB logical device. (USB: approx. client software; D-Bus: application)
 - **Attacker.** A party that acts against the group from outside or through devices in the group. The attacker can receive any packet on the network and can delete, modify, create, delay, and replay packets, including in another party's name. The attacker can control any number of devices in the group and send and receive packets on their behalf. The attacker cannot break the cryptography the bus uses. (Dolev and Yao, 1983: saboteur; RFC 3552: attacker; USB: none; D-Bus: approx. attacker)
 - **Boot count.** A number that a device increments each time it starts.
-- **Bootstrapping.** An exchange between a new device and the host, after which the device knows which group is involved and the host knows which device it is communicating with.
+- **Bootstrapping.** An exchange between a new device and the host, after which the device knows the group and the host knows the device.
 - **Bus.** The CPB logical devices of the group members as described by the specification. The transport below them and the applications above them are outside the bus. (USB: bus; D-Bus: bus)
 - **Cipher suite.** A number that specifies all algorithms for the group.
-- **CPB logical device.** The part of the bus that is the same for all group members and that sends and receives transfers. (English: CPB logical device; USB: approx. USB logical device; D-Bus: approx. one-to-one protocol)
+- **CPB logical device.** The part of the bus that is the same for all group members and that sends and receives transfers. (USB: approx. USB logical device; D-Bus: approx. one-to-one protocol)
 - **Device.** The entity on which the CPB logical device operates. A device named in the group state is a group member. (USB: device; D-Bus: approx. connection)
 - **Display name.** A name for the group or a group member for people to use. The group owner supplies it with the group state. The bus does not use the display name to determine its behavior. (USB: approx. string descriptor)
 - **End-of-transfer flag.** A marker on the last packet of a transfer.
@@ -21,7 +21,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Group member.** A device named in the group state. (USB: approx. host and devices; D-Bus: approx. connection)
 - **Group owner.** The person who determines which devices belong to the group and what permissions they have. (USB: approx. End User; D-Bus: approx. system administrator)
 - **Group state.** The number, host, group members, and permissions that the group owner approves. (USB: approx. result of bus enumeration; D-Bus: approx. ListNames and security policy)
-- **Host.** The group member that the group owner designates as host in the group state performs bootstrapping with new devices for the group, suspends and replaces group members, and informs group members of suspensions and replacements. A group has one host. (USB: host; D-Bus: approx. message bus)
+- **Host.** The group member that the group owner designates as host in the group state. It bootstraps new devices into the group, suspends and replaces group members, and informs group members of suspensions and replacements. A group has one host. (USB: host; D-Bus: approx. message bus)
 - **Interface.** The input signals the CPB logical device accepts and the outputs it produces. Applications and transports interact with the bus only through the interface. All group members share the same interface. (USB: approx. USBDI; D-Bus: none)
 - **Invitation.** What the host issues for one bootstrapping exchange.
 - **Owner key.** The key with which the group owner approves group states. A group member learns it during bootstrapping.

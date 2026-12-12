@@ -21,13 +21,13 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   invitation names of them.
 - A session announcement is signed with the persistent key. It carries the session key, the start
   number and an addressee: nobody, or one session of one device together with a secret encapsulated
-  to that session and the number above which the signer takes transfers of that device.
+  to that session.
 - A device answers a session of a group member once, with an announcement addressed to it. It
   answers an announcement addressed to nobody or to its own session; an announcement addressed to
   another session is not taken. A device makes no exchange with itself.
 - The key of the packets from one session to another is derived from the two encapsulated secrets,
   a label of the exchange, the suite number, the group and what the two addressed announcements
-  say: both devices, both session keys, both start numbers and both numbers named. A packet is
+  say: both devices, both session keys and both start numbers. A packet is
   encrypted and authenticated with it; the authentication covers the kind of the packet and its
   header. A greeting, a data packet and a report are taken only under the key of an exchange of two
   members; under the key of an introduction only the two packets of the introduction are.

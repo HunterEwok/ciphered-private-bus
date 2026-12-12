@@ -1,9 +1,10 @@
-# ---------- the situations that must be impossible ----------
-# a greeting nobody sent is accepted
+# ---------- the situations that must be impossible ---------- a greeting nobody sent is accepted
 unsat trace {
   owner_decide
   join
   learn
+  say_hello
+  take_hello
   recv_g_der
   assert exists K, L. acc_g(K, L)
 }
@@ -30,6 +31,8 @@ unsat trace {
   host_star
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L, S. acc_g_der(K, L) & host(k_epoch(K), k_to(K)) & !bad(k_to(K)) & s_honest(S) & s_closed(S) & s_epoch(S) = k_epoch(K) & s_root(S) = k_root(K) & k_root(K) != k_to(K)
 }
@@ -41,6 +44,8 @@ unsat trace {
   host_star
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L, S. acc_g_der(K, L) & host(k_epoch(K), k_to(K)) & !bad(k_to(K)) & s_honest(S) & !s_closed(S) & s_host(S) != s_root(S) & s_epoch(S) = k_epoch(K) & s_root(S) = k_root(K) & k_root(K) != k_to(K) & k_from(K) = k_root(K)
 }
@@ -52,6 +57,8 @@ unsat trace {
   compromise
   adv_send_g
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   recv_g_der
   assert exists K1, K2, L1, L2. (K1 != K2 | L1 != L2) & acc_g(K1, L1) & acc_g(K2, L2) & k_epoch(K1) = k_epoch(K2) & k_root(K1) = k_root(K2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_ss(K1) = k_ss(K2) & k_rs(K1) = k_rs(K2) & k_tid(K1) = k_tid(K2)
@@ -64,6 +71,8 @@ unsat trace {
   restart
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L, S. acc_g_der(K, L) & used_s(k_to(K), S) & S != k_rs(K) & !host(k_epoch(K), k_root(K))
 }
@@ -88,6 +97,8 @@ unsat trace {
   learn
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   forget_t
   recv_g_der
@@ -100,6 +111,8 @@ unsat trace {
   learn
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   adv_send_d
   recv_d_der
@@ -114,6 +127,8 @@ unsat trace {
   learn
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   adv_send_d
   forget_t
@@ -128,10 +143,88 @@ unsat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   restart
   compromise
   adv_send_d
   recv_d_der
   assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) != boot(k_from(K))
+}
+# an uncaptured sender sends a packet numbered above the last packet of its transfer
+unsat trace {
+  owner_decide
+  join
+  learn
+  greet_der
+  send_der
+  send_der
+  assert exists K, Q, Q2. sent_end(K, Q) & sent_d(K, Q2) & !le_q(Q2, Q)
+}
+# the last packet of an uncaptured sender is accepted without its end mark
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  take_hello
+  recv_g_der
+  send_der
+  recv_d_der
+  assert exists K, Q. acc_plain(K, Q) & sent_end(K, Q)
+}
+# a packet of an uncaptured sender is accepted with an end mark the sender did not make
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  take_hello
+  recv_g_der
+  send_der
+  recv_d_der
+  assert exists K, Q. acc_end(K, Q) & !sent_end(K, Q)
+}
+# the receiver took the announcement of a newer session of a sender and still accepts a greeting of its older session
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  restart
+  say_hello
+  take_hello
+  take_hello
+  recv_g_der
+  assert exists K, L, X. acc_g(K, L) & adopted(k_to(K), k_from(K), X) & !le_s(X, k_ss(K))
+}
+# a greeting is accepted again after the receiver took the announcement of a newer session of its sender
+unsat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g_der
+  adv_hello
+  take_hello
+  recv_g_der
+  assert dup
+}
+# a main state other than the closing takes the greatest number
+unsat trace {
+  owner_decide
+  assert exists D. host(top, D) | member(top, D)
 }

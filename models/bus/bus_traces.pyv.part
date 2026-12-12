@@ -1,5 +1,4 @@
-# ---------- witnesses: the situations are reachable ----------
-# a packet with data goes through the own star of a sender that is not the main host, with no report from the main host
+# ---------- witnesses: the situations are reachable ---------- a packet with data goes through the own star of a sender that is not the main host, with no report from the main host
 sat trace {
   owner_decide
   join
@@ -7,6 +6,8 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   send_der
   recv_d_der
@@ -29,6 +30,8 @@ sat trace {
   s_learn_dec
   s_learn_dec
   greet_dec
+  say_hello
+  take_hello
   recv_g_dec
   assert exists K, L, S. acc_g_dec(K, L, S) & s_host(S) != s_root(S) & !bad(k_from(K))
 }
@@ -44,6 +47,8 @@ sat trace {
   host_report_none
   s_learn_none
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   assert exists K, L, S. acc_g_der(K, L) & used_s(k_to(K), S) & S != k_rs(K) & !host(k_epoch(K), k_root(K)) & !bad(k_from(K))
 }
@@ -54,6 +59,8 @@ sat trace {
   learn
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L. acc_g(K, L) & bad(k_from(K)) & !sent_g(K, L)
 }
@@ -125,6 +132,8 @@ sat trace {
   learn
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L, S, N. acc_g_der(K, L) & s_honest(S) & s_root(S) = k_root(K) & s_epoch(S) != k_epoch(K) & hrep_dec(k_to(K), N, S) &
     !host(k_epoch(K), k_root(K))
@@ -160,6 +169,8 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   host_star
   say_hello
@@ -185,6 +196,8 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   forget_t
   greet_der
@@ -192,7 +205,7 @@ sat trace {
   assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
     le_t(k_tid(K1), floor_t(k_to(K1), k_root(K1), k_from(K1))) & !le_t(k_tid(K2), floor_t(k_to(K2), k_root(K2), k_from(K2))) & !bad(k_from(K1))
 }
-# the receiver forgets a transfer, its sender restarts and opens a transfer above the forgotten number: it is accepted
+# the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new session and accepts a transfer of it under a number not above the forgotten one
 sat trace {
   owner_decide
   join
@@ -200,13 +213,18 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   forget_t
+  assert exists K, L. acc_g(K, L) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
   restart
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
-    k_ss(K1) != k_ss(K2) & k_rs(K1) = k_rs(K2) & le_t(k_tid(K1), floor_t(k_to(K1), k_root(K1), k_from(K1))) & !bad(k_from(K1))
+    k_ss(K1) != k_ss(K2) & k_rs(K1) = k_rs(K2) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
 }
 # the receiver forgets the first packets of a transfer and accepts a later one
 sat trace {
@@ -216,6 +234,8 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   send_der
   recv_d_der
@@ -232,12 +252,16 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   forget_t
   assert exists K, L. acc_g(K, L) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
   restart
   restart
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   assert exists K1, K2, L1, L2. acc_g(K1, L1) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_root(K1) = k_root(K2) &
     k_rs(K1) != k_rs(K2) & k_rs(K2) = boot(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
@@ -250,6 +274,8 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   forget_t
   assert exists K, L. acc_g(K, L) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
@@ -269,6 +295,8 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   compromise
   adv_send_d
@@ -283,6 +311,52 @@ sat trace {
   restart
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L, S. acc_g(K, L) & gone(k_from(K), S) & !used_s(k_from(K), k_ss(K))
+}
+# a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  take_hello
+  recv_g_der
+  send_der
+  recv_d_der
+  send_der
+  recv_d_der
+  assert exists K, L, Q1, Q2. acc_g(K, L) & acc_plain(K, Q1) & acc_end(K, Q2) & Q2 != L & !bad(k_from(K))
+}
+# a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has ended, older than the one it held before, and accepts a greeting made in it
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  restart
+  say_hello
+  take_hello
+  assert exists D, F, X, Y. peer(D, F, X) & X = boot(F) & gone(F, Y) & bound(D) & D != F
+  restart
+  take_hello
+  recv_g_der
+  assert exists K, L, Y. acc_g(K, L) & gone(k_from(K), k_ss(K)) & !bad(k_from(K)) & gone(k_to(K), Y) & k_rs(K) = boot(k_to(K))
+}
+# the closing of the group is made public; the owner approves one more main state and a device that has not learned the closing learns that state, then the closing
+sat trace {
+  owner_close
+  owner_decide
+  join
+  learn
+  learn
+  assert exists D, E. closed_at(known(D)) & issued(E) & E != zero & E != top & bound(D)
 }

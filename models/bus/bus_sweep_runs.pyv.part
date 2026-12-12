@@ -11,9 +11,26 @@ sat trace {
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   send_der
   recv_d_der
   forget_t
   assert exists K, Q. seen(K, Q) & !bad(k_to(K)) & (forall L. !open(K, L))
+}
+
+# restart__u_sknown fresh_star
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_star
+  say_hello
+  host_report_dec
+  s_learn_dec
+  restart
+  assert exists D, S, H. sknown(D, S) & !bad(D) & D != H & host(known(D), H) & !bad(H) & !hrep_dec(D, boot(D), S)
 }

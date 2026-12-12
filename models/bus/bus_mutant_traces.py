@@ -25,6 +25,8 @@ T = [
   adv_report_dec
   s_learn_dec
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_dec
   assert exists K, L, S, H. acc_g_dec(K, L, S) & host(k_epoch(K), H) & !bad(H) & !s_honest(S)
 }"""),
@@ -43,6 +45,8 @@ T = [
   s_learn_none
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert roll_r
 }"""),
@@ -60,6 +64,8 @@ T = [
   restart
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert roll_r
 }"""),
@@ -70,6 +76,8 @@ T = [
   learn
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   restart
   adv_send_d
@@ -82,6 +90,8 @@ T = [
   join
   learn
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L. acc_g(K, L) & !bad(k_from(K)) & !sent_g(K, L)
 }"""),
@@ -90,6 +100,8 @@ T = [
   join
   learn
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   adv_send_d
   recv_d_der
@@ -113,6 +125,8 @@ T = [
   adv_report_dec
   s_learn_dec
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_dec
   adv_send_d
   recv_d_dec
@@ -126,9 +140,12 @@ T = [
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   restart
   restart
+  take_hello
   recv_g_der
   assert dup
 }"""),
@@ -150,6 +167,8 @@ T = [
   s_learn_none
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert roll_r
 }"""),
@@ -161,6 +180,8 @@ T = [
   host_star
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_dec
   adv_send_d
   recv_d_dec
@@ -176,6 +197,8 @@ T = [
   adv_report_dec
   s_learn_dec
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_dec
   adv_send_d
   recv_d_dec
@@ -189,6 +212,8 @@ T = [
   restart
   compromise
   adv_send_g
+  adv_hello
+  take_hello
   recv_g_der
   assert exists K, L. acc_g(K, L) & gone(k_from(K), k_ss(K)) & !sent_g(K, L)
 }"""),
@@ -200,12 +225,95 @@ T = [
   learn
   learn
   greet_der
+  say_hello
+  take_hello
   recv_g_der
   restart
   compromise
   adv_send_d
   recv_d_der
   assert exists K, Q, C. acc_d(K, Q, C) & gone(k_from(K), k_ss(K)) & !sent_d(K, Q)
+}"""),
+ # ... and a data packet with an end mark
+ ('forge_packet', 'authentic_end', """sat trace {
+  owner_decide
+  join
+  learn
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g_der
+  adv_send_dl
+  recv_d_der
+  assert exists K, Q. acc_end(K, Q) & !bad(k_from(K)) & !sent_end(K, Q)
+}"""),
+ # ... and ends a transfer it opened before the restart
+ ('old_session_key', 'ended_session_end', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  take_hello
+  recv_g_der
+  restart
+  compromise
+  adv_send_dl
+  recv_d_der
+  assert exists K, Q. acc_end(K, Q) & gone(k_from(K), k_ss(K)) & !sent_end(K, Q)
+}"""),
+ # the receiver takes the announcement of an older session of a sender after a newer one: a greeting of the older
+ # session is accepted
+ ('take_older_hello', 'peer_session', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  greet_der
+  say_hello
+  restart
+  say_hello
+  take_hello
+  take_hello
+  recv_g_der
+  assert old_peer
+}"""),
+ # the main host forgets its decisions at a restart and gives a decision on a star a number it used before: a device
+ # that held a later decision takes the earlier number after its own restart
+ ('host_forgets', 'star_no_rollback', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_star
+  say_hello
+  host_report_dec
+  s_learn_dec
+  restart
+  host_star
+  restart
+  say_hello
+  host_report_dec
+  s_learn_dec
+  assert exists D, S, N, H. sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) & ever_n(D, s_root(S), N) & !le_n(N, s_n(S))
+}"""),
+ # the receiver loses an open transfer and its floor stays: the greeting is accepted again
+ ('transfer_lost', 'at_most_once', """sat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g_der
+  forget_t
+  recv_g_der
+  assert dup
 }"""),
 ]
 for name, prop, tr in T:

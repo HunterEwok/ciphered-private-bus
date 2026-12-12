@@ -7,6 +7,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 ## [Unreleased]
 
 ### Added
+- Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
+  rules in `.github/vale/`.
 - Protocol requirements specification (draft, baseline for gate G0) in `docs/spec/`: the
   requirements, Appendix B (wire format), Appendix C (CDDL schema and size analysis), and a
   glossary of terms and code identifiers.

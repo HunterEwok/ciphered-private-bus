@@ -12,7 +12,7 @@
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
 [ -z "$CVC4" ] || PATH=$CVC4:$PATH
-SECOND="bus_traces_2.pyv harm_host_forgets__star_no_rollback.pyv"
+SECOND="bus_traces_2.pyv bus_traces_13.pyv harm_host_forgets__star_no_rollback.pyv"
 search() {
   f=${1##*/}; s=
   [ -z "$CVC4" ] || case " $SECOND " in *" $f "*) s=--cvc4;; esac

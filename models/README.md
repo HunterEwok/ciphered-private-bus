@@ -37,7 +37,7 @@ The bus model:
 - **Mutation analysis** [12]. Every condition and every memory change of every step is removed in
   turn; the proof must fail, or the removal must be one of the listed harmless ones.
 - **A second solver.** The obligations of the proof are also given to CVC4, a solver written
-  independently of Z3. CVC4 is also asked for a run on which Z3 gives no answer, and first for two
+  independently of Z3. CVC4 is also asked for a run on which Z3 gives no answer, and first for three
   runs that Z3 needs far longer for.
 
 The keys model:

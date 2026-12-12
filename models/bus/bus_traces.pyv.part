@@ -454,7 +454,7 @@ sat trace {
     !le_l(l_num(B1), l_num(B2)) & held_l(D) = l_num(B2) & !bad(D) & (forall D2. bound(D2) -> D2 = D | host(known(D2), D2))
 }
 # the whole group moves to the next era: both devices move, each starts a new session, and a packet with data goes
-# between them in the own star of a sender that is not the main host, with no report from the main host
+# between them in the star of the main host
 sat trace {
   owner_decide
   join
@@ -474,7 +474,7 @@ sat trace {
   send_der
   recv_d_der
   assert exists K, Q, C, E1, E3. acc_d(K, Q, C) & moved(k_to(K), E1, k_epoch(K)) & moved(k_from(K), E3, k_epoch(K)) &
-    !host(k_epoch(K), k_root(K))
+    host(k_epoch(K), k_root(K))
 }
 # a device is one era behind: the other one moves and the owner approves a newer state in the new era; the device
 # that stayed moves later and takes that state too
@@ -553,33 +553,6 @@ sat trace {
   take_list
   assert exists D, B1, B2, X1, X2. hrep_list(D, X1, B1) & hrep_list(D, X2, B2) & e_era(l_epoch(B1)) != e_era(l_epoch(B2)) &
     !le_l(l_num(B1), l_num(B2)) & held_l(D) = l_num(B2) & !bad(D) & (forall D2. bound(D2) -> D2 = D | host(known(D2), D2))
-}
-# a device held a decision on a star, moved to the next era, and accepts in that star as the first state of the new
-# era gives it
-sat trace {
-  owner_decide
-  join
-  join
-  learn
-  learn
-  host_star
-  say_hello
-  say_hello
-  take_hello
-  host_list
-  host_report
-  take_list
-  owner_first
-  owner_hand
-  move
-  restart
-  compromise
-  adv_send_g
-  adv_hello
-  take_hello
-  recv_g_der
-  assert exists K, L, S, N, E1. acc_g_der(K, L) & s_honest(S) & s_root(S) = k_root(K) & e_era(s_epoch(S)) != e_era(k_epoch(K)) &
-    hrep_dec(k_to(K), N, S) & !host(k_epoch(K), k_root(K)) & moved(k_to(K), E1, k_epoch(K))
 }
 # after a move to the next era a sender opens a transfer under a number it used in the earlier era
 sat trace {

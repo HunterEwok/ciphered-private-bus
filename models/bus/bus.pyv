@@ -876,14 +876,14 @@ safety [move_by_record] moved(D, E1, E2) -> handed(E1, E2) & is_hand(E1) & issue
 safety [move_keeps_rights] moved(D, E1, E2) ->
   (forall D1. host(E1, D1) <-> host(E2, D1)) & (forall D1. member(E1, D1) <-> member(E2, D1)) &
   (forall D1, D2. right(E1, D1, D2) <-> right(E2, D1, D2))
-# A device never returns to an era it moved away from, and takes nothing of it: neither a main state nor the
-# closing, also when the key of that era is the owner key again in a later era.
 # The closing is final: a device that took it holds it, and moves to no later era.
 safety [closing_final] ended(D) -> closed_at(known(D))
 # The first main state of an era that follows a change of the owner key is the first one of that era.
 safety [first_is_first] first_from(E1, W) & issued(E2) & e_era(E2) = e_era(E1) -> le_e(E1, E2)
+# A device never returns to an era it moved away from, also when the key of that era is the owner key again in a
+# later era. A device holds a main state of the era it holds (`held_era`), so it holds nothing of an era it moved
+# away from: neither a main state nor the closing.
 safety [no_way_back] left(D, W) -> le_a(W, oera(D)) & W != oera(D)
-safety [left_era_void] left(D, W) -> known(D) != zero & e_era(known(D)) != W
 # Every session belongs to one era: a packet is sent and accepted only in sessions drawn in the era of the main
 # state the packet was made for.
 safety [session_one_era_s] (sent_g(K, L) | sent_d(K, Q)) -> s_era(k_from(K), k_ss(K)) = e_era(k_epoch(K))

@@ -29,7 +29,7 @@ MUTS = {
   'close_any_number': ('closed_is_last closed_empty', [("  is_top(e) &\n  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", "  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", 1)]),
   'decide_top': ('top_is_closing', [("  e != zero & !is_top(e) & (forall E.", "  e != zero & (forall E.", 1)]),
   # the eras of the owner keys
-  'old_era_state': ('held_era left_era_void', [("bound(d) & issued(e) & e_era(e) = oera(d) & !is_hand(e) &", "bound(d) & issued(e) & !is_hand(e) &", 1)]),
+  'old_era_state': ('held_era', [("bound(d) & issued(e) & e_era(e) = oera(d) & !is_hand(e) &", "bound(d) & issued(e) & !is_hand(e) &", 1)]),
   'take_record': ('no_record_held', [("bound(d) & issued(e) & e_era(e) = oera(d) & !is_hand(e) &", "bound(d) & issued(e) & e_era(e) = oera(d) &", 1)]),
   'record_any_era': ('move_by_record', [("handed(r, f) & e_era(r) = oera(d) & !le_e(r, known(d))", "handed(r, f) & !le_e(r, known(d))", 1)]),
   'first_unnamed': ('move_by_record', [(" & first_from(f, oera(d)) &\n", " &\n", 1)]),

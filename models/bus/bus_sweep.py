@@ -19,6 +19,10 @@ def split_top(s):
             out.append(cur.strip()); cur = ''
         else: cur += ch
     out.append(cur.strip()); return out
+def lead(c):   # the cell a conjunct sets, if it begins with one: a ghost cell is kept as the step sets it, read
+               # from the memory the variant keeps
+    m = re.match(r'\(?new\((\w+)', c)
+    return m.group(1) if m else None
 names = []
 for m in re.finditer(r'^transition (\w+)\((.*?)\)\n  modifies (.*?)\n((?:  .*\n)+)', src, re.M):
     name, params, mods, body = m.groups()
@@ -38,7 +42,8 @@ for m in re.finditer(r'^transition (\w+)\((.*?)\)\n  modifies (.*?)\n((?:  .*\n)
         emit('g%d' % gi, rest, mods)
     for x in mods:
         if x in GHOST: continue
-        rest = [c for c in conj if not re.search(r'new\(%s[(),= ]' % x, c)]
+        rest = [re.sub(r'new\((%s\([^()]*\))\)' % x, r'\1', c) if lead(c) in GHOST else c
+                for c in conj if not re.search(r'new\(%s[(),= ]' % x, c) or lead(c) in GHOST]
         if len(rest) == len(conj) or not any('new(' in c for c in rest): continue
         open('%s/%s__u_%s.txt' % (sys.argv[1], name, x), 'w').write('keeps %s unchanged\n' % x)
         emit('u_' + x, rest, [y for y in mods if y != x])

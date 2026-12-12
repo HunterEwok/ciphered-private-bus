@@ -114,6 +114,7 @@ run() { xargs -P $J -L 1 sh "$0" one < "$1" | tee -a $T/all.out; }
 echo "file  $(sha256sum bus.pyv | cut -d' ' -f1)  bus.pyv"
 # the hash of the model itself: comments and blank lines do not count
 echo "model $(sed -e 's/#.*$//' -e 's/[[:space:]]*$//' bus.pyv | grep -v '^$' | sha256sum | cut -d' ' -f1)  bus.pyv without comments"
+echo "tool  mypyvy $(git -C $M rev-parse --short HEAD 2>/dev/null), Z3 $(python3 -c 'import z3; print(z3.get_version_string())' 2>/dev/null)"
 echo "jobs  $J"
 
 # the files of every check

@@ -9,3 +9,78 @@
 The bus model takes the origin of messages as assumptions on the environment; the keys model
 proves them as lemmas. Each check prints one `PASS` or `FAIL` line per check and ends with
 `ALL PASS`.
+
+## Tools, methods and references
+
+### Programs
+
+| Program | Version | What it does here |
+|---|---|---|
+| mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
+| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof and builds every run. |
+| CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
+| Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
+| Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
+
+### Methods
+
+The bus model:
+
+- **Safety by an inductive invariant in first-order logic.** The properties, together with
+  auxiliary facts, hold in the initial state and are preserved by every step, so they hold in every
+  reachable state, for any number of devices, sessions and transfers. This is the method of Ivy [8];
+  mypyvy [7] writes one obligation for every step and every fact, and a solver shows that its
+  negation has no model.
+- **Bounded model checking** [9]. A run given as a sequence of steps is unrolled from the initial
+  state and the solver builds it or shows it impossible. It is used for the situations that must be
+  reachable, for those that must not, and for the runs that break a property after a removal.
+- **Mutation analysis** [12]. Every condition and every memory change of every step is removed in
+  turn; the proof must fail, or the removal must be one of the listed harmless ones.
+- **A second solver.** The obligations of the proof are also given to CVC4, a solver written
+  independently of Z3.
+
+The keys model:
+
+- **Symbolic model with a network adversary** [3]. Messages are terms; the adversary reads, drops
+  and builds messages and computes with what it knows; cryptography is ideal.
+- **Constraint solving over multiset rewriting**, the method of Tamarin [2], [1]. A lemma is proved
+  for any number of devices and sessions; a lemma that fails comes with a run of the model.
+- **Correspondence between events.** A lemma on the origin of a message says that an event of the
+  receiver is preceded by the matching event of the sender, in the sense of the specifications
+  ordered in [4].
+- **Variants with one defect each**, in the manner of mutation analysis [12]: each must falsify the
+  lemma named for it.
+
+### References
+
+1. S. Meier, B. Schmidt, C. Cremers, D. Basin. The TAMARIN Prover for the Symbolic Analysis of
+   Security Protocols. Computer Aided Verification (CAV 2013), LNCS 8044, pp. 696-701.
+   doi:10.1007/978-3-642-39799-8_48
+2. B. Schmidt, S. Meier, C. Cremers, D. Basin. Automated Analysis of Diffie-Hellman Protocols and
+   Advanced Security Properties. 2012 IEEE 25th Computer Security Foundations Symposium, pp. 78-94.
+   doi:10.1109/CSF.2012.25
+3. D. Dolev, A. Yao. On the security of public key protocols. IEEE Transactions on Information
+   Theory 29(2), pp. 198-208, 1983. doi:10.1109/TIT.1983.1056650
+4. G. Lowe. A hierarchy of authentication specifications. Proceedings 10th Computer Security
+   Foundations Workshop, 1997, pp. 31-43. doi:10.1109/CSFW.1997.596782
+5. M. Clavel, F. Duran, S. Eker, P. Lincoln, N. Marti-Oliet, J. Meseguer, C. Talcott. All About
+   Maude - A High-Performance Logical Framework. Lecture Notes in Computer Science, Springer, 2007.
+   doi:10.1007/978-3-540-71999-1
+6. L. de Moura, N. Bjorner. Z3: An Efficient SMT Solver. Tools and Algorithms for the Construction
+   and Analysis of Systems (TACAS 2008), LNCS 4963, pp. 337-340. doi:10.1007/978-3-540-78800-3_24
+7. J. R. Wilcox, Y. M. Y. Feldman, O. Padon, S. Shoham. mypyvy: A Research Platform for
+   Verification of Transition Systems in First-Order Logic. Computer Aided Verification (CAV 2024),
+   Lecture Notes in Computer Science, pp. 71-85. doi:10.1007/978-3-031-65630-9_4
+8. O. Padon, K. L. McMillan, A. Panda, M. Sagiv, S. Shoham. Ivy: safety verification by
+   interactive generalization. Proceedings of the 37th ACM SIGPLAN Conference on Programming
+   Language Design and Implementation (PLDI 2016), pp. 614-630. doi:10.1145/2908080.2908118
+9. A. Biere, A. Cimatti, E. Clarke, Y. Zhu. Symbolic Model Checking without BDDs. Tools and
+   Algorithms for the Construction and Analysis of Systems (TACAS 1999), Lecture Notes in Computer
+   Science, pp. 193-207. doi:10.1007/3-540-49059-0_14
+10. C. Barrett, C. L. Conway, M. Deters, L. Hadarean, D. Jovanovic, T. King, A. Reynolds,
+    C. Tinelli. CVC4. Computer Aided Verification (CAV 2011), LNCS 6806, pp. 171-177.
+    doi:10.1007/978-3-642-22110-1_14
+11. A. Reynolds, C. Tinelli, A. Goel, S. Krstic. Finite Model Finding in SMT. Computer Aided
+    Verification (CAV 2013), LNCS 8044, pp. 640-655. doi:10.1007/978-3-642-39799-8_42
+12. R. A. DeMillo, R. J. Lipton, F. G. Sayward. Hints on Test Data Selection: Help for the
+    Practicing Programmer. Computer 11(4), pp. 34-41, 1978. doi:10.1109/C-M.1978.218136

@@ -13,8 +13,9 @@ therefore holds for any number of each.
 
 ## What is checked
 
-`sh check_bus.sh` prints the hash of the model (comments and blank lines do not count), one `PASS` or
-`FAIL` line per check, the number of checks, and ends with `ALL PASS`. `JOBS` sets how many checks run at the
+`sh check_bus.sh` prints the hash of the model (comments and blank lines do not count), the versions
+of mypyvy and Z3 it runs with, one `PASS` or `FAIL` line per check, the number of checks, and ends with
+`ALL PASS`. `JOBS` sets how many checks run at the
 same time; every check is a separate run of the solver on its own file, so it changes no answer.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
@@ -58,8 +59,9 @@ cannot fail, or a rule no property needs would pass check 1 alone.
 
 ## Tool
 
-mypyvy (https://github.com/wilcoxjay/mypyvy, commit cd80557) with Z3 (`pip install z3-solver
-typing_extensions networkx`). Run: `MYPYVY=/path/to/mypyvy sh check_bus.sh`.
+mypyvy (https://github.com/wilcoxjay/mypyvy, commit cd80557) with Z3 5.5.0 (`pip install z3-solver
+typing_extensions networkx`). Run: `MYPYVY=/path/to/mypyvy sh check_bus.sh`. The programs, the
+methods and the literature are listed in [`../README.md`](../README.md#tools-methods-and-references).
 
 With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the proof is asked of a
 second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly

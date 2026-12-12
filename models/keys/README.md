@@ -16,6 +16,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 - The owner has a signing key and chooses the suite number of its group. A device has a persistent
   signing key. At every start it takes a session key, a key pair of a key encapsulation mechanism,
   kept in volatile memory only, and a start number it has never used.
+- The owner signs a main state as the root of a hash tree, with the number and the main host of the
+  state; each line of the state names one member, and a device takes a line with its proof of
+  inclusion under the signed root. The hash is ideal in the model.
 - Every signed message begins with a label, the suite number, the group and the key of the signer.
   The first announcement of a new device has, in place of the suite number and the group, what its
   invitation names of them.
@@ -40,12 +43,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 - Two announcements of one device with one start number and two session keys are seen only after
   its persistent key is captured; a device that sees them tells its application.
 - In an introduction the new device announces its session with the number of the invitation and a
-  tag made from the invitation secret, and the host answers only a candidate whose tag is right.
-  The two exchange addressed announcements, and the invitation secret is added to the key. The host
+  tag made from the invitation secret, and the host answers only a candidate whose tag is right. The
+  two exchange addressed announcements, and the invitation secret is added to the key. The host
   gives a line of a main state that names it as main host; the new device takes the group only when
-  the owner's signature on that line is right, gives its name, and the invitation is closed. An
-  invitation may name the key of the new device, the key of the host and the group; a side takes
-  only what its invitation names.
+  the owner's signature on the root and the proof of that line are right, gives its name, and the
+  invitation is closed. An invitation may name the key of the new device, the key of the host and
+  the group; a side takes only what its invitation names.
 
 ## What is checked
 

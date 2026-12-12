@@ -31,8 +31,12 @@
 #     not use this: the adversary here announces any session number of any device, and every property holds;
 #  6. the main host keeps its own star decisions, their numbers and the number of its last list in persistent
 #     memory, and signs no two lists under one number in one main state;
-#  7. a device that holds the number of a main state knows that whole state (main host, members, rights),
-#     also after a restart;
+#  7. a device that holds the number of a main state holds the root the owner signed for it and, each with its
+#     proof of inclusion under that root, every line of the state a step of the device reads: its own line; the
+#     lines of the members it exchanges with, whose persistent keys prove their announcements; and for a star
+#     it hosts or takes packets in by a decision of the main host, the lines of its root and of its host with
+#     the rights of that star. The main host holds the whole state. This holds also after a restart. Who
+#     brings a line does not matter: it is checked against the root (a Merkle tree, RFC 9162, 2.1);
 #  8. within one session and one main state a device loses nothing it has not chosen to forget: the number of
 #     the last transfer it opened, its floors, the transfers it holds open and the packets accepted in them;
 #  9. a device takes a new key at every start, keeps it in volatile memory only and proves the origin of its

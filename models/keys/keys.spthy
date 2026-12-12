@@ -45,18 +45,22 @@
  *    the invitation secret is added to the derivation of the key. Each side shows the other one
  *    packet under the key: the host gives a line of a main state that names the host as main
  *    host, the new device gives its name. The new device takes the group only when the owner's
- *    signature on that line is right.
+ *    signature on the root and the proof of the line under it are right.
  *  - An invitation may name the key of the new device, the key of the host and the group; a side
  *    takes only what its invitation names. An invitation made by the main host names both the
  *    host and the group.
  *
  * Abstractions, each stated here so that a reader can check them:
- *  - A main state is approved one line at a time: its number, its main host and one member.
- *    The lines of one number name one main host. Rights are left to the state model, so a device
- *    answers every member of every main state it has learned. The closing of the group is one
- *    signed message with a number; how it relates to the lines of that number is left to the
- *    state model.
- *  - The owner signs every line the network asks for, except a second main host under one number.
+ *  - The owner signs the root of a hash tree of a main state, with its number and its main host; a
+ *    line of the state names one member, and a device takes a line with its proof of inclusion
+ *    under the signed root (RFC 9162, 2.1). The hash is ideal: a proof passes only for a line the
+ *    owner put into that tree, and a tree the adversary builds under a root it signs with the
+ *    owner's key, once revealed, holds any line. The root is a fresh public value. Rights are left
+ *    to the state model, so a device answers every member of every main state it has learned. The
+ *    closing of the group is one signed message with a number; how it relates to the lines of that
+ *    number is left to the state model.
+ *  - The owner signs a root for every number and main host the network asks for, one root under one
+ *    number, and puts into its tree every line the network asks for, also after signing the root.
  *    This gives the adversary the choices of the owner. An application of a new device and an
  *    approval of the owner are not linked here.
  *  - The numbers in a packet header (main state, star, transfer, packet), the start number and the
@@ -73,7 +77,7 @@
  *  - A receiver matches a field untyped, so the adversary may send any term in it, except a field
  *    that has one form in the real message: the number of a main state, a suite number and what a
  *    star decision says are public values, and a group is a public key, of any holder. The owner's
- *    signature on a line a device keeps is checked by its form. Without these forms the prover does
+ *    signature on the root of a line a device keeps is checked by its form. Without these forms the prover does
  *    not finish its account of what the adversary can take out of the messages.
  *  - Any device of a group may hold an invitation as the host. This is more than the rule of the
  *    bus, by which only the main host does; what a new device can check of that rule is the lemma
@@ -119,6 +123,7 @@
  *
  * Variants with one defect each, selected with -D; each must falsify the lemma named:
  *   STATE_UNSIGNED        a main state is taken without the owner's signature   -> state_authentic
+ *   LINE_NOT_INCLUDED     a line is taken without its proof under the root      -> state_authentic
  *   CLOSING_UNSIGNED      the closing is taken without the owner's signature    -> closing_authentic
  *   STAR_ANY_MEMBER       a star decision signed by any member is taken         -> star_authentic
  *   STAR_UNSIGNED         a star decision is taken without a signature          -> star_authentic
@@ -316,9 +321,15 @@ restriction ClosedInvitation:
   "All inv #i #j. Closed(inv) @ i & Open(inv) @ j ==> #j < #i | #j = #i"
 #endif
 
-// The owner never approves two main states under one number.
-restriction OneStatePerNumber:
-  "All O e H1 D1 H2 D2 #i #j. Approved(O, e, H1, D1) @ i & Approved(O, e, H2, D2) @ j ==> H1 = H2"
+// The check of a proof of inclusion of a line under a root, with an ideal hash: it passes only
+// for a line put into that tree. A variant drops the check. No line is added to a tree of the owner
+// by anyone else (the hash resists second preimages: RFC 9162, 2.1.1).
+#ifdef not LINE_NOT_INCLUDED
+restriction Included:
+  "All t x #i. Included(t, x) @ i ==> Ex #j. InTree(t, x) @ j & #j < #i"
+#endif
+restriction OwnTree:
+  "All t #i #j. AdvTree(t) @ i & OwnerTree(t) @ j ==> F"
 
 // A device belongs to one group.
 restriction OneGroup:
@@ -348,13 +359,13 @@ restriction NamedGroup:
 // owner whose key is not revealed and members that are devices; a variant keeps the capture of a
 // persistent key or of a session, the leak of an invitation and an invitation that leaves a name
 // out only where its counterexample needs it.
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | START_REUSE | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | START_REUSE | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED
 restriction NoIntroduction:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
@@ -424,28 +435,45 @@ rule Found:
   --[ Binds(D, O), Founded(D, O) ]->
     [ !Bound(D, O, s) ]
 
-// The owner approves a line of a main state: number e, main host H, member D. A number is a public
-// value.
-rule Approve:
-    [ !OwnerLtk(ok, s), In(<$e, H, D>) ]
-  --[ Approved(pk(ok), $e, H, D) ]->
-    [ Out(sign(<'state', s, pk(ok), $e, H, D>, ok)) ]
+// The owner approves a main state: its number e, its main host H and the root t of a hash tree
+// whose leaves are the lines of the state, one member each. The root stands for the hash of the
+// tree: a fresh public value. A number is a public value. The owner approves one state under one
+// number.
+rule ApproveRoot:
+    [ !OwnerLtk(ok, s), Fr(~t), In(<$e, H>) ]
+  --[ Once(<'root', pk(ok), $e>), OwnerTree(~t), ApprovedRoot(pk(ok), $e, H) ]->
+    [ !Tree(pk(ok), $e, H, ~t), Out(<~t, sign(<'state', s, pk(ok), $e, H, ~t>, ok)>) ]
 
-// A device keeps a line it has learned together with the owner's signature. Here the signature is
-// checked by its form, which is the same check: the line is given on to a new device.
+// A line of that state: member D. With an ideal hash, a line has a proof of inclusion under the
+// root only if the owner put it into the tree.
+rule Approve:
+    [ !Tree(O, e, H, t), In(D) ]
+  --[ Approved(O, e, H, D), InTree(t, <e, H, D>) ]->
+    [ ]
+
+// A tree the adversary builds under a root it signs with the owner's key, once revealed, holds any
+// line; no line is added to a tree of the owner.
+rule AdvTree:
+    [ In(<t, x>) ]
+  --[ InTree(t, x), AdvTree(t) ]->
+    [ ]
+
+// A device keeps a line it has learned together with the root and the owner's signature on it.
+// Here the signature is checked by its form, which is the same check: the line is given on to a
+// new device.
 #ifdef STATE_UNSIGNED
 rule LearnState:
-    [ !Bound(A, O, s), In(<$e, H, D, sig>) ]
-  --[ Learned(A, O, $e, H, D) ]->
-    [ !Peer(A, O, s, $e, H, D), !Line(A, O, $e, H, D, sig) ]
+    [ !Bound(A, O, s), In(<$e, H, D, t, sig>) ]
+  --[ Included(t, <$e, H, D>), Learned(A, O, $e, H, D) ]->
+    [ !Peer(A, O, s, $e, H, D), !Line(A, O, $e, H, D, <t, sig>) ]
 #else
 rule LearnState:
   let O   = pk(ok)
-      sig = sign(<'state', s, O, $e, H, D>, ok)
+      sig = sign(<'state', s, O, $e, H, t>, ok)
   in
-    [ !Bound(A, O, s), In(<$e, H, D, sig>) ]
-  --[ Learned(A, O, $e, H, D) ]->
-    [ !Peer(A, O, s, $e, H, D), !Line(A, O, $e, H, D, sig) ]
+    [ !Bound(A, O, s), In(<$e, H, D, t, sig>) ]
+  --[ Included(t, <$e, H, D>), Learned(A, O, $e, H, D) ]->
+    [ !Peer(A, O, s, $e, H, D), !Line(A, O, $e, H, D, <t, sig>) ]
 #endif
 
 // The owner closes the group under the number e.
@@ -805,10 +833,10 @@ rule IntroGive:
       hdr = <H, ekH, N, ekN>
       k   = key(intro(inv), s, O, mine, theirs, H, ekH, cH, N, ekN, cN)
   in
-    [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH), !Line(H, O, e, H, D, sig),
+    [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH), !Line(H, O, e, H, D, <t, sig>),
       !Made(H, skH, N, ekN, mine, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, cN) ]
   --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
-    [ Out(packet('intro', hdr, <e, D, sig>, k)) ]
+    [ Out(packet('intro', hdr, <e, D, t, sig>, k)) ]
 #endif
 
 // The new device checks the owner's signature on the line, takes the group and shows it knows the
@@ -837,9 +865,9 @@ rule IntroTake:
   in
     [ !InvNew(N, inv, fH, fG), !Sess(N, skN, cN),
       !Made(N, skN, H, ekH, mine, intro(inv), s, O), !Got(N, skN, H, ekH, theirs, cH),
-      In(packet('intro', hdr, <e, D, sig>, kIn)) ]
+      In(packet('intro', hdr, <e, D, t, sig>, kIn)) ]
   --[ Use(skN),
-      EqState(verify(sig, <'state', s, O, e, H, D>, O), true),
+      EqState(verify(sig, <'state', s, O, e, H, t>, O), true), Included(t, <e, H, D>),
       Binds(N, O), IntroTaken(N, ekN, H, ekH, inv, O),
       Applied(N, ekN, H, ekH, inv, O, $name) ]->
     [ !Bound(N, O, s), Out(packet('introack', hdr2, $name, kOut)) ]
@@ -1260,12 +1288,12 @@ lemma invitation_named_group:
 #ifdef INTRO_NO_STATE
 lemma introduction_main_host:
   "All N ekN H ekH inv O #i #o. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o ==>
-      (Ex e D #j. Approved(O, e, H, D) @ j & #j < #i)
+      (Ex e #j. ApprovedRoot(O, e, H) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 #else
 lemma introduction_main_host [heuristic={states}]:
   "All N ekN H ekH inv O #i #o. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o ==>
-      (Ex e D #j. Approved(O, e, H, D) @ j & #j < #i)
+      (Ex e #j. ApprovedRoot(O, e, H) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 #endif
 
@@ -1616,7 +1644,7 @@ lemma exception_named_host_undrawn_session: exists-trace
 lemma exception_main_host_owner_key: exists-trace
   "Ex N ekN H ekH inv O s #i #o #r #v. IntroTaken(N, ekN, H, ekH, inv, O) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
     & Invited(inv, H, N, N, H, <s, O>, O) @ v
-    & not (Ex e D #j. Approved(O, e, H, D) @ j)
+    & not (Ex e #j. ApprovedRoot(O, e, H) @ j)
     & not (Ex D #x. Captured(D) @ x) & not (Ex D ek #x. CapturedSess(D, ek) @ x) & not (Ex j #x. LeakInv(j) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)

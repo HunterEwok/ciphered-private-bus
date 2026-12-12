@@ -54,23 +54,25 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 - In an introduction the new device announces its session with the number of the invitation and a
   tag made from the invitation secret, and the host answers only a candidate whose tag is right. The
   two exchange addressed announcements, and the invitation secret is added to the key. The host
-  gives a line of a main state that names it as main host; the new device takes the group only when
-  the owner's signature on the root and the proof of that line are right, gives its name, and the
-  invitation is closed. An invitation may name the key of the new device, the key of the host and
-  the group; a side takes only what its invitation names.
+  gives a line of a main state that names it as main host, the first state of an era included; the
+  new device takes the group only when the owner's signature on the root and the proof of that line
+  are right, gives its name, and the invitation is closed. An invitation may name the key of the new
+  device, the key of the host and the group; a side takes only what its invitation names.
 
 ## What is checked
 
-`sh check_keys.sh` prints one `PASS` or `FAIL` line per check and ends with `ALL PASS`.
+`sh check_keys.sh` prints one `PASS` or `FAIL` line per check, with the seconds it took, and ends with
+`ALL PASS`.
 
 1. **Well-formedness.** The model and every variant pass the checks of the prover.
-2. **Lemmas.** Every lemma is verified. Three of them are runs the prover must build: an introduction
-   that ends with the application of the new device, two members that learn a main state,
-   exchange announcements, pass a data packet and take a report with a star decision, and a device
-   that moves to the next era and takes a line of its first main state. The first two, and the run
-   of an introduction under a revealed owner key, are shown in one era. Three are used
-   by other lemmas: the secret encapsulated to a session and the secret of an invitation stay with
-   their holders, and a session of an uncaptured device is announced only by that device.
+2. **Lemmas.** Every lemma is verified. Four of them are runs the prover must build: an introduction
+   that ends with the application of the new device, the same with a line of the first main state of
+   an era, two members that learn a main state, exchange announcements, pass a data packet and take
+   a report with a star decision, and a device that moves to the next era and takes a line of its
+   first main state. The first and the third, and the run of an introduction under a revealed owner
+   key, are shown in one era. Three are used by other lemmas: the secret encapsulated to a session
+   and the secret of an invitation stay with their holders, and a session of an uncaptured device is
+   announced only by that device.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma: an exception no run reaches would make the lemma say less than it seems to.

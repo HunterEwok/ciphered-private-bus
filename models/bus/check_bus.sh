@@ -6,7 +6,8 @@
 # solver on its own file, so the order and the number of jobs do not change any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
-# too, the same obligations, as a check of the answers of the first one. With it mypyvy also asks that solver
+# too, the same obligations, as a check of the answers of the first one. The proof is asked one step at a time, each
+# step in a run of the solver of its own, so that what the solver learns on one step does not change its search on another. With it mypyvy also asks that solver
 # for the answer on a run where Z3 gives none; the runs answered so are counted and named at the end.
 # The runs of SECOND are asked of that solver first: Z3 needs far longer for them. They are named at the end too.
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
@@ -52,12 +53,12 @@ breaks() {   # $1 = variant: does its proof fail? The whole step is asked first.
 }
 one() {
   case "$1" in
-  proof)   # 1. the proof
-    $V bus.pyv > $T/proof.out 2>&1
-    if tail -n 1 $T/proof.out | grep -q "all ok!"; then echo "PASS proof: $(grep -c '\.\.\. ok' $T/proof.out) obligations"; else echo "FAIL proof"; fi;;
-  proof2)   # 1. once more, every obligation asked of the second solver
-    PATH=$CVC4:$PATH $V --cvc4 bus.pyv > $T/proof2.out 2>&1
-    if tail -n 1 $T/proof2.out | grep -q "all ok!"; then echo "PASS proof, second solver ($($CVC4/cvc4 --version | head -n 1 | grep -o 'CVC4 version [0-9.]*')): $(grep -c '\.\.\. ok' $T/proof2.out) obligations"; else echo "FAIL proof, second solver"; fi;;
+  step)   # 1. the proof of one step, a run of the solver of its own: $2 = z3 or cvc4, $3 = the step. Every run
+          #    checks the initial state as well; the obligations of the step are those after its heading.
+    s=; [ "$2" = z3 ] || s=--cvc4
+    $V $s --check-transition $3 bus.pyv > $T/step_$2_$3.out 2>&1
+    k=$(sed -n '/^checking transition/,$p' $T/step_$2_$3.out | grep -c '\.\.\. ok')
+    if tail -n 1 $T/step_$2_$3.out | grep -q "all ok!" && [ "$k" -gt 0 ]; then echo "PASS step $3 ($2): $k obligations"; else echo "FAIL proof of the step $3 ($2)"; fi;;
   reachable)   # 2. the expected situations are reachable
     i=$2; what=$(grep "^$i " $T/bus_traces.list | cut -d' ' -f2-)
     case "$($X $T/bus_traces_$i.pyv 2>&1)" in
@@ -174,10 +175,21 @@ while read n p; do
   grep -q "^$p " $T/mentions || bad "bus_sweep_runs.pyv.part names $p, which is not a property"
 done < $T/swrun.list
 
-# checks 1 to 3 and the control
-{ echo proof; [ -z "$CVC4" ] || echo proof2; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first
+# checks 1 to 3 and the control; the proof is asked one step at a time
+grep -o '^transition [a-z_0-9]*' bus.pyv | cut -d' ' -f2 > $T/steps.list; made $T/steps.list
+{ sed 's/^/step z3 /' $T/steps.list; [ -z "$CVC4" ] || sed 's/^/step cvc4 /' $T/steps.list; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first
 run $T/first
 sort -n $T/taken.list > $T/taken.sorted
+# the proof: every step passed; its obligations are those of the initial state, once, and of every step
+for sv in z3 ${CVC4:+cvc4}; do
+  n=$(wc -l < $T/steps.list | tr -d ' '); ok=$(grep -c "^PASS step [a-z_0-9]* ($sv):" $T/all.out)
+  if [ "$ok" = "$n" ]; then
+    i=$(sed -n '/^checking init/,/^checking transition/p' $T/step_${sv}_$(head -n 1 $T/steps.list).out | grep -c '\.\.\. ok')
+    k=$(grep "^PASS step [a-z_0-9]* ($sv):" $T/all.out | grep -o '[0-9]* obligations' | awk '{t += $1} END {print t}')
+    if [ "$sv" = z3 ]; then w=; else w=", second solver ($($CVC4/cvc4 --version | head -n 1 | grep -o 'CVC4 version [0-9.]*'))"; fi
+    echo "PASS proof$w: $((i + k)) obligations, $n steps each in a run of its own" | tee -a $T/all.out
+  else bad "proof ($sv): $((n - ok)) of $n steps not proved"; fi
+done
 
 # checks 4 to 6
 { sed 's/^/fire /' $T/live.list; sed 's/^/removal /' $T/mut.list; sed 's/^/alarm /' $T/alarm.list; sed 's/^/single /' $T/sw.list; } > $T/second

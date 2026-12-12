@@ -3,7 +3,8 @@
 # lemma named for it in the header of the model, and each variant that drops one of two lines keeps the
 # lemma named for it there.
 # usage: TAMARIN=/path/to/dir JOBS=4 CORES=4 MEM=8G sh check_keys.sh
-# One PASS/FAIL line per check, printed as the check ends; the last line is ALL PASS or SOME FAILED.
+# One PASS/FAIL line per check, printed as the check ends, with the seconds it took; the last line is ALL PASS
+# or SOME FAILED.
 # TAMARIN is a folder with tamarin-prover 1.12.0 and maude 3.5.1; it is put first on PATH.
 # JOBS is the number of checks run at the same time (default 1), CORES the cores of one prover (default 2),
 # MEM the largest heap of one prover (default: no limit). A check that ends with no answer under MEM is asked
@@ -18,15 +19,16 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
     if tamarin-prover keys.spthy --derivcheck-timeout=0 $d 2> /dev/null | grep -q "All wellformedness checks were successful"; then echo "PASS well-formed: $v"; else echo "FAIL not well-formed: $v"; fi
     return
   fi
+  t0=$(date +%s)
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1
-  r=$(grep -E "^  $l \(" $T/$v.$l.out | sed 's/^ *//')
+  sec=$(($(date +%s) - t0)); r=$(grep -E "^  $l \(" $T/$v.$l.out | sed 's/^ *//'); [ -z "$r" ] || r="$r, $sec s"
   if [ -z "$r" ] && [ -n "$MEM" ] && [ -z "$AGAIN" ]; then echo "$l $v $3" >> $T/again; return; fi
   if [ "$v" = model ]; then
-    case "$r" in *": verified"*) echo "PASS lemma $r";; *) echo "FAIL lemma $l: ${r:-no answer}";; esac
+    case "$r" in *": verified"*) echo "PASS lemma $r";; *) echo "FAIL lemma $l: ${r:-no answer after $sec s}";; esac
   elif [ "$3" = keeps ]; then
-    case "$r" in *": verified"*) echo "PASS variant $v keeps $r";; *) echo "FAIL variant $v does not keep $l: ${r:-no answer}";; esac
+    case "$r" in *": verified"*) echo "PASS variant $v keeps $r";; *) echo "FAIL variant $v does not keep $l: ${r:-no answer after $sec s}";; esac
   else
-    case "$r" in *": falsified"*) echo "PASS variant $v breaks $r";; *) echo "FAIL variant $v does not break $l: ${r:-no answer}";; esac
+    case "$r" in *": falsified"*) echo "PASS variant $v breaks $r";; *) echo "FAIL variant $v does not break $l: ${r:-no answer after $sec s}";; esac
   fi
 }
 if [ "$1" = one ]; then T=$CHECK_KEYS_DIR; shift; one "$@"; exit 0; fi

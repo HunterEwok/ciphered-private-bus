@@ -22,7 +22,9 @@ same time; every check is a separate run of the solver on its own file, so it ch
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
-   (`aux_...`) are auxiliary facts the induction needs.
+   (`aux_...`) are auxiliary facts the induction needs. Each step is proved in a run of the solver of
+   its own, so that what the solver learns on one step does not change its search on another; the
+   line of the proof counts the obligations of the initial state once and those of every step.
 2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
    build from the initial state. A long run may also state what holds part of the way; the solver
    must then build a run that passes through such states, which shortens its search.

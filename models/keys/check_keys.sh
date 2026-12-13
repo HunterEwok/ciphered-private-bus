@@ -8,7 +8,8 @@
 # TAMARIN is a folder with tamarin-prover 1.12.0 and maude 3.5.1; it is put first on PATH.
 # JOBS is the number of checks run at the same time (default 1), CORES the cores of one prover (default 2),
 # MEM the largest heap of one prover (default: no limit). A check that ends with no answer under MEM is asked
-# again after the others, alone, with the heap MEM2 (default: no limit); no answer there is a FAIL.
+# again after the others with the heap MEM2 (default: no limit), JOBS2 such checks at the same time (default 1);
+# no answer there is a FAIL.
 # Every check is a separate run of the prover, so the number of jobs and their order do not change any answer.
 # TIMES=/path/to/file names the output of an earlier run of this check: the checks are then started from the
 # longest to the shortest by the seconds printed there (longest processing time first: the long checks do not
@@ -31,7 +32,8 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
   fi
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1
   sec=$(($(date +%s) - t0)); r=$(grep -E "^  $l \(" $T/$v.$l.out | sed 's/^ *//'); [ -z "$r" ] || r="$r, $sec s"
-  if [ -z "$r" ] && [ -n "$MEM" ] && [ -z "$AGAIN" ]; then echo "$l $v $3" >> $T/again; return; fi
+  # no blank at the end of the line: xargs -L joins a line that ends with one to the next line
+  if [ -z "$r" ] && [ -n "$MEM" ] && [ -z "$AGAIN" ]; then echo "$l $v${3:+ $3}" >> $T/again; return; fi
   if [ "$v" = model ]; then
     case "$r" in *": verified"*) echo "PASS lemma $r";; *) echo "FAIL lemma $l: ${r:-no answer after $sec s}";; esac
   elif [ "$3" = keeps ]; then
@@ -94,11 +96,11 @@ if [ -n "$TIMES" ]; then
   if [ "$(sort $T/jobs.by_time | cksum)" = "$(sort $T/jobs | cksum)" ]; then mv $T/jobs.by_time $T/jobs; else bad "ordering the checks by $TIMES"; fi
 fi
 xargs -P $J -L 1 sh "$0" one < $T/jobs | tee -a $T/all.out
-# the checks with no answer under MEM, one at a time with the heap MEM2
+# the checks with no answer under MEM, JOBS2 at a time (default 1) with the heap MEM2
 if [ -s $T/again ]; then
-  echo "asked again alone with a larger heap: $(wc -l < $T/again | tr -d ' '): $(cut -d' ' -f1,2 $T/again | tr '\n' ';')"
+  echo "asked again with a larger heap: $(wc -l < $T/again | tr -d ' '): $(cut -d' ' -f1,2 $T/again | tr '\n' ';')"
   AGAIN=1; MEM=$MEM2; export AGAIN MEM
-  xargs -P 1 -L 1 sh "$0" one < $T/again | tee -a $T/all.out
+  xargs -P ${JOBS2:-1} -L 1 sh "$0" one < $T/again | tee -a $T/all.out
 fi
 
 # every lemma that is not a run to be built is named by at least one variant

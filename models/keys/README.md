@@ -28,6 +28,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 - A session announcement is signed with the persistent key. It carries the session key, the start
   number and an addressee: nobody, or one session of one device together with a secret encapsulated
   to that session.
+- Two session announcements of one device with one start number and two session keys, each with its
+  signature, are evidence that the key of that device is copied. A device checks the two signatures
+  and compares the numbers and the keys itself, whoever brings the announcements.
 - A device answers a session of a group member once, with an announcement addressed to it. It
   answers an announcement addressed to nobody or to its own session; an announcement addressed to
   another session is not taken. A device makes no exchange with itself.
@@ -107,7 +110,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 
 `JOBS` sets how many checks run at the same time, `CORES` the cores of one prover and `MEM` its
 largest heap; none changes an answer. A check that ends with no answer under `MEM` is asked again
-after the others, alone, with the heap `MEM2` (no limit when it is not set). `TIMES` names the output
+after the others with the heap `MEM2` (no limit when it is not set), `JOBS2` such checks at the same
+time (one when it is not set). `TIMES` names the output
 of an earlier run of the check: the checks are then started from the longest to the shortest by the
 seconds printed there, and a check with no time there is started first. The order changes no answer;
 it shortens the whole run, since the long checks do not end alone after the others. The tools: Tamarin 1.12.0, and Maude 3.5.1, which Tamarin

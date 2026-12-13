@@ -381,7 +381,7 @@ init !hrep_dec(D, S, X)
 init held_l(D) = zero_l
 init !ever_l(D, V)
 init !got_l(D)
-init base_l(D, S, E, V) <-> S = boot(D) & V = zero_l
+init !base_l(D, S, E, V)
 init !early(D, S)
 init !sknown(D, S)
 init held_n(D, R) = zero_n

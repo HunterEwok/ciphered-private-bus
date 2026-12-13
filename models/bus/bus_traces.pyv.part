@@ -113,7 +113,7 @@ sat trace {
   host_recall_dec
   assert exists H, S, S1. host(known(H), H) & sknown(H, S) & used_s(H, S1) & S1 != boot(H) & !bad(H)
 }
-# a device learns that the main host closed a star
+# a device learns that the main host closed a star, from the list the main host signed with that decision
 sat trace {
   owner_decide
   join
@@ -124,7 +124,6 @@ sat trace {
   say_hello
   say_hello
   take_hello
-  host_list
   host_report
   take_list
   assert exists D, S. sknown(D, S) & s_closed(S) & !bad(D) & !host(known(D), D)

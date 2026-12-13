@@ -1,8 +1,9 @@
 # The bus model proved for any size
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
-one-way stars under it, star decisions of the main host and its numbered lists of them, of which it
-reports only the last, the closing
+one-way stars under it, star decisions of the main host and its numbered lists of them, each
+decision signed in one step with the list that holds it, so that the last list, the only one the
+main host reports, lacks no decision it has made, the closing
 of the group under the greatest state number of an era, after which a device announces no session and
 takes no announcement, the change of the owner key to a successor key
 that opens the next era and the move of a device to it, one era at a time by the device's own comparison

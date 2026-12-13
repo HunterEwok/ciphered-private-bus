@@ -86,13 +86,14 @@
 # The last data packet of a transfer may carry an end mark; the mark is a field of the packet in the sense of 3.
 # A report of the main host is a message of its own kind, outside the transfers; a device takes it only from the
 # session of the main host it holds. The list in it numbers its decisions as a whole: the main host signs a new
-# list, with the next number, whenever it wants its current decisions known; a device takes a list for its main
-# state numbered not below the last one it took in that state, also after a restart, and with it the state of
-# every star at once: the decision in it, or none (a certificate revocation list is a signed list of what is in
-# force, RFC 5280, 3.3, and carries "a monotonically increasing sequence number", 5.2.3). The main host makes no
-# report for itself and takes none: it reads its own decisions from its persistent memory (6) by a step of its
-# own (a party that accepts its own messages can be made to answer itself: RFC 9257, 4.1). A captured device takes
-# no step of its own: whatever it could still do, the steps of the adversary do in its name.
+# list, with the next number, with every decision it makes, in the same step, and whenever else it wants its current
+# decisions known; a device takes a list for its main state numbered not below the last one it took in that state,
+# also after a restart, and with it the state of every star at once: the decision in it, or none (a certificate
+# revocation list is a signed list of what is in force, RFC 5280, 3.3, and carries "a monotonically increasing
+# sequence number", 5.2.3). The main host makes no report for itself and takes none: it reads its own decisions from
+# its persistent memory (6) by a step of its own (a party that accepts its own messages can be made to answer
+# itself: RFC 9257, 4.1). A captured device takes no step of its own: whatever it could still do, the steps of the
+# adversary do in its name.
 # The model is wider than the bus in the places below, and every property is proved with them.
 # A device that never joined the group takes announcements. The main host answers any announced session: also one
 # older than the session it holds of that device, and also of a device that is not a member of its main state (a
@@ -100,14 +101,13 @@
 # removed it and takes the list, which gives it no right). A receiver may raise the floor of packet numbers of a
 # transfer it has not opened, also for a session it has not drawn. A sender keeps the record of a transfer it
 # opened to an older session of a receiver, which no step uses again. A sender that holds a session of a receiver
-# may name any session not below it; only the right one is accepted. The adversary announces any session number
-# of any device (5). The main host reports only the last list it signed for its main state. A decision on a star
-# that it made after that list is in no list yet: the model does not show that such a decision reaches a session
-# announced after it, until the main host signs its next list. The owner of any era may approve main states
-# whether or not a change of the owner key has opened that era, and a device may be bound to such an era: it is a
-# group of another owner key, and no packet passes between the two, since a packet names its main state. The
-# owner may approve an ordinary main state under the number of the record of its era; no device takes it as a
-# record.
+# may name any session not below it; only the right one is accepted. The adversary announces any session number of
+# any device (5). The main host reports only the last list it signed for its main state, and it signs a list with
+# every decision on a star, in one step: its report holds every decision it has made (`list_is_current`). The owner
+# of any era may approve main states whether or not a change of the owner key has opened that era, and a device may
+# be bound to such an era: it is a group of another owner key, and no packet passes between the two, since a packet
+# names its main state. The owner may approve an ordinary main state under the number of the record of its era; no
+# device takes it as a record.
 # Lines marked "ghost" are not memory of any device.
 
 sort dev
@@ -620,11 +620,20 @@ transition take_hello(d: dev, f: dev, s: sess)
 # The honest main host closes the star of a root, hands it to another host, or restores it.
 # The star is the star of a member, and its new host is a member other than the main host.
 # The decision takes the next number of that star and the main host itself holds it from this moment.
-transition host_star(h: dev, s: sd)
-  modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, conf, acted
+# In the same step the main host signs its next list: the list holds this decision and, for every other star, the
+# last decision on it. So the last list of the main host never lacks a decision it has made.
+transition host_star(h: dev, s: sd, l: lst)
+  modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, conf, ltop, l_legit, l_honest, acted
   !bad(h) & host(known(h), h) & s_epoch(s) = known(h) & s_root(s) != h &
   member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s)) & s_host(s) != h) &
   !le_n(s_n(s), top_n(known(h), s_root(s))) &
+  l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
+  (forall S. l_has(l, S) <-> S = s | s_honest(S) & s_epoch(S) = known(h) & s_root(S) != s_root(s) &
+    s_n(S) = top_n(known(h), s_root(S))) &
+  (forall R. l_nof(l, R) = if R = s_root(s) then s_n(s) else top_n(known(h), R)) &
+  (new(ltop(E)) = if E = known(h) then l_num(l) else ltop(E)) &
+  (new(l_legit(B)) <-> l_legit(B) | B = l) &
+  (new(l_honest(B)) <-> l_honest(B) | B = l) &
   (new(top_n(E, R)) = if E = known(h) & R = s_root(s) then s_n(s) else top_n(E, R)) &
   (new(s_legit(S)) <-> s_legit(S) | S = s) &
   (new(s_honest(S)) <-> s_honest(S) | S = s) &
@@ -642,7 +651,8 @@ transition adv_star(h: dev, s: sd)
   (new(s_legit(S)) <-> s_legit(S) | S = s)
 
 # The honest main host signs a list of its current decisions, one for each star it has decided on, with the main
-# state it holds and the next number of its lists.
+# state it holds and the next number of its lists. This is how a main state gets its first list, before any
+# decision; a list signed later without a decision holds what the last one holds.
 transition host_list(h: dev, l: lst)
   modifies ltop, l_legit, l_honest, acted
   !bad(h) & host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
@@ -986,6 +996,11 @@ safety [decision_shape] s_honest(S) -> member(s_epoch(S), s_root(S)) & !host(s_e
 safety [star_no_rollback] sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) & ever_n(D, s_root(S), N) -> le_n(N, s_n(S))
 # a decision a device holds was sent to it by the main host for its current session (the main host holds its own),
 safety [fresh_star] sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) -> hrep_dec(D, boot(D), S) | D = H & s_honest(S)
+# the last list the main host signed for a main state holds every decision it has made for that state, and no
+# other: a decision and the list that holds it are signed in one step (in X.509 an entry enters the next list:
+# RFC 5280, 3.3; here there is no time between the two),
+safety [list_is_current] l_honest(B) & l_num(B) = ltop(l_epoch(B)) -> l_nof(B, R) = top_n(l_epoch(B), R) &
+  (l_has(B, S) <-> s_honest(S) & s_epoch(S) = l_epoch(B) & s_n(S) = top_n(l_epoch(B), s_root(S)))
 # the main host makes no report for itself: it reads its own decisions from its memory,
 safety [no_own_report] hrep_list(D, X, M, B) -> !host(l_epoch(B), D)
 # A device never accepts a list numbered below one it accepted in this main state, also after a restart.

@@ -45,7 +45,7 @@ T = [
   say_hello
   take_hello
   recv_g
-  assert exists K, L. acc_g(K, L) & !bad(k_from(K)) & !sent_g(K, L)
+  assert exists K, L. acc_g(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !sent_g(K, L)
 }"""),
  # ... and a data packet
  ('forge_packet', 'authentic_d', """sat trace {
@@ -58,7 +58,7 @@ T = [
   recv_g
   adv_send_d
   recv_d
-  assert exists K, Q, C. acc_d(K, Q, C) & !bad(k_from(K)) & !sent_d(K, Q)
+  assert exists K, Q, C. acc_d(K, Q, C) & !bad(k_from(K)) & !bad(k_to(K)) & !sent_d(K, Q)
 }"""),
  # ... and an end mark
  ('forge_packet', 'authentic_end', """sat trace {
@@ -71,7 +71,7 @@ T = [
   recv_g
   adv_send_dl
   recv_d
-  assert exists K, Q. acc_end(K, Q) & !bad(k_from(K)) & !sent_end(K, Q)
+  assert exists K, Q. acc_end(K, Q) & !bad(k_from(K)) & !bad(k_to(K)) & !sent_end(K, Q)
 }"""),
  # the adversary makes packets for a session the device ended before it was captured: a greeting the device never sent is accepted in that session
  ('old_session_key', 'ended_session_g', """sat trace {
@@ -84,7 +84,7 @@ T = [
   adv_send_g
   take_hello
   recv_g
-  assert exists K, L. acc_g(K, L) & gone(k_from(K), k_ss(K)) & !sent_g(K, L)
+  assert exists K, L. acc_g(K, L) & gone(k_from(K), k_ss(K)) & !bad(k_to(K)) & !sent_g(K, L)
 }"""),
  # ... and a data packet
  ('old_session_key', 'ended_session_d', """sat trace {
@@ -99,7 +99,7 @@ T = [
   recv_g
   adv_send_d
   recv_d
-  assert exists K, Q, C. acc_d(K, Q, C) & gone(k_from(K), k_ss(K)) & !sent_d(K, Q)
+  assert exists K, Q, C. acc_d(K, Q, C) & gone(k_from(K), k_ss(K)) & !bad(k_to(K)) & !sent_d(K, Q)
 }"""),
  # ... and an end mark
  ('old_session_key', 'ended_session_end', """sat trace {
@@ -114,7 +114,7 @@ T = [
   recv_g
   adv_send_dl
   recv_d
-  assert exists K, Q. acc_end(K, Q) & gone(k_from(K), k_ss(K)) & !sent_end(K, Q)
+  assert exists K, Q. acc_end(K, Q) & gone(k_from(K), k_ss(K)) & !bad(k_to(K)) & !sent_end(K, Q)
 }"""),
  # a restart keeps the open transfers: a data packet made for the session before the restart is accepted
  ('restart_keeps_open', 'this_session', """sat trace {

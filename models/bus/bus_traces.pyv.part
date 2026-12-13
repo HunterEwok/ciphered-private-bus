@@ -717,3 +717,50 @@ sat trace {
   take_evidence
   assert exists D, F. copied(D, F) & !bad(D) & has_peer(D, F) & (forall S. !peer(D, F, S))
 }
+# a captured device goes on by itself: the main host is captured and opens a transfer by a step of its own
+sat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  greet
+  assert exists K, L. sent_g(K, L) & bad(k_from(K))
+}
+# the adversary holds a device and makes a greeting to it in the name of an uncaptured device, which never sent
+#   it; the captured device accepts it
+sat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g
+  assert exists K, L. acc_g(K, L) & !bad(k_from(K)) & !sent_g(K, L) & bad(k_to(K))
+}
+# evidence that the key of a device is copied appears, and the device itself takes it
+sat trace {
+  compromise
+  adv_evidence
+  take_evidence
+  assert exists D. copied(D, D)
+}
+# the main host takes evidence that its own key is copied and certifies a state that names itself
+sat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_evidence
+  host_evidence
+  assert exists H, B. copied(H, H) & host(known(H), H) & l_honest(B) & l_epoch(B) = known(H) & l_copied(B, H)
+}
+# a device that holds evidence that its own key is copied restarts
+sat trace {
+  compromise
+  adv_evidence
+  take_evidence
+  restart
+  assert exists D, S. copied(D, D) & used_s(D, S) & S != boot(D)
+}

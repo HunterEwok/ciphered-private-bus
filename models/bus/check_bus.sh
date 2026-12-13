@@ -182,7 +182,6 @@ one() {
       if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else echo "FAIL single removal $n ($what): listed as allowed, but the proof fails"; fi
     else
       case "$exp" in
-        marker) echo "PASS single removal $n ($what): allowed, says whose step it is";;
         memory) echo "PASS single removal $n ($what): allowed, only frees memory";;
         witness*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
           if absent $T/sw/kill_$n.pyv; then echo "PASS single removal $n ($what): allowed, makes run $i impossible"; else echo "FAIL single removal $n ($what): run $i still exists"; fi;;

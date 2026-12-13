@@ -265,7 +265,7 @@ unsat trace {
   compromise
   adv_send_d
   recv_d
-  assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) != boot(k_from(K))
+  assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) != boot(k_from(K)) & !bad(k_to(K))
 }
 # an uncaptured sender sends a packet numbered above the last packet of its transfer
 unsat trace {
@@ -612,7 +612,7 @@ unsat trace {
   compromise
   adv_send_g
   recv_g
-  assert exists K, L. acc_g(K, L) & !sent_g(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K))
+  assert exists K, L. acc_g(K, L) & !sent_g(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K)) & !bad(k_to(K))
 }
 # a main host moves and is captured before it starts a new session; a report it did not make in the session it
 #   was in is taken
@@ -766,4 +766,81 @@ unsat trace {
   adv_report
   learn
   assert exists D, F. copied(D, F) & !bad(F)
+}
+# the adversary holds a device; a greeting that an uncaptured device never sent is accepted by another
+#   uncaptured device
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g
+  assert exists K, L. acc_g(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !sent_g(K, L)
+}
+# a device holds evidence that its own key is copied and announces its session
+unsat trace {
+  compromise
+  adv_evidence
+  take_evidence
+  say_hello
+  assert exists D. copied(D, D) & hello(D, boot(D))
+}
+# a device holds evidence that its own key is copied, restarts and announces its new session
+unsat trace {
+  compromise
+  adv_evidence
+  take_evidence
+  restart
+  say_hello
+  assert exists D. copied(D, D) & hello(D, boot(D))
+}
+# a device holds evidence that its own key is copied and opens a transfer
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_evidence
+  host_evidence
+  greet
+  assert exists K, L. sent_g(K, L) & copied(k_from(K), k_from(K))
+}
+# a device holds evidence that its own key is copied and accepts a greeting
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_hello
+  take_hello
+  adv_send_g
+  adv_evidence
+  host_evidence
+  recv_g
+  assert exists K, L. acc_g(K, L) & copied(k_to(K), k_to(K))
+}
+# the main host holds evidence that its own key is copied and answers a session with a report
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  adv_hello
+  compromise
+  adv_evidence
+  host_evidence
+  host_report
+  assert exists D, N, M, B, H. hrep_list(D, N, M, B) & host(l_epoch(B), H) & copied(H, H)
+}
+# a device holds evidence that its own key is copied and takes a main state
+unsat trace {
+  owner_decide
+  join
+  compromise
+  adv_evidence
+  take_evidence
+  learn_host
+  assert exists D. copied(D, D) & known(D) != zero
 }

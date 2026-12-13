@@ -1,22 +1,8 @@
 # Removals that do not break the proof, each with the reason it is accepted.
-# "marker": the condition only says whose step it is (an uncaptured device; the main host); it is not a rule of the bus.
 # "witness N": the removal makes the bus do less; run N of bus_traces.pyv.part must become impossible without it.
 # "memory": the change only drops what a forgetting step frees, or clears memory that is never read again (its key
 # names a session or a main state the device has left) or is set anew before it is read again; a device that keeps
 # it is as safe and refuses the same.
-host_list__g1 marker
-host_report__g1 marker
-host_suspend__g1 marker
-host_cancel__g1 marker
-host_evidence__g1 marker
-introduce__g1 marker
-take_closing__g1 marker
-take_list__g2 marker
-say_hello__g1 marker
-take_hello__g1 marker
-take_evidence__g1 marker
-forget_t__g1 marker
-forget_q__g1 marker
 owner_decide__u_member witness 1
 owner_decide__u_host witness 1
 host_list__u_l_honest witness 1

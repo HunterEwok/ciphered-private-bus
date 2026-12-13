@@ -3,7 +3,7 @@
 # state where the named proved property is false. It must be found on the variant and be absent on the model.
 # The line before a run is "# <removal> <property>".
 
-# take_hello__g2 announced_first
+# take_hello__g1 announced_first
 sat trace {
   owner_decide
   join

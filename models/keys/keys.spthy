@@ -1637,6 +1637,9 @@ lemma invitation_named:
 // is shown in one era: no device moves, and no first main state of a later era is approved or
 // learned. Its exception has nothing to do with a change of the owner key and is the same in every
 // era; the lines only spare the prover the search through earlier eras.
+// A run may name the honest steps it is made of (`Learned`, `Answered`, `Accepted`, ...) and say that
+// there are no others of their kind: it is then one run of the small world, and the prover is spared
+// the search for the steps.
 
 lemma exception_state_owner_key: exists-trace
   "Ex A O w e H D #i #o #r. Learned(A, <O, w>, e, H, D) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
@@ -1929,12 +1932,23 @@ lemma exception_report_receiver_session: exists-trace
     & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_report_undrawn_session: exists-trace
-  "Ex A ekA H ekH O e root what #i #d.
-      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d
-    & not (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j)
-    & (Ex #x. Captured(H) @ x & #x < #i) & not (Ex #x. Start(H, ekH) @ x) & not (A = H)
+  "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #a1 #a3 #c.
+      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) @ i & Device(H) @ d & not (A = H)
+    & Captured(H) @ c & #c < #i & not (Ex #x. Start(H, ekH) @ x)
+    & Learned(A, O, e, H, H) @ l1
+    & Answered(A, ekA, H, ekH, ssA) @ a1
+    & Accepted(A, ekA, H, ekH, ssH) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
+    & (All D #x. Captured(D) @ x ==> D = H)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
@@ -2048,8 +2062,19 @@ lemma exception_introduction_host_leaked: exists-trace
     & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_key_holder_captured: exists-trace
-  "Ex H ekH N ekN name inv O #i #d #r. Application(H, ekH, N, ekN, name, inv, O) @ i & Device(N) @ d & Captured(N) @ r & #r < #i
+  "Ex H ekH N ekN name inv O s ssH ssN #i #d #r #v #lk #a1 #a2 #g.
+      Application(H, ekH, N, ekN, name, inv, O) @ i & Device(N) @ d & Captured(N) @ r & #r < #i
     & not (Ex #j. IntroHello(N, ekN, inv) @ j)
+    & Invited(inv, H, N, N, H, <s, O>, O) @ v & LeakInv(inv) @ lk
+    & Answered(H, ekH, N, ekN, ssH) @ a1
+    & Accepted(H, ekH, N, ekN, ssN) @ a2
+    & IntroGiven(H, ekH, N, ekN, inv, O) @ g
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a2)
+    & not (Ex v0 v1 v2 #x. IntroHello(v0, v1, v2) @ x)
+    & (All D #x. Captured(D) @ x ==> D = N)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex P #x. RevealOwner(P) @ x)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)

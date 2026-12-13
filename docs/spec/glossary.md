@@ -3,7 +3,7 @@
 
 The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `approx.` marks the closest term when there is no exact equivalent.
 
-- **Acceptance of a packet.** The CPB logical device gives the payload to the application and applies the list of suspensions to the information it holds about the group. If the CPB logical device discards a packet, it does not accept it. (USB: approx. accept as opposed to discard; D-Bus: approx. delivered)
+- **Acceptance of a packet.** The CPB logical device gives the payload to the application and applies a group state from the host to the information it holds about the group. If the CPB logical device discards a packet, it does not accept it. (USB: approx. accept as opposed to discard; D-Bus: approx. delivered)
 - **Application.** A program on a group member that uses the bus through the CPB logical device. (USB: approx. client software; D-Bus: application)
 - **Application protocol.** The rules by which applications read the payload of the packets of a transfer. The setup packet identifies the application protocol by a number. The bus does not interpret this number. (USB: approx. device class; D-Bus: approx. interface; RFC 791: approx. protocol)
 - **Attacker.** A party that acts against the group from outside or through devices in the group. The attacker can receive any packet on the network and can delete, modify, create, delay, and replay packets, including in another party's name. The attacker can control any number of devices in the group and send and receive packets on their behalf. The attacker cannot break the cryptography the bus uses. (Dolev and Yao, 1983: saboteur; RFC 3552: attacker; USB: none; D-Bus: approx. attacker)
@@ -22,7 +22,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Group closure.** The final group state, after which a group member accepts no further states or packets.
 - **Group member.** A device named in the group state. (USB: approx. host and devices; D-Bus: approx. connection)
 - **Group owner.** The person who determines which devices belong to the group and what permissions they have. (USB: approx. End User; D-Bus: approx. system administrator)
-- **Group state.** The number, host, group members, and permissions that the group owner approves. (USB: approx. result of bus enumeration; D-Bus: approx. ListNames and security policy)
+- **Group state.** The number, host, group members, and permissions that the group owner approves, and the suspensions that the host records in it. (USB: approx. result of bus enumeration; D-Bus: approx. ListNames and security policy)
 - **Host.** The group member that the group owner designates as host in the group state. It bootstraps new devices into the group, suspends group members, and informs group members of suspensions. A group has one host. (USB: host; D-Bus: approx. message bus)
 - **Interface.** The input signals the CPB logical device accepts and the outputs it produces. Applications and transports interact with the bus only through the interface. All group members share the same interface. (USB: approx. USBDI; D-Bus: none)
 - **Invitation.** What the host issues for one bootstrapping exchange.

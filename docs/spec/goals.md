@@ -71,7 +71,7 @@ The specification is open and self-contained, so an implementation based on it a
 
 ### 2. Group Integrity
 
-Only the group owner approves the group state. Regardless of who supplies a group state, a group member accepts it only if the group owner approved it and its number exceeds that of the last group state the group member accepted. An accepted group state does not revert to an earlier one, even after a restart.
+The group owner approves the group state. The host certifies it with its key and distributes it to group members. A group member accepts a group state only if the group owner approved it, the host of that group state certified it, and its number is not less than that of the last group state the group member accepted. An accepted group state does not revert to an earlier one, even after a restart.
 
 The group owner approves only one group state under a given number. If a group state differs from one a group member accepted under the same number, the group member does not accept it and reports it to the application.
 
@@ -138,17 +138,17 @@ Compromising a device does not expose sessions it ended before the compromise, a
 
 A compromised host can send to any group member but cannot grant permissions to a device outside the group.
 
-Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied. A group member that receives evidence of a copied key keeps it, reports it to the application, and passes it to the host. The host includes this evidence in every list it sends while the device remains in the group. A group member that holds such evidence accepts nothing from that device and sends nothing to it. A device that holds such evidence about itself stops and can rejoin the group only by going through bootstrapping with a new key.
+Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied. A group member that receives evidence of a copied key keeps it, reports it to the application, and passes it to the host. The host includes this evidence in every group state it certifies while the device remains in the group. A group member that holds such evidence accepts nothing from that device and sends nothing to it. A device that holds such evidence about itself stops and can rejoin the group only by going through bootstrapping with a new key.
 
 *RFC 3552: 3; Dolev and Yao, 1983; RFC 8446: Appendix E.1.*
 
 ### 9. Suspension
 
-Without involving the group owner, the host can suspend a group member's outgoing transfers and cancel the suspension. The host adds no permissions.
+Without involving the group owner, the host can suspend a group member's outgoing transfers and cancel the suspension. A new group state approved by the group owner starts with no suspensions. The host adds no permissions.
 
-Suspensions are numbered. A group member learns of them only from the host, in a single list of all suspensions in effect. The host sends only its latest list. A group member does not accept a list older than the last one it accepted.
+The host records suspensions in the group state it certifies. A group member does not accept the same group state with a lower host number than that of the last one it accepted.
 
-After each startup and at least once per session lifetime, a group member obtains the list from the host. Until it does so, it sends no transfers and accepts only transfers from the host.
+After each startup and at least once per session lifetime, a group member obtains the group state from the host. Until it does so, it sends no transfers and accepts only transfers from the host.
 
 *USB 2.0: 7.1.7.6.2 (suspending an individual device); RFC 5280: 3.3 (signed, numbered list), 5.3.1 (temporary suspension, certificateHold).*
 
@@ -194,7 +194,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
 3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart.
 4. The data in a device's nonvolatile memory keeps its integrity. The device's boot count only increases.
-5. The host stores its suspensions, along with their numbers, in nonvolatile memory before it sends them. A group member stores the number of the last list it accepted and the evidence of copied keys it holds in nonvolatile memory.
+5. The host stores what it certifies, along with its number, in nonvolatile memory before it sends it. A group member stores the number of the last group state it accepted from the host and the evidence of copied keys it holds in nonvolatile memory.
 6. A group member that retains the group state number knows the corresponding group state, even after a restart.
 7. Within a session, a device does not lose anything it has not chosen to forget.
 8. An invitation reaches only the device for which it was issued.
@@ -208,7 +208,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 1. Creation. The group owner creates the owner key and approves the first group state with a host. At the same time, the group owner may approve both group closure and an alternate group state with a different host in advance.
 2. Bootstrapping. The host issues an invitation and performs bootstrapping with the new device. During bootstrapping, the device learns the group and its owner key, and the host learns the device.
 3. Admission. The group owner approves a new group state naming the device as a group member with permissions. The group members accept that state.
-4. Session. At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission. In response, it obtains the list of suspensions from the host.
+4. Session. At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission. In response, it obtains the group state from the host.
 5. Transfer. The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one. The receiver accepts packets under the conditions in goal 7 and within the limits in goal 4.
 6. Restart. The session ends and its transfers stop. The group member begins a new session at step 4.
 7. Change. Permissions, group membership, and the host change only through a new group state from the group owner, and all transfers start again. Between group states, the host can suspend a group member.

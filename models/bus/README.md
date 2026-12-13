@@ -74,12 +74,12 @@ methods and the literature are listed in [`../README.md`](../README.md#tools-met
 
 With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the proof is asked of a
 second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly
-passed by one solver would have to be wrongly passed by the other too. The runs of checks 2 to 6 are
-built by Z3; where Z3 gives no answer on a run, mypyvy asks CVC4 for it, and the check names at its
-end every run answered so. Six runs are asked of CVC4 first, because Z3 needs far longer for them:
-reachable runs 2, 13, 28 and 32 and the runs that show the harm of the removals `host_forgets` and
-`no_report`; the check names them at its end as well. Without `CVC4` every run is asked of Z3. A solver that gives no answer on a run
-is reported as such, not as a run that does not exist.
+passed by one solver would have to be wrongly passed by the other too. A run of checks 2 to 6 is
+asked of Z3 and, if Z3 has not answered in twenty seconds, of CVC4 beside it (`bus_race.py`). The
+first answer is taken, a run found or a run shown to be absent; neither solver is stopped for the
+time it takes, and the check names at its end every run answered by CVC4. Without `CVC4` every run
+is asked of Z3. A solver that gives no answer on a run is reported as such, not as a run that does
+not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
@@ -90,12 +90,16 @@ model has one. Most of the cells left out are ghost cells that only the properti
 properties are not part of a question about a run.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
-"all ok" is a proof. Where the proof of a variant must fail (checks 4 to 6), the solver has to find a
-state, and whether it finds one at once or wanders for a long time depends on its random seed. Such
-a question is therefore put with the seeds 0 to 3, a short time each, then once to the second
-solver, then with the seeds a longer time each, then with no limit; the first answer is taken, since
-a state found under any seed, or by the second solver, is a state and a proof completed under any
-seed is a proof. From the second solver only a state is taken here. In check 6 the whole step is asked first, briefly; if no seed
+"all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under
+one seed and no answer in minutes under another, on the same property of the same step. No question
+about a proof is therefore left to one seed. In check 1 Z3 is given the whole step for a minute; the
+properties it has not answered by then are asked one at a time, each in a solver run of its own, with
+the seeds 0 to 3 a short time each, then a longer time each, then with a new seed and twice the time
+each time, until there is an answer. A proof completed under any seed is a proof, and the check names
+at its end the steps asked so. Where the proof of a variant must fail (checks 4 to 6), the solver has
+to find a state, and the question is put in the same way, with the second solver asked once after the
+first four seeds: a state found under any seed, or by the second solver, is a state. From the second
+solver only a state is taken here. In check 6 the whole step is asked first, briefly; if no seed
 answers, each property is asked in a solver run of its own, in the same way, since in one run over the
 whole step what the solver learns on one property can slow its search on the next. Check 6 reports
 `FAIL` only if the solver itself ends without an answer.

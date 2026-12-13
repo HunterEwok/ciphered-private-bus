@@ -7,53 +7,68 @@
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
 # too, the same obligations, as a check of the answers of the first one. The proof is asked one step at a time, each
-# step in a run of the solver of its own, so that what the solver learns on one step does not change its search on another. With it mypyvy also asks that solver
-# for the answer on a run where Z3 gives none; the runs answered so are counted and named at the end.
-# The runs of SECOND are asked of that solver first: Z3 needs far longer for them. They are named at the end too.
+# step in a run of the solver of its own, so that what the solver learns on one step does not change its search on another.
+# No question is left to one run of one solver with one seed: the time Z3 takes on a question depends on its random
+# seed, a second under one seed and no end under another. A question about a run is put to Z3 and, if Z3 has not
+# answered in twenty seconds, to CVC4 beside it, and the first answer is taken (`bus_race.py`); the runs answered by
+# CVC4 are counted and named at the end. A question about a proof is put again with a new seed (`put`).
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
 [ -z "$CVC4" ] || PATH=$CVC4:$PATH
-SECOND="bus_traces_2.pyv bus_traces_13.pyv bus_traces_28.pyv bus_traces_32.pyv harm_host_forgets__star_no_rollback.pyv harm_no_report__recv_no_star_rollback.pyv"
 search() {
-  f=${1##*/}; s=
-  [ -z "$CVC4" ] || case " $SECOND " in *" $f "*) s=--cvc4;; esac
+  f=${1##*/}
   # the run is asked on its cone of influence: the memory cells nothing in the run reads are left out
   # (bus_slice.py says why the answer is the same); a ghost cell written at every step costs the solver
   # a quantified update in every state of the run and changes no answer
-  o=$(python3 bus_slice.py "$1" "$1.cone" > /dev/null && python3 $M/src/mypyvy.py trace --no-minimize-models $s "$1.cone" 2>&1)
-  if [ -n "$s" ]; then echo "$f" >> $T/second.first
-  else case "$o" in *"Solver.check: cvc4 result"*) echo "$f" >> $T/second.list;; esac; fi
+  python3 bus_slice.py "$1" "$1.cone" > /dev/null || return
+  if [ -z "$CVC4" ]; then o=$(python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" 2>&1)
+  else
+    # Z3 first; if it has not answered in twenty seconds the second solver is asked beside it, and the first
+    # answer is taken: a run found, or a run shown to be absent, by either solver
+    o=$(python3 bus_race.py 20 "$ANSWER" python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" -- python3 $M/src/mypyvy.py trace --no-minimize-models --cvc4 "$1.cone" 2>&1)
+    [ $? = 3 ] && echo "$f" >> $T/second.list
+  fi
+  # mypyvy itself asks the second solver where Z3 ends without an answer
+  case "$o" in *"Solver.check: cvc4 result"*) echo "$f" >> $T/second.list;; esac
   printf '%s\n' "$o"
 }
+ANSWER="checked 1 traces and found 0 errors|trace declared (sat but was unsat|unsat but was sat)"
 X=search
 found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 errors"; }
 absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 
 # ---------- one check: prints its line ----------
-ask() {   # $@ = a question to `verify` whose answer may be a state the solver has to find (a proof that fails).
-          # Whether the solver finds such a state at once or wanders for a long time depends on its random seed,
-          # so the question is put with the seeds 0 to 3, twenty seconds each, then once to the second solver,
-          # then with the seeds 0 to 3 two minutes each, and then with seed 0 and no limit on the time. The
-          # first answer is taken: a state found under any seed, or by the second solver, is a state, and a
-          # proof completed under any seed is a proof. From the second solver only a state is taken.
+put() {   # $1 = yes or no, $2... = a question to `verify`. Whether the solver answers at once or wanders for a long
+          # time depends on its random seed, so the question is put with the seeds 0 to 3, twenty seconds each, then
+          # (if $1 is yes) once to the second solver, then with the seeds 0 to 3 two minutes each, and then with a
+          # new seed each time and twice the time of the time before, until there is an answer. The first answer is
+          # taken: a state found under any seed, or by the second solver, is a state, and a proof completed under
+          # any seed is a proof. From the second solver only a state is taken, and with $1 = no it is not asked.
+  second=$1; shift
   if command -v timeout > /dev/null; then
     for sd in 0 1 2 3; do
       o=$(timeout 20 $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
     done
-    if [ -n "$CVC4" ]; then
+    if [ $second = yes ] && [ -n "$CVC4" ]; then
       o=$(timeout 120 $V --cvc4 "$@" 2>&1)
       case "$o" in *"is not preserved"*) for a; do :; done; echo "${a##*/}" >> $T/second.ask; printf '%s\n' "$o"; return;; esac
     fi
     for sd in 0 1 2 3; do
       o=$(timeout 120 $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
     done
+    sd=4; lim=240
+    while :; do
+      o=$(timeout $lim $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
+      sd=$((sd + 1)); lim=$((lim * 2))
+    done
   fi
   $V "$@" 2>&1
 }
+ask() { put yes "$@"; }   # a question whose answer may be a state the solver has to find (a proof that fails)
 breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 to 3 of the
              # solver, twenty seconds each. If none gives an answer, the properties are asked one at a time, each
-             # in a run of the solver of its own and put as `ask` puts a question (seeds 0 to 3 under growing
-             # limits, then no limit), those that speak of the memory the variant keeps first: one property that
+             # in a run of the solver of its own and put as `ask` puts a question (a new seed under a growing
+             # limit each time), those that speak of the memory the variant keeps first: one property that
              # fails is enough, whatever the solver says of the others. In one run over the whole step what the
              # solver learns on one property changes its search on the next, so a property it answers alone in a
              # second can take minutes there. "No answer" is left only where the solver itself ends without one.
@@ -81,10 +96,29 @@ one() {
   case "$1" in
   step)   # 1. the proof of one step, a run of the solver of its own: $2 = z3 or cvc4, $3 = the step. Every run
           #    checks the initial state as well; the obligations of the step are those after its heading.
-    s=; [ "$2" = z3 ] || s=--cvc4
-    $V $s --check-transition $3 bus.pyv > $T/step_$2_$3.out 2>&1
-    k=$(sed -n '/^checking transition/,$p' $T/step_$2_$3.out | grep -c '\.\.\. ok')
-    if tail -n 1 $T/step_$2_$3.out | grep -q "all ok!" && [ "$k" -gt 0 ]; then echo "PASS step $3 ($2): $k obligations"; else echo "FAIL proof of the step $3 ($2)"; fi;;
+          #    Z3 is given the whole step for a minute. The properties it has not answered by then are asked one
+          #    at a time, each in a run of its own, as `put` puts a question to Z3 alone: the time Z3 takes on
+          #    one property depends on its seed. The step is proved when every property has its answer from Z3.
+    out=$T/step_$2_$3.out; all=$(wc -l < $T/mentions | tr -d ' ')
+    if [ "$2" = z3 ] && command -v timeout > /dev/null; then
+      timeout 60 $V --check-transition $3 bus.pyv > $out 2>&1; r=$?
+      # not even the initial state in a minute: the whole step again, with no limit
+      if [ $r = 124 ] && ! grep -q '^checking transition' $out; then $V --check-transition $3 bus.pyv > $out 2>&1; r=$?; fi
+    else
+      s=; [ "$2" = z3 ] || s=--cvc4
+      $V $s --check-transition $3 bus.pyv > $out 2>&1; r=$?
+    fi
+    sed -n '/^checking transition/,$p' $out | sed -n 's/^  preserves invariant \([a-z_0-9]*\)\.\.\. ok.*/\1/p' > $out.done
+    if [ $r = 124 ]; then
+      echo "$3" >> $T/alone.list
+      for p in $(cut -d' ' -f1 $T/mentions); do
+        grep -q "^$p\$" $out.done && continue
+        a=$(put no --check-transition $3 --check-invariant $p bus.pyv); printf '%s\n' "$a" >> $out.alone
+        if printf '%s\n' "$a" | tail -n 1 | grep -q "all ok!" && printf '%s\n' "$a" | grep -q "^  preserves invariant $p\.\.\. ok"; then echo "$p" >> $out.done; else break; fi
+      done
+    elif ! tail -n 1 $out | grep -q "all ok!"; then : > $out.done; fi
+    k=$(sort -u $out.done | wc -l | tr -d ' ')
+    if [ "$k" = "$all" ] && [ "$k" -gt 0 ]; then echo "PASS step $3 ($2): $k obligations"; else echo "FAIL proof of the step $3 ($2)"; fi;;
   reachable)   # 2. the expected situations are reachable
     i=$2; what=$(grep "^$i " $T/bus_traces.list | cut -d' ' -f2-)
     case "$($X $T/bus_traces_$i.pyv 2>&1)" in
@@ -231,8 +265,8 @@ grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/s
 # (the two lines of the whole proof are not lines of a check and do not count)
 want=$(cat $T/first $T/second | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) ' $T/all.out | grep -vc '^PASS proof')
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
-[ ! -s $T/second.first ] || echo "runs asked of the second solver first: $(sort -u $T/second.first | wc -l | tr -d ' '): $(sort -u $T/second.first | tr '\n' ' ')"
-[ ! -s $T/second.list ] || echo "runs answered by the second solver where the first gave no answer: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
+[ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
+[ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"
 [ ! -s $T/second.ask ] || echo "failing proofs shown by the second solver where the first gave no answer in 80 seconds: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"
 echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi

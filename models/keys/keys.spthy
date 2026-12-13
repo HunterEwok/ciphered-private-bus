@@ -669,11 +669,13 @@ rule AnswerBack:
 
 // A takes one announcement of B addressed to its own session. It learns the session of B from it,
 // as from an announcement it answers.
+// What A has learned of B is asked in the proof and not worked out before it (`no_precomp`): that
+// question leads back to an accepted announcement, through the introduction of a device.
 rule Accept:
   let ekA = pk(skA)
       to  = <A, ekA, aenc(ss, ekA)>
   in
-    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, to, sigB>) ]
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, B)[no_precomp], In(<B, ekB, cB, to, sigB>) ]
   --[ Use(skA),
       EqHello(verify(sigB, hello(s, O, B, ekB, cB, to), B), true),
       Once(<'accept', skA, B, ekB>), Other(A, B),

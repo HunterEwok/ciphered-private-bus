@@ -16,7 +16,9 @@
 # put to Z3 so and, after twenty seconds, to CVC4 beside it, and the first answer is taken (`ask`).
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
-[ -z "$CVC4" ] || PATH=$CVC4:$PATH
+# The second solver is on PATH only for the commands that ask it. mypyvy asks `cvc4` by itself where Z3 ends with
+# "unknown" and takes its answer; with no `cvc4` to find, such a question has no answer from Z3 and is put again.
+C2=; [ -z "$CVC4" ] || C2="env PATH=$CVC4:$PATH"
 search() {
   f=${1##*/}
   # the run is asked on its cone of influence: the memory cells nothing in the run reads are left out
@@ -27,11 +29,9 @@ search() {
   else
     # Z3 first; if it has not answered in twenty seconds the second solver is asked beside it, and the first
     # answer is taken: a run found, or a run shown to be absent, by either solver
-    o=$(python3 bus_race.py 20 "$ANSWER" python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" -- python3 $M/src/mypyvy.py trace --no-minimize-models --cvc4 "$1.cone" 2>&1)
+    o=$(python3 bus_race.py 20 "$ANSWER" python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" -- $C2 python3 $M/src/mypyvy.py trace --no-minimize-models --cvc4 "$1.cone" 2>&1)
     [ $? = 3 ] && echo "$f" >> $T/second.list
   fi
-  # mypyvy itself asks the second solver where Z3 ends without an answer
-  case "$o" in *"Solver.check: cvc4 result"*) echo "$f" >> $T/second.list;; esac
   printf '%s\n' "$o"
 }
 ANSWER="checked 1 traces and found 0 errors|trace declared (sat but was unsat|unsat but was sat)"
@@ -40,20 +40,27 @@ found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 error
 absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 
 # ---------- one check: prints its line ----------
+silent() {   # $1 = how a run of Z3 ended, $o = what it printed: stopped at its limit, or ended with "unknown"
+  [ "$1" = 124 ] && return 0
+  case "$o" in *"Solver.check: encountered unknown"*) return 0;; esac
+  return 1
+}
 put() {   # $@ = a question to `verify`, put to Z3. Whether Z3 answers at once or wanders for a long time depends on
           # its random seed, so the question is put with the seeds 0 to 3, twenty seconds each, then with the same
           # seeds two minutes each, and then with a new seed each time and twice the time of the time before, until
           # there is an answer. The first answer is taken: a state found under any seed is a state, and a proof
-          # completed under any seed is a proof.
+          # completed under any seed is a proof. A run in which Z3 ends with "unknown" is no answer either.
   if command -v timeout > /dev/null; then
     for lim in 20 120; do
       for sd in 0 1 2 3; do
-        o=$(timeout $lim $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
+        o=$(timeout $lim $V --seed $sd "$@" 2>&1); r=$?; silent $r || { printf '%s\n' "$o"; return; }
       done
     done
-    sd=4; lim=240
+    sd=4; lim=240; u=0
     while :; do
-      o=$(timeout $lim $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
+      o=$(timeout $lim $V --seed $sd "$@" 2>&1); r=$?; silent $r || { printf '%s\n' "$o"; return; }
+      # Z3 ended by itself with "unknown": after eight new seeds that end so, the question is left without an answer
+      [ $r = 124 ] || { u=$((u + 1)); [ $u -lt 8 ] || { printf '%s\n' "$o"; return; }; }
       sd=$((sd + 1)); lim=$((lim * 2))
     done
   fi
@@ -64,7 +71,7 @@ ask() {   # $@ = a question to `verify` about a variant of the model: the answer
           # seconds the second solver is asked beside it, and the first answer of either is taken. The variants
           # answered by the second solver are counted and named at the end.
   if [ -z "$CVC4" ]; then put "$@"; return; fi
-  o=$(python3 bus_race.py 20 "all ok!|is not preserved" sh "$0" put "$@" -- $V --cvc4 "$@" 2>&1)
+  o=$(python3 bus_race.py 20 "all ok!|is not preserved" sh "$0" put "$@" -- $C2 $V --cvc4 "$@" 2>&1)
   if [ $? = 3 ]; then for a; do :; done; echo "${a##*/}" >> $T/second.ask; fi
   printf '%s\n' "$o"
 }
@@ -108,10 +115,11 @@ one() {
       timeout 60 $V --check-transition $3 bus.pyv > $out 2>&1; r=$?
       # not even the initial state in a minute: the whole step again, with no limit
       if [ $r = 124 ] && ! grep -q '^checking transition' $out; then $V --check-transition $3 bus.pyv > $out 2>&1; r=$?; fi
-    else
-      s=; [ "$2" = z3 ] || s=--cvc4
-      $V $s --check-transition $3 bus.pyv > $out 2>&1; r=$?
+    elif [ "$2" = z3 ]; then $V --check-transition $3 bus.pyv > $out 2>&1; r=$?
+    else $C2 $V --cvc4 --check-transition $3 bus.pyv > $out 2>&1; r=$?
     fi
+    # Z3 ended with "unknown" on some property: no answer from Z3, the properties left are asked one at a time
+    if [ "$2" = z3 ] && grep -q "Solver.check: encountered unknown" $out; then r=124; fi
     sed -n '/^checking transition/,$p' $out | sed -n 's/^  preserves invariant \([a-z_0-9]*\)\.\.\. ok.*/\1/p' > $out.done
     if [ $r = 124 ]; then
       echo "$3" >> $T/alone.list
@@ -206,8 +214,12 @@ echo "jobs  $J"
 python3 - "$T" <<'P'
 import re, sys
 base = open('bus.pyv').read()
-for nm in ('bus_traces', 'bus_impossible'):
-    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if 'sat trace' in c]
+# a run of bus_traces is one `sat trace`, a run of bus_impossible one `unsat trace`: the solver's "0 errors"
+# reads the same for both kinds, so the kind is checked here
+def kinds(c): return re.findall(r'^((?:un)?sat trace)\b', c, re.M)
+for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
+    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if kinds(c)]
+    for c in runs: assert kinds(c) == [kind], (nm, c.splitlines()[0], kinds(c))
     with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
         for i, c in enumerate(runs, 1):
             open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + c + '\n')
@@ -217,7 +229,8 @@ for nm in ('bus_traces', 'bus_impossible'):
                 open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
 with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
     for c in re.split(r'\n(?=# \S)', open('bus_sweep_runs.pyv.part').read().strip()):
-        if 'sat trace' in c:
+        if kinds(c):
+            assert kinds(c) == ['sat trace'], ('bus_sweep_runs', c.splitlines()[0], kinds(c))
             n, p = c.splitlines()[0].lstrip('# ').split()
             open(f"{sys.argv[1]}/swrun_{n}.pyv", 'w').write(base + '\n' + c + '\n')
             open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
@@ -251,6 +264,7 @@ for sv in z3 ${CVC4:+cvc4}; do
   if [ "$ok" = "$n" ]; then
     i=$(sed -n '/^checking init/,/^checking transition/p' $T/step_${sv}_$(head -n 1 $T/steps.list).out | grep -c '\.\.\. ok')
     k=$(grep "^PASS step [a-z_0-9]* ($sv):" $T/all.out | grep -o '[0-9]* obligations' | awk '{t += $1} END {print t}')
+    [ "$i" = "$(wc -l < $T/mentions | tr -d ' ')" ] || bad "proof ($sv): $i obligations of the initial state, not one for each property"
     if [ "$sv" = z3 ]; then w=; else w=", second solver ($($CVC4/cvc4 --version | head -n 1 | grep -o 'CVC4 version [0-9.]*'))"; fi
     echo "PASS proof$w: $((i + k)) obligations, $n steps each in a run of its own" | tee -a $T/all.out
   else bad "proof ($sv): $((n - ok)) of $n steps not proved"; fi

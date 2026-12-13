@@ -68,6 +68,12 @@
  *    to the state model, so a device answers every member of every main state it has learned. The
  *    closing of the group is one signed message with a number; how it relates to the lines of that
  *    number is left to the state model.
+ *  - A device that holds the closing of its group, or that moved to the next era, takes no step of
+ *    an introduction as host of that group: it makes no invitation, answers no candidate, gives no
+ *    line of a main state and files no application. The device compares the group the step names
+ *    with what it holds; that check is a restriction here (`ClosedIntroducesNothing`,
+ *    `MovedIntroducesNothing`). That such a device announces no session and takes no announcement
+ *    is in the state model.
  *  - The owner signs a root for every number and main host the network asks for, one root under one
  *    number, and puts into its tree every line the network asks for, also after signing the root.
  *    This gives the adversary the choices of the owner. An application of a new device and an
@@ -1108,7 +1114,7 @@ rule IntroDone:
     [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH),
       !Made(H, skH, N, ekN, mine, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, cN),
       In(packet('introack', hdr2, name, kIn)) ]
-  --[ Use(skH), Open(inv), Closed(inv), Application(H, ekH, N, ekN, name, inv, O) ]->
+  --[ Use(skH), Open(inv), Hosts(H, O), Closed(inv), Application(H, ekH, N, ekN, name, inv, O) ]->
     [ ]
 
 /* ---------------------------------------------------------------------- lemmas */
@@ -1394,12 +1400,17 @@ lemma executable_closing: exists-trace
     & (All D1 D3 #x #y. Device(D1) @ x & Device(D3) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
-// A device moves through two eras in a row, each with another owner key, with both approvals each
-// time.
+// A device moves through two eras in a row, three eras with three owner keys, each key made by the
+// step of an owner, with both approvals each time: the record of the change by the owner of the era
+// left and the first main state by the owner of the era entered.
 lemma executable_two_moves: exists-trace
-  "Ex D O1 w1 O2 w2 O3 w3 s e2 H2 t2 e3 H3 t3 #i #j.
+  "Ex D O1 w1 O2 w2 O3 w3 s e1 e2 H2 t2 h2 e2c e3 H3 t3 h3 #i #j #o1 #o2 #o3 #c1 #f1 #c2 #f2.
       Moved(D, <O1, w1>, <O2, w2>, s, e2, H2, t2) @ i & Moved(D, <O2, w2>, <O3, w3>, s, e3, H3, t3) @ j & #i < #j
     & not (O1 = O2) & not (O2 = O3) & not (O1 = O3)
+    & not (w1 = w2) & not (w2 = w3) & not (w1 = w3)
+    & Owner(O1) @ o1 & Owner(O2) @ o2 & Owner(O3) @ o3
+    & ApprovedChange(<O1, w1>, e1, H2, t2, <O2, w2>, s, h2) @ c1 & ApprovedFirst(<O2, w2>, <O1, w1>, e2, H2, t2) @ f1
+    & ApprovedChange(<O2, w2>, e2c, H3, t3, <O3, w3>, s, h3) @ c2 & ApprovedFirst(<O3, w3>, <O2, w2>, e3, H3, t3) @ f2
     & (All D1 Ga Gb s1 e1 H1 t1 #x. Moved(D1, Ga, Gb, s1, e1, H1, t1) @ x ==> #x = #i | #x = #j)
     & not (Ex D1 #x. Captured(D1) @ x)
     & not (Ex O #x. RevealOwner(O) @ x)
@@ -1465,14 +1476,15 @@ lemma closing_authentic [heuristic={signatures}]:
 #endif
 
 // After the closing a device accepts nothing further. As a host it takes no step of an
-// introduction to a group whose closing it holds: it makes no invitation, answers no candidate
-// and gives no line of a main state. That it announces no session and takes no announcement is
-// in `../bus/bus.pyv`.
+// introduction to a group whose closing it holds: it makes no invitation, answers no candidate,
+// gives no line of a main state and files no application. That it announces no session and takes
+// no announcement is in `../bus/bus.pyv`.
 lemma closed_introduces_nothing:
   "All H g e #i #j. LearnedClosing(H, g, e) @ i & Hosts(H, g) @ j ==> #j < #i"
 
 // A device that moved to the next era introduces no device to the group it left: after the move
-// it makes no invitation to that group, answers no candidate and gives no line of its main states.
+// it makes no invitation to that group, answers no candidate, gives no line of its main states and
+// files no application.
 lemma moved_introduces_nothing:
   "All H g g2 s e h t #i #j. Moved(H, g, g2, s, e, h, t) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
 
@@ -1808,6 +1820,18 @@ lemma exception_move_owner_key: exists-trace
 
 lemma exception_move_successor_key: exists-trace
   "Ex D O1 w1 O2 w2 s e1 e2 H t hf #i #o #r #c. Moved(D, <O1, w1>, <O2, w2>, s, e2, H, t) @ i & Owner(O2) @ o & RevealOwner(O2) @ r & #r < #i
+    & not (O1 = O2) & ApprovedChange(<O1, w1>, e1, H, t, <O2, w2>, s, hf) @ c
+    & (All O #x. RevealOwner(O) @ x ==> O = O2)
+    & not (Ex G0 #j. ApprovedFirst(<O2, w2>, G0, e2, H, t) @ j)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)"
+
+// The exception of move_suite: with the successor key revealed, a device moves to a group whose
+// owner key chose another suite; the first state is signed with the revealed key and not approved.
+lemma exception_move_suite_successor_key: exists-trace
+  "Ex D O1 w1 O2 w2 s s2 e1 e2 H t hf #i #o #r #c. Moved(D, <O1, w1>, <O2, w2>, s, e2, H, t) @ i & OwnerSuite(O2, s2) @ o & not (s = s2)
+    & RevealOwner(O2) @ r & #r < #i
     & not (O1 = O2) & ApprovedChange(<O1, w1>, e1, H, t, <O2, w2>, s, hf) @ c
     & (All O #x. RevealOwner(O) @ x ==> O = O2)
     & not (Ex G0 #j. ApprovedFirst(<O2, w2>, G0, e2, H, t) @ j)

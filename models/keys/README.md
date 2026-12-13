@@ -72,13 +72,16 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 
 1. **Well-formedness.** The model and every variant pass the checks of the prover. The check of
    what a rule can derive from its premises is made on the model and names only the five rules that
-   the header states: those that take a key out of a message by its form.
+   the header states: those that take a key out of a message by its form. Every rule that writes or
+   reads the record a host keeps of an invitation carries the note of a step of a host: the rules on
+   a host that holds the closing of its group, or has moved, speak of that note, so a step without it
+   would be left to such a host.
 2. **Lemmas.** Every lemma is verified. Eight of them are runs the prover must build: an introduction
    that ends with the application of the new device, the same with a line of the first main state of
    an era, two members that learn a main state, exchange announcements, pass a data packet and take
    a report with a star decision, a device that moves to the next era and takes a line of its
-   first main state, a member that takes the closing of its group, a device that moves through two
-   eras in a row, a session a device starts after a move and a member of the next era learns, and
+   first main state, a member that takes the closing of its group, a device that moves through three
+   eras with three owner keys and both approvals at each move, a session a device starts after a move and a member of the next era learns, and
    a session that ends. The first and the third, and the run of an introduction under a revealed owner
    key, are shown in one era. Three are used by other lemmas: the secret encapsulated to a session
    and the secret of an invitation stay with their holders, and a session of an uncaptured device is

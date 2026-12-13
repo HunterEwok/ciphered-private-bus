@@ -74,7 +74,10 @@ methods and the literature are listed in [`../README.md`](../README.md#tools-met
 
 With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the proof is asked of a
 second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly
-passed by one solver would have to be wrongly passed by the other too. A run of checks 2 to 6 is
+passed by one solver would have to be wrongly passed by the other too. The two proofs are kept
+apart: `cvc4` is on `PATH` only for the commands that ask CVC4, because mypyvy asks a `cvc4` it
+finds there by itself where Z3 ends with "unknown". A question on which Z3 ends so has no answer
+from Z3 and is put to Z3 again with a new seed. A run of checks 2 to 6 is
 asked of Z3 and, if Z3 has not answered in twenty seconds, of CVC4 beside it (`bus_race.py`). The
 first answer is taken, a run found or a run shown to be absent; neither solver is stopped for the
 time it takes, and the check names at its end every run answered by CVC4. Without `CVC4` every run

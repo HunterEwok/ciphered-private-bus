@@ -101,12 +101,13 @@
 # transfer it has not opened, also for a session it has not drawn. A sender keeps the record of a transfer it
 # opened to an older session of a receiver, which no step uses again. A sender that holds a session of a receiver
 # may name any session not below it; only the right one is accepted. The adversary announces any session number
-# of any device (5). The main host may report any list it signed for its main state, not only its last one; so
-# the model does not show that a decision the main host made before a device restarted reaches the new session
-# of that device. The owner of any era may approve main states whether or not a change of the owner key has
-# opened that era, and a device may be bound to such an era: it is a group of another owner key, and no packet
-# passes between the two, since a packet names its main state. "The next era" is any era above. The owner may
-# approve an ordinary main state under the number of the record of its era; no device takes it as a record.
+# of any device (5). The main host reports only the last list it signed for its main state. A decision on a star
+# that it made after that list is in no list yet: the model does not show that such a decision reaches a session
+# announced after it, until the main host signs its next list. The owner of any era may approve main states
+# whether or not a change of the owner key has opened that era, and a device may be bound to such an era: it is a
+# group of another owner key, and no packet passes between the two, since a packet names its main state. The
+# owner may approve an ordinary main state under the number of the record of its era; no device takes it as a
+# record.
 # Lines marked "ghost" are not memory of any device.
 
 sort dev
@@ -274,7 +275,7 @@ mutable relation s_legit(sd)              # ghost: made with the main host's key
 mutable relation s_honest(sd)             # memory of the main host: decisions it made while honest
 mutable function ltop(epoch): lnum       # memory of the main host: number of its last list in a main state (zero_l: none)
 mutable relation l_legit(lst)             # ghost: signed with the main host's key
-mutable relation l_honest(lst)            # ghost: signed by the main host while honest
+mutable relation l_honest(lst)            # signed by the main host while honest: its own record, read when it reports
 mutable relation rep_list(dev, sess, sess, lst)  # report: to, its session, the session of the main host it comes from, the list
 mutable relation hrep_list(dev, sess, sess, lst)  # ghost: reports made by an honest main host: to, its session, the session of the main host, the list
 mutable relation hrep_dec(dev, sess, sd)    # ghost: ... a decision in that list

@@ -88,9 +88,10 @@ properties are not part of a question about a run.
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. Where the proof of a variant must fail (checks 4 to 6), the solver has to find a
 state, and whether it finds one at once or wanders for a long time depends on its random seed. Such
-a question is therefore put with the seeds 0 to 3, a short time each, then a longer time each, then
-with no limit; the first answer is taken, since a state found under any seed is a state and a proof
-completed under any seed is a proof. In check 6 the whole step is asked first, briefly; if no seed
+a question is therefore put with the seeds 0 to 3, a short time each, then once to the second
+solver, then with the seeds a longer time each, then with no limit; the first answer is taken, since
+a state found under any seed, or by the second solver, is a state and a proof completed under any
+seed is a proof. From the second solver only a state is taken here. In check 6 the whole step is asked first, briefly; if no seed
 answers, each property is asked in a solver run of its own, in the same way, since in one run over the
 whole step what the solver learns on one property can slow its search on the next. Check 6 reports
 `FAIL` only if the solver itself ends without an answer.

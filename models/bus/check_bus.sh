@@ -32,13 +32,21 @@ absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 # ---------- one check: prints its line ----------
 ask() {   # $@ = a question to `verify` whose answer may be a state the solver has to find (a proof that fails).
           # Whether the solver finds such a state at once or wanders for a long time depends on its random seed,
-          # so the question is put with the seeds 0 to 3, twenty seconds each, then two minutes each, and then
-          # with seed 0 and no limit on the time. The first answer is taken: a state found under any seed is a
-          # state, and a proof completed under any seed is a proof.
+          # so the question is put with the seeds 0 to 3, twenty seconds each, then once to the second solver,
+          # then with the seeds 0 to 3 two minutes each, and then with seed 0 and no limit on the time. The
+          # first answer is taken: a state found under any seed, or by the second solver, is a state, and a
+          # proof completed under any seed is a proof. From the second solver only a state is taken.
   if command -v timeout > /dev/null; then
-    for t in 20 120; do for sd in 0 1 2 3; do
-      o=$(timeout $t $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
-    done; done
+    for sd in 0 1 2 3; do
+      o=$(timeout 20 $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
+    done
+    if [ -n "$CVC4" ]; then
+      o=$(timeout 120 $V --cvc4 "$@" 2>&1)
+      case "$o" in *"is not preserved"*) for a; do :; done; echo "${a##*/}" >> $T/second.ask; printf '%s\n' "$o"; return;; esac
+    fi
+    for sd in 0 1 2 3; do
+      o=$(timeout 120 $V --seed $sd "$@" 2>&1); [ $? = 124 ] || { printf '%s\n' "$o"; return; }
+    done
   fi
   $V "$@" 2>&1
 }
@@ -225,6 +233,7 @@ want=$(cat $T/first $T/second | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) 
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
 [ ! -s $T/second.first ] || echo "runs asked of the second solver first: $(sort -u $T/second.first | wc -l | tr -d ' '): $(sort -u $T/second.first | tr '\n' ' ')"
 [ ! -s $T/second.list ] || echo "runs answered by the second solver where the first gave no answer: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
+[ ! -s $T/second.ask ] || echo "failing proofs shown by the second solver where the first gave no answer in 80 seconds: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"
 echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
 echo "ALL PASS"

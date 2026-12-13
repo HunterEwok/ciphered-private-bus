@@ -27,7 +27,6 @@ take_hello__g1 marker
 take_hello__u_floor_t witness 15
 learn__u_floor_t witness 18
 learn__u_held_l witness 27
-move__g1 marker
 move__u_conf memory
 move__u_held_l witness 32
 move__u_held_n memory
@@ -37,4 +36,3 @@ owner_first__u_host witness 28
 owner_first__u_member witness 28
 owner_hand__u_host witness 28
 owner_hand__u_member witness 28
-restart__u_pending witness 33

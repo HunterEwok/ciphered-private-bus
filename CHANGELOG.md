@@ -20,6 +20,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - OpenSSF Scorecard and GitHub Actions workflow auditing.
 
 ### Changed
+- Contribution policy: code from outside is not accepted; the repository is written by its
+  maintainer alone. Issues and private security reports stay open.
 - The repository hygiene check now also scans dot-files and directories (previously
   skipped), rejects more traces of AI tooling (notices, trailers, vendor and model names,
   tool configuration files, bot identities, and tool-named branches), and limits commit identities to the

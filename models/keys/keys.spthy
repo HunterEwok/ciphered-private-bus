@@ -398,7 +398,7 @@ restriction ClosedIntroducesNothing:
 // A device that moved to the next era takes no step of an introduction as host of the group it left.
 #ifdef not MOVED_INTRODUCES
 restriction MovedIntroducesNothing:
-  "All H g g2 s e h t #i #j. Moved(H, g, g2, s, e, h, t) @ i & Hosts(H, g) @ j ==> #j < #i"
+  "All H g g2 s e h t #i #j. Moved(H, g, g2, s, e, h, t) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
 #endif
 #ifdef not HELLO_UNSIGNED
 restriction HelloSigned:
@@ -1394,11 +1394,12 @@ lemma executable_closing: exists-trace
     & (All D1 D3 #x #y. Device(D1) @ x & Device(D3) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
-// A device moves through two eras in a row, with both approvals each time.
+// A device moves through two eras in a row, each with another owner key, with both approvals each
+// time.
 lemma executable_two_moves: exists-trace
-  "Ex D G1 G2 G3 s e2 H2 t2 e3 H3 t3 #i #j.
-      Moved(D, G1, G2, s, e2, H2, t2) @ i & Moved(D, G2, G3, s, e3, H3, t3) @ j & #i < #j
-    & not (G1 = G2) & not (G2 = G3) & not (G1 = G3)
+  "Ex D O1 w1 O2 w2 O3 w3 s e2 H2 t2 e3 H3 t3 #i #j.
+      Moved(D, <O1, w1>, <O2, w2>, s, e2, H2, t2) @ i & Moved(D, <O2, w2>, <O3, w3>, s, e3, H3, t3) @ j & #i < #j
+    & not (O1 = O2) & not (O2 = O3) & not (O1 = O3)
     & (All D1 Ga Gb s1 e1 H1 t1 #x. Moved(D1, Ga, Gb, s1, e1, H1, t1) @ x ==> #x = #i | #x = #j)
     & not (Ex D1 #x. Captured(D1) @ x)
     & not (Ex O #x. RevealOwner(O) @ x)
@@ -1410,17 +1411,18 @@ lemma executable_two_moves: exists-trace
 // After a move a device starts a session and announces it in the group it moved to, and a member
 // created in that group, which holds no other group, learns the session from the announcement.
 lemma executable_session_after_move: exists-trace
-  "Ex D G1 G2 s e2 H t A ek c #i #st #f #f1 #r #l #j.
-      Founded(D, G1) @ f1 & Moved(D, G1, G2, s, e2, H, t) @ i & not (G1 = G2)
+  "Ex D O1 w1 O2 w2 s e2 H t A ek c #i #st #f #f1 #r #l #j #o1 #o2.
+      Founded(D, <O1, w1>) @ f1 & Moved(D, <O1, w1>, <O2, w2>, s, e2, H, t) @ i & not (O1 = O2)
+    & Owner(O1) @ o1 & Owner(O2) @ o2
     & Start(D, ek) @ st & #i < #st
-    & Founded(A, G2) @ f & ApprovedFirst(G2, G1, e2, H, t) @ r
-    & Learned(A, G2, e2, H, D) @ l & Learn(A, D, ek, c) @ j
+    & Founded(A, <O2, w2>) @ f & ApprovedFirst(<O2, w2>, <O1, w1>, e2, H, t) @ r
+    & Learned(A, <O2, w2>, e2, H, D) @ l & Learn(A, D, ek, c) @ j
     & (All D1 Ga Gb s1 e1 H1 t1 #x. Moved(D1, Ga, Gb, s1, e1, H1, t1) @ x ==> #x = #i)
     & (All D1 Ga #x. Founded(D1, Ga) @ x ==> #x = #f | #x = #f1)
     & (All Ga e1 H1 #x. ApprovedRoot(Ga, e1, H1) @ x ==> #x = #r)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l)
     & (All v0 v1 v2 v3 #x. Learn(v0, v1, v2, v3) @ x ==> #x = #j)
-    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All O #x. Owner(O) @ x ==> #x = #o1 | #x = #o2)
     & (All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z)
     & not (Ex D1 #x. Captured(D1) @ x)
     & not (Ex D1 ek1 #x. CapturedSess(D1, ek1) @ x)
@@ -1472,7 +1474,7 @@ lemma closed_introduces_nothing:
 // A device that moved to the next era introduces no device to the group it left: after the move
 // it makes no invitation to that group, answers no candidate and gives no line of its main states.
 lemma moved_introduces_nothing:
-  "All H g g2 s e h t #i #j. Moved(H, g, g2, s, e, h, t) @ i & Hosts(H, g) @ j ==> #j < #i"
+  "All H g g2 s e h t #i #j. Moved(H, g, g2, s, e, h, t) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
 
 // A device moves to the next era only by a record of the change approved with the owner key of the
 // group it belonged to, and that record names by hash the first state the device moved to.

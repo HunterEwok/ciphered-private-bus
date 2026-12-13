@@ -471,12 +471,14 @@ restriction NoGroupExchange:
 
 /* ------------------------------------------------------- owner and devices */
 
-// The mark `[no_precomp]` on a premise `!Bound`. Before any proof the prover works out, for each
+// The mark `[-,no_precomp]` on a premise `!Bound`. Before any proof the prover works out, for each
 // premise of each rule, every way a fact of that form can come about, and carries the result into
 // the rules that follow. A device comes into its group in several ways, and each rule that asks
-// for the group of a device would multiply them. With the mark the prover asks how the device came
-// into its group in the proof itself, where a lemma needs it. The mark changes how fast an answer
-// is found, not what the answer is.
+// for the group of a device would multiply them. With `no_precomp` the prover asks how the device
+// came into its group in the proof itself, and with `-` it asks that after the other questions: a
+// device may have come into its group by a change of the owner key from an earlier group, and into
+// that one in the same way, so the question can be asked without end. The mark changes how fast an
+// answer is found, not what the answer is.
 
 // The owner takes its key and chooses the suite number of its group.
 rule Owner:
@@ -549,7 +551,7 @@ rule AdvTree:
 // new device.
 #ifdef STATE_UNSIGNED | ERA_UNSIGNED
 rule LearnState:
-    [ !Bound(A, O, s)[no_precomp], In(<$e, H, D, t, sig>) ]
+    [ !Bound(A, O, s)[-,no_precomp], In(<$e, H, D, t, sig>) ]
   --[ Included(t, <$e, H, D>), Learned(A, O, $e, H, D) ]->
     [ !Peer(A, O, s, $e, H, D), !Line(A, O, $e, H, D, <t, sig>) ]
 #else
@@ -557,7 +559,7 @@ rule LearnState:
   let O   = pk(ok)
       sig = sign(stated(s, O, w, $e, H, t), ok)
   in
-    [ !Bound(A, <O, w>, s)[no_precomp], In(<$e, H, D, t, sig>) ]
+    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, H, D, t, sig>) ]
   --[ Included(t, <$e, H, D>), Learned(A, <O, w>, $e, H, D) ]->
     [ !Peer(A, <O, w>, s, $e, H, D), !Line(A, <O, w>, $e, H, D, <t, sig>) ]
 #endif
@@ -567,7 +569,7 @@ rule LearnFirst:
   let O   = pk(ok)
       sig = sign(<'first', s, <O, w>, G0, $e, H, t>, ok)
   in
-    [ !Bound(A, <O, w>, s)[no_precomp], In(<$e, H, D, t, G0, sig>) ]
+    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, H, D, t, G0, sig>) ]
   --[ Included(t, <$e, H, D>), Learned(A, <O, w>, $e, H, D), LearnedFirst(A, <O, w>, $e, H, D) ]->
     [ !Peer(A, <O, w>, s, $e, H, D), !LineFirst(A, <O, w>, $e, H, D, <G0, t, sig>) ]
 
@@ -582,7 +584,7 @@ rule Move:
       fs  = <'first', s, <O2, $w2>, earlier(<O1, w1>, G0), $e2, H, t>
       rec = <'change', s, <O1, w1>, e1, H, t, <O2, $w2>, suite2(s, s2), fhash(fs, hf)>
   in
-    [ !Bound(D, <O1, w1>, s)[no_precomp], In(<rec, sigc(rec, ok1, x1), fs, sigf(fs, ok2, x2)>) ]
+    [ !Bound(D, <O1, w1>, s)[-,no_precomp], In(<rec, sigc(rec, ok1, x1), fs, sigf(fs, ok2, x2)>) ]
   --[ Moved(D, <O1, w1>, <O2, $w2>, s, $e2, H, t), MovedSuite(D, s, suite2(s, s2)) ]->
     [ !Bound(D, <O2, $w2>, s) ]
 
@@ -593,7 +595,7 @@ rule ApproveClosing:
     [ Out(sign(<'closing', s, <pk(ok), $w>, $e>, ok)) ]
 
 rule LearnClosing:
-    [ !Bound(A, <O, w>, s)[no_precomp], In(<$e, sig>) ]
+    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, sig>) ]
   --[ EqClosing(verify(sig, <'closing', s, <O, w>, $e>, O), true),
       LearnedClosing(A, <O, w>, $e) ]->
     [ ]
@@ -616,7 +618,7 @@ rule Start:
 
 // A member announces its session to nobody in particular.
 rule Announce:
-    [ !Sess(D, sk, c), !Ltk(D, ltk), !Bound(D, O, s)[no_precomp] ]
+    [ !Sess(D, sk, c), !Ltk(D, ltk), !Bound(D, O, s)[-,no_precomp] ]
   --[ Use(sk) ]->
     [ Out(<D, pk(sk), c, 'any', sign(hello(s, O, D, pk(sk), c, 'any'), ltk)>) ]
 
@@ -853,7 +855,7 @@ rule ReceiveNoDecision:
 // it names and fG the group, each with its suite number, or 'any'. The host keeps it in the
 // memory of its session.
 rule Invite:
-    [ Fr(~inv), !Bound(H, O, s)[no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
+    [ Fr(~inv), !Bound(H, O, s)[-,no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
   --[ Use(skH), Invited(~inv, H, fN, N, fH, fG, O),
       Truly(fN, N), Truly(fH, H), Truly(fG, <s, O>), Neq(H, N) ]->
     [ !InvHost(H, skH, ~inv, fN, fG, O, s), !InvNew(N, ~inv, fH, fG), !InvSecret(~inv) ]

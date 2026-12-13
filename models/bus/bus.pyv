@@ -287,7 +287,7 @@ mutable relation early(dev, sess)         # ghost: session numbers the adversary
 mutable relation sknown(dev, sd)          # star decision a device holds (root = s_root)
 mutable function held_n(dev, dev): num    # number of the decision a device holds for a root (zero_n: none)
 mutable relation ever_n(dev, dev, num)    # ghost: decision numbers a device accepted for a root in this main state, in any session
-mutable relation conf(dev, dev)           # stars whose state the device knows in this session
+mutable relation conf(dev, dev)           # stars whose state the device knows in this session; read only for a star on which it holds no decision
 
 mutable function next_t(dev): tid         # last transfer this device opened in this session
 mutable relation mine(key, seqn)          # greetings (key, length) a sender made in this session
@@ -621,13 +621,14 @@ transition take_hello(d: dev, f: dev, s: sess)
 # The star is the star of a member, and its new host is a member other than the main host.
 # The decision takes the next number of that star and the main host itself holds it from this moment.
 # In the same step the main host signs its next list: the list holds this decision and, for every other star, the
-# last decision on it. So the last list of the main host never lacks a decision it has made.
+# last decision on it. So the last list of the main host never lacks a decision it has made. The list is a list
+# of the main state of the decision: a list holds only decisions of its own main state.
 transition host_star(h: dev, s: sd, l: lst)
-  modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, conf, ltop, l_legit, l_honest, acted
+  modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, ltop, l_legit, l_honest, acted
   !bad(h) & host(known(h), h) & s_epoch(s) = known(h) & s_root(s) != h &
   member(known(h), s_root(s)) & (s_closed(s) | member(known(h), s_host(s)) & s_host(s) != h) &
   !le_n(s_n(s), top_n(known(h), s_root(s))) &
-  l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
+  !le_l(l_num(l), ltop(known(h))) &
   (forall S. l_has(l, S) <-> S = s | s_honest(S) & s_epoch(S) = known(h) & s_root(S) != s_root(s) &
     s_n(S) = top_n(known(h), s_root(S))) &
   (forall R. l_nof(l, R) = if R = s_root(s) then s_n(s) else top_n(known(h), R)) &
@@ -640,7 +641,6 @@ transition host_star(h: dev, s: sd, l: lst)
   (new(held_n(D, R)) = if D = h & R = s_root(s) then s_n(s) else held_n(D, R)) &
   (new(sknown(D, S)) <-> sknown(D, S) & !(D = h & s_root(S) = s_root(s)) | D = h & S = s) &
   (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &
-  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s)) &
   !pending(h) &
   (new(acted(D)) <-> acted(D) | D = h & pending(h))
 
@@ -692,13 +692,12 @@ transition adv_report(h: dev, d: dev, n: sess, m: sess, l: lst)
 
 # The main host reads its own decisions from its persistent memory; it takes no report from itself.
 transition host_recall_dec(h: dev, s: sd)
-  modifies sknown, held_n, ever_n, conf, acted
+  modifies sknown, held_n, ever_n, acted
   !bad(h) & host(known(h), h) &
   s_honest(s) & s_epoch(s) = known(h) & s_n(s) = top_n(known(h), s_root(s)) &
   (new(held_n(D, R)) = if D = h & R = s_root(s) then s_n(s) else held_n(D, R)) &
   (new(sknown(D, S)) <-> sknown(D, S) & !(D = h & s_root(S) = s_root(s)) | D = h & S = s) &
   (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &
-  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s)) &
   !pending(h) &
   (new(acted(D)) <-> acted(D) | D = h & pending(h))
 

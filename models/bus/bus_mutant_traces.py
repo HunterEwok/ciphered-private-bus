@@ -375,7 +375,26 @@ T = [
   recv_g_der
   assert dup
 }"""),
- # a successor key names as the earlier era one that is not before its own: a device moves back to an earlier era
+ # the uncaptured main host answers a session with a list that is not its last: a device takes a list older than
+ # the last list the main host had signed when the device drew its session
+ ('any_list_reported', 'fresh_list', """sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  host_list
+  host_list
+  restart
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  take_list
+  assert exists D, H, V. got_l(D) & !bad(D) & host(known(D), H) & !bad(H) & D != H & !early(D, boot(D)) &
+    base_l(D, boot(D), known(D), V) & !le_l(V, held_l(D))
+}"""),
+ # a device does not compare the era of a first main state with its own: it moves back to an earlier era
  ('era_back', 'no_way_back', """sat trace {
   owner_decide
   join

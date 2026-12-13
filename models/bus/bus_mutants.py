@@ -20,7 +20,7 @@ RANK = "  !le_c(c, last_c(k)) & c != lim(k) & le_c(c, lim(k)) &\n"
 TAKE = "  (m = last & net_dl(k, q) | m != last & net_d(k, q)) & !bad(k_to(k)) & open(k, len) &\n"
 END = "  !fin(k) & (m = last -> !le_q(q, last_q(k))) &\n"
 TO = "  (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &\n"
-RESTART = "  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending\n"
+RESTART = "  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending, got_l, base_l\n"
 MUTS = {
   # the owner and the main state
   'no_sig': ('only_owner', [("!le_e(e, known(d)) & bound(d) & issued(e) &", "!le_e(e, known(d)) & bound(d) &", 1)]),
@@ -38,12 +38,18 @@ MUTS = {
   'closed_moves': ('closing_final', [(" & !le_e(r, known(d)) & first_from(", " & first_from(", 1)]),
   'closed_announces': ('closed_is_silent', [("  !closed_at(known(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# The adversary announces", "  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# The adversary announces", 1)]),
   'closed_takes_announcement': ('closed_is_silent', [("  !closed_at(known(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- decisions on stars", "  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- decisions on stars", 1)]),
-  'era_back': ('no_way_back', [("  is_first(f) & le_a(w, e_era(f)) & w != e_era(f) &", "  is_first(f) &", 1)]),
+  'era_back': ('no_way_back', [("  !le_a(e_era(f), oera(d)) &\n", "", 1)]),
+  'era_skipped': ('era_by_era', [(" &\n  !le_a(e_era(f), oera(d)) &\n  (forall W. le_a(W, oera(d)) | le_a(e_era(f), W))\n", " &\n  !le_a(e_era(f), oera(d))\n", 1)]),
   'moved_greets': ('waits_for_session session_one_era_s', [("  !pending(k_from(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\ntransition greet_dec", "  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\ntransition greet_dec", 1)]),
   'move_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d)) &\n  (new(known(D)) = if D = d then f else known(D)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n  (new(known(D)) = if D = d then f else known(D)) &\n", 1)]),
   'moved_accepts': ('waits_for_session session_one_era_r', [("  !pending(k_to(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\ntransition recv_g_dec", "  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\ntransition recv_g_dec", 1)]),
-  'first_late': ('first_is_first', [("w != e_era(f) & (forall E. issued(E) -> e_era(E) != e_era(f)) &", "w != e_era(f) &", 1)]),
+  'first_late': ('first_is_first', [("  is_first(f) & (forall E. issued(E) -> e_era(E) != e_era(f)) &", "  is_first(f) &", 1)]),
   'main_star_part': ('main_star_all', [("  (new(member(e, D)) & D != h -> new(right(e, h, D))) &\n", "", 1)]),
+  # the introduction of a new device
+  'intro_any_member': ('intro_by_host', [("  !bad(h) & host(known(h), h) & known(h) != zero &", "  !bad(h) & known(h) != zero &", 1)]),
+  'closed_host_introduces': ('intro_by_host', [(" & known(h) != zero & !closed_at(known(h)) & !bound(d) &", " & known(h) != zero & !bound(d) &", 1)]),
+  'intro_other_era': ('shown_by_intro', [(" & !bound(d) & oera(d) = oera(h) &", " & !bound(d) &", 1)]),
+  'shown_forgotten': ('shown_kept', [(" &\n  le_e(shown(d), e)\n", "\n", 1)]),
   # star decisions
   'keep_stars': ('star_only_by_key', [("  (new(sknown(D, S)) <-> sknown(D, S) & D != d) &\n  (new(held_n(D, R)) = if D = d then zero_n else held_n(D, R)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) & D != d) &\n  (new(conf(D, R)) <-> conf(D, R) | D = d) &\n",
                                       "  (new(sknown(D, S)) <-> sknown(D, S)) &\n  (new(held_n(D, R)) = held_n(D, R)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) & D != d) &\n  (new(conf(D, R)) <-> conf(D, R) | D = d) &\n", 1)]),
@@ -56,17 +62,18 @@ MUTS = {
   'restart_forgets_list': ('list_no_rollback', [(RESTART, RESTART.replace("gone, peer, has_peer, adopted", "gone, peer, has_peer, adopted, held_l") + "  new(held_l(d)) = zero_l & (forall D. D != d -> new(held_l(D)) = held_l(D)) &\n", 1)]),
   'host_lists_old': ('star_no_rollback', [("  (forall S. l_has(l, S) <-> s_honest(S) & s_epoch(S) = known(h) & s_n(S) = top_n(known(h), s_root(S))) &\n  (forall R. l_nof(l, R) = top_n(known(h), R)) &\n",
                                          "  (forall S. l_has(l, S) -> s_honest(S) & s_epoch(S) = known(h) & le_n(s_n(S), top_n(known(h), s_root(S)))) &\n  (forall R. le_n(l_nof(l, R), top_n(known(h), R))) &\n", 1)]),
+  'any_list_reported': ('fresh_list', [("  l_num(l) = ltop(known(h)) &\n", "", 1)]),
   'list_number_reuse': ('star_no_rollback', [("  !bad(h) & host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n", "  !bad(h) & host(known(h), h) & l_epoch(l) = known(h) &\n", 1)]),
   'host_not_itself': ('star_no_rollback', [("  (new(s_honest(S)) <-> s_honest(S) | S = s) &\n  (new(held_n(D, R)) = if D = h & R = s_root(s) then s_n(s) else held_n(D, R)) &\n  (new(sknown(D, S)) <-> sknown(D, S) & !(D = h & s_root(S) = s_root(s)) | D = h & S = s) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &\n  (new(conf(D, R)) <-> conf(D, R) | D = h & R = s_root(s)) &\n",
                                             "  (new(s_honest(S)) <-> s_honest(S) | S = s) &\n  (new(held_n(D, R)) = held_n(D, R)) &\n  (new(sknown(D, S)) <-> sknown(D, S)) &\n  (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = h & R = s_root(s) & N = s_n(s)) &\n  (new(conf(D, R)) <-> conf(D, R)) &\n", 1)]),
-  'old_report': ('fresh_star', [("transition take_list(d: dev, m: sess, l: lst)\n  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer, acted\n  rep_list(d, boot(d), m, l) &",
-                                 "transition take_list(d: dev, m: sess, l: lst, n: sess)\n  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer, acted\n  rep_list(d, n, m, l) &", 1)]),
+  'old_report': ('fresh_star', [("transition take_list(d: dev, m: sess, l: lst)\n  modifies sknown, held_n, ever_n, conf, held_l, ever_l, got_l, old_peer, acted\n  rep_list(d, boot(d), m, l) &",
+                                 "transition take_list(d: dev, m: sess, l: lst, n: sess)\n  modifies sknown, held_n, ever_n, conf, held_l, ever_l, got_l, old_peer, acted\n  rep_list(d, n, m, l) &", 1)]),
   'honest_host_any_star': ('human_g_dec human_d_dec', [("  l_legit(l) & host(l_epoch(l), h) & bad(h) & !gone(h, m) &\n", "  l_legit(l) &\n", 1),
                                                        ("  host(l_epoch(l), h) & bad(h) &\n  (new(l_legit(B))", "  bad(h) &\n  (new(l_legit(B))", 1),
                                                        ("  host(s_epoch(s), h) & bad(h) &\n  (new(s_legit(S))", "  bad(h) &\n  (new(s_legit(S))", 1)]),
   # no use of an older star state, also after a restart
   'no_report': ('recv_no_star_rollback', [("  rep_list(d, boot(d), m, l) & !bad(d) &", "  !bad(d) &", 1)]),
-  'restart_keeps_conf': ('recv_no_star_rollback', [("  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending\n", "  modifies boot, used_s, s_era, sknown, held_n, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending\n", 1),
+  'restart_keeps_conf': ('recv_no_star_rollback', [("  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending, got_l, base_l\n", "  modifies boot, used_s, s_era, sknown, held_n, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending, got_l, base_l\n", 1),
                                                    ("  (new(conf(D, R)) <-> conf(D, R) & D != d) &\n", "", 1)]),
   'recv_unconfirmed': ('recv_no_star_rollback', [("  usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &\n", "  uses_der(k_to(k), k_root(k)) &\n", 2)]),
   'recv_ignores_decision': ('recv_no_star_rollback', [("  usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &\n", "  usable(k_to(k), k_root(k)) &\n", 2)]),
@@ -88,7 +95,7 @@ MUTS = {
   'main_host_in_child': ('main_host_own_star_g main_host_own_star_d', recv_dec("base(e, s_root(s), f, t) & !s_closed(s) & s_epoch(s) = e & f = s_host(s)")),
   'no_state': ('this_state', [("  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", "  net_g(k, len) & !bad(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", 2)]),
   'no_session': ('this_session', [("  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n", "  net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) &\n", 2)]),
-  'restart_keeps_open': ('this_session', [("  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending\n", "  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, seen, floor_t, gone, peer, has_peer, adopted, pending\n", 1),
+  'restart_keeps_open': ('this_session', [("  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending, got_l, base_l\n", "  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, seen, floor_t, gone, peer, has_peer, adopted, pending, got_l, base_l\n", 1),
                                           ("  (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &\n  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &\n  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))\n\n# A device moves to the next era",
                                            "  (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &\n  (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))\n\n# A device moves to the next era", 1)]),
   'session_reuse': ('at_most_once', [("  !bad(d) & !le_s(s, boot(d)) &\n", "  !bad(d) &\n", 1)]),

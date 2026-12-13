@@ -19,6 +19,12 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
     if tamarin-prover keys.spthy --derivcheck-timeout=0 $d 2> /dev/null | grep -q "All wellformedness checks were successful"; then echo "PASS well-formed: $v"; else echo "FAIL not well-formed: $v"; fi
     return
   fi
+  if [ "$l" = derivations ]; then
+    # the prover names every rule that takes a key out of a message by its form; the header of the model states them
+    r=$(tamarin-prover keys.spthy --derivcheck-timeout=${DERIV:-86400} 2> /dev/null | sed -n '/^Message Derivation Checks/,/^\*\//p' | grep '^Rule ' | sed 's/^Rule \([A-Za-z]*\).*/\1/' | sort | tr '\n' ' ')
+    if [ "$r" = "IntroAnswerHost IntroAnswerNew LearnFirst LearnState Move " ]; then echo "PASS derivations: the rules that match a key by its form are the five stated in the model"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
+    return
+  fi
   t0=$(date +%s)
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1
   sec=$(($(date +%s) - t0)); r=$(grep -E "^  $l \(" $T/$v.$l.out | sed 's/^ *//'); [ -z "$r" ] || r="$r, $sec s"
@@ -39,12 +45,18 @@ bad() { echo "FAIL $1" | tee -a $T/all.out; }
 echo "file  $(sha256sum keys.spthy | cut -d' ' -f1)  keys.spthy"
 echo "tool  $(tamarin-prover --version 2>/dev/null | grep -o 'tamarin-prover [0-9.]*' | head -n 1), jobs $J"
 
-# 1. the model and every variant pass the well-formedness checks of the prover
+# 1. the model and every variant pass the well-formedness checks of the prover; the check of what a rule can
+#    derive from its premises is made once, on the model, and names only the rules stated there
 grep -E '^ \*   [A-Z_]+ .*-> [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .*-> ([a-z_]+)$/\2 \1/' > $T/variants
 [ -s $T/variants ] || bad "no variants found"
 grep -E '^ \*   [A-Z_]+ .* keeps [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .* keeps ([a-z_]+)$/\2 \1 keeps/' > $T/kept
 [ -s $T/kept ] || bad "no variants that keep a lemma found"
 { echo model; cat $T/variants $T/kept | cut -d' ' -f2 | sort -u; } | sed 's/^/wellformed /' > $T/wf
+echo "derivations model" >> $T/wf
+# every variant the model can be built with is listed in its header
+for v in $(grep '^#ifdef' keys.spthy | grep -oE '[A-Z][A-Z_0-9]+' | sort -u); do
+  cat $T/variants $T/kept | cut -d' ' -f2 | grep -qx "$v" || bad "the variant $v is in the model and not in the list of its header"
+done
 
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
 # 3. each variant with one defect falsifies its lemma,
@@ -68,6 +80,6 @@ for l in $(cut -d' ' -f1 $T/lemmas); do
 done
 want=$(wc -l < $T/jobs | tr -d ' '); got=$(grep -c '^\(PASS\|FAIL\) ' $T/all.out)
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
-echo "checks: $(wc -l < $T/lemmas | tr -d ' ') lemmas, $(wc -l < $T/variants | tr -d ' ') variants that break a lemma, $(wc -l < $T/kept | tr -d ' ') that keep one, and the well-formedness of each"
+echo "checks: $(wc -l < $T/lemmas | tr -d ' ') lemmas, $(wc -l < $T/variants | tr -d ' ') variants that break a lemma, $(wc -l < $T/kept | tr -d ' ') that keep one, the well-formedness of each, and the derivations of the model"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
 echo "ALL PASS"

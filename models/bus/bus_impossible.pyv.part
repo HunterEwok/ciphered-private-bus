@@ -458,3 +458,76 @@ unsat trace {
   take_hello
   assert exists D, F, S. closed_at(known(D)) & !bad(D) & adopted(D, F, S)
 }
+# a device that is not the main host of the main state it holds introduces a new device
+unsat trace {
+  owner_decide
+  join
+  learn
+  introduce
+  assert exists D, H, E. intro(D, H, E) & !host(E, H)
+}
+# a main host that took the closing of its group introduces a new device
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_close
+  learn
+  introduce
+  assert exists D, H, E. intro(D, H, E) & closed_at(E)
+}
+# a device that moved to the next era introduces a new device into the era it left
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  restart
+  introduce
+  assert exists D, H, E, W. intro(D, H, E) & left(H, W) & e_era(E) = W
+}
+# a new device accepts a main state earlier than the one it was shown
+unsat trace {
+  owner_decide
+  owner_decide
+  join
+  learn
+  introduce
+  learn
+  assert exists D, H, E. intro(D, H, E) & known(D) != zero & !le_e(E, known(D))
+}
+# a device moves over an era: to an era that is not the next after its own
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  assert exists D, E1, E2, W. moved(D, E1, E2) & !le_a(W, e_era(E1)) & !le_a(e_era(E2), W)
+}
+# a device moves to an era that is not above its own
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  assert exists D, W. left(D, W) & le_a(oera(D), W)
+}
+# an uncaptured main host answers a session with a list that is not its last
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  host_list
+  host_list
+  host_report
+  assert exists D, N, M, B, H. hrep_list(D, N, M, B) & host(l_epoch(B), H) & !bad(H) & !le_l(ltop(l_epoch(B)), l_num(B))
+}

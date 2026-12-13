@@ -52,6 +52,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 - A device that holds the closing of its group takes no step of an introduction as its host: it
   makes no invitation, answers no candidate and gives no line of a main state. That it announces
   no session and takes no announcement is in `../bus/bus.pyv`.
+- A device that moved to the next era takes no step of an introduction as host of the group it
+  left. That a device moves only to the era next after its own, and that a host which was replaced
+  introduces no device, are in `../bus/bus.pyv`.
 - Two announcements of one device with one start number and two session keys are seen only after
   its persistent key is captured; a device that sees them tells its application.
 - In an introduction the new device announces its session with the number of the invitation and a
@@ -67,12 +70,16 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 `sh check_keys.sh` prints one `PASS` or `FAIL` line per check, with the seconds it took, and ends with
 `ALL PASS`.
 
-1. **Well-formedness.** The model and every variant pass the checks of the prover.
-2. **Lemmas.** Every lemma is verified. Four of them are runs the prover must build: an introduction
+1. **Well-formedness.** The model and every variant pass the checks of the prover. The check of
+   what a rule can derive from its premises is made on the model and names only the five rules that
+   the header states: those that take a key out of a message by its form.
+2. **Lemmas.** Every lemma is verified. Eight of them are runs the prover must build: an introduction
    that ends with the application of the new device, the same with a line of the first main state of
    an era, two members that learn a main state, exchange announcements, pass a data packet and take
-   a report with a star decision, and a device that moves to the next era and takes a line of its
-   first main state. The first and the third, and the run of an introduction under a revealed owner
+   a report with a star decision, a device that moves to the next era and takes a line of its
+   first main state, a member that takes the closing of its group, a device that moves through two
+   eras in a row, a session a device starts after a move and a member of the next era learns, and
+   a session that ends. The first and the third, and the run of an introduction under a revealed owner
    key, are shown in one era. Three are used by other lemmas: the secret encapsulated to a session
    and the secret of an invitation stay with their holders, and a session of an uncaptured device is
    announced only by that device.
@@ -91,7 +98,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 4. **Rules bound twice.** Where a rule has a second line behind it, the header lists the variants
    that drop one of the two lines and the lemma each must keep; the prover must verify it, in the
    same small world as the variant that drops both lines, which is in the list of 3. The two answers
-   are of one world: with one line dropped the lemma holds there, with both it does not.
+   are of one world: with one line dropped the lemma holds there, with both it does not. For the
+   group named in the announcements and in the key of the packets that world has one era; the
+   header of the model says what changes with a change of the owner key.
 
 `JOBS` sets how many checks run at the same time, `CORES` the cores of one prover and `MEM` its
 largest heap; none changes an answer. A check that ends with no answer under `MEM` is asked again

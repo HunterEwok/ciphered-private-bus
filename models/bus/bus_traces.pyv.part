@@ -568,3 +568,25 @@ sat trace {
   assert exists K1, K2, L1, L2. sent_g(K1, L1) & sent_g(K2, L2) & k_from(K1) = k_from(K2) & e_era(k_epoch(K1)) != e_era(k_epoch(K2)) &
     k_tid(K1) = k_tid(K2)
 }
+# the main host introduces a new device; the owner approves a main state that names it, and the device accepts it
+sat trace {
+  owner_decide
+  join
+  learn
+  introduce
+  owner_decide
+  learn
+  assert exists D, H, E. intro(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !bad(D)
+}
+# the group moves to the next era, and the main host introduces a new device into the era it holds now
+sat trace {
+  owner_decide
+  join
+  learn
+  owner_first
+  owner_hand
+  move
+  restart
+  introduce
+  assert exists D, H, E, W. intro(D, H, E) & left(H, W) & e_era(E) = oera(H) & oera(D) = oera(H)
+}

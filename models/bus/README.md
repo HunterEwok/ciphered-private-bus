@@ -1,10 +1,13 @@
 # The bus model proved for any size
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
-one-way stars under it, star decisions of the main host and its numbered lists of them, the closing
+one-way stars under it, star decisions of the main host and its numbered lists of them, of which it
+reports only the last, the closing
 of the group under the greatest state number of an era, after which a device announces no session and
 takes no announcement, the change of the owner key to a successor key
-that opens the next era and the move of a device to it, device sessions and their order, the one session of
+that opens the next era and the move of a device to it, one era at a time by the device's own comparison
+of the eras, the introduction of a new device by the main host of the main state it holds, with the state
+shown as the earliest the new device accepts, device sessions and their order, the one session of
 each other device a device holds, reports of the main host tied to its session, transfers with a
 declared length and an end mark, the receiver's limit and the receiver's window of remembered
 transfers and packets, and an adversary that owns the network and may capture any device

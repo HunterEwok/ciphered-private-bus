@@ -22,9 +22,11 @@
 #     era for it, above every main state of the era and below the closing. Every approval of an owner carries the
 #     number of its era, so a key that is the owner key again in a later era gives that era nothing it approved
 #     before (a signature names its context: RFC 8446, 4.4.3; the epoch is in what is signed: RFC 9420, 8.1).
-#     The number of an era never wraps: the next era is above the one it follows, and in the era with the
-#     greatest number of the format the owner approves no record of a change (RFC 9147, 4.2.1). The model has
-#     no greatest era; the removal `era_back` shows what rests on the order;
+#     The number of an era never wraps: in the era with the greatest number of the format the owner approves
+#     no record of a change (RFC 9147, 4.2.1); the model has no greatest era. The order of the eras is no
+#     assumption on an owner key: a device moves only to the era next after its own (a client of The Update
+#     Framework takes only version N + 1 of the root: specification 1.0.37, 5.3), whatever the owner keys
+#     approve; the removals `era_back` and `era_skipped` show what rests on that check;
 #  2. a star decision for a main state, and a list of star decisions for a main state, can be made only by the
 #     main host of that state, or by the adversary once that main host is captured. A list is signed with the
 #     persistent key of the main host as a whole: its main state, its number, and for every star the decision
@@ -39,10 +41,13 @@
 #  5. the start counter of a device only goes up, so a device never draws the same session number twice. What a
 #     captured device makes may carry any session number, drawn or not: a packet of a captured sender, a report
 #     of a captured main host. An announcement of a session number is a message "from d" in the sense of 3, so
-#     nobody announces a session number of an uncaptured device before the device has drawn it; the model does
-#     not use this: the adversary here announces any session number of any device, and every property holds;
+#     nobody announces a session number of an uncaptured device before the device has drawn it. The adversary
+#     here announces any session number of any device, and every property but one holds without this part: only
+#     `fresh_list` rests on it, and says so in its condition (`early`);
 #  6. the main host keeps its own star decisions, their numbers and the number of its last list in persistent
-#     memory, and signs no two lists under one number in one main state;
+#     memory, writes the number of a list there before it first sends the list, and so signs no two lists under
+#     one number in one main state. A device keeps the number of the last list it accepted in its main state
+#     in persistent memory;
 #  7. a device that holds the number of a main state holds the root the owner signed for it and, each with its
 #     proof of inclusion under that root, every line of the state a step of the device reads: its own line; the
 #     lines of the members it exchanges with, whose persistent keys prove their announcements; and for a star
@@ -54,9 +59,11 @@
 #  9. a device takes a new key at every start, keeps it in volatile memory only and proves the origin of its
 #     greetings and data packets with it; the persistent key only vouches for the key of a session. So the
 #     adversary that captures a device makes packets of that device for the session in which it was captured
-#     and for session numbers the device has not drawn, and not for the sessions it ended before the capture
+#     and for sessions the device has not drawn, and not for the sessions it ended before the capture
 #     (RFC 8446, Appendix E.1: a long-term key compromised later does not compromise an erased session key).
-#     The same holds for the reports of a captured main host.
+#     The same holds for the reports of a captured main host. A session here (`sess`) is the session with its
+#     key, in the order of the start numbers: a key that the adversary announces for a captured device under a
+#     start number the device used before is a session the device has not drawn, and no session it ended.
 #
 # Form: the number of a main state is a pair of its era and its number in the era, in lexicographic order;
 # a move to the next era and the start of the new session are one step of the bus and two steps here, `move` and
@@ -243,6 +250,8 @@ mutable relation same(epoch)              # of such a record: its main host, mem
 mutable function hs(epoch): suite         # of such a record: the suite of the successor key
 mutable relation moved(dev, epoch, epoch) # ghost: a device moved to the next era by this record and first main state
 mutable relation left(dev, era)           # ghost: eras a device held and moved away from
+mutable function shown(dev): epoch        # persistent: the main state a new device was shown when it was introduced (zero: none)
+mutable relation intro(dev, dev, epoch)   # ghost: a new device, the uncaptured main host that introduced it, the main state shown
 mutable relation pending(dev)             # persistent: a device that moved to the next era and has not started a session yet
 mutable relation acted(dev)               # ghost: a device took a step while it had to start a session
 mutable relation ended(dev)               # ghost: devices that took the closing of their era
@@ -271,6 +280,9 @@ mutable relation hrep_list(dev, sess, sess, lst)  # ghost: reports made by an ho
 mutable relation hrep_dec(dev, sess, sd)    # ghost: ... a decision in that list
 mutable function held_l(dev): lnum        # persistent: number of the last list a device accepted in its main state (zero_l: none)
 mutable relation ever_l(dev, lnum)        # ghost: list numbers a device accepted in this main state, in any session
+mutable relation got_l(dev)               # ghost: a device accepted a list in its session and main state
+mutable relation base_l(dev, sess, epoch, lnum)  # ghost: when a device drew a session, the number of the last list of each main state
+mutable relation early(dev, sess)         # ghost: session numbers the adversary announced for an uncaptured device that had not drawn them
 mutable relation sknown(dev, sd)          # star decision a device holds (root = s_root)
 mutable function held_n(dev, dev): num    # number of the decision a device holds for a root (zero_n: none)
 mutable relation ever_n(dev, dev, num)    # ghost: decision numbers a device accepted for a root in this main state, in any session
@@ -341,6 +353,8 @@ init !handed(E1, E2)
 init !same(E)
 init !moved(D, E1, E2)
 init !left(D, W)
+init shown(D) = zero
+init !intro(D, H, E)
 init !pending(D)
 init !acted(D)
 init !spoke(D)
@@ -366,6 +380,9 @@ init !hrep_list(D, S, M, B)
 init !hrep_dec(D, S, X)
 init held_l(D) = zero_l
 init !ever_l(D, V)
+init !got_l(D)
+init base_l(D, S, E, V) <-> S = boot(D) & V = zero_l
+init !early(D, S)
 init !sknown(D, S)
 init held_n(D, R) = zero_n
 init !ever_n(D, R, N)
@@ -428,11 +445,12 @@ transition owner_close(e: epoch)
   (new(issued(E)) <-> issued(E) | E = e) &
   (new(closed_at(E)) <-> closed_at(E) | E = e)
 
-# The successor key approves the first main state of a new era, which names the era before it; nothing is approved
-# in the new era before it. Its main host, members and rights are those the group moves with.
+# The successor key approves the first main state of a new era, which names an era as the one it follows; nothing
+# is approved in the new era before it. Its main host, members and rights are those the group moves with. The owner
+# key may name any era: the order of the eras is checked by the device in `move`.
 transition owner_first(f: epoch, w: era, h: dev)
   modifies issued, host, member, right, first_from
-  is_first(f) & le_a(w, e_era(f)) & w != e_era(f) & (forall E. issued(E) -> e_era(E) != e_era(f)) &
+  is_first(f) & (forall E. issued(E) -> e_era(E) != e_era(f)) &
   (new(issued(E)) <-> issued(E) | E = f) &
   (new(first_from(E, W)) <-> first_from(E, W) | E = f & W = w) &
   (new(host(E, D)) <-> host(E, D) & E != f | E = f & D = h) &
@@ -459,19 +477,34 @@ transition owner_hand(r: epoch, f: epoch, u: suite, h: dev)
   (new(same(E)) <-> same(E) & E != r | E = r & (forall D. new(host(r, D)) <-> host(f, D)) &
     (forall D. new(member(r, D)) <-> member(f, D)) & (forall D1, D2. new(right(r, D1, D2)) <-> right(f, D1, D2)))
 
-# First joining happens outside the bus.
+# A device is bound to a group with no check of the bus: the device on which the owner creates the group, and a
+# device that a captured main host introduces.
 transition join(d: dev)
   modifies bound
   new(bound(D)) <-> bound(D) | D = d
 
+# An uncaptured main host introduces a new device: only the main host of the main state it holds, which is no
+# closing, and not between its move and its new session. The new device learns the group of the era the main host
+# holds and keeps the number of the main state it is shown: it accepts no earlier one (`learn`).
+transition introduce(h: dev, d: dev)
+  modifies bound, shown, intro, acted
+  !bad(h) & host(known(h), h) & known(h) != zero & !closed_at(known(h)) & !bound(d) & oera(d) = oera(h) &
+  (new(bound(D)) <-> bound(D) | D = d) &
+  (new(shown(D)) = if D = d then known(h) else shown(D)) &
+  (new(intro(D, H, E)) <-> intro(D, H, E) | D = d & H = h & E = known(h)) &
+  !pending(h) &
+  (new(acted(D)) <-> acted(D) | D = h & pending(h))
+
 # A device accepts a newer state of the era it holds; everything of the old state is dropped. A record of a change
-# of the owner key is not a state it takes.
+# of the owner key is not a state it takes, and a device that was introduced takes no state earlier than the one
+# it was shown.
 transition learn(d: dev, e: epoch)
-  modifies known, max_known, ended, sknown, held_n, ever_n, conf, next_t, mine, open, seen, floor_t, held_l, ever_l, acted
+  modifies known, max_known, ended, sknown, held_n, ever_n, conf, next_t, mine, open, seen, floor_t, held_l, ever_l, got_l, acted
   !bad(d) & !le_e(e, known(d)) & bound(d) & issued(e) & e_era(e) = oera(d) & !is_hand(e) &
   (new(ended(D)) <-> ended(D) | D = d & closed_at(e)) &
   (new(held_l(D)) = if D = d then zero_l else held_l(D)) &
   (new(ever_l(D, V)) <-> ever_l(D, V) & D != d) &
+  (new(got_l(D)) <-> got_l(D) & D != d) &
   (new(known(D)) = if D = d then e else known(D)) &
   (new(max_known(D)) = if D = d & !le_e(e, max_known(d)) then e else max_known(D)) &
   (new(sknown(D, S)) <-> sknown(D, S) & D != d) &
@@ -484,13 +517,16 @@ transition learn(d: dev, e: epoch)
   (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &
   (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F)) &
   !pending(d) &
-  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &
+  le_e(shown(d), e)
 
-# A device restarts: only the main state and the start counter survive; the counter goes up. This is also the new
-# session a device starts after it moved to the next era.
+# A device restarts: only the main state, the number of the last list accepted in it and the start counter survive;
+# the counter goes up. This is also the new session a device starts after it moved to the next era.
 transition restart(d: dev, s: sess)
-  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending
+  modifies boot, used_s, s_era, sknown, held_n, conf, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending, got_l, base_l
   !bad(d) & !le_s(s, boot(d)) &
+  (new(got_l(D)) <-> got_l(D) & D != d) &
+  (new(base_l(D, X, E, V)) <-> base_l(D, X, E, V) | D = d & X = s & V = ltop(E)) &
   (new(pending(D)) <-> pending(D) & D != d) &
   (new(s_era(D, X)) = if D = d & X = s then oera(d) else s_era(D, X)) &
   (new(peer(D, F, X)) <-> peer(D, F, X) & D != d) &
@@ -509,13 +545,13 @@ transition restart(d: dev, s: sess)
   (new(floor_t(D, R, F)) = if D = d then zero_t else floor_t(D, R, F))
 
 # A device moves to the next era: it holds the record of the change approved in the era it holds, numbered above
-# the state it holds, and the first main state of a later era that the record names, which names the era the
-# device holds. The record names the suite of the group, and its main host, members and rights are those of the
-# first state. The device then holds the new era with the successor key and the first state, drops everything of
+# the state it holds, and the first main state that the record names, which names the era the device holds and
+# belongs to the era next after it: above it, with no era between. The device compares the eras itself. The
+# record names the suite of the group, and its main host, members and rights are those of the first state. The device then holds the new era with the successor key and the first state, drops everything of
 # the old state, as when it accepts a new state, and has to start a new session: until it does, it takes no other
 # step.
 transition move(d: dev, r: epoch, f: epoch)
-  modifies oera, left, moved, pending, gone, known, max_known, held_l, ever_l, conf, held_n, ever_n, sknown, next_t, floor_t, seen, open, mine, acted
+  modifies oera, left, moved, pending, gone, known, max_known, held_l, ever_l, got_l, conf, held_n, ever_n, sknown, next_t, floor_t, seen, open, mine, acted
   !bad(d) & bound(d) & handed(r, f) & e_era(r) = oera(d) & !le_e(r, known(d)) & first_from(f, oera(d)) &
   hs(r) = g_suite & same(r) &
   (new(oera(D)) = if D = d then e_era(f) else oera(D)) &
@@ -536,8 +572,11 @@ transition move(d: dev, r: epoch, f: epoch)
   (new(seen(K, Q)) <-> seen(K, Q) & k_to(K) != d) &
   (new(open(K, L)) <-> open(K, L) & k_to(K) != d) &
   (new(mine(K, L)) <-> mine(K, L) & k_from(K) != d) &
+  (new(got_l(D)) <-> got_l(D) & D != d) &
   !pending(d) &
-  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &
+  !le_a(e_era(f), oera(d)) &
+  (forall W. le_a(W, oera(d)) | le_a(e_era(f), W))
 
 # A device announces its session number. A sender that holds no session of a receiver may name any number in
 # a greeting, and only the right one is accepted. A device that holds the closing of its group announces nothing.
@@ -552,8 +591,9 @@ transition say_hello(d: dev)
 
 # The adversary announces any session number of any device, also one the device has not drawn (wider than 5).
 transition adv_hello(d: dev, s: sess)
-  modifies hello
-  (new(hello(D, S)) <-> hello(D, S) | D = d & S = s)
+  modifies hello, early
+  (new(hello(D, S)) <-> hello(D, S) | D = d & S = s) &
+  (new(early(D, S)) <-> early(D, S) | D = d & S = s & !bad(d) & !used_s(d, s))
 
 # A device takes the announcement of a session of another device, never of itself. It holds one session of each
 # device: a newer one replaces it; what the device received in the older one is dropped, its floor of transfer
@@ -618,10 +658,11 @@ transition adv_list(h: dev, l: lst)
   (new(l_legit(B)) <-> l_legit(B) | B = l) &
   (new(s_legit(S)) <-> s_legit(S) | l_has(l, S))
 
-# The honest main host answers an announced session with a list it signed for its main state.
+# The honest main host answers an announced session with the last list it signed for its main state.
 transition host_report(h: dev, d: dev, n: sess, l: lst)
   modifies rep_list, hrep_list, hrep_dec, acted
   !bad(h) & host(known(h), h) & hello(d, n) & d != h & l_honest(l) & l_epoch(l) = known(h) &
+  l_num(l) = ltop(known(h)) &
   (new(rep_list(D, N, M, B)) <-> rep_list(D, N, M, B) | D = d & N = n & M = boot(h) & B = l) &
   (new(hrep_list(D, N, M, B)) <-> hrep_list(D, N, M, B) | D = d & N = n & M = boot(h) & B = l) &
   (new(hrep_dec(D, N, S)) <-> hrep_dec(D, N, S) | D = d & N = n & l_has(l, S)) &
@@ -659,8 +700,9 @@ transition host_recall_none(h: dev, r: dev)
 # holds, with a list for its current main state numbered not below the last list it accepted in that state. The list
 # gives the state of every star: the decision in it, or none. The main host's own star has none.
 transition take_list(d: dev, m: sess, l: lst)
-  modifies sknown, held_n, ever_n, conf, held_l, ever_l, old_peer, acted
+  modifies sknown, held_n, ever_n, conf, held_l, ever_l, got_l, old_peer, acted
   rep_list(d, boot(d), m, l) & !bad(d) & l_epoch(l) = known(d) & le_l(held_l(d), l_num(l)) &
+  (new(got_l(D)) <-> got_l(D) | D = d) &
   (exists H. host(known(d), H) & peer(d, H, m)) &
   (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))) &
   (new(held_l(D)) = if D = d then l_num(l) else held_l(D)) &
@@ -908,6 +950,16 @@ safety [first_is_first] first_from(E1, W) & issued(E2) & e_era(E2) = e_era(E1) -
 # later era. A device holds a main state of the era it holds (`held_era`), so it holds nothing of an era it moved
 # away from: neither a main state nor the closing.
 safety [no_way_back] left(D, W) -> le_a(W, oera(D)) & W != oera(D)
+# A device moves one era at a time: from the era of the record to the era next after it, so a device that was absent
+# passes the eras it missed in order (The Update Framework, specification 1.0.37, 5.3: exactly version N + 1).
+safety [era_by_era] moved(D, E1, E2) -> le_a(W, e_era(E1)) | le_a(e_era(E2), W)
+# An uncaptured main host introduced a new device only as the main host of an approved main state it held, which was
+# no closing (D-Bus: only the present owner of a name receives what is sent to the name; the earlier owner is told
+# with `NameLost`). A device holds no main state earlier than the one it was shown, and the state it was shown is of
+# an era it holds or held.
+safety [intro_by_host] intro(D, H, E) -> bound(D) & host(E, H) & issued(E) & E != zero & !is_top(E) & le_e(E, shown(D))
+safety [shown_kept] known(D) != zero -> le_e(shown(D), known(D))
+safety [shown_by_intro] shown(D) != zero -> bound(D) & le_a(e_era(shown(D)), oera(D))
 # Every session of an uncaptured device belongs to one era: such a device sends a packet only in a session it drew
 # in the era of the main state the packet was made for, and a device accepts a packet only in such a session of
 # its own.
@@ -935,6 +987,12 @@ safety [fresh_star] sknown(D, S) & !bad(D) & host(known(D), H) & !bad(H) -> hrep
 safety [no_own_report] hrep_list(D, X, M, B) -> !host(l_epoch(B), D)
 # A device never accepts a list numbered below one it accepted in this main state, also after a restart.
 safety [list_no_rollback] ever_l(D, V) & !bad(D) -> le_l(V, held_l(D))
+# The list a device accepted in its session from an uncaptured main host is not older than the last list the main
+# host had signed for that main state when the device drew the session, if nobody announced the session before the
+# device drew it (assumption 5). An uncaptured main host answers only with its last list (RFC 5280, 5.2.3: the number
+# of a list tells which list supersedes another).
+safety [fresh_list] got_l(D) & !bad(D) & host(known(D), H) & !bad(H) & D != H & !early(D, boot(D)) &
+  base_l(D, boot(D), known(D), V) -> le_l(V, held_l(D))
 # and no packet is accepted or sent by a star state older than one the device accepted in this main state,
 # also after a restart.
 safety [recv_no_star_rollback] !roll_r
@@ -1008,7 +1066,7 @@ safety [limit_one_packet_one_rank] acc_d(K, Q, C1) & acc_d(K, Q, C2) -> C1 = C2
 # ---------- auxiliary facts for the induction ----------
 invariant [aux_zero_unissued] !issued(zero)
 invariant [aux_closed_issued] closed_at(E) -> issued(E) & is_top(E)
-invariant [aux_first_from] first_from(E1, W) -> issued(E1) & is_first(E1) & le_a(W, e_era(E1)) & W != e_era(E1)
+invariant [aux_first_from] first_from(E1, W) -> issued(E1) & is_first(E1)
 invariant [aux_handed] handed(E1, E2) -> issued(E1) & is_hand(E1) & issued(E2)
 invariant [aux_same] same(E1) & handed(E1, E2) ->
   (forall D. host(E1, D) <-> host(E2, D)) & (forall D. member(E1, D) <-> member(E2, D)) &
@@ -1039,6 +1097,10 @@ invariant [aux_hrep_list_dec] hrep_list(D, N, M, B) & l_has(B, S) -> hrep_dec(D,
 invariant [aux_hrep_dec] hrep_dec(D, N, S) -> s_honest(S) & hello(D, N)
 # sessions
 invariant [aux_boot_used] used_s(D, boot(D))
+invariant [aux_hello_used] hello(D, S) & !bad(D) & !early(D, S) -> used_s(D, S)
+invariant [aux_hrep_used] hrep_list(D, N, M, B) & !bad(D) & !early(D, N) -> used_s(D, N)
+invariant [aux_base_top] base_l(D, N, E, V) -> le_l(V, ltop(E))
+invariant [aux_hrep_fresh] hrep_list(D, N, M, B) & !bad(D) & !early(D, N) & base_l(D, N, l_epoch(B), V) -> le_l(V, l_num(B))
 invariant [aux_used_below] used_s(D, S) -> le_s(S, boot(D))
 invariant [aux_peer_one] peer(D, F, S1) & peer(D, F, S2) -> S1 = S2
 invariant [aux_peer_hello] peer(D, F, S) -> hello(F, S) & adopted(D, F, S)

@@ -36,6 +36,8 @@ MUTS = {
   'any_suite': ('move_by_record', [("  hs(r) = g_suite & same(r) &\n", "  same(r) &\n", 1)]),
   'rights_unchecked': ('move_keeps_rights', [("  hs(r) = g_suite & same(r) &\n", "  hs(r) = g_suite &\n", 1)]),
   'closed_moves': ('closing_final', [(" & !le_e(r, known(d)) & first_from(", " & first_from(", 1)]),
+  'closed_announces': ('closed_is_silent', [("  !closed_at(known(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# The adversary announces", "  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# The adversary announces", 1)]),
+  'closed_takes_announcement': ('closed_is_silent', [("  !closed_at(known(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- decisions on stars", "  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- decisions on stars", 1)]),
   'era_back': ('no_way_back', [("  is_first(f) & le_a(w, e_era(f)) & w != e_era(f) &", "  is_first(f) &", 1)]),
   'moved_greets': ('waits_for_session session_one_era_s', [("  !pending(k_from(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\ntransition greet_dec", "  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\ntransition greet_dec", 1)]),
   'move_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d)) &\n  (new(known(D)) = if D = d then f else known(D)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n  (new(known(D)) = if D = d then f else known(D)) &\n", 1)]),

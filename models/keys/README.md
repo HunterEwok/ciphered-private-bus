@@ -49,6 +49,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   hash. A device that holds both, with the suite of its group, moves to the group of the next era
   with the same persistent key and is not introduced again. The order of the eras, and that a
   device takes nothing of an earlier era, are in `../bus/bus.pyv`.
+- A device that holds the closing of its group takes no step of an introduction as its host: it
+  makes no invitation, answers no candidate and gives no line of a main state. That it announces
+  no session and takes no announcement is in `../bus/bus.pyv`.
 - Two announcements of one device with one start number and two session keys are seen only after
   its persistent key is captured; a device that sees them tells its application.
 - In an introduction the new device announces its session with the number of the invitation and a

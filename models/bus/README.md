@@ -2,7 +2,8 @@
 
 `bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
 one-way stars under it, star decisions of the main host and its numbered lists of them, the closing
-of the group under the greatest state number of an era, the change of the owner key to a successor key
+of the group under the greatest state number of an era, after which a device announces no session and
+takes no announcement, the change of the owner key to a successor key
 that opens the next era and the move of a device to it, device sessions and their order, the one session of
 each other device a device holds, reports of the main host tied to its session, transfers with a
 declared length and an end mark, the receiver's limit and the receiver's window of remembered

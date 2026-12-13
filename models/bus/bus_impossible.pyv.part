@@ -437,3 +437,24 @@ unsat trace {
   take_list
   assert exists D, H, V. ever_l(D, V) & host(known(D), H) & pending(H) & peer(D, H, boot(H))
 }
+# a device that took the closing of its group announces its session
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_close
+  learn
+  say_hello
+  assert exists D. closed_at(known(D)) & !bad(D) & hello(D, boot(D))
+}
+# a device that took the closing of its group takes the announcement of a session of another device
+unsat trace {
+  owner_decide
+  join
+  learn
+  owner_close
+  learn
+  say_hello
+  take_hello
+  assert exists D, F, S. closed_at(known(D)) & !bad(D) & adopted(D, F, S)
+}

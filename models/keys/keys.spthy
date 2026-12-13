@@ -178,6 +178,7 @@
  *   INTRO_ANY_GROUP       the new device does not compare the group named       -> invitation_named_group
  *   INTRO_NO_STATE        the new device takes a group without a main state     -> introduction_main_host
  *   INTRO_FIRST_STATE_OPEN the new device takes a first state without signature  -> introduction_main_host
+ *   CLOSED_INTRODUCES     a host that holds the closing still introduces       -> closed_introduces_nothing
  *
  * Variants that drop one of two lines; each must keep the lemma named, in the small world of the
  * variant that falsifies it:
@@ -342,6 +343,11 @@ restriction LineSigned:
 restriction ClosingSigned:
   "All x y #i. EqClosing(x, y) @ i ==> x = y"
 #endif
+// A device that holds the closing of its group takes no step of an introduction as its host.
+#ifdef not CLOSED_INTRODUCES
+restriction ClosedIntroducesNothing:
+  "All H g e #i #j. LearnedClosing(H, g, e) @ i & Hosts(H, g) @ j ==> #j < #i"
+#endif
 #ifdef not HELLO_UNSIGNED
 restriction HelloSigned:
   "All x y #i. EqHello(x, y) @ i ==> x = y"
@@ -424,7 +430,7 @@ restriction NamedGroup:
 // out only where its counterexample needs it. A variant whose defect has nothing to do with a change
 // of the owner key is searched in one era: no device moves, and no first main state of a later era
 // is approved or learned.
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED | ERA_UNSIGNED | CHANGE_UNSIGNED | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED | ERA_UNSIGNED | CHANGE_UNSIGNED | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY | CLOSED_INTRODUCES
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 restriction OneSessionEach:
@@ -436,15 +442,15 @@ restriction NoIntroduction:
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY | CLOSED_INTRODUCES
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
@@ -452,26 +458,26 @@ restriction NoSessionCapture:
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY | CLOSED_INTRODUCES
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
-#ifdef INTRO_REUSE | INTRO_NO_STATE | PACKET_ANY_EXCHANGE
+#ifdef INTRO_REUSE | INTRO_NO_STATE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES
 restriction NoLeak:
   "All inv #i. LeakInv(inv) @ i ==> F"
 #endif
-#ifdef INTRO_REUSE | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | PACKET_ANY_EXCHANGE
+#ifdef INTRO_REUSE | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES
 restriction NamesAll:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> not (fN = 'any') & not (fH = 'any') & not (fG = 'any')"
 #endif
-#ifdef INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | PACKET_ANY_EXCHANGE
+#ifdef INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES
 restriction OneInvitation:
   "All i1 H1 f1 N1 g1 q1 O1 i2 H2 f2 N2 g2 q2 O2 #x #y. Invited(i1, H1, f1, N1, g1, q1, O1) @ x & Invited(i2, H2, f2, N2, g2, q2, O2) @ y ==> #x = #y"
 restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | INTRO_NO_BINDER | INTRO_TAG_ONLY | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | INTRO_NO_BINDER | INTRO_TAG_ONLY | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | CLOSED_INTRODUCES
 restriction OneEra:
   "not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
@@ -867,7 +873,7 @@ rule ReceiveNoDecision:
 // memory of its session.
 rule Invite:
     [ Fr(~inv), !Bound(H, O, s)[-,no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
-  --[ Use(skH), Invited(~inv, H, fN, N, fH, fG, O),
+  --[ Use(skH), Invited(~inv, H, fN, N, fH, fG, O), Hosts(H, O),
       Truly(fN, N), Truly(fH, H), Truly(fG, <s, O>), Neq(H, N) ]->
     [ !InvHost(H, skH, ~inv, fN, fG, O, s), !InvNew(N, ~inv, fH, fG), !InvSecret(~inv) ]
 
@@ -898,7 +904,7 @@ rule IntroAnswerHost:
       to  = <N, ekN, aenc(~ss, ekN)>
   in
     [ !InvHost(H, skH, inv, fN, fG, O, s), !Ltk(H, ltkH), !Sess(H, skH, cH), In(<N, ekN, cN, n, b, sigN>), Fr(~ss) ]
-  --[ Use(skH), Open(inv),
+  --[ Use(skH), Open(inv), Hosts(H, O),
       EqCandidate(verify(sigN, candidate(fG, N, ekN, cN, n, b), N), true),
       NameDevice(fN, N),
       Once(<'answer', skH, N, ekN>), Other(H, N),
@@ -933,7 +939,7 @@ rule IntroAcceptHost:
   in
     [ !InvHost(H, skH, inv, fN, fG, O, s), !Made(H, skH, N, ekN, mine, intro(inv), s, O),
       In(<N, ekN, cN, n, toIn, sigN>) ]
-  --[ Use(skH), Open(inv),
+  --[ Use(skH), Open(inv), Hosts(H, O),
       EqCandidateAgain(verify(sigN, introhello(s, O, N, ekN, cN, n, toIn), N), true),
       Once(<'accept', skH, N, ekN>), Other(H, N),
       Accepted(H, ekH, N, ekN, ssN) ]->
@@ -948,7 +954,7 @@ rule IntroGive:
   in
     [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH),
       !Made(H, skH, N, ekN, mine, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, cN) ]
-  --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
+  --[ Use(skH), Open(inv), Hosts(H, O), IntroGiven(H, ekH, N, ekN, inv, O) ]->
     [ Out(packet('intro', hdr, 'nostate', k)) ]
 #else
 rule IntroGive:
@@ -958,7 +964,7 @@ rule IntroGive:
   in
     [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH), !Line(H, O, e, H, D, <t, sig>),
       !Made(H, skH, N, ekN, mine, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, cN) ]
-  --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
+  --[ Use(skH), Open(inv), Hosts(H, O), IntroGiven(H, ekH, N, ekN, inv, O) ]->
     [ Out(packet('intro', hdr, <e, D, t, sig>, k)) ]
 #endif
 
@@ -970,7 +976,7 @@ rule IntroGiveFirst:
   in
     [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH), !LineFirst(H, O, e, H, D, <G0, t, sig>),
       !Made(H, skH, N, ekN, mine, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, cN) ]
-  --[ Use(skH), Open(inv), IntroGiven(H, ekH, N, ekN, inv, O) ]->
+  --[ Use(skH), Open(inv), Hosts(H, O), IntroGiven(H, ekH, N, ekN, inv, O) ]->
     [ Out(packet('intro', hdr, <'first', e, D, G0, t, sig>, k)) ]
 
 // The new device checks the signature on a line of the first state of an era; the earlier group
@@ -1344,6 +1350,13 @@ lemma closing_authentic [heuristic={signatures}]:
       (Ex #j. ApprovedClosing(<O, w>, e) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 #endif
+
+// After the closing a device accepts nothing further. As a host it takes no step of an
+// introduction to a group whose closing it holds: it makes no invitation, answers no candidate
+// and gives no line of a main state. That it announces no session and takes no announcement is
+// in `../bus/bus.pyv`.
+lemma closed_introduces_nothing:
+  "All H g e #i #j. LearnedClosing(H, g, e) @ i & Hosts(H, g) @ j ==> #j < #i"
 
 // A device moves to the next era only by a record of the change approved with the owner key of the
 // group it belonged to, and that record names by hash the first state the device moved to.

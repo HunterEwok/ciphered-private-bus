@@ -246,6 +246,7 @@ mutable relation left(dev, era)           # ghost: eras a device held and moved 
 mutable relation pending(dev)             # persistent: a device that moved to the next era and has not started a session yet
 mutable relation acted(dev)               # ghost: a device took a step while it had to start a session
 mutable relation ended(dev)               # ghost: devices that took the closing of their era
+mutable relation spoke(dev)               # ghost: a device announced its session or took an announcement while it held the closing
 mutable function known(dev): epoch        # persistent: main state accepted by each device
 mutable function max_known(dev): epoch    # ghost: highest main state a device ever accepted
 mutable relation bad(dev)
@@ -342,6 +343,7 @@ init !moved(D, E1, E2)
 init !left(D, W)
 init !pending(D)
 init !acted(D)
+init !spoke(D)
 init !ended(D)
 init s_era(D, boot(D)) = oera(D)
 init known(D) = zero
@@ -538,13 +540,15 @@ transition move(d: dev, r: epoch, f: epoch)
   (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
 # A device announces its session number. A sender that holds no session of a receiver may name any number in
-# a greeting, and only the right one is accepted.
+# a greeting, and only the right one is accepted. A device that holds the closing of its group announces nothing.
 transition say_hello(d: dev)
-  modifies hello, acted
+  modifies hello, acted, spoke
   !bad(d) &
   (new(hello(D, S)) <-> hello(D, S) | D = d & S = boot(d)) &
   !pending(d) &
-  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &
+  !closed_at(known(d)) &
+  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))
 
 # The adversary announces any session number of any device, also one the device has not drawn (wider than 5).
 transition adv_hello(d: dev, s: sess)
@@ -554,8 +558,9 @@ transition adv_hello(d: dev, s: sess)
 # A device takes the announcement of a session of another device, never of itself. It holds one session of each
 # device: a newer one replaces it; what the device received in the older one is dropped, its floor of transfer
 # numbers too. What it had opened to the older one it uses no more: every sending step checks the session held.
+# A device that holds the closing of its group takes no announcement.
 transition take_hello(d: dev, f: dev, s: sess)
-  modifies peer, has_peer, adopted, open, seen, floor_t, acted
+  modifies peer, has_peer, adopted, open, seen, floor_t, acted, spoke
   !bad(d) & hello(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &
   (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = d & F = f) | D = d & F = f & S = s) &
   (new(adopted(D, F, S)) <-> adopted(D, F, S) | D = d & F = f & S = s) &
@@ -564,7 +569,9 @@ transition take_hello(d: dev, f: dev, s: sess)
   (new(seen(K, Q)) <-> seen(K, Q) & !(k_to(K) = d & k_from(K) = f)) &
   (new(floor_t(D, R, F)) = if D = d & F = f then zero_t else floor_t(D, R, F)) &
   !pending(d) &
-  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &
+  !closed_at(known(d)) &
+  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))
 
 # ---------- decisions on stars ----------
 # The honest main host closes the star of a root, hands it to another host, or restores it.
@@ -890,6 +897,11 @@ safety [move_keeps_rights] moved(D, E1, E2) ->
   (forall D1, D2. right(E1, D1, D2) <-> right(E2, D1, D2))
 # The closing is final: a device that took it holds it, and moves to no later era.
 safety [closing_final] ended(D) -> closed_at(known(D))
+# After the closing a device accepts nothing further: a closed group has no host, no members and no rights, so
+# no packet, report or list passes in it, and a device that holds the closing announces no session of its own and
+# takes no announcement of a session of another device (a port that is disabled propagates no signaling in either
+# direction: USB 2.0, 11.5.1.4).
+safety [closed_is_silent] !spoke(D)
 # The first main state of an era that follows a change of the owner key is the first one of that era.
 safety [first_is_first] first_from(E1, W) & issued(E2) & e_era(E2) = e_era(E1) -> le_e(E1, E2)
 # A device never returns to an era it moved away from, also when the key of that era is the owner key again in a

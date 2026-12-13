@@ -11,6 +11,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message and the introduction of a new device by an invitation.
+- Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
+  rules in `.github/vale/`.
 - Initial repository setup, licensing (`MPL-2.0` for code, `CC-BY-4.0` for specification),
   branding policy, and contributor documentation.
 - Rust Cargo workspace with a pinned toolchain, shared lints, and a placeholder `cpb`

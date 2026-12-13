@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The repository holds documents about the bus itself. References to numbered records
+# kept outside the repository mean nothing to a reader and stay out of it.
+extends: existence
+message: "'%s' refers to a record outside the repository; state the content itself."
+link: https://github.com/HunterEwok/ciphered-private-bus/blob/main/CONTRIBUTING.md#terminology
+level: error
+ignorecase: true
+tokens:
+  # A numbered decision: "decision 12", "decisions 3-5", "decision #7", "decision no. 4".
+  - 'decisions?\s+(?:no\.?\s*|#\s*)?\d+'

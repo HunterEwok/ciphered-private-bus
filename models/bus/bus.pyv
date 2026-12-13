@@ -1015,7 +1015,6 @@ safety [no_own_session] !peer(D, D, X)
 safety [receiver_session] !late_to
 # and was allowed by that main state and the star state the receiver held then.
 invariant [aux_accept_g_some] acc_g(K, L) -> acc_g_der(K, L) | (exists S. acc_g_dec(K, L, S))
-invariant [aux_accept_d_some] acc_d(K, Q, C) -> acc_d_der(K, Q) | (exists S. acc_d_dec(K, Q, S))
 safety [accept_g_der] acc_g_der(K, L) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
 safety [accept_g_dec] acc_g_dec(K, L, S) -> allowed_dec(k_epoch(K), S, k_from(K), k_to(K)) & s_root(S) = k_root(K)
 safety [accept_d_der] acc_d_der(K, Q) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
@@ -1045,8 +1044,6 @@ safety [ended_session_end] acc_end(K, Q) & gone(k_from(K), k_ss(K)) -> sent_end(
 safety [end_kept] acc_plain(K, Q) & sent_end(K, Q) -> bad(k_from(K)) & !gone(k_from(K), k_ss(K))
 safety [send_main_host_own_star] sent_g(K, L) & host(k_epoch(K), k_from(K)) -> k_root(K) = k_from(K)
 # Every packet of an honest sender was allowed by its main state and the star state the sender held then.
-invariant [aux_send_g_some] sent_g(K, L) -> sent_g_der(K, L) | (exists S. sent_g_dec(K, L, S))
-invariant [aux_send_d_some] sent_d(K, Q) -> sent_d_der(K, Q) | (exists S. sent_d_dec(K, Q, S))
 safety [send_g_der] sent_g_der(K, L) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
 safety [send_g_dec] sent_g_dec(K, L, S) -> allowed_dec(k_epoch(K), S, k_from(K), k_to(K)) & s_root(S) = k_root(K)
 safety [send_d_der] sent_d_der(K, Q) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
@@ -1074,19 +1071,15 @@ invariant [aux_handed] handed(E1, E2) -> issued(E1) & is_hand(E1) & issued(E2)
 invariant [aux_same] same(E1) & handed(E1, E2) ->
   (forall D. host(E1, D) <-> host(E2, D)) & (forall D. member(E1, D) <-> member(E2, D)) &
   (forall D1, D2. right(E1, D1, D2) <-> right(E2, D1, D2))
-invariant [aux_handed_one] handed(E, E1) & handed(E, E2) -> E1 = E2
 invariant [aux_boot_era] !pending(D) -> s_era(D, boot(D)) = oera(D)
 invariant [aux_member_issued] member(E, D) -> issued(E)
 invariant [aux_host_issued] host(E, D) -> issued(E)
 invariant [aux_right_issued] right(E, D1, D2) -> issued(E)
 invariant [aux_one_host] host(E, D1) & host(E, D2) -> D1 = D2
 # star decisions and reports
-invariant [aux_legit_issued] s_legit(S) -> issued(s_epoch(S)) & !closed_at(s_epoch(S))
 invariant [aux_honest] s_honest(S) -> s_legit(S) & s_n(S) != zero_n & le_n(s_n(S), top_n(s_epoch(S), s_root(S)))
-invariant [aux_legit_honest_host] s_legit(S) & host(s_epoch(S), H) & !bad(H) -> s_honest(S)
 invariant [aux_l_legit] l_legit(B) -> issued(l_epoch(B)) & !closed_at(l_epoch(B))
 invariant [aux_l_has_legit] l_legit(B) & l_has(B, S) -> s_legit(S)
-invariant [aux_l_legit_honest_host] l_legit(B) & host(l_epoch(B), H) & !bad(H) -> l_honest(B)
 invariant [aux_l_honest] l_honest(B) -> l_legit(B) & l_num(B) != zero_l & le_l(l_num(B), ltop(l_epoch(B))) &
   le_n(l_nof(B, R), top_n(l_epoch(B), R))
 invariant [aux_l_has_honest] l_honest(B) & l_has(B, S) -> s_honest(S)
@@ -1101,19 +1094,13 @@ invariant [aux_hrep_dec] hrep_dec(D, N, S) -> s_honest(S) & hello(D, N)
 # sessions
 invariant [aux_boot_used] used_s(D, boot(D))
 invariant [aux_hello_used] hello(D, S) & !bad(D) & !early(D, S) -> used_s(D, S)
-invariant [aux_hrep_used] hrep_list(D, N, M, B) & !bad(D) & !early(D, N) -> used_s(D, N)
 invariant [aux_base_top] base_l(D, N, E, V) -> le_l(V, ltop(E))
 invariant [aux_hrep_fresh] hrep_list(D, N, M, B) & !bad(D) & !early(D, N) & base_l(D, N, l_epoch(B), V) -> le_l(V, l_num(B))
 invariant [aux_used_below] used_s(D, S) -> le_s(S, boot(D))
-invariant [aux_peer_one] peer(D, F, S1) & peer(D, F, S2) -> S1 = S2
 invariant [aux_peer_hello] peer(D, F, S) -> hello(F, S) & adopted(D, F, S)
 invariant [aux_adopted] adopted(D, F, X) -> has_peer(D, F) & (peer(D, F, S) -> le_s(X, S))
 invariant [aux_has_peer] has_peer(D, F) -> exists S. peer(D, F, S)
 # what a device holds on a star
-invariant [aux_held] sknown(D, S) & !bad(D) ->
-  conf(D, s_root(S)) & ever_n(D, s_root(S), s_n(S)) & s_n(S) = held_n(D, s_root(S)) & s_n(S) != zero_n
-invariant [aux_one_per_root] sknown(D, S1) & sknown(D, S2) & !bad(D) & s_root(S1) = s_root(S2) -> S1 = S2
-invariant [aux_unconf_none] !conf(D, R) & !bad(D) -> held_n(D, R) = zero_n
 invariant [aux_ever_not_main] ever_n(D, R, N) & !bad(D) -> !host(known(D), R)
 # while the main host is honest: numbers a device accepted are numbers the main host gave,
 invariant [aux_ever_top] ever_n(D, R, N) & !bad(D) & host(known(D), H) & !bad(H) -> N != zero_n & le_n(N, top_n(known(D), R))
@@ -1136,12 +1123,8 @@ invariant [aux_sent_d_used] sent_d(K, Q) -> used_s(k_from(K), k_ss(K))
 invariant [aux_sent_now] sent_g(K, L) & !bad(k_from(K)) & k_ss(K) = boot(k_from(K)) & k_epoch(K) = known(k_from(K)) ->
   mine(K, L) & le_t(k_tid(K), next_t(k_from(K)))
 invariant [aux_mine] mine(K, L) & !bad(k_from(K)) -> sent_g(K, L) & k_ss(K) = boot(k_from(K)) & k_epoch(K) = known(k_from(K))
-invariant [aux_sent_dec_legit] (sent_g_dec(K, L, S) | sent_d_dec(K, Q, S)) -> s_legit(S)
-invariant [aux_acc_dec_legit] (acc_g_dec(K, L, S) | acc_d_dec(K, Q, S)) -> s_legit(S)
 invariant [aux_open] open(K, L) & !bad(k_to(K)) -> current(K) & acc_g(K, L) & !le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K))) &
   peer(k_to(K), k_from(K), k_ss(K))
-invariant [aux_open_one] open(K, L1) & open(K, L2) & !bad(k_to(K)) -> L1 = L2
-invariant [aux_seen] seen(K, Q) & !bad(k_to(K)) -> current(K) & (exists L. open(K, L)) & (exists C. acc_d(K, Q, C))
 invariant [aux_acc_past] (acc_g(K, L) | acc_d(K, Q, C)) -> le_e(k_epoch(K), known(k_to(K))) & used_s(k_to(K), k_rs(K))
 invariant [aux_acc_peer] (acc_g(K, L) | acc_d(K, Q, C)) & current(K) -> adopted(k_to(K), k_from(K), k_ss(K))
 invariant [aux_acc_g_now] acc_g(K, L) & current(K) -> open(K, L) | le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K))) |

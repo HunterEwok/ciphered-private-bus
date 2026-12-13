@@ -22,7 +22,9 @@ owner_decide__u_member witness 1
 owner_decide__u_host witness 2
 forget_t__g1 marker
 forget_q__g1 marker
+forget_t__u_seen memory
 forget_q__u_seen memory
+restart__u_seen memory
 restart__u_floor_t memory
 take_hello__g1 marker
 take_hello__u_floor_t witness 15

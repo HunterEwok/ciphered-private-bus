@@ -35,6 +35,9 @@ take_hello__u_seen memory
 move__u_seen memory
 restart__u_floor_t memory
 take_hello__g1 marker
+take_evidence__g1 marker
+host_evidence__g1 marker
+host_evidence__u_l_honest witness 36
 take_hello__u_floor_t witness 15
 learn__u_floor_t witness 18
 learn__u_held_l witness 27

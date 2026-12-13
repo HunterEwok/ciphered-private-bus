@@ -589,3 +589,29 @@ sat trace {
   introduce
   assert exists D, H, E, W. intro(D, H, E) & left(H, W) & e_era(E) = oera(H) & oera(D) = oera(H)
 }
+# evidence that the key of a member is copied appears; the main host takes it and signs a list that names the member; another member takes that list in a report and holds the evidence too
+sat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  compromise
+  adv_evidence
+  host_evidence
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  take_list
+  assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F)
+}
+# a device holds a session of another device; evidence that the key of that device is copied appears, and the device takes it and holds no session of that device
+sat trace {
+  compromise
+  adv_hello
+  take_hello
+  adv_evidence
+  take_evidence
+  assert exists D, F. copied(D, F) & !bad(D) & has_peer(D, F) & (forall S. !peer(D, F, S))
+}

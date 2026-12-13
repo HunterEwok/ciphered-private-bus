@@ -63,7 +63,12 @@
 #     (RFC 8446, Appendix E.1: a long-term key compromised later does not compromise an erased session key).
 #     The same holds for the reports of a captured main host. A session here (`sess`) is the session with its
 #     key, in the order of the start numbers: a key that the adversary announces for a captured device under a
-#     start number the device used before is a session the device has not drawn, and no session it ended.
+#     start number the device used before is a session the device has not drawn, and no session it ended;
+# 10. evidence that the key of a device is copied is two announcements of a session signed with that key, with one
+#     start number and two session keys. Whoever holds the two holds the evidence, and anybody can check it. The
+#     start counter of a device only goes up (5), so no device signs two such announcements itself: the evidence
+#     exists only of a captured device, and the adversary makes it when it chooses. A device keeps the evidence it
+#     holds in persistent memory.
 #
 # Form: the number of a main state is a pair of its era and its number in the era, in lexicographic order;
 # a move to the next era and the start of the new session are one step of the bus and two steps here, `move` and
@@ -94,6 +99,16 @@
 # its persistent memory (6) by a step of its own (a party that accepts its own messages can be made to answer
 # itself: RFC 9257, 4.1). A captured device takes no step of its own: whatever it could still do, the steps of the
 # adversary do in its name.
+# A device that holds evidence that the key of another device is copied (10) holds no session of that device again:
+# the evidence takes the place of the session, and nothing replaces it. The device drops the session it holds and
+# every transfer open in it, takes no announcement of that device, names no session of it in a packet and, as the
+# main host, answers none with a report. The evidence outlives a restart, a new main state and a move to the next
+# era, and no step takes it away (of the revoked certificates only one on hold comes off a list again: RFC 5280,
+# 5.3.1). Who brings the evidence does not matter (a revocation is valid when it is signed with the key itself: RFC
+# 8555, 7.6). The main host signs its next list in the step in which it takes the evidence, as it does with a
+# decision; a list names every member of its main state of whose key the main host holds such evidence, and carries
+# the evidence, so a device takes from a list only what it has checked itself: a captured main host makes no device
+# refuse an uncaptured one. The device whose own key is copied is a captured device here and takes no step.
 # The model is wider than the bus in the places below, and every property is proved with them.
 # A device that never joined the group takes announcements. The main host answers any announced session: also one
 # older than the session it holds of that device, and also of a device that is not a member of its main state (a
@@ -101,8 +116,9 @@
 # removed it and takes the list, which gives it no right). A receiver may raise the floor of packet numbers of a
 # transfer it has not opened, also for a session it has not drawn. A sender keeps the record of a transfer it
 # opened to an older session of a receiver, which no step uses again. A sender that holds a session of a receiver
-# may name any session not below it; only the right one is accepted. The adversary announces any session number of
-# any device (5). The main host reports only the last list it signed for its main state, and it signs a list with
+# may name any session not below it; only the right one is accepted. A device that has taken evidence that a key
+# is copied keeps the packets it accepted from that device and its floors, which no step reads again. The adversary
+# announces any session number of any device (5). The main host reports only the last list it signed for its main state, and it signs a list with
 # every decision on a star, in one step: its report holds every decision it has made (`list_is_current`). The owner
 # of any era may approve main states whether or not a change of the owner key has opened that era, and a device may
 # be bound to such an era: it is a group of another owner key, and no packet passes between the two, since a packet
@@ -215,12 +231,14 @@ axiom s_epoch(S1) = s_epoch(S2) & s_root(S1) = s_root(S2) & s_n(S1) = s_n(S2) & 
   (s_closed(S1) <-> s_closed(S2)) -> S1 = S2
 axiom s_n(S) != zero_n   # zero_n is "no decision"; a decision takes a number above it
 
-# fields of a list: its main state, its number, the decisions in it (at most one for each star), and for
-# each star the number of its decision in the list (zero_n: none)
+# fields of a list: its main state, its number, the decisions in it (at most one for each star), for
+# each star the number of its decision in the list (zero_n: none), and the devices it names as devices whose key
+# is copied, each with what the list carries as the evidence
 immutable function l_epoch(lst): epoch
 immutable function l_num(lst): lnum
 immutable relation l_has(lst, sd)
 immutable function l_nof(lst, dev): num
+immutable relation l_copied(lst, dev)
 axiom l_has(B, S) -> s_epoch(S) = l_epoch(B) & l_nof(B, s_root(S)) = s_n(S)
 axiom l_has(B, S1) & l_has(B, S2) & s_root(S1) = s_root(S2) -> S1 = S2
 
@@ -269,6 +287,8 @@ mutable relation hello(dev, sess)         # session numbers announced on the net
 mutable relation peer(dev, dev, sess)     # receiver, sender: the one session of the sender the receiver holds
 mutable relation has_peer(dev, dev)       # ghost: the receiver holds a session of the sender
 mutable relation adopted(dev, dev, sess)  # ghost: sessions of a sender whose announcement the receiver took in this session
+mutable relation evidence(dev)            # evidence that the key of a device is copied, made and on the network
+mutable relation copied(dev, dev)         # persistent: holder, device: the holder holds evidence that the key of the device is copied
 
 mutable function top_n(epoch, dev): num   # memory of the main host: number of its last decision on a star (zero_n: none)
 mutable relation s_legit(sd)              # ghost: made with the main host's key
@@ -326,6 +346,8 @@ mutable relation old_sess()               # ghost: a packet made for another ses
 mutable relation old_state()              # ghost: a packet made for another main state than the receiver held was accepted
 mutable relation old_peer()               # ghost: a packet or a report was accepted from a session of its sender older than one whose announcement the receiver had taken in this session
 mutable relation late_to()                # ghost: a packet was sent to a session of its receiver older than one whose announcement the sender had taken in this session
+mutable relation from_copied()            # ghost: an announcement, a packet or a report was accepted from a device while the receiver held evidence that its key is copied
+mutable relation to_copied()              # ghost: a packet or a report was sent to a device while the sender held evidence that its key is copied
 
 # ---------- the rule ----------
 # what main state e gives in the star of root r, whoever its host is
@@ -340,6 +362,11 @@ definition allowed_dec(e: epoch, s: sd, f: dev, t: dev) =
 definition uses_der(d: dev, r: dev) = host(known(d), r) | held_n(d, r) = zero_n
 definition uses_dec(d: dev, s: sd) = sknown(d, s) & !host(known(d), s_root(s))
 definition usable(d: dev, r: dev) = host(known(d), r) | conf(d, r)
+# what device d may name as session x of a receiver t: nothing once it holds evidence that the key of t is copied;
+# otherwise a session not below the one it holds of t
+definition may_name(d: dev, t: dev, x: sess) = !copied(d, t) & (forall S. peer(d, t, S) -> le_s(S, x))
+# list l carries evidence that the key of f is copied, and the evidence is real: the device that takes l checks it
+definition shows(l: lst, f: dev) = l_copied(l, f) & evidence(f)
 # the receiver of k is honest and k was made for its current main state and session
 definition current(k: key) = !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k))
 
@@ -424,6 +451,10 @@ init !old_sess
 init !old_state
 init !old_peer
 init !late_to
+init !evidence(D)
+init !copied(D, F)
+init !from_copied
+init !to_copied
 
 # ---------- the owner ----------
 # A new main state: the main host may send to every member (its star holds the whole group). It takes a number
@@ -601,10 +632,13 @@ transition adv_hello(d: dev, s: sess)
 # A device takes the announcement of a session of another device, never of itself. It holds one session of each
 # device: a newer one replaces it; what the device received in the older one is dropped, its floor of transfer
 # numbers too. What it had opened to the older one it uses no more: every sending step checks the session held.
-# A device that holds the closing of its group takes no announcement.
+# A device that holds the closing of its group takes no announcement, and no device takes an announcement of a
+# device of whose key it holds evidence that it is copied.
 transition take_hello(d: dev, f: dev, s: sess)
-  modifies peer, has_peer, adopted, open, seen, floor_t, acted, spoke
+  modifies peer, has_peer, adopted, open, seen, floor_t, from_copied, acted, spoke
   !bad(d) & hello(f, s) & (forall S. peer(d, f, S) -> !le_s(s, S)) & d != f &
+  !copied(d, f) &
+  (new(from_copied) <-> from_copied | copied(d, f)) &
   (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = d & F = f) | D = d & F = f & S = s) &
   (new(adopted(D, F, S)) <-> adopted(D, F, S) | D = d & F = f & S = s) &
   (new(has_peer(D, F)) <-> has_peer(D, F) | D = d & F = f) &
@@ -616,13 +650,50 @@ transition take_hello(d: dev, f: dev, s: sess)
   !closed_at(known(d)) &
   (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))
 
+# ---------- a copied key ----------
+# The adversary makes evidence that the key of a captured device is copied (10).
+transition adv_evidence(f: dev)
+  modifies evidence
+  bad(f) &
+  (new(evidence(F)) <-> evidence(F) | F = f)
+
+# A device takes the evidence, whoever brings it, and from then on holds it in the place of a session of that
+# device: it drops the session it holds and the transfers open in it. The main host takes it by a step of its own.
+transition take_evidence(d: dev, f: dev)
+  modifies copied, peer, open, acted
+  !bad(d) & evidence(f) & !host(known(d), d) &
+  (new(copied(D, F)) <-> copied(D, F) | D = d & F = f) &
+  (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = d & F = f)) &
+  (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & k_from(K) = f)) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+
+# The honest main host takes the evidence and, in the same step, signs its next list: the list holds its current
+# decisions and names every member of its main state of whose key it holds such evidence, this one included.
+transition host_evidence(h: dev, f: dev, l: lst)
+  modifies copied, peer, open, ltop, l_legit, l_honest, acted
+  !bad(h) & host(known(h), h) & evidence(f) &
+  l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
+  (forall S. l_has(l, S) <-> s_honest(S) & s_epoch(S) = known(h) & s_n(S) = top_n(known(h), s_root(S))) &
+  (forall R. l_nof(l, R) = top_n(known(h), R)) &
+  (forall F. l_copied(l, F) <-> (copied(h, F) | F = f) & member(known(h), F)) &
+  (new(copied(D, F)) <-> copied(D, F) | D = h & F = f) &
+  (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = h & F = f)) &
+  (new(open(K, L)) <-> open(K, L) & !(k_to(K) = h & k_from(K) = f)) &
+  (new(ltop(E)) = if E = known(h) then l_num(l) else ltop(E)) &
+  (new(l_legit(B)) <-> l_legit(B) | B = l) &
+  (new(l_honest(B)) <-> l_honest(B) | B = l) &
+  !pending(h) &
+  (new(acted(D)) <-> acted(D) | D = h & pending(h))
+
 # ---------- decisions on stars ----------
 # The honest main host closes the star of a root, hands it to another host, or restores it.
 # The star is the star of a member, and its new host is a member other than the main host.
 # The decision takes the next number of that star and the main host itself holds it from this moment.
 # In the same step the main host signs its next list: the list holds this decision and, for every other star, the
 # last decision on it. So the last list of the main host never lacks a decision it has made. The list is a list
-# of the main state of the decision: a list holds only decisions of its own main state.
+# of the main state of the decision: a list holds only decisions of its own main state. The list names every
+# member of that state of whose key the main host holds evidence that it is copied.
 transition host_star(h: dev, s: sd, l: lst)
   modifies s_legit, s_honest, top_n, sknown, held_n, ever_n, ltop, l_legit, l_honest, acted
   !bad(h) & host(known(h), h) & s_epoch(s) = known(h) & s_root(s) != h &
@@ -632,6 +703,7 @@ transition host_star(h: dev, s: sd, l: lst)
   (forall S. l_has(l, S) <-> S = s | s_honest(S) & s_epoch(S) = known(h) & s_root(S) != s_root(s) &
     s_n(S) = top_n(known(h), s_root(S))) &
   (forall R. l_nof(l, R) = if R = s_root(s) then s_n(s) else top_n(known(h), R)) &
+  (forall F. l_copied(l, F) <-> copied(h, F) & member(known(h), F)) &
   (new(ltop(E)) = if E = known(h) then l_num(l) else ltop(E)) &
   (new(l_legit(B)) <-> l_legit(B) | B = l) &
   (new(l_honest(B)) <-> l_honest(B) | B = l) &
@@ -652,12 +724,14 @@ transition adv_star(h: dev, s: sd)
 
 # The honest main host signs a list of its current decisions, one for each star it has decided on, with the main
 # state it holds and the next number of its lists. This is how a main state gets its first list, before any
-# decision; a list signed later without a decision holds what the last one holds.
+# decision; a list signed later without a decision holds what the last one holds. It names the copied keys as
+# every list does.
 transition host_list(h: dev, l: lst)
   modifies ltop, l_legit, l_honest, acted
   !bad(h) & host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
   (forall S. l_has(l, S) <-> s_honest(S) & s_epoch(S) = known(h) & s_n(S) = top_n(known(h), s_root(S))) &
   (forall R. l_nof(l, R) = top_n(known(h), R)) &
+  (forall F. l_copied(l, F) <-> copied(h, F) & member(known(h), F)) &
   (new(ltop(E)) = if E = known(h) then l_num(l) else ltop(E)) &
   (new(l_legit(B)) <-> l_legit(B) | B = l) &
   (new(l_honest(B)) <-> l_honest(B) | B = l) &
@@ -665,17 +739,21 @@ transition host_list(h: dev, l: lst)
   (new(acted(D)) <-> acted(D) | D = h & pending(h))
 
 # The adversary holding the main host of a state signs any list for that state; the decisions in it are signed with it.
+# The list names any devices as devices whose key is copied.
 transition adv_list(h: dev, l: lst)
   modifies l_legit, s_legit
   host(l_epoch(l), h) & bad(h) &
   (new(l_legit(B)) <-> l_legit(B) | B = l) &
   (new(s_legit(S)) <-> s_legit(S) | l_has(l, S))
 
-# The honest main host answers an announced session with the last list it signed for its main state.
+# The honest main host answers an announced session with the last list it signed for its main state, and no
+# session of a device of whose key it holds evidence that it is copied.
 transition host_report(h: dev, d: dev, n: sess, l: lst)
-  modifies rep_list, hrep_list, hrep_dec, acted
+  modifies rep_list, hrep_list, hrep_dec, to_copied, acted
   !bad(h) & host(known(h), h) & hello(d, n) & d != h & l_honest(l) & l_epoch(l) = known(h) &
   l_num(l) = ltop(known(h)) &
+  !copied(h, d) &
+  (new(to_copied) <-> to_copied | copied(h, d)) &
   (new(rep_list(D, N, M, B)) <-> rep_list(D, N, M, B) | D = d & N = n & M = boot(h) & B = l) &
   (new(hrep_list(D, N, M, B)) <-> hrep_list(D, N, M, B) | D = d & N = n & M = boot(h) & B = l) &
   (new(hrep_dec(D, N, S)) <-> hrep_dec(D, N, S) | D = d & N = n & l_has(l, S)) &
@@ -710,9 +788,10 @@ transition host_recall_none(h: dev, r: dev)
 
 # A device accepts a report of the main host made for its current session, from the session of the main host it
 # holds, with a list for its current main state numbered not below the last list it accepted in that state. The list
-# gives the state of every star: the decision in it, or none. The main host's own star has none.
+# gives the state of every star: the decision in it, or none. The main host's own star has none. The device checks
+# the evidence the list carries and takes what is real, as in `take_evidence`.
 transition take_list(d: dev, m: sess, l: lst)
-  modifies sknown, held_n, ever_n, conf, held_l, ever_l, got_l, old_peer, acted
+  modifies sknown, held_n, ever_n, conf, held_l, ever_l, got_l, old_peer, copied, peer, open, from_copied, acted
   rep_list(d, boot(d), m, l) & !bad(d) & l_epoch(l) = known(d) & le_l(held_l(d), l_num(l)) &
   (new(got_l(D)) <-> got_l(D) | D = d) &
   (exists H. host(known(d), H) & peer(d, H, m)) &
@@ -723,17 +802,22 @@ transition take_list(d: dev, m: sess, l: lst)
   (new(sknown(D, S)) <-> sknown(D, S) & D != d | D = d & l_has(l, S) & !host(known(d), s_root(S))) &
   (new(ever_n(D, R, N)) <-> ever_n(D, R, N) | D = d & N = l_nof(l, R) & N != zero_n & !host(known(d), R)) &
   (new(conf(D, R)) <-> conf(D, R) | D = d) &
+  (new(from_copied) <-> from_copied | (exists H. host(known(d), H) & copied(d, H))) &
+  (new(copied(D, F)) <-> copied(D, F) | D = d & shows(l, F)) &
+  (new(peer(D, F, X)) <-> peer(D, F, X) & !(D = d & shows(l, F))) &
+  (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & shows(l, k_from(K)))) &
   !pending(d) &
   (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
 # ---------- transfers ----------
 # An honest device opens a transfer in a star it may send in: the greeting declares the length.
 transition greet_der(k: key, len: seqn)
-  modifies next_t, mine, net_g, sent_g, sent_g_der, roll_s, late_to, acted
+  modifies next_t, mine, net_g, sent_g, sent_g_der, roll_s, late_to, to_copied, acted
   !bad(k_from(k)) & k_epoch(k) = known(k_from(k)) & k_ss(k) = boot(k_from(k)) &
   !le_t(k_tid(k), next_t(k_from(k))) &
-  (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
+  may_name(k_from(k), k_to(k), k_rs(k)) &
   (new(late_to) <-> late_to | (exists X. adopted(k_from(k), k_to(k), X) & !le_s(X, k_rs(k)))) &
+  (new(to_copied) <-> to_copied | copied(k_from(k), k_to(k))) &
   usable(k_from(k), k_root(k)) & uses_der(k_from(k), k_root(k)) &
   allowed_der(known(k_from(k)), k_root(k), k_from(k), k_to(k)) &
   (new(sent_g_der(K, L)) <-> sent_g_der(K, L) | K = k & L = len) &
@@ -746,11 +830,12 @@ transition greet_der(k: key, len: seqn)
   (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))
 
 transition greet_dec(k: key, len: seqn, s: sd)
-  modifies next_t, mine, net_g, sent_g, sent_g_dec, roll_s, late_to, acted
+  modifies next_t, mine, net_g, sent_g, sent_g_dec, roll_s, late_to, to_copied, acted
   !bad(k_from(k)) & k_epoch(k) = known(k_from(k)) & k_ss(k) = boot(k_from(k)) &
   !le_t(k_tid(k), next_t(k_from(k))) &
-  (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
+  may_name(k_from(k), k_to(k), k_rs(k)) &
   (new(late_to) <-> late_to | (exists X. adopted(k_from(k), k_to(k), X) & !le_s(X, k_rs(k)))) &
+  (new(to_copied) <-> to_copied | copied(k_from(k), k_to(k))) &
   uses_dec(k_from(k), s) & s_root(s) = k_root(k) &
   allowed_dec(known(k_from(k)), s, k_from(k), k_to(k)) &
   (new(sent_g_dec(K, L, S)) <-> sent_g_dec(K, L, S) | K = k & L = len & S = s) &
@@ -766,11 +851,12 @@ transition greet_dec(k: key, len: seqn, s: sd)
 # packet as the last one of the transfer if its number is above every number sent; after that it sends nothing
 # more in this transfer.
 transition send_der(k: key, len: seqn, q: seqn, m: mark)
-  modifies net_d, net_dl, sent_d, sent_d_der, sent_d_len, sent_end, fin, last_q, roll_s, late_to, acted
+  modifies net_d, net_dl, sent_d, sent_d_der, sent_d_len, sent_end, fin, last_q, roll_s, late_to, to_copied, acted
   mine(k, len) & !bad(k_from(k)) & q != zero_q & le_q(q, len) &
   !fin(k) & (m = last -> !le_q(q, last_q(k))) &
-  (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
+  may_name(k_from(k), k_to(k), k_rs(k)) &
   (new(late_to) <-> late_to | (exists X. adopted(k_from(k), k_to(k), X) & !le_s(X, k_rs(k)))) &
+  (new(to_copied) <-> to_copied | copied(k_from(k), k_to(k))) &
   usable(k_from(k), k_root(k)) & uses_der(k_from(k), k_root(k)) &
   allowed_der(known(k_from(k)), k_root(k), k_from(k), k_to(k)) &
   (new(sent_d_der(K, Q)) <-> sent_d_der(K, Q) | K = k & Q = q) &
@@ -786,11 +872,12 @@ transition send_der(k: key, len: seqn, q: seqn, m: mark)
   (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))
 
 transition send_dec(k: key, len: seqn, q: seqn, s: sd, m: mark)
-  modifies net_d, net_dl, sent_d, sent_d_dec, sent_d_len, sent_end, fin, last_q, roll_s, late_to, acted
+  modifies net_d, net_dl, sent_d, sent_d_dec, sent_d_len, sent_end, fin, last_q, roll_s, late_to, to_copied, acted
   mine(k, len) & !bad(k_from(k)) & q != zero_q & le_q(q, len) &
   !fin(k) & (m = last -> !le_q(q, last_q(k))) &
-  (forall S. peer(k_from(k), k_to(k), S) -> le_s(S, k_rs(k))) &
+  may_name(k_from(k), k_to(k), k_rs(k)) &
   (new(late_to) <-> late_to | (exists X. adopted(k_from(k), k_to(k), X) & !le_s(X, k_rs(k)))) &
+  (new(to_copied) <-> to_copied | copied(k_from(k), k_to(k))) &
   uses_dec(k_from(k), s) & s_root(s) = k_root(k) &
   allowed_dec(known(k_from(k)), s, k_from(k), k_to(k)) &
   (new(sent_d_dec(K, Q, S)) <-> sent_d_dec(K, Q, S) | K = k & Q = q & S = s) &
@@ -825,7 +912,7 @@ transition compromise(d: dev)
 
 # Accepting a greeting opens the transfer. It is taken only from the session of the sender the receiver holds.
 transition recv_g_der(k: key, len: seqn)
-  modifies open, acc_g, acc_g_der, dup, roll_r, old_sess, old_state, old_peer, acted
+  modifies open, acc_g, acc_g_der, dup, roll_r, old_sess, old_state, old_peer, from_copied, acted
   net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   peer(k_to(k), k_from(k), k_ss(k)) &
   usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &
@@ -838,12 +925,13 @@ transition recv_g_der(k: key, len: seqn)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
+  (new(from_copied) <-> from_copied | copied(k_to(k), k_from(k))) &
   (new(dup) <-> dup | (exists L. acc_g(k, L))) &
   !pending(k_to(k)) &
   (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
 
 transition recv_g_dec(k: key, len: seqn, s: sd)
-  modifies open, acc_g, acc_g_dec, dup, roll_r, old_sess, old_state, old_peer, acted
+  modifies open, acc_g, acc_g_dec, dup, roll_r, old_sess, old_state, old_peer, from_copied, acted
   net_g(k, len) & !bad(k_to(k)) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   peer(k_to(k), k_from(k), k_ss(k)) &
   uses_dec(k_to(k), s) & s_root(s) = k_root(k) &
@@ -856,6 +944,7 @@ transition recv_g_dec(k: key, len: seqn, s: sd)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
+  (new(from_copied) <-> from_copied | copied(k_to(k), k_from(k))) &
   (new(dup) <-> dup | (exists L. acc_g(k, L))) &
   !pending(k_to(k)) &
   (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
@@ -884,7 +973,7 @@ transition forget_q(k: key, q: seqn)
 # and the receiver's limit: every accepted packet of a transfer takes the next rank below the limit. It is taken
 # with the end mark or without it, as it was made.
 transition recv_d_der(k: key, q: seqn, len: seqn, c: cnt, m: mark)
-  modifies seen, last_c, acc_d, acc_d_der, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer, acted
+  modifies seen, last_c, acc_d, acc_d_der, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer, from_copied, acted
   (m = last & net_dl(k, q) | m != last & net_d(k, q)) & !bad(k_to(k)) & open(k, len) &
   !le_q(q, floor_q(k)) & le_q(q, len) &
   usable(k_to(k), k_root(k)) & uses_der(k_to(k), k_root(k)) &
@@ -902,12 +991,13 @@ transition recv_d_der(k: key, q: seqn, len: seqn, c: cnt, m: mark)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
+  (new(from_copied) <-> from_copied | copied(k_to(k), k_from(k))) &
   (new(dup) <-> dup | (exists C. acc_d(k, q, C))) &
   !pending(k_to(k)) &
   (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))
 
 transition recv_d_dec(k: key, q: seqn, len: seqn, c: cnt, s: sd, m: mark)
-  modifies seen, last_c, acc_d, acc_d_dec, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer, acted
+  modifies seen, last_c, acc_d, acc_d_dec, acc_d_len, acc_end, acc_plain, dup, roll_r, old_sess, old_state, old_peer, from_copied, acted
   (m = last & net_dl(k, q) | m != last & net_d(k, q)) & !bad(k_to(k)) & open(k, len) &
   !le_q(q, floor_q(k)) & le_q(q, len) &
   uses_dec(k_to(k), s) & s_root(s) = k_root(k) &
@@ -924,6 +1014,7 @@ transition recv_d_dec(k: key, q: seqn, len: seqn, c: cnt, s: sd, m: mark)
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
   (new(old_state) <-> old_state | k_epoch(k) != known(k_to(k))) &
   (new(old_peer) <-> old_peer | (exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))) &
+  (new(from_copied) <-> from_copied | copied(k_to(k), k_from(k))) &
   (new(acc_d_len(K, Q, L)) <-> acc_d_len(K, Q, L) | K = k & Q = q & L = len) &
   (new(dup) <-> dup | (exists C. acc_d(k, q, C))) &
   !pending(k_to(k)) &
@@ -1027,6 +1118,16 @@ safety [no_own_session] !peer(D, D, X)
 # and a sender that has taken the announcement of a session of a receiver sends nothing more to an older session
 # of that receiver,
 safety [receiver_session] !late_to
+# A device holds evidence that a key is copied only of a captured device: nobody makes it refuse an uncaptured one.
+safety [copied_only_captured] copied(D, F) -> bad(F)
+# A device that holds such evidence accepts nothing from that device: no announcement, no packet and no report,
+safety [nothing_from_copied] !from_copied
+# and sends nothing to it: no packet and, as the main host, no report.
+safety [nothing_to_copied] !to_copied
+# The last list of the main host names every member of its main state of whose key the main host holds such
+# evidence: the evidence and the list that names it are taken and signed in one step.
+safety [list_names_copied] l_honest(B) & l_num(B) = ltop(l_epoch(B)) & host(l_epoch(B), H) & known(H) = l_epoch(B) &
+  copied(H, F) & member(l_epoch(B), F) -> l_copied(B, F)
 # and was allowed by that main state and the star state the receiver held then.
 invariant [aux_accept_g_some] acc_g(K, L) -> acc_g_der(K, L) | (exists S. acc_g_dec(K, L, S))
 safety [accept_g_der] acc_g_der(K, L) -> allowed_der(k_epoch(K), k_root(K), k_from(K), k_to(K))
@@ -1113,7 +1214,11 @@ invariant [aux_hrep_fresh] hrep_list(D, N, M, B) & !bad(D) & !early(D, N) & base
 invariant [aux_used_below] used_s(D, S) -> le_s(S, boot(D))
 invariant [aux_peer_hello] peer(D, F, S) -> hello(F, S) & adopted(D, F, S)
 invariant [aux_adopted] adopted(D, F, X) -> has_peer(D, F) & (peer(D, F, S) -> le_s(X, S))
-invariant [aux_has_peer] has_peer(D, F) -> exists S. peer(D, F, S)
+invariant [aux_has_peer] has_peer(D, F) -> copied(D, F) | (exists S. peer(D, F, S))
+# a copied key
+invariant [aux_evidence] evidence(F) -> bad(F)
+invariant [aux_copied_no_peer] copied(D, F) -> !peer(D, F, S)
+invariant [aux_l_honest_host] l_honest(B) & host(l_epoch(B), H) -> le_e(l_epoch(B), known(H))
 # what a device holds on a star
 invariant [aux_ever_not_main] ever_n(D, R, N) & !bad(D) -> !host(known(D), R)
 # while the main host is honest: numbers a device accepted are numbers the main host gave,

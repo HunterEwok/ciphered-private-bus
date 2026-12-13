@@ -10,7 +10,7 @@ GHOST = {'max_known','s_legit','hrep_dec','ever_n','sent_g','sent_d','sent_d_len
          'rep_list','hrep_list','l_legit','ever_l','hello','issued','bad','gone','sent_g_der','sent_g_dec','sent_d_der','sent_d_dec',
          'net_dl','sent_end','acc_end','acc_plain','adopted','has_peer','old_peer','late_to',
          'first_from','handed','same','hs','moved','left','ended','s_era','acted','spoke',
-         'intro','got_l','base_l','early'}
+         'intro','got_l','base_l','early','evidence','from_copied','to_copied'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:

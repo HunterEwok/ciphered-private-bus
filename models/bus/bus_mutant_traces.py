@@ -404,6 +404,12 @@ T = [
   move
   assert exists D, W. left(D, W) & !(le_a(W, oera(D)) & W != oera(D))
 }"""),
+ # evidence that a key is copied is made of an uncaptured device: a device refuses an uncaptured one
+ ('evidence_forged', 'copied_only_captured', """sat trace {
+  adv_evidence
+  take_evidence
+  assert exists D, F. copied(D, F) & !bad(F)
+}"""),
 ]
 for name, prop, tr in T:
     src = open(f"{sys.argv[1]}/mut_{name}.pyv").read()

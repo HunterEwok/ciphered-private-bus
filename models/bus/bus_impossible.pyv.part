@@ -531,3 +531,64 @@ unsat trace {
   host_report
   assert exists D, N, M, B, H. hrep_list(D, N, M, B) & host(l_epoch(B), H) & !bad(H) & !le_l(ltop(l_epoch(B)), l_num(B))
 }
+# a device that holds evidence that the key of a device is copied takes an announcement of that device
+unsat trace {
+  compromise
+  adv_evidence
+  take_evidence
+  adv_hello
+  take_hello
+  assert exists D, F, S. copied(D, F) & peer(D, F, S)
+}
+# a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts a greeting from that device
+unsat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_hello
+  take_hello
+  adv_evidence
+  take_evidence
+  adv_send_g
+  recv_g_der
+  assert exists K, L. acc_g(K, L) & copied(k_to(K), k_from(K))
+}
+# a device that holds evidence that the key of a device is copied opens a transfer to that device
+unsat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_evidence
+  take_evidence
+  greet_der
+  assert exists K, L. sent_g(K, L) & copied(k_from(K), k_to(K))
+}
+# the main host holds evidence that the key of a device is copied and answers a session of that device with a report
+unsat trace {
+  owner_decide
+  join
+  learn
+  compromise
+  adv_hello
+  adv_evidence
+  host_evidence
+  host_report
+  assert exists D, N, M, B, H. hrep_list(D, N, M, B) & host(l_epoch(B), H) & copied(H, D)
+}
+# a captured main host signs a list that names an uncaptured device as one whose key is copied; a device takes the list and refuses that device
+unsat trace {
+  owner_decide
+  join
+  learn
+  say_hello
+  adv_hello
+  take_hello
+  compromise
+  adv_evidence
+  adv_list
+  adv_report
+  take_list
+  assert exists D, F. copied(D, F) & !bad(F)
+}

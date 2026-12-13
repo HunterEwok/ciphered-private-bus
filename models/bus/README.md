@@ -9,7 +9,9 @@ takes no announcement, the change of the owner key to a successor key
 that opens the next era and the move of a device to it, one era at a time by the device's own comparison
 of the eras, the introduction of a new device by the main host of the main state it holds, with the state
 shown as the earliest the new device accepts, device sessions and their order, the one session of
-each other device a device holds, reports of the main host tied to its session, transfers with a
+each other device a device holds, evidence that the key of a device is copied, which takes the place of
+that session for good in every device that holds it and which the main host names in its lists, reports
+of the main host tied to its session, transfers with a
 declared length and an end mark, the receiver's limit and the receiver's window of remembered
 transfers and packets, and an adversary that owns the network and may capture any device
 at any time.
@@ -44,13 +46,16 @@ same time; every check is a separate run of the solver on its own file, so it ch
    preserved step by step, because the removed rule breaks an auxiliary fact first,
    `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
    Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
-   Eight of the removals lift an assumption on the environment instead of a rule of the bus
+   Nine of the removals lift an assumption on the environment instead of a rule of the bus
    (`forge_packet`, `session_reuse`, `old_session_key`, `old_session_report`, `host_forgets`,
-   `list_number_reuse`, `stale_state`, `transfer_lost`): they show which property rests on it.
-   Seven properties have the form "this flag is never raised" (no use of an older star state when
+   `list_number_reuse`, `stale_state`, `transfer_lost`, `evidence_forged`): they show which property
+   rests on it.
+   Nine properties have the form "this flag is never raised" (no use of an older star state when
    sending and when accepting, this session, this main state, at most once, no older session of a
-   sender, no older session of a receiver). Such a property says nothing at a step that does not raise
-   its flag. For every step that sends or accepts a packet or a report and every flag it must carry,
+   sender, no older session of a receiver, nothing accepted from a device and nothing sent to a device
+   while the device that accepts or sends holds evidence that its key is copied). Such a property says
+   nothing at a step that does not raise its flag. For every step that sends or accepts a packet, a
+   report or an announcement and every flag it must carry,
    `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must
    then fail at that very step.
 6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus

@@ -28,13 +28,41 @@ def start(cmd):
     return subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True), out
 
 
+def members(sid):
+    """The programs of the session `sid`. A command may put a program it starts into a process group
+    of its own (`timeout` does), so the group of the command does not hold them all; its session does."""
+    found = []
+    try:
+        names = os.listdir('/proc')
+    except OSError:
+        return found
+    for name in names:
+        if name.isdigit():
+            try:
+                if os.getsid(int(name)) == sid:
+                    found.append(int(name))
+            except OSError:
+                pass
+    return found
+
+
 def stop(proc):
-    if proc.poll() is None:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        proc.wait()
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    # the session is listed again until it is empty: a program may have started another meanwhile
+    for _ in range(50):
+        left = [pid for pid in members(proc.pid) if pid != proc.pid or proc.poll() is None]
+        if not left:
+            break
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        time.sleep(0.1)
+    proc.wait()
 
 
 def text(out):
@@ -69,7 +97,7 @@ def main():
                 return 4
             if len(runs) == 1 and time.time() - began >= delay:
                 runs.append(start(cmds[1]))
-            time.sleep(0.2)
+            time.sleep(0.05)
     finally:
         for proc, _ in runs:
             stop(proc)

@@ -126,12 +126,16 @@
  *    of its list. Which stars a list holds, that the main host signs no two lists under one number,
  *    and that a device takes no list numbered below the last one it took, are left to the state
  *    model.
- *  - A device that sees two announcements of one device with one start number and two session
- *    keys keeps both and tells its application, and that device stops until the owner introduces
- *    it again with a new key. These reactions are in neither model: they follow a capture, and
- *    every property of both models is stated for a device that is not captured, so a model of
- *    them would only repeat the rule. They are rules of the specification, checked by tests.
- *    Here the lemma copied_key_evidence shows that the sign is never seen without a capture.
+ *  - Two announcements of one device with one start number and two session keys, each with its
+ *    signature, are evidence that the key of that device is copied. A device checks the two
+ *    signatures and the three comparisons itself, whoever brings the announcements and whatever
+ *    group each of them names (`TakeEvidence`). The lemma evidence_of_captured shows that such
+ *    evidence is taken only of a captured device, and the lemma copied_key_evidence that the sign
+ *    is never seen in the exchanges of two devices without a capture. What a device does with the
+ *    evidence is left to the state model: it holds no session of that device again, and the main
+ *    host names the device in its lists. That a device whose own key is copied stops, and tells
+ *    its application, is a rule of the specification, checked by tests: it follows a capture, and
+ *    every property of both models is stated for a device that is not captured.
  *  - A ciphertext made for a session key opens to its secret with that key and to nothing else.
  *  - `Found`: the device on which the owner creates the group learns the owner's key directly;
  *    that step is trusted.
@@ -183,6 +187,10 @@
  *   HELLO_UNSIGNED        the same defect, seen from the body of a packet       -> packet_secret
  *   HELLO_OPEN_NUMBER     the signature does not cover the start number         -> session_announced
  *   START_REUSE           a device uses a start number twice                    -> copied_key_evidence
+ *   START_REUSE           the same defect, seen from the evidence a device takes -> evidence_of_captured
+ *   EVIDENCE_ONE_SIGNED   one of the two signatures of the evidence is not checked -> evidence_of_captured
+ *   EVIDENCE_ANY_NUMBER   the two start numbers of the evidence are not compared -> evidence_of_captured
+ *   EVIDENCE_SAME_KEY     the two session keys of the evidence are not compared -> evidence_of_captured
  *   HELLO_OPEN_ADDRESSEE  the signature does not cover the addressee            -> announcement_agreement
  *   ONE_SECRET            the packet key uses the sender's secret only          -> packet_authentic
  *   HEADER_OPEN           the packet authentication leaves out the header       -> packet_authentic
@@ -438,6 +446,12 @@ restriction NoneSigned:
 #ifdef not SELF_EXCHANGE
 restriction OtherDevice:
   "All x #i. Other(x, x) @ i ==> F"
+#endif
+
+// The two session keys of evidence that a key is copied differ. The variant drops the comparison.
+#ifdef not EVIDENCE_SAME_KEY
+restriction TwoSessionKeys:
+  "All x #i. Differ(x, x) @ i ==> F"
 #endif
 
 // A session that has ended does nothing more and cannot be captured.
@@ -766,6 +780,37 @@ rule Accept:
       Learn(A, B, ekB, cB),
       Accepted(A, ekA, B, ekB, ss) ]->
     [ !Got(A, skA, B, ekB, ss, cB) ]
+
+// A device takes evidence that the key of a device B is copied: two announcements of B with one
+// start number and two session keys, each with the signature of B. It checks the signatures and
+// compares the start numbers and the session keys itself; who brings the two announcements, and
+// which group each of them names, does not matter. Each variant drops one of the checks.
+#ifdef EVIDENCE_ONE_SIGNED
+rule TakeEvidence:
+    [ !Ltk(A, ltkA), In(<B, c, <s1, O1, ek1, to1, sig1>, <s2, O2, ek2, to2, sig2>>) ]
+  --[ EqHello(verify(sig1, hello(s1, O1, B, ek1, c, to1), B), true),
+      Differ(ek1, ek2),
+      Evidence(A, B, ek1, ek2, c) ]->
+    [ ]
+#endif
+#ifdef EVIDENCE_ANY_NUMBER
+rule TakeEvidence:
+    [ !Ltk(A, ltkA), In(<B, c, c2, <s1, O1, ek1, to1, sig1>, <s2, O2, ek2, to2, sig2>>) ]
+  --[ EqHello(verify(sig1, hello(s1, O1, B, ek1, c, to1), B), true),
+      EqHello(verify(sig2, hello(s2, O2, B, ek2, c2, to2), B), true),
+      Differ(ek1, ek2),
+      Evidence(A, B, ek1, ek2, c) ]->
+    [ ]
+#endif
+#ifdef not EVIDENCE_ONE_SIGNED & not EVIDENCE_ANY_NUMBER
+rule TakeEvidence:
+    [ !Ltk(A, ltkA), In(<B, c, <s1, O1, ek1, to1, sig1>, <s2, O2, ek2, to2, sig2>>) ]
+  --[ EqHello(verify(sig1, hello(s1, O1, B, ek1, c, to1), B), true),
+      EqHello(verify(sig2, hello(s2, O2, B, ek2, c, to2), B), true),
+      Differ(ek1, ek2),
+      Evidence(A, B, ek1, ek2, c) ]->
+    [ ]
+#endif
 
 /* --------------------------------------------------------------------- packets */
 
@@ -2273,11 +2318,23 @@ lemma session_announced [reuse]:
 #endif
 
 // Two announcements of one device with one start number and two session keys show that the
-// persistent key of the device is in other hands: a device that sees them keeps both and tells its
-// application, and the device itself stops until the owner introduces it again with a new key.
+// persistent key of the device is in other hands: the two are evidence that the key is copied.
 lemma copied_key_evidence:
   "All A1 A2 B ek1 ek2 c #i #j #d. Learn(A1, B, ek1, c) @ i & Learn(A2, B, ek2, c) @ j & Device(B) @ d
       & not (ek1 = ek2) ==>
       (Ex #r. Captured(B) @ r & #r < #i) | (Ex #r. Captured(B) @ r & #r < #j)"
+
+// Evidence that a key is copied is taken only of a captured device: a device that is not captured
+// signs no two announcements with one start number and two session keys. So nobody, the main host
+// included, makes a device hold such evidence of a device that is not captured.
+lemma evidence_of_captured:
+  "All A B ek1 ek2 c #i #d. Evidence(A, B, ek1, ek2, c) @ i & Device(B) @ d ==>
+      Ex #r. Captured(B) @ r & #r < #i"
+
+// The exception is real: of a captured device such evidence is taken, by a device that is not
+// captured itself.
+lemma exception_evidence_captured: exists-trace
+  "Ex A B ek1 ek2 c #i #d #r. Evidence(A, B, ek1, ek2, c) @ i & Device(B) @ d & Captured(B) @ r & #r < #i
+    & not (A = B) & not (Ex #x. Captured(A) @ x)"
 
 end

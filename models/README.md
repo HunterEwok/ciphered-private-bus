@@ -37,8 +37,14 @@ The bus model:
 - **Mutation analysis** [12]. Every condition and every memory change of every step is removed in
   turn; the proof must fail, or the removal must be one of the listed harmless ones.
 - **A second solver.** The obligations of the proof are also given to CVC4, a solver written
-  independently of Z3. CVC4 is also asked for a run on which Z3 gives no answer, and first for four
-  runs that Z3 needs far longer for.
+  independently of Z3.
+- **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy
+  tail [14]: under one random seed it answers in a second, under another it gives no answer in
+  minutes. A question about a proof is therefore put again with a new seed and a longer limit, the
+  remedy shown for randomized algorithms of this kind in [13]. The limit is doubled each time and not
+  taken from the sequence of [13], because some questions are answered surely but slowly, and many
+  short tries would only cut them off. A question about a run is put to Z3 and to CVC4 side by side
+  and the first answer is taken, a portfolio of two solvers [15].
 
 The keys model:
 
@@ -85,3 +91,10 @@ The keys model:
     Verification (CAV 2013), LNCS 8044, pp. 640-655. doi:10.1007/978-3-642-39799-8_42
 12. R. A. DeMillo, R. J. Lipton, F. G. Sayward. Hints on Test Data Selection: Help for the
     Practicing Programmer. Computer 11(4), pp. 34-41, 1978. doi:10.1109/C-M.1978.218136
+13. M. Luby, A. Sinclair, D. Zuckerman. Optimal speedup of Las Vegas algorithms. Information
+    Processing Letters 47(4), pp. 173-180, 1993. doi:10.1016/0020-0190(93)90029-9
+14. C. P. Gomes, B. Selman, N. Crato, H. Kautz. Heavy-Tailed Phenomena in Satisfiability and
+    Constraint Satisfaction Problems. Journal of Automated Reasoning 24(1-2), pp. 67-100, 2000.
+    doi:10.1023/A:1006314320276
+15. C. P. Gomes, B. Selman. Algorithm portfolios. Artificial Intelligence 126(1-2), pp. 43-62,
+    2001. doi:10.1016/S0004-3702(00)00081-3

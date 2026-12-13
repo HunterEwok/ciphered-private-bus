@@ -92,7 +92,8 @@ properties are not part of a question about a run.
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under
 one seed and no answer in minutes under another, on the same property of the same step. No question
-about a proof is therefore left to one seed. In check 1 Z3 is given the whole step for a minute; the
+about a proof is therefore left to one seed; the method and its sources are under "Restarts and a
+portfolio of solvers" in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step for a minute; the
 properties it has not answered by then are asked one at a time, each in a solver run of its own, with
 the seeds 0 to 3 a short time each, then a longer time each, then with a new seed and twice the time
 each time, until there is an answer. A proof completed under any seed is a proof, and the check names

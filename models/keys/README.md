@@ -76,6 +76,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma: an exception no run reaches would make the lemma say less than it seems to.
+   A run whose exception has nothing to do with a change of the owner key may be shown in one era;
+   the lemma then says so.
 3. **Variants.** The header of `keys.spthy` lists variants of the model with one defect each and
    the lemma each must falsify; the prover must find the counterexample. A variant is searched in
    a small world, stated in the model: two devices, one session of each, and no more moves of the

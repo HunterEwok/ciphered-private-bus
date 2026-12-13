@@ -1624,6 +1624,10 @@ lemma invitation_named:
 
 // Every exception a lemma above names can happen: a run for each, in a small world. A lemma with an
 // exception that no run reaches would say less than it seems to.
+// A run that ends with the three lines `not ... Moved`, `not ... ApprovedFirst`, `not ... LearnedFirst`
+// is shown in one era: no device moves, and no first main state of a later era is approved or
+// learned. Its exception has nothing to do with a change of the owner key and is the same in every
+// era; the lines only spare the prover the search through earlier eras.
 
 lemma exception_state_owner_key: exists-trace
   "Ex A O w e H D #i #o #r. Learned(A, <O, w>, e, H, D) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
@@ -1713,7 +1717,10 @@ lemma exception_announcement_captured: exists-trace
     & not (Ex #j. Answered(B, ekB, A, ekA, ss) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_session_secret_sender_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -1721,7 +1728,10 @@ lemma exception_session_secret_sender_session: exists-trace
     & not (Ex #x. CapturedSess(B, ekB) @ x) & not (Ex D #x. Captured(D) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_session_secret_receiver_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -1729,7 +1739,10 @@ lemma exception_session_secret_receiver_session: exists-trace
     & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_session_secret_undrawn_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -1757,7 +1770,10 @@ lemma exception_packet_authentic_sender_session: exists-trace
     & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
     & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_packet_authentic_receiver_session: exists-trace
   "Ex O e r A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
@@ -1777,7 +1793,10 @@ lemma exception_packet_authentic_receiver_session: exists-trace
     & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
     & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_packet_authentic_undrawn_session: exists-trace
   "Ex O kind e r A ekA B ekB t q m #i #d.
@@ -1787,7 +1806,10 @@ lemma exception_packet_authentic_undrawn_session: exists-trace
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_packet_secret_sender_session: exists-trace
   "Ex O e r A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
@@ -1807,7 +1829,10 @@ lemma exception_packet_secret_sender_session: exists-trace
     & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
     & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_packet_secret_receiver_session: exists-trace
   "Ex O e r A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
@@ -1827,7 +1852,10 @@ lemma exception_packet_secret_receiver_session: exists-trace
     & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
     & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_packet_secret_undrawn_session: exists-trace
   "Ex O kind e r A ekA B ekB t q m #i #k #d.
@@ -1836,7 +1864,10 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_report_sender_session: exists-trace
   "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
@@ -1858,7 +1889,10 @@ lemma exception_report_sender_session: exists-trace
     & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
     & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_report_receiver_session: exists-trace
   "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
@@ -1880,7 +1914,10 @@ lemma exception_report_receiver_session: exists-trace
     & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
     & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_report_undrawn_session: exists-trace
   "Ex A ekA H ekH O e root what #i #d.
@@ -1890,14 +1927,20 @@ lemma exception_report_undrawn_session: exists-trace
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_invitation_secret_leaked: exists-trace
   "Ex inv H fN N fH fG O #i #k #l. Invited(inv, H, fN, N, fH, fG, O) @ i & KU(inv) @ k & LeakInv(inv) @ l & #l < #k
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_invitation_binder_leaked: exists-trace
   "Ex H N ekN inv #i #l. HostAnswered(H, N, ekN, inv) @ i & LeakInv(inv) @ l & #l < #i
@@ -1906,7 +1949,10 @@ lemma exception_invitation_binder_leaked: exists-trace
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_introduction_device_leaked: exists-trace
   "Ex N ekN H ekH inv O H0 s #i #l #v. IntroTaken(N, ekN, H, ekH, inv, O) @ i & LeakInv(inv) @ l & #l < #i
@@ -1916,7 +1962,10 @@ lemma exception_introduction_device_leaked: exists-trace
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_named_host_host_session: exists-trace
   "Ex N ekN H ekH inv O s #i #v #l.
@@ -1928,7 +1977,10 @@ lemma exception_named_host_host_session: exists-trace
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_named_host_device_session: exists-trace
   "Ex N ekN H ekH inv O s #i #v #l.
@@ -1940,7 +1992,10 @@ lemma exception_named_host_device_session: exists-trace
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_named_host_undrawn_session: exists-trace
   "Ex N ekN H ekH inv O s #i #v #l.
@@ -1952,7 +2007,10 @@ lemma exception_named_host_undrawn_session: exists-trace
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_main_host_owner_key: exists-trace
   "Ex N ekN H ekH inv O w s #i #o #r #v. IntroTaken(N, ekN, H, ekH, inv, <O, w>) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
@@ -1975,7 +2033,10 @@ lemma exception_introduction_host_leaked: exists-trace
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 lemma exception_key_holder_captured: exists-trace
   "Ex H ekH N ekN name inv O #i #d #r. Application(H, ekH, N, ekN, name, inv, O) @ i & Device(N) @ d & Captured(N) @ r & #r < #i
@@ -1983,7 +2044,10 @@ lemma exception_key_holder_captured: exists-trace
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)"
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 
 // Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
 // or under a start number other than the one the device drew it with.

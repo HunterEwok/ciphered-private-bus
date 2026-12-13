@@ -189,6 +189,13 @@ one() {
         *) echo "FAIL single removal $n ($what): the proof still passes";;
       esac
     fi;;
+  twin)   # 6, for a single removal that gives the same model as a removal written by hand: $2 = the single
+          #    removal, $3 = the removal written by hand. The model was asked once, in check 5.
+    n=$2; what=$(cat $T/sw/$n.txt); exp=$(grep "^$n " bus_sweep_expected.txt | cut -d' ' -f2-)
+    p=$(sed -n "s/^PASS removal $3 breaks \([a-z_0-9]*\) .*/\1/p" $T/all.out | head -n 1)
+    if [ -n "$exp" ]; then echo "FAIL single removal $n ($what): listed as allowed, and the removal $3, the same model, is to break the proof"
+    elif [ -n "$p" ]; then echo "PASS single removal $n ($what): proof fails (the same model as the removal $3, which breaks $p)"
+    else echo "FAIL single removal $n ($what): the same model as the removal $3, which breaks no property"; fi;;
   *) echo "FAIL unknown check: $*";;
   esac
 }
@@ -241,6 +248,19 @@ python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
 python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list; made $T/alarm.list
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list
+# a single removal that gives the same model as a removal written by hand (the two texts are equal once comments
+# and spaces are left out) is not asked a second time: its line follows from the line of that removal
+python3 - "$T" > $T/same.list <<'P'
+import re, sys, hashlib
+T = sys.argv[1]
+def model(f): return hashlib.sha256(re.sub(r'\s+', '', re.sub(r'#.*', '', open(f).read())).encode()).hexdigest()
+hand = {}
+for n in sorted(set(l.split()[0] for l in open(T + '/mut.list'))): hand.setdefault(model(f'{T}/mut_{n}.pyv'), n)
+for s in open(T + '/sw.list').read().split():
+    n = hand.get(model(f'{T}/sw/{s}.pyv'))
+    if n: print(s, n)
+P
+[ $? = 0 ] || bad "comparing the removals"
 # every property with the names it speaks of
 python3 - > $T/mentions <<'P'
 import re
@@ -271,8 +291,14 @@ for sv in z3 ${CVC4:+cvc4}; do
 done
 
 # checks 4 to 6
-{ sed 's/^/fire /' $T/live.list; sed 's/^/removal /' $T/mut.list; sed 's/^/alarm /' $T/alarm.list; sed 's/^/single /' $T/sw.list; } > $T/second
+# a single removal with a run named for it keeps its own check
+cut -d' ' -f1 $T/swrun.list > $T/swrun.names
+awk 'NR == FNR { r[$1]; next } !($1 in r)' $T/swrun.names $T/same.list > $T/twin.list
+cut -d' ' -f1 $T/twin.list > $T/twin.names
+{ sed 's/^/fire /' $T/live.list; sed 's/^/removal /' $T/mut.list; sed 's/^/alarm /' $T/alarm.list; grep -vxFf $T/twin.names $T/sw.list | sed 's/^/single /'; } > $T/second
 run $T/second
+sed 's/^/twin /' $T/twin.list > $T/third
+[ ! -s $T/third ] || run $T/third
 
 # every `safety` line of the model has at least one removal that breaks it
 for p in $(grep -o '^safety \[[a-z_0-9]*\]' bus.pyv | sed 's/.*\[\(.*\)\]/\1/'); do
@@ -282,7 +308,7 @@ done
 grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/sw.list || bad "listed removal $n does not exist"; done
 # every check gave its line
 # (the two lines of the whole proof are not lines of a check and do not count)
-want=$(cat $T/first $T/second | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) ' $T/all.out | grep -vc '^PASS proof')
+want=$(cat $T/first $T/second $T/third | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) ' $T/all.out | grep -vc '^PASS proof')
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
 [ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
 [ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"

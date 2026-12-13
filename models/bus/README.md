@@ -63,6 +63,8 @@ same time; every check is a separate run of the solver on its own file, so it ch
    For a removal named in `bus_sweep_runs.pyv.part` the failure of the proof is shown by a run instead
    of by the solver's answer on one step: the run ends in a state where a proved property is false; it
    must be found on the variant and be absent on the model.
+   A removal that gives the same model as a removal of check 5 (the two texts are equal once comments and
+   spaces are left out) is not asked again: its line names that removal and the property it breaks.
 
 Checks 2 to 6 guard against an empty proof: a model in which nothing can happen, a property that
 cannot fail, or a rule no property needs would pass check 1 alone.

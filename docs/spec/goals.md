@@ -138,7 +138,7 @@ Compromising a device does not expose sessions it ended before the compromise, a
 
 A compromised host can send to any group member but cannot grant permissions to a device outside the group. Replacing one group member with another adds no receivers: the replacing group member sends only to receivers to which the replaced group member has permission to send.
 
-If a group member receives two session announcements from the same device with the same boot count and different session key pairs, it keeps both announcements and reports them to the application. A device that learns of such announcements about itself stops until it goes through bootstrapping again with a new key.
+Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied. A group member that receives evidence of a copied key keeps it, reports it to the application, and passes it to the host. The host includes this evidence in every list it sends while the device remains in the group. A group member that holds such evidence accepts nothing from that device and sends nothing to it. A device that holds such evidence about itself stops and can rejoin the group only by going through bootstrapping with a new key.
 
 *RFC 3552: 3; Dolev and Yao, 1983; RFC 8446: Appendix E.1.*
 
@@ -194,7 +194,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
 3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart.
 4. The data in a device's nonvolatile memory keeps its integrity. The device's boot count only increases.
-5. The host stores its suspensions and replacements, along with their numbers, in nonvolatile memory before it sends them. A group member stores the number of the last list it accepted in nonvolatile memory.
+5. The host stores its suspensions and replacements, along with their numbers, in nonvolatile memory before it sends them. A group member stores the number of the last list it accepted and the evidence of copied keys it holds in nonvolatile memory.
 6. A group member that retains the group state number knows the corresponding group state, even after a restart.
 7. Within a session, a device does not lose anything it has not chosen to forget.
 8. An invitation reaches only the device for which it was issued.

@@ -24,7 +24,7 @@ The application builds everything else from transfers. For a command and respons
 ## System Components
 
 - Group owner. The group owner is the person to whom the group belongs. They hold the owner key and approve group states with a tool of their own. They do not take part in data exchange.
-- Host. The group owner designates a group member as the host. It performs bootstrapping with new devices for the group, suspends and replaces group members, and informs group members of suspensions and replacements.
+- Host. The group owner designates a group member as the host. It performs bootstrapping with new devices for the group, suspends group members, and informs group members of suspensions.
 - Group member. A group member is a device named in the group state. It trusts only the owner key it learned during bootstrapping.
 - Device outside the group. It has no permissions and can go through bootstrapping for the group with an invitation.
 - Application. An application runs above the bus on a group member. It starts transfers and receives both the packets the bus accepts and messages from the bus.
@@ -39,7 +39,7 @@ The bus is a logical network over any transport.
 
 The data plane is a directed graph with group members as vertices and permissions as edges. Each permission is a one-way, end-to-end link from a sender to a receiver. Depending on the permissions, the graph can take any shape, from a single star topology to full connectivity, where N group members have N × (N - 1) one-way links.
 
-The control plane has a star topology with the host at the center. A group member learns of suspensions and replacements only from the host.
+The control plane has a star topology with the host at the center. A group member learns of suspensions only from the host.
 
 *Topology names: RFC 4110, 4.2.3 (hub and spoke, partial mesh, full mesh).*
 
@@ -136,21 +136,21 @@ An attacker who controls devices in the group can act through them only within t
 
 Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot create or read packets for those sessions. The session lifetime cannot exceed the maximum that the group owner sets in the group state. The application may shorten it.
 
-A compromised host can send to any group member but cannot grant permissions to a device outside the group. Replacing one group member with another adds no receivers: the replacing group member sends only to receivers to which the replaced group member has permission to send.
+A compromised host can send to any group member but cannot grant permissions to a device outside the group.
 
 Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied. A group member that receives evidence of a copied key keeps it, reports it to the application, and passes it to the host. The host includes this evidence in every list it sends while the device remains in the group. A group member that holds such evidence accepts nothing from that device and sends nothing to it. A device that holds such evidence about itself stops and can rejoin the group only by going through bootstrapping with a new key.
 
 *RFC 3552: 3; Dolev and Yao, 1983; RFC 8446: Appendix E.1.*
 
-### 9. Suspension and Replacement
+### 9. Suspension
 
-Without involving the group owner, the host can suspend a group member's outgoing transfers, replace a group member with another, or cancel either action. The replacing group member sends in place of the one it replaces. The host adds no permissions, and the only receivers remain those to which the suspended or replaced group member had permission to send.
+Without involving the group owner, the host can suspend a group member's outgoing transfers and cancel the suspension. The host adds no permissions.
 
-Suspensions and replacements are numbered. A group member learns of them only from the host, in a single list of all suspensions and replacements in effect. The host sends only its latest list. A group member does not accept a list older than the last one it accepted.
+Suspensions are numbered. A group member learns of them only from the host, in a single list of all suspensions in effect. The host sends only its latest list. A group member does not accept a list older than the last one it accepted.
 
 After each startup and at least once per session lifetime, a group member obtains the list from the host. Until it does so, it sends no transfers and accepts only transfers from the host.
 
-*USB 2.0: 7.1.7.6.2 (suspending an individual device); RFC 5280: 3.3 (signed, numbered list), 5.3.1 (temporary suspension, certificateHold); D-Bus specification (name owner replacement).*
+*USB 2.0: 7.1.7.6.2 (suspending an individual device); RFC 5280: 3.3 (signed, numbered list), 5.3.1 (temporary suspension, certificateHold).*
 
 ### 10. Recovery, Owner Key Update and Group Closure
 
@@ -173,7 +173,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 - Acceptance of a packet that arrives after the window the receiver remembers (RFC 4303: 3.4.3).
 - Acceptance of a transfer beyond the number of concurrent transfers the receiver can accept.
 - Concealing from a network observer when and how much data is exchanged, which devices belong to the group, and who exchanges data with whom. The bus conceals the payload and the display names, and session announcements and the rest of the group state are sent in the clear. The transport below the bus is responsible for concealing this information (RFC 9750, Section 8).
-- Protection against a compromised host beyond goal 8, because the host can suspend group members, replace them with other group members, and conceal its earlier suspensions and replacements until the group owner approves a new group state.
+- Protection against a compromised host beyond goal 8, because the host can suspend group members and conceal its earlier suspensions until the group owner approves a new group state.
 - Protection against group states approved with a stolen owner key.
 - Protection of a device's nonvolatile memory against erasure or overwriting.
 - Erasure of data the attacker has already stored.
@@ -194,12 +194,12 @@ The group owner can close the group and may approve group closure in advance. Gr
 2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
 3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart.
 4. The data in a device's nonvolatile memory keeps its integrity. The device's boot count only increases.
-5. The host stores its suspensions and replacements, along with their numbers, in nonvolatile memory before it sends them. A group member stores the number of the last list it accepted and the evidence of copied keys it holds in nonvolatile memory.
+5. The host stores its suspensions, along with their numbers, in nonvolatile memory before it sends them. A group member stores the number of the last list it accepted and the evidence of copied keys it holds in nonvolatile memory.
 6. A group member that retains the group state number knows the corresponding group state, even after a restart.
 7. Within a session, a device does not lose anything it has not chosen to forget.
 8. An invitation reaches only the device for which it was issued.
 
-**Residual risk.** A compromised host can suspend group members and replace them with other group members until there is a new group state from the group owner. A stolen owner key gives the attacker control of the entire group. A device whose nonvolatile memory has been erased or overwritten from outside the device may not know the latest group state or the suspensions and replacements in effect, and may follow earlier ones that have been replaced.
+**Residual risk.** A compromised host can suspend group members until there is a new group state from the group owner. A stolen owner key gives the attacker control of the entire group. A device whose nonvolatile memory has been erased or overwritten from outside the device may not know the latest group state or the suspensions in effect, and may follow earlier ones that have been replaced.
 
 *RFC 3552: 3, 5; RFC 9750: 8; Dolev and Yao, 1983.*
 
@@ -208,10 +208,10 @@ The group owner can close the group and may approve group closure in advance. Gr
 1. Creation. The group owner creates the owner key and approves the first group state with a host. At the same time, the group owner may approve both group closure and an alternate group state with a different host in advance.
 2. Bootstrapping. The host issues an invitation and performs bootstrapping with the new device. During bootstrapping, the device learns the group and its owner key, and the host learns the device.
 3. Admission. The group owner approves a new group state naming the device as a group member with permissions. The group members accept that state.
-4. Session. At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission. In response, it obtains the list of suspensions and replacements from the host.
+4. Session. At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission. In response, it obtains the list of suspensions from the host.
 5. Transfer. The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one. The receiver accepts packets under the conditions in goal 7 and within the limits in goal 4.
 6. Restart. The session ends and its transfers stop. The group member begins a new session at step 4.
-7. Change. Permissions, group membership, and the host change only through a new group state from the group owner, and all transfers start again. Between group states, the host can suspend a group member or replace it with another.
+7. Change. Permissions, group membership, and the host change only through a new group state from the group owner, and all transfers start again. Between group states, the host can suspend a group member.
 8. Owner key update. The new group owner approves the first group state under the new owner key. The former group owner identifies the new owner key and that state in the owner key update record. A group member makes the transition after verifying both records.
 9. Group closure. The group owner makes group closure known, after which group members accept nothing further.
 

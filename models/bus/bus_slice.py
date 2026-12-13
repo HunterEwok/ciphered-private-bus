@@ -3,8 +3,8 @@
 the run reads is left out. A cell is read by a condition of a step, an axiom, a definition, an initial
 condition of a cell that is read, the change of a cell that is read, or a claim of the run. A cell is left out
 only if every change of it is a function of the cells before the step (`new(c(X, ..)) <-> e` or
-`new(c(X, ..)) = e`, with distinct variables X and no `new` in e), no step changes it twice, and its initial
-condition only constrains the cell itself: such a cell has exactly one value after each step whatever the
+`new(c(X, ..)) = e`, with distinct variables X, no `new` in e and no variable in e that is neither one of X
+nor bound in e), no step changes it twice, and it has one initial condition, which only constrains the cell itself: such a cell has exactly one value after each step whatever the
 other cells hold, and nothing else depends on it, so the copy has a run exactly when the model has one. The
 properties (`safety`, `invariant`) are not part of a question about a run; those that name a left-out cell
 are left out too.
@@ -24,7 +24,8 @@ code = re.sub(r'#.*', '', src)
 mut = set(re.findall(r'^mutable (?:relation|function|constant) (\w+)', code, re.M))
 TR = re.compile(r'^transition (\w+)\((.*?)\)\n  modifies (.*?)\n((?:  .*\n)+)', re.M)
 reads, defs = set(), {}          # defs: cell -> list of (conjunct or init line, the cells it reads)
-twice = set()                   # cells with more than one change in one step: together the changes may be a condition
+twice = set()                   # cells with more than one change in one step, or more than one initial condition:
+                                # together they may be a condition
 def news(c): return set(re.findall(r'new\((\w+)', c))
 for m in TR.finditer(code):
     seen = set()
@@ -37,8 +38,12 @@ for m in TR.finditer(code):
         if x in seen: twice.add(x)
         seen.add(x)
         defs.setdefault(x, []).append((c, set(ID.findall(c)) - {x}))
+inits = set()
 for l in re.findall(r'^init (.*)', code, re.M):
     cs = set(ID.findall(l)) & mut
+    for x in cs:
+        if x in inits: twice.add(x)
+        inits.add(x)
     if len(cs) == 1: x = cs.pop(); defs.setdefault(x, []).append(('init ' + l, set()))
     else:
         for x in cs: defs.setdefault(x, []).append(('init ' + l, cs - {x}))
@@ -60,7 +65,10 @@ def functional(x, c):
     m = re.fullmatch(r'new\(%s\(([A-Z0-9, ]*)\)\) (<->|=) (.*)' % x, c, re.S)
     if not m: return False
     args = [a.strip() for a in m.group(1).split(',')] if m.group(1).strip() else []
-    return len(set(args)) == len(args) and 'new(' not in m.group(3)
+    # a variable of e that is neither one of X nor bound inside e would make the change a condition on the step
+    bound = set(v.strip() for q in re.findall(r'(?:forall|exists) ([A-Z0-9, ]+)\.', m.group(3)) for v in q.split(','))
+    free = set(re.findall(r'\b[A-Z][A-Z0-9]*\b', m.group(3))) - bound - set(args)
+    return len(set(args)) == len(args) and 'new(' not in m.group(3) and not free
 cone = reads & mut
 while True:
     more = set()

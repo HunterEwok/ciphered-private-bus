@@ -450,7 +450,7 @@ sat trace {
   host_list
   host_report
   take_list
-  assert exists D, B1, B2, X1, X2. hrep_list(D, X1, B1) & hrep_list(D, X2, B2) & l_epoch(B1) != l_epoch(B2) &
+  assert exists D, B1, B2, X1, X2, M1, M2. hrep_list(D, X1, M1, B1) & hrep_list(D, X2, M2, B2) & l_epoch(B1) != l_epoch(B2) &
     !le_l(l_num(B1), l_num(B2)) & held_l(D) = l_num(B2) & !bad(D) & (forall D2. bound(D2) -> D2 = D | host(known(D2), D2))
 }
 # the whole group moves to the next era: both devices move, each starts a new session, and a packet with data goes
@@ -551,7 +551,7 @@ sat trace {
   host_list
   host_report
   take_list
-  assert exists D, B1, B2, X1, X2. hrep_list(D, X1, B1) & hrep_list(D, X2, B2) & e_era(l_epoch(B1)) != e_era(l_epoch(B2)) &
+  assert exists D, B1, B2, X1, X2, M1, M2. hrep_list(D, X1, M1, B1) & hrep_list(D, X2, M2, B2) & e_era(l_epoch(B1)) != e_era(l_epoch(B2)) &
     !le_l(l_num(B1), l_num(B2)) & held_l(D) = l_num(B2) & !bad(D) & (forall D2. bound(D2) -> D2 = D | host(known(D2), D2))
 }
 # after a move to the next era a sender opens a transfer under a number it used in the earlier era

@@ -38,6 +38,7 @@ MUTS = {
   'closed_moves': ('closing_final', [(" & !le_e(r, known(d)) & first_from(", " & first_from(", 1)]),
   'era_back': ('no_way_back', [("  is_first(f) & le_a(w, e_era(f)) & w != e_era(f) &", "  is_first(f) &", 1)]),
   'moved_greets': ('waits_for_session session_one_era_s', [("  !pending(k_from(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\ntransition greet_dec", "  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\ntransition greet_dec", 1)]),
+  'move_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d)) &\n  (new(known(D)) = if D = d then f else known(D)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n  (new(known(D)) = if D = d then f else known(D)) &\n", 1)]),
   'moved_accepts': ('waits_for_session session_one_era_r', [("  !pending(k_to(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\ntransition recv_g_dec", "  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\ntransition recv_g_dec", 1)]),
   'first_late': ('first_is_first', [("w != e_era(f) & (forall E. issued(E) -> e_era(E) != e_era(f)) &", "w != e_era(f) &", 1)]),
   'main_star_part': ('main_star_all', [("  (new(member(e, D)) & D != h -> new(right(e, h, D))) &\n", "", 1)]),

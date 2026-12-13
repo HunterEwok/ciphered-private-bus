@@ -303,7 +303,7 @@ unsat trace {
   say_hello
   host_list
   host_report
-  assert exists H, N, B. host(l_epoch(B), H) & hrep_list(H, N, B)
+  assert exists H, N, M, B. host(l_epoch(B), H) & hrep_list(H, N, M, B)
 }
 # a device that moved to the next era takes the closing of the era it left
 unsat trace {
@@ -313,6 +313,7 @@ unsat trace {
   owner_first
   owner_hand
   move
+  restart
   owner_close
   learn
   assert exists D, W. left(D, W) & closed_at(known(D)) & e_era(known(D)) = W
@@ -380,4 +381,59 @@ unsat trace {
   move
   greet_der
   assert exists K, L. sent_g(K, L) & pending(k_from(K))
+}
+# a device that moved to the next era accepts a greeting made for a main state of the era it left
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  take_hello
+  greet_der
+  owner_first
+  owner_hand
+  move
+  restart
+  take_hello
+  recv_g_der
+  assert exists K, L. acc_g(K, L) & left(k_to(K), e_era(k_epoch(K)))
+}
+# a device moves and is captured before it starts a new session; a greeting it never sent is accepted in the session it was in
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  take_hello
+  owner_first
+  owner_hand
+  move
+  compromise
+  adv_send_g
+  recv_g_der
+  assert exists K, L. acc_g(K, L) & !sent_g(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K))
+}
+# a main host moves and is captured before it starts a new session; a report made in the session it was in is taken
+unsat trace {
+  owner_decide
+  join
+  join
+  learn
+  learn
+  say_hello
+  owner_first
+  owner_hand
+  move
+  restart
+  take_hello
+  move
+  compromise
+  adv_list
+  adv_report
+  take_list
+  assert exists D, H, V. ever_l(D, V) & host(known(D), H) & pending(H) & peer(D, H, boot(H))
 }

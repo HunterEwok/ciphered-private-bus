@@ -59,6 +59,8 @@ breaks() {   # $1 = variant: does its proof fail? The whole step is asked first,
     done
   fi
   : > $T/sw/$1.none
+  # with no property to ask there is no answer: an empty list must not read as "the proof passes"
+  [ -s $T/sw/$1.slow ] || { echo "no property listed" > $T/sw/$1.none; return 2; }
   for p in $(cat $T/sw/$1.slow); do
     r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv)
     if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
@@ -218,7 +220,8 @@ done
 # every listed removal exists
 grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/sw.list || bad "listed removal $n does not exist"; done
 # every check gave its line
-want=$(cat $T/first $T/second | wc -l | tr -d ' '); got=$(grep -c '^\(PASS\|FAIL\) ' $T/all.out)
+# (the two lines of the whole proof are not lines of a check and do not count)
+want=$(cat $T/first $T/second | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) ' $T/all.out | grep -vc '^PASS proof')
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
 [ ! -s $T/second.first ] || echo "runs asked of the second solver first: $(sort -u $T/second.first | wc -l | tr -d ' '): $(sort -u $T/second.first | tr '\n' ' ')"
 [ ! -s $T/second.list ] || echo "runs answered by the second solver where the first gave no answer: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"

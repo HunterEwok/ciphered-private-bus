@@ -58,6 +58,11 @@ The keys model:
   ordered in [4].
 - **Variants with one defect each**, in the manner of mutation analysis [12]: each must falsify the
   lemma named for it.
+- **Longest check first.** The checks are separate runs of the prover, a fixed number at a time.
+  Given the output of an earlier run, they are started from the longest to the shortest, the rule
+  of [16] for jobs on identical machines: no long check is then left to end alone after the others.
+  In [16] the times are known; here they are those of the earlier run, and a check with no time
+  there is started first. The order changes no answer.
 
 ### References
 
@@ -99,3 +104,5 @@ The keys model:
     doi:10.1023/A:1006314320276
 15. C. P. Gomes, B. Selman. Algorithm portfolios. Artificial Intelligence 126(1-2), pp. 43-62,
     2001. doi:10.1016/S0004-3702(00)00081-3
+16. R. L. Graham. Bounds on Multiprocessing Timing Anomalies. SIAM Journal on Applied Mathematics
+    17(2), pp. 416-429, 1969. doi:10.1137/0117039

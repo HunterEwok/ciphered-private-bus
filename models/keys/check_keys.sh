@@ -9,23 +9,26 @@
 # JOBS is the number of checks run at the same time (default 1), CORES the cores of one prover (default 2),
 # MEM the largest heap of one prover (default: no limit). A check that ends with no answer under MEM is asked
 # again after the others, alone, with the heap MEM2 (default: no limit); no answer there is a FAIL.
-# Every check is a separate run of the prover, so the number of jobs does not change any answer.
+# Every check is a separate run of the prover, so the number of jobs and their order do not change any answer.
+# TIMES=/path/to/file names the output of an earlier run of this check: the checks are then started from the
+# longest to the shortest by the seconds printed there (longest processing time first: the long checks do not
+# end alone after the others), and a check that file gives no time for is started before them.
 PATH=${TAMARIN:-/tmp/tam}:$PATH; LANG=C.UTF-8; export PATH LANG
 J=${JOBS:-1}
 
 one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" for a variant that must keep the lemma
   l=$1; v=$2; d=""; [ "$v" = model ] || d="-D$v"
+  t0=$(date +%s)
   if [ "$l" = wellformed ]; then
-    if tamarin-prover keys.spthy --derivcheck-timeout=0 $d 2> /dev/null | grep -q "All wellformedness checks were successful"; then echo "PASS well-formed: $v"; else echo "FAIL not well-formed: $v"; fi
+    if tamarin-prover keys.spthy --derivcheck-timeout=0 $d 2> /dev/null | grep -q "All wellformedness checks were successful"; then echo "PASS well-formed: $v, $(($(date +%s) - t0)) s"; else echo "FAIL not well-formed: $v"; fi
     return
   fi
   if [ "$l" = derivations ]; then
     # the prover names every rule that takes a key out of a message by its form; the header of the model states them
     r=$(tamarin-prover keys.spthy --derivcheck-timeout=${DERIV:-86400} 2> /dev/null | sed -n '/^Message Derivation Checks/,/^\*\//p' | grep '^Rule ' | sed 's/^Rule \([A-Za-z]*\).*/\1/' | sort | tr '\n' ' ')
-    if [ "$r" = "IntroAnswerHost IntroAnswerNew LearnFirst LearnState Move " ]; then echo "PASS derivations: the rules that match a key by its form are the five stated in the model"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
+    if [ "$r" = "IntroAnswerHost IntroAnswerNew LearnFirst LearnState Move " ]; then echo "PASS derivations: the rules that match a key by its form are the five stated in the model, $(($(date +%s) - t0)) s"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
     return
   fi
-  t0=$(date +%s)
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1
   sec=$(($(date +%s) - t0)); r=$(grep -E "^  $l \(" $T/$v.$l.out | sed 's/^ *//'); [ -z "$r" ] || r="$r, $sec s"
   if [ -z "$r" ] && [ -n "$MEM" ] && [ -z "$AGAIN" ]; then echo "$l $v $3" >> $T/again; return; fi
@@ -65,6 +68,21 @@ grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's
 [ -s $T/lemmas ] || bad "no lemmas found"
 # the runs to be built go last: they are the longest checks and must not hold the places of the others
 { cat $T/wf; grep -v '^executable_' $T/lemmas; cat $T/variants $T/kept; grep '^executable_' $T/lemmas; } > $T/jobs
+if [ -n "$TIMES" ]; then
+  [ -s "$TIMES" ] || bad "no times in $TIMES"
+  # the seconds of each check in the earlier output; a check with none there counts as the longest
+  awk 'NR == FNR {
+         if (!match($0, /, [0-9]+ s$/)) next
+         s = substr($0, RSTART + 2, RLENGTH - 4)
+         if (match($0, /PASS lemma [a-z_0-9]+ /)) { split(substr($0, RSTART, RLENGTH), a, " "); t[a[3] " model"] = s }
+         else if (match($0, /PASS variant [A-Z_0-9]+ (breaks|keeps) [a-z_0-9]+ /)) {
+           split(substr($0, RSTART, RLENGTH), a, " "); k = a[5] " " a[3]; if (a[4] == "keeps") k = k " keeps"; t[k] = s }
+         else if (match($0, /PASS well-formed: [A-Za-z_0-9]+,/)) { split(substr($0, RSTART, RLENGTH - 1), a, " "); t["wellformed " a[3]] = s }
+         else if ($0 ~ /PASS derivations:/) t["derivations model"] = s
+         next }
+       { print (($0 in t) ? t[$0] : 99999999), $0 }' "$TIMES" $T/jobs | sort -s -k1,1nr | cut -d' ' -f2- > $T/jobs.by_time
+  if [ "$(sort $T/jobs.by_time | cksum)" = "$(sort $T/jobs | cksum)" ]; then mv $T/jobs.by_time $T/jobs; else bad "ordering the checks by $TIMES"; fi
+fi
 xargs -P $J -L 1 sh "$0" one < $T/jobs | tee -a $T/all.out
 # the checks with no answer under MEM, one at a time with the heap MEM2
 if [ -s $T/again ]; then

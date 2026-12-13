@@ -75,7 +75,7 @@ Only the group owner approves the group state. Regardless of who supplies a grou
 
 The group owner approves only one group state under a given number. If a group state differs from one a group member accepted under the same number, the group member does not accept it and reports it to the application.
 
-A new device goes through bootstrapping for the group with an invitation from the host. The invitation is valid for one device and for a limited time. Only a group state that the group owner approves makes the new device a group member. Bootstrapping grants the device no permissions because only a group state that the group owner approves grants permissions.
+A new device goes through bootstrapping for the group with an invitation from the host. The invitation is valid for one device and for a limited time. During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state. Only a group state that the group owner approves makes the new device a group member. Bootstrapping grants the device no permissions because only a group state that the group owner approves grants permissions.
 
 A device in groups belonging to two group owners acts as two independent group members with no shared state.
 
@@ -138,7 +138,7 @@ Compromising a device does not expose sessions it ended before the compromise, a
 
 A compromised host can send to any group member but cannot grant permissions to a device outside the group. Replacing one group member with another adds no receivers: the replacing group member sends only to receivers to which the replaced group member has permission to send.
 
-If a group member receives two session announcements from the same device with the same boot count and different session key pairs, it keeps both announcements and reports them to the application. A device that learns of such announcements about itself stops until it goes through bootstrapping again.
+If a group member receives two session announcements from the same device with the same boot count and different session key pairs, it keeps both announcements and reports them to the application. A device that learns of such announcements about itself stops until it goes through bootstrapping again with a new key.
 
 *RFC 3552: 3; Dolev and Yao, 1983; RFC 8446: Appendix E.1.*
 
@@ -146,7 +146,7 @@ If a group member receives two session announcements from the same device with t
 
 Without involving the group owner, the host can suspend a group member's outgoing transfers, replace a group member with another, or cancel either action. The replacing group member sends in place of the one it replaces. The host adds no permissions, and the only receivers remain those to which the suspended or replaced group member had permission to send.
 
-Suspensions and replacements are numbered. A group member learns of them only from the host, in a single list of all suspensions and replacements in effect. It does not accept a list older than the last one it accepted.
+Suspensions and replacements are numbered. A group member learns of them only from the host, in a single list of all suspensions and replacements in effect. The host sends only its latest list. A group member does not accept a list older than the last one it accepted.
 
 After each startup and at least once per session lifetime, a group member obtains the list from the host. Until it does so, it sends no transfers and accepts only transfers from the host.
 
@@ -158,7 +158,7 @@ With a new group state, the group owner makes any device named as a group member
 
 The group owner can move the group to a new owner key through an owner key update. Both the old and new owner keys approve the owner key update, which begins a new epoch. Group members make the transition without going through bootstrapping again.
 
-Everything the group owner approves states the epoch number, and a group member accepts only what was approved in its epoch. There is no return to an earlier epoch, even when a former key becomes the owner key again. A group member that was absent passes through the epochs it missed in order, however many there were. The number of epochs in a group is finite. Once it runs out of epoch numbers, its owner key no longer changes.
+Everything the group owner approves states the epoch number, and a group member accepts only what was approved in its epoch. A group member accepts an owner key update only into the epoch whose number is one greater than its own. There is no return to an earlier epoch, even when a former key becomes the owner key again. A group member that was absent passes through the epochs it missed in order, however many there were. The number of epochs in a group is finite. Once it runs out of epoch numbers, its owner key no longer changes.
 
 The group owner can close the group and may approve group closure in advance. Group closure is the final group state, after which a group member accepts no further group states or packets.
 
@@ -172,7 +172,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 - Packets arriving in the order in which they were sent. The application restores that order using packet numbers (RFC 8085: 3.3).
 - Acceptance of a packet that arrives after the window the receiver remembers (RFC 4303: 3.4.3).
 - Acceptance of a transfer beyond the number of concurrent transfers the receiver can accept.
-- Concealing from a network observer when and how much data is exchanged, which devices belong to the group, and who exchanges data with whom. The bus conceals the payload, and session announcements and the group state are sent in the clear. The transport below the bus is responsible for concealing this information (RFC 9750, Section 8).
+- Concealing from a network observer when and how much data is exchanged, which devices belong to the group, and who exchanges data with whom. The bus conceals the payload and the display names, and session announcements and the rest of the group state are sent in the clear. The transport below the bus is responsible for concealing this information (RFC 9750, Section 8).
 - Protection against a compromised host beyond goal 8, because the host can suspend group members, replace them with other group members, and conceal its earlier suspensions and replacements until the group owner approves a new group state.
 - Protection against group states approved with a stolen owner key.
 - Protection of a device's nonvolatile memory against erasure or overwriting.
@@ -190,11 +190,11 @@ The group owner can close the group and may approve group closure in advance. Gr
 
 **Assumptions.** The bus meets its goals as long as all eight conditions hold.
 
-1. The owner key has not been stolen. The group owner does not approve two group states with the same number or forget the last group state number.
+1. No owner key that the group has had has been stolen. The group owner does not approve two group states with the same number or forget the last group state number.
 2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
 3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart.
 4. The data in a device's nonvolatile memory keeps its integrity. The device's boot count only increases.
-5. The host stores its suspensions and replacements, along with their numbers, in nonvolatile memory.
+5. The host stores its suspensions and replacements, along with their numbers, in nonvolatile memory before it sends them. A group member stores the number of the last list it accepted in nonvolatile memory.
 6. A group member that retains the group state number knows the corresponding group state, even after a restart.
 7. Within a session, a device does not lose anything it has not chosen to forget.
 8. An invitation reaches only the device for which it was issued.

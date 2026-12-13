@@ -7,7 +7,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Application.** A program on a group member that uses the bus through the CPB logical device. (USB: approx. client software; D-Bus: application)
 - **Application protocol.** The rules by which applications read the payload of the packets of a transfer. The setup packet identifies the application protocol by a number. The bus does not interpret this number. (USB: approx. device class; D-Bus: approx. interface; RFC 791: approx. protocol)
 - **Attacker.** A party that acts against the group from outside or through devices in the group. The attacker can receive any packet on the network and can delete, modify, create, delay, and replay packets, including in another party's name. The attacker can control any number of devices in the group and send and receive packets on their behalf. The attacker cannot break the cryptography the bus uses. (Dolev and Yao, 1983: saboteur; RFC 3552: attacker; USB: none; D-Bus: approx. attacker)
-- **Boot count.** A number that a device increments each time it starts.
+- **Boot count.** A number that a device increments each time it begins a session.
 - **Bootstrapping.** An exchange between a new device and the host, after which the device knows the group and the host knows the device.
 - **Bus.** The CPB logical devices of the group members as described by the specification. The transport below them and the applications above them are outside the bus. (USB: bus; D-Bus: bus)
 - **Cipher suite.** A number that specifies all algorithms for the group.
@@ -34,7 +34,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Receiver.** The group member that the sender names in the transfer. (USB: approx. sink; D-Bus: approx. destination)
 - **Replacement.** The host designates another group member to send in place of a given group member. The host can cancel the replacement. (D-Bus: approx. name owner replacement; USB: none)
 - **Sender.** The group member that begins a transfer with a setup packet. (USB: approx. source; D-Bus: approx. sender)
-- **Session.** The operation of a group member from one startup to the next.
+- **Session.** The operation of a group member from one startup or owner key update to the next.
 - **Session announcement.** A message from a group member about its new session.
 - **Session key pair.** A key pair that a device generates for one session and keeps only in volatile memory.
 - **Session lifetime.** The maximum duration of operation within a single session.

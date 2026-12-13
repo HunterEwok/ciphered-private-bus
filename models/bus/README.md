@@ -77,14 +77,23 @@ reachable runs 2, 13, 28 and 32 and the runs that show the harm of the removals 
 `no_report`; the check names them at its end as well. Without `CVC4` every run is asked of Z3. A solver that gives no answer on a run
 is reported as such, not as a run that does not exist.
 
+A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
+the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
+axiom, definition or claim of the run, and no change or initial condition of a cell that is read. A
+cell is left out only if each step sets it once, as a function of the state before the step; it then has
+exactly one value after each step and nothing depends on it, so the copy has a run exactly when the
+model has one. Most of the cells left out are ghost cells that only the properties read, and the
+properties are not part of a question about a run.
+
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. Where the proof of a variant must fail (checks 4 to 6), the solver has to find a
 state, and whether it finds one at once or wanders for a long time depends on its random seed. Such
 a question is therefore put with the seeds 0 to 3, a short time each, then a longer time each, then
 with no limit; the first answer is taken, since a state found under any seed is a state and a proof
-completed under any seed is a proof. The solver may still give no answer on a variant whose proof
-fails; check 6 then asks the same question one property at a time, and reports `FAIL` if no answer
-comes.
+completed under any seed is a proof. In check 6 the whole step is asked first, briefly; if no seed
+answers, each property is asked in a solver run of its own, in the same way, since in one run over the
+whole step what the solver learns on one property can slow its search on the next. Check 6 reports
+`FAIL` only if the solver itself ends without an answer.
 
 mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
 property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.

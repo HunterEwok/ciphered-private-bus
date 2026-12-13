@@ -17,7 +17,10 @@ SECOND="bus_traces_2.pyv bus_traces_13.pyv bus_traces_28.pyv bus_traces_32.pyv h
 search() {
   f=${1##*/}; s=
   [ -z "$CVC4" ] || case " $SECOND " in *" $f "*) s=--cvc4;; esac
-  o=$(python3 $M/src/mypyvy.py trace --no-minimize-models $s "$1" 2>&1)
+  # the run is asked on its cone of influence: the memory cells nothing in the run reads are left out
+  # (bus_slice.py says why the answer is the same); a ghost cell written at every step costs the solver
+  # a quantified update in every state of the run and changes no answer
+  o=$(python3 bus_slice.py "$1" "$1.cone" > /dev/null && python3 $M/src/mypyvy.py trace --no-minimize-models $s "$1.cone" 2>&1)
   if [ -n "$s" ]; then echo "$f" >> $T/second.first
   else case "$o" in *"Solver.check: cvc4 result"*) echo "$f" >> $T/second.list;; esac; fi
   printf '%s\n' "$o"
@@ -27,7 +30,6 @@ found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 error
 absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
 
 # ---------- one check: prints its line ----------
-lim() { if [ "$L" != 0 ] && command -v timeout > /dev/null; then timeout $L "$@"; else "$@"; fi; }
 ask() {   # $@ = a question to `verify` whose answer may be a state the solver has to find (a proof that fails).
           # Whether the solver finds such a state at once or wanders for a long time depends on its random seed,
           # so the question is put with the seeds 0 to 3, twenty seconds each, then two minutes each, and then
@@ -41,30 +43,28 @@ ask() {   # $@ = a question to `verify` whose answer may be a state the solver h
   $V "$@" 2>&1
 }
 breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 to 3 of the
-             # solver, a minute each. If none gives an answer, the properties are asked one at a time, a minute
-             # each, those that speak of the memory the variant keeps first: one property that fails is enough,
-             # whatever the solver says of the others.
-             # What had no answer in its minute is asked again with ten minutes, and then with no limit on the
-             # time: the answer does not depend on how busy the machine is, and "no answer" is left only where
-             # the solver itself ends without one.
+             # solver, twenty seconds each. If none gives an answer, the properties are asked one at a time, each
+             # in a run of the solver of its own and put as `ask` puts a question (seeds 0 to 3 under growing
+             # limits, then no limit), those that speak of the memory the variant keeps first: one property that
+             # fails is enough, whatever the solver says of the others. In one run over the whole step what the
+             # solver learns on one property changes its search on the next, so a property it answers alone in a
+             # second can take minutes there. "No answer" is left only where the solver itself ends without one.
   tr=${1%%__*}; x=-; case "$1" in *__u_*) x=${1##*__u_};; esac
   grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1 > $T/sw/$1.slow; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1 >> $T/sw/$1.slow
-  for L in 60 600 0; do
+  if command -v timeout > /dev/null; then
     for sd in 0 1 2 3; do
-      lim $V --seed $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
+      timeout 20 $V --seed $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
       if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
       if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
-      [ $L != 0 ] || break
     done
-    : > $T/sw/$1.none
-    for p in $(cat $T/sw/$1.slow); do
-      r=$(lim $V --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
-      if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
-      if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi
-    done
-    if [ ! -s $T/sw/$1.none ]; then return 1; fi
-    cp $T/sw/$1.none $T/sw/$1.slow
+  fi
+  : > $T/sw/$1.none
+  for p in $(cat $T/sw/$1.slow); do
+    r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv)
+    if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
+    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi
   done
+  if [ ! -s $T/sw/$1.none ]; then return 1; fi
   return 2
 }
 one() {

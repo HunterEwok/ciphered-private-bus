@@ -203,6 +203,9 @@ if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; one "$@"; exit 0; fi
 if [ "$1" = put ]; then shift; put "$@"; exit 0; fi
 
 # ---------- the whole check ----------
+# mypyvy asks a `cvc4` it finds on PATH by itself where Z3 ends with "unknown": with one there, an answer counted
+# as an answer of Z3 could come from the second solver, so the check does not start
+if command -v cvc4 > /dev/null; then echo "STOPPED: cvc4 is on PATH ($(command -v cvc4)); name its folder in CVC4 and take it off PATH"; exit 2; fi
 T=$(mktemp -d); CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY CVC4
 bad() { echo "FAIL $1" | tee -a $T/all.out; }
 # a helper that fails, or a list that comes out empty, is a failure of the whole check
@@ -225,7 +228,9 @@ base = open('bus.pyv').read()
 # reads the same for both kinds, so the kind is checked here
 def kinds(c): return re.findall(r'^((?:un)?sat trace)\b', c, re.M)
 for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
-    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if kinds(c)]
+    # a block that is only a comment goes with the run after it; every other block must be one run of its kind,
+    # so a run whose first line is misspelled stops the check
+    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if re.search(r'^[^#\s]', c, re.M)]
     for c in runs: assert kinds(c) == [kind], (nm, c.splitlines()[0], kinds(c))
     with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
         for i, c in enumerate(runs, 1):
@@ -249,11 +254,11 @@ python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.lis
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list
 # a single removal that gives the same model as a removal written by hand (the two texts are equal once comments
-# and spaces are left out) is not asked a second time: its line follows from the line of that removal
+# and runs of blanks read as one blank) is not asked a second time: its line follows from the line of that removal
 python3 - "$T" > $T/same.list <<'P'
 import re, sys, hashlib
 T = sys.argv[1]
-def model(f): return hashlib.sha256(re.sub(r'\s+', '', re.sub(r'#.*', '', open(f).read())).encode()).hexdigest()
+def model(f): return hashlib.sha256(re.sub(r'\s+', ' ', re.sub(r'#.*', '', open(f).read())).strip().encode()).hexdigest()
 hand = {}
 for n in sorted(set(l.split()[0] for l in open(T + '/mut.list'))): hand.setdefault(model(f'{T}/mut_{n}.pyv'), n)
 for s in open(T + '/sw.list').read().split():
@@ -284,9 +289,9 @@ for sv in z3 ${CVC4:+cvc4}; do
   if [ "$ok" = "$n" ]; then
     i=$(sed -n '/^checking init/,/^checking transition/p' $T/step_${sv}_$(head -n 1 $T/steps.list).out | grep -c '\.\.\. ok')
     k=$(grep "^PASS step [a-z_0-9]* ($sv):" $T/all.out | grep -o '[0-9]* obligations' | awk '{t += $1} END {print t}')
-    [ "$i" = "$(wc -l < $T/mentions | tr -d ' ')" ] || bad "proof ($sv): $i obligations of the initial state, not one for each property"
     if [ "$sv" = z3 ]; then w=; else w=", second solver ($($CVC4/cvc4 --version | head -n 1 | grep -o 'CVC4 version [0-9.]*'))"; fi
-    echo "PASS proof$w: $((i + k)) obligations, $n steps each in a run of its own" | tee -a $T/all.out
+    if [ "$i" = "$(wc -l < $T/mentions | tr -d ' ')" ]; then echo "PASS proof$w: $((i + k)) obligations, $n steps each in a run of its own" | tee -a $T/all.out
+    else bad "proof ($sv): $i obligations of the initial state, not one for each property"; fi
   else bad "proof ($sv): $((n - ok)) of $n steps not proved"; fi
 done
 

@@ -5,48 +5,43 @@
 # names a session or a main state the device has left) or is set anew before it is read again; a device that keeps
 # it is as safe and refuses the same.
 host_list__g1 marker
-host_list__u_l_honest witness 3
 host_report__g1 marker
-host_recall_dec__g1 marker
-host_recall_none__g1 marker
-host_recall_none__g2 marker
-host_recall_none__u_conf witness 25
-host_star__g1 marker
-host_star__u_l_honest witness 9
-learn__g1 marker
+host_suspend__g1 marker
+host_cancel__g1 marker
+host_evidence__g1 marker
 introduce__g1 marker
+take_closing__g1 marker
 take_list__g2 marker
-take_list__u_conf witness 3
 say_hello__g1 marker
-learn__u_conf witness 1
-learn__u_held_n witness 10
-learn__u_next_t witness 12
-restart__u_next_t witness 11
-owner_decide__u_member witness 1
-owner_decide__u_host witness 2
+take_hello__g1 marker
+take_evidence__g1 marker
 forget_t__g1 marker
 forget_q__g1 marker
+owner_decide__u_member witness 1
+owner_decide__u_host witness 1
+host_list__u_l_honest witness 1
+host_suspend__u_l_honest witness 10
+host_cancel__u_l_honest witness 16
+host_evidence__u_l_honest witness 38
+learn__u_has_l witness 1
+take_list__u_has_l witness 4
+learn__u_copied witness 38
+take_list__u_copied witness 39
+restart__u_next_t witness 13
+learn_host__u_next_t witness 14
+learn__u_next_t witness 15
+take_hello__u_floor_t witness 18
+learn_host__u_floor_t witness 21
+learn__u_floor_t witness 22
 forget_t__u_seen memory
 forget_q__u_seen memory
 restart__u_seen memory
-restart__u_held_n memory
-learn__u_seen memory
 take_hello__u_seen memory
-move__u_seen memory
+learn__u_seen memory
+learn_host__u_seen memory
+take_closing__u_seen memory
 restart__u_floor_t memory
-take_hello__g1 marker
-take_evidence__g1 marker
-host_evidence__g1 marker
-host_evidence__u_l_honest witness 36
-take_hello__u_floor_t witness 15
-learn__u_floor_t witness 18
-learn__u_held_l witness 27
-move__u_conf memory
-move__u_held_l witness 32
-move__u_held_n memory
-move__u_next_t memory
-move__u_floor_t memory
-owner_first__u_host witness 28
-owner_first__u_member witness 28
-owner_hand__u_host witness 28
-owner_hand__u_member witness 28
+take_closing__u_floor_t memory
+take_closing__u_next_t memory
+take_closing__u_held_l memory
+learn_host__u_held_l memory

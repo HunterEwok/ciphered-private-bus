@@ -1,165 +1,280 @@
-# ---------- the situations that must be impossible ---------- a greeting nobody sent is accepted
+# ---------- the situations that must be impossible ----------
+
+# a greeting nobody sent is accepted
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   say_hello
   take_hello
-  recv_g_der
+  recv_g
   assert exists K, L. acc_g(K, L)
 }
-# the main host hands the star of another device to itself and sends in it
+# a device that is not the main host of a main state takes that state with no report of its main host
 unsat trace {
   owner_decide
   join
   join
   learn
-  learn
-  host_star
-  host_recall_dec
-  greet_dec
-  assert exists K, L. sent_g(K, L) & host(k_epoch(K), k_from(K)) & k_root(K) != k_from(K)
+  assert exists D. known(D) != zero
 }
-# the honest main host closed the star of a root and still accepts a greeting of that root in it
+# a device learns of a change of the owner key with no report of a main host: it has the record and a main state
+#   of the next era, both approved by the owner keys
 unsat trace {
   owner_decide
   join
+  join
+  learn_host
+  owner_hand
+  owner_decide
+  learn_host
+  restart
+  host_list
+  say_hello
+  say_hello
+  take_hello
   learn
-  host_star
+  assert exists D, W1, W2. moved(D, W1, W2) & !host(known(D), D)
+}
+# the main host suspends itself
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  host_suspend
+  assert exists E, H. susp(E, H) & host(E, H)
+}
+# the main host suspends a device that is not a member
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  host_suspend
+  assert exists E, R. susp(E, R) & !member(E, R)
+}
+# the main host has a suspension in force and has certified no state
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  host_suspend
+  assert exists E, R. susp(E, R) & ltop(E) = zero_l
+}
+# the honest main host suspended a member and still accepts a greeting of that member
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  host_suspend
   compromise
   adv_send_g
   adv_hello
   take_hello
-  recv_g_der
-  assert exists K, L, S. acc_g_der(K, L) & host(k_epoch(K), k_to(K)) & !bad(k_to(K)) & s_honest(S) & s_closed(S) & s_epoch(S) = k_epoch(K) & s_root(S) = k_root(K) & k_root(K) != k_to(K)
+  recv_g
+  assert exists K, L. acc_g(K, L) & host(k_epoch(K), k_to(K)) & susp(k_epoch(K), k_from(K))
 }
-# the honest main host handed the star of a root to another host and still accepts from the old root in it
+# a member holds a certified state that suspends a sender and still accepts a greeting of that sender
 unsat trace {
   owner_decide
   join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
   learn
-  host_star
+  host_suspend
+  host_report
+  take_list
   compromise
   adv_send_g
   adv_hello
   take_hello
-  recv_g_der
-  assert exists K, L, S. acc_g_der(K, L) & host(k_epoch(K), k_to(K)) & !bad(k_to(K)) & s_honest(S) & !s_closed(S) & s_host(S) != s_root(S) & s_epoch(S) = k_epoch(K) & s_root(S) = k_root(K) & k_root(K) != k_to(K) & k_from(K) = k_root(K)
+  recv_g
+  assert exists K, L. acc_g(K, L) & !bad(k_to(K)) & !host(k_epoch(K), k_to(K)) & has_l(k_to(K)) & l_susp(the_l(k_to(K)), k_from(K))
 }
-# two greetings of one transfer (all fields equal) are both accepted
+# a member that holds a certified state that suspends it opens a transfer
 unsat trace {
   owner_decide
   join
-  learn
-  compromise
-  adv_send_g
-  adv_send_g
-  adv_hello
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
   take_hello
-  recv_g_der
-  recv_g_der
-  assert exists K1, K2, L1, L2. (K1 != K2 | L1 != L2) & acc_g(K1, L1) & acc_g(K2, L2) & k_epoch(K1) = k_epoch(K2) & k_root(K1) = k_root(K2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_ss(K1) = k_ss(K2) & k_rs(K1) = k_rs(K2) & k_tid(K1) = k_tid(K2)
+  host_report
+  learn
+  host_suspend
+  host_report
+  take_list
+  greet
+  assert exists K, L. sent_g(K, L) & !host(k_epoch(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
 }
-# after a restart a device accepts in the star of a device that is not the main host, with no report
+# a member that holds a certified state that suspends it sends data in a transfer it opened before
 unsat trace {
   owner_decide
   join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  greet
+  host_suspend
+  host_report
+  take_list
+  send
+  assert exists K, Q. sent_d(K, Q) & !host(k_epoch(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
+}
+# a member holds a certified state of the honest main host that suspends the main host or a device outside the
+#   group
+unsat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  host_suspend
+  host_report
+  take_list
+  assert exists D, R. has_l(D) & !bad(D) & l_honest(the_l(D)) & l_susp(the_l(D), R) & (!member(known(D), R) | host(known(D), R))
+}
+# after a restart a member accepts a greeting of a device that is not the main host before it holds a certified
+#   state
+unsat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
   learn
   restart
   compromise
   adv_send_g
   adv_hello
   take_hello
-  recv_g_der
-  assert exists K, L, S. acc_g_der(K, L) & used_s(k_to(K), S) & S != k_rs(K) & !host(k_epoch(K), k_root(K))
+  recv_g
+  assert exists K, L, S. acc_g(K, L) & gone(k_to(K), S) & !has_l(k_to(K)) & !host(k_epoch(K), k_from(K)) & !host(k_epoch(K), k_to(K))
 }
-# a device holds a decision of the honest main host with a root or a host outside the group, or the main host as host
+# after a restart a member opens a transfer before it holds a certified state
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
+  learn_host
+  host_list
   say_hello
   say_hello
   take_hello
-  host_star
-  host_list
   host_report
-  take_list
-  assert exists S, D. s_honest(S) & sknown(D, S) & !bad(D) &
-    (!member(s_epoch(S), s_root(S)) | !s_closed(S) & (host(s_epoch(S), s_host(S)) | !member(s_epoch(S), s_host(S))))
+  learn
+  restart
+  greet
+  assert exists K, L, S. sent_g(K, L) & gone(k_from(K), S) & k_ss(K) = boot(k_from(K)) & !host(k_epoch(K), k_from(K))
+}
+# two greetings of one transfer (all fields equal) are both accepted
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_send_g
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g
+  recv_g
+  assert exists K1, K2, L1, L2. (K1 != K2 | L1 != L2) & acc_g(K1, L1) & acc_g(K2, L2) & k_epoch(K1) = k_epoch(K2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_ss(K1) = k_ss(K2) & k_rs(K1) = k_rs(K2) & k_tid(K1) = k_tid(K2)
 }
 # the greeting of a transfer the receiver has forgotten is accepted again
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   compromise
   adv_send_g
   adv_hello
   take_hello
-  recv_g_der
+  recv_g
   forget_t
-  recv_g_der
+  recv_g
   assert dup
 }
 # a data packet the receiver has forgotten is accepted again
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   compromise
   adv_send_g
   adv_hello
   take_hello
-  recv_g_der
+  recv_g
   adv_send_d
-  recv_d_der
+  recv_d
   forget_q
-  recv_d_der
+  recv_d
   assert dup
 }
 # a data packet of a transfer the receiver has forgotten is accepted
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   compromise
   adv_send_g
   adv_hello
   take_hello
-  recv_g_der
+  recv_g
   adv_send_d
   forget_t
-  recv_d_der
-  assert exists K, Q, C. acc_d(K, Q, C) & le_t(k_tid(K), floor_t(k_to(K), k_root(K), k_from(K)))
+  recv_d
+  assert exists K, Q, C. acc_d(K, Q, C) & le_t(k_tid(K), floor_t(k_to(K), k_from(K)))
 }
-# a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the restart
+# a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the
+#   restart
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
-  greet_der
+  learn_host
+  host_list
+  say_hello
   say_hello
   take_hello
-  recv_g_der
+  host_report
+  learn
+  greet
+  recv_g
   restart
   compromise
   adv_send_d
-  recv_d_der
+  recv_d
   assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) != boot(k_from(K))
 }
 # an uncaptured sender sends a packet numbered above the last packet of its transfer
 unsat trace {
   owner_decide
   join
-  learn
-  greet_der
-  send_der
-  send_der
+  learn_host
+  greet
+  send
+  send
   assert exists K, Q, Q2. sent_end(K, Q) & sent_d(K, Q2) & !le_q(Q2, Q)
 }
 # the last packet of an uncaptured sender is accepted without its end mark
@@ -167,14 +282,17 @@ unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
-  greet_der
+  learn_host
+  host_list
+  say_hello
   say_hello
   take_hello
-  recv_g_der
-  send_der
-  recv_d_der
+  host_report
+  learn
+  greet
+  recv_g
+  send
+  recv_d
   assert exists K, Q. acc_plain(K, Q) & sent_end(K, Q)
 }
 # a packet of an uncaptured sender is accepted with an end mark the sender did not make
@@ -182,45 +300,52 @@ unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
-  greet_der
+  learn_host
+  host_list
+  say_hello
   say_hello
   take_hello
-  recv_g_der
-  send_der
-  recv_d_der
+  host_report
+  learn
+  greet
+  recv_g
+  send
+  recv_d
   assert exists K, Q. acc_end(K, Q) & !sent_end(K, Q)
 }
-# the receiver took the announcement of a newer session of a sender and still accepts a greeting of its older session
+# the receiver took the announcement of a newer session of a sender and still accepts a greeting of its older
+#   session
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
-  greet_der
+  learn_host
+  host_list
   say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  greet
   restart
   say_hello
   take_hello
-  take_hello
-  recv_g_der
+  recv_g
   assert exists K, L, X. acc_g(K, L) & adopted(k_to(K), k_from(K), X) & !le_s(X, k_ss(K))
 }
 # a greeting is accepted again after the receiver took the announcement of a newer session of its sender
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   compromise
   adv_send_g
   adv_hello
   take_hello
-  recv_g_der
+  recv_g
   adv_hello
   take_hello
-  recv_g_der
+  recv_g
   assert dup
 }
 # a main state other than the closing takes the greatest number
@@ -228,65 +353,70 @@ unsat trace {
   owner_decide
   assert exists D, E. is_top(E) & (host(E, D) | member(E, D))
 }
-# a device took the announcement of a newer session of the main host and still accepts a report made in the session the main host ended
+# a device took the announcement of a newer session of the main host and still accepts a report made in the
+#   session the main host ended
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
-  say_hello
-  host_star
+  learn_host
   host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  restart
+  say_hello
   host_report
   restart
   say_hello
   take_hello
-  assert exists D, H, Y. host(known(D), H) & D != H & !bad(H) & peer(D, H, boot(H)) & gone(H, Y) & (forall S. !sknown(D, S))
   take_list
-  assert exists D, S. sknown(D, S) & !host(known(D), D) & !bad(D)
+  assert exists D, H, S, X. has_l(D) & !bad(D) & gone(D, S) & host(known(D), H) & gone(H, X) & peer(D, H, boot(H))
 }
 # a device accepts a report of the main host and holds no session of the main host
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
-  say_hello
-  host_star
+  learn_host
   host_list
+  say_hello
   host_report
-  take_list
-  assert exists D, S. sknown(D, S) & !host(known(D), D) & !bad(D)
+  learn
+  assert exists D. has_l(D)
 }
-# a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the older session
+# a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the
+#   older session
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
+  learn_host
+  host_list
+  say_hello
   say_hello
   take_hello
-  greet_der
+  host_report
+  learn
+  take_hello
+  greet
   restart
   say_hello
   take_hello
-  send_der
+  send
   assert exists K, Q, S. sent_d(K, Q) & !bad(k_from(K)) & peer(k_from(K), k_to(K), S) & !le_s(S, k_rs(K))
 }
 # a sender holds a session of a receiver and opens a transfer to an older session of that receiver
 unsat trace {
   owner_decide
   join
-  join
-  learn
-  learn
+  learn_host
   restart
   say_hello
   take_hello
-  greet_der
+  greet
   assert exists K, L, S. sent_g(K, L) & !bad(k_from(K)) & peer(k_from(K), k_to(K), S) & !le_s(S, k_rs(K))
 }
 # a device takes its own announcement
@@ -299,151 +429,220 @@ unsat trace {
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   say_hello
   host_list
   host_report
   assert exists H, N, M, B. host(l_epoch(B), H) & hrep_list(H, N, M, B)
 }
-# a device that moved to the next era takes the closing of the era it left
+# an uncaptured main host answers a session with a certified state that is not its last
 unsat trace {
   owner_decide
   join
+  learn_host
+  say_hello
+  host_list
+  host_list
+  host_report
+  assert exists D, N, M, B, H. hrep_list(D, N, M, B) & host(l_epoch(B), H) & !bad(H) & !le_l(ltop(l_epoch(B)), l_num(B))
+}
+# the main host certifies two states of one main state under one number
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  host_list
+  host_list
+  assert exists B1, B2. B1 != B2 & l_honest(B1) & l_honest(B2) & l_epoch(B1) = l_epoch(B2) & l_num(B1) = l_num(B2)
+}
+# after a restart a member takes a certified state numbered below the last one it took in its main state
+unsat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
   learn
-  owner_first
+  host_list
+  host_report
+  take_list
+  restart
+  say_hello
+  take_hello
+  compromise
+  adv_report
+  take_list
+  assert exists D, V. ever_l(D, V) & !le_l(V, held_l(D)) & !bad(D)
+}
+# a member holds a certified state of a main state other than the one it holds
+unsat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  owner_decide
+  learn_host
+  host_list
+  host_report
+  take_list
+  assert exists D. has_l(D) & !bad(D) & l_epoch(the_l(D)) != known(D)
+}
+# a device that moved to a later era takes the closing of the era it left
+unsat trace {
+  owner_decide
+  join
+  learn_host
   owner_hand
-  move
+  owner_decide
+  learn_host
   restart
   owner_close
-  learn
+  take_closing
   assert exists D, W. left(D, W) & closed_at(known(D)) & e_era(known(D)) = W
 }
-# a device that took the closing of its era moves to the next one
+# a device that took the closing of its era takes a main state of a later era
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   owner_close
-  learn
-  owner_first
+  take_closing
   owner_hand
-  move
-  assert exists D, E1, E2. moved(D, E1, E2) & ended(D)
+  owner_decide
+  learn_host
+  assert exists D, W1, W2. moved(D, W1, W2) & ended(D)
+}
+# a device moves to a later era with no record of a change of the owner key
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  assert exists D, W1, W2. moved(D, W1, W2)
 }
 # a device moves by a record that names another suite than the group's
 unsat trace {
+  owner_hand
   owner_decide
   join
-  learn
-  owner_first
-  owner_hand
-  move
-  assert exists D, E1, E2. moved(D, E1, E2) & hs(E1) != g_suite
+  learn_host
+  assert exists D, W1, W2. moved(D, W1, W2) & hs(W1) != g_suite
 }
-# a device moves and the main host, members or rights change with the move
+# a device passes an era without the record of that era
+unsat trace {
+  owner_hand
+  owner_decide
+  join
+  learn_host
+  assert exists D, W1, W2, W. moved(D, W1, W2) & le_a(W1, W) & W != W1 & W != W2 & le_a(W, W2)
+}
+# a device moves to an era that is not above its own
+unsat trace {
+  owner_hand
+  owner_decide
+  join
+  learn_host
+  assert exists D, W. left(D, W) & le_a(oera(D), W)
+}
+# an uncaptured device opens a transfer for a main state of a later era in a session it drew in the earlier era
 unsat trace {
   owner_decide
   join
-  learn
-  owner_first
+  learn_host
   owner_hand
-  move
-  assert exists D, E1, E2, D1, D2. moved(D, E1, E2) & (!(member(E1, D1) <-> member(E2, D1)) | !(host(E1, D1) <-> host(E2, D1)) | !(right(E1, D1, D2) <-> right(E2, D1, D2)))
-}
-# after the group moved, an uncaptured device accepts a greeting from a session drawn in the earlier era
-unsat trace {
   owner_decide
-  join
-  join
-  learn
-  learn
-  say_hello
-  take_hello
-  owner_first
-  owner_hand
-  move
+  learn_host
   restart
-  move
-  restart
-  greet_der
-  say_hello
-  take_hello
-  recv_g_der
-  assert exists K, L. acc_g(K, L) & !bad(k_from(K)) & s_era(k_from(K), k_ss(K)) != e_era(k_epoch(K))
+  greet
+  assert exists K, L. sent_g(K, L) & s_era(k_from(K), k_ss(K)) != e_era(k_epoch(K))
 }
-# a device that moved to the next era opens a transfer before it starts a new session
+# a device that moved to a later era opens a transfer before it starts a new session
 unsat trace {
   owner_decide
   join
-  learn
-  owner_first
+  learn_host
   owner_hand
-  move
-  greet_der
+  owner_decide
+  learn_host
+  greet
   assert exists K, L. sent_g(K, L) & pending(k_from(K))
 }
-# a device that moved to the next era accepts a greeting made for a main state of the era it left
+# a device that moved to a later era accepts a greeting made for a main state of the era it left
 unsat trace {
   owner_decide
   join
-  join
-  learn
-  learn
-  say_hello
+  learn_host
+  compromise
+  adv_hello
   take_hello
-  greet_der
-  owner_first
+  adv_send_g
   owner_hand
-  move
+  owner_decide
+  learn_host
   restart
   take_hello
-  recv_g_der
+  recv_g
   assert exists K, L. acc_g(K, L) & left(k_to(K), e_era(k_epoch(K)))
 }
-# a device moves and is captured before it starts a new session; a greeting it never sent is accepted in the session it was in
+# a device moves and is captured before it starts a new session; a greeting it never sent is accepted in the
+#   session it was in
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
+  learn_host
+  host_list
+  say_hello
   say_hello
   take_hello
-  owner_first
+  host_report
+  learn
   owner_hand
-  move
+  owner_decide
+  learn_host
   compromise
   adv_send_g
-  recv_g_der
+  recv_g
   assert exists K, L. acc_g(K, L) & !sent_g(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K))
 }
-# a main host moves and is captured before it starts a new session; a report made in the session it was in is taken
+# a main host moves and is captured before it starts a new session; a report it did not make in the session it
+#   was in is taken
 unsat trace {
   owner_decide
   join
   join
-  learn
-  learn
+  learn_host
+  host_list
   say_hello
-  owner_first
-  owner_hand
-  move
-  restart
+  say_hello
   take_hello
-  move
+  host_report
+  learn
+  owner_hand
+  owner_decide
+  learn_host
   compromise
   adv_list
   adv_report
   take_list
-  assert exists D, H, V. ever_l(D, V) & host(known(D), H) & pending(H) & peer(D, H, boot(H))
+  assert exists D, H. has_l(D) & host(known(D), H) & pending(H) & peer(D, H, boot(H)) & !hrep_list(D, boot(D), boot(H), the_l(D))
 }
 # a device that took the closing of its group announces its session
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   owner_close
-  learn
+  take_closing
   say_hello
   assert exists D. closed_at(known(D)) & !bad(D) & hello(D, boot(D))
 }
@@ -451,9 +650,9 @@ unsat trace {
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   owner_close
-  learn
+  take_closing
   say_hello
   take_hello
   assert exists D, F, S. closed_at(known(D)) & !bad(D) & adopted(D, F, S)
@@ -462,6 +661,13 @@ unsat trace {
 unsat trace {
   owner_decide
   join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
   learn
   introduce
   assert exists D, H, E. intro(D, H, E) & !host(E, H)
@@ -470,20 +676,20 @@ unsat trace {
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   owner_close
-  learn
+  take_closing
   introduce
   assert exists D, H, E. intro(D, H, E) & closed_at(E)
 }
-# a device that moved to the next era introduces a new device into the era it left
+# a device that moved to a later era introduces a new device into the era it left
 unsat trace {
   owner_decide
   join
-  learn
-  owner_first
+  learn_host
   owner_hand
-  move
+  owner_decide
+  learn_host
   restart
   introduce
   assert exists D, H, E, W. intro(D, H, E) & left(H, W) & e_era(E) = W
@@ -493,43 +699,10 @@ unsat trace {
   owner_decide
   owner_decide
   join
-  learn
+  learn_host
   introduce
-  learn
+  learn_host
   assert exists D, H, E. intro(D, H, E) & known(D) != zero & !le_e(E, known(D))
-}
-# a device moves over an era: to an era that is not the next after its own
-unsat trace {
-  owner_decide
-  join
-  learn
-  owner_first
-  owner_hand
-  move
-  assert exists D, E1, E2, W. moved(D, E1, E2) & !le_a(W, e_era(E1)) & !le_a(e_era(E2), W)
-}
-# a device moves to an era that is not above its own
-unsat trace {
-  owner_decide
-  join
-  learn
-  owner_first
-  owner_hand
-  move
-  assert exists D, W. left(D, W) & le_a(oera(D), W)
-}
-# an uncaptured main host answers a session with a list that is not its last
-unsat trace {
-  owner_decide
-  join
-  join
-  learn
-  learn
-  say_hello
-  host_list
-  host_list
-  host_report
-  assert exists D, N, M, B, H. hrep_list(D, N, M, B) & host(l_epoch(B), H) & !bad(H) & !le_l(ltop(l_epoch(B)), l_num(B))
 }
 # a device that holds evidence that the key of a device is copied takes an announcement of that device
 unsat trace {
@@ -540,36 +713,38 @@ unsat trace {
   take_hello
   assert exists D, F, S. copied(D, F) & peer(D, F, S)
 }
-# a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts a greeting from that device
+# a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts
+#   a greeting from that device
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   compromise
   adv_hello
   take_hello
   adv_evidence
-  take_evidence
+  host_evidence
   adv_send_g
-  recv_g_der
+  recv_g
   assert exists K, L. acc_g(K, L) & copied(k_to(K), k_from(K))
 }
 # a device that holds evidence that the key of a device is copied opens a transfer to that device
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   compromise
   adv_evidence
-  take_evidence
-  greet_der
+  host_evidence
+  greet
   assert exists K, L. sent_g(K, L) & copied(k_from(K), k_to(K))
 }
-# the main host holds evidence that the key of a device is copied and answers a session of that device with a report
+# the main host holds evidence that the key of a device is copied and answers a session of that device with a
+#   report
 unsat trace {
   owner_decide
   join
-  learn
+  learn_host
   compromise
   adv_hello
   adv_evidence
@@ -577,11 +752,11 @@ unsat trace {
   host_report
   assert exists D, N, M, B, H. hrep_list(D, N, M, B) & host(l_epoch(B), H) & copied(H, D)
 }
-# a captured main host signs a list that names an uncaptured device as one whose key is copied; a device takes the list and refuses that device
+# a captured main host certifies a state that names an uncaptured device as one whose key is copied; a device
+#   takes it and refuses that device
 unsat trace {
   owner_decide
   join
-  learn
   say_hello
   adv_hello
   take_hello
@@ -589,6 +764,6 @@ unsat trace {
   adv_evidence
   adv_list
   adv_report
-  take_list
+  learn
   assert exists D, F. copied(D, F) & !bad(F)
 }

@@ -3,56 +3,14 @@
 # state where the named proved property is false. It must be found on the variant and be absent on the model.
 # The line before a run is "# <removal> <property>".
 
-# restart__u_sknown fresh_star
-sat trace {
-  owner_decide
-  join
-  join
-  learn
-  learn
-  host_star
-  say_hello
-  say_hello
-  take_hello
-  host_list
-  host_report
-  take_list
-  restart
-  assert exists D, S, H. sknown(D, S) & !bad(D) & D != H & host(known(D), H) & !bad(H) & !hrep_dec(D, boot(D), S)
-}
-
-# restart__u_conf recv_no_star_rollback
-sat trace {
-  owner_decide
-  join
-  join
-  learn
-  learn
-  host_star
-  say_hello
-  say_hello
-  take_hello
-  host_list
-  host_report
-  take_list
-  restart
-  compromise
-  adv_send_g
-  adv_hello
-  take_hello
-  recv_g_der
-  assert roll_r
-}
-
 # take_hello__g2 announced_first
 sat trace {
   owner_decide
   join
-  join
-  learn
-  learn
-  greet_der
+  learn_host
+  compromise
+  adv_send_g
   take_hello
-  recv_g_der
+  recv_g
   assert exists K, L. acc_g(K, L) & !hello(k_from(K), k_ss(K))
 }

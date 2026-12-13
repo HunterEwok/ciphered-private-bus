@@ -80,8 +80,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    the lemma then says so.
 3. **Variants.** The header of `keys.spthy` lists variants of the model with one defect each and
    the lemma each must falsify; the prover must find the counterexample. A variant is searched in
-   a small world, stated in the model: two devices, one session of each, and no more moves of the
-   adversary than the counterexample needs. A run of the small world is a run of the variant, so
+   a small world, stated in the model: two devices, one session of each, no more moves of the
+   adversary than the counterexample needs, and one era where the defect has nothing to do with a
+   change of the owner key. A run of the small world is a run of the variant, so
    the counterexample stands. Every lemma that states a property is named by at least one variant,
    so no lemma holds for a reason other than the rule it is there for.
 4. **Rules bound twice.** Where a rule has a second line behind it, the header lists the variants

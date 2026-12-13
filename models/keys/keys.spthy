@@ -421,7 +421,9 @@ restriction NamedGroup:
 // about the introduction has one invitation and no group exchange. Most variants have, besides, one
 // owner whose key is not revealed and members that are devices; a variant keeps the capture of a
 // persistent key or of a session, the leak of an invitation and an invitation that leaves a name
-// out only where its counterexample needs it.
+// out only where its counterexample needs it. A variant whose defect has nothing to do with a change
+// of the owner key is searched in one era: no device moves, and no first main state of a later era
+// is approved or learned.
 #ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED | ERA_UNSIGNED | CHANGE_UNSIGNED | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
@@ -467,6 +469,13 @@ restriction OneInvitation:
   "All i1 H1 f1 N1 g1 q1 O1 i2 H2 f2 N2 g2 q2 O2 #x #y. Invited(i1, H1, f1, N1, g1, q1, O1) @ x & Invited(i2, H2, f2, N2, g2, q2, O2) @ y ==> #x = #y"
 restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
+#endif
+
+#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | INTRO_NO_BINDER | INTRO_TAG_ONLY | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE
+restriction OneEra:
+  "not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
+   & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
+   & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
 #endif
 
 /* ------------------------------------------------------- owner and devices */

@@ -483,12 +483,14 @@ transition join(d: dev)
   modifies bound
   new(bound(D)) <-> bound(D) | D = d
 
-# An uncaptured main host introduces a new device: only the main host of the main state it holds, which is no
-# closing, and not between its move and its new session. The new device learns the group of the era the main host
-# holds and keeps the number of the main state it is shown: it accepts no earlier one (`learn`).
+# An uncaptured main host introduces a new device: only the main host of the main state it holds, and not between
+# its move and its new session. A main state that has a main host is issued and is no closing (`aux_host_issued`,
+# `closed_empty`), so a device that holds no main state, or the closing of its group, introduces no device. The new
+# device learns the group of the era the main host holds and keeps the number of the main state it is shown: it
+# accepts no earlier one (`learn`).
 transition introduce(h: dev, d: dev)
   modifies bound, shown, intro, acted
-  !bad(h) & host(known(h), h) & known(h) != zero & !closed_at(known(h)) & !bound(d) & oera(d) = oera(h) &
+  !bad(h) & host(known(h), h) & !bound(d) & oera(d) = oera(h) &
   (new(bound(D)) <-> bound(D) | D = d) &
   (new(shown(D)) = if D = d then known(h) else shown(D)) &
   (new(intro(D, H, E)) <-> intro(D, H, E) | D = d & H = h & E = known(h)) &

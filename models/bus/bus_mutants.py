@@ -46,8 +46,7 @@ MUTS = {
   'first_late': ('first_is_first', [("  is_first(f) & (forall E. issued(E) -> e_era(E) != e_era(f)) &", "  is_first(f) &", 1)]),
   'main_star_part': ('main_star_all', [("  (new(member(e, D)) & D != h -> new(right(e, h, D))) &\n", "", 1)]),
   # the introduction of a new device
-  'intro_any_member': ('intro_by_host', [("  !bad(h) & host(known(h), h) & known(h) != zero &", "  !bad(h) & known(h) != zero &", 1)]),
-  'closed_host_introduces': ('intro_by_host', [(" & known(h) != zero & !closed_at(known(h)) & !bound(d) &", " & known(h) != zero & !bound(d) &", 1)]),
+  'intro_any_member': ('intro_by_host', [("  !bad(h) & host(known(h), h) & !bound(d) &", "  !bad(h) & !bound(d) &", 1)]),
   'intro_other_era': ('shown_by_intro', [(" & !bound(d) & oera(d) = oera(h) &", " & !bound(d) &", 1)]),
   'shown_forgotten': ('shown_kept', [(" &\n  le_e(shown(d), e)\n", "\n", 1)]),
   # star decisions

@@ -128,8 +128,10 @@
  *    model.
  *  - A device that sees two announcements of one device with one start number and two session
  *    keys keeps both and tells its application, and that device stops until the owner introduces
- *    it again with a new key: these reactions are left to the state model; here the lemma
- *    copied_key_evidence shows that the sign is never seen without a capture.
+ *    it again with a new key. These reactions are in neither model: they follow a capture, and
+ *    every property of both models is stated for a device that is not captured, so a model of
+ *    them would only repeat the rule. They are rules of the specification, checked by tests.
+ *    Here the lemma copied_key_evidence shows that the sign is never seen without a capture.
  *  - A ciphertext made for a session key opens to its secret with that key and to nothing else.
  *  - `Found`: the device on which the owner creates the group learns the owner's key directly;
  *    that step is trusted.

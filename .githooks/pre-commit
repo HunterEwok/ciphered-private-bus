@@ -3,4 +3,5 @@
 # Copyright (C) 2026 HunterEwok
 
 python3 .github/scripts/check_hygiene.py --pre-commit || exit 1
-exec python3 .github/scripts/check_format.py
+python3 .github/scripts/check_format.py || exit 1
+exec python3 .github/scripts/check_front_page.py

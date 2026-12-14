@@ -48,9 +48,9 @@ def path_errors(path: str) -> list[str]:
 class TextTests(unittest.TestCase):
     def test_clean_text_passes(self) -> None:
         for text in [
-            "Add frame header parser",
+            "Add packet header parser",
             "The cursor position is advanced by the frame length.",
-            "Replay protection uses a monotonic counter \u2014 see \u00a73.",
+            "A packet takes a sequence number \u2014 see \u00a73.",
             "The Gemini protocol is unrelated.",
         ]:
             self.assertEqual(text_errors(text), [], text)
@@ -269,6 +269,24 @@ class TerminologyTests(unittest.TestCase):
             "The decision is recorded in the membership log.",
             "Each decision carries a number.",
             "Section 3 describes the decision procedure.",
+        ]:
+            self.assertEqual(term_errors(text), [], text)
+
+    def test_earlier_draft_words_fail(self) -> None:
+        for text in [
+            "Decentralized access arbitration without a broker.",
+            "Root recovery without a central authority.",
+            "Replay-protected command dispatch.",
+            "Post-quantum E2EE.",
+        ]:
+            errors = term_errors(text)
+            self.assertNotEqual(errors, [], text)
+            self.assertTrue(all("CPB.EarlierDraft" in e for e in errors), errors)
+
+    def test_glossary_words_pass(self) -> None:
+        for text in [
+            "The host suspends a group member; the owner key update begins a new epoch.",
+            "Section 3 defines the message framing and Section 9.1 the packet framing.",
         ]:
             self.assertEqual(term_errors(text), [], text)
 

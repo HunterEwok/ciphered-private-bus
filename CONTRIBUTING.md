@@ -51,7 +51,9 @@ The rest of this file records the conventions the maintainer follows.
   cargo clippy --workspace --all-targets -- -D warnings
   cargo test --workspace
   cargo deny check            # requires `cargo install cargo-deny`
-  python3 -m unittest discover -s .github/scripts
+  python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+  python3 .github/scripts/check_format.py
+  python3 .github/scripts/check_front_page.py
   ```
 
 ## Conventions
@@ -79,13 +81,23 @@ The rest of this file records the conventions the maintainer follows.
   the rules and how to add a term are in [`.github/vale/`](.github/vale/README.md). Run
   `vale <file>` to check one file.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests.
-- **Commit messages.** Short summary line in the imperative mood (e.g., `"Add frame header
+- **Commit messages.** Short summary line in the imperative mood (e.g., `"Add packet header
   parser"`), followed by a blank line and details if needed.
 - **Changelog.** User-visible or protocol-visible changes go into
   [CHANGELOG.md](CHANGELOG.md) under *Unreleased*.
 - **Rust code.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
-  `cargo test` must pass. New protocol/crypto logic must include unit tests and, where
-  applicable, deterministic test vectors in `testdata/`.
-- **Specification sync.** Any change to framing, addressing, arbitration, replay
-  protection, cryptography, or root recovery must update the formal specification in
-  `docs/` in the same pull request.
+  `cargo test` must pass. New protocol or cryptographic code must include unit tests and,
+  where applicable, deterministic test vectors.
+- **Specification sync.** Any change to how the bus handles the group state, sessions,
+  bootstrapping, packets and their keys, or the encoding of messages must update the
+  specification in `docs/spec/` and, where they cover it, the models in `models/` in the same
+  pull request.
+- <a id="code-style"></a>**Code style.** Code is written for people to read, in every
+  language of the repository and in the structures of the specification:
+  - **No bare numbers.** A number that means something has a name: a constant, an enumeration
+    value or a named number of the specification (for example `max_payload_length`, not
+    `1024`). Plain counting values such as 0, 1 and 2, and the widths of the notation such as
+    `2^16-1`, need no name.
+  - **Meaningful names.** Functions, variables, types and files are named by what they are or
+    do, in whole words of the field. A name is usually at most 64 characters; shorter is
+    better while it stays clear.

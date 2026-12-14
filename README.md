@@ -2,28 +2,53 @@
 
 [![REUSE status](https://api.reuse.software/badge/github.com/HunterEwok/ciphered-private-bus)](https://api.reuse.software/info/github.com/HunterEwok/ciphered-private-bus)
 
-**Formal specification and reference implementation of a cryptographically isolated logical communication bus.**
+**Ciphered Private Bus** (**CPB**) is a specification of a secure logical bus for the devices of
+one group owner, with formal models of the bus and of its keys and messages.
 
-> **Status: early development.** The specification and Rust reference implementation are
-> under active design.
+## The bus
 
-Ciphered Private Bus (**CPB**) defines a transport-independent logical communication bus with:
+<!-- from docs/spec/goals.md: Purpose and Scope -->
+The bus connects the devices of a single group owner in a private group over any transport and any network. Group members exchange data directly under permissions the group owner approves. The bus trusts neither the network nor intermediaries.
 
-- **Uniform framing** — canonical wire framing independent of the underlying carrier.
-- **Endpoint addressing** — cryptographic endpoint identities and deterministic routing.
-- **Decentralized access arbitration** — membership and authorization without a central broker.
-- **Replay-protected command dispatch** — monotonic / causal replay protection for commands.
-- **Post-quantum end-to-end encryption** — hybrid post-quantum confidentiality and authentication.
-- **Root recovery without a central authority** — verifiable recovery of root authority without trusted third parties.
+The specification aims to let devices from different manufacturers and ecosystems work together in the same group when implemented from the specification alone.
+
+The specification describes how the bus handles the group and its permissions, sessions, transfers and their protection, and bootstrapping a new device for the group. Its scope excludes the transport below the bus and the applications above it.
+<!-- end -->
+
+<!-- from docs/spec/goals.md: Bus Properties -->
+These five properties follow from the bus topology.
+
+1. Data goes directly from sender to receiver because there is no intermediary in the data path.
+2. Data exchange has no single point of failure because a group member's failure does not disrupt transfers for which it is neither sender nor receiver, and because data exchange continues in current sessions while the host is unavailable.
+3. Compromising one group member exposes only its own links.
+4. A permission is one-way, so permission to send does not grant permission to send in response.
+5. Removing a group member does not require the remaining group members to exchange keys again.
+<!-- end -->
+
+The text above is quoted from the [goals](docs/spec/goals.md) of the bus.
+
+## Status
+
+The specification is being written and has no release. Its documents are drafts of
+specification version 1.0.0:
+
+- [Goals](docs/spec/goals.md): what the bus does and does not do, the attacker and the assumptions.
+- [Glossary](docs/spec/glossary.md): the terms of the specification.
+- [Message format](docs/spec/format.md): the bytes of every message, the cipher suites, the key
+  derivation and the registries; [format-schema.json](docs/spec/format-schema.json) is built from
+  it.
+
+The [models](models/README.md) of the bus and of its keys and messages are checked by the
+commands listed there. The reference implementation in Rust has no code yet.
 
 ## Repository layout
 
 | Path | Contents | License |
 |---|---|---|
-| `docs/` | Specification and documentation | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
-| `models/` | Formal models of the bus and their checks | [MPL-2.0](LICENSE) |
-| `testdata/` | Interoperability and conformance test vectors | [MPL-2.0](LICENSE) |
-| `crates/` | Rust reference implementation (Cargo workspace) | [MPL-2.0](LICENSE) |
+| `docs/spec/` | Goals, glossary and message format of the bus | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| `models/` | Formal models of the bus and of its keys and messages, and their checks | [MPL-2.0](LICENSE) |
+| `crates/` | Rust reference implementation (Cargo workspace), not yet written | [MPL-2.0](LICENSE) |
+| `.github/` | Checks run in CI and in the Git hooks | [MPL-2.0](LICENSE) |
 
 ## Contributing
 
@@ -36,11 +61,12 @@ accepted: the repository is written by its maintainer alone. See
 Do not report security vulnerabilities in public issues. See [SECURITY.md](SECURITY.md) for
 private reporting instructions.
 
-## License and brand
+## License, brand and citation
 
-- **Code, tooling, and test vectors:** [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`).
-- **Protocol specification and documentation (`docs/`):** [Creative Commons Attribution 4.0 International](LICENSES/CC-BY-4.0.txt) (`CC-BY-4.0`).
+- **Code, models and tooling:** [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`).
+- **Specification and documentation (`docs/`):** [Creative Commons Attribution 4.0 International](LICENSES/CC-BY-4.0.txt) (`CC-BY-4.0`).
 - **Name and official releases:** see [BRAND.md](BRAND.md) for trademark, naming, and
   compatibility rules.
+- **Citation:** [CITATION.cff](CITATION.cff).
 
 Every file's license and copyright is machine-readable via [REUSE.toml](REUSE.toml).

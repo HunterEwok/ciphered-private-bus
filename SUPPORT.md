@@ -4,7 +4,7 @@ Ciphered Private Bus is maintained in the open without paid support.
 
 ## Look first
 
-- Check the specification and documentation in `docs/` (once published).
+- Check the specification in [`docs/spec/`](docs/spec/) and the models in [`models/`](models/).
 - Search existing [issues](https://github.com/HunterEwok/ciphered-private-bus/issues?q=is%3Aissue),
   open and closed: your question or issue may already be answered.
 

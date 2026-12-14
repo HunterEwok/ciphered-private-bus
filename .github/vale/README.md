@@ -9,6 +9,8 @@ is [`.vale.ini`](../../.vale.ini) and the check runs from
 checked against their own rules.
 
 - `CPB/InternalRecords.yml`: references to numbered records kept outside the repository.
+- `CPB/EarlierDraft.yml`: words of an earlier draft of the specification (such as "access
+  arbitration" or "root recovery"), which the goals and the glossary no longer use.
 - `CPB/Terms.yml`: names that are not terms of the field, each
   with the established term that replaces it and the source of that term:
 

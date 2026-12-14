@@ -151,12 +151,15 @@
 # 5.3.1). Who brings the evidence does not matter (a revocation is valid when it is signed with the key itself: RFC
 # 8555, 7.6). The host certifies its group state anew in the step in which it takes the evidence, as it does
 # with a suspension; a certified group state names every member of its group state of whose key the host holds such
-# evidence, and carries no evidence: the host sends each member, in packets of their own, the evidence about the
-# devices that member may exchange packets with, and a device keeps only evidence it has checked itself, so a
+# evidence; the host sends each member, in packets of their own, the evidence about the devices that member may
+# exchange packets with (`host_send_evidence`), and a device keeps only evidence it has checked itself, so a
 # captured host makes no device refuse an uncaptured one for good. A device takes evidence, whoever brings it, and
-# keeps it, only of a key whose line it holds (10); while it holds a certified group state it takes no announcement
-# of a device that state names, and when it takes one it drops the session it holds of such a device, as with a
-# suspension, until a later certified group state no longer names it. A device that holds such
+# keeps it, only of a key whose line it holds (10). The model reads the packets of evidence that come with a state
+# packet in the step that takes it (`learn`, `take_cstate`), and the ones that come later in `take_evidence`. While
+# a device holds a certified group state it takes no announcement of a device that state names with real evidence,
+# and when it takes one it drops the session it holds of such a device. The bus has the device refuse a device the
+# certified group state names also before its evidence arrives, as with a suspension, until a later certified
+# group state no longer names it; the model leaves that refusal out, which lets the device do more. A device that holds such
 # evidence of its own key stops: it
 # announces no session and takes no announcement, sends and accepts no packet and no state packet, takes no group state
 # and no evidence, joins no group and is bootstrapped to none, forgets nothing, and as the host certifies no state,
@@ -434,7 +437,7 @@ definition ready(d: dev) = host(known(d), d) | has_l(d)
 # otherwise a session not below the one it holds of t
 definition may_name(d: dev, t: dev, x: sess) = !copied(d, t) & (forall S. peer(d, t, S) -> le_s(S, x))
 # certified group state l carries evidence that the key of f is copied, and the evidence is real: the device that takes l checks it
-definition shows(l: cstate, f: dev) = l_copied(l, f)
+definition shows(l: cstate, f: dev) = l_copied(l, f) & evidence(f)
 # a device that holds epoch a may take a group state of epoch b: b is a itself, or a later epoch, and then every epoch from a
 # up to b, b not counted, has its owner key update record, which names the suite of the group
 definition chained(a: epoch, b: epoch) =
@@ -640,7 +643,7 @@ transition bootstrap(h: dev, d: dev)
 
 # A device accepts a newer group state as the host of that state certified it: in a state packet made for its session
 # and taken from the session of that host it holds. Everything of the old state is dropped. The device holds
-# the certified group state from then on, and drops the sessions of the devices it names, as in `take_cstate`. A group state that has a
+# the certified group state from then on, and takes the evidence that comes with it, as in `take_cstate`. A group state that has a
 # host is issued and is no group closure (`aux_host_issued`, `closed_empty`). The state is of the epoch the device
 # holds, or of a later one: then the state packet carries the owner key update record of every epoch from
 # the one the device holds up to that one, each naming the suite of the group. The device then holds the later epoch
@@ -648,7 +651,7 @@ transition bootstrap(h: dev, d: dev)
 # the closure of its epoch takes no group state again: every group state of that epoch is below the group closure, and the
 # device takes none of a later epoch. A device that was bootstrapped takes no state earlier than the one it was shown.
 transition learn(d: dev, m: sess, l: cstate)
-  modifies known, max_known, has_l, the_l, held_l, ever_l, next_t, mine, open, seen, threshold_t, old_peer, peer, from_copied, acted, oepoch, left, moved, pending, gone, own_used, after_no_update
+  modifies known, max_known, has_l, the_l, held_l, ever_l, next_t, mine, open, seen, threshold_t, old_peer, copied, peer, from_copied, acted, oepoch, left, moved, pending, gone, own_used, ever_copied, after_no_update
   !le_g(l_gstate(l), known(d)) & bound(d) & chained(oepoch(d), g_epoch(l_gstate(l))) & !closed_at(known(d)) &
   (new(oepoch(D)) = if D = d then g_epoch(l_gstate(l)) else oepoch(D)) &
   (new(left(D, W)) <-> left(D, W) | D = d & W = oepoch(d) & g_epoch(l_gstate(l)) != oepoch(d)) &
@@ -665,6 +668,8 @@ transition learn(d: dev, m: sess, l: cstate)
   (new(the_l(D)) = if D = d then l else the_l(D)) &
   (new(held_l(D)) = if D = d then l_num(l) else held_l(D)) &
   (new(ever_l(D, V)) <-> ever_l(D, V) & D != d | D = d & V = l_num(l)) &
+  (new(copied(D, F)) <-> copied(D, F) | D = d & shows(l, F) & (F = d | host(l_gstate(l), F) | has_peer(d, F))) &
+  (new(ever_copied(D, F)) <-> ever_copied(D, F) | D = d & shows(l, F) & (F = d | host(l_gstate(l), F) | has_peer(d, F))) &
   (new(peer(D, F, X)) <-> peer(D, F, X) & !(D = d & shows(l, F))) &
   (new(next_t(D)) = if D = d then zero_t else next_t(D)) &
   (new(mine(K, L)) <-> mine(K, L) & k_from(K) != d) &
@@ -1026,10 +1031,11 @@ transition adv_send_state(h: dev, d: dev, n: sess, m: sess, l: cstate)
 
 # A device accepts a state packet of the host made for its current session, from the session of the host it
 # holds, with a certified group state of its current group state numbered not below the last one it accepted in that
-# state. From then on it holds this certified group state, and with it the suspensions in force, and drops the
-# sessions it holds of the devices the certified group state names as copied; their evidence comes apart (`take_evidence`).
+# state. From then on it holds this certified group state, and with it the suspensions in force. The device checks the
+# evidence the host sends with it, about the devices the certified group state names, and takes what is real of a key
+# whose line it holds, as in `take_evidence`.
 transition take_cstate(d: dev, m: sess, l: cstate)
-  modifies has_l, the_l, held_l, ever_l, old_peer, peer, open, from_copied, acted, own_used, after_no_update
+  modifies has_l, the_l, held_l, ever_l, old_peer, copied, peer, open, from_copied, acted, own_used, ever_copied, after_no_update
   state_packet(d, boot(d), m, l) & l_gstate(l) = known(d) & le_l(held_l(d), l_num(l)) &
   (exists H. host(known(d), H) & peer(d, H, m)) &
   (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))) &
@@ -1038,6 +1044,8 @@ transition take_cstate(d: dev, m: sess, l: cstate)
   (new(held_l(D)) = if D = d then l_num(l) else held_l(D)) &
   (new(ever_l(D, V)) <-> ever_l(D, V) | D = d & V = l_num(l)) &
   (new(from_copied) <-> from_copied | (exists H. host(known(d), H) & copied(d, H))) &
+  (new(copied(D, F)) <-> copied(D, F) | D = d & shows(l, F) & (F = d | host(known(d), F) | has_peer(d, F))) &
+  (new(ever_copied(D, F)) <-> ever_copied(D, F) | D = d & shows(l, F) & (F = d | host(known(d), F) | has_peer(d, F))) &
   (new(peer(D, F, X)) <-> peer(D, F, X) & !(D = d & shows(l, F))) &
   (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & shows(l, k_from(K)))) &
   !copied(d, d) &

@@ -22,7 +22,8 @@ NAME = "definition may_name(d: dev, t: dev, x: sess) = !copied(d, t) & (forall S
 NAMES = "  (forall F. l_copied(l, F) <-> copied(h, F) & member(known(h), F)) &\n"
 HOLDS = "  (forall R. l_susp(l, R) <-> susp(known(h), R)) &\n"
 RESTART = "  modifies boot, used_s, s_epoch, has_l, next_t, mine, open, seen, threshold_t, gone, peer, has_peer, adopted, pending, base_l\n"
-TAKE_LIST = "transition take_cstate(d: dev, m: sess, l: cstate)\n  modifies has_l, the_l, held_l, ever_l, old_peer, peer, open, from_copied, acted, own_used, after_no_update\n  state_packet(d, boot(d), m, l) &"
+SHOWS = "definition shows(l: cstate, f: dev) = l_copied(l, f) & evidence(f)\n"
+TAKE_LIST = "transition take_cstate(d: dev, m: sess, l: cstate)\n  modifies has_l, the_l, held_l, ever_l, old_peer, copied, peer, open, from_copied, acted, own_used, ever_copied, after_no_update\n  state_packet(d, boot(d), m, l) &"
 RECV = "  net_setup(k, len) & k_gstate(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n"
 ADV = "  (bad(k_from(k)) & !gone(k_from(k), k_ss(k)) | bad(k_to(k))) & "
 ADV_OLD = "  (bad(k_from(k)) | bad(k_to(k))) & "
@@ -36,7 +37,7 @@ MUTS = {
   'close_any_number': ('closed_is_last closed_empty', [("  is_top(e) &\n  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", "  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", 1)]),
   'decide_top': ('top_is_closure', [("  e != zero & !is_top(e) & (forall E.", "  e != zero & (forall E.", 1)]),
   # the epochs of the owner keys
-  'epoch_unwritten': ('held_epoch', [("old_peer, peer, from_copied, acted, oepoch, left, moved, pending, gone, own_used, after_no_update\n", "old_peer, peer, from_copied, acted, left, moved, pending, gone, own_used, after_no_update\n", 1),
+  'epoch_unwritten': ('held_epoch', [("copied, peer, from_copied, acted, oepoch, left, moved, pending, gone, own_used, ever_copied, after_no_update\n", "copied, peer, from_copied, acted, left, moved, pending, gone, own_used, ever_copied, after_no_update\n", 1),
                                  ("  (new(oepoch(D)) = if D = d then g_epoch(l_gstate(l)) else oepoch(D)) &\n", "", 1)]),
   'no_record': ('move_by_record epoch_by_epoch', [(CHAINED, "  le_e(a, b)\n", 1)]),
   'any_suite': ('move_by_record epoch_by_epoch', [(CHAINED, CHAINED.replace(" & upd_suite(W) = g_suite", ""), 1)]),
@@ -128,7 +129,8 @@ MUTS = {
   # the one session of a receiver
   'to_older_session': ('receiver_session', [(NAME, "definition may_name(d: dev, t: dev, x: sess) = !copied(d, t)\n", 1)]),
   # a copied key
-  'evidence_unchecked': ('copied_only_captured blocked_on_evidence', [("  evidence(f) & !host(known(d), d) &\n  (f = d", "  !host(known(d), d) &\n  (f = d", 1)]),
+  'evidence_unchecked': ('copied_only_captured blocked_on_evidence', [(SHOWS, "definition shows(l: cstate, f: dev) = l_copied(l, f)\n", 1)]),
+  'evidence_taken_unchecked': ('copied_only_captured blocked_on_evidence', [("  evidence(f) & !host(known(d), d) &\n  (f = d", "  !host(known(d), d) &\n  (f = d", 1)]),
   # a device takes evidence of a key whose line it does not hold; the host sends evidence it does not hold, being
   # no host, or to a member that may not exchange packets with that device
   'evidence_any_key': ('evidence_about_held', [("  (f = d | host(known(d), f) | has_peer(d, f)) &\n  (new(ev_other)", "  (new(ev_other)", 1)]),

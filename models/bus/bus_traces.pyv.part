@@ -674,8 +674,8 @@ sat trace {
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !host(known(D), D) & !bad(D) & !member(E, D)
 }
 # evidence that the key of a member is copied appears; the host takes it and certifies a state that names
-#   the member; a device that holds a session of that member takes that state as its first and then the
-#   evidence
+#   the member; a device that holds a session of that member takes that state as its first and holds the
+#   evidence too
 sat trace {
   owner_decide
   bind
@@ -691,12 +691,10 @@ sat trace {
   take_announce
   host_send_state
   learn
-  take_evidence
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F)
 }
 # a member holds a certified group state and a session of another member; evidence that the key of that member
-#   is copied appears, the host takes it, and the member takes the certified group state that names it and then
-#   the evidence
+#   is copied appears, the host takes it, and the member takes the certified group state that names it
 sat trace {
   owner_decide
   bind
@@ -715,7 +713,6 @@ sat trace {
   host_evidence
   host_send_state
   take_cstate
-  take_evidence
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F) & ever_l(D, held_l(D)) & member(known(D), D)
 }
 # a device holds a session of another device; evidence that the key of that device is copied appears, and the
@@ -998,7 +995,7 @@ sat trace {
   assert exists D, F, K, L, K2, L2. copied(D, F) & acc_setup(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_gstate(K), k_from(K)) & !bad(D)
 }
 # the host takes evidence that the key of a member is copied and certifies a state that names it; the member
-#   takes that state in a state packet and then the evidence about itself
+#   takes that state in a state packet and with it the evidence about itself
 sat trace {
   owner_decide
   bind
@@ -1012,7 +1009,6 @@ sat trace {
   host_evidence
   adv_send_state
   learn
-  take_evidence
   assert exists D. copied(D, D) & has_l(D) & l_copied(the_l(D), D) & l_honest(the_l(D))
 }
 # the group owner approves in advance a second group state with another host; the first host is lost, and a

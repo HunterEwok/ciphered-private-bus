@@ -18,8 +18,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 
 - The group owner has a signing key and chooses the cipher suite of its group. An epoch is the time
   of one owner key; the group of one epoch is named by the public half of the owner key together
-  with the number of the epoch (the structure Group of the format), and every approval of the group
-  owner names both. A device has a persistent signing key. At every
+  with the number of the epoch and the hash of the next owner key, which the group owner keeps apart
+  (the structure Group of the format), and every approval of the group owner names the group. A device has a persistent signing key. At every
   start it takes a session key pair of a key encapsulation mechanism, kept in volatile memory only,
   and a boot count it has never used.
 - The group owner signs a group state as the root of a hash tree, with the number and the host of the
@@ -60,21 +60,26 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   group state one entry at a time, each entry signed with the group state and the number; which one
   is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
   cannot bring it to its epoch (update unavailable).
-- An owner key update. The owner key of an epoch signs the record of the update, which names the
-  new owner key and its cipher suite and nothing else: no host and no members; the new owner key
-  approves the group states of the next epoch as any owner key does. The new owner key confirms, in the next epoch, the group it takes. The device that a group
-  state of the next epoch names as host takes the record and the confirmation from the group owner, with
-  the signed root of that state; a member takes them from a message of the host of a group state
-  of its group, or from anybody, with a group state of the next epoch (below). A device checks both signatures, that the record names its cipher suite and that the
-  confirmation names its group, and moves to the group of the next epoch with the same persistent
-  key; it is not bootstrapped again. The order of the epochs, and that a device takes nothing of an
-  earlier epoch, are in `../bus/bus.pyv`.
+- An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). The record of the
+  update names the group it leaves, the new owner key with its cipher suite and the new epoch, and the
+  hash of the owner key after it, and nothing else: no host and no members. It is signed with the new
+  owner key, the next owner key of the group it leaves, which shows itself in it; the owner key of the
+  epoch left signs nothing of it, so its loss or theft neither moves the group nor closes it. The new
+  owner key approves the group states of the next epoch as any owner key does. The device that a
+  group state of the next epoch names as host takes the record from the group owner, with the signed
+  root of that state; a member takes it from a message of the host of a group state of its group, or
+  from anybody, with a group state of the next epoch (below). A device checks the signature, that the
+  key that signed is the one whose hash its group holds, and that the record names its group and its
+  cipher suite, and moves to the group of the next epoch with the same persistent key; it is not
+  bootstrapped again. The order of the epochs, and that a device takes nothing of an earlier epoch,
+  are in `../bus/bus.pyv`.
 - Group closure carries the records of all owner key updates, and anybody may deliver it. A device
   that missed updates passes the epochs it missed by those records, checked as in a move, and takes
-  the closure signed by the owner key of the last of them.
+  the closure signed by the next owner key of the last group; the owner key of a group cannot close
+  it.
 - A device of an earlier epoch takes a group state of a later epoch with the chain of owner key
-  update records and confirmations from its own epoch, which anybody may deliver. It passes the
-  epochs by the chain as above, each record checked with the owner key before it, takes the group
+  update records from its own epoch, which anybody may deliver. It passes the epochs by the chain as
+  above, each record checked against the hash the group before it holds, and takes the group
   state signed by the owner key of the last of them. A device that passes an epoch belongs to its
   group also before it takes the closure or a group state there, which is more than the bus allows;
   the order is left to `../bus/bus.pyv`.
@@ -89,6 +94,17 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   owner's signature on the root and the proof of that line are right, proposes its display name,
   which only the host reads, and the bootstrapping code is closed. A bootstrapping code may name the key of the new device, the key of
   the host and the group; a side takes only what its bootstrapping code names.
+- A bootstrapping code is long, a secret of at least 128 bits, or short, a few digits a person types
+  in. A short code runs through a password-authenticated key exchange (SPAKE2+, RFC 9383) whose output
+  is mixed into the keys of the bootstrapping, so a recorded run tests no guess: the adversary tests
+  one guess in each run it takes part in (the query TestPwd of password-based key exchange: Canetti,
+  Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). Here every such guess is right, and no attempt
+  is made after the window of the code closes.
+- A removal notice. A device whose key a later group state of its group leaves out takes, from the
+  host of that state, the state signed by the group owner, the proof that its key is absent from it,
+  and the host's signature over the notice; it then takes no step in that group. The group state
+  holds a second tree, of the keys of its members in sorted order, and the absence of a key is shown
+  by the two leaves around it (as NSEC shows a name absent from a signed zone, RFC 4034, 4).
 - The group owner's tool sends the host the messages of the group owner sealed to a session of the
   host (HPKE in base mode, RFC 9180, 5.1.1, in the manner of Oblivious HTTP, RFC 9458, 4.3 and 4.4).
   It takes the session key pair from the host's session announcement in the group and checks it
@@ -112,19 +128,21 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    reads the record a host keeps of a bootstrapping code carries the note of a step of a host: the
    rules on a host that holds the closure of its group, or has moved, speak of that note, so a step without it
    would be left to such a host.
-2. **Lemmas.** Every lemma is verified. Eleven of them are runs the prover must build: a
-   bootstrapping that ends with the application of the new device; two members that learn a group
+2. **Lemmas.** Every lemma is verified. Thirteen of them are runs the prover must build: a
+   bootstrapping that ends with the application of the new device, by a long code and by a short
+   code that nobody guessed; two members that learn a group
    state, exchange announcements, pass a data packet and take a message of the host with an entry of
    a certified group state; a host that takes an owner key update from the group owner and a member that
    takes it from the host and moves to the next epoch; a member that takes the closure of its group;
    a device that missed an owner key update and takes the closure of the next epoch; a device of an
-   earlier epoch that takes a group state of the next epoch with the owner key update record and the
-   confirmation, brought by anybody; a host that
+   earlier epoch that takes a group state of the next epoch with the owner key update record, brought
+   by anybody; a host that
    moves through three epochs with three owner keys; a session a host starts after a move and a
    member of the next epoch learns; a session that ends; and a request of the group owner's tool that
    the host answers with an admission request the tool takes; and a device whose key is copied that
    takes the adversary's announcement sent back by a member, raises its boot count, and whose evidence
-   a device that is not captured takes. Four are used by other lemmas: the secret encapsulated to a
+   a device that is not captured takes; and a device that takes from the host the notice that the
+   group owner removed it. Four are used by other lemmas: the secret encapsulated to a
    session stays with its two sessions, the code secret stays with its holders, a session of an uncaptured
    device is announced only by that device, and the host answers only a request the group owner's tool
    made.
@@ -164,6 +182,8 @@ starts itself. The programs, the methods and the literature are listed in
 ## What the model leaves out
 
 Permissions, numbers, thresholds and limits are in `../bus/bus.pyv`. The time limit of a
-bootstrapping code, the session lifetime, the carrier of a bootstrapping code and of the keys that
+bootstrapping code, the number of failed attempts and the time after which the window of a short
+code closes (here one step closes it), the session lifetime, the carrier of a bootstrapping code and of the keys that
 cross outside the bus at the creation of a group, a request of the group owner's tool without an
-authorization, and the sizes of messages are outside this model.
+authorization, the exchange before a removal notice and the number of notices a host gives, and the
+sizes of messages are outside this model.

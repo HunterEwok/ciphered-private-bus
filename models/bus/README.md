@@ -11,7 +11,8 @@
   outgoing transfers the host suspends, and the members of whose key it holds evidence that it is
   copied; a member takes a newer group state, and the suspensions in force, only from a message of
   the host made for its own session; the host keeps its suspensions in persistent memory;
-- the owner key update, which opens the next epoch, and the move of a device to it, epoch by epoch
+- the owner key update, which opens the next epoch and which only the next owner key, whose hash the
+  epoch holds, approves, as it alone closes the group (pre-rotation); the move of a device to it, epoch by epoch
   through the record of each, by the device's own comparison of the epochs, in one step; group closure carries the records of all owner
   key updates, anybody may deliver it, and a device that missed updates passes the epochs it missed
   by those records;
@@ -19,15 +20,22 @@
   that only the host of the group state sends, to a member of an epoch earlier than every record it
   keeps, after which the member takes no step in its group and comes back only by bootstrapping, as
   another device;
+- the removal notice, which only the host of a group state sends, to a device that held an earlier
+  state of its group and whose key that state, approved by the group owner, leaves out; after it the
+  device takes no step in its group;
 - device sessions and their order, the session lifetime, after which a device starts a new session
   before any other step, session announcements, which the host answers only when they are signed with
   the key of the device, and the one session of each other device a device holds; a stop (group
   closure of the epoch a device holds, an update unavailable packet) ends the session as well;
 - evidence that the key of a device is copied, which takes the place of that session for good in
-  every device that holds it, which the host records in the group state it certifies, and after which
-  a device that holds it of its own key stops; a device keeps such evidence only of a key whose line it
-  holds (its own, the host's, those of the devices whose sessions it holds), and of another key it reads
-  the certified group state it holds; a device that takes an announcement of another device
+  every device that holds it, and after which a device that holds it of its own key stops; the host
+  names the devices whose key is copied in the group state it certifies and sends each member, in
+  packets of their own, the evidence about the devices that member may exchange packets with; a device
+  keeps such evidence, and refuses a device for good, only by evidence it has checked itself and only
+  of a key whose line it holds (its own, the host's, those of the devices whose sessions it holds); a
+  device named in the certified group state is refused, as under a suspension, also before its
+  evidence arrives, until a later certified group state, which the model leaves out, so the model
+  lets a device do more; a device that takes an announcement of another device
   under a lower boot count than the one it holds sends that one back, and a device that takes an
   announcement signed with its own key under a boot count above its own makes the evidence itself;
 - bootstrapping of a new device by the host of the group state it holds;
@@ -154,3 +162,8 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- That the evidence about a device reaches a member is not guaranteed. The model has a run in which
+  it arrives, and the host sends it only if it holds the evidence and the member may exchange packets
+  with that device; the network, which the adversary owns, may drop it, a host that is captured or
+  stopped need not send it, and a member keeps none of a device whose line it does not hold. Until it
+  arrives the member refuses that device as under a suspension.

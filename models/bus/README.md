@@ -1,24 +1,33 @@
 # The bus model proved for any size
 
-`bus.pyv` is the model of the bus in first-order logic: the main group approved by the owner, the
-one-way stars under it, star decisions of the main host and its numbered lists of them, each
-decision signed in one step with the list that holds it, so that the last list, the only one the
-main host reports, lacks no decision it has made, the closing
-of the group under the greatest state number of an era, after which a device announces no session and
-takes no announcement, the change of the owner key to a successor key
-that opens the next era and the move of a device to it, one era at a time by the device's own comparison
-of the eras, the introduction of a new device by the main host of the main state it holds, with the state
-shown as the earliest the new device accepts, device sessions and their order, the one session of
-each other device a device holds, evidence that the key of a device is copied, which takes the place of
-that session for good in every device that holds it and which the main host names in its lists, reports
-of the main host tied to its session, transfers with a
-declared length and an end mark, the receiver's limit and the receiver's window of remembered
-transfers and packets, and an adversary that owns the network and may capture any device
-at any time.
+`bus.pyv` is the model of the bus in first-order logic. It covers:
+
+- the group states approved by the group owner, each with its number, its host, its members (the host
+  among them) and the permissions between them; group closure under the greatest number of an epoch,
+  after which a device accepts nothing further;
+- the group state the host certifies: the group state, a number of the host, the members whose
+  outgoing transfers the host suspends, and the members of whose key it holds evidence that it is
+  copied; a member takes a newer group state, and the suspensions in force, only from a message of
+  the host made for its own session; the host keeps its suspensions in persistent memory;
+- the owner key update, which opens the next epoch, and the move of a device to it, one epoch at a
+  time by the device's own comparison of the epochs; group closure carries the records of all owner
+  key updates, anybody may deliver it, and a device that missed updates passes the epochs it missed
+  by those records;
+- device sessions and their order, the session lifetime, after which a device starts a new session
+  before any other step, session announcements, and the one session of each other device a device
+  holds;
+- evidence that the key of a device is copied, which takes the place of that session for good in
+  every device that holds it, which the host records in the group state it certifies, and after which
+  a device that holds it of its own key stops;
+- bootstrapping of a new device by the host of the group state it holds;
+- transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
+  receiver's limit and the receiver's window of remembered transfers and packets;
+- an adversary that owns the network and may compromise any device at any time.
+
 It is the only record of the model.
 
-Devices, eras, main states, star decisions, lists, sessions, transfers and packets are unbounded sorts. The proof
-therefore holds for any number of each.
+Devices, epochs, group states, certified group states, sessions, transfers and packets are unbounded
+sorts. The proof therefore holds for any number of each.
 
 ## What is checked
 
@@ -44,20 +53,21 @@ same time; every check is a separate run of the solver on its own file, so it ch
 5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the properties the rule
    is there for. The proof of each named property must fail on the variant. Where the property is still
    preserved step by step, because the removed rule breaks an auxiliary fact first,
-   `bus_mutant_traces.py` holds a run of the variant that violates the named property itself.
-   Every `safety` line of `bus.pyv` must be named by at least one removal; the check fails otherwise.
-   Nine of the removals lift an assumption on the environment instead of a rule of the bus
-   (`forge_packet`, `session_reuse`, `old_session_key`, `old_session_report`, `host_forgets`,
-   `list_number_reuse`, `stale_state`, `transfer_lost`, `evidence_forged`): they show which property
-   rests on it.
-   Nine properties have the form "this flag is never raised" (no use of an older star state when
-   sending and when accepting, this session, this main state, at most once, no older session of a
-   sender, no older session of a receiver, nothing accepted from a device and nothing sent to a device
-   while the device that accepts or sends holds evidence that its key is copied). Such a property says
-   nothing at a step that does not raise its flag. For every step that sends or accepts a packet, a
-   report or an announcement and every flag it must carry,
+   `bus_mutant_traces.py` holds a run that violates the named property itself; the run must be found
+   on the variant and be absent on the model. Every `safety` line of `bus.pyv` must be named by at
+   least one removal; the check fails otherwise. Some of the removals lift an assumption on the
+   environment instead of a rule of the bus: they show which property rests on it.
+   Ten properties have the form "this flag is never raised" (nothing sent or accepted against a
+   suspension, nothing accepted before the certified group state, this session, this group state, at
+   most once, no older session of a sender, no older session of a receiver, nothing accepted from and
+   nothing sent to a device whose key is known to be copied, no packet below the receiver's window).
+   Such a property says nothing at a step that does not raise its flag. For every step that sends or
+   accepts a packet, a message of the host or an announcement and every flag it must carry,
    `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must
-   then fail at that very step.
+   then fail at that very step. Three more properties say that no device takes a step it must not
+   take: after evidence of a copied key of its own, before it has started a new session where it has
+   to, and after group closure. `bus_mutants.py` lists the steps that must carry each of these
+   conditions, and the check compares the text of the model with the lists.
 6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
    (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
    of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.

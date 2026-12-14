@@ -296,6 +296,7 @@
  *   BOOTSTRAP_NUMBER_SECRET     the code number is the secret itself                                 -> code_secret
  *   BOOTSTRAP_REUSE             a successful bootstrapping leaves the bootstrapping code open        -> code_once
  *   SHORT_CODE_TAGGED           a short code is sent with a value that tests a guess offline         -> short_code_guessed
+ *   SHORT_CODE_TAGGED           the same defect, seen from a bootstrapping                           -> short_code_bootstrapping
  *   WINDOW_IGNORED              attempts with a short code go on after its window closed             -> guess_in_window
  *   BOOTSTRAP_ANY_KEY           the host does not compare the device key named                       -> code_named
  *   BOOTSTRAP_ANY_HOST          the new device does not compare the host key named                   -> code_named_host

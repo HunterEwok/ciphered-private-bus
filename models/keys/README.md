@@ -15,10 +15,10 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 
 - The group owner has a signing key and chooses the cipher suite of its group. An epoch is the time
   of one owner key; the group is the public half of the owner key together with the number of the
-  epoch, and every approval of the owner names both. A device has a persistent signing key. At every
+  epoch, and every approval of the group owner names both. A device has a persistent signing key. At every
   start it takes a session key pair of a key encapsulation mechanism, kept in volatile memory only,
   and a boot count it has never used.
-- The owner signs a group state as the root of a hash tree, with the number and the host of the
+- The group owner signs a group state as the root of a hash tree, with the number and the host of the
   state; each line of the state names one member, and a device takes a line with its proof of
   inclusion under the signed root. The hash is ideal in the model.
 - Every signed message begins with a label, the cipher suite, the group and the key of the signer.
@@ -47,9 +47,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   certified group state. The model takes a certified group state one entry at a time, each entry
   signed with the group state and the number; which one is the newer is in `../bus/bus.pyv`.
 - An owner key update. The owner key of an epoch signs the record of the update, which names the
-  successor key and its cipher suite and nothing else: the host, the members and the permissions
-  stay. The successor key confirms, in the next epoch, the group it takes. The device that a group
-  state of the next epoch names as host takes the record and the confirmation from the owner, with
+  new owner key and its cipher suite and nothing else: the host, the members and the permissions
+  stay. The new owner key confirms, in the next epoch, the group it takes. The device that a group
+  state of the next epoch names as host takes the record and the confirmation from the group owner, with
   the signed root of that state; a member takes them only from a message of the host of a group state
   of its group. A device checks both signatures, that the record names its cipher suite and that the
   confirmation names its group, and moves to the group of the next epoch with the same persistent
@@ -60,11 +60,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   the closure signed by the owner key of the last of them. It does not belong to an epoch it only
   passes: it takes nothing there but the closure.
 - A device that holds the closure of its group, or that moved to the next epoch, takes no step of a
-  bootstrapping as host of that group: it makes no invitation, answers no candidate, gives no line of
+  bootstrapping as host of that group: it makes no invitation, answers no new device, gives no line of
   a group state and files no application. That after group closure it announces no session and takes
   no announcement is in `../bus/bus.pyv`.
 - In a bootstrapping the new device announces its session with the number of the invitation and a
-  tag made from the invitation secret, and the host answers only a candidate whose tag is right. The
+  tag made from the invitation secret, and the host answers only a new device whose tag is right. The
   two exchange addressed announcements, and the invitation secret is added to the key. The host
   gives a line of a group state that names it as host; the new device takes the group only when the
   owner's signature on the root and the proof of that line are right, gives its name, and the
@@ -85,7 +85,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 2. **Lemmas.** Every lemma is verified. Eight of them are runs the prover must build: a
    bootstrapping that ends with the application of the new device; two members that learn a group
    state, exchange announcements, pass a data packet and take a message of the host with an entry of
-   a certified group state; a host that takes an owner key update from the owner and a member that
+   a certified group state; a host that takes an owner key update from the group owner and a member that
    takes it from the host and moves to the next epoch; a member that takes the closure of its group;
    a device that missed an owner key update and takes the closure of the next epoch; a host that
    moves through three epochs with three owner keys; a session a host starts after a move and a
@@ -123,5 +123,5 @@ starts itself. The programs, the methods and the literature are listed in
 
 ## What the model leaves out
 
-Permissions, numbers, windows and limits are in `../bus/bus.pyv`. The time limit of an invitation, the session lifetime,
+Permissions, numbers, thresholds and limits are in `../bus/bus.pyv`. The time limit of an invitation, the session lifetime,
 the carrier of an invitation and the sizes of messages are outside this model.

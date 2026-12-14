@@ -27,7 +27,7 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
   if [ "$l" = derivations ]; then
     # the prover names every rule that takes a key out of a message by its form; the header of the model states them
     r=$(tamarin-prover keys.spthy --derivcheck-timeout=${DERIV:-86400} 2> /dev/null | sed -n '/^Message Derivation Checks/,/^\*\//p' | grep '^Rule ' | sed 's/^Rule \([A-Za-z]*\).*/\1/' | sort | tr '\n' ' ')
-    if [ "$r" = "IntroAnswerHost IntroAnswerNew LearnState Move MoveHost PassEra " ]; then echo "PASS derivations: the rules that match a key by its form are the six stated in the model, $(($(date +%s) - t0)) s"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
+    if [ "$r" = "BootstrapAnswerHost BootstrapAnswerNew LearnState Move MoveHost PassEpoch " ]; then echo "PASS derivations: the rules that match a key by its form are the six stated in the model, $(($(date +%s) - t0)) s"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
     return
   fi
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1
@@ -62,16 +62,16 @@ echo "derivations model" >> $T/wf
 for v in $(grep '^#ifdef' keys.spthy | grep -oE '[A-Z][A-Z_0-9]+' | sort -u); do
   cat $T/variants $T/kept | cut -d' ' -f2 | grep -qx "$v" || bad "the variant $v is in the model and not in the list of its header"
 done
-# every step a host takes in an introduction carries the note `Hosts`: the restrictions on a host that holds the
-# closing of its group, or has moved, speak of that note, so a step without it would be left to such a host. The
+# every step a host takes in a bootstrapping exchange carries the note `Hosts`: the restrictions on a host that holds the
+# group closure of its group, or has moved, speak of that note, so a step without it would be left to such a host. The
 # steps are the rules that write or read the record a host keeps of an invitation (`InvHost`).
 awk 'function flush() { if (b ~ /InvHost\(/) { n = b; sub(/^rule /, "", n); sub(/:.*/, "", n); print n, (b ~ /Hosts\(/ ? "noted" : "bare") } b = "" }
      /^rule / { flush(); b = $0 "\n"; next }
      /^[ \t]*$/ { flush(); next }
      b != "" { b = b $0 "\n" }
      END { flush() }' keys.spthy > $T/hosts
-[ -s $T/hosts ] || bad "no step of a host in an introduction found"
-for r in $(grep ' bare$' $T/hosts | cut -d' ' -f1); do bad "the rule $r is a step of a host in an introduction and carries no note Hosts"; done
+[ -s $T/hosts ] || bad "no step of a host in a bootstrapping exchange found"
+for r in $(grep ' bare$' $T/hosts | cut -d' ' -f1); do bad "the rule $r is a step of a host in a bootstrapping exchange and carries no note Hosts"; done
 
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
 # 3. each variant with one defect falsifies its lemma,

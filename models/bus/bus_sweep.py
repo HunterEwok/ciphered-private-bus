@@ -9,12 +9,12 @@ usage: python3 bus_sweep.py <out-dir>   (writes <step>__<tag>.pyv and .txt, prin
 import re, sys
 src = open('bus.pyv').read()
 AGAIN = dict(m.groups() for m in re.finditer(r'^(\w+) again (.+)$', open('bus_sweep_expected.txt').read(), re.M))
-GHOST = {'max_known','sent_g','sent_d','sent_d_len','acc_g','acc_d','acc_d_len','dup','old_sess','old_state','used_s','net_g','net_d',
-         'rep_list','hrep_list','hrep','l_legit','ever_l','hello','issued','bad','gone',
+GHOST = {'max_known','sent_setup','sent_d','sent_d_len','acc_setup','acc_d','acc_d_len','dup','old_sess','old_state','used_s','net_setup','net_d',
+         'state_packet','hstate_packet','hstate','l_legit','ever_l','announced','issued','bad','gone',
          'net_dl','sent_end','acc_end','acc_plain','adopted','has_peer','old_peer','late_to',
-         'handed','hs','moved','left','ended','s_era','acted','spoke',
-         'intro','base_l','early','evidence','from_copied','to_copied','susp_used','unready','own_used',
-         'ever_copied','below_floor'}
+         'updated','upd_suite','moved','left','ended','s_epoch','acted','spoke',
+         'bootstrapped','base_l','early','evidence','from_copied','to_copied','susp_used','unready','own_used',
+         'ever_copied','below_threshold'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:

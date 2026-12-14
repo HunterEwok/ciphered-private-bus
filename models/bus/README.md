@@ -21,7 +21,7 @@
   a device that holds it of its own key stops;
 - bootstrapping of a new device by the host of the group state it holds;
 - transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
-  receiver's limit and the receiver's window of remembered transfers and packets;
+  receiver's limit and the receiver's thresholds of transfers and packets;
 - an adversary that owns the network and may compromise any device at any time.
 
 It is the only record of the model.
@@ -60,7 +60,7 @@ same time; every check is a separate run of the solver on its own file, so it ch
    Ten properties have the form "this flag is never raised" (nothing sent or accepted against a
    suspension, nothing accepted before the certified group state, this session, this group state, at
    most once, no older session of a sender, no older session of a receiver, nothing accepted from and
-   nothing sent to a device whose key is known to be copied, no packet below the receiver's window).
+   nothing sent to a device whose key is known to be copied, no packet at or below a threshold of its receiver).
    Such a property says nothing at a step that does not raise its flag. For every step that sends or
    accepts a packet, a message of the host or an announcement and every flag it must carry,
    `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must

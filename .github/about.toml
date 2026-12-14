@@ -4,13 +4,26 @@
 # The description and topics of the repository on GitHub (Settings, About). The maintainer sets
 # them there by hand; .github/scripts/check_front_page.py compares them with this file.
 
-description = "Specification and formal models of a secure logical bus for the devices of one group owner, over any transport. Group members exchange data directly under permissions the group owner approves; the bus trusts neither the network nor intermediaries."
+description = "Universal encrypted bus for any devices, from microcontrollers to servers, over any transport. Each device is a finite-state machine with one defined reaction to every input. Members exchange data end to end under permissions the group owner approves; the bus trusts neither the network nor intermediaries. Specification and formal models."
 topics = [
   "bus",
-  "protocol-specification",
-  "post-quantum-cryptography",
-  "formal-verification",
-  "tamarin-prover",
   "secure-communication",
+  "encrypted-communication",
+  "end-to-end-encryption",
+  "post-quantum-cryptography",
+  "cryptographic-protocol",
+  "protocol-specification",
+  "specification",
+  "state-machine",
+  "formal-verification",
+  "formal-methods",
+  "tamarin-prover",
+  "model-checking",
   "iot",
+  "embedded",
+  "microcontroller",
+  "interoperability",
+  "zero-trust",
+  "transport-agnostic",
+  "device-to-device",
 ]

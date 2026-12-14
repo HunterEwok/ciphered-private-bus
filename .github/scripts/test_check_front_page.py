@@ -91,6 +91,16 @@ class FrontPage(unittest.TestCase):
         self.assertTrue(self.errors(about='description = "A bus."\ntopics = ["Bus"]\n'))
         self.assertTrue(self.errors(about='description = "A bus."\ntopics = ["bus", "bus"]\n'))
 
+    def test_about_limits(self):
+        def about(description: str, topics: list[str]) -> str:
+            listed = ", ".join(f'"{topic}"' for topic in topics)
+            return f'description = "{description}"\ntopics = [{listed}]\n'
+
+        topics = [f"topic-{number}" for number in range(f.MAX_TOPICS)]
+        self.assertEqual(self.errors(about=about("x" * f.MAX_DESCRIPTION_LENGTH, topics)), [])
+        self.assertTrue(self.errors(about=about("A bus.", [*topics, "one-more"])))
+        self.assertTrue(self.errors(about=about("A bus.", ["x" * 51])))
+
     def test_remote(self):
         shown = {"description": "A bus.", "topics": ["formal-verification", "bus"]}
         self.assertEqual(self.errors(remote=shown), [])

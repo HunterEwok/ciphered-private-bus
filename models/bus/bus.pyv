@@ -15,14 +15,16 @@
 # the owner of any era does. A device learns of the change only from a main host: it takes a main state of a later
 # era as it takes any newer main state, as the main host of that state certified it, with the record of every era
 # from its own up to that one. It then holds the later era with its owner key, starts a new session and takes
-# nothing of an earlier era again. A device that has not learned of the change goes on in its era.
+# nothing of an earlier era again. A device that has not learned of the change goes on in its era. The closing of
+# the group is the one exception: it carries the records itself, and a device takes it from anybody.
 #
 # Abstractions (assumptions on the environment):
 #  1. an approval of an owner key cannot be forged, and every owner key of the chain keeps to this: it never
 #     approves two main states under one number of its era and never forgets its last number. The closing of an
 #     era has the greatest number of the era, which no other main state takes: the owner may approve it in advance,
-#     and whoever holds it may make it public. The owner key of an era approves one record of a change of the
-#     owner key at most. Every approval of an owner carries the
+#     and whoever holds it may make it public. It carries the record of the change of the owner key of every
+#     earlier era: the owner holds them all when it approves the closing. The owner key of an era approves one
+#     record of a change of the owner key at most. Every approval of an owner carries the
 #     number of its era, so a key that is the owner key again in a later era gives that era nothing it approved
 #     before (a signature names its context: RFC 8446, 4.4.3; the epoch is in what is signed: RFC 9420, 8.1).
 #     The number of an era never wraps: in the era with the greatest number of the format the owner approves
@@ -108,7 +110,7 @@
 # a report made for its session; this holds also for a main state of a later era, which comes with the records of
 # the change of the owner key. Two things come without a certified state: the device that a main state names as its
 # main host takes that state from the owner, with the records if the state is of a later era, and any device takes
-# the closing of its era, which has no main host. A device holds
+# the closing of its era or of a later one, which has no main host and carries the records (1). A device holds
 # a certified state for its session only: after a start it sends nothing, and takes packets only from the main
 # host, until it has taken one. The main host makes no report for itself and takes none: it reads its suspensions
 # from its persistent memory (6) (a party that accepts its own messages can be made to answer itself: RFC 9257,
@@ -118,7 +120,8 @@
 # A device that holds evidence that the key of another device is copied (10) holds no session of that device again:
 # the evidence takes the place of the session, and nothing replaces it. The device drops the session it holds and
 # every transfer open in it, takes no announcement of that device, names no session of it in a packet and, as the
-# main host, answers none with a report and does not introduce that device. The evidence outlives a restart, a new main state and a move to a later
+# main host, answers none with a report and does not introduce that device; a new device that holds such evidence
+# of the key of a main host is not introduced by that main host. The evidence outlives a restart, a new main state and a move to a later
 # era, and no step takes it away (of the revoked certificates only one on hold comes off a list again: RFC 5280,
 # 5.3.1). Who brings the evidence does not matter (a revocation is valid when it is signed with the key itself: RFC
 # 8555, 7.6). The main host certifies its main state anew in the step in which it takes the evidence, as it does
@@ -126,18 +129,29 @@
 # evidence, and carries the evidence, so a device takes from it only what it has checked itself: a captured main
 # host makes no device refuse an uncaptured one. A device that holds such evidence of its own key stops: it
 # announces no session and takes no announcement, sends and accepts no packet and no report, takes no main state
-# and no evidence, and as the main host certifies no state and introduces no device. The evidence outlives a
+# and no evidence, joins no group and is introduced to none, and as the main host certifies no state and introduces
+# no device. The evidence outlives a
 # restart, so the device stays stopped; it comes back only with a new key, as another device. The main host that
 # takes evidence of its own key certifies its main state in that step, as with any evidence, and stops.
+# A session has a lifetime, which the owner bounds in the main state and the application may shorten. The model has
+# no clock: the lifetime of a session may run out at any time (`expire`). The device then erases the key of the
+# session and takes no step of the bus until it has started a new one, in which it holds no certified state yet.
+# A device that holds the closing of its group takes nothing more: no main state, no other closing, no
+# announcement and no evidence that a key is copied.
 # The model is wider than the bus in the places below, and every property is proved with them.
-# A device that never joined the group takes announcements. The main host answers any announced session: also one
+# A device that never joined the group takes announcements and evidence that a key is copied, and a device that
+# joined it takes the announcement of any device, not only of a member a right links it with. The adversary that
+# holds a receiver makes packets to it also for the sessions the receiver ended before it was captured: a device
+# takes a packet only in the session it is in, and it is in no session it has ended (`ended_session_unused`).
+# The main host answers any announced session: also one
 # older than the session it holds of that device, and also of a device that is not a member of its main state (a
 # device outside the group holds no main state and takes nothing; a device the owner removed holds the state that
 # removed it and takes the certified state, which gives it no right). A receiver may raise the floor of packet numbers of a
 # transfer it has not opened, also for a session it has not drawn. A sender keeps the record of a transfer it
 # opened to an older session of a receiver, which no step uses again. A sender that holds a session of a receiver
 # may name any session not below it; only the right one is accepted. A device that has taken evidence that a key
-# is copied keeps the packets it accepted from that device and its floors, which no step reads again. The adversary
+# is copied keeps the packets it accepted from that device and its floors, which no step that accepts a packet
+# reads again. The adversary
 # announces any session number of any device (5). The owner
 # of any era may approve main states whether or not a change of the owner key has opened that era, and a device may
 # be bound to such an era: it is a group of another owner key, and no packet passes between the two, since a packet
@@ -253,15 +267,15 @@ mutable relation moved(dev, era, era)     # ghost: a device moved from an era to
 mutable relation left(dev, era)           # ghost: eras a device held and moved away from
 mutable function shown(dev): epoch        # persistent: the main state a new device was shown when it was introduced (zero: none)
 mutable relation intro(dev, dev, epoch)   # ghost: a new device, the main host that introduced it by a step of its own, the main state shown
-mutable relation pending(dev)             # persistent: a device that moved to a later era and has not started a session yet
+mutable relation pending(dev)             # persistent: a device that ended its session, by a move to a later era or at the end of the lifetime of the session, and has not started one yet
 mutable relation acted(dev)               # ghost: a device took a step while it had to start a session
 mutable relation own_used(dev)            # ghost: a device took a step of the bus while it held evidence that its own key is copied
 mutable relation ended(dev)               # ghost: devices that took the closing of their era
-mutable relation spoke(dev)               # ghost: a device announced its session or took an announcement while it held the closing
+mutable relation spoke(dev)               # ghost: a device announced its session, took an announcement, evidence that a key is copied or a closing while it held the closing
 mutable function known(dev): epoch        # persistent: main state accepted by each device
 mutable function max_known(dev): epoch    # ghost: highest main state a device ever accepted
 mutable relation bad(dev)
-mutable relation gone(dev, sess)          # ghost: sessions a device ended, by a restart or by a move, while it was not captured; their keys are erased
+mutable relation gone(dev, sess)          # ghost: sessions a device ended, by a restart, by a move or at the end of their lifetime, while it was not captured; their keys are erased
 
 mutable function boot(dev): sess          # persistent: the start counter, the session number of this start
 mutable relation used_s(dev, sess)        # ghost: session numbers a device has drawn
@@ -272,6 +286,7 @@ mutable relation has_peer(dev, dev)       # ghost: the receiver has taken an ann
 mutable relation adopted(dev, dev, sess)  # ghost: sessions of a sender whose announcement the receiver took in this session
 mutable relation evidence(dev)            # evidence that the key of a device is copied, made and on the network
 mutable relation copied(dev, dev)         # persistent: holder, device: the holder holds evidence that the key of the device is copied
+mutable relation ever_copied(dev, dev)    # ghost: holder, device: the holder took such evidence, ever
 
 mutable relation susp(epoch, dev)         # memory of the main host: members whose outgoing transfers it suspends in a main state
 mutable function ltop(epoch): lnum        # memory of the main host: number of its last certified state of a main state (zero_l: none)
@@ -317,6 +332,7 @@ mutable relation late_to()                # ghost: a packet was sent to a sessio
 mutable relation from_copied()            # ghost: an announcement, a packet or a report was accepted from a device while the receiver held evidence that its key is copied
 mutable relation to_copied()              # ghost: a packet or a report was sent to a device, or the device was introduced, while the sender or the main host held evidence that its key is copied
 mutable relation susp_used()              # ghost: a packet was sent by a device, or accepted from a sender, that the device knew as suspended
+mutable relation below_floor()            # ghost: a packet numbered at or below a floor of its receiver was accepted
 mutable relation unready()                # ghost: a device other than the main host sent a packet, or accepted one from a device other than the main host, while it held no certified state in its session
 
 # ---------- the rule ----------
@@ -408,10 +424,12 @@ init !old_peer
 init !late_to
 init !evidence(D)
 init !copied(D, F)
+init !ever_copied(D, F)
 init !from_copied
 init !to_copied
 init !susp_used
 init !unready
+init !below_floor
 
 # ---------- the owner ----------
 # A new main state: the main host may send to every member. It takes a number
@@ -444,28 +462,39 @@ transition owner_hand(w: era, u: suite)
   (new(hs(W)) = if W = w then u else hs(W))
 
 # A device is bound to a group with no check of the bus: the device on which the owner creates the group, and a
-# device that a captured main host introduces.
+# device that a captured main host introduces. The device itself keeps its own rules: one that holds evidence that
+# its own key is copied joins no group, and one that has to start a session starts it first.
 transition join(d: dev)
-  modifies bound
-  new(bound(D)) <-> bound(D) | D = d
+  modifies bound, own_used, acted
+  (new(bound(D)) <-> bound(D) | D = d) &
+  !copied(d, d) &
+  (new(own_used(D)) <-> own_used(D) | D = d & copied(d, d)) &
+  !pending(d) &
+  (new(acted(D)) <-> acted(D) | D = d & pending(d))
 
 # A main host introduces a new device: only the main host of the main state it holds, and not between
 # its move to a later era and its new session. A main state that has a main host is issued and is no closing (`aux_host_issued`,
 # `closed_empty`), so a device that holds no main state, or the closing of its group, introduces no device. The new
 # device learns the group of the era the main host holds and keeps the number of the main state it is shown: it
 # accepts no earlier one (`learn`). The main host introduces no device of whose key it holds evidence that it is
-# copied: such a device comes back only with a new key.
+# copied: such a device comes back only with a new key. The new device takes its part in the step: one that holds
+# evidence that its own key is copied is not introduced, one that holds such evidence of the key of the main host
+# is not introduced by that main host, and one that has to start a session starts it first.
 transition introduce(h: dev, d: dev)
-  modifies bound, shown, intro, to_copied, acted, own_used
+  modifies bound, shown, intro, to_copied, acted, own_used, from_copied
   host(known(h), h) & !bound(d) & oera(d) = oera(h) & !copied(h, d) &
   (new(to_copied) <-> to_copied | copied(h, d)) &
   (new(bound(D)) <-> bound(D) | D = d) &
   (new(shown(D)) = if D = d then known(h) else shown(D)) &
   (new(intro(D, H, E)) <-> intro(D, H, E) | D = d & H = h & E = known(h)) &
   !copied(h, h) &
-  (new(own_used(D)) <-> own_used(D) | D = h & copied(h, h)) &
+  (new(own_used(D)) <-> own_used(D) | D = h & copied(h, h) | D = d & copied(d, d)) &
   !pending(h) &
-  (new(acted(D)) <-> acted(D) | D = h & pending(h))
+  (new(acted(D)) <-> acted(D) | D = h & pending(h) | D = d & pending(d)) &
+  !copied(d, d) &
+  !copied(d, h) &
+  (new(from_copied) <-> from_copied | copied(d, h)) &
+  !pending(d)
 
 # A device accepts a newer main state as the main host of that state certified it: in a report made for its session
 # and taken from the session of that main host it holds. Everything of the old state is dropped. The device holds
@@ -477,7 +506,7 @@ transition introduce(h: dev, d: dev)
 # the closing of its era takes no main state again: every main state of that era is below the closing, and the
 # device takes none of a later era. A device that was introduced takes no state earlier than the one it was shown.
 transition learn(d: dev, m: sess, l: lst)
-  modifies known, max_known, has_l, the_l, held_l, ever_l, next_t, mine, open, seen, floor_t, old_peer, copied, peer, from_copied, acted, oera, left, moved, pending, gone, own_used
+  modifies known, max_known, has_l, the_l, held_l, ever_l, next_t, mine, open, seen, floor_t, old_peer, copied, peer, from_copied, acted, oera, left, moved, pending, gone, own_used, ever_copied
   !le_e(l_epoch(l), known(d)) & bound(d) & chained(oera(d), e_era(l_epoch(l))) & !closed_at(known(d)) &
   (new(oera(D)) = if D = d then e_era(l_epoch(l)) else oera(D)) &
   (new(left(D, W)) <-> left(D, W) | D = d & W = oera(d) & e_era(l_epoch(l)) != oera(d)) &
@@ -495,6 +524,7 @@ transition learn(d: dev, m: sess, l: lst)
   (new(held_l(D)) = if D = d then l_num(l) else held_l(D)) &
   (new(ever_l(D, V)) <-> ever_l(D, V) & D != d | D = d & V = l_num(l)) &
   (new(copied(D, F)) <-> copied(D, F) | D = d & shows(l, F)) &
+  (new(ever_copied(D, F)) <-> ever_copied(D, F) | D = d & shows(l, F)) &
   (new(peer(D, F, X)) <-> peer(D, F, X) & !(D = d & shows(l, F))) &
   (new(next_t(D)) = if D = d then zero_t else next_t(D)) &
   (new(mine(K, L)) <-> mine(K, L) & k_from(K) != d) &
@@ -535,12 +565,21 @@ transition learn_host(h: dev, e: epoch)
   (new(acted(D)) <-> acted(D) | D = h & pending(h)) &
   le_e(shown(h), e)
 
-# A device takes the closing of the era it holds, whoever brings it: the closing has no main host, and the device
-# checks the approval of the owner. It is the last main state of the era (`aux_closed_issued`), so it is not earlier
-# than the state a device was shown.
+# A device takes the closing of the era it holds or of a later one, whoever brings it: the closing has no main host,
+# and the device checks the approval of the owner. The closing of a later era carries the record of the change of
+# the owner key of every era from the one the device holds up to its own, each naming the suite of the group, and
+# the device checks them as in `learn`: it then holds the later era and its session ends. This is the one place
+# where a device learns of a change of the owner key from somebody other than a main host. The closing is the last
+# main state of its era (`aux_closed_issued`), so it is not earlier than the state a device was shown. A device
+# that holds a closing takes no other one.
 transition take_closing(d: dev, e: epoch)
-  modifies known, max_known, ended, has_l, held_l, ever_l, next_t, mine, open, seen, floor_t, acted, own_used
-  !le_e(e, known(d)) & bound(d) & closed_at(e) & e_era(e) = oera(d) &
+  modifies known, max_known, ended, has_l, held_l, ever_l, next_t, mine, open, seen, floor_t, acted, own_used, oera, left, moved, pending, gone, spoke
+  !le_e(e, known(d)) & bound(d) & closed_at(e) & chained(oera(d), e_era(e)) &
+  (new(oera(D)) = if D = d then e_era(e) else oera(D)) &
+  (new(left(D, W)) <-> left(D, W) | D = d & W = oera(d) & e_era(e) != oera(d)) &
+  (new(moved(D, W1, W2)) <-> moved(D, W1, W2) | D = d & W1 = oera(d) & W2 = e_era(e) & W1 != W2) &
+  (new(pending(D)) <-> pending(D) | D = d & e_era(e) != oera(d)) &
+  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & e_era(e) != oera(d) & !bad(d)) &
   (new(ended(D)) <-> ended(D) | D = d) &
   (new(known(D)) = if D = d then e else known(D)) &
   (new(max_known(D)) = if D = d & !le_e(e, max_known(d)) then e else max_known(D)) &
@@ -555,11 +594,24 @@ transition take_closing(d: dev, e: epoch)
   !copied(d, d) &
   (new(own_used(D)) <-> own_used(D) | D = d & copied(d, d)) &
   !pending(d) &
-  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &
+  !closed_at(known(d)) &
+  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))
+
+# The lifetime of a session runs out, or the application ends the session before that: the device erases the key
+# of the session and has to start a new one, and until it does it takes no other step. The model has no clock: the
+# step may be taken at any time, and what is proved is that a session that has ended is used no more, by the device
+# or, if the device was not captured then, by the adversary. After the new start the device holds no certified
+# state: it sends nothing, and takes packets only from the main host, until it has taken one (`state_first`).
+transition expire(d: dev)
+  modifies pending, gone
+  (new(pending(D)) <-> pending(D) | D = d) &
+  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & !bad(d))
 
 # A device restarts: only the main state, the number of the last certified state accepted in it, the evidence that
 # keys are copied and the start counter survive; the counter goes up. The certified state itself is gone: the device
-# takes one anew in the new session. This is also the new session a device starts after it moved to a later era.
+# takes one anew in the new session. This is also the new session a device starts after it moved to a later era or
+# after the lifetime of its session ran out.
 transition restart(d: dev, s: sess)
   modifies boot, used_s, s_era, has_l, next_t, mine, open, seen, floor_t, gone, peer, has_peer, adopted, pending, base_l
   !le_s(s, boot(d)) &
@@ -629,27 +681,32 @@ transition adv_evidence(f: dev)
 
 # A device takes the evidence, whoever brings it, and from then on holds it in the place of a session of that
 # device: it drops the session it holds and the transfers open in it. The main host takes it by a step of its own.
+# A device that holds the closing of its group takes none.
 transition take_evidence(d: dev, f: dev)
-  modifies copied, peer, open, acted, own_used
+  modifies copied, peer, open, acted, own_used, ever_copied, spoke
   evidence(f) & !host(known(d), d) &
   (new(copied(D, F)) <-> copied(D, F) | D = d & F = f) &
+  (new(ever_copied(D, F)) <-> ever_copied(D, F) | D = d & F = f) &
   (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = d & F = f)) &
   (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & k_from(K) = f)) &
   !copied(d, d) &
   (new(own_used(D)) <-> own_used(D) | D = d & copied(d, d)) &
   !pending(d) &
-  (new(acted(D)) <-> acted(D) | D = d & pending(d))
+  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &
+  !closed_at(known(d)) &
+  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))
 
 # The honest main host takes the evidence and, in the same step, certifies its main state anew: the certified state
 # holds its suspensions and names every member of its main state of whose key it holds such evidence, this one
 # included.
 transition host_evidence(h: dev, f: dev, l: lst)
-  modifies copied, peer, open, ltop, l_legit, l_honest, acted, own_used
+  modifies copied, peer, open, ltop, l_legit, l_honest, acted, own_used, ever_copied
   host(known(h), h) & evidence(f) &
   l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &
   (forall R. l_susp(l, R) <-> susp(known(h), R)) &
   (forall F. l_copied(l, F) <-> (copied(h, F) | F = f) & member(known(h), F)) &
   (new(copied(D, F)) <-> copied(D, F) | D = h & F = f) &
+  (new(ever_copied(D, F)) <-> ever_copied(D, F) | D = h & F = f) &
   (new(peer(D, F, S)) <-> peer(D, F, S) & !(D = h & F = f)) &
   (new(open(K, L)) <-> open(K, L) & !(k_to(K) = h & k_from(K) = f)) &
   (new(ltop(E)) = if E = known(h) then l_num(l) else ltop(E)) &
@@ -750,7 +807,7 @@ transition adv_report(h: dev, d: dev, n: sess, m: sess, l: lst)
 # state. From then on it holds this certified state, and with it the suspensions in force. The device checks the
 # evidence the certified state carries and takes what is real, as in `take_evidence`.
 transition take_list(d: dev, m: sess, l: lst)
-  modifies has_l, the_l, held_l, ever_l, old_peer, copied, peer, open, from_copied, acted, own_used
+  modifies has_l, the_l, held_l, ever_l, old_peer, copied, peer, open, from_copied, acted, own_used, ever_copied
   rep_list(d, boot(d), m, l) & l_epoch(l) = known(d) & le_l(held_l(d), l_num(l)) &
   (exists H. host(known(d), H) & peer(d, H, m)) &
   (new(old_peer) <-> old_peer | (exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))) &
@@ -760,6 +817,7 @@ transition take_list(d: dev, m: sess, l: lst)
   (new(ever_l(D, V)) <-> ever_l(D, V) | D = d & V = l_num(l)) &
   (new(from_copied) <-> from_copied | (exists H. host(known(d), H) & copied(d, H))) &
   (new(copied(D, F)) <-> copied(D, F) | D = d & shows(l, F)) &
+  (new(ever_copied(D, F)) <-> ever_copied(D, F) | D = d & shows(l, F)) &
   (new(peer(D, F, X)) <-> peer(D, F, X) & !(D = d & shows(l, F))) &
   (new(open(K, L)) <-> open(K, L) & !(k_to(K) = d & shows(l, k_from(K)))) &
   !copied(d, d) &
@@ -840,7 +898,7 @@ transition compromise(d: dev)
 # a sender the receiver does not know as suspended; from the main host it is taken also before the receiver holds a
 # certified state.
 transition recv_g(k: key, len: seqn)
-  modifies open, acc_g, dup, old_sess, old_state, old_peer, from_copied, susp_used, unready, acted, own_used
+  modifies open, acc_g, dup, old_sess, old_state, old_peer, from_copied, susp_used, unready, acted, own_used, below_floor
   net_g(k, len) & k_epoch(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &
   peer(k_to(k), k_from(k), k_ss(k)) &
   (host(known(k_to(k)), k_from(k)) | ready(k_to(k))) &
@@ -849,6 +907,7 @@ transition recv_g(k: key, len: seqn)
   (new(susp_used) <-> susp_used | susp_for(k_to(k), k_from(k))) &
   allowed(known(k_to(k)), k_from(k), k_to(k)) &
   (forall L. !open(k, L)) & !le_t(k_tid(k), floor_t(k_to(k), k_from(k))) &
+  (new(below_floor) <-> below_floor | le_t(k_tid(k), floor_t(k_to(k), k_from(k)))) &
   (new(open(K, L)) <-> open(K, L) | K = k & L = len) &
   (new(acc_g(K, L)) <-> acc_g(K, L) | K = k & L = len) &
   (new(old_sess) <-> old_sess | k_rs(k) != boot(k_to(k))) &
@@ -888,9 +947,10 @@ transition forget_q(k: key, q: seqn)
 # is the one the greeting was accepted by, and the receiver still holds the certified state it had then, or a later
 # one.
 transition recv_d(k: key, q: seqn, len: seqn, c: cnt, m: mark)
-  modifies seen, last_c, acc_d, acc_d_len, acc_end, acc_plain, dup, old_sess, old_state, old_peer, from_copied, susp_used, acted, own_used
+  modifies seen, last_c, acc_d, acc_d_len, acc_end, acc_plain, dup, old_sess, old_state, old_peer, from_copied, susp_used, acted, own_used, below_floor
   (m = last & net_dl(k, q) | m != last & net_d(k, q)) & open(k, len) &
   !le_q(q, floor_q(k)) & le_q(q, len) &
+  (new(below_floor) <-> below_floor | le_q(q, floor_q(k)) | le_t(k_tid(k), floor_t(k_to(k), k_from(k)))) &
   !susp_for(k_to(k), k_from(k)) &
   (new(susp_used) <-> susp_used | susp_for(k_to(k), k_from(k))) &
   !le_c(c, last_c(k)) & c != lim(k) & le_c(c, lim(k)) &
@@ -927,9 +987,9 @@ safety [move_by_record] moved(D, W1, W2) -> le_a(W1, W2) & W1 != W2 & handed(W1)
 # The closing is final: a device that took it holds it, and moves to no later era.
 safety [closing_final] ended(D) -> closed_at(known(D))
 # After the closing a device accepts nothing further: a closed group has no host, no members and no rights, so
-# no packet, report or list passes in it, and a device that holds the closing announces no session of its own and
-# takes no announcement of a session of another device (a port that is disabled propagates no signaling in either
-# direction: USB 2.0, 11.5.1.4).
+# no packet, report or list passes in it, and a device that holds the closing announces no session of its own,
+# takes no announcement of a session of another device, no evidence that a key is copied and no other closing
+# (a port that is disabled propagates no signaling in either direction: USB 2.0, 11.5.1.4).
 safety [closed_is_silent] !spoke(D)
 # A device never returns to an era it moved away from, also when the key of that era is the owner key again in a
 # later era. A device holds a main state of the era it holds (`held_era`), so it holds nothing of an era it moved
@@ -950,10 +1010,14 @@ safety [shown_by_intro] shown(D) != zero -> bound(D) & le_a(e_era(shown(D)), oer
 # its own.
 safety [session_one_era_s] (sent_g(K, L) | sent_d(K, Q)) -> s_era(k_from(K), k_ss(K)) = e_era(k_epoch(K))
 safety [session_one_era_r] (acc_g(K, L) | acc_d(K, Q, C)) -> s_era(k_to(K), k_rs(K)) = e_era(k_epoch(K))
-# A device that moved to a later era takes no step before it starts a new session.
+# A device that ended its session, by a move to a later era or at the end of the lifetime of the session, takes no
+# step before it starts a new session.
 safety [waits_for_session] !acted(D)
-# The move ends the session the device was in: a device captured before it starts the new one has no session.
+# The move, and the end of the lifetime, end the session the device was in: a device captured before it starts the
+# new one has no session.
 safety [move_ends_session] pending(D) & !bad(D) -> gone(D, boot(D))
+# A device is in no session it has ended: the session it is in is ended only while it has to start a new one.
+safety [ended_session_unused] gone(D, boot(D)) -> pending(D)
 safety [closed_empty] closed_at(E) -> !host(E, D) & !member(E, D) & !right(E, D1, D2)
 # The main host may send to every member.
 safety [main_star_all] host(E, H) & member(E, T) & T != H -> right(E, H, T)
@@ -966,6 +1030,8 @@ safety [suspension_certified] susp(E, R) -> ltop(E) != zero_l
 # state, under the number it keeps; the main host holds none.
 safety [state_by_host_key] has_l(D) & !bad(D) ->
   l_legit(the_l(D)) & l_epoch(the_l(D)) = known(D) & l_num(the_l(D)) = held_l(D) & !host(known(D), D)
+# A certified state signed with the key of an uncaptured main host was signed by the main host itself.
+safety [signed_by_host] l_legit(B) & host(l_epoch(B), H) & !bad(H) -> l_honest(B)
 # While the main host is uncaptured: the certified state a device holds was sent to it by the main host for its
 # current session,
 safety [fresh_state] has_l(D) & !bad(D) & host(known(D), H) & !bad(H) -> hrep(D, boot(D), the_l(D))
@@ -1011,8 +1077,10 @@ safety [copied_only_captured] copied(D, F) -> bad(F)
 safety [nothing_from_copied] !from_copied
 # and sends nothing to it: no packet and, as the main host, no report and no introduction.
 safety [nothing_to_copied] !to_copied
+# The evidence is kept: a device that took it holds it from then on, whatever step it takes.
+safety [evidence_kept] ever_copied(D, F) -> copied(D, F)
 # A device that holds evidence that its own key is copied takes no step of the bus: it may only restart and forget
-# what it received.
+# what it received, and its session may run out.
 safety [stops_on_own_copy] !own_used(D)
 # The last certified state of the main host names every member of its main state of whose key the main host holds
 # such evidence: the evidence is taken and the certified state that names it is signed in one step.
@@ -1045,6 +1113,9 @@ safety [send_length] sent_d_len(K, Q, L) -> sent_g(K, L) & le_q(Q, L) & Q != zer
 # and marks one packet of a transfer as the last, with nothing numbered above it.
 safety [end_is_last] sent_end(K, Q) & sent_d(K, Q2) -> le_q(Q2, Q)
 safety [at_most_once] !dup
+# A receiver takes nothing numbered at or below a floor it has raised: no transfer at or below its floor for the
+# sender, and no data packet at or below the floor of its transfer.
+safety [floors_kept] !below_floor
 # Data is accepted only after the greeting of its transfer, inside the declared length and the receiver's limit.
 invariant [aux_data_has_length] acc_d(K, Q, C) -> exists L. acc_d_len(K, Q, L)
 safety [after_greeting] acc_d_len(K, Q, L) -> acc_g(K, L)
@@ -1074,6 +1145,7 @@ invariant [aux_hello_used] hello(D, S) & !bad(D) & !early(D, S) -> used_s(D, S)
 invariant [aux_base_top] base_l(D, N, E, V) -> le_l(V, ltop(E))
 invariant [aux_hrep_fresh] hrep(D, N, B) & !bad(D) & !early(D, N) & base_l(D, N, l_epoch(B), V) -> le_l(V, l_num(B))
 invariant [aux_used_below] used_s(D, S) -> le_s(S, boot(D))
+invariant [aux_gone_used] gone(D, X) -> used_s(D, X)
 invariant [aux_peer_hello] peer(D, F, S) -> hello(F, S) & adopted(D, F, S)
 invariant [aux_adopted] adopted(D, F, X) -> has_peer(D, F) & (peer(D, F, S) -> le_s(X, S))
 invariant [aux_has_peer] has_peer(D, F) -> copied(D, F) | (exists S. peer(D, F, S))

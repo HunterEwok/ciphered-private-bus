@@ -15,8 +15,12 @@ unsat trace {
   owner_decide
   join
   join
+  learn_host
+  host_list
+  say_hello
+  take_hello
   learn
-  assert exists D. known(D) != zero
+  assert exists D. known(D) != zero & !host(known(D), D)
 }
 # a device learns of a change of the owner key with no report of a main host: it has the record and a main state
 #   of the next era, both approved by the owner keys
@@ -692,7 +696,7 @@ unsat trace {
   learn_host
   restart
   introduce
-  assert exists D, H, E, W. intro(D, H, E) & left(H, W) & e_era(E) = W
+  assert exists D, H, E, W. intro(D, H, E) & left(H, W) & oera(D) = W
 }
 # a new device accepts a main state earlier than the one it was shown
 unsat trace {
@@ -843,4 +847,104 @@ unsat trace {
   take_evidence
   learn_host
   assert exists D. copied(D, D) & known(D) != zero
+}
+# a device that took the closing of its group takes evidence that a key is copied
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  owner_close
+  take_closing
+  compromise
+  adv_evidence
+  take_evidence
+  assert exists D, F. copied(D, F) & closed_at(known(D))
+}
+# a device that took the closing of its era takes the closing of a later era
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  owner_close
+  take_closing
+  owner_hand
+  owner_close
+  take_closing
+  assert exists D, W1, W2. ended(D) & moved(D, W1, W2)
+}
+# a device takes the closing of a later era with no record of a change of the owner key
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  owner_close
+  take_closing
+  assert exists D, W. closed_at(known(D)) & left(D, W)
+}
+# a device whose session ran out opens a transfer before it starts a new session
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  expire
+  greet
+  assert exists K, L. sent_g(K, L) & pending(k_from(K))
+}
+# the session of a device runs out and the device is captured before it starts a new one; a greeting it never
+#   sent is accepted in the session that ran out
+unsat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  expire
+  compromise
+  adv_send_g
+  recv_g
+  assert exists K, L. acc_g(K, L) & !sent_g(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K)) & !bad(k_to(K))
+}
+# a new device that holds evidence that its own key is copied is introduced
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_evidence
+  take_evidence
+  introduce
+  assert exists D, H, E. intro(D, H, E) & copied(D, D)
+}
+# a new device that holds evidence that the key of a main host is copied is introduced by that main host
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_evidence
+  take_evidence
+  introduce
+  assert exists D, H, E. intro(D, H, E) & copied(D, H)
+}
+# a device that holds evidence that its own key is copied joins a group
+unsat trace {
+  compromise
+  adv_evidence
+  take_evidence
+  join
+  assert exists D. copied(D, D) & bound(D)
+}
+# the adversary holds a device other than the main host and signs a certified state with the key of the main host
+unsat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_list
+  assert exists B, H. l_legit(B) & host(l_epoch(B), H) & !bad(H)
 }

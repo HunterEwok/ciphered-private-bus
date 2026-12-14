@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """For the variants of bus_mutants.py whose named property is still preserved step by step (the removed rule
 breaks an auxiliary fact first): a run of the variant in which the named property itself is violated.
-Each run must be found.
-usage: python3 bus_mutant_traces.py <dir-with-mut_*.pyv>   (writes harm_<name>__<property>.pyv and prints 'name property')"""
+Each run must be found on its variant and must be absent on the model.
+usage: python3 bus_mutant_traces.py <dir-with-mut_*.pyv>   (writes harm_<name>__<property>.pyv, the run on the
+variant, and sound_<name>__<property>.pyv, the same run on the model, and prints 'name property')"""
 import sys
 T = [
  # any captured device makes a report: an uncaptured device holds a certified state the key of the main host never signed
@@ -201,4 +202,5 @@ T = [
 for name, prop, tr in T:
     src = open(f"{sys.argv[1]}/mut_{name}.pyv").read()
     open(f"{sys.argv[1]}/harm_{name}__{prop}.pyv", "w").write(src + "\n" + tr + "\n")
+    open(f"{sys.argv[1]}/sound_{name}__{prop}.pyv", "w").write(open('bus.pyv').read() + "\n" + tr + "\n")
     print(name, prop)

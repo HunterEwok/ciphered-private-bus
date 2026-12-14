@@ -21,7 +21,7 @@ exclude = [
   'github\.com/HunterEwok/ciphered-private-bus/security/advisories/new$',
   # media.defense.gov answers automated clients, the runners of GitHub included, with 403
   # Forbidden; the address of the CNSA 2.0 document it serves was checked by hand.
-  '^https://media\.defense\.gov/',
+  'media\.defense\.gov/',
 ]
 exclude_path = [
   # The model documents in models/ are kept unchanged while the models are being verified; they

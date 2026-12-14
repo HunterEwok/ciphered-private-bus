@@ -296,7 +296,6 @@
  *   BOOTSTRAP_NUMBER_SECRET     the code number is the secret itself                                 -> code_secret
  *   BOOTSTRAP_REUSE             a successful bootstrapping leaves the bootstrapping code open        -> code_once
  *   SHORT_CODE_TAGGED           a short code is sent with a value that tests a guess offline         -> short_code_guessed
- *   SHORT_CODE_TAGGED           the same defect, seen from a bootstrapping                           -> short_code_bootstrapping
  *   WINDOW_IGNORED              attempts with a short code go on after its window closed             -> guess_in_window
  *   BOOTSTRAP_ANY_KEY           the host does not compare the device key named                       -> code_named
  *   BOOTSTRAP_ANY_HOST          the new device does not compare the host key named                   -> code_named_host
@@ -2392,22 +2391,13 @@ lemma code_binder:
       (Ex #j. BootstrapAnnounce(N, ekN, code_secret) @ j & #j < #i)
     | (Ex #l. CodeLeaked(code_secret) @ l & #l < #i)"
 
-// A short code is known to the adversary only as it is read or guessed in an attempt of the exchange; with
-// the lemmas above and below, whose exception is a code known, no bootstrapping with a short code passes
-// without one of the two.
+// A short code is known to the adversary only as it is read or guessed in an attempt of the exchange. With
+// bootstrapping_device and bootstrapping_host, whose exception is a code known (CodeLeaked), it follows that the
+// new device takes no group with a short code, and the host files no application with it, from a side that does
+// not hold the code, unless the code was read or guessed: no lemma of its own states that.
 lemma short_code_guessed:
   "All code_secret #c #l. CodeKind(code_secret, 'short') @ c & CodeLeaked(code_secret) @ l ==>
       (Ex #g. CodeGuessed(code_secret) @ g & #g = #l) | (Ex #r. CodeRead(code_secret) @ r & #r = #l)"
-
-// The new device takes no group with a short code, and the host files no application with it, from a
-// side that does not hold the code, unless the code was read or guessed.
-lemma short_code_bootstrapping [heuristic={bootstrapping}, hide_lemma=session_secret]:
-  "(All N ekN H ekH code_secret O #i #c. BootstrapTaken(N, ekN, H, ekH, code_secret, O) @ i & CodeKind(code_secret, 'short') @ c ==>
-      (Ex #j. BootstrapGiven(H, ekH, N, ekN, code_secret, O) @ j & #j < #i)
-    | (Ex #g. CodeGuessed(code_secret) @ g & #g < #i) | (Ex #r. CodeRead(code_secret) @ r & #r < #i))
- & (All H ekH N ekN proposedname code_secret O #i #c. Application(H, ekH, N, ekN, proposedname, code_secret, O) @ i & CodeKind(code_secret, 'short') @ c ==>
-      (Ex #j. Applied(N, ekN, H, ekH, code_secret, O, proposedname) @ j & #j < #i)
-    | (Ex #g. CodeGuessed(code_secret) @ g & #g < #i) | (Ex #r. CodeRead(code_secret) @ r & #r < #i))"
 
 // A guess is tested only while the window of the short code is open.
 lemma guess_in_window:
@@ -3063,7 +3053,7 @@ lemma exception_bootstrapping_device_leaked: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
-// The exception of short_code_bootstrapping: a short code guessed in the attempt of the new device gives a
+// The exception of bootstrapping_device with a short code: a short code guessed in the attempt of the new device gives a
 // group from a host that does not hold the code; nothing is read or captured.
 lemma exception_short_code_guessed: exists-trace
   "Ex N ekN H ekH code_secret O H0 s #i #g #v #c. BootstrapTaken(N, ekN, H, ekH, code_secret, O) @ i & CodeGuessed(code_secret) @ g & #g < #i

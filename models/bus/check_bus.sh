@@ -166,7 +166,8 @@ one() {
     else echo "FAIL alarm $p is not raised by $st (removal $n)"; fi;;
   single)   # 6. every single removal: each condition and each memory change of each step of the bus, one at a time.
             #    The proof must fail; the removals listed in bus_sweep_expected.txt are the only ones allowed to pass,
-            #    and a "witness N" removal must make run N of check 2 impossible.
+            #    and a "witness N" removal must make run N of check 2 impossible. For an "again X" removal the step
+            #    with the condition turned round and X denied must never fire where the proved properties hold.
             #    For a removal named in bus_sweep_runs.pyv.part the failure is shown by a run instead: it ends in a
             #    state where a proved property is false, is found on the variant and is absent on the model.
     n=$2; what=$(cat $T/sw/$n.txt); exp=$(grep "^$n " bus_sweep_expected.txt | cut -d' ' -f2-)
@@ -185,6 +186,9 @@ one() {
         memory) echo "PASS single removal $n ($what): allowed, only frees memory";;
         witness*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
           if absent $T/sw/kill_$n.pyv; then echo "PASS single removal $n ($what): allowed, makes run $i impossible"; else echo "FAIL single removal $n ($what): run $i still exists"; fi;;
+        again*) ag=${exp#again }
+          if ask --check-transition ${n%%__*} --check-invariant sw_again_never $T/sw/$n.again.pyv | tail -n 1 | grep -q "all ok!"; then echo "PASS single removal $n ($what): allowed, the step is only taken once more where $ag"
+          else echo "FAIL single removal $n ($what): the step fires anew where not $ag"; fi;;
         *) echo "FAIL single removal $n ($what): the proof still passes";;
       esac
     fi;;

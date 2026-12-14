@@ -2,9 +2,13 @@
 """Every single removal in bus.pyv: for each step of the bus that is not a step of the adversary, one variant per
 condition of the step (the condition removed) and one per memory cell the step changes (the cell left as it was).
 Ghost cells and the cells of the network are not varied.
+For a removal that bus_sweep_expected.txt lists as "again X" one more file is written, <step>__<tag>.again.pyv: the
+model with the condition turned round in that step, X denied, and a flag the step raises, with the property that
+the flag is never raised.
 usage: python3 bus_sweep.py <out-dir>   (writes <step>__<tag>.pyv and .txt, prints the names)"""
 import re, sys
 src = open('bus.pyv').read()
+AGAIN = dict(m.groups() for m in re.finditer(r'^(\w+) again (.+)$', open('bus_sweep_expected.txt').read(), re.M))
 GHOST = {'max_known','sent_g','sent_d','sent_d_len','acc_g','acc_d','acc_d_len','dup','old_sess','old_state','used_s','net_g','net_d',
          'rep_list','hrep_list','hrep','l_legit','ever_l','hello','issued','bad','gone',
          'net_dl','sent_end','acc_end','acc_plain','adopted','has_peer','old_peer','late_to',
@@ -40,6 +44,13 @@ for m in re.finditer(r'^transition (\w+)\((.*?)\)\n  modifies (.*?)\n((?:  .*\n)
         rest = conj[:i] + conj[i+1:]
         open('%s/%s__g%d.txt' % (sys.argv[1], name, gi), 'w').write(c + '\n')
         emit('g%d' % gi, rest, mods)
+        x = AGAIN.get('%s__g%d' % (name, gi))
+        if x:
+            cs = rest + ['!(%s)' % c, '!(%s)' % x, 'new(sw_again)']
+            open('%s/%s__g%d.again.pyv' % (sys.argv[1], name, gi), 'w').write(
+                src[:m.start()] + 'mutable relation sw_again()\ninit !sw_again\nsafety [sw_again_never] !sw_again\n'
+                + 'transition %s(%s)\n  modifies %s\n  %s\n' % (name, params, ', '.join(mods + ['sw_again']), ' &\n  '.join(cs))
+                + src[m.end():])
     for x in mods:
         if x in GHOST: continue
         rest = [re.sub(r'new\((%s\([^()]*\))\)' % x, r'\1', c) if lead(c) in GHOST else c

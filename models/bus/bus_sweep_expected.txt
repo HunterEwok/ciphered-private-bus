@@ -3,6 +3,9 @@
 # "memory": the change only drops what a forgetting step frees, or clears memory that is never read again (its key
 # names a session or a main state the device has left) or is set anew before it is read again; a device that keeps
 # it is as safe and refuses the same.
+# "again X": the condition follows from the other conditions of the step and the proved properties, save where X
+# holds; without it the step is only taken once more there. The step with the condition turned round and X denied
+# never fires in a state where the proved properties hold.
 owner_decide__u_member witness 1
 owner_decide__u_host witness 1
 host_list__u_l_honest witness 1
@@ -11,8 +14,6 @@ host_cancel__u_l_honest witness 16
 host_evidence__u_l_honest witness 38
 learn__u_has_l witness 1
 take_list__u_has_l witness 4
-learn__u_copied witness 38
-take_list__u_copied witness 39
 restart__u_next_t witness 13
 learn_host__u_next_t witness 14
 learn__u_next_t witness 15
@@ -31,3 +32,4 @@ take_closing__u_floor_t memory
 take_closing__u_next_t memory
 take_closing__u_held_l memory
 learn_host__u_held_l memory
+take_closing__g1 again e = known(d)

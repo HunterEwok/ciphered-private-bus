@@ -1191,9 +1191,13 @@ prio:
 prio:
   regex "!KU\( ~ltk"
 
-// For a lemma that rests on a signature: first who made the signature.
+// For a lemma that rests on a signature: first who made the signature. A record of a change of the
+// owner key that a main host keeps (`!Change`) is asked before all: it leads back to the signature
+// the main host took, where the other order asks who knows the key of the report that carries it.
 tactic: signatures
 presort: S
+prio:
+  regex "!Change\("
 prio:
   regex "!KU\( sign\("
 prio:
@@ -2071,14 +2075,14 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_report_sender_session: exists-trace
-  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
+  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1.
       ReportTaken(A, ekA, H, ekH, O, e, <'list', l, H, what>) @ i & Device(H) @ d & not (A = H)
     & Listed(H, O, e, l, H, what) @ e1
     & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
-    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
+    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2 & Learned(H, O, e, H, H) @ l3
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(A, ekA, H, ekH, ssH) @ a3
-    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2 | #x = #l3)
     & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
     & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
@@ -2095,14 +2099,14 @@ lemma exception_report_sender_session: exists-trace
     & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_report_receiver_session: exists-trace
-  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
+  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1.
       ReportTaken(A, ekA, H, ekH, O, e, <'list', l, H, what>) @ i & Device(H) @ d & not (A = H)
     & Listed(H, O, e, l, H, what) @ e1
     & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
-    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
+    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2 & Learned(H, O, e, H, H) @ l3
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(A, ekA, H, ekH, ssH) @ a3
-    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2 | #x = #l3)
     & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
     & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
     & (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)

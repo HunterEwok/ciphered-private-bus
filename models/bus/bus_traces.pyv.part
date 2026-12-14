@@ -1063,3 +1063,47 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & host(k_gstate(K), k_from(K)) & gone(k_from(K), S) & S != k_ss(K) & !bad(k_from(K)) & !bad(k_to(K))
 }
+# the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new
+#   epoch on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it
+#   and stops, and the host bootstraps a new device into the epoch it holds
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  owner_update
+  owner_decide
+  learn_host
+  restart
+  host_trim
+  announce
+  take_announce
+  host_unavailable
+  take_unavailable
+  bootstrap
+  assert exists D, D2, H, X, M. unav_taken(D, X, H, M) & no_update(D) & host(known(D), H) & oepoch(D) != oepoch(H) & bootstrapped(D2, H, known(H)) & D2 != D & oepoch(D2) = oepoch(H) & !bad(D) & !bad(H)
+}
+# a device is captured and the adversary announces a session of it under a higher boot count; the host takes it, then
+#   the announcement of the device itself under its own lower count, and sends back the one it holds; the device takes
+#   it, makes the evidence that its key is copied and takes it, and the host takes it too
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  compromise
+  adv_announce
+  take_announce
+  announce
+  answer
+  take_own
+  take_evidence
+  host_evidence
+  assert exists D, H, X, S. answered(H, D, X, S) & own_raised(D) & copied(D, D) & copied(H, D) & host(known(H), H) & !bad(H) & H != D
+}

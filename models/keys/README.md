@@ -5,9 +5,9 @@
 `keys.spthy` is the symbolic model (Tamarin) of what proves the origin of the messages of the bus:
 the group owner's approval of a group state and of group closure, the owner key update, the group
 state the host certifies and the message of the host that carries it, a session announcement, a
-packet of a transfer, the evidence of a copied key, and bootstrapping of a new device by an
-invitation. `../bus/bus.pyv` is the model of the bus itself; it takes these facts as assumptions on
-the environment (assumptions 1, 2, 3, 9 and 10 in its header). Here they are lemmas.
+packet of a transfer, the evidence of a copied key, bootstrapping of a new device by a bootstrapping
+code, and the sealed exchange of the group owner's tool with the host. `../bus/bus.pyv` is the model
+of the bus itself; it takes these facts as assumptions on the environment (assumptions 1, 2, 3, 9 and 10 in its header). Here they are lemmas.
 
 The model does not name the algorithms. A signature, a key encapsulation, an authenticated
 encryption and a hash are perfect primitives. The lemmas are about the messages built from them;
@@ -25,7 +25,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   inclusion under the signed root. The hash is ideal in the model.
 - Every signed message begins with a label, the cipher suite, the group and the key of the signer.
   The first announcement of a new device has, in place of the cipher suite and the group, what its
-  invitation names of them.
+  bootstrapping code names of them.
 - A session announcement is signed with the persistent key. It carries the public half of its session key pair, the
   boot count and an addressee: nobody, or one session of one device together with a secret
   encapsulated to that session.
@@ -33,6 +33,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   signature, are evidence that the key of that device is copied. A device checks the two signatures
   and compares the numbers and the keys itself, whoever brings the announcements. They exist only
   after the persistent key of that device is captured.
+- A device that holds a session of another device and takes an announcement of it under a lower boot
+  count sends back the announcement it holds. A device that takes an announcement signed with its own
+  key under a boot count above its own raises its boot count to that one and announces a session under
+  it, so it makes the evidence of its copied key itself; an old announcement of its own played again
+  does nothing.
 - A device answers a session of a group member once, with an announcement addressed to it. It
   answers an announcement addressed to nobody or to its own session; an announcement addressed to
   another session is not taken. A device makes no exchange with itself.
@@ -62,16 +67,25 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   the closure signed by the owner key of the last of them. It does not belong to an epoch it only
   passes: it takes nothing there but the closure.
 - A device that holds the closure of its group, or that moved to the next epoch, takes no step of a
-  bootstrapping as host of that group: it makes no invitation, answers no new device, gives no line of
-  a group state and files no application. That after group closure it announces no session and takes
+  bootstrapping as host of that group: it issues no bootstrapping code, answers no new device, gives
+  no line of a group state and files no application. That after group closure it announces no session and takes
   no announcement is in `../bus/bus.pyv`.
-- In a bootstrapping the new device announces its session with the number of the invitation and a
-  tag made from the invitation secret, and the host answers only a new device whose tag is right. The
-  two exchange addressed announcements, and the invitation secret is added to the key. The host
+- In a bootstrapping the new device announces its session with the code number and a
+  tag made from the code secret, and the host answers only a new device whose tag is right. The
+  two exchange addressed announcements, and the code secret is added to the key. The host
   gives a line of a group state that names it as host; the new device takes the group only when the
   owner's signature on the root and the proof of that line are right, gives its name, and the
-  invitation is closed. An invitation may name the key of the new device, the key of the host and
-  the group; a side takes only what its invitation names.
+  bootstrapping code is closed. A bootstrapping code may name the key of the new device, the key of
+  the host and the group; a side takes only what its bootstrapping code names.
+- The group owner's tool sends the host the messages of the group owner sealed to a session of the
+  host (HPKE in base mode, RFC 9180, 5.1.1, in the manner of Oblivious HTTP, RFC 9458, 4.3 and 4.4).
+  It takes the session key pair from the host's session announcement in the group and checks it
+  with the device key of the host line; the key of the first host of a group reaches the tool
+  outside the bus. A request carries an authorization, the group owner's signature over the group,
+  the host, its session and the encapsulation; the host answers only such a request with the
+  admission requests it holds, each signed with its device key and sealed with a key exported from
+  the context of the request. The tool takes a response only if it opens with the context of its own
+  request.
 
 ## What is checked
 
@@ -81,19 +95,22 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 1. **Well-formedness.** The model and every variant pass the checks of the prover. The check of
    what a rule can derive from its premises is made on the model and names only the six rules that
    the header states: those that take a key out of a message by its form. Every rule that writes or
-   reads the record a host keeps of an invitation carries the note of a step of a host: the rules on
-   a host that holds the closure of its group, or has moved, speak of that note, so a step without it
+   reads the record a host keeps of a bootstrapping code carries the note of a step of a host: the
+   rules on a host that holds the closure of its group, or has moved, speak of that note, so a step without it
    would be left to such a host.
-2. **Lemmas.** Every lemma is verified. Eight of them are runs the prover must build: a
+2. **Lemmas.** Every lemma is verified. Ten of them are runs the prover must build: a
    bootstrapping that ends with the application of the new device; two members that learn a group
    state, exchange announcements, pass a data packet and take a message of the host with an entry of
    a certified group state; a host that takes an owner key update from the group owner and a member that
    takes it from the host and moves to the next epoch; a member that takes the closure of its group;
    a device that missed an owner key update and takes the closure of the next epoch; a host that
    moves through three epochs with three owner keys; a session a host starts after a move and a
-   member of the next epoch learns; and a session that ends. Two are used by other lemmas: the secret
-   of an invitation stays with its holders, and a session of an uncaptured device is announced only
-   by that device.
+   member of the next epoch learns; a session that ends; and a request of the group owner's tool that
+   the host answers with an admission request the tool takes; and a device whose key is copied that
+   takes the adversary's announcement sent back by a member, raises its boot count, and whose evidence
+   a device that is not captured takes. Two are used by other lemmas: the code
+   secret stays with its holders, and a session of an uncaptured device is announced only by that
+   device.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma: an exception no run reaches would make the lemma say less than it seems to.
@@ -125,5 +142,7 @@ starts itself. The programs, the methods and the literature are listed in
 
 ## What the model leaves out
 
-Permissions, numbers, thresholds and limits are in `../bus/bus.pyv`. The time limit of an invitation, the session lifetime,
-the carrier of an invitation and the sizes of messages are outside this model.
+Permissions, numbers, thresholds and limits are in `../bus/bus.pyv`. The time limit of a
+bootstrapping code, the session lifetime, the carrier of a bootstrapping code and of the keys that
+cross outside the bus at the creation of a group, a request of the group owner's tool without an
+authorization, and the sizes of messages are outside this model.

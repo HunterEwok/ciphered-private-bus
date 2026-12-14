@@ -67,8 +67,8 @@ for v in $(grep '^#ifdef' keys.spthy | grep -oE '[A-Z][A-Z_0-9]+' | sort -u); do
 done
 # every step a host takes in a bootstrapping exchange carries the note `Hosts`: the restrictions on a host that holds the
 # group closure of its group, or has moved, speak of that note, so a step without it would be left to such a host. The
-# steps are the rules that write or read the record a host keeps of an invitation (`InvHost`).
-awk 'function flush() { if (b ~ /InvHost\(/) { n = b; sub(/^rule /, "", n); sub(/:.*/, "", n); print n, (b ~ /Hosts\(/ ? "noted" : "bare") } b = "" }
+# steps are the rules that write or read the record a host keeps of a bootstrapping code (`CodeHost`).
+awk 'function flush() { if (b ~ /CodeHost\(/) { n = b; sub(/^rule /, "", n); sub(/:.*/, "", n); print n, (b ~ /Hosts\(/ ? "noted" : "bare") } b = "" }
      /^rule / { flush(); b = $0 "\n"; next }
      /^[ \t]*$/ { flush(); next }
      b != "" { b = b $0 "\n" }

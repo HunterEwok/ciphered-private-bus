@@ -115,6 +115,50 @@ extern "C" {
 #define CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES 255u
 
 /**
+ * The most runs a set of line indexes holds in the form of runs (format 5).
+ */
+#define CPB_MAX_LINE_RUNS 2047u
+
+/**
+ * The shortest session lifetime, in seconds, a group state may give (format 6.1).
+ */
+#define CPB_MIN_SESSION_LIFETIME 1u
+
+/**
+ * The fewest iterations of PBKDF2 for the registration of a short bootstrapping code (format 8.6).
+ */
+#define CPB_MIN_PBKDF_ITERATIONS 1000u
+
+/**
+ * The most iterations of PBKDF2 for the registration of a short bootstrapping code (format 8.6).
+ */
+#define CPB_MAX_PBKDF_ITERATIONS 100000u
+
+/**
+ * Failed attempts after which a new device takes no more attempts with its short bootstrapping
+ * code, and the host closes it (format 8.6).
+ */
+#define CPB_MAX_SHORT_CODE_FAILURES 20u
+
+/**
+ * Failed attempts in a row after which the window of a short bootstrapping code closes in the suite
+ * with SESPAKE (format 8.6).
+ */
+#define CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW 5u
+
+/**
+ * The longest time, in seconds, a window for a short bootstrapping code stays open (format 8.6).
+ */
+#define CPB_MAX_SHORT_CODE_WINDOW_SECONDS 900u
+
+/**
+ * The longest short bootstrapping code of any cipher suite, in decimal digits: a ceiling of the
+ * interface for the buffer of the code. short_code_digits of cpb_get_suite_lengths gives the digits
+ * of a suite (format 8.6).
+ */
+#define CPB_MAX_SHORT_CODE_DIGITS 11u
+
+/**
  * The longest hash output the interface can carry, as long as that of SHA-512: the length of a key
  * reference, a session reference and a code number. A ceiling of the interface, not a length of a
  * suite: Nh of every cipher suite is at most this (format 4.2), and a new cipher suite does not
@@ -197,7 +241,7 @@ typedef enum cpb_status {
      */
     CPB_STATUS_MISALIGNED_MEMORY = 6,
     /**
-     * The cipher suite is not one the library or the configuration supports (format 4.7).
+     * The cipher suite is not one the library or the configuration supports (format 4.11).
      */
     CPB_STATUS_UNSUPPORTED_CIPHER_SUITE = 7,
     /**
@@ -245,7 +289,8 @@ typedef enum cpb_status {
     CPB_STATUS_CAPACITY = 17,
     /**
      * The device takes no further step in this group: its own key is copied, the host could not
-     * bring it to the current epoch, or the group is closed (goals 8 and 10).
+     * bring it to the current epoch, the group owner removed it, or the group is closed (goals 2, 8
+     * and 10).
      */
     CPB_STATUS_STOPPED = 18,
     /**
@@ -282,6 +327,31 @@ typedef enum cpb_status {
      * stays on the earlier one, as while a host is unavailable (goal 5).
      */
     CPB_STATUS_HOST_MAY_LACK_MEMORY = 26,
+    /**
+     * The cipher suite does not define what the call needs, such as a short bootstrapping code in
+     * suite 0x0006 (format 4.2, 8.6).
+     */
+    CPB_STATUS_NOT_IN_SUITE = 27,
+    /**
+     * A record given to load_record has a newer form than this library reads: a newer library is
+     * needed. The library never writes an older form back (api.md 5.2).
+     */
+    CPB_STATUS_RECORD_TOO_NEW = 28,
+    /**
+     * The certified group state the core holds marks the other device as copied; the core deals
+     * with it again once a later certified group state lifts the mark (format 6.7).
+     */
+    CPB_STATUS_PEER_HELD_BACK = 29,
+    /**
+     * The core has checked evidence that the other device's key is copied and deals with it no more
+     * (goal 8).
+     */
+    CPB_STATUS_PEER_KEY_COPIED = 30,
+    /**
+     * No window for the short bootstrapping code is open, or its code is spent; a person opens a
+     * window, or the device issues a new code (format 8.6).
+     */
+    CPB_STATUS_SHORT_CODE_WINDOW_CLOSED = 31,
     /**
      * The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an
      * error of the transfer.
@@ -425,7 +495,7 @@ typedef enum cpb_check {
      */
     CPB_CHECK_SIGNATURE = 6,
     /**
-     * Decap rejected an encapsulation (format 4.5).
+     * Decap rejected an encapsulation (format 4.9).
      */
     CPB_CHECK_DECAPSULATION = 7,
     /**
@@ -522,6 +592,24 @@ typedef enum cpb_check {
      */
     CPB_CHECK_OWNER_REQUEST = 29,
     /**
+     * The certified group state marks the sender's line as copied (format 6.7).
+     */
+    CPB_CHECK_COPIED_MARK = 31,
+    /**
+     * A key confirmation of a short bootstrapping code did not verify, or its window is closed
+     * (format 8.6).
+     */
+    CPB_CHECK_SHORT_CODE = 32,
+    /**
+     * A proof of absence or a removal notice does not verify (format 6.8, 7.6).
+     */
+    CPB_CHECK_ABSENCE_PROOF = 33,
+    /**
+     * An owner key update or group closure reveals a key whose hash is not the next owner key hash
+     * of the Group (format 6.5, 6.6).
+     */
+    CPB_CHECK_NEXT_OWNER_KEY = 34,
+    /**
      * A table of the core is full (outside the bus: goals, Outside the Bus).
      */
     CPB_CHECK_CAPACITY = 30,
@@ -542,11 +630,27 @@ typedef enum cpb_cipher_suite {
      */
     CPB_CIPHER_SUITE_MLDSA44_SLHDSA192S_XWING = 2,
     /**
-     * The first value of the private range (format 4.6).
+     * Suite 0x0003 (format 4.5).
+     */
+    CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING = 3,
+    /**
+     * Suite 0x0004 (format 4.6).
+     */
+    CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384 = 4,
+    /**
+     * Suite 0x0005 (format 4.7).
+     */
+    CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM = 5,
+    /**
+     * Suite 0x0006 (format 4.8).
+     */
+    CPB_CIPHER_SUITE_SM2_SM4GCM_SM3 = 6,
+    /**
+     * The first value of the private range (format 4.10).
      */
     CPB_CIPHER_SUITE_PRIVATE_USE_FIRST = 61440,
     /**
-     * The last value of the private range (format 4.6).
+     * The last value of the private range (format 4.10).
      */
     CPB_CIPHER_SUITE_PRIVATE_USE_LAST = 65535,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -574,13 +678,13 @@ typedef enum cpb_message_kind {
      */
     CPB_MESSAGE_GROUP_CLOSURE = 4,
     /**
-     * OwnerKeyUpdateRecord (format 6.5).
+     * OwnerKeyUpdate (format 6.5).
      */
-    CPB_MESSAGE_OWNER_KEY_UPDATE_RECORD = 5,
+    CPB_MESSAGE_OWNER_KEY_UPDATE = 5,
     /**
-     * OwnerKeyUpdateConfirmation (format 6.5).
+     * RemovalNotice (format 7.6).
      */
-    CPB_MESSAGE_OWNER_KEY_UPDATE_CONFIRMATION = 6,
+    CPB_MESSAGE_REMOVAL_NOTICE = 6,
     /**
      * CertifiedGroupState (format 6.7).
      */
@@ -649,6 +753,38 @@ typedef enum cpb_message_kind {
      * HostLine (format 7.4).
      */
     CPB_MESSAGE_HOST_LINE = 23,
+    /**
+     * AnnouncementWithLine (format 7.5).
+     */
+    CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE = 24,
+    /**
+     * ShortCodeAnnouncement (format 8.6).
+     */
+    CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT = 25,
+    /**
+     * ShortCodeHostAnnouncement (format 8.6).
+     */
+    CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT = 26,
+    /**
+     * ShortCodeDeviceAnnouncement (format 8.6).
+     */
+    CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT = 27,
+    /**
+     * ShortCodeConfirmation (format 8.6).
+     */
+    CPB_MESSAGE_SHORT_CODE_CONFIRMATION = 28,
+    /**
+     * KeyNotInGroup (format 7.6).
+     */
+    CPB_MESSAGE_KEY_NOT_IN_GROUP = 29,
+    /**
+     * AnnouncementWithState (format 7.6).
+     */
+    CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE = 30,
+    /**
+     * ShortCodeDeviceConfirmation, suite 0x0005 only (format 8.6).
+     */
+    CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION = 31,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_MESSAGE_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_message_kind;
@@ -689,6 +825,14 @@ typedef enum cpb_packet_kind {
      * State request packet (format 9.11).
      */
     CPB_PACKET_STATE_REQUEST = 8,
+    /**
+     * Line packet (format 9.13).
+     */
+    CPB_PACKET_LINE = 9,
+    /**
+     * Evidence packet (format 9.14).
+     */
+    CPB_PACKET_EVIDENCE = 10,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_PACKET_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_packet_kind;
@@ -767,6 +911,11 @@ typedef enum cpb_stop_reason {
      */
     CPB_STOP_GROUP_CLOSED = 3,
     /**
+     * The core took a removal notice: a group state the group owner approved, later than its own,
+     * does not name its key (goal 2, format 7.6). It returns to the group only by bootstrapping.
+     */
+    CPB_STOP_REMOVED = 5,
+    /**
      * The boot count reached its largest value and the last session ended (format 13.2).
      */
     CPB_STOP_BOOT_COUNT_EXHAUSTED = 4,
@@ -792,6 +941,54 @@ typedef enum cpb_key_location {
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_KEY_LOCATION_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_key_location;
+
+/**
+ * Which key a signature request is for.
+ */
+typedef enum cpb_signing_key {
+    /**
+     * The device key of the core.
+     */
+    CPB_SIGNING_KEY_DEVICE = 0,
+    /**
+     * The owner key of the current epoch: it approves group states of that epoch only.
+     */
+    CPB_SIGNING_KEY_OWNER = 1,
+    /**
+     * The next owner key, kept apart: it signs only the group closure of the current epoch in
+     * advance, when it is made, and the owner key update that reveals it (format 6.5, 6.6).
+     */
+    CPB_SIGNING_KEY_NEXT_OWNER = 2,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_SIGNING_KEY_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_signing_key;
+
+/**
+ * Why a window for a short bootstrapping code closed (format 8.6).
+ */
+typedef enum cpb_short_code_close_reason {
+    /**
+     * The bootstrapping succeeded.
+     */
+    CPB_SHORT_CODE_SUCCEEDED = 0,
+    /**
+     * The window's time passed.
+     */
+    CPB_SHORT_CODE_TIME_PASSED = 1,
+    /**
+     * CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW failed attempts in a row (suite 0x0005); a person may
+     * open a new window with the same code.
+     */
+    CPB_SHORT_CODE_FAILURES_IN_A_ROW = 2,
+    /**
+     * CPB_MAX_SHORT_CODE_FAILURES failed attempts: the code is spent. A device that shows its code
+     * issues a new one; a device whose code is printed is bootstrapped with a long bootstrapping
+     * code.
+     */
+    CPB_SHORT_CODE_SPENT = 3,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_SHORT_CODE_CLOSE_REASON_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_short_code_close_reason;
 
 /**
  * Which side of a transfer the core is.
@@ -830,6 +1027,10 @@ typedef enum cpb_transfer_end_reason {
      */
     CPB_TRANSFER_END_PEER_KEY_COPIED = 3,
     /**
+     * The certified group state the core took marks the other side as copied (format 6.7).
+     */
+    CPB_TRANSFER_END_PEER_MARKED_COPIED = 5,
+    /**
      * The receiver raised its threshold over the transfer (goal 4).
      */
     CPB_TRANSFER_END_FORGOTTEN = 4,
@@ -839,7 +1040,8 @@ typedef enum cpb_transfer_end_reason {
 
 /**
  * A record the core or the tool keeps in nonvolatile memory. The application stores the bytes as
- * they are and gives them back with load_record at the next start.
+ * they are, on this device only and never in a backup, and gives them back with load_record at the
+ * next start. The bytes begin with the kind and the version of the form of the record.
  */
 typedef enum cpb_record_kind {
     /**
@@ -888,6 +1090,25 @@ typedef enum cpb_record_kind {
      * That the device took an update unavailable packet (assumption 5, format 9.8).
      */
     CPB_RECORD_UPDATE_UNAVAILABLE = 11,
+    /**
+     * That the device took a removal notice (assumption 5, format 7.6).
+     */
+    CPB_RECORD_REMOVED = 26,
+    /**
+     * New device: the registration of its short bootstrapping code, the salt and iterations and w0
+     * and L, or Q_PW with SESPAKE; not the code (format 8.6).
+     */
+    CPB_RECORD_SHORT_CODE_REGISTRATION = 27,
+    /**
+     * New device: its counts of failed attempts with the short bootstrapping code, written before
+     * each attempt (format 8.6).
+     */
+    CPB_RECORD_SHORT_CODE_FAILURES = 28,
+    /**
+     * Tool: the private next owner key, which the application keeps apart from the current one
+     * (format 6.5).
+     */
+    CPB_RECORD_NEXT_OWNER_KEY = 29,
     /**
      * The group closure approval the device took (goal 10).
      */
@@ -945,7 +1166,8 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH = 24,
     /**
-     * Tool: a group closure approved in advance (goal 10).
+     * Tool: the group closure of the current epoch, approved in advance with the next owner key
+     * when that key was made (format 6.6).
      */
     CPB_RECORD_TOOL_GROUP_CLOSURE_APPROVAL = 25,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -1017,11 +1239,14 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SUSPENSION_CHANGED = 9,
     /**
-     * The core took evidence that another device's key is copied (goal 8).
+     * The core took and checked evidence that the key of its host or of a device it exchanges
+     * packets with is copied, passed it to the host and keeps only a reference: it deals with that
+     * device no more (goal 8, format 7.3).
      */
     CPB_EVENT_COPIED_KEY_EVIDENCE = 10,
     /**
-     * The core takes no further step in this group; the reason says why (goals 8 and 10).
+     * The core takes no further step in this group; the reason says why, among them that the group
+     * owner removed it (goals 2, 8 and 10).
      */
     CPB_EVENT_STOPPED = 11,
     /**
@@ -1048,6 +1273,21 @@ typedef enum cpb_event_kind {
      * the earlier one, as while a host is unavailable (goal 5).
      */
     CPB_EVENT_HOST_NEEDS_MEMORY = 16,
+    /**
+     * A certified group state marked or lifted the mark of another device as copied: while marked,
+     * the core deals with it as with a suspended device (format 6.7).
+     */
+    CPB_EVENT_COPIED_MARK_CHANGED = 18,
+    /**
+     * New device: an attempt with its short bootstrapping code failed; the detail gives the counts
+     * (format 8.6).
+     */
+    CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED = 19,
+    /**
+     * New device: the window for its short bootstrapping code closed; the detail says why (format
+     * 8.6).
+     */
+    CPB_EVENT_SHORT_CODE_WINDOW_CLOSED = 20,
     /**
      * The core can take more data packets of an outgoing transfer: after it was opened, and after
      * CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC).
@@ -1161,6 +1401,11 @@ typedef struct cpb_suite_lengths {
      * Nh.
      */
     uint32_t hash;
+    /**
+     * Decimal digits of a short bootstrapping code: 8, or 11 in suite 0x0005; 0 where the suite
+     * defines none (format 8.6).
+     */
+    uint32_t short_code_digits;
 } cpb_suite_lengths;
 
 /**
@@ -1262,6 +1507,11 @@ typedef struct cpb_store {
      */
     bool secret;
     /**
+     * The version of the form of the record, which its bytes also begin with; for the application's
+     * information only.
+     */
+    uint16_t record_version;
+    /**
      * What the record is.
      */
     cpb_record_kind record_kind;
@@ -1333,6 +1583,11 @@ typedef struct cpb_log_record {
      * if none.
      */
     int32_t underlying_code;
+    /**
+     * The place in the source of the library that made the record, as static text; never personal
+     * data.
+     */
+    const char *source_location;
     /**
      * Log records dropped since the one polled before, because the queue was full.
      */
@@ -1424,7 +1679,7 @@ typedef struct cpb_core_config {
      */
     uint32_t struct_size;
     /**
-     * The cipher suites the device supports (format 4.7).
+     * The cipher suites the device supports (format 4.11).
      */
     const cpb_cipher_suite *cipher_suites;
     /**
@@ -1462,6 +1717,10 @@ typedef struct cpb_group_binding {
      * cpb_core_bind_group.
      */
     cpb_bytes owner_key;
+    /**
+     * The hash of the next owner key, Nh bytes, lent or given as owner_key is (format 5, 6.5).
+     */
+    cpb_bytes next_owner_key_hash;
     /**
      * The epoch: 0 at creation.
      */
@@ -1556,6 +1815,14 @@ typedef struct cpb_peer_state {
      * The certified group state the core holds suspends it.
      */
     bool suspended;
+    /**
+     * The certified group state the core holds marks it as copied: held back while the mark stands.
+     */
+    bool marked_copied;
+    /**
+     * The core checked evidence that its key is copied and deals with it no more.
+     */
+    bool key_copied;
     /**
      * Its display name, once checked against the hash in its line; empty before.
      */
@@ -1708,7 +1975,8 @@ typedef struct cpb_event_device {
      */
     cpb_bytes display_name;
     /**
-     * For CPB_EVENT_SUSPENSION_CHANGED: whether it is now suspended.
+     * For CPB_EVENT_SUSPENSION_CHANGED and CPB_EVENT_COPIED_MARK_CHANGED: whether it is now
+     * suspended, or marked.
      */
     bool suspended;
 } cpb_event_device;
@@ -1740,6 +2008,24 @@ typedef struct cpb_event_bootstrapping {
      */
     cpb_bytes proposed_display_name;
 } cpb_event_bootstrapping;
+
+/**
+ * Detail of the events of a short bootstrapping code.
+ */
+typedef struct cpb_event_short_code {
+    /**
+     * Failed attempts with this code; at CPB_MAX_SHORT_CODE_FAILURES it is spent.
+     */
+    uint32_t failures;
+    /**
+     * Failed attempts in a row in this window (suite 0x0005).
+     */
+    uint32_t failures_in_a_row;
+    /**
+     * For CPB_EVENT_SHORT_CODE_WINDOW_CLOSED: why.
+     */
+    cpb_short_code_close_reason close_reason;
+} cpb_event_short_code;
 
 /**
  * The detail of an event; the kind of the event says which member is valid.
@@ -1777,6 +2063,10 @@ typedef union cpb_event_detail {
      * For the bootstrapping events.
      */
     cpb_event_bootstrapping bootstrapping;
+    /**
+     * For the events of a short bootstrapping code.
+     */
+    cpb_event_short_code short_code;
 } cpb_event_detail;
 
 /**
@@ -1818,12 +2108,20 @@ typedef struct cpb_signature_request {
      */
     uint32_t request_id;
     /**
-     * The suite whose device signature algorithm to use (format 4.5).
+     * The suite whose device signature algorithm to use (format 4.9).
      */
     cpb_cipher_suite cipher_suite;
     /**
-     * The message the signature is for, so that the application can say in its own words what the
-     * device signs.
+     * Which key signs.
+     */
+    cpb_signing_key signing_key;
+    /**
+     * The public key that signs, so that the application finds the private key in its key store.
+     */
+    cpb_bytes public_key;
+    /**
+     * The message the signature is for, so that the application can say in its own words what is
+     * signed.
      */
     cpb_message_kind message_kind;
     /**
@@ -2039,8 +2337,10 @@ cpb_status cpb_core_add_entropy(cpb_core *core, const uint8_t *bytes, size_t len
 
 /**
  * Gives back one part of a record the core asked to store before. Called after init and before
- * cpb_core_start_session, once for every record the application holds, parts in order. Not thread-
- * safe: call it for one object from one thread at a time.
+ * cpb_core_start_session, once for every record the application holds, parts in order. A record of
+ * an earlier form is read as it is; one of a later form than the library reads gives
+ * CPB_STATUS_RECORD_TOO_NEW (api.md 5.2). Not thread-safe: call it for one object from one thread
+ * at a time.
  *
  * @param core The core.
  * @param record_kind The kind of the record.
@@ -2508,6 +2808,68 @@ cpb_status cpb_core_start_bootstrapping(
     const uint8_t *proposed_display_name,
     size_t name_length);
 
+/**
+ * New device: makes a short bootstrapping code at random, keeps only its registration as a record,
+ * and writes the digits for the application to show once; the core does not keep them (format 8.6).
+ * A device whose code is printed instead gets its registration record at manufacture.
+ * CPB_STATUS_NOT_IN_SUITE in a suite without short codes. Not thread-safe: call it for one object
+ * from one thread at a time.
+ *
+ * @param core The core.
+ * @param pbkdf_iterations Iterations of PBKDF2, from CPB_MIN_PBKDF_ITERATIONS to
+ *     CPB_MAX_PBKDF_ITERATIONS; ignored with SESPAKE, whose count is fixed (format 8.6).
+ * @param digits Receives the digits in ASCII, without NUL.
+ * @param capacity The size of digits; CPB_MAX_SHORT_CODE_DIGITS is enough.
+ * @param length Receives the number of digits.
+ */
+cpb_status cpb_core_issue_short_code(
+    cpb_core *core,
+    uint32_t pbkdf_iterations,
+    char *digits,
+    size_t capacity,
+    size_t *length);
+
+/**
+ * New device: a person opens a window for the short bootstrapping code, for at most
+ * CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes
+ * one attempt at a time. Before each attempt it raises its count of failed attempts in a record and
+ * waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the
+ * limits of failed attempts, or on success; opening it sets back the count the format lets a person
+ * set back (format 8.6). Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param window_seconds How long the window stays open, at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS.
+ * @param proposed_display_name UTF-8, 1 to CPB_MAX_DISPLAY_NAME_LENGTH bytes.
+ * @param name_length Its length.
+ */
+cpb_status cpb_core_open_short_code_window(
+    cpb_core *core,
+    uint64_t now,
+    uint32_t window_seconds,
+    const uint8_t *proposed_display_name,
+    size_t name_length);
+
+/**
+ * Host: takes the digits of a short bootstrapping code that a person typed, for one bootstrapping
+ * and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code
+ * after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after
+ * CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a person types it again (format 8.6). Not
+ * thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param valid_seconds How long the code stays open.
+ * @param digits The digits in ASCII.
+ * @param length Their number.
+ */
+cpb_status cpb_core_enter_short_code(
+    cpb_core *core,
+    uint64_t now,
+    uint32_t valid_seconds,
+    const char *digits,
+    size_t length);
+
 /* ----------------------------------- The group owner's tool ----------------------------------- */
 
 /**
@@ -2581,15 +2943,33 @@ cpb_status cpb_tool_load_record(
     size_t length);
 
 /**
- * For an owner key held outside the library (CPB_KEY_EXTERNAL): gives the public key of the owner
- * key that cpb_tool_create_group or cpb_tool_update_owner_key then uses instead of making one. Not
- * thread-safe: call it for one object from one thread at a time.
+ * For owner keys held outside the library (CPB_KEY_EXTERNAL), before cpb_tool_create_group: gives
+ * the public owner key of epoch 0 and the public next owner key, which the application keeps apart
+ * from it (format 6.5). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param tool The tool.
- * @param public_key The public owner key, Nko bytes.
+ * @param owner_key The public owner key of epoch 0, Nko bytes.
+ * @param owner_key_length Its length.
+ * @param next_owner_key The public next owner key, Nko bytes.
+ * @param next_owner_key_length Its length.
+ */
+cpb_status cpb_tool_set_external_owner_keys(
+    cpb_tool *tool,
+    const uint8_t *owner_key,
+    size_t owner_key_length,
+    const uint8_t *next_owner_key,
+    size_t next_owner_key_length);
+
+/**
+ * For owner keys held outside the library, before cpb_tool_update_owner_key: gives the public key
+ * of the new next owner key, the one after the key the update reveals (format 6.5). Not thread-
+ * safe: call it for one object from one thread at a time.
+ *
+ * @param tool The tool.
+ * @param public_key The public key, Nko bytes.
  * @param length Its length.
  */
-cpb_status cpb_tool_set_next_external_owner_key(
+cpb_status cpb_tool_set_external_next_owner_key(
     cpb_tool *tool,
     const uint8_t *public_key,
     size_t length);
@@ -2628,10 +3008,12 @@ cpb_status cpb_tool_supply_signature(
 cpb_status cpb_tool_cancel_signature_request(cpb_tool *tool, uint32_t request_id);
 
 /**
- * Creates the group: makes the owner key of epoch 0, or takes the external one, and takes the
- * public key of the device that will host the first group state, which reached the group owner
- * outside the bus (assumption 9). The first group state is then a draft that names that device as
- * host. Not thread-safe: call it for one object from one thread at a time.
+ * Creates the group: makes the owner key of epoch 0 and the next owner key, or takes the external
+ * ones, signs with the next owner key the group closure of epoch 0 in advance and keeps it as a
+ * record, and takes the public key of the device that will host the first group state, which
+ * reached the group owner outside the bus (assumption 9). The first group state is then a draft
+ * that names that device as host. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param tool The tool.
  * @param host_device_key The public key of the first host, Nkd bytes.
@@ -2770,28 +3152,21 @@ cpb_status cpb_tool_draft_set_group_name(
 cpb_status cpb_tool_approve_draft(cpb_tool *tool);
 
 /**
- * Moves the group to a new owner key: makes the key, or takes the external one, signs the owner key
- * update record with the old key and the confirmation with the new one, approves the first group
- * state of the new epoch with the same host and lines, and sends them to the host (goal 10, format
- * 6.5). Not thread-safe: call it for one object from one thread at a time.
+ * Moves the group to the next owner key by pre-rotation: makes a new next owner key, or takes the
+ * external one, has the next owner key sign the owner key update that reveals it and names the hash
+ * of the new next owner key, signs with the new next owner key the group closure of the new epoch
+ * in advance, and sends the update to the host. The old owner key takes no part. The update changes
+ * neither the host, nor the group members, nor the permissions (goal 10, format 6.5, 6.6). Not
+ * thread-safe: call it for one object from one thread at a time.
  *
  * @param tool The tool.
  */
 cpb_status cpb_tool_update_owner_key(cpb_tool *tool);
 
 /**
- * Approves group closure in the current epoch and queues the approval as a record. It may be
- * approved in advance and published later (goal 10). Not thread-safe: call it for one object from
- * one thread at a time.
- *
- * @param tool The tool.
- */
-cpb_status cpb_tool_approve_group_closure(cpb_tool *tool);
-
-/**
- * Begins to build the group closure from the approval. The application then gives every owner key
- * update from epoch 0 in order with cpb_tool_add_closure_link. Not thread-safe: call it for one
- * object from one thread at a time.
+ * Begins to build the group closure of the current epoch from the approval signed in advance with
+ * the next owner key. The application then gives every owner key update from epoch 0 in order with
+ * cpb_tool_add_closure_link. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param tool The tool.
  */

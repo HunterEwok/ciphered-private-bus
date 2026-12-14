@@ -22,7 +22,14 @@ _Static_assert(CPB_MAX_PATH_HASHES == 16u, "CPB_MAX_PATH_HASHES of the format");
 _Static_assert(CPB_MAX_DISPLAY_NAME_LENGTH == 255u, "CPB_MAX_DISPLAY_NAME_LENGTH of the format");
 _Static_assert(CPB_MAX_PAYLOAD_LENGTH == 1024u, "CPB_MAX_PAYLOAD_LENGTH of the format");
 _Static_assert(CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES == 255u, "CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES of the format");
-_Static_assert(CPB_MAX_HASH_LENGTH >= 32u, "CPB_MAX_HASH_LENGTH holds every cipher suite");
+_Static_assert(CPB_MAX_LINE_RUNS == 2047u, "CPB_MAX_LINE_RUNS of the format");
+_Static_assert(CPB_MIN_SESSION_LIFETIME == 1u, "CPB_MIN_SESSION_LIFETIME of the format");
+_Static_assert(CPB_MIN_PBKDF_ITERATIONS == 1000u, "CPB_MIN_PBKDF_ITERATIONS of the format");
+_Static_assert(CPB_MAX_PBKDF_ITERATIONS == 100000u, "CPB_MAX_PBKDF_ITERATIONS of the format");
+_Static_assert(CPB_MAX_SHORT_CODE_FAILURES == 20u, "CPB_MAX_SHORT_CODE_FAILURES of the format");
+_Static_assert(CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW == 5u, "CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW of the format");
+_Static_assert(CPB_MAX_SHORT_CODE_WINDOW_SECONDS == 900u, "CPB_MAX_SHORT_CODE_WINDOW_SECONDS of the format");
+_Static_assert(CPB_MAX_HASH_LENGTH >= 48u, "CPB_MAX_HASH_LENGTH holds every cipher suite");
 
 _Static_assert(sizeof(cpb_status) == sizeof(uint32_t), "cpb_status is 32 bits");
 _Static_assert(sizeof(cpb_diagnostics_mode) == sizeof(uint32_t), "cpb_diagnostics_mode is 32 bits");
@@ -37,6 +44,8 @@ _Static_assert(sizeof(cpb_destination_kind) == sizeof(uint32_t), "cpb_destinatio
 _Static_assert(sizeof(cpb_role) == sizeof(uint32_t), "cpb_role is 32 bits");
 _Static_assert(sizeof(cpb_stop_reason) == sizeof(uint32_t), "cpb_stop_reason is 32 bits");
 _Static_assert(sizeof(cpb_key_location) == sizeof(uint32_t), "cpb_key_location is 32 bits");
+_Static_assert(sizeof(cpb_signing_key) == sizeof(uint32_t), "cpb_signing_key is 32 bits");
+_Static_assert(sizeof(cpb_short_code_close_reason) == sizeof(uint32_t), "cpb_short_code_close_reason is 32 bits");
 _Static_assert(sizeof(cpb_transfer_direction) == sizeof(uint32_t), "cpb_transfer_direction is 32 bits");
 _Static_assert(sizeof(cpb_transfer_end_reason) == sizeof(uint32_t), "cpb_transfer_end_reason is 32 bits");
 _Static_assert(sizeof(cpb_record_kind) == sizeof(uint32_t), "cpb_record_kind is 32 bits");
@@ -207,6 +216,18 @@ int cpb_header_test(void)
         cpb_core *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t) =
         cpb_core_start_bootstrapping;
     (void)cpb_core_start_bootstrapping_pointer;
+    cpb_status (*cpb_core_issue_short_code_pointer)(
+        cpb_core *, uint32_t, char *, size_t, size_t *) =
+        cpb_core_issue_short_code;
+    (void)cpb_core_issue_short_code_pointer;
+    cpb_status (*cpb_core_open_short_code_window_pointer)(
+        cpb_core *, uint64_t, uint32_t, const uint8_t *, size_t) =
+        cpb_core_open_short_code_window;
+    (void)cpb_core_open_short_code_window_pointer;
+    cpb_status (*cpb_core_enter_short_code_pointer)(
+        cpb_core *, uint64_t, uint32_t, const char *, size_t) =
+        cpb_core_enter_short_code;
+    (void)cpb_core_enter_short_code_pointer;
     cpb_status (*cpb_tool_memory_size_pointer)(
         const cpb_tool_config *, size_t *) =
         cpb_tool_memory_size;
@@ -227,10 +248,14 @@ int cpb_header_test(void)
         cpb_tool *, cpb_record_kind, uint32_t, uint64_t, uint64_t, const uint8_t *, size_t) =
         cpb_tool_load_record;
     (void)cpb_tool_load_record_pointer;
-    cpb_status (*cpb_tool_set_next_external_owner_key_pointer)(
+    cpb_status (*cpb_tool_set_external_owner_keys_pointer)(
+        cpb_tool *, const uint8_t *, size_t, const uint8_t *, size_t) =
+        cpb_tool_set_external_owner_keys;
+    (void)cpb_tool_set_external_owner_keys_pointer;
+    cpb_status (*cpb_tool_set_external_next_owner_key_pointer)(
         cpb_tool *, const uint8_t *, size_t) =
-        cpb_tool_set_next_external_owner_key;
-    (void)cpb_tool_set_next_external_owner_key_pointer;
+        cpb_tool_set_external_next_owner_key;
+    (void)cpb_tool_set_external_next_owner_key_pointer;
     cpb_status (*cpb_tool_poll_signature_request_pointer)(
         cpb_tool *, cpb_signature_request *) =
         cpb_tool_poll_signature_request;
@@ -285,10 +310,6 @@ int cpb_header_test(void)
     (void)cpb_tool_approve_draft_pointer;
     cpb_status (*cpb_tool_update_owner_key_pointer)(cpb_tool *) = cpb_tool_update_owner_key;
     (void)cpb_tool_update_owner_key_pointer;
-    cpb_status (*cpb_tool_approve_group_closure_pointer)(
-        cpb_tool *) =
-        cpb_tool_approve_group_closure;
-    (void)cpb_tool_approve_group_closure_pointer;
     cpb_status (*cpb_tool_begin_group_closure_pointer)(cpb_tool *) = cpb_tool_begin_group_closure;
     (void)cpb_tool_begin_group_closure_pointer;
     cpb_status (*cpb_tool_add_closure_link_pointer)(

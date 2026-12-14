@@ -518,15 +518,15 @@ restriction NoIntroduction:
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | CLOSING_UNREACHED
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_HOST | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | CLOSING_UNREACHED
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_HOST | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_HOST | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
@@ -534,7 +534,7 @@ restriction NoSessionCapture:
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_HOST | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -560,11 +560,10 @@ restriction OneEra:
    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 #endif
 
-// A variant about the report that carries a change of the owner key needs no main host that took the
-// change itself: the record and the confirmation are public once the owners signed them. With the
-// owner key not revealed, a tree the adversary builds holds no line a device takes, so the search
-// leaves such trees out.
-#ifdef MOVE_OPEN | MOVE_ANY_SENDER
+// A variant about a report needs no main host that took a change of the owner key itself: the record
+// and the confirmation are public once the owners signed them. With the owner key not revealed, a
+// tree the adversary builds holds no line a device takes, so the search leaves such trees out.
+#ifdef MOVE_OPEN | MOVE_ANY_SENDER | REPORT_ANY_SENDER
 restriction NoHostMove:
   "All H g1 g2 e #x. MovedHost(H, g1, g2, e) @ x ==> F"
 restriction NoAdvTree:
@@ -2172,10 +2171,16 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_report_sender_session: exists-trace
-  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1.
+  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1 #f1 #f2 #r1 #p1 #p2.
       ReportTaken(A, ekA, H, ekH, O, e, <'list', l, H, what>) @ i & Device(H) @ d & not (A = H)
     & Listed(H, O, e, l, H, what) @ e1
     & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
+    & Founded(H, O) @ f1 & Founded(A, O) @ f2 & ApprovedRoot(O, e, H) @ r1
+    & Approved(O, e, H, H) @ p1 & Approved(O, e, H, A) @ p2
+    & (All D G #x. Founded(D, G) @ x ==> #x = #f1 | #x = #f2)
+    & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r1)
+    & (All G e1 H1 D1 #x. Approved(G, e1, H1, D1) @ x ==> #x = #p1 | #x = #p2)
+    & not (Ex t #x. AdvTree(t) @ x)
     & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2 & Learned(H, O, e, H, H) @ l3
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(A, ekA, H, ekH, ssH) @ a3
@@ -2196,10 +2201,16 @@ lemma exception_report_sender_session: exists-trace
     & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_report_receiver_session: exists-trace
-  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1.
+  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1 #f1 #f2 #r1 #p1 #p2.
       ReportTaken(A, ekA, H, ekH, O, e, <'list', l, H, what>) @ i & Device(H) @ d & not (A = H)
     & Listed(H, O, e, l, H, what) @ e1
     & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
+    & Founded(H, O) @ f1 & Founded(A, O) @ f2 & ApprovedRoot(O, e, H) @ r1
+    & Approved(O, e, H, H) @ p1 & Approved(O, e, H, A) @ p2
+    & (All D G #x. Founded(D, G) @ x ==> #x = #f1 | #x = #f2)
+    & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r1)
+    & (All G e1 H1 D1 #x. Approved(G, e1, H1, D1) @ x ==> #x = #p1 | #x = #p2)
+    & not (Ex t #x. AdvTree(t) @ x)
     & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2 & Learned(H, O, e, H, H) @ l3
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(A, ekA, H, ekH, ssH) @ a3

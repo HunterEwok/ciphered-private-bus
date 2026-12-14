@@ -61,6 +61,10 @@
  *    and that the confirmation names its group, and moves to the group of the next era with the same
  *    persistent key; it is not introduced again (a new key is vouched for with the old one and
  *    accepted by its own signature: RFC 4210, 4.4).
+ *  - The closing of the group carries the records of all changes of the owner key, and anybody may
+ *    deliver it. A device that missed a change passes the eras it missed by those records, checked
+ *    as in a move, and takes the closing signed by the owner key of the last of them. It does not
+ *    belong to an era it only passes: it takes nothing there but the closing.
  *
  * Abstractions, each stated here so that a reader can check them:
  *  - The owner signs the root of a hash tree of a main state, with its number and its main host; a
@@ -95,10 +99,10 @@
  *  - A receiver matches a field untyped, so the adversary may send any term in it, except a field
  *    that has one form in the real message: the number of a main state, a suite number and what a
  *    certified state says of a member are public values, and a group is a public key, of any holder. The owner's
- *    signature on the root of a line a device keeps is checked by its form. Five rules take a key
- *    out of a message by its form in this way: LearnState, Move, MoveHost, IntroAnswerHost and
- *    IntroAnswerNew; the prover's check of what a rule can derive from its premises names these
- *    five and no other. Without these forms the prover does
+ *    signature on the root of a line a device keeps is checked by its form. Six rules take a key
+ *    out of a message by its form in this way: LearnState, Move, MoveHost, PassEra, IntroAnswerHost
+ *    and IntroAnswerNew; the prover's check of what a rule can derive from its premises names these
+ *    six and no other. Without these forms the prover does
  *    not finish its account of what the adversary can take out of the messages.
  *  - Any device of a group may hold an invitation as the host. This is more than the rule of the
  *    bus, by which only the main host does; what a new device can check of that rule is the lemma
@@ -175,6 +179,7 @@
  *   LINE_NOT_INCLUDED     a line is taken without its proof under the root      -> state_authentic
  *   CLOSING_UNSIGNED      the closing is taken without the owner's signature    -> closing_authentic
  *   CLOSING_ERA_OPEN      the owner's signature on a closing leaves out the era -> closing_authentic
+ *   CLOSING_UNREACHED     the closing of any group is taken, reached or not     -> closing_reached
  *   LIST_ANY_MEMBER       an entry signed by the member it names is taken       -> list_authentic
  *   LIST_UNSIGNED         an entry is taken without a signature                 -> list_authentic
  *   LIST_NUMBER_OPEN      the signature on a list does not cover its number     -> list_authentic
@@ -501,35 +506,35 @@ restriction NamedGroup:
 // out only where its counterexample needs it. A variant whose defect has nothing to do with a change
 // of the owner key is searched in one era: no device moves, and no change of the owner key is
 // approved or confirmed.
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | START_REUSE | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | START_REUSE | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction NoIntroduction:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | CLOSING_UNREACHED
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED
+#ifdef LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSING_UNREACHED
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -548,7 +553,7 @@ restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
-#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | INTRO_NO_BINDER | INTRO_TAG_ONLY | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | CLOSED_INTRODUCES
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | INTRO_NO_BINDER | INTRO_TAG_ONLY | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | CLOSED_INTRODUCES | CLOSING_UNREACHED
 restriction OneEra:
   "not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
@@ -687,11 +692,41 @@ rule ApproveClosing:
   --[ ApprovedClosing(<pk(ok), $w>, $e) ]->
     [ Out(sign(closing(s, pk(ok), $w, $e), ok)) ]
 
+// The closing carries the records of all changes of the owner key, and anybody may deliver it. A
+// device takes the closing of its own group, or of a group of a later era that it reaches through
+// those records: `!Reach` names a group whose closing the device takes. It reaches its own group,
+// and from a group it reaches, the group of the next era by the record of the change and the
+// confirmation, checked as in a move (`PassEra`). A device does not belong to a group it only
+// reaches: it takes nothing there but the closing. One step passes one era, as a move does.
+rule Reach:
+    [ !Bound(A, G, s)[-,no_precomp] ]
+  -->
+    [ !Reach(A, G, s) ]
+
+rule PassEra:
+  let O1   = pk(ok1)
+      O2   = pk(ok2)
+      rec  = <'change', s, signer(O1, w1), O2, suite2(s, s2)>
+      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+  in
+    [ !Reach(A, <O1, w1>, s)[-,no_precomp], In(<O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>) ]
+  --[ Moved(A, <O1, w1>, <O2, $w2>, s), Passed(A, <O1, w1>, <O2, $w2>, s) ]->
+    [ !Reach(A, <O2, $w2>, s) ]
+
+// The variant takes the closing of any group, reached or not.
+#ifdef CLOSING_UNREACHED
 rule LearnClosing:
-    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, sig>) ]
+    [ !Ltk(A, ltk), In(<O, $w, $s, $e, sig>) ]
+  --[ EqClosing(verify(sig, closing($s, O, $w, $e), O), true),
+      LearnedClosing(A, <O, $w>, $e) ]->
+    [ ]
+#else
+rule LearnClosing:
+    [ !Reach(A, <O, w>, s)[-,no_precomp], In(<$e, sig>) ]
   --[ EqClosing(verify(sig, closing(s, O, w, $e), O), true),
       LearnedClosing(A, <O, w>, $e) ]->
     [ ]
+#endif
 
 /* -------------------------------------------------------------------- sessions */
 
@@ -1452,6 +1487,24 @@ lemma executable_closing: exists-trace
     & (All D1 D3 #x #y. Device(D1) @ x & Device(D3) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
+// A device of a group that missed a change of the owner key takes the closing of the group of the
+// next era: it passes that era by the record and the confirmation and takes the closing signed by
+// the successor key.
+lemma executable_closing_later: exists-trace
+  "Ex A O1 w1 O2 w2 s e #f #o1 #o2 #c #k #z #p #l.
+      Founded(A, <O1, w1>) @ f & Owner(O1) @ o1 & Owner(O2) @ o2 & not (O1 = O2)
+    & ApprovedChange(<O1, w1>, O2, s) @ c & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k
+    & ApprovedClosing(<O2, w2>, e) @ z
+    & Passed(A, <O1, w1>, <O2, w2>, s) @ p & LearnedClosing(A, <O2, w2>, e) @ l & #p < #l
+    & (All D G #x. Founded(D, G) @ x ==> #x = #f)
+    & (All O #x. Owner(O) @ x ==> #x = #o1 | #x = #o2)
+    & (All z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x ==> #x = #p)
+    & not (Ex D1 #x. Captured(D1) @ x)
+    & not (Ex O #x. RevealOwner(O) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex t4 #x. AdvTree(t4) @ x)"
+
 // The main host moves through two eras in a row, three eras with three owner keys, each key made by
 // the step of an owner, with the record of the owner key of the era left, the confirmation of the
 // owner key of the era entered and a main state of that era that names it as main host.
@@ -1533,6 +1586,14 @@ lemma closing_authentic [heuristic={signatures}]:
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 #endif
 
+// A device takes the closing only of a group it belongs to or reaches from its group through the
+// records of the changes of the owner key: one it came into, or one it moved or passed to. Who
+// signed those records is move_by_owner, successor_agreed and move_suite.
+lemma closing_reached:
+  "All A G e #i. LearnedClosing(A, G, e) @ i ==>
+      (Ex #b. Binds(A, G) @ b & #b < #i)
+    | (Ex G1 s #m. Moved(A, G1, G, s) @ m & #m < #i)"
+
 // After the closing a device accepts nothing further. As a host it takes no step of an
 // introduction to a group whose closing it holds: it makes no invitation, answers no candidate,
 // gives no line of a main state and files no application. That it announces no session and takes
@@ -1595,21 +1656,24 @@ lemma move_suite [heuristic={moves}]:
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #endif
 
-// A device learns of the change of the owner key in one of two ways: as the main host that a main
-// state of the next era names, or from a report of the main host of a main state of the group it
-// belongs to (who sent the report is report_authentic and report_from_main_host).
+// A device learns of the change of the owner key in one of three ways: as the main host that a main
+// state of the next era names, from a report of the main host of a main state of the group it
+// belongs to (who sent the report is report_authentic and report_from_main_host), or by passing
+// the era on the way to a closing, which gives it no membership of the group it passes to.
 // The variant HOST_MOVE_UNNAMED is searched in the default order of the prover.
 #ifdef HOST_MOVE_UNNAMED
 lemma move_from_host:
   "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
       (Ex ekD H ekH e #j. ReportTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
     | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
+    | (Ex #j. Passed(D, G1, <O2, w2>, s) @ j & #j = #i)
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #else
 lemma move_from_host [heuristic={signatures}]:
   "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
       (Ex ekD H ekH e #j. ReportTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
     | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
+    | (Ex #j. Passed(D, G1, <O2, w2>, s) @ j & #j = #i)
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #endif
 

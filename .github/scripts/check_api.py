@@ -13,6 +13,9 @@ docs/spec/api.toml is the only source of the interface. The program checks that:
   * every constant that names a value of the message format has that value in
     docs/spec/format-schema.json, and every enumeration that names an enumeration of the
     format lists the same names with the same values;
+  * every ceiling of the interface (suite_length_ceiling) is at least the length it bounds in
+    every registered cipher suite, so that a new cipher suite changes no structure;
+  * every status names its class;
   * the traceability table docs/spec/api-trace.toml is complete in both directions: every
     step of models/bus/bus.pyv, every rule of models/keys/keys.spthy, every message kind and
     packet kind of the format, every row of the tables of format 1.3 and 9.4 and every sentence
@@ -210,11 +213,11 @@ def check_constants(interface: Interface, schema: dict[str, Any], errors: list[s
     for constant in interface.entries_of("constant"):
         name, value = constant["name"], constant["value"]
         expected = None
+        if "suite_length_ceiling" in constant:
+            check_ceiling(constant, suites, errors)
+            continue
         if "format_number" in constant:
             expected = numbers.get(constant["format_number"])
-        elif "suite_length" in constant:
-            lengths = [lengths.get(constant["suite_length"]) for lengths in suites.values()]
-            expected = max(lengths) if None not in lengths else None
         elif "format_version" in constant:
             expected = versions.get(constant["format_version"])
         else:
@@ -223,6 +226,34 @@ def check_constants(interface: Interface, schema: dict[str, Any], errors: list[s
             errors.append(f"api.toml: {name} names a value the format does not have")
         elif expected != value:
             errors.append(f"api.toml: {name} is {value}, the format says {expected}")
+
+
+def check_ceiling(constant: dict[str, Any], suites: dict[str, Any], errors: list[str]) -> None:
+    """A ceiling of the interface: every registered suite's length is at most it, so no suite changes the ABI."""
+    length_name = constant["suite_length_ceiling"]
+    for suite, lengths in suites.items():
+        length = lengths.get(length_name)
+        if length is None:
+            errors.append(f"api.toml: {constant['name']} names {length_name}, which suite {suite} does not have")
+        elif length > constant["value"]:
+            errors.append(
+                f"api.toml: {length_name} of suite {suite} is {length}, above the ceiling {constant['name']} = "
+                f"{constant['value']}; a ceiling of the interface changes only in a new major version",
+            )
+
+
+def check_classes(interface: Interface, errors: list[str]) -> None:
+    """Every value of an enumeration with class_enum names a value of that enumeration as its class."""
+    for enum in interface.entries_of("enum"):
+        class_enum = enum.get("class_enum")
+        if class_enum is None:
+            continue
+        if interface.kinds.get(class_enum) != "enum":
+            errors.append(f"api.toml: {enum['name']} names the class enumeration {class_enum}, which is not one")
+            continue
+        for value in enum["values"]:
+            if interface.enum_of_value.get(value.get("class", "")) != class_enum:
+                errors.append(f"api.toml: {value['name']} has no class of {class_enum}")
 
 
 def check_enums(interface: Interface, schema: dict[str, Any], errors: list[str]) -> None:
@@ -393,13 +424,13 @@ def build_header_test(interface: Interface, schema: dict[str, Any]) -> str:
     numbers = schema["named_numbers"]
     suites = schema["cipher_suites"]
     for constant in raw.get("constant", []):
+        name = constant["name"]
         if "format_number" in constant:
             expected = numbers[constant["format_number"]]
-        elif "suite_length" in constant:
-            expected = max(lengths[constant["suite_length"]] for lengths in suites.values())
-        else:
-            continue
-        lines.append(f'_Static_assert({constant["name"]} == {expected}u, "{constant["name"]} of the format");')
+            lines.append(f'_Static_assert({name} == {expected}u, "{name} of the format");')
+        elif "suite_length_ceiling" in constant:
+            longest = max(lengths[constant["suite_length_ceiling"]] for lengths in suites.values())
+            lines.append(f'_Static_assert({name} >= {longest}u, "{name} holds every cipher suite");')
     lines.append("")
     for enum in raw.get("enum", []):
         lines.append(f'_Static_assert(sizeof({enum["name"]}) == sizeof(uint32_t), "{enum["name"]} is 32 bits");')
@@ -456,6 +487,18 @@ def build_reference(interface: Interface, trace: dict[str, Any]) -> str:
     for title, enum_name in sections:
         enum = interface.entries[enum_name]
         lines += [f"### {title}", ""]
+        if enum.get("class_enum"):
+            rows = [
+                [
+                    f"`{value['name']}`",
+                    str(value["value"]),
+                    f"`{value['class']}`",
+                    normalize_space(value["description"]),
+                ]
+                for value in enum["values"]
+            ]
+            lines += table(["Name", "Value", "Class", "Meaning"], rows)
+            continue
         rows = [
             [f"`{value['name']}`", str(value["value"]), normalize_space(value["description"])]
             for value in enum["values"]
@@ -464,7 +507,9 @@ def build_reference(interface: Interface, trace: dict[str, Any]) -> str:
     lines += ["### A.7. Constants", ""]
     rows = []
     for constant in raw.get("constant", []):
-        source = constant.get("format_number") or constant.get("suite_length") or constant.get("format_version")
+        source = constant.get("format_number") or constant.get("format_version")
+        if "suite_length_ceiling" in constant:
+            source = f"{constant['suite_length_ceiling']} <="
         rows.append(
             [
                 f"`{constant['name']}`",
@@ -691,6 +736,7 @@ def run(*, write: bool) -> list[str]:
     check_types(interface, errors)
     check_constants(interface, schema, errors)
     check_enums(interface, schema, errors)
+    check_classes(interface, errors)
     check_trace(interface, trace, load_sources(schema), errors)
     if errors:
         return errors

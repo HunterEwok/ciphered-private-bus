@@ -31,8 +31,8 @@ description = "A salt."
 [[constant]]
 name = "CPB_MAX_HASH_LENGTH"
 group = "core"
-value = 32
-suite_length = "Nh"
+value = 64
+suite_length_ceiling = "Nh"
 description = "A hash."
 
 [[enum]]
@@ -80,7 +80,7 @@ parameters = [
 SCHEMA = {
     "specification_version": "1.0.0",
     "named_numbers": {"Nsalt": 32},
-    "cipher_suites": {"0x0001": {"Nh": 32}, "0x0002": {"Nh": 32}},
+    "cipher_suites": {"0x0001": {"Nh": 32}, "0x0002": {"Nh": 48}},
     "types": [{"name": "PacketKind", "kind": "enum", "values": [{"name": "setup", "value": 1}]}],
 }
 
@@ -94,8 +94,20 @@ def interface_of(text: str) -> tuple[c.Interface, list[str]]:
         {
             "name": "cpb_status",
             "group": "core",
+            "class_enum": "cpb_error_class",
             "description": "Status.",
-            "values": [{"name": "CPB_STATUS_OK", "value": 0, "description": "Done."}],
+            "values": [
+                {"name": "CPB_STATUS_OK", "class": "CPB_ERROR_CLASS_NONE", "value": 0, "description": "Done."},
+            ],
+        },
+    )
+    raw["enum"].insert(
+        1,
+        {
+            "name": "cpb_error_class",
+            "group": "core",
+            "description": "Class.",
+            "values": [{"name": "CPB_ERROR_CLASS_NONE", "value": 0, "description": "None."}],
         },
     )
     return c.load_interface(raw, errors, text), errors
@@ -107,6 +119,7 @@ def all_errors(text: str) -> list[str]:
     c.check_types(interface, errors)
     c.check_constants(interface, SCHEMA, errors)
     c.check_enums(interface, SCHEMA, errors)
+    c.check_classes(interface, errors)
     return errors
 
 
@@ -163,8 +176,21 @@ class DescriptionTest(unittest.TestCase):
     def test_rejects_a_format_number_the_format_does_not_have(self) -> None:
         self.assert_rejects(MINI.replace('format_number = "Nsalt"', 'format_number = "Nother"'), "does not have")
 
-    def test_rejects_a_suite_length_that_differs_from_the_largest(self) -> None:
-        self.assert_rejects(MINI.replace("value = 32\nsuite_length", "value = 64\nsuite_length"), "the format says 32")
+    def test_rejects_a_suite_length_above_its_ceiling(self) -> None:
+        self.assert_rejects(
+            MINI.replace("value = 64\nsuite_length_ceiling", "value = 32\nsuite_length_ceiling"), "above the ceiling"
+        )
+
+    def test_accepts_a_suite_length_below_its_ceiling(self) -> None:
+        self.assertEqual(
+            all_errors(MINI.replace("value = 64\nsuite_length_ceiling", "value = 48\nsuite_length_ceiling")), []
+        )
+
+    def test_rejects_a_status_without_class(self) -> None:
+        interface, errors = interface_of(MINI)
+        del interface.raw["enum"][0]["values"][0]["class"]
+        c.check_classes(interface, errors)
+        self.assertIn("api.toml: CPB_STATUS_OK has no class of cpb_error_class", errors)
 
     def test_rejects_an_enumeration_that_differs_from_the_format(self) -> None:
         self.assert_rejects(MINI.replace('format_value = "setup"', 'format_value = "data"'), "does not list the values")

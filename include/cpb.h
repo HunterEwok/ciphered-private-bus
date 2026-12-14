@@ -115,25 +115,12 @@ extern "C" {
 #define CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES 255u
 
 /**
- * The longest public key of a device among the registered cipher suites (format 4.2, Nkd).
+ * The longest hash output the interface can carry, as long as that of SHA-512: the length of a key
+ * reference, a session reference and a code number. A ceiling of the interface, not a length of a
+ * suite: Nh of every cipher suite is at most this (format 4.2), and a new cipher suite does not
+ * change it.
  */
-#define CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH 1312u
-
-/**
- * The longest signature of a device among the registered cipher suites (format 4.2, Nsd).
- */
-#define CPB_MAX_DEVICE_SIGNATURE_LENGTH 2420u
-
-/**
- * The longest public owner key among the registered cipher suites (format 4.2, Nko).
- */
-#define CPB_MAX_OWNER_PUBLIC_KEY_LENGTH 65u
-
-/**
- * The longest hash output among the registered cipher suites (format 4.2, Nh): the length of a key
- * reference, a session reference and a code number.
- */
-#define CPB_MAX_HASH_LENGTH 32u
+#define CPB_MAX_HASH_LENGTH 64u
 
 /**
  * The longest transport address the core keeps, in bytes. The core does not read it; it hands it
@@ -174,7 +161,8 @@ extern "C" {
 
 /**
  * The result of every function. A function that returns anything other than CPB_STATUS_OK or
- * CPB_STATUS_EMPTY also queues a log record that tells the cause.
+ * CPB_STATUS_EMPTY also queues a log record that tells the cause. The class of every status
+ * (cpb_status_class) is fixed in this description.
  */
 typedef enum cpb_status {
     /**
@@ -287,6 +275,13 @@ typedef enum cpb_status {
      * The application cancelled a signature request; the message that waited for it is not sent.
      */
     CPB_STATUS_SIGNATURE_CANCELLED = 24,
+    /**
+     * The draft names a host whose limits, as the application gave them, hold fewer group members
+     * than the draft has. The draft is changed; a person confirms or names another host. Such a
+     * host does not certify the group state, so no group member accepts it (goal 2) and the group
+     * stays on the earlier one, as while a host is unavailable (goal 5).
+     */
+    CPB_STATUS_HOST_MAY_LACK_MEMORY = 26,
     /**
      * The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an
      * error of the transfer.
@@ -1048,8 +1043,9 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED = 15,
     /**
-     * A group state names this device as host, and its limits cannot hold the group; the core stays
-     * a group member of the earlier group state.
+     * A group state names this device as host, and its limits cannot hold the group. The core does
+     * not certify that group state, so no group member accepts it (goal 2) and the group stays on
+     * the earlier one, as while a host is unavailable (goal 5).
      */
     CPB_EVENT_HOST_NEEDS_MEMORY = 16,
     /**
@@ -1461,13 +1457,11 @@ typedef struct cpb_group_binding {
      */
     cpb_cipher_suite cipher_suite;
     /**
-     * Nko of the cipher suite.
+     * The public owner key of epoch 0, Nko bytes: lent by the tool when cpb_tool_get_group fills
+     * the structure, the application's own bytes when it gives the structure to
+     * cpb_core_bind_group.
      */
-    uint32_t owner_key_length;
-    /**
-     * The public owner key of epoch 0.
-     */
-    uint8_t owner_key[CPB_MAX_OWNER_PUBLIC_KEY_LENGTH];
+    cpb_bytes owner_key;
     /**
      * The epoch: 0 at creation.
      */
@@ -2096,7 +2090,8 @@ cpb_status cpb_core_set_external_device_key(
  *
  * @param core The core.
  * @param buffer Receives the key.
- * @param capacity The size of buffer; CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH is always enough.
+ * @param capacity The size of buffer; device_public_key of cpb_get_suite_lengths is enough. A
+ *     smaller buffer gives CPB_STATUS_BUFFER_TOO_SMALL and the length needed.
  * @param length Receives the length of the key.
  */
 cpb_status cpb_core_get_device_key(
@@ -2730,13 +2725,17 @@ cpb_status cpb_tool_draft_set_permissions(
     bool allowed);
 
 /**
- * Names the host of the draft (goal 10: any group member can be made the host). Not thread-safe:
- * call it for one object from one thread at a time.
+ * Names the host of the draft (goal 10: any group member can be made the host). If the application
+ * gives the device's limit and the draft has more group members, the draft is still changed and the
+ * function returns CPB_STATUS_HOST_MAY_LACK_MEMORY, so that a person decides. Not thread-safe: call
+ * it for one object from one thread at a time.
  *
  * @param tool The tool.
  * @param host_line The line of the host.
+ * @param host_max_members The max_hosted_members of that device, if the application knows it; 0 if
+ *     it does not.
  */
-cpb_status cpb_tool_draft_set_host(cpb_tool *tool, uint16_t host_line);
+cpb_status cpb_tool_draft_set_host(cpb_tool *tool, uint16_t host_line, uint32_t host_max_members);
 
 /**
  * Sets the maximum session lifetime of the group (goal 8). Not thread-safe: call it for one object

@@ -22,10 +22,7 @@ _Static_assert(CPB_MAX_PATH_HASHES == 16u, "CPB_MAX_PATH_HASHES of the format");
 _Static_assert(CPB_MAX_DISPLAY_NAME_LENGTH == 255u, "CPB_MAX_DISPLAY_NAME_LENGTH of the format");
 _Static_assert(CPB_MAX_PAYLOAD_LENGTH == 1024u, "CPB_MAX_PAYLOAD_LENGTH of the format");
 _Static_assert(CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES == 255u, "CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES of the format");
-_Static_assert(CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH == 1312u, "CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH of the format");
-_Static_assert(CPB_MAX_DEVICE_SIGNATURE_LENGTH == 2420u, "CPB_MAX_DEVICE_SIGNATURE_LENGTH of the format");
-_Static_assert(CPB_MAX_OWNER_PUBLIC_KEY_LENGTH == 65u, "CPB_MAX_OWNER_PUBLIC_KEY_LENGTH of the format");
-_Static_assert(CPB_MAX_HASH_LENGTH == 32u, "CPB_MAX_HASH_LENGTH of the format");
+_Static_assert(CPB_MAX_HASH_LENGTH >= 32u, "CPB_MAX_HASH_LENGTH holds every cipher suite");
 
 _Static_assert(sizeof(cpb_status) == sizeof(uint32_t), "cpb_status is 32 bits");
 _Static_assert(sizeof(cpb_diagnostics_mode) == sizeof(uint32_t), "cpb_diagnostics_mode is 32 bits");
@@ -272,7 +269,9 @@ int cpb_header_test(void)
         cpb_tool *, uint16_t, uint16_t, uint16_t, bool) =
         cpb_tool_draft_set_permissions;
     (void)cpb_tool_draft_set_permissions_pointer;
-    cpb_status (*cpb_tool_draft_set_host_pointer)(cpb_tool *, uint16_t) = cpb_tool_draft_set_host;
+    cpb_status (*cpb_tool_draft_set_host_pointer)(
+        cpb_tool *, uint16_t, uint32_t) =
+        cpb_tool_draft_set_host;
     (void)cpb_tool_draft_set_host_pointer;
     cpb_status (*cpb_tool_draft_set_session_lifetime_pointer)(
         cpb_tool *, uint32_t) =

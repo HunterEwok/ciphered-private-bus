@@ -189,13 +189,17 @@ Every enumeration has a last value `..._MAX_ENUM` equal to `CPB_ENUM_MAX_VALUE`,
 uses. It makes every enumeration 32 bits wide in every C compiler, and the compilation test
 checks it.
 
-The lengths of a cipher suite (Nkd, Nsd, Nko, Nso, Nh; [FORMAT], Section 4.2) are not part of the
-interface: `cpb_get_suite_lengths` gives them for a suite the library supports. An application
-MUST NOT write them in its code, so that a new cipher suite, or a change of an algorithm in one,
-changes no application. The constants `CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH`,
-`CPB_MAX_DEVICE_SIGNATURE_LENGTH`, `CPB_MAX_OWNER_PUBLIC_KEY_LENGTH` and `CPB_MAX_HASH_LENGTH` are
-the largest values over the registered suites and serve only to size buffers; `check_api.py`
-derives them from the message format.
+A new cipher suite changes no structure of the interface. The lengths of a cipher suite (Nkd,
+Nsd, Nko, Nso, Nh; [FORMAT], Section 4.2) are not part of the interface: `cpb_get_suite_lengths`
+gives them for a suite the library supports, and an application MUST NOT write them in its code.
+Keys and signatures never sit in a structure as arrays: the library lends them as `cpb_bytes`, and
+the application gives them, or a buffer for them, as a pointer and a length; a buffer that is too
+small gives `CPB_STATUS_BUFFER_TOO_SMALL` and the length needed. A hash is the one value of a suite
+that a structure holds, in a key reference, with its length: its array is `CPB_MAX_HASH_LENGTH`
+bytes, a ceiling of the interface as long as the output of SHA-512, and `check_api.py` checks that
+Nh of every registered suite is at most this ceiling. A suite that needs a longer hash needs a new
+major version of the interface. Values of a fixed length that do not depend on the suite, such as a
+salt or a code secret, keep their constants.
 
 ### 2.4. Threads
 
@@ -256,6 +260,10 @@ hosts contains only the group member, bootstrapping as a new device, and the ext
 No panic or other failure of the library crosses the interface: a defect of the library gives
 `CPB_STATUS_INTERNAL` with a log record. The interface uses only fixed-width integers, `size_t`,
 `bool` and pointers.
+
+The deepest stack that any call of the library uses is a requirement on the implementation: it is a
+parameter of the build, stated for every build target, and CI measures it for every target and
+fails when a call exceeds it. A device whose stack is small chooses the build accordingly.
 
 ## 3. Life of a Core
 
@@ -469,7 +477,10 @@ certifies group states, suspends group members, serves owner key updates and hol
 requests ([FORMAT], Sections 6.7, 8.5, 9.6 and 13.3). The host functions are
 `cpb_core_suspend_member`, `cpb_core_cancel_suspension` and `cpb_core_certify_group_state`; on
 another core they give `CPB_STATUS_NOT_HOST`. A core whose limits cannot hold the group it is named
-to host reports `CPB_EVENT_HOST_NEEDS_MEMORY` and stays a group member of the earlier group state.
+to host reports `CPB_EVENT_HOST_NEEDS_MEMORY` and does not certify that group state. A group member
+accepts a group state only if the host of that group state certified it ([GOALS], goal 2), so no
+group member takes it, and the group stays on the earlier group state, as while a host is
+unavailable ([GOALS], goal 5).
 
 ### 7.2. Bootstrapping
 
@@ -502,6 +513,11 @@ key held in the library or outside it (Section 5.4).
 | Close the group | `cpb_tool_approve_group_closure`, or `cpb_tool_begin_group_closure`, `cpb_tool_add_closure_link`, `cpb_tool_finish_group_closure` ([GOALS], goal 10) |
 | Exchange with the host | `cpb_tool_request_admission_requests`, `cpb_tool_receive`, `cpb_tool_poll_transmit` ([FORMAT], Section 11) |
 
+Any group member can be made the host ([GOALS], goal 10). When the application gives
+`cpb_tool_draft_set_host` the limit of the device and the draft has more group members, the draft is
+still changed and the function returns `CPB_STATUS_HOST_MAY_LACK_MEMORY`, whose class is "a person
+has to act", so that a person confirms or names another host (Section 7.1).
+
 A draft sets permissions for a range of receiver lines at once; the tool writes each set of line
 numbers in the shortest of its forms. The tool keeps every owner key update from epoch 0 as a record
 and checks them, when the application gives them back to build a group closure, against a hash it
@@ -516,7 +532,7 @@ known only to those two ([FORMAT], Section 8.1).
 
 Every function that can fail returns a `cpb_status`. The codes are listed in Appendix A.5; their
 values never change within a major version. `cpb_status_class` gives what the application can do
-about a status:
+about a status; Appendix A.5 gives the class of every status:
 
 | Class | Meaning |
 | --- | --- |
@@ -748,7 +764,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_tool_draft_remove_member` | The group owner's tool | one | Removes the line of a device, with every permission to it and from it. The lines after it move up by one. |
 | `cpb_tool_draft_find_member` | The group owner's tool | one | Gives the line index of a device in the draft. |
 | `cpb_tool_draft_set_permissions` | The group owner's tool | one | Allows or forbids one sender to send transfers to a range of receivers, given by the first line and the number of lines (goal 7). The format writes each set in its shortest form. |
-| `cpb_tool_draft_set_host` | The group owner's tool | one | Names the host of the draft (goal 10: any group member can be made the host). |
+| `cpb_tool_draft_set_host` | The group owner's tool | one | Names the host of the draft (goal 10: any group member can be made the host). If the application gives the device's limit and the draft has more group members, the draft is still changed and the function returns CPB_STATUS_HOST_MAY_LACK_MEMORY, so that a person decides. |
 | `cpb_tool_draft_set_session_lifetime` | The group owner's tool | one | Sets the maximum session lifetime of the group (goal 8). |
 | `cpb_tool_draft_set_group_name` | The group owner's tool | one | Sets the display name of the group (goal 2). |
 | `cpb_tool_approve_draft` | The group owner's tool | one | Approves the draft: signs it under the next group state number of the epoch, queues it as a record, and once the record is confirmed seals it to the session of the host, or of the device it names as host of an alternate group state (format 11). |
@@ -786,7 +802,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_BOOTSTRAPPED` | 13 | New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2). |
 | `CPB_EVENT_ADMISSION_REQUEST_HELD` | 14 | Host: a new device was bootstrapped and its admission request waits for the tool (format 8.5). |
 | `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code was used or its time limit passed (format 8.1). |
-| `CPB_EVENT_HOST_NEEDS_MEMORY` | 16 | A group state names this device as host, and its limits cannot hold the group; the core stays a group member of the earlier group state. |
+| `CPB_EVENT_HOST_NEEDS_MEMORY` | 16 | A group state names this device as host, and its limits cannot hold the group. The core does not certify that group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5). |
 | `CPB_EVENT_TRANSFER_WRITABLE` | 17 | The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC). |
 
 ### A.3. Events of the Tool
@@ -831,34 +847,35 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 
 ### A.5. Status Codes
 
-| Name | Value | Meaning |
-| --- | --- | --- |
-| `CPB_STATUS_OK` | 0 | Done. |
-| `CPB_STATUS_EMPTY` | 1 | A poll function has nothing to give now. Not an error. |
-| `CPB_STATUS_DISCARDED` | 2 | The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an error of the caller: the log record names the check that failed. |
-| `CPB_STATUS_INVALID_ARGUMENT` | 3 | An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version. |
-| `CPB_STATUS_BUFFER_TOO_SMALL` | 4 | An output buffer is too small; the length it needs is returned. |
-| `CPB_STATUS_MEMORY_TOO_SMALL` | 5 | The memory given to init is smaller than the size the memory_size function returned for the same configuration. |
-| `CPB_STATUS_MISALIGNED_MEMORY` | 6 | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |
-| `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` | 7 | The cipher suite is not one the library or the configuration supports (format 4.7). |
-| `CPB_STATUS_NEEDS_ENTROPY` | 8 | The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value. |
-| `CPB_STATUS_WRONG_STATE` | 9 | The call does not fit the state of the core, for example a record loaded after the session started. |
-| `CPB_STATUS_NOT_PERMITTED` | 10 | The group state the core holds gives no permission for this action (goal 7). |
-| `CPB_STATUS_SUSPENDED` | 11 | The host has suspended the outgoing transfers of this device (goal 9). |
-| `CPB_STATUS_NOT_READY` | 12 | The device holds no certified group state in this session yet and sends no transfer (goal 9). |
-| `CPB_STATUS_NO_PEER_SESSION` | 13 | The core holds no session of the named device. |
-| `CPB_STATUS_TRANSFER_LIMIT` | 14 | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
-| `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | The core holds no such transfer: it never opened it, or the transfer ended (goal 3). |
-| `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | A number reached its largest value and does not wrap (format 13.2). |
-| `CPB_STATUS_CAPACITY` | 17 | A table of the core is full: the limits given to memory_size are reached. |
-| `CPB_STATUS_STOPPED` | 18 | The device takes no further step in this group: its own key is copied, the host could not bring it to the current epoch, or the group is closed (goals 8 and 10). |
-| `CPB_STATUS_NOT_HOST` | 19 | The call is for the host, and this device is not the host of the group state it holds. |
-| `CPB_STATUS_STORAGE_FAILED` | 20 | The application reported that it could not write a record; the core sends nothing that depends on it. |
-| `CPB_STATUS_INVALID_RECORD` | 21 | A record given to load_record is malformed or does not agree with the records loaded before it. |
-| `CPB_STATUS_INTERNAL` | 22 | A defect of the library. The log record holds the details; please report it. |
-| `CPB_STATUS_NOT_BUILT` | 23 | The library was built without the part this function belongs to, for example a build for devices that never host (cpb_build_features). |
-| `CPB_STATUS_SIGNATURE_CANCELLED` | 24 | The application cancelled a signature request; the message that waited for it is not sent. |
-| `CPB_STATUS_BLOCKED` | 25 | The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer. |
+| Name | Value | Class | Meaning |
+| --- | --- | --- | --- |
+| `CPB_STATUS_OK` | 0 | `CPB_ERROR_CLASS_NONE` | Done. |
+| `CPB_STATUS_EMPTY` | 1 | `CPB_ERROR_CLASS_NONE` | A poll function has nothing to give now. Not an error. |
+| `CPB_STATUS_DISCARDED` | 2 | `CPB_ERROR_CLASS_EXPECTED` | The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an error of the caller: the log record names the check that failed. |
+| `CPB_STATUS_INVALID_ARGUMENT` | 3 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version. |
+| `CPB_STATUS_BUFFER_TOO_SMALL` | 4 | `CPB_ERROR_CLASS_UNRECOVERABLE` | An output buffer is too small; the length it needs is returned. |
+| `CPB_STATUS_MEMORY_TOO_SMALL` | 5 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is smaller than the size the memory_size function returned for the same configuration. |
+| `CPB_STATUS_MISALIGNED_MEMORY` | 6 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |
+| `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` | 7 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The cipher suite is not one the library or the configuration supports (format 4.7). |
+| `CPB_STATUS_NEEDS_ENTROPY` | 8 | `CPB_ERROR_CLASS_RETRY_LATER` | The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value. |
+| `CPB_STATUS_WRONG_STATE` | 9 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call does not fit the state of the core, for example a record loaded after the session started. |
+| `CPB_STATUS_NOT_PERMITTED` | 10 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The group state the core holds gives no permission for this action (goal 7). |
+| `CPB_STATUS_SUSPENDED` | 11 | `CPB_ERROR_CLASS_RETRY_LATER` | The host has suspended the outgoing transfers of this device (goal 9). |
+| `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no certified group state in this session yet and sends no transfer (goal 9). |
+| `CPB_STATUS_NO_PEER_SESSION` | 13 | `CPB_ERROR_CLASS_RETRY_LATER` | The core holds no session of the named device. |
+| `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
+| `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, or the transfer ended (goal 3). |
+| `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
+| `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. |
+| `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device takes no further step in this group: its own key is copied, the host could not bring it to the current epoch, or the group is closed (goals 8 and 10). |
+| `CPB_STATUS_NOT_HOST` | 19 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call is for the host, and this device is not the host of the group state it holds. |
+| `CPB_STATUS_STORAGE_FAILED` | 20 | `CPB_ERROR_CLASS_RETRY_LATER` | The application reported that it could not write a record; the core sends nothing that depends on it. |
+| `CPB_STATUS_INVALID_RECORD` | 21 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A record given to load_record is malformed or does not agree with the records loaded before it. |
+| `CPB_STATUS_INTERNAL` | 22 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A defect of the library. The log record holds the details; please report it. |
+| `CPB_STATUS_NOT_BUILT` | 23 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The library was built without the part this function belongs to, for example a build for devices that never host (cpb_build_features). |
+| `CPB_STATUS_SIGNATURE_CANCELLED` | 24 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The application cancelled a signature request; the message that waited for it is not sent. |
+| `CPB_STATUS_HOST_MAY_LACK_MEMORY` | 26 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The draft names a host whose limits, as the application gave them, hold fewer group members than the draft has. The draft is changed; a person confirms or names another host. Such a host does not certify the group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5). |
+| `CPB_STATUS_BLOCKED` | 25 | `CPB_ERROR_CLASS_RETRY_LATER` | The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer. |
 
 ### A.6. Checks
 
@@ -918,10 +935,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_MAX_DISPLAY_NAME_LENGTH` | 255 | `max_display_name_length` | The longest display name in bytes (format 2.4). |
 | `CPB_MAX_PAYLOAD_LENGTH` | 1024 | `max_payload_length` | The longest payload of a data packet in bytes (format 2.4). |
 | `CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES` | 255 | `default_kept_owner_key_updates` | The default number of owner key updates a host keeps (format 13.3). |
-| `CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH` | 1312 | `Nkd` | The longest public key of a device among the registered cipher suites (format 4.2, Nkd). |
-| `CPB_MAX_DEVICE_SIGNATURE_LENGTH` | 2420 | `Nsd` | The longest signature of a device among the registered cipher suites (format 4.2, Nsd). |
-| `CPB_MAX_OWNER_PUBLIC_KEY_LENGTH` | 65 | `Nko` | The longest public owner key among the registered cipher suites (format 4.2, Nko). |
-| `CPB_MAX_HASH_LENGTH` | 32 | `Nh` | The longest hash output among the registered cipher suites (format 4.2, Nh): the length of a key reference, a session reference and a code number. |
+| `CPB_MAX_HASH_LENGTH` | 64 | `Nh <=` | The longest hash output the interface can carry, as long as that of SHA-512: the length of a key reference, a session reference and a code number. A ceiling of the interface, not a length of a suite: Nh of every cipher suite is at most this (format 4.2), and a new cipher suite does not change it. |
 | `CPB_MAX_TRANSPORT_ADDRESS_LENGTH` | 64 | interface | The longest transport address the core keeps, in bytes. The core does not read it; it hands it back with the messages it sends. |
 | `CPB_MIN_ENTROPY_LENGTH` | 32 | interface | Bytes of entropy the core needs before it makes a key: the 256-bit security strength of HMAC_DRBG with SHA-256 (NIST SP 800-90A Rev. 1, 10.1). |
 | `CPB_MEMORY_ALIGNMENT` | 16 | interface | Alignment in bytes of the memory the application gives to a core or a tool. |

@@ -831,9 +831,9 @@ section = "6.1. Sending and Flow Control"
 elements = ["cpb_core_send_data", "CPB_STATUS_BLOCKED", "CPB_EVENT_TRANSFER_WRITABLE", "cpb_core_limits.max_queued_packets"]
 
 [[interface_rule]]
-rule = "No length of a cipher suite is written in an application; it asks the library."
+rule = "A new cipher suite changes no structure: no length of a suite is written in an application, keys and signatures pass as buffers with a length, and a hash fits a ceiling of the interface."
 section = "2.3. Versions and Structure Sizes"
-elements = ["cpb_get_suite_lengths"]
+elements = ["cpb_get_suite_lengths", "CPB_MAX_HASH_LENGTH", "cpb_group_binding.owner_key", "CPB_STATUS_BUFFER_TOO_SMALL"]
 
 [[interface_rule]]
 rule = "A build may leave out the host, the tool or keys held in the library; the application asks which parts it has."

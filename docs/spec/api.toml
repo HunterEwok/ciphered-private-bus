@@ -8,9 +8,9 @@
 # table (docs/spec/api-trace.toml). The prose of the interface is in docs/spec/api.md.
 #
 # Kinds of entries:
-#   [[constant]]  a named number; `value` is its value, `format_number` or `suite_length` names
-#                 the value of the message format it must equal ("max" = the largest of the
-#                 registered cipher suites)
+#   [[constant]]  a named number; `value` is its value; `format_number` names the value of the
+#                 message format it must equal; `suite_length_ceiling` names a length of the
+#                 cipher suites that must be at most `value` in every registered suite
 #   [[enum]]      a named set of values; `format_enum` names the enumeration of the message
 #                 format it must list with the same values
 #   [[struct]], [[union]]  plain data; a field with `length` is an array of that many elements,
@@ -164,32 +164,11 @@ format_number = "default_kept_owner_key_updates"
 description = "The default number of owner key updates a host keeps (format 13.3)."
 
 [[constant]]
-name = "CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH"
-group = "common"
-value = 1312
-suite_length = "Nkd"
-description = "The longest public key of a device among the registered cipher suites (format 4.2, Nkd)."
-
-[[constant]]
-name = "CPB_MAX_DEVICE_SIGNATURE_LENGTH"
-group = "common"
-value = 2420
-suite_length = "Nsd"
-description = "The longest signature of a device among the registered cipher suites (format 4.2, Nsd)."
-
-[[constant]]
-name = "CPB_MAX_OWNER_PUBLIC_KEY_LENGTH"
-group = "common"
-value = 65
-suite_length = "Nko"
-description = "The longest public owner key among the registered cipher suites (format 4.2, Nko)."
-
-[[constant]]
 name = "CPB_MAX_HASH_LENGTH"
 group = "common"
-value = 32
-suite_length = "Nh"
-description = "The longest hash output among the registered cipher suites (format 4.2, Nh): the length of a key reference, a session reference and a code number."
+value = 64
+suite_length_ceiling = "Nh"
+description = "The longest hash output the interface can carry, as long as that of SHA-512: the length of a key reference, a session reference and a code number. A ceiling of the interface, not a length of a suite: Nh of every cipher suite is at most this (format 4.2), and a new cipher suite does not change it."
 
 [[constant]]
 name = "CPB_MAX_TRANSPORT_ADDRESS_LENGTH"
@@ -226,34 +205,36 @@ description = "The largest value of every enumeration, so that every enumeration
 [[enum]]
 name = "cpb_status"
 group = "common"
-description = "The result of every function. A function that returns anything other than CPB_STATUS_OK or CPB_STATUS_EMPTY also queues a log record that tells the cause."
+class_enum = "cpb_error_class"
+description = "The result of every function. A function that returns anything other than CPB_STATUS_OK or CPB_STATUS_EMPTY also queues a log record that tells the cause. The class of every status (cpb_status_class) is fixed in this description."
 values = [
-  { name = "CPB_STATUS_OK", value = 0, description = "Done." },
-  { name = "CPB_STATUS_EMPTY", value = 1, description = "A poll function has nothing to give now. Not an error." },
-  { name = "CPB_STATUS_DISCARDED", value = 2, description = "The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an error of the caller: the log record names the check that failed." },
-  { name = "CPB_STATUS_INVALID_ARGUMENT", value = 3, description = "An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version." },
-  { name = "CPB_STATUS_BUFFER_TOO_SMALL", value = 4, description = "An output buffer is too small; the length it needs is returned." },
-  { name = "CPB_STATUS_MEMORY_TOO_SMALL", value = 5, description = "The memory given to init is smaller than the size the memory_size function returned for the same configuration." },
-  { name = "CPB_STATUS_MISALIGNED_MEMORY", value = 6, description = "The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT." },
-  { name = "CPB_STATUS_UNSUPPORTED_CIPHER_SUITE", value = 7, description = "The cipher suite is not one the library or the configuration supports (format 4.7)." },
-  { name = "CPB_STATUS_NEEDS_ENTROPY", value = 8, description = "The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value." },
-  { name = "CPB_STATUS_WRONG_STATE", value = 9, description = "The call does not fit the state of the core, for example a record loaded after the session started." },
-  { name = "CPB_STATUS_NOT_PERMITTED", value = 10, description = "The group state the core holds gives no permission for this action (goal 7)." },
-  { name = "CPB_STATUS_SUSPENDED", value = 11, description = "The host has suspended the outgoing transfers of this device (goal 9)." },
-  { name = "CPB_STATUS_NOT_READY", value = 12, description = "The device holds no certified group state in this session yet and sends no transfer (goal 9)." },
-  { name = "CPB_STATUS_NO_PEER_SESSION", value = 13, description = "The core holds no session of the named device." },
-  { name = "CPB_STATUS_TRANSFER_LIMIT", value = 14, description = "The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4)." },
-  { name = "CPB_STATUS_UNKNOWN_TRANSFER", value = 15, description = "The core holds no such transfer: it never opened it, or the transfer ended (goal 3)." },
-  { name = "CPB_STATUS_NUMBER_EXHAUSTED", value = 16, description = "A number reached its largest value and does not wrap (format 13.2)." },
-  { name = "CPB_STATUS_CAPACITY", value = 17, description = "A table of the core is full: the limits given to memory_size are reached." },
-  { name = "CPB_STATUS_STOPPED", value = 18, description = "The device takes no further step in this group: its own key is copied, the host could not bring it to the current epoch, or the group is closed (goals 8 and 10)." },
-  { name = "CPB_STATUS_NOT_HOST", value = 19, description = "The call is for the host, and this device is not the host of the group state it holds." },
-  { name = "CPB_STATUS_STORAGE_FAILED", value = 20, description = "The application reported that it could not write a record; the core sends nothing that depends on it." },
-  { name = "CPB_STATUS_INVALID_RECORD", value = 21, description = "A record given to load_record is malformed or does not agree with the records loaded before it." },
-  { name = "CPB_STATUS_INTERNAL", value = 22, description = "A defect of the library. The log record holds the details; please report it." },
-  { name = "CPB_STATUS_NOT_BUILT", value = 23, description = "The library was built without the part this function belongs to, for example a build for devices that never host (cpb_build_features)." },
-  { name = "CPB_STATUS_SIGNATURE_CANCELLED", value = 24, description = "The application cancelled a signature request; the message that waited for it is not sent." },
-  { name = "CPB_STATUS_BLOCKED", value = 25, description = "The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer." },
+  { name = "CPB_STATUS_OK", class = "CPB_ERROR_CLASS_NONE", value = 0, description = "Done." },
+  { name = "CPB_STATUS_EMPTY", class = "CPB_ERROR_CLASS_NONE", value = 1, description = "A poll function has nothing to give now. Not an error." },
+  { name = "CPB_STATUS_DISCARDED", class = "CPB_ERROR_CLASS_EXPECTED", value = 2, description = "The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an error of the caller: the log record names the check that failed." },
+  { name = "CPB_STATUS_INVALID_ARGUMENT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 3, description = "An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version." },
+  { name = "CPB_STATUS_BUFFER_TOO_SMALL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 4, description = "An output buffer is too small; the length it needs is returned." },
+  { name = "CPB_STATUS_MEMORY_TOO_SMALL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 5, description = "The memory given to init is smaller than the size the memory_size function returned for the same configuration." },
+  { name = "CPB_STATUS_MISALIGNED_MEMORY", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 6, description = "The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT." },
+  { name = "CPB_STATUS_UNSUPPORTED_CIPHER_SUITE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 7, description = "The cipher suite is not one the library or the configuration supports (format 4.7)." },
+  { name = "CPB_STATUS_NEEDS_ENTROPY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 8, description = "The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value." },
+  { name = "CPB_STATUS_WRONG_STATE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 9, description = "The call does not fit the state of the core, for example a record loaded after the session started." },
+  { name = "CPB_STATUS_NOT_PERMITTED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 10, description = "The group state the core holds gives no permission for this action (goal 7)." },
+  { name = "CPB_STATUS_SUSPENDED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 11, description = "The host has suspended the outgoing transfers of this device (goal 9)." },
+  { name = "CPB_STATUS_NOT_READY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 12, description = "The device holds no certified group state in this session yet and sends no transfer (goal 9)." },
+  { name = "CPB_STATUS_NO_PEER_SESSION", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 13, description = "The core holds no session of the named device." },
+  { name = "CPB_STATUS_TRANSFER_LIMIT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 14, description = "The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4)." },
+  { name = "CPB_STATUS_UNKNOWN_TRANSFER", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 15, description = "The core holds no such transfer: it never opened it, or the transfer ended (goal 3)." },
+  { name = "CPB_STATUS_NUMBER_EXHAUSTED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 16, description = "A number reached its largest value and does not wrap (format 13.2)." },
+  { name = "CPB_STATUS_CAPACITY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 17, description = "A table of the core is full: the limits given to memory_size are reached." },
+  { name = "CPB_STATUS_STOPPED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 18, description = "The device takes no further step in this group: its own key is copied, the host could not bring it to the current epoch, or the group is closed (goals 8 and 10)." },
+  { name = "CPB_STATUS_NOT_HOST", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 19, description = "The call is for the host, and this device is not the host of the group state it holds." },
+  { name = "CPB_STATUS_STORAGE_FAILED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 20, description = "The application reported that it could not write a record; the core sends nothing that depends on it." },
+  { name = "CPB_STATUS_INVALID_RECORD", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 21, description = "A record given to load_record is malformed or does not agree with the records loaded before it." },
+  { name = "CPB_STATUS_INTERNAL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 22, description = "A defect of the library. The log record holds the details; please report it." },
+  { name = "CPB_STATUS_NOT_BUILT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 23, description = "The library was built without the part this function belongs to, for example a build for devices that never host (cpb_build_features)." },
+  { name = "CPB_STATUS_SIGNATURE_CANCELLED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 24, description = "The application cancelled a signature request; the message that waited for it is not sent." },
+  { name = "CPB_STATUS_HOST_MAY_LACK_MEMORY", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 26, description = "The draft names a host whose limits, as the application gave them, hold fewer group members than the draft has. The draft is changed; a person confirms or names another host. Such a host does not certify the group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5)." },
+  { name = "CPB_STATUS_BLOCKED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 25, description = "The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer." },
 ]
 
 [[enum]]
@@ -525,7 +506,7 @@ values = [
   { name = "CPB_EVENT_BOOTSTRAPPED", value = 13, description = "New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2)." },
   { name = "CPB_EVENT_ADMISSION_REQUEST_HELD", value = 14, description = "Host: a new device was bootstrapped and its admission request waits for the tool (format 8.5)." },
   { name = "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", value = 15, description = "Host: a bootstrapping code was used or its time limit passed (format 8.1)." },
-  { name = "CPB_EVENT_HOST_NEEDS_MEMORY", value = 16, description = "A group state names this device as host, and its limits cannot hold the group; the core stays a group member of the earlier group state." },
+  { name = "CPB_EVENT_HOST_NEEDS_MEMORY", value = 16, description = "A group state names this device as host, and its limits cannot hold the group. The core does not certify that group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5)." },
   { name = "CPB_EVENT_TRANSFER_WRITABLE", value = 17, description = "The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC)." },
 ]
 
@@ -704,8 +685,7 @@ group = "common"
 description = "What crosses outside the bus when a group is created: the cipher suite and the Group (goals, assumption 9; format 11.1). The tool gives it; the device that hosts the first group state takes it."
 fields = [
   { name = "cipher_suite", type = "cpb_cipher_suite", description = "The cipher suite of the group." },
-  { name = "owner_key_length", type = "uint32_t", description = "Nko of the cipher suite." },
-  { name = "owner_key", type = "uint8_t", length = "CPB_MAX_OWNER_PUBLIC_KEY_LENGTH", description = "The public owner key of epoch 0." },
+  { name = "owner_key", type = "cpb_bytes", description = "The public owner key of epoch 0, Nko bytes: lent by the tool when cpb_tool_get_group fills the structure, the application's own bytes when it gives the structure to cpb_core_bind_group." },
   { name = "epoch", type = "uint16_t", description = "The epoch: 0 at creation." },
 ]
 
@@ -1063,7 +1043,7 @@ description = "Copies the public key of the device, for the group owner at the c
 parameters = [
   { name = "core", type = "const cpb_core *", description = "The core." },
   { name = "buffer", type = "uint8_t *", description = "Receives the key." },
-  { name = "capacity", type = "size_t", description = "The size of buffer; CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH is always enough." },
+  { name = "capacity", type = "size_t", description = "The size of buffer; device_public_key of cpb_get_suite_lengths is enough. A smaller buffer gives CPB_STATUS_BUFFER_TOO_SMALL and the length needed." },
   { name = "length", type = "size_t *", description = "Receives the length of the key." },
 ]
 
@@ -1596,10 +1576,11 @@ parameters = [
 name = "cpb_tool_draft_set_host"
 group = "tool"
 returns = "cpb_status"
-description = "Names the host of the draft (goal 10: any group member can be made the host)."
+description = "Names the host of the draft (goal 10: any group member can be made the host). If the application gives the device's limit and the draft has more group members, the draft is still changed and the function returns CPB_STATUS_HOST_MAY_LACK_MEMORY, so that a person decides."
 parameters = [
   { name = "tool", type = "cpb_tool *", description = "The tool." },
   { name = "host_line", type = "uint16_t", description = "The line of the host." },
+  { name = "host_max_members", type = "uint32_t", description = "The max_hosted_members of that device, if the application knows it; 0 if it does not." },
 ]
 
 [[function]]

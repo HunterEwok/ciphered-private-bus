@@ -9,6 +9,8 @@
 # solver on its own file, so the order and the number of jobs do not change any answer.
 # PROPS (default 4) is the number of properties of one variant asked at the same time where its whole step has no
 # answer (check 6); it does not change any answer either.
+# TIMES_OUT=/path/to/file keeps the seconds of each check; TIMES=/path/to/file, such a file of an earlier run, starts
+# the longest checks first. Neither changes any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
 # too, the same obligations, as a check of the answers of the first one. The proof is asked one step at a time, each
@@ -248,7 +250,7 @@ one() {
   *) echo "FAIL unknown check: $*";;
   esac
 }
-if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; one "$@"; exit 0; fi
+if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; _t0=$(date +%s); one "$@"; echo "$(( $(date +%s) - _t0 )) $*" >> $T/times.out; exit 0; fi
 if [ "$1" = put ]; then shift; put "$@"; exit 0; fi
 
 # ---------- the whole check ----------
@@ -259,9 +261,18 @@ T=$(mktemp -d); CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY CVC4
 bad() { echo "FAIL $1" | tee -a $T/all.out; }
 # a helper that fails, or a list that comes out empty, is a failure of the whole check
 made() { [ -s "$1" ] || bad "nothing to check in $1"; }
-# the checks of a list, JOBS at a time; each prints one line
-run() { xargs -P $J -L 1 sh "$0" one < "$1" | tee -a $T/all.out; }
-: > $T/all.out; : > $T/taken.list
+# the checks of a list, JOBS at a time; each prints one line. With TIMES, the longest checks of the earlier run
+# start first; a check that run did not have counts as the longest
+run() {
+  if [ -n "$TIMES" ]; then
+    awk 'NR == FNR { s = $1; sub(/^[0-9]+ /, ""); t[$0] = s; next } { print (($0 in t) ? t[$0] : 99999999), $0 }' \
+      "$TIMES" "$1" | sort -s -k1,1nr | cut -d' ' -f2- > "$1.by_time"
+    if [ "$(sort "$1.by_time" | cksum)" = "$(sort "$1" | cksum)" ]; then mv "$1.by_time" "$1"; else bad "ordering the checks by $TIMES"; fi
+  fi
+  xargs -P $J -L 1 sh "$0" one < "$1" | tee -a $T/all.out
+}
+: > $T/all.out; : > $T/taken.list; : > $T/times.out
+[ -z "$TIMES" ] || [ -s "$TIMES" ] || bad "no times in $TIMES"
 [ -z "$CVC4" ] || [ -x "$CVC4/cvc4" ] || bad "no cvc4 program in $CVC4"
 echo "file  $(sha256sum bus.pyv | cut -d' ' -f1)  bus.pyv"
 # the hash of the model itself: comments and blank lines do not count
@@ -364,6 +375,7 @@ grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/s
 # (the two lines of the whole proof are not lines of a check and do not count)
 want=$(cat $T/first $T/second $T/third | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) ' $T/all.out | grep -vc '^PASS proof')
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
+[ -z "$TIMES_OUT" ] || cp $T/times.out "$TIMES_OUT"
 [ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
 [ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"
 [ ! -s $T/second.ask ] || echo "variants of the model answered by the second solver before the first: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"

@@ -42,6 +42,8 @@ sorts. The proof therefore holds for any number of each.
 of mypyvy and Z3 it runs with, one `PASS` or `FAIL` line per check, the number of checks, and ends with
 `ALL PASS`. `JOBS` sets how many checks run at the
 same time; every check is a separate run of the solver on its own file, so it changes no answer.
+`TIMES_OUT` names a file that keeps the seconds of each check, and `TIMES` such a file of an earlier
+run: the longest checks then start first. Neither changes any answer.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines

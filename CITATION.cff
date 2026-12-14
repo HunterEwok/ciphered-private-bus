@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Citation metadata in the Citation File Format 1.2.0 (https://citation-file-format.github.io/),
+# checked against the format's schema in CI (.github/workflows/citation.yml).
+
+cff-version: 1.2.0
+message: "If you use the Ciphered Private Bus specification or its reference implementation, please cite it as below."
+type: software
+title: "Ciphered Private Bus"
+abstract: "Specification, formal models and reference implementation of a secure logical bus on which the devices of a group exchange packets under keys of their own sessions."
+authors:
+  - alias: HunterEwok
+repository-code: "https://github.com/HunterEwok/ciphered-private-bus"
+license:
+  - MPL-2.0
+  - CC-BY-4.0
+keywords:
+  - bus
+  - group
+  - post-quantum
+  - specification

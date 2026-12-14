@@ -21,3 +21,12 @@ updates:
       timezone: "UTC"
     cooldown:
       default-days: 7
+
+  - package-ecosystem: "pip"
+    directory: "/.github/citation"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      timezone: "UTC"
+    cooldown:
+      default-days: 7

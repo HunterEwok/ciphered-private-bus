@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks CITATION.cff against the schema of the Citation File Format 1.2.0, which
+# check-jsonschema carries (vendor.citation-file-format). The validator and its dependencies
+# are installed from .github/citation/requirements.txt, pinned with hashes.
+
+name: citation
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: citation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  citation:
+    name: citation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the validator
+        run: |
+          python3 -m venv "$RUNNER_TEMP/citation"
+          "$RUNNER_TEMP/citation/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r .github/citation/requirements.txt
+      - name: Check CITATION.cff
+        run: |
+          "$RUNNER_TEMP/citation/bin/check-jsonschema" \
+            --builtin-schema vendor.citation-file-format CITATION.cff

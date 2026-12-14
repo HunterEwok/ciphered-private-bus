@@ -16,9 +16,13 @@ repository and choose **Report a vulnerability**. Only the maintainer can see th
 
 Include, if you can:
 
-- the affected component (specification, framing, addressing, access arbitration, replay
-  protection, post-quantum E2EE, root recovery, or Rust crate/module) and the version or
-  commit;
+- the affected part and the version or commit. The parts of the bus are: the group state
+  and its approval by the group owner (owner key update, group closure); session
+  announcements and the detection of a copied device key; bootstrapping and the
+  bootstrapping code; packets, transfers and their keys; permissions and suspension; the
+  exchange with the group owner's tool; the cipher suites and the encoding of messages. Name
+  also where it is: the goals, the glossary or the message format in `docs/spec/`, a formal
+  model in `models/`, or a module of the Rust crate in `crates/`;
 - steps to reproduce or a proof of concept;
 - the security impact (what an attacker can read, forge, replay, or disrupt).
 
@@ -35,17 +39,20 @@ Please keep the details private until the advisory is published.
 
 In scope:
 
-- the formal protocol specification in `docs/`;
-- the Rust reference implementation and test vectors in `testdata/`;
-- cryptographic constructions, key schedule, framing parser, replay protection, and root
-  recovery logic.
+- the specification in `docs/spec/`: the goals, the glossary and the message format;
+- the formal models of the bus and of its keys and messages in `models/`;
+- the Rust reference implementation in `crates/`;
+- the cryptographic constructions: signatures, the key schedule of packets, the
+  bootstrapping code and its binder, and the sealing of the exchange with the group owner's
+  tool.
 
 Out of scope:
 
-- attacks that require root/physical compromise of an endpoint device with an unlocked
-  private key store;
-- vulnerabilities in underlying transport layers outside the bus's security guarantees
-  (note that CPB assumes an untrusted transport).
+- attacks that need control of a device itself, such as physical access to a device whose
+  private keys are not protected; the bus detects a copied device key, and only when the
+  device can reach at least one group member;
+- concealing when and how much data is exchanged, or who exchanges data with whom: that is
+  the work of the transport, which the bus treats as under the attacker's control.
 
 ## Good faith
 

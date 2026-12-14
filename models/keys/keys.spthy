@@ -1675,7 +1675,11 @@ lemma executable_bootstrapping: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // Two members learn a group state and exchange announcements; one of them is the host. The
 // other takes a data packet and a state packet with an entry of a certified group state from it. No
@@ -1698,7 +1702,11 @@ lemma executable_group: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The host of a group state takes the owner key update from the group owner, and a member of
 // the group it left takes the owner key update from its state packet and moves to the next epoch, which has another
@@ -1732,7 +1740,11 @@ lemma executable_move: exists-trace
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex O3 k1 h1 m1 #x. Sent(O3, k1, h1, m1) @ x)
-    & not (Ex t #x. AdvTree(t) @ x)"
+    & not (Ex t #x. AdvTree(t) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The group owner closes the group and a member takes the group closure.
 lemma executable_closure: exists-trace
@@ -1741,7 +1753,11 @@ lemma executable_closure: exists-trace
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D3 #x #y. Device(D1) @ x & Device(D3) @ y ==> #x = #y)
-    & not (Ex D1 ek #x. Start(D1, ek) @ x)"
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // A device of a group that missed an owner key update takes the group closure of the
 // next epoch: it passes that epoch by the record and the confirmation and takes the group closure signed by
@@ -1759,7 +1775,11 @@ lemma executable_closure_later: exists-trace
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)
-    & not (Ex t4 #x. AdvTree(t4) @ x)"
+    & not (Ex t4 #x. AdvTree(t4) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // A device of an earlier epoch whose host is gone takes a group state of the next epoch with the owner key
 // update record and the confirmation, brought by anybody, and its own line in that state; it takes no owner
@@ -1774,7 +1794,11 @@ lemma executable_state_by_chain: exists-trace
     & not (Ex O #x. RevealOwner(O) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex t #x. AdvTree(t) @ x)"
+    & not (Ex t #x. AdvTree(t) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The host moves through two epochs in a row, three epochs with three owner keys, each key made by
 // the step of a group owner, with the record of the owner key of the epoch left, the confirmation of the
@@ -1797,7 +1821,11 @@ lemma executable_two_moves: exists-trace
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)
-    & not (Ex t4 #x. AdvTree(t4) @ x)"
+    & not (Ex t4 #x. AdvTree(t4) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // After the move the host starts a session and announces it in the group it moved to, and a
 // member created in that group, which holds no other group, learns the session from the
@@ -1822,11 +1850,19 @@ lemma executable_session_after_move: exists-trace
     & not (Ex D1 ek1 #x. CapturedSess(D1, ek1) @ x)
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex t4 #x. AdvTree(t4) @ x)"
+    & not (Ex t4 #x. AdvTree(t4) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // A session ends.
 lemma executable_end: exists-trace
-  "Ex D sk #i #j. Start(D, pk(sk)) @ i & Ended(sk) @ j & #i < #j"
+  "Ex D sk #i #j. Start(D, pk(sk)) @ i & Ended(sk) @ j & #i < #j
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // Assumption 1: an approval of the group owner cannot be forged.
 // The variants STATE_UNSIGNED, EPOCH_UNSIGNED and LINE_NOT_INCLUDED are searched in the default order of
@@ -2231,27 +2267,38 @@ lemma admission_authentic:
 
 // Every exception a lemma above names can happen: a run for each, in a small world. A lemma with an
 // exception that no run reaches would say less than it seems to.
-// A run that ends with the three lines `not ... Moved`, `not ... ApprovedUpdate`,
+// A run with the three lines `not ... Moved`, `not ... ApprovedUpdate`,
 // `not ... ApprovedConfirm` is shown in one epoch: no device moves, and no owner key update is
 // approved or confirmed. Its exception has nothing to do with an owner key update and is the same in every
 // epoch; the lines only spare the prover the search through earlier epochs.
 // A run may name the honest steps it is made of (`Learned`, `Answered`, `Accepted`, ...) and say that
 // there are no others of their kind: it is then one run of the small world, and the prover is spared
 // the search for the steps.
+// A run here, and a path above, that does not need them is shown with no announcement sent back, no boot
+// count raised and no exchange of the group owner's tool with the host (the last four lines): those steps
+// only add to what the prover searches through, and a run without them is a run of the model.
 
 lemma exception_state_owner_key: exists-trace
   "Ex A O w e H D #i #o #r. Learned(A, <O, w>, e, H, D) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
     & not (Ex #j. Approved(<O, w>, e, H, D) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_closure_owner_key: exists-trace
   "Ex A O w e #i #o #r. LearnedClosure(A, <O, w>, e) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
     & not (Ex #j. ApprovedClosure(<O, w>, e) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_move_owner_key: exists-trace
   "Ex H O1 w1 O2 w2 s e2 #i #o #r. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
@@ -2259,7 +2306,11 @@ lemma exception_move_owner_key: exists-trace
     & not (Ex #j. ApprovedUpdate(<O1, w1>, O2, s) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
-    & not (Ex D1 ek #x. Start(D1, ek) @ x)"
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_move_new_owner_key: exists-trace
   "Ex H O1 w1 O2 w2 s e2 #i #o #r #c. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
@@ -2269,7 +2320,11 @@ lemma exception_move_new_owner_key: exists-trace
     & not (Ex #j. ApprovedConfirm(<O2, w2>, <O1, w1>) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
-    & not (Ex D1 ek #x. Start(D1, ek) @ x)"
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The exception of move_suite: with the new owner key revealed, a device moves to a group whose
 // owner key chose another suite; the confirmation is signed with the revealed key and not approved.
@@ -2282,7 +2337,11 @@ lemma exception_move_suite_new_owner_key: exists-trace
     & not (Ex G0 #j. ApprovedConfirm(<O2, w2>, G0) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
-    & not (Ex D1 ek #x. Start(D1, ek) @ x)"
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The exception of move_from_host: with the new owner key revealed, a device moves as host by a
 // group state of the next epoch that the group owner did not approve.
@@ -2294,7 +2353,11 @@ lemma exception_move_host_owner_key: exists-trace
     & not (Ex e #j. ApprovedRoot(<O2, w2>, e, H) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
-    & not (Ex D1 ek #x. Start(D1, ek) @ x)"
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_cstate_captured_host: exists-trace
   "Ex A ekA O e H ekH l what ssA ssX #i #d #r #l1 #a1 #a2.
@@ -2313,7 +2376,11 @@ lemma exception_cstate_captured_host: exists-trace
     & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. StatePacketSent(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & not (Ex H2 O2 e2 l2 r2 w2 #x. Listed(H2, O2, e2, l2, r2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_session_announced_captured: exists-trace
   "Ex A ekA B ekB c ss #i #d #r. Learn(A, B, ekB, c) @ i & Answered(A, ekA, B, ekB, ss) @ i
@@ -2321,7 +2388,11 @@ lemma exception_session_announced_captured: exists-trace
     & not (Ex #j. BootCount(B, ekB, c) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The device announces a session it drew; it is captured after that, and the holder of the copy
 // announces another session key pair under the same boot count.
@@ -2332,7 +2403,11 @@ lemma exception_copied_key: exists-trace
     & (Ex #s1. Start(B, ek1) @ s1) & not (Ex #x. Start(B, ek2) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek3 ek4 #x #y. Start(D, ek3) @ x & Start(D, ek4) @ y ==> #x = #y)"
+    & (All D ek3 ek4 #x #y. Start(D, ek3) @ x & Start(D, ek4) @ y ==> #x = #y)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_announcement_captured: exists-trace
   "Ex A ekA B ekB ss #i #d #r. Accepted(A, ekA, B, ekB, ss) @ i & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
@@ -2342,7 +2417,11 @@ lemma exception_announcement_captured: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_session_secret_sender_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -2353,7 +2432,11 @@ lemma exception_session_secret_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_session_secret_receiver_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -2364,7 +2447,11 @@ lemma exception_session_secret_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_session_secret_undrawn_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -2372,7 +2459,11 @@ lemma exception_session_secret_undrawn_session: exists-trace
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_packet_authentic_sender_session: exists-trace
   "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
@@ -2394,7 +2485,11 @@ lemma exception_packet_authentic_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_packet_authentic_receiver_session: exists-trace
   "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
@@ -2416,7 +2511,11 @@ lemma exception_packet_authentic_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_packet_authentic_undrawn_session: exists-trace
   "Ex O kind e A ekA B ekB t q m #i #d.
@@ -2429,7 +2528,11 @@ lemma exception_packet_authentic_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_packet_secret_sender_session: exists-trace
   "Ex O e A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
@@ -2451,7 +2554,11 @@ lemma exception_packet_secret_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_packet_secret_receiver_session: exists-trace
   "Ex O e A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
@@ -2473,7 +2580,11 @@ lemma exception_packet_secret_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_packet_secret_undrawn_session: exists-trace
   "Ex O kind e A ekA B ekB t q m #i #k #d.
@@ -2485,7 +2596,11 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_state_packet_sender_session: exists-trace
   "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1 #f1 #f2 #r1 #p1 #p2.
@@ -2515,7 +2630,11 @@ lemma exception_state_packet_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_state_packet_receiver_session: exists-trace
   "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1 #f1 #f2 #r1 #p1 #p2.
@@ -2545,7 +2664,11 @@ lemma exception_state_packet_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_state_packet_undrawn_session: exists-trace
   "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #a1 #a3 #c.
@@ -2568,7 +2691,11 @@ lemma exception_state_packet_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_code_secret_leaked: exists-trace
   "Ex code_secret H fN N fH fG O #i #k #l. CodeIssued(code_secret, H, fN, N, fH, fG, O) @ i & KU(code_secret) @ k & CodeLeaked(code_secret) @ l & #l < #k
@@ -2578,7 +2705,11 @@ lemma exception_code_secret_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_code_binder_leaked: exists-trace
   "Ex H N ekN code_secret #i #l. HostAnswered(H, N, ekN, code_secret) @ i & CodeLeaked(code_secret) @ l & #l < #i
@@ -2590,7 +2721,11 @@ lemma exception_code_binder_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_bootstrapping_device_leaked: exists-trace
   "Ex N ekN H ekH code_secret O H0 s #i #l #v. BootstrapTaken(N, ekN, H, ekH, code_secret, O) @ i & CodeLeaked(code_secret) @ l & #l < #i
@@ -2603,7 +2738,11 @@ lemma exception_bootstrapping_device_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_named_host_host_session: exists-trace
   "Ex N ekN H ekH code_secret O s #i #v #l.
@@ -2618,7 +2757,11 @@ lemma exception_named_host_host_session: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_named_host_device_session: exists-trace
   "Ex N ekN H ekH code_secret O s #i #v #l.
@@ -2633,7 +2776,11 @@ lemma exception_named_host_device_session: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_named_host_undrawn_session: exists-trace
   "Ex N ekN H ekH code_secret O s #i #v #l.
@@ -2648,7 +2795,11 @@ lemma exception_named_host_undrawn_session: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_host_in_state_owner_key: exists-trace
   "Ex N ekN H ekH code_secret O w s #i #o #r #v. BootstrapTaken(N, ekN, H, ekH, code_secret, <O, w>) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
@@ -2661,7 +2812,11 @@ lemma exception_host_in_state_owner_key: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_bootstrapping_host_leaked: exists-trace
   "Ex H ekH N ekN proposedname code_secret O N0 s #i #l #v. Application(H, ekH, N, ekN, proposedname, code_secret, O) @ i & CodeLeaked(code_secret) @ l & #l < #i
@@ -2674,7 +2829,11 @@ lemma exception_bootstrapping_host_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_key_holder_captured: exists-trace
   "Ex H ekH N ekN proposedname code_secret O s ssH ssN #i #d #r #v #lk #a1 #a2 #g.
@@ -2696,7 +2855,11 @@ lemma exception_key_holder_captured: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
 // or under a boot count other than the one the device drew it with.
@@ -2806,6 +2969,10 @@ lemma exception_admission_captured: exists-trace
 // captured itself.
 lemma exception_evidence_captured: exists-trace
   "Ex A B ek1 ek2 c #i #d #r. Evidence(A, B, ek1, ek2, c) @ i & Device(B) @ d & Captured(B) @ r & #r < #i
-    & not (A = B) & not (Ex #x. Captured(A) @ x)"
+    & not (A = B) & not (Ex #x. Captured(A) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 end

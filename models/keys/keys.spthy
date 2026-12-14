@@ -755,7 +755,7 @@ rule Device:
 rule Capture:
     [ !Ltk(D, ~ltk) ]
   --[ Captured(D) ]->
-    [ Out(~ltk) ]
+    [ Out(~ltk), !Seized(D) ]
 
 // The group owner creates the group on a device: that device learns the owner key directly, with the
 // epoch of the group.
@@ -1452,10 +1452,10 @@ rule HostRespond:
       !Admissions(H, ~a) ]
 
 // The host keeps the admission requests in persistent memory: the adversary that captures the device takes
-// them with its device key.
+// them with its device key. The capture is the one of rule Capture, so it has one source.
 rule CaptureAdmissions:
-    [ !Ltk(H, ~ltk), !Admissions(H, a) ]
-  --[ Captured(H) ]->
+    [ !Seized(H), !Admissions(H, a) ]
+  -->
     [ Out(a) ]
 
 // The tool takes a response only if it opens with the context of its own request, and an admission request

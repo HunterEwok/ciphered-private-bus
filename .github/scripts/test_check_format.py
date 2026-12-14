@@ -188,6 +188,26 @@ class Mini(unittest.TestCase):
             errors = [str(exc)]
         self.assertTrue(any("Nq" in e for e in errors))
 
+    def test_length_none_in_a_suite(self):
+        text = MINI.replace(
+            "| Nfail | a count |",
+            "| Np | a point | " + " | ".join(["65", *("none" for _ in c.SUITES[1:])]) + " |\n| Nfail | a count |",
+        ).replace("opaque key[Nk];", "opaque key[Np];")
+        model = c.build_model(text)
+        self.assertTrue(model.defined("ThingContent", c.SUITES[0]))
+        self.assertFalse(model.defined("ThingContent", c.SUITES[1]))
+        self.assertEqual(model.lengths[c.SUITES[0]]["Np"], 65)
+        self.assertIn("Np", model.absent[c.SUITES[1]])
+        row = c.Row("ThingContent")
+        errors: list[str] = []
+        c.check_size_cell(model, "Thing", row, c.SUITES[1], "none", errors)
+        self.assertEqual(errors, [])
+        c.check_size_cell(model, "Thing", row, c.SUITES[1], "70", errors)
+        self.assertTrue(any("none in this suite" in e for e in errors))
+        errors = []
+        c.check_size_cell(model, "Thing", row, c.SUITES[0], "none", errors)
+        self.assertTrue(any("is defined in this suite" in e for e in errors))
+
     def test_named_numbers(self):
         def error(text: str) -> str:
             try:

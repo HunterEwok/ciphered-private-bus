@@ -14,7 +14,11 @@
     "max_path_hashes": 16,
     "max_display_name_length": 255,
     "max_payload_length": 1024,
-    "default_kept_owner_key_updates": 255
+    "default_kept_owner_key_updates": 255,
+    "min_pbkdf_iterations": 1000,
+    "max_pbkdf_iterations": 100000,
+    "max_short_code_failures": 20,
+    "max_short_code_window": 900
   },
   "cipher_suites": {
     "0x0001": {
@@ -29,7 +33,9 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32
+      "Nr": 32,
+      "Npe": 65,
+      "Npc": 32
     },
     "0x0002": {
       "Nkd": 1312,
@@ -43,7 +49,9 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32
+      "Nr": 32,
+      "Npe": 65,
+      "Npc": 32
     },
     "0x0003": {
       "Nkd": 1952,
@@ -57,7 +65,9 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32
+      "Nr": 32,
+      "Npe": 65,
+      "Npc": 32
     },
     "0x0004": {
       "Nkd": 2592,
@@ -71,7 +81,9 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32
+      "Nr": 32,
+      "Npe": 97,
+      "Npc": 64
     },
     "0x0005": {
       "Nkd": 64,
@@ -126,11 +138,11 @@
           "value": 4
         },
         {
-          "name": "owner_key_update_record",
+          "name": "owner_key_update",
           "value": 5
         },
         {
-          "name": "owner_key_update_confirmation",
+          "name": "removal_notice",
           "value": 6
         },
         {
@@ -204,6 +216,30 @@
         {
           "name": "announcement_with_line",
           "value": 24
+        },
+        {
+          "name": "short_code_announcement",
+          "value": 25
+        },
+        {
+          "name": "short_code_host_announcement",
+          "value": 26
+        },
+        {
+          "name": "short_code_device_announcement",
+          "value": 27
+        },
+        {
+          "name": "short_code_confirmation",
+          "value": 28
+        },
+        {
+          "name": "key_not_in_group",
+          "value": 29
+        },
+        {
+          "name": "announcement_with_state",
+          "value": 30
         }
       ],
       "size": {
@@ -314,27 +350,27 @@
       ],
       "size": {
         "0x0001": {
-          "min": 69,
+          "min": 101,
           "max": null
         },
         "0x0002": {
-          "min": 52,
+          "min": 84,
           "max": null
         },
         "0x0003": {
-          "min": 2596,
+          "min": 2628,
           "max": null
         },
         "0x0004": {
-          "min": 2596,
+          "min": 2644,
           "max": null
         },
         "0x0005": {
-          "min": 132,
+          "min": 164,
           "max": null
         },
         "0x0006": {
-          "min": 69,
+          "min": 101,
           "max": null
         }
       }
@@ -556,32 +592,46 @@
           "type": "uint16",
           "kind": "number",
           "width": 2
+        },
+        {
+          "name": "next_owner_key_hash",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32,
+            "0x0003": 32,
+            "0x0004": 48,
+            "0x0005": 32,
+            "0x0006": 32
+          }
         }
       ],
       "size": {
         "0x0001": {
-          "min": 67,
-          "max": 67
+          "min": 99,
+          "max": 99
         },
         "0x0002": {
-          "min": 50,
-          "max": 50
+          "min": 82,
+          "max": 82
         },
         "0x0003": {
-          "min": 2594,
-          "max": 2594
+          "min": 2626,
+          "max": 2626
         },
         "0x0004": {
-          "min": 2594,
-          "max": 2594
+          "min": 2642,
+          "max": 2642
         },
         "0x0005": {
-          "min": 130,
-          "max": 130
+          "min": 162,
+          "max": 162
         },
         "0x0006": {
-          "min": 67,
-          "max": 67
+          "min": 99,
+          "max": 99
         }
       }
     },
@@ -952,6 +1002,20 @@
           }
         },
         {
+          "name": "key_root",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32,
+            "0x0003": 32,
+            "0x0004": 48,
+            "0x0005": 32,
+            "0x0006": 32
+          }
+        },
+        {
           "name": "owner_signature",
           "type": "opaque",
           "kind": "bytes",
@@ -968,28 +1032,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 216,
-          "max": 216
+          "min": 280,
+          "max": 280
         },
         "0x0002": {
-          "min": 16359,
-          "max": 16359
+          "min": 16423,
+          "max": 16423
         },
         "0x0003": {
-          "min": 7306,
-          "max": 7306
+          "min": 7370,
+          "max": 7370
         },
         "0x0004": {
-          "min": 7338,
-          "max": 7338
+          "min": 7434,
+          "max": 7434
         },
         "0x0005": {
-          "min": 343,
-          "max": 343
+          "min": 407,
+          "max": 407
         },
         "0x0006": {
-          "min": 216,
-          "max": 216
+          "min": 280,
+          "max": 280
         }
       }
     },
@@ -1240,41 +1304,36 @@
       ],
       "size": {
         "0x0001": {
-          "min": 272,
-          "max": 562487431
+          "min": 336,
+          "max": 562487495
         },
         "0x0002": {
-          "min": 16415,
-          "max": 644225719
+          "min": 16479,
+          "max": 644225783
         },
         "0x0003": {
-          "min": 7362,
-          "max": 686159066
+          "min": 7426,
+          "max": 686159130
         },
         "0x0004": {
-          "min": 7394,
-          "max": 729150058
+          "min": 7490,
+          "max": 729150154
         },
         "0x0005": {
-          "min": 399,
-          "max": 562422023
+          "min": 463,
+          "max": 562422087
         },
         "0x0006": {
-          "min": 272,
-          "max": 562487431
+          "min": 336,
+          "max": 562487495
         }
       }
     },
     {
-      "name": "OwnerKeyUpdateRecord",
+      "name": "NextOwnerKey",
       "kind": "struct",
       "section": "6.5",
       "fields": [
-        {
-          "name": "header",
-          "type": "MessageHeader",
-          "kind": "struct"
-        },
         {
           "name": "cipher_suite",
           "type": "CipherSuite",
@@ -1282,18 +1341,7 @@
           "width": 2
         },
         {
-          "name": "group",
-          "type": "Group",
-          "kind": "struct"
-        },
-        {
-          "name": "new_cipher_suite",
-          "type": "CipherSuite",
-          "kind": "enum",
-          "width": 2
-        },
-        {
-          "name": "new_owner_key",
+          "name": "owner_key",
           "type": "opaque",
           "kind": "bytes",
           "length": "Nko",
@@ -1305,51 +1353,37 @@
             "0x0005": 128,
             "0x0006": 65
           }
-        },
-        {
-          "name": "owner_signature",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nso",
-          "length_in_suite": {
-            "0x0001": 64,
-            "0x0002": 16224,
-            "0x0003": 4627,
-            "0x0004": 4627,
-            "0x0005": 128,
-            "0x0006": 64
-          }
         }
       ],
       "size": {
         "0x0001": {
-          "min": 207,
-          "max": 207
+          "min": 67,
+          "max": 67
         },
         "0x0002": {
-          "min": 16333,
-          "max": 16333
+          "min": 50,
+          "max": 50
         },
         "0x0003": {
-          "min": 9824,
-          "max": 9824
+          "min": 2594,
+          "max": 2594
         },
         "0x0004": {
-          "min": 9824,
-          "max": 9824
+          "min": 2594,
+          "max": 2594
         },
         "0x0005": {
-          "min": 397,
-          "max": 397
+          "min": 130,
+          "max": 130
         },
         "0x0006": {
-          "min": 207,
-          "max": 207
+          "min": 67,
+          "max": 67
         }
       }
     },
     {
-      "name": "OwnerKeyUpdateConfirmation",
+      "name": "OwnerKeyUpdate",
       "kind": "struct",
       "section": "6.5",
       "fields": [
@@ -1370,9 +1404,23 @@
           "kind": "struct"
         },
         {
-          "name": "previous_group",
-          "type": "Group",
+          "name": "new_owner_key",
+          "type": "NextOwnerKey",
           "kind": "struct"
+        },
+        {
+          "name": "next_owner_key_hash",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32,
+            "0x0003": 32,
+            "0x0004": 48,
+            "0x0005": 32,
+            "0x0006": 32
+          }
         },
         {
           "name": "owner_signature",
@@ -1391,71 +1439,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 207,
-          "max": 207
+          "min": 271,
+          "max": 271
         },
         "0x0002": {
-          "min": 16333,
-          "max": 16333
+          "min": 16397,
+          "max": 16397
         },
         "0x0003": {
-          "min": 9824,
-          "max": 9824
+          "min": 9888,
+          "max": 9888
         },
         "0x0004": {
-          "min": 9824,
-          "max": 9824
+          "min": 9920,
+          "max": 9920
         },
         "0x0005": {
-          "min": 397,
-          "max": 397
+          "min": 461,
+          "max": 461
         },
         "0x0006": {
-          "min": 207,
-          "max": 207
-        }
-      }
-    },
-    {
-      "name": "OwnerKeyUpdate",
-      "kind": "struct",
-      "section": "6.5",
-      "fields": [
-        {
-          "name": "record",
-          "type": "OwnerKeyUpdateRecord",
-          "kind": "struct"
-        },
-        {
-          "name": "confirmation",
-          "type": "OwnerKeyUpdateConfirmation",
-          "kind": "struct"
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 414,
-          "max": 414
-        },
-        "0x0002": {
-          "min": 32666,
-          "max": 32666
-        },
-        "0x0003": {
-          "min": 19648,
-          "max": 19648
-        },
-        "0x0004": {
-          "min": 19648,
-          "max": 19648
-        },
-        "0x0005": {
-          "min": 794,
-          "max": 794
-        },
-        "0x0006": {
-          "min": 414,
-          "max": 414
+          "min": 271,
+          "max": 271
         }
       }
     },
@@ -1481,6 +1486,11 @@
           "kind": "struct"
         },
         {
+          "name": "closing_key",
+          "type": "NextOwnerKey",
+          "kind": "struct"
+        },
+        {
           "name": "owner_signature",
           "type": "opaque",
           "kind": "bytes",
@@ -1497,28 +1507,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 140,
-          "max": 140
+          "min": 239,
+          "max": 239
         },
         "0x0002": {
-          "min": 16283,
-          "max": 16283
+          "min": 16365,
+          "max": 16365
         },
         "0x0003": {
-          "min": 7230,
-          "max": 7230
+          "min": 9856,
+          "max": 9856
         },
         "0x0004": {
-          "min": 7230,
-          "max": 7230
+          "min": 9872,
+          "max": 9872
         },
         "0x0005": {
-          "min": 267,
-          "max": 267
+          "min": 429,
+          "max": 429
         },
         "0x0006": {
-          "min": 140,
-          "max": 140
+          "min": 239,
+          "max": 239
         }
       }
     },
@@ -1551,28 +1561,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 151,
-          "max": 27131641
+          "min": 250,
+          "max": 17760235
         },
         "0x0002": {
-          "min": 16294,
-          "max": 2140782604
+          "min": 16376,
+          "max": 1074593771
         },
         "0x0003": {
-          "min": 7241,
-          "max": 1287638921
+          "min": 9867,
+          "max": 648019947
         },
         "0x0004": {
-          "min": 7241,
-          "max": 1287638921
+          "min": 9883,
+          "max": 650117083
         },
         "0x0005": {
-          "min": 278,
-          "max": 52035068
+          "min": 440,
+          "max": 30212075
         },
         "0x0006": {
-          "min": 151,
-          "max": 27131641
+          "min": 250,
+          "max": 17760235
         }
       }
     },
@@ -1621,15 +1631,9 @@
           "kind": "struct"
         },
         {
-          "name": "copied_keys",
-          "type": "CopiedKeyEvidence",
-          "kind": "list",
-          "floor": 0,
-          "ceiling": 4294967295,
-          "length_width": 4,
-          "maximum": {
-            "elements": 65535
-          }
+          "name": "copied",
+          "type": "LineSet",
+          "kind": "struct"
         },
         {
           "name": "host_signature",
@@ -1648,28 +1652,116 @@
       ],
       "size": {
         "0x0001": {
-          "min": 160,
-          "max": 53353842
+          "min": 194,
+          "max": 16578
         },
         "0x0002": {
-          "min": 2499,
-          "max": 730791476
+          "min": 2533,
+          "max": 18917
         },
         "0x0003": {
-          "min": 5932,
-          "max": 1222700619
+          "min": 5966,
+          "max": 22350
         },
         "0x0004": {
-          "min": 7250,
-          "max": 1548541957
+          "min": 7300,
+          "max": 23684
         },
         "0x0005": {
-          "min": 223,
-          "max": 61283640
+          "min": 257,
+          "max": 16641
         },
         "0x0006": {
-          "min": 160,
-          "max": 53353842
+          "min": 194,
+          "max": 16578
+        }
+      }
+    },
+    {
+      "name": "ProvenKey",
+      "kind": "struct",
+      "section": "6.8",
+      "fields": [
+        {
+          "name": "key",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "proof",
+          "type": "InclusionProof",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 36,
+          "max": 548
+        },
+        "0x0002": {
+          "min": 36,
+          "max": 548
+        },
+        "0x0003": {
+          "min": 36,
+          "max": 548
+        },
+        "0x0004": {
+          "min": 52,
+          "max": 820
+        },
+        "0x0005": {
+          "min": 36,
+          "max": 548
+        },
+        "0x0006": {
+          "min": 36,
+          "max": 548
+        }
+      }
+    },
+    {
+      "name": "KeyAbsenceProof",
+      "kind": "struct",
+      "section": "6.8",
+      "fields": [
+        {
+          "name": "neighbors",
+          "type": "ProvenKey",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 65535,
+          "length_width": 2,
+          "maximum": {
+            "elements": 2
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 2,
+          "max": 1098
+        },
+        "0x0002": {
+          "min": 2,
+          "max": 1098
+        },
+        "0x0003": {
+          "min": 2,
+          "max": 1098
+        },
+        "0x0004": {
+          "min": 2,
+          "max": 1642
+        },
+        "0x0005": {
+          "min": 2,
+          "max": 1098
+        },
+        "0x0006": {
+          "min": 2,
+          "max": 1098
         }
       }
     },
@@ -1885,28 +1977,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 241,
-          "max": 370
+          "min": 273,
+          "max": 402
         },
         "0x0002": {
-          "min": 3731,
-          "max": 4915
+          "min": 3763,
+          "max": 4947
         },
         "0x0003": {
-          "min": 7164,
-          "max": 8348
+          "min": 7196,
+          "max": 8380
         },
         "0x0004": {
-          "min": 8850,
-          "max": 10514
+          "min": 8898,
+          "max": 10562
         },
         "0x0005": {
-          "min": 303,
-          "max": 431
+          "min": 335,
+          "max": 463
         },
         "0x0006": {
-          "min": 241,
-          "max": 370
+          "min": 273,
+          "max": 402
         }
       }
     },
@@ -1953,28 +2045,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 556,
-          "max": 814
+          "min": 620,
+          "max": 878
         },
         "0x0002": {
-          "min": 8783,
-          "max": 11151
+          "min": 8847,
+          "max": 11215
         },
         "0x0003": {
-          "min": 16289,
-          "max": 18657
+          "min": 16353,
+          "max": 18721
         },
         "0x0004": {
-          "min": 20301,
-          "max": 23629
+          "min": 20397,
+          "max": 23725
         },
         "0x0005": {
-          "min": 679,
-          "max": 935
+          "min": 743,
+          "max": 999
         },
         "0x0006": {
-          "min": 556,
-          "max": 814
+          "min": 620,
+          "max": 878
         }
       }
     },
@@ -2012,28 +2104,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 334,
-          "max": 27140528
+          "min": 398,
+          "max": 17769087
         },
         "0x0002": {
-          "min": 17724,
-          "max": 2140792738
+          "min": 17788,
+          "max": 1074603887
         },
         "0x0003": {
-          "min": 9311,
-          "max": 1287649695
+          "min": 9375,
+          "max": 648028159
         },
         "0x0004": {
-          "min": 9999,
-          "max": 1287650639
+          "min": 10095,
+          "max": 650126255
         },
         "0x0005": {
-          "min": 460,
-          "max": 52043954
+          "min": 524,
+          "max": 30220863
         },
         "0x0006": {
-          "min": 334,
-          "max": 27140528
+          "min": 398,
+          "max": 17769087
         }
       }
     },
@@ -2092,6 +2184,194 @@
       }
     },
     {
+      "name": "KeyNotInGroup",
+      "kind": "struct",
+      "section": "7.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 71,
+          "max": 71
+        },
+        "0x0002": {
+          "min": 71,
+          "max": 71
+        },
+        "0x0003": {
+          "min": 71,
+          "max": 71
+        },
+        "0x0004": {
+          "min": 103,
+          "max": 103
+        },
+        "0x0005": {
+          "min": 71,
+          "max": 71
+        },
+        "0x0006": {
+          "min": 71,
+          "max": 71
+        }
+      }
+    },
+    {
+      "name": "AnnouncementWithState",
+      "kind": "struct",
+      "section": "7.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "group_state",
+          "type": "GroupState",
+          "kind": "struct"
+        },
+        {
+          "name": "line",
+          "type": "ProvenLine",
+          "kind": "struct"
+        },
+        {
+          "name": "announcement",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 394,
+          "max": null
+        },
+        "0x0002": {
+          "min": 17784,
+          "max": null
+        },
+        "0x0003": {
+          "min": 9371,
+          "max": null
+        },
+        "0x0004": {
+          "min": 10091,
+          "max": null
+        },
+        "0x0005": {
+          "min": 520,
+          "max": null
+        },
+        "0x0006": {
+          "min": 394,
+          "max": null
+        }
+      }
+    },
+    {
+      "name": "RemovalNotice",
+      "kind": "struct",
+      "section": "7.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "owner_key_updates",
+          "type": "OwnerKeyUpdate",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        },
+        {
+          "name": "group_state",
+          "type": "GroupState",
+          "kind": "struct"
+        },
+        {
+          "name": "absence",
+          "type": "KeyAbsenceProof",
+          "kind": "struct"
+        },
+        {
+          "name": "host_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420,
+            "0x0003": 3309,
+            "0x0004": 4627,
+            "0x0005": 64,
+            "0x0006": 64
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 421,
+          "max": 17761502
+        },
+        "0x0002": {
+          "min": 18920,
+          "max": 1074597411
+        },
+        "0x0003": {
+          "min": 10756,
+          "max": 648021932
+        },
+        "0x0004": {
+          "min": 12170,
+          "max": 650121010
+        },
+        "0x0005": {
+          "min": 548,
+          "max": 30213279
+        },
+        "0x0006": {
+          "min": 421,
+          "max": 17761502
+        }
+      }
+    },
+    {
       "name": "BootstrappingCode",
       "kind": "struct",
       "section": "8.1",
@@ -2135,28 +2415,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 140,
-          "max": 140
+          "min": 172,
+          "max": 172
         },
         "0x0002": {
-          "min": 123,
-          "max": 123
+          "min": 155,
+          "max": 155
         },
         "0x0003": {
-          "min": 2667,
-          "max": 2667
+          "min": 2699,
+          "max": 2699
         },
         "0x0004": {
-          "min": 2683,
-          "max": 2683
+          "min": 2731,
+          "max": 2731
         },
         "0x0005": {
-          "min": 203,
-          "max": 203
+          "min": 235,
+          "max": 235
         },
         "0x0006": {
-          "min": 140,
-          "max": 140
+          "min": 172,
+          "max": 172
         }
       }
     },
@@ -2210,28 +2490,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 172,
-          "max": 172
+          "min": 204,
+          "max": 204
         },
         "0x0002": {
-          "min": 155,
-          "max": 155
+          "min": 187,
+          "max": 187
         },
         "0x0003": {
-          "min": 2699,
-          "max": 2699
-        },
-        "0x0004": {
           "min": 2731,
           "max": 2731
         },
+        "0x0004": {
+          "min": 2779,
+          "max": 2779
+        },
         "0x0005": {
-          "min": 235,
-          "max": 235
+          "min": 267,
+          "max": 267
         },
         "0x0006": {
-          "min": 172,
-          "max": 172
+          "min": 204,
+          "max": 204
         }
       }
     },
@@ -2443,27 +2723,27 @@
       ],
       "size": {
         "0x0001": {
-          "min": 72,
+          "min": 104,
           "max": null
         },
         "0x0002": {
-          "min": 55,
+          "min": 87,
           "max": null
         },
         "0x0003": {
-          "min": 2599,
+          "min": 2631,
           "max": null
         },
         "0x0004": {
-          "min": 2599,
+          "min": 2647,
           "max": null
         },
         "0x0005": {
-          "min": 135,
+          "min": 167,
           "max": null
         },
         "0x0006": {
-          "min": 72,
+          "min": 104,
           "max": null
         }
       }
@@ -2630,28 +2910,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 435,
-          "max": 435
+          "min": 467,
+          "max": 467
         },
         "0x0002": {
-          "min": 6227,
-          "max": 6227
+          "min": 6259,
+          "max": 6259
         },
         "0x0003": {
-          "min": 10300,
-          "max": 10300
+          "min": 10332,
+          "max": 10332
         },
         "0x0004": {
-          "min": 13106,
-          "max": 13106
+          "min": 13154,
+          "max": 13154
         },
         "0x0005": {
-          "min": 495,
-          "max": 495
+          "min": 527,
+          "max": 527
         },
         "0x0006": {
-          "min": 435,
-          "max": 435
+          "min": 467,
+          "max": 467
         }
       }
     },
@@ -2851,28 +3131,487 @@
       ],
       "size": {
         "0x0001": {
-          "min": 271,
-          "max": 525
+          "min": 303,
+          "max": 557
         },
         "0x0002": {
-          "min": 3857,
-          "max": 4111
+          "min": 3889,
+          "max": 4143
         },
         "0x0003": {
-          "min": 7930,
-          "max": 8184
+          "min": 7962,
+          "max": 8216
         },
         "0x0004": {
-          "min": 9920,
-          "max": 10174
+          "min": 9968,
+          "max": 10222
         },
         "0x0005": {
-          "min": 333,
-          "max": 587
+          "min": 365,
+          "max": 619
         },
         "0x0006": {
-          "min": 271,
-          "max": 525
+          "min": 303,
+          "max": 557
+        }
+      }
+    },
+    {
+      "name": "ShortCodeAnnouncement",
+      "kind": "struct",
+      "section": "8.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312,
+            "0x0003": 1952,
+            "0x0004": 2592,
+            "0x0005": 64,
+            "0x0006": 65
+          }
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216,
+            "0x0003": 1216,
+            "0x0004": 1568,
+            "0x0005": 64,
+            "0x0006": 65
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "pbkdf_salt",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsalt",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32,
+            "0x0003": 32,
+            "0x0004": 32,
+            "0x0005": 32,
+            "0x0006": 32
+          }
+        },
+        {
+          "name": "pbkdf_iterations",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420,
+            "0x0003": 3309,
+            "0x0004": 4627,
+            "0x0005": 64,
+            "0x0006": 64
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 241,
+          "max": 241
+        },
+        "0x0002": {
+          "min": 4995,
+          "max": 4995
+        },
+        "0x0003": {
+          "min": 6524,
+          "max": 6524
+        },
+        "0x0004": {
+          "min": 8834,
+          "max": 8834
+        },
+        "0x0005": {
+          "min": 239,
+          "max": 239
+        },
+        "0x0006": {
+          "min": 241,
+          "max": 241
+        }
+      }
+    },
+    {
+      "name": "ShortCodeHostAnnouncement",
+      "kind": "struct",
+      "section": "8.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "device_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312,
+            "0x0003": 1952,
+            "0x0004": 2592,
+            "0x0005": 64,
+            "0x0006": 65
+          }
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216,
+            "0x0003": 1216,
+            "0x0004": 1568,
+            "0x0005": 64,
+            "0x0006": 65
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "addressee",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "addressee_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "encapsulation",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nenc",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1120,
+            "0x0003": 1120,
+            "0x0004": 1568,
+            "0x0005": 64,
+            "0x0006": 65
+          }
+        },
+        {
+          "name": "share_p",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Npe",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 65,
+            "0x0003": 65,
+            "0x0004": 97
+          }
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420,
+            "0x0003": 3309,
+            "0x0004": 4627,
+            "0x0005": 64,
+            "0x0006": 64
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 500,
+          "max": 500
+        },
+        "0x0002": {
+          "min": 6292,
+          "max": 6292
+        },
+        "0x0003": {
+          "min": 10365,
+          "max": 10365
+        },
+        "0x0004": {
+          "min": 13203,
+          "max": 13203
+        }
+      }
+    },
+    {
+      "name": "ShortCodeDeviceAnnouncement",
+      "kind": "struct",
+      "section": "8.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216,
+            "0x0003": 1216,
+            "0x0004": 1568,
+            "0x0005": 64,
+            "0x0006": 65
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "addressee",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "addressee_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "encapsulation",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nenc",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1120,
+            "0x0003": 1120,
+            "0x0004": 1568,
+            "0x0005": 64,
+            "0x0006": 65
+          }
+        },
+        {
+          "name": "share_v",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Npe",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 65,
+            "0x0003": 65,
+            "0x0004": 97
+          }
+        },
+        {
+          "name": "confirm_v",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Npc",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32,
+            "0x0003": 32,
+            "0x0004": 64
+          }
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420,
+            "0x0003": 3309,
+            "0x0004": 4627,
+            "0x0005": 64,
+            "0x0006": 64
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 398,
+          "max": 398
+        },
+        "0x0002": {
+          "min": 4960,
+          "max": 4960
+        },
+        "0x0003": {
+          "min": 5849,
+          "max": 5849
+        },
+        "0x0004": {
+          "min": 8079,
+          "max": 8079
+        }
+      }
+    },
+    {
+      "name": "ShortCodeConfirmation",
+      "kind": "struct",
+      "section": "8.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "addressee",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "addressee_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "confirm_p",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Npc",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32,
+            "0x0003": 32,
+            "0x0004": 64
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 103,
+          "max": 103
+        },
+        "0x0002": {
+          "min": 103,
+          "max": 103
+        },
+        "0x0003": {
+          "min": 103,
+          "max": 103
+        },
+        "0x0004": {
+          "min": 167,
+          "max": 167
+        }
+      }
+    },
+    {
+      "name": "ShortCodeContext",
+      "kind": "struct",
+      "section": "8.6",
+      "fields": [
+        {
+          "name": "label",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 1,
+          "ceiling": 255,
+          "length_width": 1
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 103,
+          "max": 357
+        },
+        "0x0002": {
+          "min": 86,
+          "max": 340
+        },
+        "0x0003": {
+          "min": 2630,
+          "max": 2884
+        },
+        "0x0004": {
+          "min": 2646,
+          "max": 2900
+        },
+        "0x0005": {
+          "min": 166,
+          "max": 420
+        },
+        "0x0006": {
+          "min": 103,
+          "max": 357
         }
       }
     },
@@ -3031,6 +3770,10 @@
         {
           "name": "line",
           "value": 9
+        },
+        {
+          "name": "evidence",
+          "value": 10
         }
       ],
       "size": {
@@ -3210,28 +3953,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 161,
-          "max": 53353843
+          "min": 195,
+          "max": 16579
         },
         "0x0002": {
-          "min": 2500,
-          "max": 730791477
+          "min": 2534,
+          "max": 18918
         },
         "0x0003": {
-          "min": 5933,
-          "max": 1222700620
+          "min": 5967,
+          "max": 22351
         },
         "0x0004": {
-          "min": 7251,
-          "max": 1548541958
+          "min": 7301,
+          "max": 23685
         },
         "0x0005": {
-          "min": 224,
-          "max": 61283641
+          "min": 258,
+          "max": 16642
         },
         "0x0006": {
-          "min": 161,
-          "max": 53353843
+          "min": 195,
+          "max": 16579
         }
       }
     },
@@ -3297,28 +4040,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 528,
-          "max": 80503757
+          "min": 626,
+          "max": 17795052
         },
         "0x0002": {
-          "min": 20257,
-          "max": 2871594848
+          "min": 20355,
+          "max": 1074633438
         },
         "0x0003": {
-          "min": 15277,
-          "max": 2510361588
+          "min": 15375,
+          "max": 648061783
         },
         "0x0004": {
-          "min": 17283,
-          "max": 2836204782
+          "min": 17429,
+          "max": 650162125
         },
         "0x0005": {
-          "min": 717,
-          "max": 113336980
+          "min": 815,
+          "max": 30246890
         },
         "0x0006": {
-          "min": 528,
-          "max": 80503757
+          "min": 626,
+          "max": 17795052
         }
       }
     },
@@ -3433,28 +4176,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 324,
-          "max": 9028
+          "min": 388,
+          "max": 9092
         },
         "0x0002": {
-          "min": 17714,
-          "max": 26418
+          "min": 17778,
+          "max": 26482
         },
         "0x0003": {
-          "min": 9301,
-          "max": 18005
+          "min": 9365,
+          "max": 18069
         },
         "0x0004": {
-          "min": 9989,
-          "max": 18949
+          "min": 10085,
+          "max": 19045
         },
         "0x0005": {
-          "min": 450,
-          "max": 9154
+          "min": 514,
+          "max": 9218
         },
         "0x0006": {
-          "min": 324,
-          "max": 9028
+          "min": 388,
+          "max": 9092
         }
       }
     },
@@ -3599,6 +4342,50 @@
       }
     },
     {
+      "name": "EvidencePacketContent",
+      "kind": "struct",
+      "section": "9.14",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "evidence",
+          "type": "CopiedKeyEvidence",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 621,
+          "max": 879
+        },
+        "0x0002": {
+          "min": 8848,
+          "max": 11216
+        },
+        "0x0003": {
+          "min": 16354,
+          "max": 18722
+        },
+        "0x0004": {
+          "min": 20398,
+          "max": 23726
+        },
+        "0x0005": {
+          "min": 744,
+          "max": 1000
+        },
+        "0x0006": {
+          "min": 621,
+          "max": 879
+        }
+      }
+    },
+    {
       "name": "KDFLabel",
       "kind": "struct",
       "section": "10.1",
@@ -3666,6 +4453,10 @@
         {
           "name": "bootstrapping",
           "value": 2
+        },
+        {
+          "name": "short_code",
+          "value": 3
         }
       ],
       "size": {
@@ -3756,28 +4547,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 206,
-          "max": 206
+          "min": 238,
+          "max": 238
         },
         "0x0002": {
-          "min": 189,
-          "max": 189
+          "min": 221,
+          "max": 221
         },
         "0x0003": {
-          "min": 2733,
-          "max": 2733
+          "min": 2765,
+          "max": 2765
         },
         "0x0004": {
-          "min": 2797,
-          "max": 2797
+          "min": 2845,
+          "max": 2845
         },
         "0x0005": {
-          "min": 269,
-          "max": 269
+          "min": 301,
+          "max": 301
         },
         "0x0006": {
-          "min": 206,
-          "max": 206
+          "min": 238,
+          "max": 238
         }
       }
     },
@@ -4013,28 +4804,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 135,
-          "max": 389
+          "min": 167,
+          "max": 421
         },
         "0x0002": {
-          "min": 118,
-          "max": 372
+          "min": 150,
+          "max": 404
         },
         "0x0003": {
-          "min": 2662,
-          "max": 2916
-        },
-        "0x0004": {
           "min": 2694,
           "max": 2948
         },
+        "0x0004": {
+          "min": 2742,
+          "max": 2996
+        },
         "0x0005": {
-          "min": 198,
-          "max": 452
+          "min": 230,
+          "max": 484
         },
         "0x0006": {
-          "min": 135,
-          "max": 389
+          "min": 167,
+          "max": 421
         }
       }
     },
@@ -4248,27 +5039,27 @@
       "size": {
         "0x0001": {
           "min": 4,
-          "max": 34405879
+          "max": 36502999
         },
         "0x0002": {
           "min": 4,
-          "max": 269414389
+          "max": 271511509
         },
         "0x0003": {
           "min": 4,
-          "max": 536338444
+          "max": 538435564
         },
         "0x0004": {
           "min": 4,
-          "max": 666753094
+          "max": 669898774
         },
         "0x0005": {
           "min": 4,
-          "max": 38469049
+          "max": 40566169
         },
         "0x0006": {
           "min": 4,
-          "max": 34405879
+          "max": 36502999
         }
       }
     }

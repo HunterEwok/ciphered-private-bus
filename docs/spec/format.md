@@ -1017,8 +1017,12 @@ struct {
 - `copied` is the set of line indexes of group members whose key the host holds copied key evidence
   about ([GOALS], goal 8). It carries no evidence: the host sends the evidence itself to each group
   member that exchanges packets with that device, in evidence packets (Section 9.14). A mark in
-  `copied` makes no group member refuse a device: a group member refuses a device only on evidence
-  it has checked itself (Section 7.3), and the mark tells it that the host owes it that evidence.
+  `copied` holds a group member back from that device for as long as it stands: while the certified
+  group state it holds marks a line, the group member accepts nothing from that device and sends
+  nothing to it, and when a later certified group state no longer marks the line, it deals with the
+  device again, as with a suspension that the host lifts. A group member refuses a device for good
+  only on evidence it has taken and checked itself about the key of a line it holds (Section 7.3);
+  the mark also tells it that the host owes it that evidence.
 
 ### 6.8. Key Tree and Proof of Absence
 
@@ -1258,8 +1262,9 @@ other device it takes the announcement only if:
 2. `RefHash("CPB key reference", line.line.member_key)` equals `device` of the announcement, and the
    inclusion proof leads to the root of that group state (Section 6.2);
 3. a permission in that line or in its own links the two (Section 7.2);
-4. it does not keep that key as copied and holds no evidence about it that it has checked
-   (Section 7.3); and
+4. it does not keep that key as copied, holds no evidence about it that it has checked
+   (Section 7.3), and the certified group state it holds does not mark that line in `copied`
+   (Section 6.7); and
 5. the signature of the announcement verifies with `line.line.member_key` (Section 7.1).
 
 It holds that line, and the announcement it may have to send back (Section 7.3), only for the session
@@ -2047,10 +2052,11 @@ certified group state it sends that is the line of the receiver itself, of the h
 the receiver exchanges packets with (Section 7.2), after the certified state packet or group state
 update packet that carries the mark. The host sends no evidence about other lines, so a group member
 receives evidence only about the devices it deals with, whatever the size of the group. The receiver
-checks the evidence and takes it as Section 7.3 says; until it has done so, a mark alone changes
-nothing for it. A host that does not send the evidence can do no more than a host that does not mark
-the line: the receiver goes on as if no copy were known, which a compromised host can also bring
-about by keeping evidence to itself ([GOALS], goal 8).
+checks the evidence and takes it as Section 7.3 says; until it has done so, the mark holds it back
+from that device only while the mark stands (Section 6.7). A host that marks a line and does not send
+the evidence keeps the receiver from that device only for as long as it marks it, as it can with a
+suspension; a host that does not mark the line lets the receiver go on as if no copy were known,
+which a compromised host can also bring about by keeping evidence to itself ([GOALS], goal 8).
 
 ## 10. Key Derivation
 
@@ -3035,10 +3041,10 @@ column. The state request packet is in neither model, as the table says; the sta
 
 | Model label | Format | Difference |
 | --- | --- | --- |
-| `'state'` | GroupState (0x01) | the format adds `max_session_lifetime`, `group_name_hash` and `line_count` |
+| `'state'` | GroupState (0x01) | the format adds `max_session_lifetime`, `group_name_hash`, `line_count` and `key_root` |
 | tree leaf `<e, H, D>` | GroupStateLine, ProvenLine | number and host are in the signed GroupState, not in the leaf; the line adds the permissions and the hash of the display name |
-| `'closure'` | GroupClosureApproval (0x15) inside GroupClosure (0x04) | the number is implied by the kind; as in the model, the signature covers the group and the number only, and a device passes the epochs by the records beside it (`PassEpoch`) |
-| `'update'` | OwnerKeyUpdate (0x05) | signed with the next owner key that the update reveals |
+| `'closure'` (`ApproveClosure`, `LearnClosure`) | GroupClosureApproval (0x15) inside GroupClosure (0x04) | the number is implied by the kind; as in the model, the signature covers the group and the number only, is made with the next owner key, which the closure carries (`closing_key`), and a device passes the epochs by the owner key updates beside it (`PassEpoch`) |
+| `'update'` (`ApproveUpdate`) | OwnerKeyUpdate (0x05) | signed with the next owner key that the update reveals; as in the model, it names the hash of the owner key after it |
 | `'update'` of each epoch, from anybody (`PassEpoch`), then `'state'` (`LearnState`) | HostLine (0x17) | in the model a device passes the epochs by the chain, belongs to the later group and may take a group state there, which is more than the format allows; here the receiver takes only the line of the host and moves to the later epoch only with a group state update packet (Section 7.4) |
 | `'cstate'` (entry) | CertifiedGroupState (0x07) | one signature over all group members, with the suspensions and the lines whose keys are copied, instead of one per member |
 | `'announcement'`, addressee nobody | SessionAnnouncement (0x08) | suite and group signed; of the group, only the epoch is also sent |
@@ -3047,6 +3053,9 @@ column. The state request packet is in neither model, as the table says; the sta
 | `'announcement'` signed with the receiver's own key (`Raise`) | the same kinds, with a higher `boot_count` (Section 7.3) | in the model the device's session under that count is drawn by `Start`, and `Raise` checks that the announcement taken is under the count of that session with another session key pair |
 | tree leaf from anybody, checked against the owner's root (`LearnState`) | AnnouncementWithLine (0x18): the sender's ProvenLine beside its announcement (Section 7.5) | the model takes a line from any message; the format carries it beside the announcement, outside its signature |
 | evidence (two announcements) | CopiedKeyEvidence (0x0A) | one cipher suite, that of the device key, and the group of each announcement; in the model each announcement has its own suite and group |
+| evidence from the host (`TakeEvidence`); state model `host_send_evidence`, `take_evidence` | evidence packet (0x0A, Section 9.14) | the state model takes evidence from anybody, so the step of the host changes nothing a device reads; a mark in the certified group state holds a member back while it stands (`learn`, `take_cstate`), as Section 6.7 says |
+| `'removed'` (`SendRemoved`, `TakeRemoved`), absence from a tree (`ApproveAbsent`, `AdvAbsent`) | KeyNotInGroup (0x1D), AnnouncementWithState (0x1E), RemovalNotice (0x06), KeyAbsenceProof (Sections 6.8 and 7.6) | the model has one message, the notice, with the group state, its tree and the host's signature, and proves a key absent from the tree of the group state by a step of the group owner; the format answers an unknown key first with KeyNotInGroup, takes the device's AnnouncementWithState, and proves absence by two neighbors in a tree of its own, `key_root`; in the state model, steps `host_removed` and `take_removed` |
+| short bootstrapping code `<fN, fH, fG>` of kind `'short'` (`IssueCode`, `GuessCode`, `CloseWindow`) | ShortCodeAnnouncement (0x19), ShortCodeHostAnnouncement (0x1A), ShortCodeDeviceAnnouncement (0x1B), ShortCodeConfirmation (0x1C), ShortCodeDeviceConfirmation (0x1F) (Section 8.6) | the model runs a short code through the exchange of a long one and lets the adversary learn it by one guess while its window is open; the password-authenticated key exchange, the count of failed attempts and the length of the window are in the format only |
 | bootstrapping code `<fN, fH, fG>` | BootstrappingCode (0x0B), BootstrappingCodeNamedDevice (0x0C), BootstrappingCodeFromDevice (0x0D) | three kinds for the forms that occur |
 | `'code_number'` (hash) | `code_number`, RefHash "CPB code number" | |
 | `'newdevice'` | NewDeviceAnnouncement (0x0E) | |

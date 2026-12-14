@@ -69,23 +69,28 @@
  *  - A bootstrapping code may name the key of the new device, the key of the host and the group; a side
  *    takes only what its bootstrapping code names. A bootstrapping code issued by the host names both the
  *    host and the group.
- *  - An owner key update. The owner key of an epoch signs the owner key update record, which names
- *    the new owner key with its suite and nothing else: the host, the members and the permissions
- *    stay. The new owner key confirms, in the next epoch, the group it takes. The device that a group
- *    state of the next epoch names as host takes the record and the confirmation from the group owner,
- *    with the signed root of that state; a member takes them from a state packet of the host of
- *    a group state of its group, or from anybody, with a group state of the next epoch (below). A
- *    device checks both signatures, that the record names its suite
- *    and that the confirmation names its group, and moves to the group of the next epoch with the same
- *    persistent key; it is not bootstrapped again (a new key is vouched for with the old one and
- *    accepted by its own signature: RFC 4210, 4.4).
- *  - The group closure carries the records of all owner key updates, and anybody may
- *    deliver it. A device that missed an owner key update passes the epochs it missed by those records, checked
- *    as in a move, and takes the group closure signed by the owner key of the last of them.
+ *  - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). A group holds,
+ *    with its owner key and epoch, the hash of the next owner key, which the group owner keeps apart.
+ *    The owner key update record names the group it leaves, the new owner key with its suite and the
+ *    new epoch, and the hash of the owner key after it; it is signed with the new owner key, which
+ *    shows itself in it. The owner key of the epoch left signs nothing of it, so its loss or theft
+ *    neither moves the group nor closes it. The host, the members and the permissions stay. The device
+ *    that a group state of the next epoch names as host takes the record from the group owner, with
+ *    the signed root of that state; a member takes it from a state packet of the host of a group state
+ *    of its group, or from anybody, with a group state of the next epoch (below). A device checks the
+ *    signature, that the key that signed is the one whose hash its group holds, that the record names
+ *    its group and its suite, and moves to the group of the next epoch with the same persistent key;
+ *    it is not bootstrapped again (a new key is vouched for with the old one and accepted by its own
+ *    signature: RFC 4210, 4.4).
+ *  - The group closure is signed with the next owner key of the group, not with its owner key, and
+ *    carries the records of all owner key updates; anybody may deliver it. A device that missed an
+ *    owner key update passes the epochs it missed by those records, checked as in a move, and takes the
+ *    group closure signed by the next owner key of the last group. A group closure approved ahead of time
+ *    names its group, so after an owner key update the group owner signs it again for the new group.
  *  - A device of an earlier epoch takes a group state of a later epoch with the chain of owner key
- *    update records and confirmations from its own epoch, which anybody may deliver: it passes the
- *    epochs by the chain as above, each record checked with the owner key before it, and takes the
- *    group state signed by the owner key of the last of them.
+ *    update records from its own epoch, which anybody may deliver: it passes the epochs by the chain as
+ *    above, each record checked against the hash the group before it holds, and takes the group state
+ *    signed by the owner key of the last of them.
  *  - A device that passes an epoch by the chain belongs to the group of that epoch, also before it
  *    takes the group closure or a group state there. This is more than the bus allows, where the chain
  *    comes with the group closure or the group state; the order is left to the state model.
@@ -197,19 +202,21 @@
  *    can no longer be captured: its memory is erased.
  *    `RevealOwner` gives the owner key; the tool of the group owner holds it, and what the tool keeps of
  *    a request is given with it. `LeakCodeSecret` gives a code secret, read from its
- *    carrier or from the memory of a captured device.
+ *    carrier or from the memory of a captured device. `GuessCode` gives a short code, one guess in
+ *    each attempt of the exchange, while its window is open (`CloseWindow`).
  *
  * The assumptions of the goals (docs/spec/goals.md, Attacker and Assumptions) and where each stands here:
  *  the attacker              - the network adversary of the prover, with `Capture`, `CaptureSession`,
- *                              `CaptureSecret`, `RevealOwner` and `LeakCodeSecret`;
+ *                              `CaptureSecret`, `RevealOwner`, `LeakCodeSecret` and `GuessCode`;
  *  1 (owner keys)            - the lemmas name `RevealOwner` as their exception; one root under one number
  *                              of an epoch (`Once`); the rest is in the state model;
  *  2 (cipher suite)          - perfect primitives;
  *  3 (keys kept secret)      - a key is known to the adversary only by a capture rule;
  *  4 (persistent memory)     - a boot count is never used twice (`Once`);
  *  5, 6, 7 (what is stored)  - in the state model (`../bus/bus.pyv`);
- *  8 (bootstrapping code)    - the code secret is known only by `LeakCodeSecret`, the exception of the
- *                              lemmas of the bootstrapping;
+ *  8 (bootstrapping code)    - the code secret is known only by `LeakCodeSecret`, or a short code by
+ *                              `GuessCode`, the exception of the lemmas of the bootstrapping; a short
+ *                              code is assumed to give no offline test of a guess (SPAKE2+);
  *  9 (keys at the creation)  - `Found`, and the true device key the tool holds (`ToolRequest`).
  *
  * Bound twice. Two rules have a second line behind them, so a variant that drops that line alone
@@ -233,18 +240,22 @@
  *   STATE_UNSIGNED              a group state is taken without the group owner's signature           -> state_authentic
  *   EPOCH_UNSIGNED              the group owner's signature on a state leaves out the epoch          -> state_authentic
  *   UPDATE_UNSIGNED             an owner key update record is taken without its signature            -> move_by_owner
- *   UPDATE_EPOCH_OPEN           the signature on a record leaves out the epoch                       -> move_by_owner
+ *   UPDATE_EPOCH_OPEN           the signature on a record leaves out the new epoch                   -> move_by_owner
+ *   UPDATE_ANY_EARLIER          the group a record names is not compared                             -> move_by_owner
+ *   UPDATE_CURRENT_KEY          a record is signed with the owner key of the group it leaves         -> move_by_owner
+ *   NEXT_UNCHECKED              the key that signs a record is not compared with the hash it must have -> move_by_owner
+ *   NEXT_HASH_OPEN              the signature on a record leaves out the hash of the key after it     -> move_by_owner
  *   CHAIN_GAP                   a device passes epochs by a chain with a missing link                -> move_by_owner
- *   SUITE_ANY                   the suite in the record is not compared                              -> move_by_owner
- *   CONFIRM_UNSIGNED            a confirmation is taken without its signature                        -> new_key_agreed
- *   CONFIRM_ANY_EARLIER         the group a confirmation names is not compared                       -> new_key_agreed
- *   CONFIRM_EPOCH_OPEN          the signature on a confirmation leaves out its epoch                 -> new_key_agreed
- *   CONFIRM_SUITE_ANY           the suite of the confirmation is not compared                        -> move_suite
+ *   SUITE_ANY                   the suite in the record is not compared                              -> move_suite
  *   HOST_MOVE_UNNAMED           the host takes an owner key update with no root naming it            -> move_from_host
  *   LINE_NOT_INCLUDED           a line is taken without its proof under the root                     -> state_authentic
- *   CLOSURE_UNSIGNED            the group closure is taken without the group owner's signature       -> closure_authentic
- *   CLOSURE_EPOCH_OPEN          the group owner's signature on a group closure leaves out the epoch  -> closure_authentic
+ *   CLOSURE_UNSIGNED            the group closure is taken without its signature                     -> closure_authentic
+ *   CLOSURE_EPOCH_OPEN          the signature on a group closure leaves out the epoch                -> closure_authentic
+ *   CLOSURE_CURRENT_KEY         the group closure is signed with the owner key of the group          -> closure_authentic
  *   CLOSURE_UNREACHED           the group closure of any group is taken, reached or not              -> closure_reached
+ *   REMOVAL_STATE_UNSIGNED      a removal notice is taken without the owner's signature on its state -> removal_authentic
+ *   ABSENCE_UNCHECKED           a removal notice is taken without the proof that the key is absent   -> removal_authentic
+ *   NOTICE_UNSIGNED             a removal notice is taken without the host's signature              -> removal_from_host
  *   CSTATE_ANY_MEMBER           an entry signed by the member it names is taken                      -> cstate_authentic
  *   CSTATE_UNSIGNED             an entry is taken without a signature                                -> cstate_authentic
  *   CSTATE_NUMBER_OPEN          the signature on a certified group state does not cover its number   -> cstate_authentic
@@ -277,6 +288,8 @@
  *   BOOTSTRAP_FIRST_UNSIGNED    the host takes a first announcement without signature                -> bootstrapping_key_holder
  *   BOOTSTRAP_NUMBER_SECRET     the code number is the secret itself                                 -> code_secret
  *   BOOTSTRAP_REUSE             a successful bootstrapping leaves the bootstrapping code open        -> code_once
+ *   SHORT_CODE_TAGGED           a short code is sent with a value that tests a guess offline         -> short_code_guessed
+ *   WINDOW_IGNORED              attempts with a short code go on after its window closed             -> guess_in_window
  *   BOOTSTRAP_ANY_KEY           the host does not compare the device key named                       -> code_named
  *   BOOTSTRAP_ANY_HOST          the new device does not compare the host key named                   -> code_named_host
  *   BOOTSTRAP_HOST_UNSIGNED     the new device takes a host without a signature                      -> bootstrapping_named_host
@@ -335,6 +348,7 @@ macros: announcement(s, O, D, ek, c, to) = <'announcement', s, O, D, ek, c, to>
 // announcement names the bootstrapping code by its code number n and carries the tag b. The two addressed
 // announcements name the group and the code number.
 macros: newdevice(g, D, ek, c, n, b) = <'newdevice', g, D, ek, c, n, b>
+macros: removal(G, e, H, t, A) = <'removed', G, e, H, t, A>
 macros: bootstrapannouncement(s, O, D, ek, c, n, to) = <'bootstrapannouncement', s, O, D, ek, c, n, to>
 
 // The tag of a new device: made from the code secret over what the new device announces.
@@ -405,45 +419,38 @@ macros: entry(s, O, H, e, l, D, what) = <'cstate', s, O, H, e, l, D, what>
 #endif
 
 // What the group owner signs of a group state: the suite number s, the group, which is the owner key O
-// with the epoch w, the number e of the state, its host H and the root t of its tree. The
-// variant leaves the epoch out.
+// with the epoch w and the hash of the next owner key (here w stands for both), the number e of the
+// state, its host H and the root t of its tree. The variant leaves the epoch and the hash out.
 #ifdef EPOCH_UNSIGNED
 macros: stated(s, O, w, e, H, t) = <'state', s, O, e, H, t>
 #else
 macros: stated(s, O, w, e, H, t) = <'state', s, <O, w>, e, H, t>
 #endif
 
-// What the group owner signs of the group closure. The variant leaves the epoch out.
+// What the next owner key signs of the group closure: the group as above. The variant leaves the epoch
+// and the hash out.
 #ifdef CLOSURE_EPOCH_OPEN
 macros: closure(s, O, w, e) = <'closure', s, O, e>
 #else
 macros: closure(s, O, w, e) = <'closure', s, <O, w>, e>
 #endif
 
-// An owner key update. The owner key of an epoch signs the owner key update record, which names the
-// new owner key with its suite and nothing else; the new owner key signs, in the next epoch, its
-// confirmation, which names the group it takes. The device compares the suite the record names with
-// its own, the group the confirmation names with its own and the suite the new owner key signs with
-// with its own, and checks both signatures; each variant drops one of these, or leaves the epoch of the
-// signer out of one of the two signed messages. The host that the new owner key names in a group
-// state of the next epoch takes the owner key update from the group owner, with the signed root of that state; the
-// variant takes it with no root.
+// An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'): the group holds the
+// hash of the next owner key, and only that key moves the group on. The record of an owner key update
+// names the group it leaves, the new owner key with the suite of its group and the new epoch, and the
+// hash of the owner key after it; it is signed with the new owner key, which shows itself in it. The
+// owner key of the epoch left signs nothing of it. The device compares the group the record names with
+// its own, the hash its group holds with the hash of the key that signed, and the suite the record names
+// with its own, and checks the signature; each variant drops one of these, signs the record with the
+// owner key of the epoch left, or leaves the epoch or the hash of the key after it out of the signed
+// record. The host that the new owner key names in a group state of the next epoch takes the owner key
+// update from the group owner, with the signed root of that state; the variant takes it with no root.
 #ifdef UPDATE_EPOCH_OPEN
 macros: signer(O, w) = O
 #else
 macros: signer(O, w) = <O, w>
 #endif
-#ifdef CONFIRM_EPOCH_OPEN
-macros: confirm(s, O, w, G) = <'confirm', s, O, G>
-#else
-macros: confirm(s, O, w, G) = <'confirm', s, <O, w>, G>
-#endif
-#ifdef CONFIRM_SUITE_ANY
-macros: suite1(s, x) = x
-#else
-macros: suite1(s, x) = s
-#endif
-#ifdef CONFIRM_ANY_EARLIER
+#ifdef UPDATE_ANY_EARLIER
 macros: earlier(G, x) = x
 #else
 macros: earlier(G, x) = G
@@ -458,15 +465,36 @@ macros: sigc(m, k, x) = x
 #else
 macros: sigc(m, k, x) = sign(m, k)
 #endif
-#ifdef CONFIRM_UNSIGNED
-macros: sigf(m, k, x) = x
+#ifdef UPDATE_CURRENT_KEY
+macros: updkey(ok, nk) = ok
 #else
-macros: sigf(m, k, x) = sign(m, k)
+macros: updkey(ok, nk) = nk
+#endif
+#ifdef NEXT_UNCHECKED
+macros: nexthash(N, c) = c
+#else
+macros: nexthash(N, c) = h(N)
+#endif
+#ifdef NEXT_HASH_OPEN
+macros: named(c) = 'next'
+#else
+macros: named(c) = c
 #endif
 #ifdef HOST_MOVE_UNNAMED
 macros: sigr(m, k, x) = x
 #else
 macros: sigr(m, k, x) = sign(m, k)
+#endif
+// The signatures on a removal notice: of the group owner on its group state and of the host. A variant drops one.
+#ifdef REMOVAL_STATE_UNSIGNED
+macros: sigo(m, k, x) = x
+#else
+macros: sigo(m, k, x) = sign(m, k)
+#endif
+#ifdef NOTICE_UNSIGNED
+macros: sigh(m, k, x) = x
+#else
+macros: sigh(m, k, x) = sign(m, k)
 #endif
 
 // The sealed exchange of the group owner's tool with the host (HPKE in base mode: RFC 9180, 5.1.1; in the
@@ -593,6 +621,12 @@ restriction ClosedCode:
   "All code_secret #i #j. Closed(code_secret) @ i & Open(code_secret) @ j ==> #j < #i | #j = #i"
 #endif
 
+// No attempt with a short code after its window closed. The variant goes on.
+#ifdef not WINDOW_IGNORED
+restriction WindowShut:
+  "All code_secret #i #j. WindowClosed(code_secret) @ i & Attempted(code_secret) @ j ==> #j < #i"
+#endif
+
 // The check of a proof of inclusion of a line under a root, with an ideal hash: it passes only
 // for a line put into that tree. A variant drops the check. No line is added to a tree of the group owner
 // by anyone else (the hash resists second preimages: RFC 9162, 2.1.1).
@@ -602,6 +636,16 @@ restriction Included:
 #endif
 restriction OwnTree:
   "All t #i #j. AdvTree(t) @ i & OwnerTree(t) @ j ==> F"
+
+// A tree sorted by key either holds a line of a key or proves its absence by the two lines around it
+// (as NSEC proves a name absent from a signed zone: RFC 4034, 4). The check of a proof of absence passes
+// only for a key the tree does not hold. A variant drops the check.
+restriction PresentOrAbsent:
+  "All t e H D #i #j. InTree(t, <e, H, D>) @ i & KeyOut(t, D) @ j ==> F"
+#ifdef not ABSENCE_UNCHECKED
+restriction Absent:
+  "All t D #i. AbsenceChecked(t, D) @ i ==> Ex #j. KeyOut(t, D) @ j & #j < #i"
+#endif
 
 // A device belongs to one group.
 restriction OneGroup:
@@ -632,17 +676,16 @@ restriction NamedGroup:
 // group owner whose key is not revealed and members that are devices; a variant keeps the capture of a
 // persistent key or of a session, the leak of a bootstrapping code and a bootstrapping code that leaves a name
 // out only where its counterexample needs it. A variant whose defect has nothing to do with an owner key update
-// of the owner key is searched in one epoch: no device moves, and no owner key update is
-// approved or confirmed.
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | PROPOSED_NAME_OPEN
+// of the owner key is searched in one epoch: no device moves, and no owner key update is approved.
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | PROPOSED_NAME_OPEN
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 #endif
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction NoBootstrapping:
   "All code_secret H fN N fH fG O #i. CodeIssued(code_secret, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
@@ -656,15 +699,15 @@ restriction OneOwner:
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
+#ifdef STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
+#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -676,22 +719,21 @@ restriction NoLeak:
 restriction NamesAll:
   "All code_secret H fN N fH fG O #i. CodeIssued(code_secret, H, fN, N, fH, fG, O) @ i ==> not (fN = 'any') & not (fH = 'any') & not (fG = 'any')"
 #endif
-#ifdef BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | PACKET_ANY_EXCHANGE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | PROPOSED_NAME_OPEN
+#ifdef BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | PACKET_ANY_EXCHANGE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | PROPOSED_NAME_OPEN
 restriction OneCode:
   "All i1 H1 f1 N1 g1 q1 O1 i2 H2 f2 N2 g2 q2 O2 #x #y. CodeIssued(i1, H1, f1, N1, g1, q1, O1) @ x & CodeIssued(i2, H2, f2, N2, g2, q2, O2) @ y ==> #x = #y"
 restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_BOOTSTRAPS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
+#ifdef REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_BOOTSTRAPS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN
 restriction OneEpoch:
   "not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-   & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-   & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+   & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 #endif
 
 // A variant about a state packet needs no host that took an owner key update itself: the record
-// and the confirmation are public once the owners signed them. With the owner key not revealed, a
+// is public once the next owner key signed it. With the owner key not revealed, a
 // tree the adversary builds holds no line a device takes, so the search leaves such trees out.
 #ifdef MOVE_OPEN | MOVE_ANY_SENDER | STATE_PACKET_ANY_SENDER | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE
 restriction NoHostMove:
@@ -706,7 +748,7 @@ restriction NoAdvTree:
 // the adversary holds already. A variant
 // that drops one of two lines, and the variant that drops both, keep them, so that the lemma kept is
 // proved in the whole of their world.
-#ifdef STATE_UNSIGNED | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CHAIN_GAP | SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | HOST_MOVE_UNNAMED | LINE_NOT_INCLUDED | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_UNREACHED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | MOVE_OPEN | MOVE_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | PROPOSED_NAME_OPEN
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CHAIN_GAP | SUITE_ANY | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | HOST_MOVE_UNNAMED | LINE_NOT_INCLUDED | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | CLOSURE_UNREACHED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | MOVE_OPEN | MOVE_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | PROPOSED_NAME_OPEN
 restriction NoSendBack:
   "All A B c1 c2 #x. SentBack(A, B, c1, c2) @ x ==> F"
 restriction NoRaise:
@@ -758,35 +800,38 @@ rule Capture:
     [ Out(~ltk), !Seized(D) ]
 
 // The group owner creates the group on a device: that device learns the owner key directly, with the
-// epoch of the group.
+// epoch of the group and the hash of the next owner key, which the group owner holds too. The group
+// commits to that next key.
 rule Found:
-    [ !OwnerPk(O, s), !Ltk(D, ltk) ]
-  --[ Binds(D, <O, $w>), Founded(D, <O, $w>) ]->
-    [ !Bound(D, <O, $w>, s) ]
+  let G = <O, $w, h(N)>
+  in
+    [ !OwnerPk(O, s), !OwnerPk(N, s2), !Ltk(D, ltk) ]
+  --[ Binds(D, G), Founded(D, G), Committed(G, N) ]->
+    [ !Bound(D, G, s) ]
 
-// The group owner approves a group state of its epoch w: its number e, its host H and the root t of a
+// The group owner approves a group state of its group: its number e, its host H and the root t of a
 // hash tree whose leaves are the lines of the state, one member each. The root stands for the hash
 // of the tree: a fresh public value. A number and an epoch are public values. The group owner approves one
-// state under one number of an epoch.
+// state under one number of a group. The group is any the adversary names, with the owner key: w stands
+// for the epoch and the hash of the next owner key, and the owner signs a state of any of them.
 rule ApproveRoot:
-    [ !OwnerLtk(ok, s), Fr(~t), In(<$w, $e, H>) ]
-  --[ Once(<'root', pk(ok), $w, $e>), OwnerTree(~t), ApprovedRoot(<pk(ok), $w>, $e, H) ]->
-    [ !Tree(<pk(ok), $w>, $e, H, ~t), Out(<~t, sign(stated(s, pk(ok), $w, $e, H, ~t), ok)>) ]
+    [ !OwnerLtk(ok, s), Fr(~t), In(<w, $e, H>) ]
+  --[ Once(<'root', pk(ok), w, $e>), OwnerTree(~t), ApprovedRoot(<pk(ok), w>, $e, H) ]->
+    [ !Tree(<pk(ok), w>, $e, H, ~t), Out(<~t, sign(stated(s, pk(ok), w, $e, H, ~t), ok)>) ]
 
-// The owner key of an epoch w approves the owner key update record, once in the epoch: it
-// names the new owner key O2 with its suite s2 and nothing else. The host, the members and the
-// permissions do not change with it.
+// The next owner key N of a group G1 approves the owner key update record, once for the group: it
+// names G1, the new owner key N with its suite and the new epoch, and the hash of the owner key N3 after
+// it, which the group owner holds too. The host, the members and the permissions do not change with it.
+// The group of the next epoch commits to N3. The owner key of G1 takes no part; the variant signs the
+// record with it.
 rule ApproveUpdate:
-    [ !OwnerLtk(ok, s), In(<$w, O2, s2>) ]
-  --[ Once(<'update', pk(ok), $w>), ApprovedUpdate(<pk(ok), $w>, O2, s2) ]->
-    [ Out(sign(<'update', s, signer(pk(ok), $w), O2, s2>, ok)) ]
-
-// The new owner key confirms, in its epoch w, that it takes the group of the record: the owner key and
-// the epoch the record was signed in.
-rule ApproveConfirm:
-    [ !OwnerLtk(ok, s), In(<$w, O1, $w1>) ]
-  --[ ApprovedConfirm(<pk(ok), $w>, <O1, $w1>) ]->
-    [ Out(sign(confirm(s, pk(ok), $w, <O1, $w1>), ok)) ]
+  let N  = pk(nk)
+      G1 = <pk(ok1), w1, h(N)>
+      G2 = <N, $w2, h(N3)>
+  in
+    [ !OwnerLtk(ok1, s1), !OwnerLtk(nk, s), !OwnerPk(N3, s3), In(<w1, $w2>) ]
+  --[ Once(<'update', G1>), ApprovedUpdate(G1, G2, s), Committed(G2, N3) ]->
+    [ Out(sign(<'update', s, earlier(G1, G1), signer(N, $w2), named(h(N3))>, updkey(ok1, nk))) ]
 
 // A line of that state: member D. With an ideal hash, a line has a proof of inclusion under the
 // root only if the group owner put it into the tree.
@@ -802,10 +847,22 @@ rule AdvTree:
   --[ InTree(t, x), AdvTree(t) ]->
     [ ]
 
+// A key the group owner leaves out of a group state: the tree of that state proves it absent.
+rule ApproveAbsent:
+    [ !Tree(O, e, H, t), In(D) ]
+  --[ ApprovedAbsent(O, e, D), KeyOut(t, D) ]->
+    [ ]
+
+// A tree of the adversary proves absent any key it does not hold.
+rule AdvAbsent:
+    [ In(<t, D>) ]
+  --[ KeyOut(t, D), AdvTree(t) ]->
+    [ ]
+
 // A device keeps a line it has learned together with the root and the group owner's signature on it.
 // Here the signature is checked by its form, which is the same check: the line is given on to a
 // new device. A device of an earlier epoch first passes the epochs it missed by the chain of owner key
-// update records and confirmations, which anybody may deliver (`PassEpoch`, below), and then takes the
+// update records, which anybody may deliver (`PassEpoch`, below), and then takes the
 // group state of the group it belongs to.
 #ifdef STATE_UNSIGNED
 rule LearnState:
@@ -823,76 +880,119 @@ rule LearnState:
 #endif
 
 // The device that a group state of the next epoch names as its host takes the change of the
-// owner key from the group owner: the record, signed with the owner key of its group, which names the
-// new owner key with the suite of the device; the confirmation, signed with the new owner key in the
-// next epoch, which names the group of the device; and the root of that group state, signed with the
-// new owner key in the next epoch, which names the device as host. The device then belongs to
-// the group of the next epoch; its persistent key stays, and it is not bootstrapped again (a new key is
-// vouched for with the old one and accepted by its own signature: RFC 4210, 4.4). It keeps the record
-// and the confirmation and gives them to the members in its state packets.
+// owner key from the group owner: the record, signed with the next owner key that the group of the
+// device commits to, which names that group, the suite of the device and the hash of the key after it;
+// and the root of that group state, signed with the new owner key, which names the device as host.
+// The device then belongs to the group of the next epoch; its persistent key stays, and it is not
+// bootstrapped again (a new key is vouched for with the old one and accepted by its own signature:
+// RFC 4210, 4.4). It keeps the record and gives it to the members in its state packets.
 rule MoveHost:
   let O1   = pk(ok1)
       O2   = pk(ok2)
-      rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
-      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
-      st   = stated(suite1(s, s1), O2, $w2, $e2, H, t)
+      G1   = <O1, w1, nexthash(O2, c1)>
+      G2   = <O2, $w2, c2>
+      rec  = <'update', suite2(s, s2), earlier(G1, G0), signer(O2, $w2), named(c2)>
+      st   = stated(s, O2, <$w2, c2>, $e2, H, t)
   in
-    [ !Bound(H, <O1, w1>, s)[-,no_precomp],
-      In(<O2, $w2, $e2, t, sigc(rec, ok1, x1), sigf(conf, ok2, x2), sigr(st, ok2, x3)>) ]
-  --[ Moved(H, <O1, w1>, <O2, $w2>, s), MovedHost(H, <O1, w1>, <O2, $w2>, $e2) ]->
-    [ !Bound(H, <O2, $w2>, s), !Update(H, <O1, w1>, O2, $w2, s, sigc(rec, ok1, x1), sigf(conf, ok2, x2)) ]
+    [ !Bound(H, G1, s)[-,no_precomp],
+      In(<O2, $w2, c2, $e2, t, sigc(rec, updkey(ok1, ok2), x1), sigr(st, ok2, x3)>) ]
+  --[ Moved(H, G1, G2, s), MovedHost(H, G1, G2, $e2) ]->
+    [ !Bound(H, G2, s), !Update(H, G1, G2, s, sigc(rec, updkey(ok1, ok2), x1)) ]
 
-// The group owner closes the group of its epoch w under the number e.
+// The next owner key of a group closes it under the number e; the owner key of the group cannot. The
+// next key signs with the suite of its own group. The variant closes with the owner key of the group.
+#ifdef CLOSURE_CURRENT_KEY
 rule ApproveClosure:
-    [ !OwnerLtk(ok, s), In(<$w, $e>) ]
-  --[ ApprovedClosure(<pk(ok), $w>, $e) ]->
-    [ Out(sign(closure(s, pk(ok), $w, $e), ok)) ]
+    [ !OwnerLtk(ok, s), In(<w, $e>) ]
+  --[ ApprovedClosure(<pk(ok), w>, $e) ]->
+    [ Out(sign(closure(s, pk(ok), w, $e), ok)) ]
+#else
+rule ApproveClosure:
+    [ !OwnerLtk(nk, s), In(<O, w, $e>) ]
+  --[ ApprovedClosure(<O, w, h(pk(nk))>, $e) ]->
+    [ Out(sign(closure(s, O, <w, h(pk(nk))>, $e), nk)) ]
+#endif
 
 // The records of all owner key updates come with the group closure and with a group state of a later
 // epoch, and anybody may deliver them. A device of an earlier epoch passes to the group of the next epoch by the
-// owner key update record and the confirmation, checked as in a move, and then belongs to that group;
+// owner key update record, checked as in a move, and then belongs to that group;
 // one step passes one epoch, as a move does. It then takes the group closure or a group state there. A
 // device that passes an epoch so is more than the bus allows: there a device takes the chain together with
 // the group closure or the group state it carries; the order is left to the state model.
 
-// The variant passes to a later epoch by a record that does not begin at the epoch the device holds:
+// The variant passes to a later epoch by a record that does not begin at the group the device holds:
 // a link of the chain is missing.
 #ifdef CHAIN_GAP
 rule PassEpoch:
   let O1   = pk(ok1)
       O2   = pk(ok2)
-      rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
-      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+      G1   = <O1, w1, nexthash(O2, c1)>
+      G2   = <O2, $w2, c2>
+      rec  = <'update', suite2(s, s2), earlier(G1, G0), signer(O2, $w2), named(c2)>
   in
-    [ !Bound(A, G, s)[-,no_precomp], In(<O1, w1, O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>) ]
-  --[ Moved(A, G, <O2, $w2>, s), Passed(A, G, <O2, $w2>, s) ]->
-    [ !Bound(A, <O2, $w2>, s) ]
+    [ !Bound(A, G, s)[-,no_precomp], In(<O1, w1, c1, O2, $w2, c2, sigc(rec, updkey(ok1, ok2), x1)>) ]
+  --[ Moved(A, G, G2, s), Passed(A, G, G2, s) ]->
+    [ !Bound(A, G2, s) ]
 #else
 rule PassEpoch:
   let O1   = pk(ok1)
       O2   = pk(ok2)
-      rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
-      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+      G1   = <O1, w1, nexthash(O2, c1)>
+      G2   = <O2, $w2, c2>
+      rec  = <'update', suite2(s, s2), earlier(G1, G0), signer(O2, $w2), named(c2)>
   in
-    [ !Bound(A, <O1, w1>, s)[-,no_precomp], In(<O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>) ]
-  --[ Moved(A, <O1, w1>, <O2, $w2>, s), Passed(A, <O1, w1>, <O2, $w2>, s) ]->
-    [ !Bound(A, <O2, $w2>, s) ]
+    [ !Bound(A, G1, s)[-,no_precomp], In(<O2, $w2, c2, sigc(rec, updkey(ok1, ok2), x1)>) ]
+  --[ Moved(A, G1, G2, s), Passed(A, G1, G2, s) ]->
+    [ !Bound(A, G2, s) ]
 #endif
 
-// The variant takes the group closure of any group, reached or not.
+// A device takes the group closure of its group signed with the next owner key the group commits to.
+// The variants take the group closure of any group, reached or not, or one signed with the owner key
+// of the group.
 #ifdef CLOSURE_UNREACHED
 rule LearnClosure:
-    [ !Ltk(A, ltk), In(<O, $w, $s, $e, sig>) ]
-  --[ EqClosure(verify(sig, closure($s, O, $w, $e), O), true),
-      LearnedClosure(A, <O, $w>, $e) ]->
+    [ !Ltk(A, ltk), In(<O, $w, N, $s, $e, sig>) ]
+  --[ EqClosure(verify(sig, closure($s, O, <$w, h(N)>, $e), N), true),
+      LearnedClosure(A, <O, $w, h(N)>, $e) ]->
     [ ]
-#else
+#endif
+#ifdef CLOSURE_CURRENT_KEY
 rule LearnClosure:
     [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, sig>) ]
   --[ EqClosure(verify(sig, closure(s, O, w, $e), O), true),
       LearnedClosure(A, <O, w>, $e) ]->
     [ ]
 #endif
+#ifdef not CLOSURE_UNREACHED & not CLOSURE_CURRENT_KEY
+rule LearnClosure:
+    [ !Bound(A, <O, w, h(N)>, s)[-,no_precomp], In(<N, $e, sig>) ]
+  --[ EqClosure(verify(sig, closure(s, O, <w, h(N)>, $e), N), true),
+      LearnedClosure(A, <O, w, h(N)>, $e) ]->
+    [ ]
+#endif
+
+// A host tells a device whose key is not in its group state that it was removed: it sends its group
+// state, signed by the group owner, the proof that the key is absent from its tree and its own signature
+// over both and the key. The device first sends the host its line of an earlier group state; that, the
+// number of notices a host gives in a session and the order of group states are in `../bus/bus.pyv`.
+rule SendRemoved:
+    [ !Line(H, G, e, H, H, <t, sig>), !Ltk(H, ltkH), In(A) ]
+  --[ AbsenceChecked(t, A), NoticeSent(H, A, G, e) ]->
+    [ Out(<e, H, t, sig, A, sign(removal(G, e, H, t, A), ltkH)>) ]
+
+// A device takes a removal notice for its own key: the group owner's signature on the group state of its
+// group, the proof that its key is absent from the tree of that state and the signature of the host the
+// state names. It then holds itself removed from the group.
+// The signatures are checked by their form, as in `LearnState`; a variant takes a notice without one of them.
+rule TakeRemoved:
+  let O    = pk(ok)
+      H    = pk(ltkH)
+      sig  = sigo(stated(s, O, w, $e, H, t), ok, x1)
+      sigH = sigh(removal(<O, w>, $e, H, t, A), ltkH, x2)
+  in
+    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, H, t, sig, A, sigH>) ]
+  --[ AbsenceChecked(t, A), Removed(A, <O, w>, $e, H) ]->
+    [ ]
 
 /* -------------------------------------------------------------------- sessions */
 
@@ -1172,68 +1272,71 @@ rule ReceiveStatePacket:
 #endif
 
 // The host that took the owner key update gives it to a session of a member of the group
-// it left: the record and the confirmation, in a state packet under the group state it hosts there.
+// it left: the record, in a state packet under the group state it hosts there.
 rule SendMove:
   let ekH  = pk(skH)
       hdr  = <e, H, ekH, A, ekA, $t, $q>
       k    = key(exch(x), s, G1, mine, theirs, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, G1), !Got(H, skH, A, ekA, exch(x), theirs, cA),
-      !Peer(H, G1, s, e, H, D), !Update(H, G1, O2, w2, s, sc, sf) ]
-  --[ Use(skH), StatePacketSent(H, ekH, A, ekA, G1, e, <'move', <O2, w2>, s>) ]->
-    [ Out(packet('statepacket', hdr, <'move', O2, w2, sc, sf>, k)) ]
+      !Peer(H, G1, s, e, H, D), !Update(H, G1, G2, s, sc) ]
+  --[ Use(skH), StatePacketSent(H, ekH, A, ekA, G1, e, <'move', G2, s>) ]->
+    [ Out(packet('statepacket', hdr, <'move', G2, sc>, k)) ]
 
 // A member learns of the owner key update only from a state packet of the host of a group state
-// it holds: it checks the record and the confirmation as the host does, and then belongs to the
+// it holds: it checks the record as the host does, and then belongs to the
 // group of the next epoch. The variants take the state packet in the clear, or from a session of any member.
 #ifdef MOVE_OPEN
 rule Move:
   let ekA  = pk(skA)
       O1   = pk(ok1)
       O2   = pk(ok2)
+      G1   = <O1, w1, nexthash(O2, c1)>
+      G2   = <O2, $w2, c2>
       hdr  = <e, H, ekH, A, ekA, t, q>
-      rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
-      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+      rec  = <'update', suite2(s, s2), earlier(G1, G0), signer(O2, $w2), named(c2)>
   in
-    [ !Sess(A, skA, cA), !Peer(A, <O1, w1>, s, e, H, D),
-      In(<'statepacket', hdr, <'move', O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>>) ]
-  --[ Use(skA), Moved(A, <O1, w1>, <O2, $w2>, s),
-      StatePacketTaken(A, ekA, H, ekH, <O1, w1>, e, <'move', <O2, $w2>, s>) ]->
-    [ !Bound(A, <O2, $w2>, s) ]
+    [ !Sess(A, skA, cA), !Peer(A, G1, s, e, H, D),
+      In(<'statepacket', hdr, <'move', G2, sigc(rec, updkey(ok1, ok2), x1)>>) ]
+  --[ Use(skA), Moved(A, G1, G2, s),
+      StatePacketTaken(A, ekA, H, ekH, G1, e, <'move', G2, s>) ]->
+    [ !Bound(A, G2, s) ]
 #endif
 #ifdef MOVE_ANY_SENDER
 rule Move:
   let ekA  = pk(skA)
       O1   = pk(ok1)
       O2   = pk(ok2)
+      G1   = <O1, w1, nexthash(O2, c1)>
+      G2   = <O2, $w2, c2>
       hdr  = <e, M, ekM, A, ekA, t, q>
-      k    = key(exch(x), s, <O1, w1>, theirs, mine, M, ekM, cM, A, ekA, cA)
-      rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
-      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+      k    = key(exch(x), s, G1, theirs, mine, M, ekM, cM, A, ekA, cA)
+      rec  = <'update', suite2(s, s2), earlier(G1, G0), signer(O2, $w2), named(c2)>
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, <O1, w1>), !Got(A, skA, M, ekM, exch(x), theirs, cM),
-      !Peer(A, <O1, w1>, s, e, H, D),
-      In(packet('statepacket', hdr, <'move', O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>, k)) ]
-  --[ Use(skA), Moved(A, <O1, w1>, <O2, $w2>, s),
-      StatePacketTaken(A, ekA, M, ekM, <O1, w1>, e, <'move', <O2, $w2>, s>) ]->
-    [ !Bound(A, <O2, $w2>, s) ]
+    [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, G1), !Got(A, skA, M, ekM, exch(x), theirs, cM),
+      !Peer(A, G1, s, e, H, D),
+      In(packet('statepacket', hdr, <'move', G2, sigc(rec, updkey(ok1, ok2), x1)>, k)) ]
+  --[ Use(skA), Moved(A, G1, G2, s),
+      StatePacketTaken(A, ekA, M, ekM, G1, e, <'move', G2, s>) ]->
+    [ !Bound(A, G2, s) ]
 #endif
 #ifdef not MOVE_OPEN & not MOVE_ANY_SENDER
 rule Move:
   let ekA  = pk(skA)
       O1   = pk(ok1)
       O2   = pk(ok2)
+      G1   = <O1, w1, nexthash(O2, c1)>
+      G2   = <O2, $w2, c2>
       hdr  = <e, H, ekH, A, ekA, t, q>
-      k    = key(exch(x), s, <O1, w1>, theirs, mine, H, ekH, cH, A, ekA, cA)
-      rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
-      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+      k    = key(exch(x), s, G1, theirs, mine, H, ekH, cH, A, ekA, cA)
+      rec  = <'update', suite2(s, s2), earlier(G1, G0), signer(O2, $w2), named(c2)>
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, <O1, w1>), !Got(A, skA, H, ekH, exch(x), theirs, cH),
-      !Peer(A, <O1, w1>, s, e, H, D),
-      In(packet('statepacket', hdr, <'move', O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>, k)) ]
-  --[ Use(skA), Moved(A, <O1, w1>, <O2, $w2>, s),
-      StatePacketTaken(A, ekA, H, ekH, <O1, w1>, e, <'move', <O2, $w2>, s>) ]->
-    [ !Bound(A, <O2, $w2>, s) ]
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, G1), !Got(A, skA, H, ekH, exch(x), theirs, cH),
+      !Peer(A, G1, s, e, H, D),
+      In(packet('statepacket', hdr, <'move', G2, sigc(rec, updkey(ok1, ok2), x1)>, k)) ]
+  --[ Use(skA), Moved(A, G1, G2, s),
+      StatePacketTaken(A, ekA, H, ekH, G1, e, <'move', G2, s>) ]->
+    [ !Bound(A, G2, s) ]
 #endif
 
 // The host that cannot bring a member to its epoch, since it keeps no owner key update record that far
@@ -1266,17 +1369,48 @@ rule ReceiveUnavailable:
 // A bootstrapping code: a secret held by a device H of a group, the host, and by another device N, the
 // new one. Either side may have made it; the carrier is outside the bus. fN and fH are the keys
 // it names and fG the group, each with its suite number, or 'any'. The host keeps it in the
-// memory of its session.
+// memory of its session. The code is long, a secret of at least 128 bits, or short, a few digits a person
+// types in (`kind`, 'long' or 'short').
 rule IssueCode:
-    [ Fr(~code_secret), !Bound(H, O, s)[-,no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
-  --[ Use(skH), CodeIssued(~code_secret, H, fN, N, fH, fG, O), Hosts(H, O),
+    [ Fr(~code_secret), !Bound(H, O, s)[-,no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG, kind>) ]
+  --[ Use(skH), CodeIssued(~code_secret, H, fN, N, fH, fG, O), CodeKind(~code_secret, kind), Hosts(H, O),
       Truly(fN, N), Truly(fH, H), Truly(fG, <s, O>), Neq(H, N) ]->
-    [ !CodeHost(H, skH, ~code_secret, fN, fG, O, s), !CodeNew(N, ~code_secret, fH, fG), !CodeSecret(~code_secret) ]
+    [ !CodeHost(H, skH, ~code_secret, fN, fG, O, s), !CodeNew(N, ~code_secret, fH, fG), !CodeSecret(~code_secret, kind) ]
 
+// The code secret read from its carrier or from the memory of a captured device.
 rule LeakCodeSecret:
-    [ !CodeSecret(~code_secret) ]
-  --[ CodeLeaked(~code_secret) ]->
+    [ !CodeSecret(~code_secret, kind) ]
+  --[ CodeLeaked(~code_secret), CodeRead(~code_secret) ]->
     [ Out(~code_secret) ]
+
+// A short code is guessed. Its exchange is a password-authenticated key exchange (SPAKE2+: RFC 9383) whose
+// output is mixed with the exchange of the suite into the keys of the bootstrapping, so a recorded run
+// tests no guess: the adversary tests one guess in each run it takes part in, and learns only whether it
+// was right (the query TestPwd of the functionality of password-based key exchange: Canetti, Halevi,
+// Katz, Lindell and MacKenzie, Universally Composable Password-Based Key Exchange, 2005, Figure 2). Here
+// the adversary makes such a run with a side of the code while its window is open, and every guess is
+// right: what the guesses cost the adversary in number is the text's, with the limit of failed attempts.
+// The model runs a short code through the same exchange as a long one; the variant sends with it a value
+// that tests a guess offline.
+rule GuessCode:
+    [ !CodeSecret(code_secret, 'short') ]
+  --[ Attempted(code_secret), CodeLeaked(code_secret), CodeGuessed(code_secret) ]->
+    [ Out(code_secret) ]
+
+// The window of a short code closes: by its time or by the limit of failed attempts. After that neither
+// side makes an attempt with the code (the variant goes on).
+rule CloseWindow:
+    [ !CodeSecret(code_secret, 'short') ]
+  --[ WindowClosed(code_secret) ]->
+    [ ]
+
+#ifdef SHORT_CODE_TAGGED
+// The variant: the tag of a short code tests a guess offline, so one recorded announcement gives the code.
+rule OfflineTest:
+    [ !CodeSecret(code_secret, 'short'), In(binder(code_secret, N, ekN, cN)) ]
+  --[ CodeLeaked(code_secret) ]->
+    [ Out(code_secret) ]
+#endif
 
 // The new device announces its session with the code number and the tag.
 rule BootstrapAnnounce:
@@ -1285,15 +1419,15 @@ rule BootstrapAnnounce:
       b   = binder(code_secret, N, ekN, cN)
   in
     [ !CodeNew(N, code_secret, fH, fG), !Ltk(N, ltkN), !Sess(N, skN, cN) ]
-  --[ Use(skN), BootstrapAnnounce(N, ekN, code_secret) ]->
+  --[ Use(skN), BootstrapAnnounce(N, ekN, code_secret), Attempted(code_secret) ]->
     [ Out(<N, ekN, cN, n, b, sign(newdevice(fG, N, ekN, cN, n, b), ltkN)>) ]
 
 // The host answers a new device whose tag is right; the bootstrapping code stays open. The answer carries
 // the suite number and the group in the clear: a new device may not know them yet. A suite number is
-// a public value and a group is a public key with the number of its epoch.
+// a public value and a group is a public key with the number of its epoch and the hash of the next owner key.
 rule BootstrapAnswerHost:
   let ekH = pk(skH)
-      O   = <pk(ok), $w>
+      O   = <pk(ok), $w, h(pk(nk))>
       s   = $s
       n   = code_number(code_secret)
       b   = binder(code_secret, N, ekN, cN)
@@ -1305,14 +1439,14 @@ rule BootstrapAnswerHost:
       NameDevice(fN, N),
       Once(<'answer', 'bootstrap', skH, N, ekN>), Other(H, N),
       Answered(H, ekH, N, ekN, ~ss),
-      HostAnswered(H, N, ekN, code_secret) ]->
+      HostAnswered(H, N, ekN, code_secret), Attempted(code_secret) ]->
     [ !Made(H, skH, N, ekN, ~ss, bootstrap(code_secret), s, O),
       Out(<H, ekH, cH, s, O, n, to, sign(bootstrapannouncement(s, O, H, ekH, cH, n, to), ltkH)>) ]
 
 // The new device takes the answer and answers it.
 rule BootstrapAnswerNew:
   let ekN  = pk(skN)
-      O    = <pk(ok), $w>
+      O    = <pk(ok), $w, h(pk(nk))>
       s    = $s
       n    = code_number(code_secret)
       toIn = <N, ekN, aenc(ssH, ekN)>
@@ -1543,6 +1677,21 @@ deprio:
 deprio:
   regex "!Bound\("
 
+// For a removal notice taken from the host: first who signed the notice, then the key of the host; the group
+// owner's signature on the state it carries, and how the host came to hold its line, are asked last.
+tactic: notice
+presort: S
+prio:
+  regex "!KU\( sign\(<'removed'"
+prio:
+  regex "!KU\( ~?ltk"
+deprio:
+  regex "!KU\( sign\(<'state'"
+deprio:
+  regex "!Line\("
+deprio:
+  regex "!Bound\("
+
 // For the secrecy of the response of the host to the group owner's tool: first who signed the
 // authorization of the request, then who knows the encapsulated secret and the session key pair of the
 // host. The signatures of announcements and of group states, and how a device came into its group, are
@@ -1560,7 +1709,7 @@ prio:
 prio:
   regex "!Opened\("
 deprio:
-  regex "!KU\( sign\(<'(state|announcement|newdevice|bootstrapannouncement|update|confirm)'"
+  regex "!KU\( sign\(<'(state|announcement|newdevice|bootstrapannouncement|update)'"
 deprio:
   regex "!KU\( senc\(<'(bootstrap|setup|data|packet|statepacket)"
 deprio:
@@ -1593,7 +1742,7 @@ deprio:
   regex "!(Peer|Bound|CodeHost|CodeNew|Line|Tree|Made|Got)\("
 
 // For a lemma about an owner key update: first the record a host keeps (`!Update`), then
-// who signed the owner key update record and the confirmation. The other signatures (of announcements
+// who signed the owner key update record. The other signatures (of announcements
 // and of group states) and the keys of sessions are asked last: a member takes the change in a
 // state packet, and the other order follows the exchange that carried the state packet, and the bootstrapping exchanges
 // behind it.
@@ -1604,7 +1753,7 @@ prio:
 prio:
   regex "!KU\( ~ok"
 prio:
-  regex "!KU\( sign\(<'(update|confirm)'"
+  regex "!KU\( sign\(<'update'"
 prio:
   regex "!KU\( senc\(<'statepacket'"
 deprio:
@@ -1751,7 +1900,28 @@ lemma executable_bootstrapping: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+
+// The same with a short code: no guess, nothing read.
+lemma executable_short_code: exists-trace
+  "Ex H ekH N ekN proposedname code_secret O s #a #t #v #k.
+      Application(H, ekH, N, ekN, proposedname, code_secret, O) @ a
+    & BootstrapTaken(N, ekN, H, ekH, code_secret, O) @ t
+    & CodeIssued(code_secret, H, N, N, H, <s, O>, O) @ v & CodeKind(code_secret, 'short') @ k
+    & not (Ex G #f. Founded(N, G) @ f)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & not (Ex O2 #x. RevealOwner(O2) @ x)
+    & not (Ex i #x. CodeLeaked(i) @ x)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x & CodeIssued(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -1778,7 +1948,6 @@ lemma executable_group: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -1788,11 +1957,11 @@ lemma executable_group: exists-trace
 // the group it left takes the owner key update from its state packet and moves to the next epoch, which has another
 // owner key. Every honest step of the run is named.
 lemma executable_move: exists-trace
-  "Ex O1 w1 O2 w2 s e e2 H ekH B ekB ssB ssH c #f1 #f2 #o1 #o2 #r1 #r2 #c1 #k1 #a #a2 #b #b2 #b3 #b4 #h #p #i.
+  "Ex O1 w1 O2 w2 s e e2 H ekH B ekB ssB ssH c #f1 #f2 #o1 #o2 #r1 #r2 #c1 #a #a2 #b #b2 #b3 #b4 #h #p #i.
       Founded(B, <O1, w1>) @ f1 & Founded(H, <O1, w1>) @ f2 & not (B = H)
     & Owner(O1) @ o1 & Owner(O2) @ o2 & not (O1 = O2)
     & ApprovedRoot(<O1, w1>, e, H) @ r1 & ApprovedRoot(<O2, w2>, e2, H) @ r2
-    & ApprovedUpdate(<O1, w1>, O2, s) @ c1 & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k1
+    & ApprovedUpdate(<O1, w1>, <O2, w2>, s) @ c1
     & Learned(B, <O1, w1>, e, H, H) @ a & Learned(H, <O1, w1>, e, H, B) @ a2
     & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB) @ b
     & Answered(H, ekH, B, ekB, ssH) @ b2
@@ -1836,12 +2005,12 @@ lemma executable_closure: exists-trace
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // A device of a group that missed an owner key update takes the group closure of the
-// next epoch: it passes that epoch by the record and the confirmation and takes the group closure signed by
-// the new owner key.
+// next epoch: it passes that epoch by the record and takes the group closure signed by the owner key
+// that group commits to.
 lemma executable_closure_later: exists-trace
-  "Ex A O1 w1 O2 w2 s e #f #o1 #o2 #c #k #z #p #l.
+  "Ex A O1 w1 O2 w2 s e #f #o1 #o2 #c #z #p #l.
       Founded(A, <O1, w1>) @ f & Owner(O1) @ o1 & Owner(O2) @ o2 & not (O1 = O2)
-    & ApprovedUpdate(<O1, w1>, O2, s) @ c & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k
+    & ApprovedUpdate(<O1, w1>, <O2, w2>, s) @ c
     & ApprovedClosure(<O2, w2>, e) @ z
     & Passed(A, <O1, w1>, <O2, w2>, s) @ p & LearnedClosure(A, <O2, w2>, e) @ l & #p < #l
     & (All D G #x. Founded(D, G) @ x ==> #x = #f)
@@ -1858,7 +2027,7 @@ lemma executable_closure_later: exists-trace
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // A device of an earlier epoch whose host is gone takes a group state of the next epoch with the owner key
-// update record and the confirmation, brought by anybody, and its own line in that state; it takes no owner
+// update record, brought by anybody, and its own line in that state; it takes no owner
 // key update from a host. One device, no capture.
 lemma executable_state_by_chain: exists-trace
   "Ex A O1 w1 O2 w2 s e H #f #p #l.
@@ -1877,17 +2046,17 @@ lemma executable_state_by_chain: exists-trace
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The host moves through two epochs in a row, three epochs with three owner keys, each key made by
-// the step of a group owner, with the record of the owner key of the epoch left, the confirmation of the
-// owner key of the epoch entered and a group state of that epoch that names it as host.
+// the step of a group owner, with the record signed by the owner key of the epoch entered, which the
+// epoch left commits to, and a group state of that epoch that names it as host.
 lemma executable_two_moves: exists-trace
-  "Ex H O1 w1 O2 w2 O3 w3 s e2 e3 #f #i #j #o1 #o2 #o3 #c1 #k1 #r1 #c2 #k2 #r2.
+  "Ex H O1 w1 O2 w2 O3 w3 s e2 e3 #f #i #j #o1 #o2 #o3 #c1 #r1 #c2 #r2.
       Founded(H, <O1, w1>) @ f
     & MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & MovedHost(H, <O2, w2>, <O3, w3>, e3) @ j & #i < #j
     & not (O1 = O2) & not (O2 = O3) & not (O1 = O3)
     & Owner(O1) @ o1 & Owner(O2) @ o2 & Owner(O3) @ o3
-    & ApprovedUpdate(<O1, w1>, O2, s) @ c1 & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k1
+    & ApprovedUpdate(<O1, w1>, <O2, w2>, s) @ c1
     & ApprovedRoot(<O2, w2>, e2, H) @ r1
-    & ApprovedUpdate(<O2, w2>, O3, s) @ c2 & ApprovedConfirm(<O3, w3>, <O2, w2>) @ k2
+    & ApprovedUpdate(<O2, w2>, <O3, w3>, s) @ c2
     & ApprovedRoot(<O3, w3>, e3, H) @ r2
     & (All D G #x. Founded(D, G) @ x ==> #x = #f)
     & (All O #x. Owner(O) @ x ==> #x = #o1 | #x = #o2 | #x = #o3)
@@ -1907,11 +2076,11 @@ lemma executable_two_moves: exists-trace
 // member created in that group, which holds no other group, learns the session from the
 // announcement.
 lemma executable_session_after_move: exists-trace
-  "Ex D O1 w1 O2 w2 s e2 A ek ekA c #f1 #f #i #o1 #o2 #c1 #k1 #r #st #sa #l #j.
+  "Ex D O1 w1 O2 w2 s e2 A ek ekA c #f1 #f #i #o1 #o2 #c1 #r #st #sa #l #j.
       Founded(D, <O1, w1>) @ f1 & Founded(A, <O2, w2>) @ f & not (A = D)
     & MovedHost(D, <O1, w1>, <O2, w2>, e2) @ i & not (O1 = O2)
     & Owner(O1) @ o1 & Owner(O2) @ o2
-    & ApprovedUpdate(<O1, w1>, O2, s) @ c1 & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k1
+    & ApprovedUpdate(<O1, w1>, <O2, w2>, s) @ c1
     & ApprovedRoot(<O2, w2>, e2, D) @ r
     & Start(D, ek) @ st & #i < #st & Start(A, ekA) @ sa
     & Learned(A, <O2, w2>, e2, D, D) @ l & Learn(A, D, ek, c) @ j
@@ -1955,27 +2124,42 @@ lemma state_authentic [heuristic={signatures}]:
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 #endif
 
-// The same for the group closure.
-// The variants CLOSURE_UNSIGNED and CLOSURE_EPOCH_OPEN are searched in the default order of the prover.
-#ifdef CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN
+// The same for the group closure, with the next owner key the group commits to: the owner key of the
+// group cannot close it, so its being revealed is no exception.
+// The variants CLOSURE_UNSIGNED, CLOSURE_EPOCH_OPEN and CLOSURE_CURRENT_KEY are searched in the default
+// order of the prover.
+#ifdef CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY
 lemma closure_authentic:
-  "All A O w e #i #o. LearnedClosure(A, <O, w>, e) @ i & Owner(O) @ o ==>
-      (Ex #j. ApprovedClosure(<O, w>, e) @ j & #j < #i)
-    | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+  "All A G N e #i #c. LearnedClosure(A, G, e) @ i & Committed(G, N) @ c ==>
+      (Ex #j. ApprovedClosure(G, e) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
 #else
 lemma closure_authentic [heuristic={signatures}]:
-  "All A O w e #i #o. LearnedClosure(A, <O, w>, e) @ i & Owner(O) @ o ==>
-      (Ex #j. ApprovedClosure(<O, w>, e) @ j & #j < #i)
-    | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+  "All A G N e #i #c. LearnedClosure(A, G, e) @ i & Committed(G, N) @ c ==>
+      (Ex #j. ApprovedClosure(G, e) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
 #endif
 
 // A device takes the group closure only of a group it belongs to or reaches from its group through the
 // owner key update records: one it came into, or one it moved or passed to. Who
-// signed those records is move_by_owner, new_key_agreed and move_suite.
+// signed those records is move_by_owner and move_suite.
 lemma closure_reached:
   "All A G e #i. LearnedClosure(A, G, e) @ i ==>
       (Ex #b. Binds(A, G) @ b & #b < #i)
     | (Ex G1 s #m. Moved(A, G1, G, s) @ m & #m < #i)"
+
+// A device holds itself removed only by a group state of its group that the group owner approved without
+// its key, unless the owner key is revealed.
+lemma removal_authentic:
+  "All A O w e H #i #o. Removed(A, <O, w>, e, H) @ i & Owner(O) @ o ==>
+      (Ex #j. ApprovedAbsent(<O, w>, e, A) @ j & #j < #i)
+    | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+
+// A removal notice comes from the host that the group state names, unless that host is captured.
+lemma removal_from_host [heuristic={notice}]:
+  "All A G e H #i #d. Removed(A, G, e, H) @ i & Device(H) @ d ==>
+      (Ex #j. NoticeSent(H, A, G, e) @ j & #j < #i)
+    | (Ex #c. Captured(H) @ c & #c < #i)"
 
 // After the group closure a device accepts nothing further. As a host it takes no step of an
 // bootstrapping to a group whose group closure it holds: it issues no bootstrapping code, answers no new device,
@@ -1990,44 +2174,28 @@ lemma closed_bootstraps_nothing:
 lemma moved_bootstraps_nothing:
   "All H g g2 s #i #j. Moved(H, g, g2, s) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
 
-// A device moves to the next epoch only by an owner key update record approved with the owner key of the
-// group it belonged to, in the epoch of that group; the record names the new owner key and the suite
-// of the device as the suite of the new owner key.
-// The variants UPDATE_UNSIGNED, UPDATE_EPOCH_OPEN, SUITE_ANY and CHAIN_GAP are searched in the default order of
-// the prover.
-#ifdef UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | SUITE_ANY | CHAIN_GAP
+// A device moves to the next epoch only by an owner key update record approved with the next owner
+// key that the group it belonged to commits to: the record names that group, the group it moves to,
+// with the hash of the owner key after it, and the suite of the device. The owner key of the group
+// left takes no part, so its being revealed is no exception.
+// The variants are searched in the default order of the prover.
+#ifdef UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | CHAIN_GAP
 lemma move_by_owner:
-  "All D O1 w1 O2 w2 s #i #o. Moved(D, <O1, w1>, <O2, w2>, s) @ i & Owner(O1) @ o ==>
-      (Ex #j. ApprovedUpdate(<O1, w1>, O2, s) @ j & #j < #i)
-    | (Ex #r. RevealOwner(O1) @ r & #r < #i)"
+  "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>
+      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
 #else
 lemma move_by_owner [heuristic={moves}]:
-  "All D O1 w1 O2 w2 s #i #o. Moved(D, <O1, w1>, <O2, w2>, s) @ i & Owner(O1) @ o ==>
-      (Ex #j. ApprovedUpdate(<O1, w1>, O2, s) @ j & #j < #i)
-    | (Ex #r. RevealOwner(O1) @ r & #r < #i)"
-#endif
-
-// The new owner key agreed to take this group: in the epoch the device moved to, it confirmed the
-// group the device belonged to.
-// The variants CONFIRM_UNSIGNED, CONFIRM_ANY_EARLIER and CONFIRM_EPOCH_OPEN are searched in the default
-// order of the prover.
-#ifdef CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | CONFIRM_EPOCH_OPEN
-lemma new_key_agreed:
-  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
-      (Ex #j. ApprovedConfirm(<O2, w2>, G1) @ j & #j < #i)
-    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
-#else
-lemma new_key_agreed [heuristic={moves}]:
-  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
-      (Ex #j. ApprovedConfirm(<O2, w2>, G1) @ j & #j < #i)
-    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
+  "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>
+      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
 #endif
 
 // A move keeps the suite: a device moves only to a group whose owner key chose the suite of the
-// device. The new owner key signs the confirmation with the suite of its group, and the device
-// compares it with its own.
-// The variant CONFIRM_SUITE_ANY is searched in the default order of the prover.
-#ifdef CONFIRM_SUITE_ANY
+// device. The new owner key signs the record with the suite of its group, and the device compares it
+// with its own.
+// The variant SUITE_ANY is searched in the default order of the prover.
+#ifdef SUITE_ANY
 lemma move_suite:
   "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
       s = s2
@@ -2216,6 +2384,27 @@ lemma code_binder:
       (Ex #j. BootstrapAnnounce(N, ekN, code_secret) @ j & #j < #i)
     | (Ex #l. CodeLeaked(code_secret) @ l & #l < #i)"
 
+// A short code is known to the adversary only as it is read or guessed in an attempt of the exchange; with
+// the lemmas above and below, whose exception is a code known, no bootstrapping with a short code passes
+// without one of the two.
+lemma short_code_guessed:
+  "All code_secret #c #l. CodeKind(code_secret, 'short') @ c & CodeLeaked(code_secret) @ l ==>
+      (Ex #g. CodeGuessed(code_secret) @ g & #g = #l) | (Ex #r. CodeRead(code_secret) @ r & #r = #l)"
+
+// The new device takes no group with a short code, and the host files no application with it, from a
+// side that does not hold the code, unless the code was read or guessed.
+lemma short_code_bootstrapping [heuristic={bootstrapping}, hide_lemma=session_secret]:
+  "(All N ekN H ekH code_secret O #i #c. BootstrapTaken(N, ekN, H, ekH, code_secret, O) @ i & CodeKind(code_secret, 'short') @ c ==>
+      (Ex #j. BootstrapGiven(H, ekH, N, ekN, code_secret, O) @ j & #j < #i)
+    | (Ex #g. CodeGuessed(code_secret) @ g & #g < #i) | (Ex #r. CodeRead(code_secret) @ r & #r < #i))
+ & (All H ekH N ekN proposedname code_secret O #i #c. Application(H, ekH, N, ekN, proposedname, code_secret, O) @ i & CodeKind(code_secret, 'short') @ c ==>
+      (Ex #j. Applied(N, ekN, H, ekH, code_secret, O, proposedname) @ j & #j < #i)
+    | (Ex #g. CodeGuessed(code_secret) @ g & #g < #i) | (Ex #r. CodeRead(code_secret) @ r & #r < #i))"
+
+// A guess is tested only while the window of the short code is open.
+lemma guess_in_window:
+  "All code_secret #g #w. CodeGuessed(code_secret) @ g & WindowClosed(code_secret) @ w ==> #g < #w"
+
 // The new device takes a group only from a host that holds the same bootstrapping code.
 // The variant BOOTSTRAP_TAG_ONLY is searched in the default order of the prover.
 #ifdef BOOTSTRAP_TAG_ONLY
@@ -2345,8 +2534,7 @@ lemma executable_tool_exchange: exists-trace
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 // What the tool sends the host is hidden from the adversary unless the host's device key or that session of
 // the host is captured: the tool seals it to a session it checked with the host's device key.
@@ -2377,9 +2565,8 @@ lemma admission_authentic:
 
 // Every exception a lemma above names can happen: a run for each, in a small world. A lemma with an
 // exception that no run reaches would say less than it seems to.
-// A run with the three lines `not ... Moved`, `not ... ApprovedUpdate`,
-// `not ... ApprovedConfirm` is shown in one epoch: no device moves, and no owner key update is
-// approved or confirmed. Its exception has nothing to do with an owner key update and is the same in every
+// A run with the two lines `not ... Moved`, `not ... ApprovedUpdate` is shown in one epoch: no device
+// moves, and no owner key update is approved. Its exception has nothing to do with an owner key update and is the same in every
 // epoch; the lines only spare the prover the search through earlier epochs.
 // A run may name the honest steps it is made of (`Learned`, `Answered`, `Accepted`, ...) and say that
 // there are no others of their kind: it is then one run of the small world, and the prover is spared
@@ -2399,9 +2586,9 @@ lemma exception_state_owner_key: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
-lemma exception_closure_owner_key: exists-trace
-  "Ex A O w e #i #o #r. LearnedClosure(A, <O, w>, e) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
-    & not (Ex #j. ApprovedClosure(<O, w>, e) @ j)
+lemma exception_closure_next_key: exists-trace
+  "Ex A G N e #i #c #r. LearnedClosure(A, G, e) @ i & Committed(G, N) @ c & RevealOwner(N) @ r & #r < #i
+    & not (Ex #j. ApprovedClosure(G, e) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
@@ -2410,24 +2597,51 @@ lemma exception_closure_owner_key: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
-lemma exception_move_owner_key: exists-trace
-  "Ex H O1 w1 O2 w2 s e2 #i #o #r. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
-    & Owner(O1) @ o & RevealOwner(O1) @ r & #r < #i
-    & not (Ex #j. ApprovedUpdate(<O1, w1>, O2, s) @ j)
+// A host tells a device of its group that the group owner removed it.
+lemma executable_removal: exists-trace
+  "Ex A G e H #i #j. NoticeSent(H, A, G, e) @ j & Removed(A, G, e, H) @ i & not (A = H)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex O #x. RevealOwner(O) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
-lemma exception_move_new_owner_key: exists-trace
-  "Ex H O1 w1 O2 w2 s e2 #i #o #r #c. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
-    & Owner(O2) @ o & RevealOwner(O2) @ r & #r < #i
-    & not (O1 = O2) & ApprovedUpdate(<O1, w1>, O2, s) @ c
-    & (All O #x. RevealOwner(O) @ x ==> O = O2)
-    & not (Ex #j. ApprovedConfirm(<O2, w2>, <O1, w1>) @ j)
+lemma exception_removal_owner_key: exists-trace
+  "Ex A O w e H #i #o #r. Removed(A, <O, w>, e, H) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
+    & not (Ex #j. ApprovedAbsent(<O, w>, e, A) @ j)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+
+lemma exception_removal_captured_host: exists-trace
+  "Ex A G e H #i #c. Removed(A, G, e, H) @ i & Captured(H) @ c & #c < #i
+    & not (Ex #j. NoticeSent(H, A, G, e) @ j)
+    & not (Ex O #x. RevealOwner(O) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+
+lemma exception_move_next_key: exists-trace
+  "Ex H G1 G2 N s e2 #i #c #r. MovedHost(H, G1, G2, e2) @ i & Moved(H, G1, G2, s) @ i
+    & Committed(G1, N) @ c & RevealOwner(N) @ r & #r < #i
+    & not (Ex #j. ApprovedUpdate(G1, G2, s) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)
@@ -2437,14 +2651,12 @@ lemma exception_move_new_owner_key: exists-trace
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 // The exception of move_suite: with the new owner key revealed, a device moves to a group whose
-// owner key chose another suite; the confirmation is signed with the revealed key and not approved.
+// owner key chose another suite; the record is signed with the revealed key and not approved.
 lemma exception_move_suite_new_owner_key: exists-trace
-  "Ex H O1 w1 O2 w2 s s2 e2 #i #o #r #c. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
+  "Ex H G1 O2 w2 s s2 e2 #i #o #r. MovedHost(H, G1, <O2, w2>, e2) @ i & Moved(H, G1, <O2, w2>, s) @ i
     & OwnerSuite(O2, s2) @ o & not (s = s2)
     & RevealOwner(O2) @ r & #r < #i
-    & not (O1 = O2) & ApprovedUpdate(<O1, w1>, O2, s) @ c
     & (All O #x. RevealOwner(O) @ x ==> O = O2)
-    & not (Ex G0 #j. ApprovedConfirm(<O2, w2>, G0) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)
@@ -2456,9 +2668,9 @@ lemma exception_move_suite_new_owner_key: exists-trace
 // The exception of move_from_host: with the new owner key revealed, a device moves as host by a
 // group state of the next epoch that the group owner did not approve.
 lemma exception_move_host_owner_key: exists-trace
-  "Ex H O1 w1 O2 w2 s e2 #i #o #r #c #k. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
+  "Ex H G1 O2 w2 s e2 #i #o #r #c. MovedHost(H, G1, <O2, w2>, e2) @ i & Moved(H, G1, <O2, w2>, s) @ i
     & Owner(O2) @ o & RevealOwner(O2) @ r & #r < #i
-    & not (O1 = O2) & ApprovedUpdate(<O1, w1>, O2, s) @ c & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k
+    & ApprovedUpdate(G1, <O2, w2>, s) @ c
     & (All O #x. RevealOwner(O) @ x ==> O = O2)
     & not (Ex e #j. ApprovedRoot(<O2, w2>, e, H) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
@@ -2527,7 +2739,6 @@ lemma exception_announcement_captured: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2542,7 +2753,6 @@ lemma exception_session_secret_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2557,7 +2767,6 @@ lemma exception_session_secret_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2595,7 +2804,6 @@ lemma exception_packet_authentic_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2621,7 +2829,6 @@ lemma exception_packet_authentic_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2638,7 +2845,6 @@ lemma exception_packet_authentic_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2664,7 +2870,6 @@ lemma exception_packet_secret_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2690,7 +2895,6 @@ lemma exception_packet_secret_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2706,7 +2910,6 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2740,7 +2943,6 @@ lemma exception_state_packet_sender_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2774,7 +2976,6 @@ lemma exception_state_packet_receiver_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2801,7 +3002,6 @@ lemma exception_state_packet_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2815,7 +3015,6 @@ lemma exception_code_secret_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2831,7 +3030,6 @@ lemma exception_code_binder_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2848,7 +3046,25 @@ lemma exception_bootstrapping_device_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+
+// The exception of short_code_bootstrapping: a short code guessed in the attempt of the new device gives a
+// group from a host that does not hold the code; nothing is read or captured.
+lemma exception_short_code_guessed: exists-trace
+  "Ex N ekN H ekH code_secret O H0 s #i #g #v #c. BootstrapTaken(N, ekN, H, ekH, code_secret, O) @ i & CodeGuessed(code_secret) @ g & #g < #i
+    & CodeIssued(code_secret, H0, N, N, 'any', <s, O>, O) @ v & CodeKind(code_secret, 'short') @ c
+    & not (Ex #j. BootstrapGiven(H, ekH, N, ekN, code_secret, O) @ j)
+    & not (Ex #r. CodeRead(code_secret) @ r)
+    & not (Ex D #x. Captured(D) @ x) & not (Ex D ek #x. CapturedSess(D, ek) @ x) & not (Ex P #x. RevealOwner(P) @ x)
+    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x & CodeIssued(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2867,7 +3083,6 @@ lemma exception_named_host_host_session: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2886,7 +3101,6 @@ lemma exception_named_host_device_session: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2905,7 +3119,6 @@ lemma exception_named_host_undrawn_session: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2922,7 +3135,6 @@ lemma exception_host_in_state_owner_key: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2939,7 +3151,6 @@ lemma exception_bootstrapping_host_leaked: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -2965,7 +3176,6 @@ lemma exception_key_holder_captured: exists-trace
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
@@ -3025,8 +3235,7 @@ lemma executable_raise: exists-trace
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 // The exceptions of the exchange with the group owner's tool, in one epoch, with no bootstrapping.
 lemma exception_request_device_key: exists-trace
@@ -3034,16 +3243,14 @@ lemma exception_request_device_key: exists-trace
     & not (Ex #x. CapturedSess(H, ekH) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 lemma exception_request_session: exists-trace
   "Ex O H ekH n #i #k #c. ToolSealed(O, H, ekH, n) @ i & K(n) @ k & CapturedSess(H, ekH) @ c
     & not (Ex #x. Captured(H) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 lemma exception_response_owner_key: exists-trace
   "Ex H ekH O w a #i #k #r. HostResponded(H, ekH, <O, w>, a) @ i & K(a) @ k & RevealOwner(O) @ r
@@ -3054,8 +3261,7 @@ lemma exception_response_owner_key: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 lemma exception_response_session: exists-trace
   "Ex H ekH O w a #i #k #c. HostResponded(H, ekH, <O, w>, a) @ i & K(a) @ k & CapturedSess(H, ekH) @ c
@@ -3066,8 +3272,7 @@ lemma exception_response_session: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 lemma exception_request_owner_key: exists-trace
   "Ex P w H ekH n #i #k #r. ToolSealed(<P, w>, H, ekH, n) @ i & K(n) @ k & RevealOwner(P) @ r
@@ -3078,8 +3283,7 @@ lemma exception_request_owner_key: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 lemma exception_response_device_key: exists-trace
   "Ex H ekH O w a #i #k #c. HostResponded(H, ekH, <O, w>, a) @ i & K(a) @ k & Captured(H) @ c
@@ -3090,8 +3294,7 @@ lemma exception_response_device_key: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 lemma exception_response_to_tool_owner_key: exists-trace
   "Ex H ekH O w z #i #o #r. RespondedTo(H, ekH, <O, w>, z) @ i & Owner(O) @ o & RevealOwner(O) @ r
@@ -3103,8 +3306,7 @@ lemma exception_response_to_tool_owner_key: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 lemma exception_admission_captured: exists-trace
   "Ex O H ekH a #i #c. ToolAdmitted(O, H, ekH, a) @ i & Captured(H) @ c & #c < #i
@@ -3112,8 +3314,7 @@ lemma exception_admission_captured: exists-trace
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
 
 // The exception is real: of a captured device such evidence is taken, by a device that is not
 // captured itself.

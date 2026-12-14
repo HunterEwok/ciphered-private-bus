@@ -1,0 +1,2623 @@
+{
+  "description": "The structures of the message format of Ciphered Private Bus, built from docs/spec/format.md by .github/scripts/check_format.py. Where this file and format.md differ, format.md is right.",
+  "specification_version": "1.0.0",
+  "cipher_suites": {
+    "0x0001": {
+      "Nkd": 65,
+      "Nsd": 64,
+      "Nko": 65,
+      "Nso": 64,
+      "Nks": 65,
+      "Nenc": 65,
+      "Nss": 32,
+      "Nh": 32,
+      "Nk": 32,
+      "Nn": 12,
+      "Nt": 16
+    },
+    "0x0002": {
+      "Nkd": 1312,
+      "Nsd": 2420,
+      "Nko": 48,
+      "Nso": 16224,
+      "Nks": 1216,
+      "Nenc": 1120,
+      "Nss": 32,
+      "Nh": 32,
+      "Nk": 32,
+      "Nn": 12,
+      "Nt": 16
+    }
+  },
+  "types": [
+    {
+      "name": "MessageKind",
+      "kind": "enum",
+      "section": "3.1",
+      "width": 1,
+      "values": [
+        {
+          "name": "group_state",
+          "value": 1
+        },
+        {
+          "name": "full_group_state",
+          "value": 2
+        },
+        {
+          "name": "display_names",
+          "value": 3
+        },
+        {
+          "name": "group_closure",
+          "value": 4
+        },
+        {
+          "name": "owner_key_update_record",
+          "value": 5
+        },
+        {
+          "name": "owner_key_update_confirmation",
+          "value": 6
+        },
+        {
+          "name": "certified_group_state",
+          "value": 7
+        },
+        {
+          "name": "session_announcement",
+          "value": 8
+        },
+        {
+          "name": "addressed_session_announcement",
+          "value": 9
+        },
+        {
+          "name": "copied_key_evidence",
+          "value": 10
+        },
+        {
+          "name": "bootstrapping_code",
+          "value": 11
+        },
+        {
+          "name": "bootstrapping_code_named_device",
+          "value": 12
+        },
+        {
+          "name": "bootstrapping_code_from_device",
+          "value": 13
+        },
+        {
+          "name": "new_device_announcement",
+          "value": 14
+        },
+        {
+          "name": "bootstrap_host_announcement",
+          "value": 15
+        },
+        {
+          "name": "bootstrap_device_announcement",
+          "value": 16
+        },
+        {
+          "name": "admission_request",
+          "value": 17
+        },
+        {
+          "name": "packet",
+          "value": 18
+        },
+        {
+          "name": "owner_request",
+          "value": 19
+        },
+        {
+          "name": "host_response",
+          "value": 20
+        },
+        {
+          "name": "group_closure_approval",
+          "value": 21
+        },
+        {
+          "name": "owner_request_authorization",
+          "value": 22
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0002": {
+          "min": 1,
+          "max": 1
+        }
+      }
+    },
+    {
+      "name": "MessageHeader",
+      "kind": "struct",
+      "section": "3.1",
+      "fields": [
+        {
+          "name": "major_version",
+          "type": "uint8",
+          "kind": "number",
+          "width": 1
+        },
+        {
+          "name": "minor_version",
+          "type": "uint8",
+          "kind": "number",
+          "width": 1
+        },
+        {
+          "name": "kind",
+          "type": "MessageKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "length",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 7,
+          "max": 7
+        },
+        "0x0002": {
+          "min": 7,
+          "max": 7
+        }
+      }
+    },
+    {
+      "name": "SignatureContent",
+      "kind": "struct",
+      "section": "3.4",
+      "fields": [
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "to_be_signed",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 69,
+          "max": null
+        },
+        "0x0002": {
+          "min": 52,
+          "max": null
+        }
+      }
+    },
+    {
+      "name": "CipherSuite",
+      "kind": "enum",
+      "section": "4.1",
+      "width": 2,
+      "values": [
+        {
+          "name": "cpb_p256_chacha20poly1305_sha256",
+          "value": 1
+        },
+        {
+          "name": "cpb_mldsa44_slhdsa192s_xwing_chacha20poly1305_sha256",
+          "value": 2
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 2,
+          "max": 2
+        },
+        "0x0002": {
+          "min": 2,
+          "max": 2
+        }
+      }
+    },
+    {
+      "name": "LineIndex",
+      "kind": "alias",
+      "section": "5",
+      "of": {
+        "name": "LineIndex",
+        "type": "uint16",
+        "kind": "number",
+        "width": 2
+      },
+      "size": {
+        "0x0001": {
+          "min": 2,
+          "max": 2
+        },
+        "0x0002": {
+          "min": 2,
+          "max": 2
+        }
+      }
+    },
+    {
+      "name": "KeyRef",
+      "kind": "alias",
+      "section": "5",
+      "of": {
+        "name": "KeyRef",
+        "type": "opaque",
+        "kind": "bytes",
+        "length": "Nh",
+        "length_in_suite": {
+          "0x0001": 32,
+          "0x0002": 32
+        }
+      },
+      "size": {
+        "0x0001": {
+          "min": 32,
+          "max": 32
+        },
+        "0x0002": {
+          "min": 32,
+          "max": 32
+        }
+      }
+    },
+    {
+      "name": "SessionRef",
+      "kind": "alias",
+      "section": "5",
+      "of": {
+        "name": "SessionRef",
+        "type": "opaque",
+        "kind": "bytes",
+        "length": "Nh",
+        "length_in_suite": {
+          "0x0001": 32,
+          "0x0002": 32
+        }
+      },
+      "size": {
+        "0x0001": {
+          "min": 32,
+          "max": 32
+        },
+        "0x0002": {
+          "min": 32,
+          "max": 32
+        }
+      }
+    },
+    {
+      "name": "Group",
+      "kind": "struct",
+      "section": "5",
+      "fields": [
+        {
+          "name": "owner_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nko",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 48
+          }
+        },
+        {
+          "name": "epoch",
+          "type": "uint16",
+          "kind": "number",
+          "width": 2
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 67,
+          "max": 67
+        },
+        "0x0002": {
+          "min": 50,
+          "max": 50
+        }
+      }
+    },
+    {
+      "name": "LineSet",
+      "kind": "struct",
+      "section": "5",
+      "fields": [
+        {
+          "name": "list",
+          "type": "LineIndex",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 65535,
+          "length_width": 2,
+          "maximum": {
+            "elements": 4096
+          }
+        },
+        {
+          "name": "bitmap",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 65535,
+          "length_width": 2,
+          "maximum": {
+            "bytes": 8192
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 4,
+          "max": 8196
+        },
+        "0x0002": {
+          "min": 4,
+          "max": 8196
+        }
+      }
+    },
+    {
+      "name": "DisplayName",
+      "kind": "alias",
+      "section": "5",
+      "of": {
+        "name": "DisplayName",
+        "type": "opaque",
+        "kind": "list",
+        "floor": 1,
+        "ceiling": 255,
+        "length_width": 1,
+        "maximum": {
+          "bytes": 255
+        }
+      },
+      "size": {
+        "0x0001": {
+          "min": 2,
+          "max": 256
+        },
+        "0x0002": {
+          "min": 2,
+          "max": 256
+        }
+      }
+    },
+    {
+      "name": "ApplicationProtocol",
+      "kind": "enum",
+      "section": "5",
+      "width": 2,
+      "values": [],
+      "size": {
+        "0x0001": {
+          "min": 2,
+          "max": 2
+        },
+        "0x0002": {
+          "min": 2,
+          "max": 2
+        }
+      }
+    },
+    {
+      "name": "GroupState",
+      "kind": "struct",
+      "section": "6.1",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "host",
+          "type": "LineIndex",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "max_session_lifetime",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "display_names_hash",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "line_count",
+          "type": "uint16",
+          "kind": "number",
+          "width": 2
+        },
+        {
+          "name": "root",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "owner_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nso",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 16224
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 216,
+          "max": 216
+        },
+        "0x0002": {
+          "min": 16359,
+          "max": 16359
+        }
+      }
+    },
+    {
+      "name": "GroupStateLine",
+      "kind": "struct",
+      "section": "6.2",
+      "fields": [
+        {
+          "name": "member_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312
+          }
+        },
+        {
+          "name": "permissions",
+          "type": "LineSet",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 69,
+          "max": 8261
+        },
+        "0x0002": {
+          "min": 1316,
+          "max": 9508
+        }
+      }
+    },
+    {
+      "name": "InclusionProof",
+      "kind": "struct",
+      "section": "6.2",
+      "fields": [
+        {
+          "name": "line_index",
+          "type": "LineIndex",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "path",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 65535,
+          "length_width": 2,
+          "maximum": {
+            "elements": 16
+          },
+          "element_length": "Nh"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 4,
+          "max": 516
+        },
+        "0x0002": {
+          "min": 4,
+          "max": 516
+        }
+      }
+    },
+    {
+      "name": "ProvenLine",
+      "kind": "struct",
+      "section": "6.2",
+      "fields": [
+        {
+          "name": "line",
+          "type": "GroupStateLine",
+          "kind": "struct"
+        },
+        {
+          "name": "proof",
+          "type": "InclusionProof",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 73,
+          "max": 8777
+        },
+        "0x0002": {
+          "min": 1320,
+          "max": 10024
+        }
+      }
+    },
+    {
+      "name": "DisplayNames",
+      "kind": "struct",
+      "section": "6.3",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "salt",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": 32
+        },
+        {
+          "name": "group_display_name",
+          "type": "DisplayName",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "member_display_names",
+          "type": "DisplayName",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 45,
+          "max": 16777259
+        },
+        "0x0002": {
+          "min": 45,
+          "max": 16777259
+        }
+      }
+    },
+    {
+      "name": "FullGroupState",
+      "kind": "struct",
+      "section": "6.4",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "group_state",
+          "type": "GroupState",
+          "kind": "struct"
+        },
+        {
+          "name": "lines",
+          "type": "GroupStateLine",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        },
+        {
+          "name": "display_names",
+          "type": "DisplayNames",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 272,
+          "max": 558162121
+        },
+        "0x0002": {
+          "min": 16415,
+          "max": 639900409
+        }
+      }
+    },
+    {
+      "name": "OwnerKeyUpdateRecord",
+      "kind": "struct",
+      "section": "6.5",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "new_cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "new_owner_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nko",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 48
+          }
+        },
+        {
+          "name": "owner_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nso",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 16224
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 207,
+          "max": 207
+        },
+        "0x0002": {
+          "min": 16333,
+          "max": 16333
+        }
+      }
+    },
+    {
+      "name": "OwnerKeyUpdateConfirmation",
+      "kind": "struct",
+      "section": "6.5",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "previous_group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "owner_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nso",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 16224
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 207,
+          "max": 207
+        },
+        "0x0002": {
+          "min": 16333,
+          "max": 16333
+        }
+      }
+    },
+    {
+      "name": "OwnerKeyUpdate",
+      "kind": "struct",
+      "section": "6.5",
+      "fields": [
+        {
+          "name": "record",
+          "type": "OwnerKeyUpdateRecord",
+          "kind": "struct"
+        },
+        {
+          "name": "confirmation",
+          "type": "OwnerKeyUpdateConfirmation",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 414,
+          "max": 414
+        },
+        "0x0002": {
+          "min": 32666,
+          "max": 32666
+        }
+      }
+    },
+    {
+      "name": "GroupClosureApproval",
+      "kind": "struct",
+      "section": "6.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "owner_key_updates_hash",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "owner_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nso",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 16224
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 172,
+          "max": 172
+        },
+        "0x0002": {
+          "min": 16315,
+          "max": 16315
+        }
+      }
+    },
+    {
+      "name": "GroupClosure",
+      "kind": "struct",
+      "section": "6.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "approval",
+          "type": "GroupClosureApproval",
+          "kind": "struct"
+        },
+        {
+          "name": "owner_key_updates",
+          "type": "OwnerKeyUpdate",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 183,
+          "max": 27131673
+        },
+        "0x0002": {
+          "min": 16326,
+          "max": 2140782636
+        }
+      }
+    },
+    {
+      "name": "CertifiedGroupState",
+      "kind": "struct",
+      "section": "6.7",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "host",
+          "type": "LineIndex",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "host_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "suspended",
+          "type": "LineSet",
+          "kind": "struct"
+        },
+        {
+          "name": "copied_keys",
+          "type": "CopiedKeyEvidence",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        },
+        {
+          "name": "host_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 158,
+          "max": 53353840
+        },
+        "0x0002": {
+          "min": 2497,
+          "max": 730791474
+        }
+      }
+    },
+    {
+      "name": "SessionAnnouncement",
+      "kind": "struct",
+      "section": "7.1",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 172,
+          "max": 172
+        },
+        "0x0002": {
+          "min": 3679,
+          "max": 3679
+        }
+      }
+    },
+    {
+      "name": "AddressedSessionAnnouncement",
+      "kind": "struct",
+      "section": "7.2",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "addressee",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "addressee_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "encapsulation",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nenc",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1120
+          }
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 301,
+          "max": 301
+        },
+        "0x0002": {
+          "min": 4863,
+          "max": 4863
+        }
+      }
+    },
+    {
+      "name": "AnnouncedSession",
+      "kind": "struct",
+      "section": "7.3",
+      "fields": [
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "announcement",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 241,
+          "max": 370
+        },
+        "0x0002": {
+          "min": 3731,
+          "max": 4915
+        }
+      }
+    },
+    {
+      "name": "CopiedKeyEvidence",
+      "kind": "struct",
+      "section": "7.3",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "device_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312
+          }
+        },
+        {
+          "name": "first",
+          "type": "AnnouncedSession",
+          "kind": "struct"
+        },
+        {
+          "name": "second",
+          "type": "AnnouncedSession",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 556,
+          "max": 814
+        },
+        "0x0002": {
+          "min": 8783,
+          "max": 11151
+        }
+      }
+    },
+    {
+      "name": "BootstrappingCode",
+      "kind": "struct",
+      "section": "8.1",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "code_secret",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": 32
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "host",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 140,
+          "max": 140
+        },
+        "0x0002": {
+          "min": 123,
+          "max": 123
+        }
+      }
+    },
+    {
+      "name": "BootstrappingCodeNamedDevice",
+      "kind": "struct",
+      "section": "8.1",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "code_secret",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": 32
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "host",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "new_device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 172,
+          "max": 172
+        },
+        "0x0002": {
+          "min": 155,
+          "max": 155
+        }
+      }
+    },
+    {
+      "name": "BootstrappingCodeFromDevice",
+      "kind": "struct",
+      "section": "8.1",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "code_secret",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": 32
+        },
+        {
+          "name": "new_device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 71,
+          "max": 71
+        },
+        "0x0002": {
+          "min": 71,
+          "max": 71
+        }
+      }
+    },
+    {
+      "name": "NewDeviceAnnouncement",
+      "kind": "struct",
+      "section": "8.2",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312
+          }
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "code_number",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "binder",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 269,
+          "max": 269
+        },
+        "0x0002": {
+          "min": 5023,
+          "max": 5023
+        }
+      }
+    },
+    {
+      "name": "NewDeviceContentNamed",
+      "kind": "struct",
+      "section": "8.2",
+      "fields": [
+        {
+          "name": "code_kind",
+          "type": "MessageKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "to_be_signed",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 70,
+          "max": null
+        },
+        "0x0002": {
+          "min": 53,
+          "max": null
+        }
+      }
+    },
+    {
+      "name": "NewDeviceContentUnnamed",
+      "kind": "struct",
+      "section": "8.2",
+      "fields": [
+        {
+          "name": "code_kind",
+          "type": "MessageKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "to_be_signed",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 1,
+          "max": null
+        },
+        "0x0002": {
+          "min": 1,
+          "max": null
+        }
+      }
+    },
+    {
+      "name": "BootstrapHostAnnouncement",
+      "kind": "struct",
+      "section": "8.3",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "device_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312
+          }
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "code_number",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "addressee",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "addressee_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "encapsulation",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nenc",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1120
+          }
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 435,
+          "max": 435
+        },
+        "0x0002": {
+          "min": 6227,
+          "max": 6227
+        }
+      }
+    },
+    {
+      "name": "BootstrapDeviceAnnouncement",
+      "kind": "struct",
+      "section": "8.4",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "device",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "code_number",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "addressee",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "addressee_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "encapsulation",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nenc",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1120
+          }
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 333,
+          "max": 333
+        },
+        "0x0002": {
+          "min": 4895,
+          "max": 4895
+        }
+      }
+    },
+    {
+      "name": "AdmissionRequest",
+      "kind": "struct",
+      "section": "8.5",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "host",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "code_number",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "new_device_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312
+          }
+        },
+        {
+          "name": "proposed_display_name",
+          "type": "DisplayName",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "host_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 271,
+          "max": 525
+        },
+        "0x0002": {
+          "min": 3857,
+          "max": 4111
+        }
+      }
+    },
+    {
+      "name": "PacketHeader",
+      "kind": "struct",
+      "section": "9.1",
+      "fields": [
+        {
+          "name": "major_version",
+          "type": "uint8",
+          "kind": "number",
+          "width": 1
+        },
+        {
+          "name": "minor_version",
+          "type": "uint8",
+          "kind": "number",
+          "width": 1
+        },
+        {
+          "name": "kind",
+          "type": "MessageKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "key_pointer",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": 8
+        },
+        {
+          "name": "sequence_number",
+          "type": "uint64",
+          "kind": "number",
+          "width": 8
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 19,
+          "max": 19
+        },
+        "0x0002": {
+          "min": 19,
+          "max": 19
+        }
+      }
+    },
+    {
+      "name": "Packet",
+      "kind": "struct",
+      "section": "9.1",
+      "fields": [
+        {
+          "name": "header",
+          "type": "PacketHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "sealed",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 19,
+          "max": null
+        },
+        "0x0002": {
+          "min": 19,
+          "max": null
+        }
+      }
+    },
+    {
+      "name": "PacketKind",
+      "kind": "enum",
+      "section": "9.4",
+      "width": 1,
+      "values": [
+        {
+          "name": "setup",
+          "value": 1
+        },
+        {
+          "name": "data",
+          "value": 2
+        },
+        {
+          "name": "certified_state",
+          "value": 3
+        },
+        {
+          "name": "group_state_update",
+          "value": 4
+        },
+        {
+          "name": "bootstrap",
+          "value": 5
+        },
+        {
+          "name": "bootstrap_ack",
+          "value": 6
+        },
+        {
+          "name": "update_unavailable",
+          "value": 7
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0002": {
+          "min": 1,
+          "max": 1
+        }
+      }
+    },
+    {
+      "name": "SetupPacketContent",
+      "kind": "struct",
+      "section": "9.5",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "transfer_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "max_transfer_length",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "application_protocol",
+          "type": "ApplicationProtocol",
+          "kind": "enum",
+          "width": 2
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 15,
+          "max": 15
+        },
+        "0x0002": {
+          "min": 15,
+          "max": 15
+        }
+      }
+    },
+    {
+      "name": "DataPacketContent",
+      "kind": "struct",
+      "section": "9.5",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "transfer_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "packet_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "end_of_transfer",
+          "type": "uint8",
+          "kind": "number",
+          "width": 1
+        },
+        {
+          "name": "payload",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 14,
+          "max": 1038
+        },
+        "0x0002": {
+          "min": 14,
+          "max": 1038
+        }
+      }
+    },
+    {
+      "name": "CertifiedStatePacketContent",
+      "kind": "struct",
+      "section": "9.6",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "certified_group_state",
+          "type": "CertifiedGroupState",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 163,
+          "max": 53353845
+        },
+        "0x0002": {
+          "min": 2502,
+          "max": 730791479
+        }
+      }
+    },
+    {
+      "name": "GroupStateUpdatePacketContent",
+      "kind": "struct",
+      "section": "9.7",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "owner_key_updates",
+          "type": "OwnerKeyUpdate",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        },
+        {
+          "name": "group_state",
+          "type": "GroupState",
+          "kind": "struct"
+        },
+        {
+          "name": "lines",
+          "type": "ProvenLine",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        },
+        {
+          "name": "display_names",
+          "type": "DisplayNames",
+          "kind": "struct"
+        },
+        {
+          "name": "certified_group_state",
+          "type": "CertifiedGroupState",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 432,
+          "max": 672463513
+        },
+        "0x0002": {
+          "min": 18914,
+          "max": 3545274255
+        }
+      }
+    },
+    {
+      "name": "UpdateUnavailablePacketContent",
+      "kind": "struct",
+      "section": "9.8",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0002": {
+          "min": 1,
+          "max": 1
+        }
+      }
+    },
+    {
+      "name": "BootstrapPacketContent",
+      "kind": "struct",
+      "section": "9.9",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "group_state",
+          "type": "GroupState",
+          "kind": "struct"
+        },
+        {
+          "name": "host_line",
+          "type": "GroupStateLine",
+          "kind": "struct"
+        },
+        {
+          "name": "host_line_proof",
+          "type": "InclusionProof",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 290,
+          "max": 8994
+        },
+        "0x0002": {
+          "min": 17680,
+          "max": 26384
+        }
+      }
+    },
+    {
+      "name": "BootstrapAckPacketContent",
+      "kind": "struct",
+      "section": "9.9",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "proposed_display_name",
+          "type": "DisplayName",
+          "alias": true,
+          "kind": "alias"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 3,
+          "max": 257
+        },
+        "0x0002": {
+          "min": 3,
+          "max": 257
+        }
+      }
+    },
+    {
+      "name": "KDFLabel",
+      "kind": "struct",
+      "section": "10.1",
+      "fields": [
+        {
+          "name": "length",
+          "type": "uint16",
+          "kind": "number",
+          "width": 2
+        },
+        {
+          "name": "label",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 1,
+          "ceiling": 255,
+          "length_width": 1
+        },
+        {
+          "name": "context",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 65535,
+          "length_width": 2
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 6,
+          "max": 65795
+        },
+        "0x0002": {
+          "min": 6,
+          "max": 65795
+        }
+      }
+    },
+    {
+      "name": "Exchange",
+      "kind": "enum",
+      "section": "10.2",
+      "width": 1,
+      "values": [
+        {
+          "name": "pair",
+          "value": 1
+        },
+        {
+          "name": "bootstrapping",
+          "value": 2
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 1,
+          "max": 1
+        },
+        "0x0002": {
+          "min": 1,
+          "max": 1
+        }
+      }
+    },
+    {
+      "name": "KeyContext",
+      "kind": "struct",
+      "section": "10.2",
+      "fields": [
+        {
+          "name": "exchange",
+          "type": "Exchange",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "sender",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "sender_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "sender_boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        },
+        {
+          "name": "receiver",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "receiver_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "receiver_boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 206,
+          "max": 206
+        },
+        "0x0002": {
+          "min": 189,
+          "max": 189
+        }
+      }
+    },
+    {
+      "name": "BinderInput",
+      "kind": "struct",
+      "section": "10.3",
+      "fields": [
+        {
+          "name": "label",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 1,
+          "ceiling": 255,
+          "length_width": 1
+        },
+        {
+          "name": "device_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nkd",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1312
+          }
+        },
+        {
+          "name": "session_key",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nks",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1216
+          }
+        },
+        {
+          "name": "boot_count",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 136,
+          "max": 390
+        },
+        "0x0002": {
+          "min": 2534,
+          "max": 2788
+        }
+      }
+    },
+    {
+      "name": "RefHashInput",
+      "kind": "struct",
+      "section": "10.4",
+      "fields": [
+        {
+          "name": "label",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 1,
+          "ceiling": 255,
+          "length_width": 1
+        },
+        {
+          "name": "value",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 6,
+          "max": 4294967555
+        },
+        "0x0002": {
+          "min": 6,
+          "max": 4294967555
+        }
+      }
+    },
+    {
+      "name": "OwnerRequest",
+      "kind": "struct",
+      "section": "11.3",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "recipient",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "recipient_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "enc",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nenc",
+          "length_in_suite": {
+            "0x0001": 65,
+            "0x0002": 1120
+          }
+        },
+        {
+          "name": "ciphertext",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 136,
+          "max": null
+        },
+        "0x0002": {
+          "min": 1191,
+          "max": null
+        }
+      }
+    },
+    {
+      "name": "OwnerRequestInfo",
+      "kind": "struct",
+      "section": "11.3",
+      "fields": [
+        {
+          "name": "label",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 1,
+          "ceiling": 255,
+          "length_width": 1
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "recipient",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "recipient_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 135,
+          "max": 389
+        },
+        "0x0002": {
+          "min": 118,
+          "max": 372
+        }
+      }
+    },
+    {
+      "name": "OwnerRequestContent",
+      "kind": "struct",
+      "section": "11.3",
+      "fields": [
+        {
+          "name": "messages",
+          "type": "opaque",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "bytes": 4294967295
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 4,
+          "max": 4294967299
+        },
+        "0x0002": {
+          "min": 4,
+          "max": 4294967299
+        }
+      }
+    },
+    {
+      "name": "OwnerRequestAuthorization",
+      "kind": "struct",
+      "section": "11.3",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "recipient",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "recipient_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "request_ref",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "owner_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nso",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 16224
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 167,
+          "max": 167
+        },
+        "0x0002": {
+          "min": 16327,
+          "max": 16327
+        }
+      }
+    },
+    {
+      "name": "HostResponse",
+      "kind": "struct",
+      "section": "11.4",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "request_ref",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nh",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
+        },
+        {
+          "name": "response_nonce",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": 32
+        },
+        {
+          "name": "ciphertext",
+          "type": "opaque",
+          "kind": "rest"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 71,
+          "max": null
+        },
+        "0x0002": {
+          "min": 71,
+          "max": null
+        }
+      }
+    },
+    {
+      "name": "HostResponseContent",
+      "kind": "struct",
+      "section": "11.4",
+      "fields": [
+        {
+          "name": "admission_requests",
+          "type": "AdmissionRequest",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 4,
+          "max": 34405879
+        },
+        "0x0002": {
+          "min": 4,
+          "max": 269414389
+        }
+      }
+    }
+  ]
+}

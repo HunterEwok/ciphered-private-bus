@@ -2,4 +2,5 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-exec python3 .github/scripts/check_hygiene.py --pre-commit
+python3 .github/scripts/check_hygiene.py --pre-commit || exit 1
+exec python3 .github/scripts/check_format.py

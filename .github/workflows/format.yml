@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks docs/spec/format.md (types, sizes, widths, kinds, section references) and that
+# docs/spec/format-schema.json is the file built from it, byte for byte.
+
+name: format
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: format-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  format:
+    name: format
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the format checker
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_format.py'
+      - name: Check the message format and its schema file
+        run: python3 .github/scripts/check_format.py

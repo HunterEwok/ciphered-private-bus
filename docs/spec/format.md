@@ -83,7 +83,9 @@ of them (Section 9).
 ## 2. Presentation Language
 
 Messages are written in a subset of the presentation language of TLS [RFC8446], Section 3. Only what
-this section lists is used.
+this section lists is used. The declarations of this document are also given in machine-readable
+form in [format-schema.json](format-schema.json), which is built from them; where the two differ,
+this document takes precedence.
 
 ### 2.1. Byte Order
 
@@ -411,8 +413,8 @@ enum { (65535) } ApplicationProtocol;
   (Glossary).
 - **Application protocol.** The number that tells the application how to read the payload of a
   transfer. The bus does not interpret it (goal 3). Values 0xF000-0xFFFF are for private use within a
-  group; other values are assigned by other documents of the specification; 0x0000 is not assigned.
-  This document assigns none.
+  group; other values are assigned as Section 16.4 says; 0x0000 is not assigned. This document
+  assigns none.
 
 ## 6. Group State Messages
 
@@ -1351,7 +1353,7 @@ messages may be larger; Section 13.4 gives their sizes.
 | `application_protocol` | uint16 | private 0xF000-0xFFFF | one byte as the IP Protocol field ([RFC791], Section 3.1) gives 256 values for every project on the bus; CoAP content formats also use two bytes with a range for experiments ([RFC7252], Section 12.3) |
 | `epoch` | uint16 | 0..65 535 | 65 535 owner key updates; the epoch does not wrap ([RFC9147], Section 4.2.1; goal 10); DTLS 1.3 also carries a 2-byte epoch in its record ([RFC9147], Section 4); how many a host stores is a build parameter (Section 13.3) |
 | `group_state_number` | uint32 | 0..2^32 - 2; 2^32 - 1 is the group closure | one group state a second lasts about 136 years within an epoch; 2 bytes, at ten group states a day, about 18 years |
-| `line_index`, `host`, `line_count` | uint16 | up to 65 535 lines | the leaf index of [RFC9162], Section 4.12, narrowed to the size of a group; a line index is 2 bytes against Nh = 32 bytes of a key reference; a set of lines is at most 8192 bytes (Section 5) |
+| `line_index`, `host` of GroupState and of CertifiedGroupState, `line_count` | uint16 | up to 65 535 lines | the leaf index of [RFC9162], Section 4.12, narrowed to the size of a group; a line index is 2 bytes against Nh = 32 bytes of a key reference; a set of lines is at most 8192 bytes (Section 5) |
 | `host_number` | uint32 | | certifying once a second lasts about 136 years within one group state; the CRL number of [RFC5280], Section 5.2.3, is the same kind of monotonically increasing number |
 | `boot_count` | uint32 | | a new session every second lasts about 136 years; every 10 seconds, about 1361 years |
 | `max_session_lifetime` | uint32, seconds | | as `ticket_lifetime` in [RFC8446], Section 4.6.1, a 32-bit number of seconds; the group owner sets the value |

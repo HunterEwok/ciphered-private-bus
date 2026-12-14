@@ -74,12 +74,14 @@
  *    accepted by its own signature: RFC 4210, 4.4).
  *  - The group closure carries the records of all owner key updates, and anybody may
  *    deliver it. A device that missed an owner key update passes the epochs it missed by those records, checked
- *    as in a move, and takes the group closure signed by the owner key of the last of them. It does not
- *    belong to an epoch it only passes: it takes nothing there but the group closure.
+ *    as in a move, and takes the group closure signed by the owner key of the last of them.
  *  - A device of an earlier epoch takes a group state of a later epoch with the chain of owner key
  *    update records and confirmations from its own epoch, which anybody may deliver: it passes the
  *    epochs by the chain as above, each record checked with the owner key before it, and takes the
- *    group state signed by the owner key of the last of them; it then belongs to that group.
+ *    group state signed by the owner key of the last of them.
+ *  - A device that passes an epoch by the chain belongs to the group of that epoch, also before it
+ *    takes the group closure or a group state there. This is more than the bus allows, where the chain
+ *    comes with the group closure or the group state; the order is left to the state model.
  *  - The exchange of the group owner's tool with the host. The tool sends the host the messages of the
  *    group owner sealed to a session of the host: it encapsulates a fresh secret to the session key pair
  *    of the host's session announcement in the group, which it checks with the device key of the host
@@ -596,7 +598,8 @@ restriction NamedGroup:
   "All f x #i. NameGroup(f, x) @ i ==> f = x | f = 'any'"
 #endif
 
-// A variant is searched for its counterexample in a small world: two devices, one session of each.
+// A variant is searched for its counterexample in a small world: two devices, one session of each unless
+// its defect needs two sessions of a device.
 // A variant about sessions, packets and state packets has no bootstrapping and one packet sent; a variant
 // about the bootstrapping has one bootstrapping code and no group exchange. Most variants have, besides, one
 // group owner whose key is not revealed and members that are devices; a variant keeps the capture of a
@@ -604,35 +607,37 @@ restriction NamedGroup:
 // out only where its counterexample needs it. A variant whose defect has nothing to do with an owner key update
 // of the owner key is searched in one epoch: no device moves, and no owner key update is
 // approved or confirmed.
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
+#endif
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_SAME_KEY
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction NoBootstrapping:
   "All code_secret H fN N fH fG O #i. CodeIssued(code_secret, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP
+#ifdef STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP
+#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -651,7 +656,7 @@ restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_BOOTSTRAPS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_BOOTSTRAPS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY
 restriction OneEpoch:
   "not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
@@ -661,11 +666,21 @@ restriction OneEpoch:
 // A variant about a state packet needs no host that took an owner key update itself: the record
 // and the confirmation are public once the owners signed them. With the owner key not revealed, a
 // tree the adversary builds holds no line a device takes, so the search leaves such trees out.
-#ifdef MOVE_OPEN | MOVE_ANY_SENDER | STATE_PACKET_ANY_SENDER | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED
+#ifdef MOVE_OPEN | MOVE_ANY_SENDER | STATE_PACKET_ANY_SENDER | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE
 restriction NoHostMove:
   "All H g1 g2 e #x. MovedHost(H, g1, g2, e) @ x ==> F"
 restriction NoAdvTree:
   "All t #x. AdvTree(t) @ x ==> F"
+#endif
+
+// A variant whose defect has nothing to do with a boot count raised on the announcement of a copied
+// key needs neither that step nor a member that sends an announcement back: what it sends back the
+// adversary holds already.
+#ifdef EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | CHAIN_GAP
+restriction NoSendBack:
+  "All A B c1 c2 #x. SentBack(A, B, c1, c2) @ x ==> F"
+restriction NoRaise:
+  "All D c #x. Raised(D, c) @ x ==> F"
 #endif
 
 /* ------------------------------------------------- group owner and devices */
@@ -747,10 +762,9 @@ rule AdvTree:
 
 // A device keeps a line it has learned together with the root and the group owner's signature on it.
 // Here the signature is checked by its form, which is the same check: the line is given on to a
-// new device. A device takes a group state of its own group or of a group of a later epoch that it
-// reaches (`!Reach`, below): a device of an earlier epoch passes the epochs it missed by the chain of
-// owner key update records and confirmations, which anybody may deliver, and then belongs to the
-// group of the group state it takes.
+// new device. A device of an earlier epoch first passes the epochs it missed by the chain of owner key
+// update records and confirmations, which anybody may deliver (`PassEpoch`, below), and then takes the
+// group state of the group it belongs to.
 #ifdef STATE_UNSIGNED
 rule LearnState:
     [ !Bound(A, O, s)[-,no_precomp], In(<$e, H, D, t, sig>) ]
@@ -761,9 +775,9 @@ rule LearnState:
   let O   = pk(ok)
       sig = sign(stated(s, O, w, $e, H, t), ok)
   in
-    [ !Reach(A, <O, w>, s)[-,no_precomp], In(<$e, H, D, t, sig>) ]
+    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, H, D, t, sig>) ]
   --[ Included(t, <$e, H, D>), Learned(A, <O, w>, $e, H, D) ]->
-    [ !Bound(A, <O, w>, s), !Peer(A, <O, w>, s, $e, H, D), !Line(A, <O, w>, $e, H, D, <t, sig>) ]
+    [ !Peer(A, <O, w>, s, $e, H, D), !Line(A, <O, w>, $e, H, D, <t, sig>) ]
 #endif
 
 // The device that a group state of the next epoch names as its host takes the change of the
@@ -792,17 +806,12 @@ rule ApproveClosure:
   --[ ApprovedClosure(<pk(ok), $w>, $e) ]->
     [ Out(sign(closure(s, pk(ok), $w, $e), ok)) ]
 
-// The group closure carries the records of all owner key updates, and anybody may deliver it. A
-// device takes the group closure of its own group, or of a group of a later epoch that it reaches through
-// those records: `!Reach` names a group whose group closure the device takes. It reaches its own group,
-// and from a group it reaches, the group of the next epoch by the owner key update record and the
-// confirmation, checked as in a move (`PassEpoch`). A device does not belong to a group it only
-// reaches: it takes there the group closure, and a group state, by which it belongs to the group
-// (`LearnState`). One step passes one epoch, as a move does.
-rule Reach:
-    [ !Bound(A, G, s)[-,no_precomp] ]
-  -->
-    [ !Reach(A, G, s) ]
+// The records of all owner key updates come with the group closure and with a group state of a later
+// epoch, and anybody may deliver them. A device of an earlier epoch passes to the group of the next epoch by the
+// owner key update record and the confirmation, checked as in a move, and then belongs to that group;
+// one step passes one epoch, as a move does. It then takes the group closure or a group state there. A
+// device that passes an epoch so is more than the bus allows: there a device takes the chain together with
+// the group closure or the group state it carries; the order is left to the state model.
 
 // The variant passes to a later epoch by a record that does not begin at the epoch the device holds:
 // a link of the chain is missing.
@@ -813,9 +822,9 @@ rule PassEpoch:
       rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
       conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
   in
-    [ !Reach(A, G, s)[-,no_precomp], In(<O1, w1, O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>) ]
+    [ !Bound(A, G, s)[-,no_precomp], In(<O1, w1, O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>) ]
   --[ Moved(A, G, <O2, $w2>, s), Passed(A, G, <O2, $w2>, s) ]->
-    [ !Reach(A, <O2, $w2>, s) ]
+    [ !Bound(A, <O2, $w2>, s) ]
 #else
 rule PassEpoch:
   let O1   = pk(ok1)
@@ -823,9 +832,9 @@ rule PassEpoch:
       rec  = <'update', s, signer(O1, w1), O2, suite2(s, s2)>
       conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
   in
-    [ !Reach(A, <O1, w1>, s)[-,no_precomp], In(<O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>) ]
+    [ !Bound(A, <O1, w1>, s)[-,no_precomp], In(<O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>) ]
   --[ Moved(A, <O1, w1>, <O2, $w2>, s), Passed(A, <O1, w1>, <O2, $w2>, s) ]->
-    [ !Reach(A, <O2, $w2>, s) ]
+    [ !Bound(A, <O2, $w2>, s) ]
 #endif
 
 // The variant takes the group closure of any group, reached or not.
@@ -837,7 +846,7 @@ rule LearnClosure:
     [ ]
 #else
 rule LearnClosure:
-    [ !Reach(A, <O, w>, s)[-,no_precomp], In(<$e, sig>) ]
+    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, sig>) ]
   --[ EqClosure(verify(sig, closure(s, O, w, $e), O), true),
       LearnedClosure(A, <O, w>, $e) ]->
     [ ]
@@ -1477,6 +1486,32 @@ deprio:
 deprio:
   regex "!(Peer|Bound|CodeHost|CodeNew|Line|Tree|Made|Got)\("
 
+// For the lemma that the host answers only a request of the tool: first who sealed the request and who
+// signed the authorization in it, which names the encapsulation and so the secret of the tool; who made
+// the encapsulation, who knows that secret, the keys of sessions and the keys of the request are asked last.
+tactic: authorization
+presort: S
+prio:
+  regex "!KU\( sign\(<'owner_request_authorization'"
+prio:
+  regex "!KU\( senc\(<'request'"
+prio:
+  regex "!KU\( ~ok"
+deprio:
+  regex "!KU\( ~z"
+deprio:
+  regex "!KU\( ~sk"
+deprio:
+  regex "!KU\( h\(<'owner_request'"
+deprio:
+  regex "!KU\( aenc\("
+deprio:
+  regex "!KU\( pk\("
+deprio:
+  regex "!KU\( senc\("
+deprio:
+  regex "!(Peer|Bound|CodeHost|CodeNew|Line|Tree|Made|Got)\("
+
 // For a lemma about an owner key update: first the record a host keeps (`!Update`), then
 // who signed the owner key update record and the confirmation. The other signatures (of announcements
 // and of group states) and the keys of sessions are asked last: a member takes the change in a
@@ -1890,7 +1925,7 @@ lemma move_suite [heuristic={moves}]:
 // A device learns of the owner key update in one of three ways: as the host that a group
 // state of the next epoch names, from a state packet of the host of a group state of the group it
 // belongs to (who sent the state packet is state_packet_authentic and state_packet_from_host), or by passing
-// the epoch on the way to a group closure, which gives it no membership of the group it passes to.
+// the epoch by the chain of records that anybody delivers.
 // The variant HOST_MOVE_UNNAMED is searched in the default order of the prover.
 #ifdef HOST_MOVE_UNNAMED
 lemma move_from_host:
@@ -2171,7 +2206,7 @@ lemma request_secret:
 // The host answers only a request the group owner's tool made, unless the owner key is revealed: the
 // secret the response is sealed with is the one the tool encapsulated, since the group owner signs the
 // encapsulation with the request. Used by the lemma after it.
-lemma response_to_tool [reuse, heuristic={sealed}]:
+lemma response_to_tool [reuse, heuristic={authorization}]:
   "All H ekH O w z #i #o. RespondedTo(H, ekH, <O, w>, z) @ i & Owner(O) @ o ==>
       (Ex #r. RevealOwner(O) @ r) | (Ex #j. ToolDrew(<O, w>, H, ekH, z) @ j)"
 

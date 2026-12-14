@@ -64,12 +64,13 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   earlier epoch, are in `../bus/bus.pyv`.
 - Group closure carries the records of all owner key updates, and anybody may deliver it. A device
   that missed updates passes the epochs it missed by those records, checked as in a move, and takes
-  the closure signed by the owner key of the last of them. It does not belong to an epoch it only
-  passes: it takes nothing there but the closure.
+  the closure signed by the owner key of the last of them.
 - A device of an earlier epoch takes a group state of a later epoch with the chain of owner key
   update records and confirmations from its own epoch, which anybody may deliver. It passes the
   epochs by the chain as above, each record checked with the owner key before it, takes the group
-  state signed by the owner key of the last of them, and then belongs to that group.
+  state signed by the owner key of the last of them. A device that passes an epoch belongs to its
+  group also before it takes the closure or a group state there, which is more than the bus allows;
+  the order is left to `../bus/bus.pyv`.
 - A device that holds the closure of its group, or that moved to the next epoch, takes no step of a
   bootstrapping as host of that group: it issues no bootstrapping code, answers no new device, gives
   no line of a group state and files no application. That after group closure it announces no session and takes

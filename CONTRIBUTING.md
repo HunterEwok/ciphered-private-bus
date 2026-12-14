@@ -55,6 +55,13 @@ The rest of this file records the conventions the maintainer follows.
   It needs Python 3, Node.js with npm, Go and Cargo, and links the tools into `~/.local/bin`.
   `sh .github/scripts/lint.sh local` runs every check that needs no network, as the hook does;
   `sh .github/scripts/lint.sh links` also checks the links over the network.
+
+  `.github/lint/package.json` overrides the version of KaTeX, which markdownlint-cli2 brings in
+  through micromark-extension-math (`katex: ^0.16.0`): KaTeX before 0.18.2 has a prototype
+  pollution flaw ([GHSA-238p-pmpm-9mq7](https://osv.dev/vulnerability/GHSA-238p-pmpm-9mq7)).
+  markdownlint only parses math and never renders it, so the flaw cannot be reached here; the
+  override keeps the dependency audit clean. Remove it once micromark-extension-math accepts a
+  KaTeX release with the fix.
 - Before pushing, run:
 
   ```sh

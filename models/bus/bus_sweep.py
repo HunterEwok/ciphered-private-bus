@@ -17,7 +17,7 @@ GHOST = {'max_known','sent_setup','sent_d','sent_d_len','acc_setup','acc_d','acc
          'net_dl','sent_end','acc_end','acc_plain','adopted','has_peer','old_peer','late_to',
          'updated','upd_suite','moved','left','ended','s_epoch','acted','spoke',
          'bootstrapped','base_l','early','signed','answered','own_raised','evidence','from_copied','to_copied','susp_used','unready','own_used',
-         'ever_copied','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','after_no_update','beyond_window'}
+         'ever_copied','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','after_no_update','beyond_window','unav_off'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:

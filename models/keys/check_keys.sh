@@ -55,9 +55,9 @@ echo "tool  $(tamarin-prover --version 2>/dev/null | grep -o 'tamarin-prover [0-
 
 # 1. the model and every variant pass the well-formedness checks of the prover; the check of what a rule can
 #    derive from its premises is made once, on the model, and names only the rules stated there
-grep -E '^ \*   [A-Z_]+ .*-> [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .*-> ([a-z_]+)$/\2 \1/' > $T/variants
+grep -E '^ \*   [A-Z_0-9]+ .*-> [a-z_0-9]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_0-9]+) .*-> ([a-z_0-9]+)$/\2 \1/' > $T/variants
 [ -s $T/variants ] || bad "no variants found"
-grep -E '^ \*   [A-Z_]+ .* keeps [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .* keeps ([a-z_]+)$/\2 \1 keeps/' > $T/kept
+grep -E '^ \*   [A-Z_0-9]+ .* keeps [a-z_0-9]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_0-9]+) .* keeps ([a-z_0-9]+)$/\2 \1 keeps/' > $T/kept
 [ -s $T/kept ] || bad "no variants that keep a lemma found"
 { echo model; cat $T/variants $T/kept | cut -d' ' -f2 | sort -u; } | sed 's/^/wellformed /' > $T/wf
 echo "derivations model" >> $T/wf
@@ -65,13 +65,17 @@ echo "derivations model" >> $T/wf
 for v in $(grep '^#ifdef' keys.spthy | grep -oE '[A-Z][A-Z_0-9]+' | sort -u); do
   cat $T/variants $T/kept | cut -d' ' -f2 | grep -qx "$v" || bad "the variant $v is in the model and not in the list of its header"
 done
+# and every variant of that list is one the model can be built with: a misspelt name would check the model itself
+for v in $(cat $T/variants $T/kept | cut -d' ' -f2 | sort -u); do
+  grep '^#ifdef' keys.spthy | grep -qw "$v" || bad "the variant $v is in the list of the header and not in the model"
+done
 # every step a host takes in a bootstrapping exchange carries the note `Hosts`: the restrictions on a host that holds the
 # group closure of its group, or has moved, speak of that note, so a step without it would be left to such a host. The
 # steps are the rules that write or read the record a host keeps of a bootstrapping code (`CodeHost`).
 awk 'function flush() { if (b ~ /CodeHost\(/) { n = b; sub(/^rule /, "", n); sub(/:.*/, "", n); print n, (b ~ /Hosts\(/ ? "noted" : "bare") } b = "" }
      /^rule / { flush(); b = $0 "\n"; next }
      /^[ \t]*$/ { flush(); next }
-     b != "" { b = b $0 "\n" }
+     b != "" { l = $0; sub(/\/\/.*/, "", l); b = b l "\n" }
      END { flush() }' keys.spthy > $T/hosts
 [ -s $T/hosts ] || bad "no step of a host in a bootstrapping exchange found"
 for r in $(grep ' bare$' $T/hosts | cut -d' ' -f1); do bad "the rule $r is a step of a host in a bootstrapping exchange and carries no note Hosts"; done
@@ -79,7 +83,7 @@ for r in $(grep ' bare$' $T/hosts | cut -d' ' -f1); do bad "the rule $r is a ste
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
 # 3. each variant with one defect falsifies its lemma,
 # 4. each variant that drops one of two lines keeps its lemma
-grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's/$/ model/' > $T/lemmas
+grep -o '^lemma [a-z_0-9]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's/$/ model/' > $T/lemmas
 [ -s $T/lemmas ] || bad "no lemmas found"
 # the runs to be built go last: they are the longest checks and must not hold the places of the others
 { cat $T/wf; grep -v '^executable_' $T/lemmas; cat $T/variants $T/kept; grep '^executable_' $T/lemmas; } > $T/jobs

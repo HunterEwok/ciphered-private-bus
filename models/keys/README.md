@@ -107,7 +107,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 `ALL PASS`.
 
 1. **Well-formedness.** The model and every variant pass the checks of the prover. The check of
-   what a rule can derive from its premises is made on the model and names only the six rules that
+   what a rule can derive from its premises is made on the model and names only the seven rules that
    the header states: those that take a key out of a message by its form. Every rule that writes or
    reads the record a host keeps of a bootstrapping code carries the note of a step of a host: the
    rules on a host that holds the closure of its group, or has moved, speak of that note, so a step without it

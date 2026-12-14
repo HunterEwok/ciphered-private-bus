@@ -30,7 +30,7 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
   if [ "$l" = derivations ]; then
     # the prover names every rule that takes a key out of a message by its form; the header of the model states them
     r=$(tamarin-prover keys.spthy --derivcheck-timeout=${DERIV:-86400} 2> /dev/null | sed -n '/^Message Derivation Checks/,/^\*\//p' | grep '^Rule ' | sed 's/^Rule \([A-Za-z]*\).*/\1/' | sort | tr '\n' ' ')
-    if [ "$r" = "BootstrapAnswerHost BootstrapAnswerNew LearnState Move MoveHost PassEpoch " ]; then echo "PASS derivations: the rules that match a key by its form are the six stated in the model, $(($(date +%s) - t0)) s"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
+    if [ "$r" = "BootstrapAnswerHost BootstrapAnswerNew LearnState Move MoveHost PassEpoch TakeRemoved " ]; then echo "PASS derivations: the rules that match a key by its form are the seven stated in the model, $(($(date +%s) - t0)) s"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
     return
   fi
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1

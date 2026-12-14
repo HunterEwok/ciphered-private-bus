@@ -139,11 +139,18 @@
  *    that has one form in the real message: the number of a group state, a suite number and what a
  *    certified group state says of a member are public values, and the owner key that names a group is a
  *    public key, of any holder. The group owner's
- *    signature on the root of a line a device keeps is checked by its form. Six rules take a key
- *    out of a message by its form in this way: LearnState, Move, MoveHost, PassEpoch, BootstrapAnswerHost
- *    and BootstrapAnswerNew; the prover's check of what a rule can derive from its premises names these
- *    six and no other. Without these forms the prover does
+ *    signature on the root of a line a device keeps is checked by its form. Seven rules take a key
+ *    out of a message by its form in this way: LearnState, Move, MoveHost, PassEpoch, BootstrapAnswerHost,
+ *    BootstrapAnswerNew and TakeRemoved; the prover's check of what a rule can derive from its premises
+ *    names these seven and no other. Without these forms the prover does
  *    not finish its account of what the adversary can take out of the messages.
+ *  - A removal notice carries a group state signed by the group owner, the proof that the key of the device
+ *    is absent from it, and the host's signature. The group state has a second tree, of the keys of its
+ *    members in sorted order, and the absence of a key is shown by the two leaves around it (as NSEC shows
+ *    a name absent from a signed zone: RFC 4034, 4); here the owner tree either holds a line of a key or
+ *    shows its absence, never both (`PresentOrAbsent`). Which group state is later, the owner key update
+ *    records the notice carries, the session it names, the exchange before it and the number of notices a
+ *    host gives are left to the state model.
  *  - Any device of a group may hold a bootstrapping code as the host. This is more than the rule of the
  *    bus, by which only the host does; what a new device can check of that rule is the lemma
  *    bootstrapping_host_in_state.

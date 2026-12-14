@@ -1,16 +1,15 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# Static security analysis of the GitHub Actions workflows with zizmor.
+# Static security analysis of the GitHub Actions workflows with zizmor. It runs on every pull
+# request, whatever it changes, because a required check that does not run blocks the merge.
 
 name: workflow-audit
 
 on:
   push:
     branches: ["main"]
-    paths: [".github/workflows/**", ".github/dependabot.yml"]
   pull_request:
-    paths: [".github/workflows/**", ".github/dependabot.yml"]
 
 permissions: {}
 

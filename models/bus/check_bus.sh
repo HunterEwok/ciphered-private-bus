@@ -131,13 +131,13 @@ breaks() {   # $1 = variant: does its proof fail? The whole step is asked first,
   : > $T/sw/$1.none
   # with no property to ask there is no answer: an empty list must not read as "the proof passes"
   [ -s $T/sw/$1.slow ] || { echo "no property listed" > $T/sw/$1.none; return 2; }
-  : > $T/sw/$1.brk; n=0
+  : > $T/sw/$1.brk; _np=0
   for p in $(cat $T/sw/$1.slow); do
     ( r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
       if echo "$r" | grep -q "is not preserved by transition $tr"; then echo $p >> $T/sw/$1.brk
       elif ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi ) &
-    n=$((n + 1)); [ $n -lt $PJ ] && continue
-    wait; n=0; [ -s $T/sw/$1.brk ] && return 0
+    _np=$((_np + 1)); [ $_np -lt $PJ ] && continue
+    wait; _np=0; [ -s $T/sw/$1.brk ] && return 0
   done
   wait; [ -s $T/sw/$1.brk ] && return 0
   if [ ! -s $T/sw/$1.none ]; then return 1; fi

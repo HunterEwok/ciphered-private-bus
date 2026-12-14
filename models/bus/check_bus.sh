@@ -160,6 +160,12 @@ one() {
     if ask --check-invariant $p $T/mut_$n.pyv | grep -q "invariant $p is not preserved"; then echo "PASS removal $n breaks $p (its proof fails)"
     elif grep -q "^$n $p\$" $T/harm.list && found $T/harm_${n}__$p.pyv; then echo "PASS removal $n breaks $p (run violating it found)"
     else echo "FAIL removal $n does not break $p"; fi;;
+  harm)   # every run of bus_mutant_traces.py, whether or not the proof of its removal fails: it is found on the
+          # variant and is absent on the model, so it shows the harm of that removal and of nothing else
+    n=$2; p=$3
+    if ! found $T/harm_${n}__$p.pyv; then echo "FAIL run of the removal $n against $p: not found on the variant"
+    elif ! absent $T/sound_${n}__$p.pyv; then echo "FAIL run of the removal $n against $p: the model itself has it"
+    else echo "PASS run of the removal $n against $p: found on the variant, absent on the model"; fi;;
   alarm)   # every property of the form "this flag is never raised" fails at each step that must raise the flag
     st=$2; p=$3; n=$4
     if ask --check-transition $st --check-invariant $p $T/mut_$n.pyv | grep -q "invariant $p is not preserved by transition $st"; then echo "PASS alarm $p is raised by $st (removal $n)"
@@ -187,7 +193,7 @@ one() {
         witness*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
           if absent $T/sw/kill_$n.pyv; then echo "PASS single removal $n ($what): allowed, makes run $i impossible"; else echo "FAIL single removal $n ($what): run $i still exists"; fi;;
         again*) ag=${exp#again }
-          if ask --check-transition ${n%%__*} --check-invariant sw_again_never $T/sw/$n.again.pyv | tail -n 1 | grep -q "all ok!"; then echo "PASS single removal $n ($what): allowed, the step is only taken once more where $ag"
+          if ask --check-transition ${n%%__*} --check-invariant sw_again_never $T/sw/$n.again.pyv | tail -n 1 | grep -q "all ok!"; then echo "PASS single removal $n ($what): allowed, follows from the other conditions save where $ag"
           else echo "FAIL single removal $n ($what): the step fires anew where not $ag"; fi;;
         *) echo "FAIL single removal $n ($what): the proof still passes";;
       esac
@@ -303,7 +309,7 @@ done
 cut -d' ' -f1 $T/swrun.list > $T/swrun.names
 awk 'NR == FNR { r[$1]; next } !($1 in r)' $T/swrun.names $T/same.list > $T/twin.list
 cut -d' ' -f1 $T/twin.list > $T/twin.names
-{ sed 's/^/fire /' $T/live.list; sed 's/^/removal /' $T/mut.list; sed 's/^/alarm /' $T/alarm.list; grep -vxFf $T/twin.names $T/sw.list | sed 's/^/single /'; } > $T/second
+{ sed 's/^/fire /' $T/live.list; sed 's/^/removal /' $T/mut.list; sed 's/^/harm /' $T/harm.list; sed 's/^/alarm /' $T/alarm.list; grep -vxFf $T/twin.names $T/sw.list | sed 's/^/single /'; } > $T/second
 run $T/second
 sed 's/^/twin /' $T/twin.list > $T/third
 [ ! -s $T/third ] || run $T/third
@@ -321,6 +327,6 @@ want=$(cat $T/first $T/second $T/third | wc -l | tr -d ' '); got=$(grep '^\(PASS
 [ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
 [ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"
 [ ! -s $T/second.ask ] || echo "variants of the model answered by the second solver before the first: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"
-echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
+echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/harm.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
 echo "ALL PASS"

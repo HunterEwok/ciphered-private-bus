@@ -4,14 +4,11 @@
 # names a session or a main state the device has left) or is set anew before it is read again; a device that keeps
 # it is as safe and refuses the same.
 # "again X": the condition follows from the other conditions of the step and the proved properties, save where X
-# holds; without it the step is only taken once more there. The step with the condition turned round and X denied
-# never fires in a state where the proved properties hold.
+# holds; without it the step is only taken once more there (`false`: nowhere, the condition follows everywhere).
+# The step with the condition turned round and X denied never fires in a state where the proved properties hold.
 owner_decide__u_member witness 1
 owner_decide__u_host witness 1
-host_list__u_l_honest witness 1
-host_suspend__u_l_honest witness 10
-host_cancel__u_l_honest witness 16
-host_evidence__u_l_honest witness 38
+join__u_bound witness 1
 learn__u_has_l witness 1
 take_list__u_has_l witness 4
 restart__u_next_t witness 13
@@ -32,4 +29,4 @@ take_closing__u_floor_t memory
 take_closing__u_next_t memory
 take_closing__u_held_l memory
 learn_host__u_held_l memory
-take_closing__g1 again e = known(d)
+take_closing__g1 again false

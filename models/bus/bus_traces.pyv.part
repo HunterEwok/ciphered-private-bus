@@ -417,7 +417,7 @@ sat trace {
   compromise
   adv_send_d
   recv_d
-  assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) = boot(k_from(K))
+  assert exists K, L, Q, C. acc_d(K, Q, C) & sent_g(K, L) & !sent_d(K, Q) & k_ss(K) = boot(k_from(K)) & bad(k_from(K)) & !bad(k_to(K))
 }
 # a device restarts and is captured later; the adversary announces a session number the device never drew and
 #   makes a greeting under it; an uncaptured receiver takes the announcement and accepts the greeting
@@ -431,7 +431,7 @@ sat trace {
   adv_hello
   take_hello
   recv_g
-  assert exists K, L, S. acc_g(K, L) & gone(k_from(K), S) & !used_s(k_from(K), k_ss(K))
+  assert exists K, L, S. acc_g(K, L) & gone(k_from(K), S) & !used_s(k_from(K), k_ss(K)) & bad(k_from(K)) & !bad(k_to(K))
 }
 # a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length
 sat trace {
@@ -507,7 +507,7 @@ sat trace {
   greet
   take_hello
   recv_g
-  assert exists K1, K2, L1, L2. sent_g(K1, L1) & sent_g(K2, L2) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & gone(k_to(K1), k_rs(K1)) & k_rs(K2) = boot(k_to(K2)) & peer(k_from(K2), k_to(K2), k_rs(K2)) & !bad(k_from(K1))
+  assert exists K1, K2, L1, L2. sent_g(K1, L1) & sent_g(K2, L2) & acc_g(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & gone(k_to(K1), k_rs(K1)) & k_rs(K2) = boot(k_to(K2)) & peer(k_from(K2), k_to(K2), k_rs(K2)) & !bad(k_from(K1)) & adopted(k_from(K1), k_to(K1), k_rs(K1))
 }
 # a device takes a certified state, accepts a newer main state, and the certified state it takes with it is
 #   numbered below the first
@@ -668,7 +668,7 @@ sat trace {
   take_hello
   host_report
   learn
-  assert exists D, H, E. intro(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !host(known(D), D) & !bad(D)
+  assert exists D, H, E. intro(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !host(known(D), D) & !bad(D) & !member(E, D)
 }
 # evidence that the key of a member is copied appears; the main host takes it and certifies a state that names
 #   the member; a device takes that state as its first and holds the evidence too
@@ -705,7 +705,7 @@ sat trace {
   host_evidence
   host_report
   take_list
-  assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F) & ever_l(D, held_l(D))
+  assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F) & ever_l(D, held_l(D)) & member(known(D), D)
 }
 # a device holds a session of another device; evidence that the key of that device is copied appears, and the
 #   device takes it and holds no session of that device
@@ -763,4 +763,156 @@ sat trace {
   take_evidence
   restart
   assert exists D, S. copied(D, D) & used_s(D, S) & S != boot(D)
+}
+# the owner key changes and the owner closes the group under the new key: a device that has not learned of the
+#   change takes the closing, which carries the record of the change, and holds the later era
+sat trace {
+  owner_decide
+  join
+  learn_host
+  owner_hand
+  owner_close
+  take_closing
+  assert exists D, W1, W2. moved(D, W1, W2) & closed_at(known(D)) & e_era(known(D)) = W2 & oera(D) = W2 & pending(D)
+}
+# the lifetime of a session of a member runs out: the member starts a new session, takes a report for it and
+#   sends again
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  expire
+  restart
+  say_hello
+  take_hello
+  host_report
+  take_list
+  take_hello
+  greet
+  recv_g
+  assert exists K, L, S. acc_g(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_epoch(K), k_from(K)) & gone(k_from(K), S) & S != k_ss(K) & k_ss(K) = boot(k_from(K)) & has_l(k_from(K))
+}
+# a device is captured; an end mark it never made is accepted in a transfer it opened in the session in which it
+#   was captured
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  greet
+  recv_g
+  compromise
+  adv_send_dl
+  recv_d
+  assert exists K, L, Q. acc_end(K, Q) & sent_g(K, L) & !sent_end(K, Q) & bad(k_from(K)) & !bad(k_to(K))
+}
+# the adversary holds a device and puts a certified state the uncaptured main host signed, not its last one, in a
+#   report for that device, which the main host never made; the captured device takes it
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  host_list
+  say_hello
+  take_hello
+  compromise
+  adv_report
+  learn
+  assert exists D, H, X, M, B. rep_list(D, X, M, B) & !hrep_list(D, X, M, B) & bad(D) & host(l_epoch(B), H) & !bad(H) & has_l(D) & the_l(D) = B & l_num(B) != ltop(l_epoch(B))
+}
+# the owner approves a new main state without a member; the removed member takes that state as the main host
+#   certified it
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  owner_decide
+  learn_host
+  host_list
+  host_report
+  learn
+  assert exists D, E. known(D) != zero & !member(known(D), D) & member(E, D) & !bad(D) & has_l(D) & e_era(E) = e_era(known(D))
+}
+# a member holds two transfers of another member open at the same time; neither is the main host
+sat trace {
+  owner_decide
+  join
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  say_hello
+  take_hello
+  take_hello
+  host_report
+  host_report
+  learn
+  learn
+  take_hello
+  greet
+  greet
+  recv_g
+  recv_g
+  assert exists K1, K2, L1, L2. K1 != K2 & open(K1, L1) & open(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & !bad(k_from(K1)) & !bad(k_to(K1)) & !host(k_epoch(K1), k_from(K1)) & !host(k_epoch(K1), k_to(K1))
+}
+# a member that holds a certified state that suspends it still accepts a greeting of the main host: a suspension
+#   stops only what the member sends
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_suspend
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  greet
+  recv_g
+  assert exists K, L. acc_g(K, L) & has_l(k_to(K)) & l_susp(the_l(k_to(K)), k_to(K)) & !bad(k_to(K)) & !bad(k_from(K))
+}
+# data packets of a transfer are accepted out of order: the one numbered higher first
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  greet
+  recv_g
+  send
+  send
+  recv_d
+  recv_d
+  assert exists K, Q1, Q2, C1, C2. acc_d(K, Q1, C1) & acc_d(K, Q2, C2) & le_q(Q1, Q2) & Q1 != Q2 & le_c(C2, C1) & C1 != C2 & !bad(k_from(K)) & !bad(k_to(K))
 }

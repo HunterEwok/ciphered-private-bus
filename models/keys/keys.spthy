@@ -986,9 +986,14 @@ rule SendBack:
 // A device that takes an announcement signed with its own key under a boot count above its own
 // raises its boot count to that one and announces a session under it: somebody holds a copy of its
 // key, and the two announcements, one boot count and two session key pairs, are evidence of it.
-// A boot count only goes up, so a count above its own is one it has not used (`Once`, as in `Start`);
-// an old announcement of its own played again names a count it has used and does nothing. The variant
-// RAISE_ANY drops the check of the signature, RAISE_USED_COUNT the check of the boot count.
+// The session under the raised boot count is drawn as every session is (`Start`, which allows any boot
+// count not used yet); `Raise` is the check that comes with it: the announcement taken is signed with the
+// device's own key, under the boot count of its session and with a session key pair not its own. A boot
+// count only goes up, so a count above its own is one it has not used (`Once`, in `Start`); an old
+// announcement of its own played again names a count it has used and does nothing. With one rule that
+// draws a session, the search asks one question where a session comes from. The variant RAISE_ANY drops
+// the check of the signature, RAISE_USED_COUNT the check of the boot count: it draws the session itself,
+// under any boot count.
 #ifdef RAISE_USED_COUNT
 rule Raise:
     [ !Ltk(D, ltk), !Bound(D, O, s)[-,no_precomp], In(<D, ek2, c2, to2, sig2>), Fr(~sk) ]
@@ -997,10 +1002,9 @@ rule Raise:
     [ !Sess(D, ~sk, c2), Out(<D, pk(~sk), c2, 'any', sign(announcement(s, O, D, pk(~sk), c2, 'any'), ltk)>) ]
 #else
 rule Raise:
-    [ !Ltk(D, ltk), !Bound(D, O, s)[-,no_precomp], In(<D, ek2, c2, to2, sig2>), Fr(~sk) ]
-  --[ EqOwn(verify(sig2, announcement(s, O, D, ek2, c2, to2), D), true),
-      Start(D, pk(~sk)), BootCount(D, pk(~sk), c2), Once(<'bootcount', D, c2>), Use(~sk), Raised(D, c2) ]->
-    [ !Sess(D, ~sk, c2), Out(<D, pk(~sk), c2, 'any', sign(announcement(s, O, D, pk(~sk), c2, 'any'), ltk)>) ]
+    [ !Bound(D, O, s)[-,no_precomp], !Sess(D, sk, c2), In(<D, ek2, c2, to2, sig2>) ]
+  --[ EqOwn(verify(sig2, announcement(s, O, D, ek2, c2, to2), D), true), Neq(ek2, pk(sk)), Raised(D, c2) ]->
+    [ ]
 #endif
 
 /* --------------------------------------------------------------------- packets */
@@ -2897,13 +2901,15 @@ lemma raise_only_captured:
   "All D c #i #d. Raised(D, c) @ i & Device(D) @ d ==> Ex #r. Captured(D) @ r & #r < #i"
 
 // The answer is real: the host has learned the line of a member whose key is copied; it sends back
-// the adversary's announcement of that member, the member raises its boot count, and the host, not
-// captured, takes the evidence. Two devices, one group owner, one epoch, no bootstrapping.
+// the adversary's announcement of that member, the member raises its boot count and draws its session
+// under it, and the host, not captured, takes the evidence. Only the member draws sessions. Two devices, one group owner, one epoch, no bootstrapping.
 lemma executable_raise: exists-trace
   "Ex O e H B c c1 ek1 ek2 #l #j #r #i #b.
       Learned(H, O, e, H, B) @ l & SentBack(H, B, c, c1) @ j & Raised(B, c) @ r
     & Evidence(H, B, ek1, ek2, c) @ i & Captured(B) @ b
     & #l < #j & #j < #r & #r < #i & not (H = B)
+    & (Ex #s. BootCount(B, ek2, c) @ s & #s < #i)
+    & (All D ek c2 #x. BootCount(D, ek, c2) @ x ==> D = B)
     & not (Ex #x. Captured(H) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O2 #x. RevealOwner(O2) @ x)

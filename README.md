@@ -37,6 +37,9 @@ specification version 1.0.0:
 - [Message format](docs/spec/format.md): the bytes of every message, the cipher suites, the key
   derivation and the registries; [format-schema.json](docs/spec/format-schema.json) is built from
   it.
+- [C interface](docs/spec/api.md): the functions with which an application drives a device of
+  the bus and the group owner's tool; [include/cpb.h](include/cpb.h) is built from
+  [api.toml](docs/spec/api.toml).
 
 The [models](models/README.md) of the bus and of its keys and messages are checked by the
 commands listed there. The reference implementation in Rust has no code yet.
@@ -45,7 +48,8 @@ commands listed there. The reference implementation in Rust has no code yet.
 
 | Path | Contents | License |
 | --- | --- | --- |
-| `docs/spec/` | Goals, glossary and message format of the bus | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| `docs/spec/` | Goals, glossary, message format and C interface of the bus | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| `include/` | C header of the interface, built from `docs/spec/api.toml` | [MPL-2.0](LICENSE) |
 | `models/` | Formal models of the bus and of its keys and messages, and their checks | [MPL-2.0](LICENSE) |
 | `crates/` | Rust reference implementation (Cargo workspace), not yet written | [MPL-2.0](LICENSE) |
 | `.github/` | Checks run in CI and in the Git hooks | [MPL-2.0](LICENSE) |

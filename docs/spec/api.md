@@ -1,0 +1,947 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+# Ciphered Private Bus: C Interface
+
+## Abstract
+
+This document defines the C interface of the Ciphered Private Bus (CPB): the functions with which an
+application drives one CPB logical device, called the core, and the group owner's tool. The core
+performs no input or output of its own. The application gives it the messages that the transport
+delivered, the time and random bytes; the core gives back messages to send, records to keep in
+nonvolatile memory, events for the application and signatures it needs. The interface is one C
+header, `include/cpb.h`, built from one machine-readable description, `docs/spec/api.toml`.
+
+## Status of This Document
+
+This document is part of specification version 1.0.0 of the Ciphered Private Bus
+([GLOSSARY], Specification version). It describes interface version 0.1.0. Until the major version
+is 1, a minor version may change the interface. Sections 1 to 13 and Appendix A are normative.
+
+## Contents
+
+- 1\. Introduction
+  - 1.1. Requirements Language
+  - 1.2. Terminology
+  - 1.3. Overview
+  - 1.4. The Description and the Header
+- 2\. Conventions of the C Interface
+  - 2.1. Names
+  - 2.2. Memory
+  - 2.3. Versions and Structure Sizes
+  - 2.4. Threads
+  - 2.5. Randomness
+  - 2.6. Lent Bytes
+  - 2.7. Builds and Platforms
+- 3\. Life of a Core
+  - 3.1. Start
+  - 3.2. The Loop
+  - 3.3. Stop
+- 4\. Inputs
+  - 4.1. Messages from the Transport
+  - 4.2. Time
+  - 4.3. Commands of the Application
+- 5\. Outputs
+  - 5.1. Messages to Send
+  - 5.2. Records and Their Confirmation
+  - 5.3. Events and the State Snapshot
+  - 5.4. Signature Requests
+  - 5.5. Log Records
+- 6\. Transfers
+  - 6.1. Sending and Flow Control
+  - 6.2. Receiving
+  - 6.3. Files and Streams above the Core
+- 7\. Host and Bootstrapping
+  - 7.1. The Host
+  - 7.2. Bootstrapping
+- 8\. The Group Owner's Tool
+- 9\. Errors and Diagnostics
+  - 9.1. Status Codes and Their Classes
+  - 9.2. Log Records
+  - 9.3. Debug and Release
+- 10\. Limits
+- 11\. Outside the Core
+  - 11.1. Paths and Discovery
+  - 11.2. Key Store Adapters
+  - 11.3. Group Simulator
+  - 11.4. What Applications Build above the Bus
+- 12\. Security Considerations
+- 13\. Traceability
+- 14\. References
+  - 14.1. Normative References
+  - 14.2. Informative References
+- Appendix A. Reference (normative)
+
+## 1. Introduction
+
+### 1.1. Requirements Language
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
+"RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as
+described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown
+here.
+
+### 1.2. Terminology
+
+The terms of the bus are used as the Glossary [GLOSSARY] defines them, and the terms of the message
+format (key reference, group state line, certified group state, host number, copied key evidence,
+bootstrapping code, admission request) as the Message Format [FORMAT] defines them. This document
+adds the following terms.
+
+- **Core.** One CPB logical device in one group, as an object of the interface (`cpb_core`). A
+  group member, the host and a new device in bootstrapping are one core; what it is follows from
+  the group state it holds ([GOALS], goal 6).
+- **Tool.** The group owner's tool for one group, as an object of the interface (`cpb_tool`).
+- **Application.** The program that owns a core or a tool, calls its functions and performs the
+  input and output for it. A platform layer that the application uses for this is part of the
+  application here.
+- **Record.** Bytes that the core or the tool asks the application to keep in nonvolatile memory and
+  to give back at the next start.
+- **Poll function.** A function whose name begins with `cpb_core_poll_` or `cpb_tool_poll_`: it
+  gives the next output of one kind, or `CPB_STATUS_EMPTY`.
+
+### 1.3. Overview
+
+The core is a state machine without input or output, as the Goals require ([GOALS], goal 6): one
+reaction to each input. The interface follows two established designs. The QUIC implementation
+quinn-proto exposes a connection with handlers for incoming events named `handle_*`, mutators for
+commands of the application, and polling functions for outgoing actions named `poll_*`, and "none of
+the functions actually perform system-level I/O" [QUINN]. A sans-I/O protocol implementation
+"contains no code that does any form of network I/O or any form of asynchronous flow control"
+[SANSIO]. The libdbus connection likewise leaves the main loop to the application, which watches
+file descriptors and timeouts for it and calls `dbus_connection_dispatch` [LIBDBUS].
+
+Four kinds of things cross the interface.
+
+| Direction | What | Functions |
+| --- | --- | --- |
+| In | a bus message the transport delivered, with its transport address | `cpb_core_receive` |
+| In | the time, when the deadline the core gave has come | `cpb_core_handle_timeout` |
+| In | a command of the application | `cpb_core_open_transfer`, `cpb_core_send_data`, and the others of Section 4.3 |
+| Out | a message to send, a record to keep, an event, a signature request, a log record, a deadline | the poll functions of Section 5 |
+
+The application calls an input function, then every poll function until each returns
+`CPB_STATUS_EMPTY`, then waits for the next input. Nothing in the core waits, blocks or calls back.
+
+### 1.4. The Description and the Header
+
+The interface is described once, in `docs/spec/api.toml`: every constant, enumeration, structure,
+function, parameter and error code with its meaning. The program `.github/scripts/check_api.py`
+builds `include/cpb.h`, a compilation test of the header and Appendix A of this document from it,
+and checks that the files in the repository are the files it builds. The same file can generate
+bindings for other languages. This follows the Vulkan registry, in which `vk.xml` generates the
+headers and the build "runs a simple compilation test of the headers" [VKREG], and the D-Bus
+introspection format, which "may be used ... as an "IDL" for generating static language bindings"
+[DBUS].
+
+The same program checks that the constants equal the values of the message format
+(`docs/spec/format-schema.json`), and that the traceability table `docs/spec/api-trace.toml` is
+complete (Section 13).
+
+## 2. Conventions of the C Interface
+
+### 2.1. Names
+
+Every type and function begins with `cpb_`, and every constant and enumeration value with `CPB_`.
+Names say what they name, in words, and are at most 64 characters long. No meaningful number
+appears without a name: every limit, length and code is a constant or an enumeration value.
+`check_api.py` checks the prefix, the case and the length of every name.
+
+Functions of the core begin with `cpb_core_`, functions of the tool with `cpb_tool_`. A function of
+the same name in both does the same thing for its object.
+
+### 2.2. Memory
+
+The library never allocates memory. The application asks for the size an object needs, allocates it
+aligned to `CPB_MEMORY_ALIGNMENT`, and gives it to the init function, which places the object in it:
+
+```c
+size_t size;
+cpb_core_memory_size(&config, &size);
+void *memory = aligned_alloc(CPB_MEMORY_ALIGNMENT, size);
+cpb_core *core;
+cpb_core_init(&core, memory, size, &config);
+```
+
+The size depends only on the configuration: the cipher suites and the limits of Section 10. The
+object holds everything the core needs, so its tables are fixed when it is made; a table that is
+full gives `CPB_STATUS_CAPACITY`. The application frees the memory when it no longer uses the
+object; there is no destroy function and no other memory to free. BearSSL works the same way: it
+"does not perform any dynamic allocation; the calling application is supposed to perform necessary
+allocations" [BEARSSL].
+
+A structure that the application passes to the library stays the application's; the library copies
+what it keeps before the function returns.
+
+### 2.3. Versions and Structure Sizes
+
+`CPB_API_VERSION_MAJOR`, `CPB_API_VERSION_MINOR` and `CPB_API_VERSION_PATCH` give the version of
+the header; `cpb_api_version` returns the version the library was built with. An application MUST
+compare the major version of the library with `CPB_API_VERSION_MAJOR` at start and MUST NOT use a
+library of another major version. Within one major version, a minor version only adds: functions,
+enumeration values, and fields at the end of structures.
+
+Every structure that the library fills or reads and that may grow has `struct_size` as its first
+field. The caller sets it to `sizeof` the structure of its header. The library reads and writes
+only that many bytes, so an application built with an older header works with a newer library.
+A `struct_size` smaller than the structure of the first minor version gives
+`CPB_STATUS_INVALID_ARGUMENT`.
+
+Every enumeration has a last value `..._MAX_ENUM` equal to `CPB_ENUM_MAX_VALUE`, which no function
+uses. It makes every enumeration 32 bits wide in every C compiler, and the compilation test
+checks it.
+
+The lengths of a cipher suite (Nkd, Nsd, Nko, Nso, Nh; [FORMAT], Section 4.2) are not part of the
+interface: `cpb_get_suite_lengths` gives them for a suite the library supports. An application
+MUST NOT write them in its code, so that a new cipher suite, or a change of an algorithm in one,
+changes no application. The constants `CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH`,
+`CPB_MAX_DEVICE_SIGNATURE_LENGTH`, `CPB_MAX_OWNER_PUBLIC_KEY_LENGTH` and `CPB_MAX_HASH_LENGTH` are
+the largest values over the registered suites and serve only to size buffers; `check_api.py`
+derives them from the message format.
+
+### 2.4. Threads
+
+A core or a tool is not thread-safe. An application MUST NOT call functions of one object from two
+threads at the same time; it MAY call them from different threads one after another, and it MAY
+use any number of objects in parallel, each in one thread at a time. The library has no global
+state, no locks and no atomic operations, so it needs no 64-bit atomic operations on any platform.
+BearSSL states the same property: connections "can run without impacting each other, even in
+different threads, as long as they use distinct context structures and buffers" [BEARSSL].
+
+Every function states in the header which of the two it is. The functions that take no object
+(`cpb_api_version`, `cpb_build_features`, `cpb_get_suite_lengths`, `cpb_status_class`,
+`cpb_status_text`, `cpb_describe_log_record`) are thread-safe.
+
+The usual ways to own a core are a single-threaded event loop (`poll`, `epoll`, `kqueue`, a loop of
+a user interface framework, the main loop of firmware), an actor or a single-threaded dispatcher
+that owns the object, or a worker thread to which other threads send commands. Long operations of
+the platform, such as a signature that waits for a person, never run inside a call of the core
+(Section 5.4).
+
+### 2.5. Randomness
+
+Random bytes are an input, as the time is. The application gives the core bytes from the random
+source of the platform with `cpb_core_add_entropy`, before the first key is made and again at any
+time. The core mixes them into its own deterministic random bit generator, HMAC_DRBG of NIST SP
+800-90A [SP800-90A], and takes every key and random value from it. The core makes no key and no
+random value before it has received `CPB_MIN_ENTROPY_LENGTH` bytes; until then such a call gives
+`CPB_STATUS_NEEDS_ENTROPY`.
+
+BearSSL takes its randomness the same way, with `br_ssl_engine_inject_entropy`, which injects
+"initial entropy" into the context [BEARSSL-API]. The interface has no callback for randomness for
+two reasons: a callback would be the only call from the library into the application, and with
+entropy as an input a test that gives the same bytes and the same time gets the same outputs, so a
+failed run can be repeated from its seed (Section 11.3).
+
+### 2.6. Lent Bytes
+
+A poll function that gives bytes (a message, a record, an event payload, content to sign) lends
+them in a `cpb_bytes`. The bytes stay valid until the next call into the same object. An
+application that needs them longer copies them. Nothing that the library lends is freed by the
+application.
+
+A message or record longer than `max_message_part` is lent in parts, each with the offset of its
+first byte and the length of the whole; the parts come in order. In the other direction, the
+application may give a long message or record in parts in order. So neither side ever needs a
+large message whole in memory: a group closure that carries every owner key update of the group
+([FORMAT], Section 13.3) passes through a small device as a stream.
+
+### 2.7. Builds and Platforms
+
+The library is written in Rust without the standard library (`no_std`) and without allocation, and
+the C interface is one static library with one header. A build MAY leave out parts that a device
+does not need: hosting a group, the tool, and private keys held in the library.
+`cpb_build_features` returns the parts the build has as a set of `cpb_build_feature` bits; a
+function of a part left out returns `CPB_STATUS_NOT_BUILT`. A build for a microcontroller that never
+hosts contains only the group member, bootstrapping as a new device, and the external signer.
+
+No panic or other failure of the library crosses the interface: a defect of the library gives
+`CPB_STATUS_INTERNAL` with a log record. The interface uses only fixed-width integers, `size_t`,
+`bool` and pointers.
+
+## 3. Life of a Core
+
+### 3.1. Start
+
+1. The application computes the size, allocates the memory and calls `cpb_core_init`
+   (Section 2.2).
+2. It gives entropy with `cpb_core_add_entropy` and, optionally, chooses the diagnostics mode
+   (Section 9.3).
+3. It gives back every record it holds with `cpb_core_load_record`, in any order of records and in
+   order of the parts of each (Section 5.2). A device that holds no records is new: it makes its
+   device key with `cpb_core_generate_device_key`, or names a key held outside with
+   `cpb_core_set_external_device_key`.
+4. It calls `cpb_core_start_session`. The core raises the boot count and asks to store it; once the
+   application confirms the record, the core announces the session ([FORMAT], Section 7.1).
+
+### 3.2. The Loop
+
+After every input, the application calls the poll functions until each gives
+`CPB_STATUS_EMPTY`, in this order: `cpb_core_poll_store`, `cpb_core_poll_transmit`,
+`cpb_core_poll_event`, `cpb_core_poll_signature_request`, `cpb_core_poll_log`, and last
+`cpb_core_poll_deadline`. A message whose sending depends on a record is not given by
+`cpb_core_poll_transmit` before the application confirms the record, so the order of polling never
+breaks the rule that a record is stored before what depends on it is sent (Section 5.2).
+
+### 3.3. Stop
+
+A core stops taking steps in its group when it holds evidence that its own key is copied, when the
+host reports that it cannot bring the device to the current epoch, when it holds the group closure,
+or when its boot count can grow no more ([GOALS], goals 8 and 10; [FORMAT], Sections 9.8 and 13.2).
+It then reports `CPB_EVENT_STOPPED` with the reason, every command gives `CPB_STATUS_STOPPED`, and
+the role in the state snapshot is `CPB_ROLE_STOPPED`. To take part in a group again the device is
+bootstrapped as a new device with a new device key, in a new core.
+
+## 4. Inputs
+
+### 4.1. Messages from the Transport
+
+The transport delivers a bus message whole, with its length ([FORMAT], Section 12). The application
+gives it to `cpb_core_receive` with the transport address it came from, as bytes the core keeps
+and compares but does not read. A message the core does not accept is discarded without an answer
+([FORMAT], Section 3.5): the function returns `CPB_STATUS_DISCARDED`, which is not an error of the
+application, and queues a log record that names the check.
+
+A device is named by its key reference, never by an address. The core accepts messages of one
+device from any number of transport addresses and keeps one session of it; it remembers up to
+`max_addresses_per_peer` addresses per device, most recent first (Section 11.1). A message from
+one device that the core discards changes nothing for any other device.
+
+### 4.2. Time
+
+The application gives the time as milliseconds of a monotonic clock of its choice with every input
+that can depend on it. `cpb_core_poll_deadline` gives the next time at which the core needs to be
+told the time; the application then calls `cpb_core_handle_timeout`. The core reads no clock. A
+test that gives the same times gets the same outputs.
+
+### 4.3. Commands of the Application
+
+| Command | Functions |
+| --- | --- |
+| Session | `cpb_core_start_session`, `cpb_core_set_session_lifetime` |
+| Transfers | `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets` (Section 6) |
+| Host | `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state` (Section 7.1) |
+| Bootstrapping | `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping` (Section 7.2) |
+| Group creation | `cpb_core_get_device_key`, `cpb_core_bind_group` (Section 8) |
+| Reading | `cpb_core_get_state`, `cpb_core_get_peer`, `cpb_core_get_peer_address` (Section 5.3) |
+
+A command that the group state does not permit gives `CPB_STATUS_NOT_PERMITTED`; one that the
+device may not make before it holds a certified group state in this session gives
+`CPB_STATUS_NOT_READY`; one while the host suspends the device gives `CPB_STATUS_SUSPENDED`
+([GOALS], goals 7 and 9).
+
+## 5. Outputs
+
+### 5.1. Messages to Send
+
+`cpb_core_poll_transmit` gives the next part of a message to send and its destination: every
+device the transport can reach for the group (`CPB_DESTINATION_ALL_DEVICES`), one device by its key
+reference (`CPB_DESTINATION_DEVICE`), or the transport address of the message being answered
+(`CPB_DESTINATION_REPLY`), for a device whose key the core does not know yet. For one device the
+destination also carries the address its last message came from; the application chooses the path
+(Section 11.1). The bus treats the transport as under the control of the attacker ([FORMAT],
+Section 12), so the application may send a message on any path, several times or not at all.
+
+### 5.2. Records and Their Confirmation
+
+The core keeps nothing in nonvolatile memory itself. `cpb_core_poll_store` gives a record to write
+or to delete: its kind, its index, its length and its bytes in parts. The application writes the
+record whole and atomically, replacing the record of the same kind and index, and then calls
+`cpb_core_confirm_store` with its `store_id`. A write that failed is confirmed with
+`CPB_STATUS_STORAGE_FAILED` and the code of the platform.
+
+The core sends nothing that depends on a record before the application confirms it ([GOALS],
+assumptions 4 to 6). The boot count is stored before the session is announced; a group state, a
+certified group state, the evidence of a copied key and the report that an update is unavailable are
+stored before the core acts on them or passes them on. After a failed write, or a restart before the
+confirmation, the application gives back the record it holds, old or new; both are whole, and the
+core continues from either without sending anything twice under one number. A failed write of the
+boot count leaves the session unannounced.
+
+A record with `secret` set holds a private key. The application SHOULD seal it with a key of the
+platform that never leaves it, and MAY seal every record. The core does not encrypt records itself.
+Records are small and change only when the group state, the epoch, the boot count or a held piece
+of evidence changes, so a device writes few times; a device with flash memory can keep each record
+in two slots and write them in turn.
+
+The records of the core are listed in Appendix A.4. A group member keeps its own group state line,
+the line of the host and the signed group state, not the lines of other devices; it holds those only
+while it holds the session of the device.
+
+### 5.3. Events and the State Snapshot
+
+`cpb_core_get_state` gives one snapshot of what the core holds: its role, the epoch, the group state
+number, the host number, the boot count, whether it is ready and whether it is suspended, and the
+number of devices whose sessions it holds. `cpb_core_get_peer` gives each of those devices: whether
+it is the host, which way the group state permits transfers, whether it is suspended, its display
+name once checked, its boot count, and when the core last accepted a message from it.
+
+The snapshot has a version, `state_version`, that grows by one with every event that changes it,
+and every event carries the `state_version` after it. An application that shows the state reads
+the snapshot once, then applies the events; an event with a version above the one it holds plus one
+means it missed one, and it reads the snapshot again. The events are listed in Appendix A.2.
+
+### 5.4. Signature Requests
+
+A private key may be held outside the library: a device key in a secure element, a TPM or a
+security key, or an owner key the same way (`CPB_KEY_EXTERNAL`). The library then never sees the
+private key. When it needs a signature, it queues a signature request with the content to sign,
+the cipher suite, the message kind the signature is for, and a short English text of the purpose,
+from which the application can write the text of a system dialog in the language of the person.
+The application answers it later, from any input of the loop, with `cpb_core_supply_signature`, or
+with `cpb_core_cancel_signature_request` if the signature will not come, for example because the
+person cancelled the dialog. The core goes on with everything else meanwhile; only the message that
+waits for the signature waits.
+
+A device signs its session announcements, its addressed session announcements and the
+announcements of bootstrapping ([FORMAT], Section 1.3); a new session needs at least one signature,
+and every device it exchanges packets with needs one addressed announcement. A device key that asks
+a person for every signature would ask at every session and every peer, so a device key SHOULD be
+usable without a person present while the device is unlocked. The owner key signs only what the
+group owner approves, and MAY ask a person every time.
+
+### 5.5. Log Records
+
+`cpb_core_poll_log` gives log records: every error a function returned, every message the core
+discarded, every key the core dropped, and in debug mode its steps. A log record is a set of fields
+(Section 9.2), never a formatted string, so an application can keep the values apart from the text
+and send a report without personal data.
+
+## 6. Transfers
+
+### 6.1. Sending and Flow Control
+
+`cpb_core_open_transfer` sends the setup packet of a transfer to one receiver, with its length in
+data packets and its application protocol ([GOALS], goals 3 and 4); it gives the transfer number.
+The application sends the data packets with `cpb_core_send_data`, choosing each packet number, so
+that it can send a lost packet again; the core refuses a number beyond the declared length and
+anything after the packet marked last.
+
+The core holds at most `max_queued_packets` outgoing data packets that the application has not
+polled. When the queue is full, `cpb_core_send_data` gives `CPB_STATUS_BLOCKED`. The core reports
+`CPB_EVENT_TRANSFER_WRITABLE` when a transfer is opened and whenever the queue has room again after
+`CPB_STATUS_BLOCKED`, with the number of packets it takes now and the lowest packet number not yet
+sent. So the application gives data only as fast as the transport takes it, as a QUIC sender is
+limited by the flow control of its peer [RFC9000], and never holds more than the queue in memory.
+
+A transfer ends before its last packet when the group state changes or either side restarts; the
+core reports `CPB_EVENT_TRANSFER_ENDED` with the reason, and the application starts the transfer
+again ([GOALS], goal 3). The bus gives the sender no acknowledgement of delivery; an application
+that needs one sends an answer in a transfer of its own, and decides how long to wait for it
+([GOALS], goal 3).
+
+### 6.2. Receiving
+
+The core reports an accepted setup packet as `CPB_EVENT_TRANSFER_OPENED`, with the sender, the
+transfer number, the declared length, its own limit and the application protocol, and every
+accepted data packet as `CPB_EVENT_PACKET_ACCEPTED`, with its packet number, the end-of-transfer
+flag and the payload of at most `CPB_MAX_PAYLOAD_LENGTH` bytes. Packets may arrive in any order;
+the application restores the order by packet number ([GOALS], goal 3). The application sets how
+many data packets the core accepts in a transfer of each application protocol with
+`cpb_core_set_receive_limit`, and raises the thresholds below which the core forgets transfers and
+packets with `cpb_core_forget_transfers` and `cpb_core_forget_packets` ([GOALS], goal 4).
+
+### 6.3. Files and Streams above the Core
+
+The core knows packets, not files. A layer above the core, outside this header, offers the
+convenient forms: send a file by its path, send from a stream, receive into a file or a stream,
+with nothing held whole in memory. The boundary is this:
+
+- **Core.** Takes one data packet of at most `CPB_MAX_PAYLOAD_LENGTH` bytes at a time, says when it
+  can take more (Section 6.1), and reports each accepted packet with its number. It opens no file
+  and reads no stream.
+- **Layer above.** Opens the transfer with a length of `ceil(size / CPB_MAX_PAYLOAD_LENGTH)` data
+  packets, or, for a stream of unknown length, with an upper bound and the end-of-transfer flag on
+  the last packet. It fills every packet but the last with `CPB_MAX_PAYLOAD_LENGTH` bytes, so the
+  receiver writes packet n at offset `(n - 1) * CPB_MAX_PAYLOAD_LENGTH`. On
+  `CPB_EVENT_TRANSFER_WRITABLE` it reads the next packets from the file or stream; on
+  `CPB_EVENT_PACKET_ACCEPTED` it writes the payload at its offset. It keeps a list of the packet
+  numbers received, sends the missing ones again on request of the receiver, and starts the
+  transfer again after `CPB_EVENT_TRANSFER_ENDED`.
+
+The layer is a Rust library over the core, with the same form in C; it is not part of this version
+of the interface.
+
+## 7. Host and Bootstrapping
+
+### 7.1. The Host
+
+A core is the host when the group state it holds names its device as host; the same core then also
+certifies group states, suspends group members, serves owner key updates and holds admission
+requests ([FORMAT], Sections 6.7, 8.5, 9.6 and 13.3). The host functions are
+`cpb_core_suspend_member`, `cpb_core_cancel_suspension` and `cpb_core_certify_group_state`; on
+another core they give `CPB_STATUS_NOT_HOST`. A core whose limits cannot hold the group it is named
+to host reports `CPB_EVENT_HOST_NEEDS_MEMORY` and stays a group member of the earlier group state.
+
+### 7.2. Bootstrapping
+
+A bootstrapping code is made by the host or by the new device and is carried to the other side
+outside the bus ([FORMAT], Section 8.1). The functions give and take the code as the bytes of its
+message; the application shows them as it likes, for example as a QR code or as text to type.
+
+- The host issues a code with `cpb_core_issue_bootstrapping_code`, optionally naming the key of the
+  new device, or accepts the code a new device issued with
+  `cpb_core_accept_bootstrapping_code`.
+- A new device issues its own code with `cpb_core_issue_device_bootstrapping_code` and begins with
+  either code and a proposed display name with `cpb_core_start_bootstrapping`.
+
+The new device reports `CPB_EVENT_BOOTSTRAPPED` and waits for a group state that names it; the host
+reports `CPB_EVENT_ADMISSION_REQUEST_HELD` and `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`. The tool takes
+the admission requests (Section 8).
+
+## 8. The Group Owner's Tool
+
+The tool is a separate object, `cpb_tool`, in the same header and library; a build MAY leave it out
+(Section 2.7). It works as the core does: memory from the application (Section 2.2), records with
+confirmation (Section 5.2), messages to send and to receive, events and log records, and an owner
+key held in the library or outside it (Section 5.4).
+
+| Task | Functions |
+| --- | --- |
+| Create the group | `cpb_tool_create_group`; the cipher suite and the Group cross outside the bus to the device that hosts the first group state, which takes them with `cpb_core_bind_group` ([GOALS], assumption 9) |
+| Change the group state | `cpb_tool_draft_begin`, `cpb_tool_draft_add_member`, `cpb_tool_draft_remove_member`, `cpb_tool_draft_find_member`, `cpb_tool_draft_set_permissions`, `cpb_tool_draft_set_host`, `cpb_tool_draft_set_session_lifetime`, `cpb_tool_draft_set_group_name`, `cpb_tool_approve_draft` |
+| Change the owner key | `cpb_tool_update_owner_key`, with `cpb_tool_set_next_external_owner_key` for an external key ([GOALS], goal 10) |
+| Close the group | `cpb_tool_approve_group_closure`, or `cpb_tool_begin_group_closure`, `cpb_tool_add_closure_link`, `cpb_tool_finish_group_closure` ([GOALS], goal 10) |
+| Exchange with the host | `cpb_tool_request_admission_requests`, `cpb_tool_receive`, `cpb_tool_poll_transmit` ([FORMAT], Section 11) |
+
+A draft sets permissions for a range of receiver lines at once; the tool writes each set of line
+numbers in the shortest of its forms. The tool keeps every owner key update from epoch 0 as a record
+and checks them, when the application gives them back to build a group closure, against a hash it
+keeps; it does not load them at start.
+
+The bootstrapping code is made by the host or the new device, not by the tool: its code secret is
+known only to those two ([FORMAT], Section 8.1).
+
+## 9. Errors and Diagnostics
+
+### 9.1. Status Codes and Their Classes
+
+Every function that can fail returns a `cpb_status`. The codes are listed in Appendix A.5; their
+values never change within a major version. `cpb_status_class` gives what the application can do
+about a status:
+
+| Class | Meaning |
+| --- | --- |
+| `CPB_ERROR_CLASS_NONE` | not an error |
+| `CPB_ERROR_CLASS_EXPECTED` | expected on a network the attacker controls; nothing to do |
+| `CPB_ERROR_CLASS_RETRY_LATER` | may succeed later without a person |
+| `CPB_ERROR_CLASS_NEEDS_PERSON` | a person has to act |
+| `CPB_ERROR_CLASS_UNRECOVERABLE` | cannot succeed with this object or these arguments |
+
+An application shows a person its own text for the code, in the person's language; `cpb_status_text`
+gives a short English text for people for a status, for applications without their own.
+
+### 9.2. Log Records
+
+A function that returns anything other than `CPB_STATUS_OK` or `CPB_STATUS_EMPTY` queues a log
+record, and `cpb_core_last_error` gives the record of the last call that failed. A log record holds
+the status, the check of the specification involved (Appendix A.6) and the section of the document
+that states it, the message kind and packet kind, the device, the transfer and packet numbers, the
+code of the platform underneath, the time, and the diagnostics mode. It holds no key, no payload and
+no display name. An unexpected failure is never reported as a bare general error: its record always
+names the cause.
+
+### 9.3. Debug and Release
+
+`cpb_describe_log_record` writes a description of a log record for people.
+
+- **Release mode.** The description is the short message of the status. The cause is only in the
+  log record, which the application writes to its log.
+- **Debug mode.** The description shows the message and under it the cause: the status by name and
+  number, the check, the section, the numbers involved and the code underneath. The core also queues
+  a log record for each step, at level `CPB_LOG_DEBUG`.
+
+The mode follows the build of the library by default (`CPB_DIAGNOSTICS_FOLLOW_BUILD`): debug in a
+debug build, release in a release build. `cpb_core_set_diagnostics_mode` and
+`cpb_tool_set_diagnostics_mode` are the one way to override it, at any time, so that a release build
+can show the cause when an error needs to be understood. An application SHOULD connect them to one
+obvious setting of its own, such as an environment variable or a hidden option.
+
+## 10. Limits
+
+The limits of the message format are constants of the header, derived from the message format and
+checked against it ([FORMAT], Section 13; Appendix A.7). The limits of an object are fields of its
+configuration, `cpb_core_limits` and `cpb_tool_config`: how many devices' sessions, open transfers,
+queued outputs and log records it holds, how many packet numbers it remembers per transfer, and for
+a host how many group members, earlier epochs, owner key updates and admission requests. The memory
+of the object follows from them (Section 2.2). `CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES` is the number of
+owner key updates a host keeps unless the build chooses otherwise ([FORMAT], Section 13.3).
+
+## 11. Outside the Core
+
+### 11.1. Paths and Discovery
+
+Finding devices (for example with mDNS), keeping transport connections, choosing the best of several
+paths to a device and keeping statistics per path are the application's. The core names devices by
+key and gives, for each, the transport addresses it accepted messages from, most recent first, and
+when (`cpb_core_get_peer_address`). A device is reachable when the application has a working path to
+it; the core does not decide this.
+
+### 11.2. Key Store Adapters
+
+Private keys held outside the library are reached through adapters of the platform, shipped
+separately from the core so that the core keeps no code of any platform. Each adapter has one form:
+
+- **Create** a key for a cipher suite, with a label and a rule of when a person must be present;
+  give the public key.
+- **Sign** content: begin a signature for a signature request and finish later with a signature or
+  a cancellation, never blocking the loop of the core; show the platform's dialog with the text the
+  application writes from the purpose of the request.
+- **Delete** the key.
+
+The adapters planned are for the secure element of Apple platforms, the Android key store, TPM 2.0
+on Windows and Linux, and security keys over PKCS #11. Which algorithms a key store supports
+varies; the lengths of a suite come from `cpb_get_suite_lengths` and never from the adapter's code.
+
+### 11.3. Group Simulator
+
+Because the core performs no input or output and takes its time and randomness as inputs, a
+simulator can run many cores in one program, deliver, delay, duplicate, reorder and drop their
+messages, move the time forward, and play an attacker, all from one seed. The simulator drives each
+core through this same interface, so an application can run its tests against the simulator and
+against real devices without change, and a failed run is repeated from its seed.
+
+### 11.4. What Applications Build above the Bus
+
+The bus gives transfers between devices that the group state permits. Applications build on them,
+outside the core: roles such as administrators, named channels and their publications, stored copies
+of data and their lifetimes, secrets that are delivered only to devices online and never stored,
+recovery of the group owner's keys, and a device leaving the group by its own choice. The group
+owner's tool is where an application changes who is in the group and who may send to whom.
+
+## 12. Security Considerations
+
+The interface keeps the guarantees of the bus only if the application gives the core what it asks
+for and does what the core says; this section lists where an application can break them.
+
+- **Records.** A record that is confirmed but not written, or written but lost, can make a device
+  accept an older group state or reuse a boot count ([GOALS], assumptions 4 to 6). An application
+  MUST confirm a record only after it is in nonvolatile memory, and MUST give back at start exactly
+  the records it holds.
+- **Time.** The time controls session lifetimes and the life of bootstrapping codes. A clock that
+  goes back lets a session live longer. An application MUST give a monotonic time.
+- **Randomness.** Every key comes from the generator of Section 2.5. An application MUST give bytes
+  from a random source suited for keys.
+- **Lent bytes.** A pointer kept past the next call into the object reads bytes that the library
+  has replaced (Section 2.6).
+- **Secret records.** A record with `secret` set holds a private key in the clear (Section 5.2).
+- **External keys.** A key store that signs any content without the application asking lets anyone
+  who reaches it act as the device. The adapter MUST sign only content from a signature request.
+- **Log records.** Log records hold no keys or payloads, but they show which devices talk and when;
+  an application SHOULD treat its log as personal data.
+- **Transport.** The transport and every path are under the control of the attacker ([FORMAT],
+  Section 12); nothing in the interface trusts a transport address.
+
+## 13. Traceability
+
+The table `docs/spec/api-trace.toml` connects the interface to the documents and models of the bus.
+It has a row for every step of the honest parties of the bus model, every rule of the honest
+parties of the key model, every message kind and packet kind, every row of the tables of format
+Sections 1.3 and 9.4, every sentence of the Goals that names the application or a report, some rules
+of the message format, and every rule of this document that the interface itself adds. Each row
+names the elements of the interface by which an application drives or observes its item; steps and
+rules of the attacker are listed with a reason. `check_api.py` checks that every source has its
+rows, that every element a row names exists, and that every function, event, record and destination
+of the interface is named by a row. Appendix A.8 gives the number of rows.
+
+## 14. References
+
+### 14.1. Normative References
+
+- [FORMAT] "Ciphered Private Bus: Message Format", [format.md](format.md).
+- [GLOSSARY] "Ciphered Private Bus: Glossary", [glossary.md](glossary.md).
+- [GOALS] "Ciphered Private Bus: Goals", [goals.md](goals.md).
+- [RFC2119] Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14,
+  RFC 2119, DOI 10.17487/RFC2119, March 1997.
+- [RFC8174] Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14,
+  RFC 8174, DOI 10.17487/RFC8174, May 2017.
+- [SP800-90A] Barker, E. and J. Kelsey, "Recommendation for Random Number Generation Using
+  Deterministic Random Bit Generators", NIST Special Publication 800-90A Revision 1,
+  DOI 10.6028/NIST.SP.800-90Ar1, June 2015.
+
+### 14.2. Informative References
+
+- [BEARSSL] BearSSL, "BearSSL API Overview", section Context Structures,
+  <https://bearssl.org/api1.html>.
+- [BEARSSL-API] BearSSL, API reference, `bearssl_ssl.h`, `br_ssl_engine_inject_entropy`,
+  <https://bearssl.org/apidoc/bearssl__ssl_8h.html>.
+- [DBUS] "D-Bus Specification", section Introspection Data Format,
+  <https://dbus.freedesktop.org/doc/dbus-specification.html>.
+- [LIBDBUS] D-Bus low-level public API, DBusConnection: `dbus_connection_set_watch_functions`,
+  `dbus_connection_set_timeout_functions`, `dbus_connection_dispatch`,
+  <https://dbus.freedesktop.org/doc/api/html/group__DBusConnection.html>.
+- [QUINN] quinn-proto, `Connection`,
+  <https://docs.rs/quinn-proto/latest/quinn_proto/struct.Connection.html>.
+- [RFC9000] Iyengar, J., Ed. and M. Thomson, Ed., "QUIC: A UDP-Based Multiplexed and Secure
+  Transport", RFC 9000, DOI 10.17487/RFC9000, May 2021, Section 4.
+- [SANSIO] "Writing I/O-Free (Sans-I/O) Protocol Implementations",
+  <https://sans-io.readthedocs.io/how-to-sans-io.html>.
+- [VKREG] Khronos Group, Vulkan-Docs, README of the registry directory `xml`,
+  <https://github.com/KhronosGroup/Vulkan-Docs/blob/main/xml/README.adoc>.
+
+## Appendix A. Reference (normative)
+
+This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.py`; the header
+`include/cpb.h` is built from the same file and carries the same descriptions.
+
+<!-- BEGIN REFERENCE: built from api.toml by .github/scripts/check_api.py -->
+
+### A.1. Functions
+
+| Function | Part | Threads | What it does |
+| --- | --- | --- | --- |
+| `cpb_api_version` | Common definitions | any | The version of the interface the library was built with: the major version shifted by CPB_API_VERSION_MAJOR_SHIFT, the minor version shifted by CPB_API_VERSION_MINOR_SHIFT, and the patch number, combined; CPB_API_VERSION is the same value for the header. An application compares the major version with CPB_API_VERSION_MAJOR at start. |
+| `cpb_build_features` | Common definitions | any | The parts of the interface this build of the library has, as a set of cpb_build_feature bits. A function of a part left out returns CPB_STATUS_NOT_BUILT. |
+| `cpb_get_suite_lengths` | Common definitions | any | Copies the lengths of a cipher suite this build supports; CPB_STATUS_UNSUPPORTED_CIPHER_SUITE for another. |
+| `cpb_status_class` | Common definitions | any | What the application can do about a status. The class of a status never changes within a major version of the interface. |
+| `cpb_status_text` | Common definitions | any | A short polite message for a status, as static English text, for people. |
+| `cpb_describe_log_record` | Common definitions | any | Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code. |
+| `cpb_core_memory_size` | The CPB logical device | one | Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. |
+| `cpb_core_init` | The CPB logical device | one | Makes a core in the given memory. The core holds nothing of a group yet; the application loads its records and starts a session. |
+| `cpb_core_set_diagnostics_mode` | The CPB logical device | one | Chooses how much of the cause an error description shows. The default follows the build of the library; this call is the one way to override it, at any time. |
+| `cpb_core_add_entropy` | The CPB logical device | one | Gives the core random bytes from the platform's source. The core mixes them into its deterministic random bit generator (HMAC_DRBG, NIST SP 800-90A); it makes no key before it has CPB_MIN_ENTROPY_LENGTH bytes. May be called again at any time to add more. |
+| `cpb_core_load_record` | The CPB logical device | one | Gives back one part of a record the core asked to store before. Called after init and before cpb_core_start_session, once for every record the application holds, parts in order. |
+| `cpb_core_generate_device_key` | The CPB logical device | one | Makes the key pair of the device for a cipher suite and queues it as a record. For a device whose key is in the core and that has none yet. |
+| `cpb_core_set_external_device_key` | The CPB logical device | one | Gives the public key of a device key held outside the core (CPB_KEY_EXTERNAL). |
+| `cpb_core_get_device_key` | The CPB logical device | one | Copies the public key of the device, for the group owner at the creation of a group (format 11.1). |
+| `cpb_core_bind_group` | The CPB logical device | one | Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device that hosts the first group state (assumption 9). The core then waits for the full group state from the tool. |
+| `cpb_core_start_session` | The CPB logical device | one | Ends the current session, if any, and begins a new one: raises the boot count, queues it as a record, and announces the session once the application confirms the record. Called at every start, and when the application ends a session early. |
+| `cpb_core_set_session_lifetime` | The CPB logical device | one | Shortens the session lifetime below the maximum of the group state (goal 8). The lower of the two holds. |
+| `cpb_core_receive` | The CPB logical device | one | Gives the core one part of a bus message that the transport delivered whole (format 12). A message the application holds whole is one part with offset 0. A long one, such as a group closure, may come in parts in order; the core reads it as a stream (format 13.3). |
+| `cpb_core_handle_timeout` | The CPB logical device | one | Tells the core the time, when the deadline it gave has come: a session lifetime ends, a bootstrapping code closes. |
+| `cpb_core_poll_deadline` | The CPB logical device | one | Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. |
+| `cpb_core_poll_transmit` | The CPB logical device | one | Gives the next part of a message to send, or CPB_STATUS_EMPTY. A message that waits for a record to be confirmed is not given before the confirmation. |
+| `cpb_core_poll_store` | The CPB logical device | one | Gives the next part of a record to write, or a record to delete, or CPB_STATUS_EMPTY. |
+| `cpb_core_confirm_store` | The CPB logical device | one | Tells the core that a record is in nonvolatile memory, or that writing it failed. Only then does the core send what depends on it (assumptions 4, 5 and 6). |
+| `cpb_core_poll_event` | The CPB logical device | one | Gives the next event for the application, or CPB_STATUS_EMPTY. |
+| `cpb_core_poll_log` | The CPB logical device | one | Gives the next log record, or CPB_STATUS_EMPTY. |
+| `cpb_core_last_error` | The CPB logical device | one | Copies the log record of the last call that failed, for the application to show with cpb_describe_log_record; CPB_STATUS_EMPTY if none failed. |
+| `cpb_core_poll_signature_request` | The CPB logical device | one | Gives the next content to sign with a device key held outside the core, or CPB_STATUS_EMPTY. |
+| `cpb_core_supply_signature` | The CPB logical device | one | Gives the signature for a request; the message that waits for it is then queued. |
+| `cpb_core_cancel_signature_request` | The CPB logical device | one | Tells the core that the signature for a request will not come, for example because the person cancelled the dialog of the platform. The core drops the message that waited for it and queues a log record with CPB_STATUS_SIGNATURE_CANCELLED; a session that waited for its announcement stays unannounced until cpb_core_start_session. |
+| `cpb_core_get_state` | The CPB logical device | one | Copies the snapshot of what the core holds: role, epoch, numbers, readiness, and its state_version, the number of the last event it includes. |
+| `cpb_core_get_peer` | The CPB logical device | one | Copies what the core holds about one device whose session it holds, by position from 0 to peer_count - 1 of cpb_core_state. |
+| `cpb_core_get_peer_address` | The CPB logical device | one | Copies one transport address from which the core accepted a message of a device, most recent first, and when. A device keeps one session over every address; the application chooses which to send on. |
+| `cpb_core_open_transfer` | The CPB logical device | one | Begins a transfer to a receiver with a setup packet that states its length and application protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is ready and not suspended. |
+| `cpb_core_send_data` | The CPB logical device | one | Sends one data packet of a transfer the core opened. The application chooses the packet number, so it can send a lost packet again; the core refuses a number beyond the declared length and anything after the packet marked last. When its queue is full it returns CPB_STATUS_BLOCKED and later reports CPB_EVENT_TRANSFER_WRITABLE. |
+| `cpb_core_set_receive_limit` | The CPB logical device | one | Sets how many data packets the core accepts in a transfer of one application protocol (goal 4). The limit of a transfer is fixed when its setup packet is accepted. |
+| `cpb_core_forget_transfers` | The CPB logical device | one | Raises the threshold of transfer numbers of one sender and drops its transfers at or below it (goal 4). |
+| `cpb_core_forget_packets` | The CPB logical device | one | Raises the threshold of packet numbers of one received transfer and drops what it remembers at or below it (goal 4). |
+| `cpb_core_suspend_member` | The CPB logical device | one | Host: suspends another group member's outgoing transfers, certifies the group state anew and sends it (goal 9). |
+| `cpb_core_cancel_suspension` | The CPB logical device | one | Host: cancels a suspension, certifies the group state anew and sends it (goal 9). |
+| `cpb_core_certify_group_state` | The CPB logical device | one | Host: certifies the group state it holds again, with the suspensions in force, under the next host number, and sends it to the sessions it holds (format 6.7, 9.6). |
+| `cpb_core_issue_bootstrapping_code` | The CPB logical device | one | Host: makes a bootstrapping code for one new device, optionally naming its key, valid for a limited time, and writes it for the application to carry to the new device outside the bus (format 8.1). |
+| `cpb_core_accept_bootstrapping_code` | The CPB logical device | one | Host: takes a bootstrapping code that a new device issued and that reached the host outside the bus, and keeps it open for a limited time (format 8.1). |
+| `cpb_core_issue_device_bootstrapping_code` | The CPB logical device | one | New device: makes a bootstrapping code that names this device, for the application to carry to the host outside the bus (format 8.1). |
+| `cpb_core_start_bootstrapping` | The CPB logical device | one | New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). The proposed display name goes to the host in the bootstrap acknowledgement. |
+| `cpb_tool_memory_size` | The group owner's tool | one | Computes the memory a tool with this configuration needs. |
+| `cpb_tool_init` | The group owner's tool | one | Makes a tool in the given memory. |
+| `cpb_tool_set_diagnostics_mode` | The group owner's tool | one | As cpb_core_set_diagnostics_mode, for the tool. |
+| `cpb_tool_add_entropy` | The group owner's tool | one | As cpb_core_add_entropy, for the tool. |
+| `cpb_tool_load_record` | The group owner's tool | one | As cpb_core_load_record, for the tool. Owner key updates (CPB_RECORD_TOOL_OWNER_KEY_UPDATE) are not loaded at start; the application gives them only to build a group closure. |
+| `cpb_tool_set_next_external_owner_key` | The group owner's tool | one | For an owner key held outside the library (CPB_KEY_EXTERNAL): gives the public key of the owner key that cpb_tool_create_group or cpb_tool_update_owner_key then uses instead of making one. |
+| `cpb_tool_poll_signature_request` | The group owner's tool | one | As cpb_core_poll_signature_request, for an owner key held outside the library. |
+| `cpb_tool_supply_signature` | The group owner's tool | one | As cpb_core_supply_signature, for the tool. |
+| `cpb_tool_cancel_signature_request` | The group owner's tool | one | As cpb_core_cancel_signature_request, for the tool: the approval or update that waited for the signature is not made. |
+| `cpb_tool_create_group` | The group owner's tool | one | Creates the group: makes the owner key of epoch 0, or takes the external one, and takes the public key of the device that will host the first group state, which reached the group owner outside the bus (assumption 9). The first group state is then a draft that names that device as host. |
+| `cpb_tool_get_group` | The group owner's tool | one | Copies the cipher suite and the Group, for the application to carry to the first host outside the bus (cpb_core_bind_group). |
+| `cpb_tool_draft_begin` | The group owner's tool | one | Begins a draft of a group state from the current one: the same lines, host, permissions, display names and session lifetime. |
+| `cpb_tool_draft_add_member` | The group owner's tool | one | Adds a line for a device, with its display name, after the last line. Devices added one after another stand in adjacent lines, so a role is a range of lines. |
+| `cpb_tool_draft_remove_member` | The group owner's tool | one | Removes the line of a device, with every permission to it and from it. The lines after it move up by one. |
+| `cpb_tool_draft_find_member` | The group owner's tool | one | Gives the line index of a device in the draft. |
+| `cpb_tool_draft_set_permissions` | The group owner's tool | one | Allows or forbids one sender to send transfers to a range of receivers, given by the first line and the number of lines (goal 7). The format writes each set in its shortest form. |
+| `cpb_tool_draft_set_host` | The group owner's tool | one | Names the host of the draft (goal 10: any group member can be made the host). |
+| `cpb_tool_draft_set_session_lifetime` | The group owner's tool | one | Sets the maximum session lifetime of the group (goal 8). |
+| `cpb_tool_draft_set_group_name` | The group owner's tool | one | Sets the display name of the group (goal 2). |
+| `cpb_tool_approve_draft` | The group owner's tool | one | Approves the draft: signs it under the next group state number of the epoch, queues it as a record, and once the record is confirmed seals it to the session of the host, or of the device it names as host of an alternate group state (format 11). |
+| `cpb_tool_update_owner_key` | The group owner's tool | one | Moves the group to a new owner key: makes the key, or takes the external one, signs the owner key update record with the old key and the confirmation with the new one, approves the first group state of the new epoch with the same host and lines, and sends them to the host (goal 10, format 6.5). |
+| `cpb_tool_approve_group_closure` | The group owner's tool | one | Approves group closure in the current epoch and queues the approval as a record. It may be approved in advance and published later (goal 10). |
+| `cpb_tool_begin_group_closure` | The group owner's tool | one | Begins to build the group closure from the approval. The application then gives every owner key update from epoch 0 in order with cpb_tool_add_closure_link. |
+| `cpb_tool_add_closure_link` | The group owner's tool | one | Gives the next owner key update for the group closure, as the record the tool asked to store. The tool checks it against its own hash and its signatures. |
+| `cpb_tool_finish_group_closure` | The group owner's tool | one | Ends the group closure and queues it for transmission to all devices; anyone may deliver it (goal 10). |
+| `cpb_tool_request_admission_requests` | The group owner's tool | one | Asks the host for the admission requests it holds, with an owner request authorization bound to the request (format 11.3). |
+| `cpb_tool_receive` | The group owner's tool | one | Gives the tool a message: a session announcement of the host, to which it seals its requests (format 11.1), or a host response (format 11.4). |
+| `cpb_tool_poll_transmit` | The group owner's tool | one | As cpb_core_poll_transmit, for the tool. |
+| `cpb_tool_poll_store` | The group owner's tool | one | As cpb_core_poll_store, for the tool. |
+| `cpb_tool_confirm_store` | The group owner's tool | one | As cpb_core_confirm_store, for the tool. The tool sends nothing it approved before the record of its number is confirmed (assumption 1: the group owner does not forget the last group state number). |
+| `cpb_tool_poll_event` | The group owner's tool | one | Gives the next event of the tool, or CPB_STATUS_EMPTY. |
+| `cpb_tool_poll_log` | The group owner's tool | one | As cpb_core_poll_log, for the tool. |
+| `cpb_tool_last_error` | The group owner's tool | one | As cpb_core_last_error, for the tool. |
+
+### A.2. Events of the Core
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `CPB_EVENT_SESSION_STARTED` | 0 | A new session began and was announced; transfers of the previous session ended. |
+| `CPB_EVENT_READY` | 1 | The core holds a certified group state in this session and may send transfers (goal 9). |
+| `CPB_EVENT_GROUP_STATE_ACCEPTED` | 2 | The core accepted a newer group state: number, epoch, role, own display name and the group's display name. |
+| `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update (goal 10). |
+| `CPB_EVENT_PEER_SESSION_STARTED` | 4 | A session of a device linked by a permission, or of the host, is now held; transfers with it can begin. |
+| `CPB_EVENT_PEER_DISPLAY_NAME` | 5 | The display name of a device the core exchanges packets with, checked against the hash in its line. |
+| `CPB_EVENT_TRANSFER_OPENED` | 6 | A setup packet was accepted: sender, transfer number, length and application protocol (goal 3). |
+| `CPB_EVENT_PACKET_ACCEPTED` | 7 | A data packet was accepted: packet number, end-of-transfer flag and payload (goal 3). |
+| `CPB_EVENT_TRANSFER_ENDED` | 8 | A transfer ended before its last packet; the application starts it again (goal 3). |
+| `CPB_EVENT_SUSPENSION_CHANGED` | 9 | A certified group state suspended or released a group member, this device included (goal 9). |
+| `CPB_EVENT_COPIED_KEY_EVIDENCE` | 10 | The core took evidence that another device's key is copied (goal 8). |
+| `CPB_EVENT_STOPPED` | 11 | The core takes no further step in this group; the reason says why (goals 8 and 10). |
+| `CPB_EVENT_KEY_DROPPED` | 12 | A packet key reached its limit of failed packets and was dropped (format 9.10). |
+| `CPB_EVENT_BOOTSTRAPPED` | 13 | New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2). |
+| `CPB_EVENT_ADMISSION_REQUEST_HELD` | 14 | Host: a new device was bootstrapped and its admission request waits for the tool (format 8.5). |
+| `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code was used or its time limit passed (format 8.1). |
+| `CPB_EVENT_HOST_NEEDS_MEMORY` | 16 | A group state names this device as host, and its limits cannot hold the group; the core stays a group member of the earlier group state. |
+| `CPB_EVENT_TRANSFER_WRITABLE` | 17 | The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC). |
+
+### A.3. Events of the Tool
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `CPB_TOOL_EVENT_GROUP_STATE_APPROVED` | 0 | The draft was approved and signed; its owner request waits for the host's session. |
+| `CPB_TOOL_EVENT_EPOCH_STARTED` | 1 | An owner key update was approved and confirmed; a new epoch began. |
+| `CPB_TOOL_EVENT_REQUEST_ANSWERED` | 2 | The host answered an owner request (format 11.4). |
+| `CPB_TOOL_EVENT_ADMISSION_REQUEST` | 3 | The host gave the tool a device it bootstrapped (format 8.5). |
+| `CPB_TOOL_EVENT_GROUP_CLOSURE_READY` | 4 | The group closure is built and queued for transmission to all devices. |
+
+### A.4. Records
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `CPB_RECORD_DEVICE_KEY` | 1 | The private and public key of the device (assumption 3). |
+| `CPB_RECORD_BOOT_COUNT` | 2 | The boot count; written before the session is announced (assumption 4, format 7.3). |
+| `CPB_RECORD_GROUP` | 3 | The cipher suite and the Group (owner key and epoch) the device holds (format 13.3). |
+| `CPB_RECORD_GROUP_STATE` | 4 | The signed group state last accepted (assumptions 5 and 6). |
+| `CPB_RECORD_OWN_LINE` | 5 | The device's own line of that group state, with its display name and salt. |
+| `CPB_RECORD_HOST_LINE` | 6 | The line of the host of that group state. |
+| `CPB_RECORD_CERTIFIED_STATE_NUMBER` | 7 | The host number of the last certified group state accepted in that group state (goal 9). |
+| `CPB_RECORD_SHOWN_GROUP_STATE` | 8 | The number of the group state the device was shown in bootstrapping (goal 2). |
+| `CPB_RECORD_COPIED_KEY_EVIDENCE` | 9 | Copied key evidence about one device, held until it is passed to the host; the host keeps it while the device is in the group (goal 8). The index is the slot. |
+| `CPB_RECORD_COPIED_KEY_REFERENCE` | 10 | The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The index is the slot. |
+| `CPB_RECORD_UPDATE_UNAVAILABLE` | 11 | That the device took an update unavailable packet (assumption 5, format 9.8). |
+| `CPB_RECORD_GROUP_CLOSURE` | 12 | The group closure approval the device took (goal 10). |
+| `CPB_RECORD_FULL_GROUP_STATE` | 13 | Host: the full group state it hosts (format 6.4). |
+| `CPB_RECORD_ALTERNATE_GROUP_STATE` | 14 | A device named as host of an alternate group state: that full group state (format 6.1). |
+| `CPB_RECORD_CERTIFIED_GROUP_STATE` | 15 | Host: its last certified group state with its suspensions, written before it is sent (assumption 5). |
+| `CPB_RECORD_OWNER_KEY_UPDATE` | 16 | Host: one owner key update it keeps; the index is the epoch it leaves (format 13.3). |
+| `CPB_RECORD_OLDEST_KEPT_EPOCH` | 17 | Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3). |
+| `CPB_RECORD_HOSTED_GROUP` | 18 | Host: the Group of an epoch in which it has been the host; the index is the epoch (format 13.3). |
+| `CPB_RECORD_ADMISSION_REQUEST` | 19 | Host: an admission request it holds for the tool; the index is the slot (format 8.5). |
+| `CPB_RECORD_OWNER_KEY` | 20 | Tool: the private owner key of the current epoch (goals, System Components). |
+| `CPB_RECORD_TOOL_GROUP` | 21 | Tool: the cipher suite, the Group and the last group state number it approved (assumption 1). |
+| `CPB_RECORD_TOOL_GROUP_STATE` | 22 | Tool: the full group state it last approved, and the alternate one; the index is 0 for the current and 1 for the alternate group state. |
+| `CPB_RECORD_TOOL_OWNER_KEY_UPDATE` | 23 | Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from epoch 0 for the group closure, checked by its own hash. |
+| `CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH` | 24 | Tool: the hash with which it checks the owner key updates it gets back from the application. |
+| `CPB_RECORD_TOOL_GROUP_CLOSURE_APPROVAL` | 25 | Tool: a group closure approved in advance (goal 10). |
+
+### A.5. Status Codes
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `CPB_STATUS_OK` | 0 | Done. |
+| `CPB_STATUS_EMPTY` | 1 | A poll function has nothing to give now. Not an error. |
+| `CPB_STATUS_DISCARDED` | 2 | The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an error of the caller: the log record names the check that failed. |
+| `CPB_STATUS_INVALID_ARGUMENT` | 3 | An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version. |
+| `CPB_STATUS_BUFFER_TOO_SMALL` | 4 | An output buffer is too small; the length it needs is returned. |
+| `CPB_STATUS_MEMORY_TOO_SMALL` | 5 | The memory given to init is smaller than the size the memory_size function returned for the same configuration. |
+| `CPB_STATUS_MISALIGNED_MEMORY` | 6 | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |
+| `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` | 7 | The cipher suite is not one the library or the configuration supports (format 4.7). |
+| `CPB_STATUS_NEEDS_ENTROPY` | 8 | The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value. |
+| `CPB_STATUS_WRONG_STATE` | 9 | The call does not fit the state of the core, for example a record loaded after the session started. |
+| `CPB_STATUS_NOT_PERMITTED` | 10 | The group state the core holds gives no permission for this action (goal 7). |
+| `CPB_STATUS_SUSPENDED` | 11 | The host has suspended the outgoing transfers of this device (goal 9). |
+| `CPB_STATUS_NOT_READY` | 12 | The device holds no certified group state in this session yet and sends no transfer (goal 9). |
+| `CPB_STATUS_NO_PEER_SESSION` | 13 | The core holds no session of the named device. |
+| `CPB_STATUS_TRANSFER_LIMIT` | 14 | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
+| `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | The core holds no such transfer: it never opened it, or the transfer ended (goal 3). |
+| `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | A number reached its largest value and does not wrap (format 13.2). |
+| `CPB_STATUS_CAPACITY` | 17 | A table of the core is full: the limits given to memory_size are reached. |
+| `CPB_STATUS_STOPPED` | 18 | The device takes no further step in this group: its own key is copied, the host could not bring it to the current epoch, or the group is closed (goals 8 and 10). |
+| `CPB_STATUS_NOT_HOST` | 19 | The call is for the host, and this device is not the host of the group state it holds. |
+| `CPB_STATUS_STORAGE_FAILED` | 20 | The application reported that it could not write a record; the core sends nothing that depends on it. |
+| `CPB_STATUS_INVALID_RECORD` | 21 | A record given to load_record is malformed or does not agree with the records loaded before it. |
+| `CPB_STATUS_INTERNAL` | 22 | A defect of the library. The log record holds the details; please report it. |
+| `CPB_STATUS_NOT_BUILT` | 23 | The library was built without the part this function belongs to, for example a build for devices that never host (cpb_build_features). |
+| `CPB_STATUS_SIGNATURE_CANCELLED` | 24 | The application cancelled a signature request; the message that waited for it is not sent. |
+| `CPB_STATUS_BLOCKED` | 25 | The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer. |
+
+### A.6. Checks
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `CPB_CHECK_NONE` | 0 | No rule of the specification; see the status. |
+| `CPB_CHECK_MAJOR_VERSION` | 1 | The major version differs from the core's own (format 3.2, 3.6). |
+| `CPB_CHECK_UNKNOWN_KIND` | 2 | A message kind or packet kind the core does not know (format 3.5). |
+| `CPB_CHECK_CIPHER_SUITE` | 3 | A cipher suite the core does not implement or the group does not use (format 3.5, 4.1). |
+| `CPB_CHECK_LENGTH` | 4 | The length field disagrees with the bytes delivered (format 3.5, 12). |
+| `CPB_CHECK_MALFORMED` | 5 | A malformed list, a value outside its field, or bytes beyond the last field (format 2.2, 3.3, 3.5). |
+| `CPB_CHECK_SIGNATURE` | 6 | A signature does not verify (format 3.4). |
+| `CPB_CHECK_DECAPSULATION` | 7 | Decap rejected an encapsulation (format 4.5). |
+| `CPB_CHECK_PACKET_KEY` | 8 | No key of the core opens the packet (format 9.3). |
+| `CPB_CHECK_PACKET_KIND_FOR_KEY` | 9 | The packet kind does not belong to the exchange or direction of its key (format 9.4). |
+| `CPB_CHECK_FAILED_AUTHENTICATION_LIMIT` | 10 | A key reached Nfail and was dropped (format 9.10). |
+| `CPB_CHECK_ADDRESSEE` | 11 | An addressed message names another session or device (format 7.2, 8.3). |
+| `CPB_CHECK_PERMISSION` | 12 | The group state gives the sender no permission (goal 7). |
+| `CPB_CHECK_SUSPENSION` | 13 | The sender is suspended (goal 9). |
+| `CPB_CHECK_CERTIFIED_STATE_FIRST` | 14 | No certified group state yet in this session, and the sender is not the host (goal 9). |
+| `CPB_CHECK_SESSION` | 15 | The packet is for another session of the receiver, or from a session of the sender older than the one held (goal 7). |
+| `CPB_CHECK_GROUP_STATE_NUMBER` | 16 | The packet was made under another group state, or a group state or certified group state is older than the one held (goals 2, 9). |
+| `CPB_CHECK_CONFLICTING_GROUP_STATE` | 17 | A group state differs from one accepted under the same number (goal 2). |
+| `CPB_CHECK_EPOCH` | 18 | A message of another epoch than the one the core can take (goal 10, format 6.5). |
+| `CPB_CHECK_THRESHOLD` | 19 | A transfer or packet number at or below a threshold of the receiver (goal 4). |
+| `CPB_CHECK_TRANSFER_LENGTH` | 20 | A packet beyond the transfer length or the receiver's limit (goal 4). |
+| `CPB_CHECK_ONCE` | 21 | A packet taken before (goal 7, format 9.12). |
+| `CPB_CHECK_COPIED_KEY` | 22 | The device holds evidence or a reference that the sender's key is copied (goal 8). |
+| `CPB_CHECK_GROUP_CLOSED` | 23 | The core holds the group closure and takes nothing further (goal 10). |
+| `CPB_CHECK_STOPPED` | 24 | The core takes no step in its group (goals 8, 10; format 9.8). |
+| `CPB_CHECK_INCLUSION_PROOF` | 25 | A line does not lead to the signed root (format 6.2). |
+| `CPB_CHECK_LINE_NOT_HELD` | 26 | A message about a device whose line the core does not hold (format 7.1, 7.3). |
+| `CPB_CHECK_BOOTSTRAPPING_CODE` | 27 | A wrong binder, an unknown or closed bootstrapping code, or a key the code does not name (format 8.2, 8.3). |
+| `CPB_CHECK_HOST` | 28 | A message that only the host of the group state may make came from another device (format 9.6, 9.8). |
+| `CPB_CHECK_OWNER_REQUEST` | 29 | An owner request that fails to open, is malformed, or carries an authorization that does not verify (format 11.3). |
+| `CPB_CHECK_CAPACITY` | 30 | A table of the core is full (outside the bus: goals, Outside the Bus). |
+
+### A.7. Constants
+
+| Name | Value | Format | Meaning |
+| --- | --- | --- | --- |
+| `CPB_API_VERSION_MAJOR` | 0 | interface | Major version of this interface. A change of the major version may break source and binary compatibility. |
+| `CPB_API_VERSION_MINOR` | 1 | interface | Minor version of this interface. A later minor version only adds functions, enumeration values and structure fields at the end. |
+| `CPB_API_VERSION_PATCH` | 0 | interface | Patch number of this interface. It changes no declaration. |
+| `CPB_API_VERSION_MAJOR_SHIFT` | 16 | interface | Bit position of the major version in the value cpb_api_version returns. |
+| `CPB_API_VERSION_MINOR_SHIFT` | 8 | interface | Bit position of the minor version in the value cpb_api_version returns; the patch number is in the bits below it. |
+| `CPB_SPECIFICATION_MAJOR_VERSION` | 1 | `major` | The major specification version that the core speaks (format 3.2). |
+| `CPB_SPECIFICATION_MINOR_VERSION` | 0 | `minor` | The minor specification version that the core speaks (format 3.2). |
+| `CPB_SALT_LENGTH` | 32 | `Nsalt` | Length in bytes of the salt of display names (format 2.4, Nsalt). |
+| `CPB_CODE_SECRET_LENGTH` | 32 | `Ncode` | Length in bytes of the secret of a bootstrapping code (format 2.4, Ncode). |
+| `CPB_KEY_POINTER_LENGTH` | 8 | `Nkp` | Length in bytes of a key pointer (format 2.4, Nkp). |
+| `CPB_MAX_MEMBERS` | 65535 | `max_members` | The most lines of a group state, and so the most group members (format 2.4). |
+| `CPB_MAX_EPOCH` | 65535 | `max_epoch` | The greatest epoch number (format 2.4). |
+| `CPB_CLOSURE_STATE_NUMBER` | 4294967295 | `closure_state_number` | The group state number of a group closure (format 2.4). |
+| `CPB_MAX_LINE_LIST_ENTRIES` | 4096 | `max_line_list_entries` | The most line indexes in the list form of a line set (format 2.4). |
+| `CPB_MAX_PATH_HASHES` | 16 | `max_path_hashes` | The most hashes in the path of an inclusion proof (format 2.4). |
+| `CPB_MAX_DISPLAY_NAME_LENGTH` | 255 | `max_display_name_length` | The longest display name in bytes (format 2.4). |
+| `CPB_MAX_PAYLOAD_LENGTH` | 1024 | `max_payload_length` | The longest payload of a data packet in bytes (format 2.4). |
+| `CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES` | 255 | `default_kept_owner_key_updates` | The default number of owner key updates a host keeps (format 13.3). |
+| `CPB_MAX_DEVICE_PUBLIC_KEY_LENGTH` | 1312 | `Nkd` | The longest public key of a device among the registered cipher suites (format 4.2, Nkd). |
+| `CPB_MAX_DEVICE_SIGNATURE_LENGTH` | 2420 | `Nsd` | The longest signature of a device among the registered cipher suites (format 4.2, Nsd). |
+| `CPB_MAX_OWNER_PUBLIC_KEY_LENGTH` | 65 | `Nko` | The longest public owner key among the registered cipher suites (format 4.2, Nko). |
+| `CPB_MAX_HASH_LENGTH` | 32 | `Nh` | The longest hash output among the registered cipher suites (format 4.2, Nh): the length of a key reference, a session reference and a code number. |
+| `CPB_MAX_TRANSPORT_ADDRESS_LENGTH` | 64 | interface | The longest transport address the core keeps, in bytes. The core does not read it; it hands it back with the messages it sends. |
+| `CPB_MIN_ENTROPY_LENGTH` | 32 | interface | Bytes of entropy the core needs before it makes a key: the 256-bit security strength of HMAC_DRBG with SHA-256 (NIST SP 800-90A Rev. 1, 10.1). |
+| `CPB_MEMORY_ALIGNMENT` | 16 | interface | Alignment in bytes of the memory the application gives to a core or a tool. |
+| `CPB_MILLISECONDS_PER_SECOND` | 1000 | interface | Milliseconds in one second, to compare a time of the interface with a lifetime of the format. |
+| `CPB_ENUM_MAX_VALUE` | 2147483647 | interface | The largest value of every enumeration, so that every enumeration is 32 bits wide in every C compiler. |
+
+### A.8. Traceability
+
+| Rows | Count | Source |
+| --- | --- | --- |
+| `[[bus_step]]` | 30 | steps of the honest parties of models/bus/bus.pyv |
+| `[[bus_step_outside]]` | 9 | steps of the attacker of models/bus/bus.pyv |
+| `[[keys_rule]]` | 42 | rules of the honest parties of models/keys/keys.spthy |
+| `[[keys_rule_outside]]` | 6 | rules of the attacker of models/keys/keys.spthy |
+| `[[message_kind]]` | 23 | message kinds, format 16.1 |
+| `[[packet_kind]]` | 8 | packet kinds, format 16.2 |
+| `[[message_route]]` | 12 | rows of the table of format 1.3 |
+| `[[packet_route]]` | 6 | rows of the table of format 9.4 |
+| `[[goal]]` | 30 | sentences of goals.md |
+| `[[format_rule]]` | 8 | rules of format.md |
+| `[[interface_rule]]` | 10 | rules of the C interface, api.md |
+
+<!-- END REFERENCE -->

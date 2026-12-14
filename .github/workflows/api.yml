@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks docs/spec/api.toml (names, types, values of the message format, traceability) and that
+# include/cpb.h, its compilation test and the reference appendix of docs/spec/api.md are the files
+# built from it, byte for byte; then compiles the header with GCC and Clang.
+
+name: api
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: api
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the interface checker
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_api.py'
+      - name: Check the interface description and the files built from it
+        run: python3 .github/scripts/check_api.py
+      - name: Compile the header with every compiler of the runner
+        run: sh .github/scripts/compile_header.sh

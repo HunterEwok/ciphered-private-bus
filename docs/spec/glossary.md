@@ -33,8 +33,8 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Permission.** A grant from the group owner that allows a group member to send transfers to a specific receiver. A permission is one-way. The host has permission to send to every group member. (USB: none; D-Bus: approx. security policy)
 - **Receiver.** The group member that the sender names in the transfer. (USB: approx. sink; D-Bus: approx. destination)
 - **Sender.** The group member that begins a transfer with a setup packet. (USB: approx. source; D-Bus: approx. sender)
-- **Session.** The operation of a group member from one startup or owner key update to the next.
-- **Session announcement.** A message from a group member about its new session.
+- **Session.** The operation of a device from one startup or owner key update to the next.
+- **Session announcement.** A message from a device about its new session.
 - **Session key pair.** A key pair that a device generates for one session and keeps only in volatile memory.
 - **Session lifetime.** The maximum duration of operation within a single session.
 - **Setup packet.** The first packet of a transfer, in which the sender tells the receiver the maximum transfer length in packets and the application protocol number. (USB: approx. Setup stage; TLS: approx. handshake)

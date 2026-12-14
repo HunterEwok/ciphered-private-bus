@@ -144,7 +144,7 @@ Two session announcements from the same device with the same boot count but diff
 
 ### 9. Suspension
 
-Without involving the group owner, the host can suspend a group member's outgoing transfers and cancel the suspension. A new group state approved by the group owner starts with no suspensions. The host adds no permissions.
+Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension. A new group state approved by the group owner starts with no suspensions. The host adds no permissions.
 
 The host records suspensions in the group state it certifies. A group member does not accept the same group state with a lower host number than that of the last one it accepted.
 
@@ -160,7 +160,7 @@ The group owner can move the group to a new owner key through an owner key updat
 
 Everything the group owner approves states the epoch number, and a group member accepts only what was approved in its epoch. A group member accepts an owner key update only into the epoch whose number is one greater than its own. There is no return to an earlier epoch, even when a former key becomes the owner key again. A group member that was absent passes through the epochs it missed in order, however many there were. The number of epochs in a group is finite. Once it runs out of epoch numbers, its owner key no longer changes.
 
-The group owner can close the group and may approve group closure in advance. Group closure is the final group state, after which a group member accepts no further group states or packets. Anyone can deliver group closure: a group member checks only that the group owner approved it.
+The group owner can close the group and may approve group closure in advance. Group closure is the final group state, after which a group member accepts no further group states or packets. Group closure contains the records of all owner key updates. Anyone can deliver group closure: a group member passes through the epochs it missed using these records and checks only that the group owner approved the closure.
 
 *RFC 6781: 4.2.4 (standby key signed in advance); RFC 9147: 2 and 4.2 (an epoch is one set of keys, and its number grows with each change of keys), 4.2.1 (the epoch number does not wrap).*
 

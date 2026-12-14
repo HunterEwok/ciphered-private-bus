@@ -70,7 +70,7 @@ of them (Section 9).
 
 | From | To | Messages | Protection |
 | --- | --- | --- | --- |
-| group owner's tool | host; device named as host of an alternate group state | OwnerRequest with FullGroupState, owner key update record and confirmation, GroupClosure (Section 11) | owner signatures; sealed to the recipient's session (HPKE) |
+| group owner's tool | host; device named as host of an alternate group state | OwnerRequest with FullGroupState, owner key update record and confirmation, GroupClosure, OwnerRequestAuthorization (Section 11) | owner signatures; sealed to the recipient's session (HPKE) |
 | host | group owner's tool | HostResponse with AdmissionRequest values (Sections 8.5, 11.4) | host signature; sealed with a key exported from the request |
 | any device | other devices | SessionAnnouncement, AddressedSessionAnnouncement, CopiedKeyEvidence (Section 7) | device signatures; in the clear |
 | anyone | any group member | GroupClosure (Section 6.6) | owner signature; in the clear |
@@ -151,6 +151,7 @@ enum {
     owner_request(0x13),
     host_response(0x14),
     group_closure_approval(0x15),
+    owner_request_authorization(0x16),
     (255)
 } MessageKind;
 
@@ -1020,7 +1021,8 @@ struct {
 Sent by the host to one session of a group member in an earlier epoch when the host no longer holds
 the owner key updates from that epoch on (Section 13.3). It has no other content: the kind alone
 tells the receiver that the host cannot bring it to the current epoch. The packet is 19 + 1 + 16 =
-36 bytes.
+36 bytes. A group member takes it only from the session of the host of the group state it holds,
+and discards it under the key of any other session.
 
 ### 9.9. Bootstrap Packets
 
@@ -1166,7 +1168,7 @@ itself, in the manner of Oblivious HTTP ([RFC9458], Sections 4.3 and 4.4) over H
 
 | From | To | Content |
 | --- | --- | --- |
-| tool | host, including the host of the first group state of the group | FullGroupState for each new group state; for an owner key update, the OwnerKeyUpdateRecord, the OwnerKeyUpdateConfirmation and the FullGroupState of the first group state of the new epoch; GroupClosure; or nothing, to ask for admission requests |
+| tool | host, including the host of the first group state of the group | FullGroupState for each new group state; for an owner key update, the OwnerKeyUpdateRecord, the OwnerKeyUpdateConfirmation and the FullGroupState of the first group state of the new epoch; GroupClosure; an OwnerRequestAuthorization, to ask for admission requests |
 | tool | device named as host of an alternate group state | FullGroupState of the alternate group state |
 | host or that device | tool | AdmissionRequest values the host holds (none from a device that is not the host) |
 
@@ -1204,7 +1206,9 @@ identifiers ([RFC9180], Section 7):
 
 X-Wing defines its use as an HPKE KEM in [XWING], Section 5.6, and asks for the value 0x647A in
 Section 7. X-Wing has no authenticated mode, and none is used: the request is authenticated by the
-owner signatures inside it.
+owner signatures inside it, those of the messages it carries and, in a request for admission
+requests, that of the OwnerRequestAuthorization, which binds the signature to the request
+(Section 11.3).
 
 ### 11.3. Owner Request
 
@@ -1228,6 +1232,14 @@ struct {
 struct {
     opaque messages<0..2^32-1>;         /* whole messages, in order */
 } OwnerRequestContent;
+
+struct {
+    MessageHeader header;               /* kind = owner_request_authorization */
+    KeyRef recipient;
+    SessionRef recipient_session;
+    opaque request_ref[Nh];             /* RefHash("CPB owner request", enc) */
+    opaque owner_signature[Nso];        /* with the owner key of the group's current epoch */
+} OwnerRequestAuthorization;
 ```
 
 The tool seals `OwnerRequestContent`:
@@ -1241,8 +1253,23 @@ ciphertext  = sctxt.Seal(aad, OwnerRequestContent)
 
 The recipient opens it with `SetupBaseR(enc, skR, info)` and `rctxt.Open(aad, ciphertext)` and keeps
 `rctxt` for its response. `messages` holds whole FullGroupState, OwnerKeyUpdateRecord,
-OwnerKeyUpdateConfirmation and GroupClosure messages, each read by its own header; a message of
-another kind makes the request malformed. An empty list only asks for admission requests. Unlike
+OwnerKeyUpdateConfirmation, GroupClosure and OwnerRequestAuthorization messages, each read by its
+own header; a message of another kind, or more than one OwnerRequestAuthorization, makes the
+request malformed.
+
+The OwnerRequestAuthorization asks for the admission requests the recipient holds. The cipher suite
+and the group are not on the wire: they are in the signed `SignatureContent` (Section 3.4), and the
+recipient uses those of its own group. The tool computes `enc` first, signs the authorization over
+the recipient, its session and `request_ref`, and then seals the content that carries it. The
+recipient takes the authorization only if the signature verifies with the owner key of the epoch it
+holds and the three fields equal `recipient` and `recipient_session` of this OwnerRequest and
+`RefHash("CPB owner request", enc)` of its `enc`. A copied authorization therefore serves no other
+request, since another request has another `enc`, and a replayed request gets a response that only
+the holder of `sctxt` can open (Section 11.4). Each request of ACME is signed in the same way, a
+request that only reads included, and is bound to a one-time value ([RFC8555], Sections 6.2, 6.3
+and 6.5); here `enc` is that value.
+
+Unlike
 Oblivious HTTP, which seals with empty associated data, the clear part of the message is associated
 data, so a change to the version, the kind or the recipient fails to open. Like a packet, an OwnerRequest
 and a HostResponse have no tail.
@@ -1277,8 +1304,10 @@ ciphertext     = AEAD-Seal(key, nonce, aad, HostResponseContent)
 The tool finds its request by `request_ref`, derives the same values from its sending context
 `sctxt`, and opens the response. Only the holder of the recipient's session private key can derive
 the key, so an opened response comes from the recipient's session. The steps follow [RFC9458],
-Section 4.4, with the labels of Section 10.1 and with associated data as in Section 11.3. A device
-that is not the host answers with an empty list.
+Section 4.4, with the labels of Section 10.1 and with associated data as in Section 11.3. The host
+puts its admission requests into the response only when the request carries an
+OwnerRequestAuthorization that it takes (Section 11.3); to any other request it answers with an
+empty list. A device that is not the host answers with an empty list.
 
 ## 12. Transport Requirements
 
@@ -1306,7 +1335,7 @@ messages may be larger; Section 13.4 gives their sizes.
 | Field | Width | Range | Reason |
 | --- | --- | --- | --- |
 | `major_version`, `minor_version` | uint8 each | 0..255 | the major and minor numbers of the specification version (Glossary); one byte each, as D-Bus carries the major protocol version [DBUS]; the patch number changes no byte |
-| `kind`, `packet_kind` | uint8 | 21 and 7 values used | as `HandshakeType` in [RFC8446], Section 4, and the message type in D-Bus [DBUS]; new kinds come only with a major version |
+| `kind`, `packet_kind` | uint8 | 22 and 7 values used | as `HandshakeType` in [RFC8446], Section 4, and the message type in D-Bus [DBUS]; new kinds come only with a major version |
 | `length` | uint32 | up to 2^32 - 1 | 3 bytes (16 777 215) is less than the device keys alone of a full group state of 65 535 members in suite 0x0002 (Section 3.1) |
 | `cipher_suite` | uint16 | 0x0001, 0x0002, private 0xF000-0xFFFF | [RFC9420], Section 17.1 |
 | `application_protocol` | uint16 | private 0xF000-0xFFFF | one byte as the IP Protocol field ([RFC791], Section 3.1) gives 256 values for every project on the bus; CoAP content formats also use two bytes with a range for experiments ([RFC7252], Section 12.3) |
@@ -1430,6 +1459,8 @@ group members.
 | BootstrapDeviceAnnouncement | 333 | 4895 |
 | AdmissionRequest | 270 + n | 3856 + n |
 | OwnerRequest | 156 + the messages it carries | 1211 + the messages it carries |
+| OwnerRequestAuthorization | 167 | 16 327 |
+| OwnerRequest that asks only for admission requests | 323 | 17 538 |
 | HostResponse | 91 + the admission requests it carries | the same |
 | Setup packet | 50 | 50 |
 | Data packet | 49 + payload, at most 1073 | the same |
@@ -1469,7 +1500,9 @@ There are no reserved fields and no extension lists inside messages ([RFC9170], 
 - **Exchange with the group owner's tool.** Requests and responses are sealed to the recipient's
   session key pair (Section 11), so their secrecy ends with the session, as that of packets does.
   A request is not authenticated by the sealing, only by the owner signatures it carries, and the
-  recipient checks those as for any other copy of the messages. A response opens only with the
+  recipient checks those as for any other copy of the messages. The admission requests go only to
+  a request that carries an owner signature bound to that request (Section 11.3), so a party that
+  has seen the host's session announcement cannot obtain them. A response opens only with the
   context of its request, so it cannot be moved to another request.
 - **Display names.** The hash of the display names in the signed group state is salted, so the names
   cannot be found from the hash by trying candidates.
@@ -1589,6 +1622,7 @@ another ([RFC9420], Section 5.1.2).
 - [RFC7252] The Constrained Application Protocol (CoAP).
 - [RFC7959] Block-Wise Transfers in the Constrained Application Protocol (CoAP).
 - [RFC8200] Internet Protocol, Version 6 (IPv6) Specification.
+- [RFC8555] Automatic Certificate Management Environment (ACME).
 - [RFC9000] QUIC: A UDP-Based Multiplexed and Secure Transport.
 - [RFC9053] CBOR Object Signing and Encryption (COSE): Initial Algorithms.
 - [RFC9147] The Datagram Transport Layer Security (DTLS) Protocol Version 1.3.
@@ -1623,7 +1657,8 @@ another ([RFC9420], Section 5.1.2).
 | 0x13 | owner_request | sealed (HPKE) | tool to host, or to the host of an alternate group state |
 | 0x14 | host_response | sealed (key exported from the request) | back to the tool |
 | 0x15 | group_closure_approval | group owner | inside a GroupClosure |
-| 0x16-0xFF | not assigned | | |
+| 0x16 | owner_request_authorization | group owner | inside an OwnerRequest |
+| 0x17-0xFF | not assigned | | |
 
 ### A.2. Packet Kinds
 
@@ -1658,7 +1693,7 @@ Section 16.4, none yet; 0xF000-0xFFFF private use.
 | --- | --- |
 | "CPB packet key", "CPB packet iv", "CPB key pointer" | ExpandWithLabel, Section 10.2 |
 | "CPB binder" | BinderInput, Section 10.3 |
-| "CPB owner request" | OwnerRequestInfo, Section 11.3; RefHash for `request_ref`, Section 11.4 |
+| "CPB owner request" | OwnerRequestInfo, Section 11.3; RefHash for `request_ref`, Sections 11.3 and 11.4 |
 | "CPB host response" | HPKE Export, Section 11.4 |
 | "CPB response key", "CPB response nonce" | ExpandWithLabel, Section 11.4 |
 | "CPB key reference", "CPB session reference", "CPB code number", "CPB display names", "CPB group state" | RefHash, Section 10.4 |
@@ -1700,4 +1735,4 @@ state are listed in the last column.
 | packet `'bootstrapack'` | bootstrap_ack (0x06) | |
 | none | update_unavailable (0x07) | not in the model |
 | none | FullGroupState (0x02), DisplayNames (0x03) | not in the model |
-| none | OwnerRequest (0x13), HostResponse (0x14), sealing of Section 11 | not in the model |
+| none | OwnerRequest (0x13), HostResponse (0x14), OwnerRequestAuthorization (0x16), sealing of Section 11 | not in the model |

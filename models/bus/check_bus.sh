@@ -48,16 +48,46 @@ silent() {   # $1 = how a run of Z3 ended, $o = what it printed: stopped at its 
   case "$o" in *"Solver.check: encountered unknown"*) return 0;; esac
   return 1
 }
+answered() {   # $1 = how a run of Z3 ended, $o = what it printed: does it answer the question? For `put`, a run that
+               # stopped at its limit or ended with "unknown" does not; for the whole step of a variant ($WHOLE = the
+               # step), a run answers if it found a property not preserved or ended with all preserved
+  if [ -n "$WHOLE" ]; then
+    printf '%s\n' "$o" | grep -q "is not preserved by transition $WHOLE" || printf '%s\n' "$o" | tail -n 1 | grep -q "all ok!"
+  else ! silent "$1"; fi
+}
+pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a question to `verify`: Z3 is asked it under
+           # both seeds at once, each run within the limit. The first answer is printed and the other run stopped;
+           # the status is 1 if neither run answers.
+  _lim=$1; _s1=$2; _s2=$3; shift 3; _d=$(mktemp -d)
+  ( timeout $_lim $V --seed $_s1 "$@" > $_d/o1 2>&1 & echo $! > $_d/p1; wait $!; echo $? > $_d/r1 ) &
+  ( timeout $_lim $V --seed $_s2 "$@" > $_d/o2 2>&1 & echo $! > $_d/p2; wait $!; echo $? > $_d/r2 ) &
+  _got=
+  while [ -z "$_got" ] && { [ ! -f $_d/r1 ] || [ ! -f $_d/r2 ]; }; do
+    sleep 0.2
+    for _i in 1 2; do
+      if [ -z "$_got" ] && [ -f $_d/r$_i ] && [ ! -f $_d/seen$_i ]; then
+        : > $_d/seen$_i; o=$(cat $_d/o$_i); answered "$(cat $_d/r$_i)" && _got=$_i
+      fi
+    done
+  done
+  for _i in 1 2; do [ -f $_d/r$_i ] || kill $(cat $_d/p$_i 2> /dev/null) 2> /dev/null; done
+  wait
+  if [ -z "$_got" ]; then for _i in 1 2; do o=$(cat $_d/o$_i); answered "$(cat $_d/r$_i)" && _got=$_i; done; fi
+  [ -n "$_got" ] && o=$(cat $_d/o$_got)
+  rm -rf $_d
+  [ -n "$_got" ] && { printf '%s\n' "$o"; return 0; }
+  return 1
+}
 put() {   # $@ = a question to `verify`, put to Z3. Whether Z3 answers at once or wanders for a long time depends on
-          # its random seed, so the question is put with the seeds 0 to 3, twenty seconds each, then with the same
-          # seeds two minutes each, and then with a new seed each time and twice the time of the time before, until
-          # there is an answer. The first answer is taken: a state found under any seed is a state, and a proof
-          # completed under any seed is a proof. A run in which Z3 ends with "unknown" is no answer either.
+          # its random seed, so the question is put with the seeds 0 and 1 at once and then 2 and 3 at once, twenty
+          # seconds each, then with the same seeds two minutes each, and then with a new seed each time and twice the
+          # time of the time before, until there is an answer. The first answer is taken: a state found under any
+          # seed is a state, and a proof completed under any seed is a proof. A run in which Z3 ends with "unknown"
+          # is no answer either.
   if command -v timeout > /dev/null; then
     for lim in 20 120; do
-      for sd in 0 1 2 3; do
-        o=$(timeout $lim $V --seed $sd "$@" 2>&1); r=$?; silent $r || { printf '%s\n' "$o"; return; }
-      done
+      pair $lim 0 1 "$@" && return
+      pair $lim 2 3 "$@" && return
     done
     sd=4; lim=240; u=0
     while :; do
@@ -78,8 +108,8 @@ ask() {   # $@ = a question to `verify` about a variant of the model: the answer
   if [ $? = 3 ]; then for a; do :; done; echo "${a##*/}" >> $T/second.ask; fi
   printf '%s\n' "$o"
 }
-breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 to 3 of the
-             # solver, twenty seconds each. If none gives an answer, the properties are asked one at a time, each
+breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 and 1 of the
+             # solver at once and then 2 and 3 at once, twenty seconds each. If none gives an answer, the properties are asked one at a time, each
              # in a run of its own and put as `ask` puts a question (Z3 with a new seed under a growing limit
              # each time, and the second solver beside it), those that speak of the memory the variant keeps
              # first: one property that fails is enough, whatever the solver says of the others. In one run over
@@ -89,8 +119,8 @@ breaks() {   # $1 = variant: does its proof fail? The whole step is asked first,
   tr=${1%%__*}; x=-; case "$1" in *__u_*) x=${1##*__u_};; esac
   grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1 > $T/sw/$1.slow; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1 >> $T/sw/$1.slow
   if command -v timeout > /dev/null; then
-    for sd in 0 1 2 3; do
-      timeout 20 $V --seed $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
+    for sd in "0 1" "2 3"; do
+      WHOLE=$tr; pair 20 $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1; WHOLE=
       if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
       if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
     done

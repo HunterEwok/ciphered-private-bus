@@ -674,13 +674,18 @@ restriction NoAdvTree:
 #endif
 
 // A variant whose defect has nothing to do with a boot count raised on the announcement of a copied
-// key needs neither that step nor a member that sends an announcement back: what it sends back the
-// adversary holds already.
-#ifdef EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | CHAIN_GAP
+// key, nor with the exchange of the group owner's tool with the host, needs none of these steps, nor a
+// member that sends an announcement back: what it sends back the adversary holds already. A variant
+// that drops one of two lines, and the variant that drops both, keep them, so that the lemma kept is
+// proved in the whole of their world.
+#ifdef STATE_UNSIGNED | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CHAIN_GAP | SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | CONFIRM_EPOCH_OPEN | CONFIRM_SUITE_ANY | HOST_MOVE_UNNAMED | LINE_NOT_INCLUDED | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_UNREACHED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | MOVE_OPEN | MOVE_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_BOOTSTRAPS | MOVED_BOOTSTRAPS
 restriction NoSendBack:
   "All A B c1 c2 #x. SentBack(A, B, c1, c2) @ x ==> F"
 restriction NoRaise:
   "All D c #x. Raised(D, c) @ x ==> F"
+restriction NoTool:
+  "(All O H ekH n #x. ToolSealed(O, H, ekH, n) @ x ==> F)
+   & (All H ekH O n #x. HostOpened(H, ekH, O, n) @ x ==> F)"
 #endif
 
 /* ------------------------------------------------- group owner and devices */

@@ -9,6 +9,23 @@ usage: python3 bus_mutant_traces.py <dir-with-mut_*.pyv>   (writes harm_<name>__
 variant, and sound_<name>__<property>.pyv, the same run on the model, and prints 'name property')"""
 import sys
 T = [
+ # the adversary makes an update unavailable packet for a device and a host neither of them captured: an uncaptured
+ #   device takes one the host never sent
+ ('forge_unavailable', 'unavailable_authentic', """sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  adv_unavailable
+  take_unavailable
+  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & !bad(D) & !bad(H)
+}"""),
  # any captured device makes a state packet: an uncaptured device holds a certified group state the key of the host never signed
  ('forge', 'state_by_host_key', """sat trace {
   owner_decide

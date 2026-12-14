@@ -124,13 +124,14 @@ one seed and no answer in minutes under another, on the same property of the sam
 about a proof is therefore left to one seed; the method and its sources are under "Restarts and a
 portfolio of solvers" in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step for a minute; the
 properties it has not answered by then are asked one at a time, each in a solver run of its own, with
-the seeds 0 to 3 a short time each, then a longer time each, then with a new seed and twice the time
-each time, until there is an answer. A proof completed under any seed is a proof, and the check names
+the seeds 0 and 1 at once and then 2 and 3 at once, a short time each, then a longer time each, then
+with a new seed and twice the time each time, until there is an answer: a run that answers stops the
+run beside it. A proof completed under any seed is a proof, and the check names
 at its end the steps asked so. The proof of the model itself is thus taken from each solver apart. A
 question about a variant of the model (checks 4 to 6), whether its proof fails, is put to Z3 in the
 same way and, if Z3 has not answered in twenty seconds, to CVC4 beside it (`bus_race.py`); the first
 answer of either solver is taken, a state that breaks the proof or a proof, and the check names at its
-end the variants answered by CVC4. In check 6 the whole step is asked of Z3 first, briefly; if no seed
+end the variants answered by CVC4. In check 6 the whole step is asked of Z3 first, briefly, two seeds at once; if no seed
 answers, each property is asked in a run of its own, in the way just described, since in one run over
 the whole step what the solver learns on one property can slow its search on the next. Check 6
 reports `FAIL` for no answer only if both solvers end without one.

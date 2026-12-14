@@ -18,6 +18,7 @@
     "min_pbkdf_iterations": 1000,
     "max_pbkdf_iterations": 100000,
     "max_short_code_failures": 20,
+    "max_short_code_failures_in_a_row": 5,
     "max_short_code_window": 900
   },
   "cipher_suites": {
@@ -34,8 +35,10 @@
       "Nn": 12,
       "Nt": 16,
       "Nr": 32,
+      "Ncs": 32,
       "Npe": 65,
-      "Npc": 32
+      "Npc": 32,
+      "Nvc": 32
     },
     "0x0002": {
       "Nkd": 1312,
@@ -50,8 +53,10 @@
       "Nn": 12,
       "Nt": 16,
       "Nr": 32,
+      "Ncs": 32,
       "Npe": 65,
-      "Npc": 32
+      "Npc": 32,
+      "Nvc": 32
     },
     "0x0003": {
       "Nkd": 1952,
@@ -66,8 +71,10 @@
       "Nn": 12,
       "Nt": 16,
       "Nr": 32,
+      "Ncs": 32,
       "Npe": 65,
-      "Npc": 32
+      "Npc": 32,
+      "Nvc": 32
     },
     "0x0004": {
       "Nkd": 2592,
@@ -82,8 +89,10 @@
       "Nn": 12,
       "Nt": 16,
       "Nr": 32,
+      "Ncs": 32,
       "Npe": 97,
-      "Npc": 64
+      "Npc": 64,
+      "Nvc": 64
     },
     "0x0005": {
       "Nkd": 64,
@@ -97,7 +106,12 @@
       "Nk": 32,
       "Nn": 16,
       "Nt": 16,
-      "Nr": 32
+      "Nr": 32,
+      "Ncs": 16,
+      "Npe": 64,
+      "Npc": 32,
+      "Nvc": 0,
+      "Ndc": 32
     },
     "0x0006": {
       "Nkd": 65,
@@ -240,6 +254,10 @@
         {
           "name": "announcement_with_state",
           "value": 30
+        },
+        {
+          "name": "short_code_device_confirmation",
+          "value": 31
         }
       ],
       "size": {
@@ -3204,14 +3222,13 @@
           "name": "pbkdf_salt",
           "type": "opaque",
           "kind": "bytes",
-          "length": "Nsalt",
+          "length": "Ncs",
           "length_in_suite": {
             "0x0001": 32,
             "0x0002": 32,
             "0x0003": 32,
             "0x0004": 32,
-            "0x0005": 32,
-            "0x0006": 32
+            "0x0005": 16
           }
         },
         {
@@ -3253,12 +3270,8 @@
           "max": 8834
         },
         "0x0005": {
-          "min": 239,
-          "max": 239
-        },
-        "0x0006": {
-          "min": 241,
-          "max": 241
+          "min": 223,
+          "max": 223
         }
       }
     },
@@ -3352,7 +3365,8 @@
             "0x0001": 65,
             "0x0002": 65,
             "0x0003": 65,
-            "0x0004": 97
+            "0x0004": 97,
+            "0x0005": 64
           }
         },
         {
@@ -3386,6 +3400,10 @@
         "0x0004": {
           "min": 13203,
           "max": 13203
+        },
+        "0x0005": {
+          "min": 559,
+          "max": 559
         }
       }
     },
@@ -3460,19 +3478,21 @@
             "0x0001": 65,
             "0x0002": 65,
             "0x0003": 65,
-            "0x0004": 97
+            "0x0004": 97,
+            "0x0005": 64
           }
         },
         {
           "name": "confirm_v",
           "type": "opaque",
           "kind": "bytes",
-          "length": "Npc",
+          "length": "Nvc",
           "length_in_suite": {
             "0x0001": 32,
             "0x0002": 32,
             "0x0003": 32,
-            "0x0004": 64
+            "0x0004": 64,
+            "0x0005": 0
           }
         },
         {
@@ -3506,6 +3526,10 @@
         "0x0004": {
           "min": 8079,
           "max": 8079
+        },
+        "0x0005": {
+          "min": 363,
+          "max": 363
         }
       }
     },
@@ -3540,7 +3564,8 @@
             "0x0001": 32,
             "0x0002": 32,
             "0x0003": 32,
-            "0x0004": 64
+            "0x0004": 64,
+            "0x0005": 32
           }
         }
       ],
@@ -3560,6 +3585,49 @@
         "0x0004": {
           "min": 167,
           "max": 167
+        },
+        "0x0005": {
+          "min": 103,
+          "max": 103
+        }
+      }
+    },
+    {
+      "name": "ShortCodeDeviceConfirmation",
+      "kind": "struct",
+      "section": "8.6",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "addressee",
+          "type": "KeyRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "addressee_session",
+          "type": "SessionRef",
+          "alias": true,
+          "kind": "alias"
+        },
+        {
+          "name": "confirm_b",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Ndc",
+          "length_in_suite": {
+            "0x0005": 32
+          }
+        }
+      ],
+      "size": {
+        "0x0005": {
+          "min": 103,
+          "max": 103
         }
       }
     },

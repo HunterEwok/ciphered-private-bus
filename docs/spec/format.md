@@ -183,8 +183,9 @@ document adds the following terms for parts of messages.
 - **Code secret, code number, binder.** The secret a bootstrapping code carries, its hash that
   names the code on the wire, and the value with which a new device shows that it knows the
   secret.
-- **Short bootstrapping code.** A bootstrapping code of eight decimal digits that a person types on
-  the host, issued by the new device and checked with SPAKE2+ (Section 8.6).
+- **Short bootstrapping code.** A bootstrapping code of eight decimal digits, eleven in suite 0x0005,
+  that a person types on the host, issued by the new device and checked with SPAKE2+, or with
+  SESPAKE in suite 0x0005 (Section 8.6).
 - **Admission request.** The message in which the host gives the group owner's tool a device it has
   bootstrapped.
 - **Key pointer.** The value in the clear at the start of a packet by which the receiver finds the
@@ -211,7 +212,7 @@ of them (Section 9).
 | sender | receiver | setup and data packets (Section 9.5) | sealed with the key of the pair of sessions |
 | device | one session of a device it exchanges packets with | line packet with its line and display name (Section 9.13) | sealed with the key of the pair of sessions |
 | new device and host | each other | NewDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapDeviceAnnouncement, bootstrap and bootstrap_ack packets (Sections 8.2-8.4, 9.9) | device signatures and binder; packets sealed with a key derived with the code secret |
-| new device and host | each other | ShortCodeAnnouncement, ShortCodeHostAnnouncement, ShortCodeDeviceAnnouncement, ShortCodeConfirmation, bootstrap and bootstrap_ack packets (Sections 8.6, 9.9) | device signatures and the key confirmation of SPAKE2+; packets sealed with a key derived with the shared key of SPAKE2+ |
+| new device and host | each other | ShortCodeAnnouncement, ShortCodeHostAnnouncement, ShortCodeDeviceAnnouncement, ShortCodeConfirmation, in suite 0x0005 also ShortCodeDeviceConfirmation, bootstrap and bootstrap_ack packets (Sections 8.6, 9.9) | device signatures and the key confirmation of SPAKE2+ or SESPAKE; packets sealed with a key derived with its shared key |
 | host or new device | the other side, outside the bus | bootstrapping code (Section 8.1) | none; the means of conveying outside the bus keeps it |
 | group owner and host of the first group state | each other, outside the bus, at creation | the cipher suite, the Group and the device's public key (Section 11.1) | none; integrity is an assumption of the goals |
 
@@ -280,7 +281,7 @@ Section 4.2; the numbers in this table are the same in every cipher suite.
 
 | Name | Value | Meaning |
 | --- | --- | --- |
-| `Nsalt` | 32 | length in bytes of the salt of a display name (Section 5) and of a short bootstrapping code (Section 8.6) |
+| `Nsalt` | 32 | length in bytes of the salt of a display name (Section 5) |
 | `Ncode` | 32 | length in bytes of the secret of a bootstrapping code (Section 8.1) |
 | `Nkp` | 8 | length in bytes of a key pointer (Section 9.3) |
 | `max_members` | 65 535 | the most lines of a group state, and so the most group members (Section 13.1) |
@@ -296,6 +297,7 @@ Section 4.2; the numbers in this table are the same in every cipher suite.
 | `min_pbkdf_iterations` | 1000 | the fewest PBKDF2 iterations for a short bootstrapping code (Section 8.6) |
 | `max_pbkdf_iterations` | 100 000 | the most PBKDF2 iterations for a short bootstrapping code (Section 8.6) |
 | `max_short_code_failures` | 20 | the failed attempts after which a short bootstrapping code closes (Section 8.6) |
+| `max_short_code_failures_in_a_row` | 5 | the failed attempts in a row after which a window of a short bootstrapping code closes in suite 0x0005 (Section 8.6) |
 | `max_short_code_window` | 900 | the longest time a new device takes a short bootstrapping code, in seconds (Section 8.6) |
 
 ## 3. Message Framing
@@ -335,7 +337,8 @@ enum : uint8 {
     short_code_device_announcement(0x1B),
     short_code_confirmation(0x1C),
     key_not_in_group(0x1D),
-    announcement_with_state(0x1E)
+    announcement_with_state(0x1E),
+    short_code_device_confirmation(0x1F)
 } MessageKind;
 
 struct {
@@ -497,14 +500,18 @@ value 0x0000 is reserved, and the values from 0x0007 to 0xEFFF are unassigned (S
 | Nn | nonce of the authenticated encryption | 12 | 12 | 12 | 12 | 16 | 12 |
 | Nt | authentication tag | 16 | 16 | 16 | 16 | 16 | 16 |
 | Nr | response nonce, max(Nn, Nk) | 32 | 32 | 32 | 32 | 32 | 16 |
-| Npe | element of the group of SPAKE2+ (Section 8.6) | 65 | 65 | 65 | 97 | none | none |
-| Npc | key confirmation tag and shared key of SPAKE2+ (Section 8.6) | 32 | 32 | 32 | 64 | none | none |
+| Ncs | salt of a short bootstrapping code (Section 8.6) | 32 | 32 | 32 | 32 | 16 | none |
+| Npe | element of the group of the password-authenticated key exchange: SPAKE2+, or SESPAKE in suite 0x0005 (Section 8.6) | 65 | 65 | 65 | 97 | 64 | none |
+| Npc | key confirmation tag of the host and shared key of that exchange (Section 8.6) | 32 | 32 | 32 | 64 | 32 | none |
+| Nvc | key confirmation tag in the short code device announcement: confirmV of SPAKE2+, none with SESPAKE (Section 8.6) | 32 | 32 | 32 | 64 | 0 | none |
+| Ndc | key confirmation tag of the short code device confirmation, sent only with SESPAKE (Section 8.6) | none | none | none | none | 32 | none |
 | Nfail | blocks of failed packets allowed under one key (a count, not a length) | 2^46 | 2^46 | 2^46 | 2^63 | 2^18 | 2^63 |
 | Nseal | blocks sealed under one key (a count, not a length) | none | none | none | 2^36 - 1 | 2^42 | 2^36 - 1 |
 
 All lengths are in bytes. Sources: Sections 4.3 to 4.8 and 8.6. A length given as none is not
-defined in that suite, and neither is anything that uses it: suites 0x0005 and 0x0006 define no short
-bootstrapping code in this version (Section 8.6). Nfail is the limit of Section 9.10 and Nseal
+defined in that suite, and neither is anything that uses it: suite 0x0006 defines no short
+bootstrapping code in this version, and only suite 0x0005 has the short code device confirmation
+(Section 8.6). Nfail is the limit of Section 9.10 and Nseal
 that of Section 9.2. Every length that holds a hash is Nh, so it is 48 bytes in suite 0x0004: a key
 reference, a session reference, a node of the tree of lines, a code number, a binder and the hashes
 in a group state and its lines. The salt of a display name and the secret of a bootstrapping code are
@@ -1499,16 +1506,18 @@ as the setup passcode of Matter: eight decimal digits, from 00000001 to 99999998
 11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888, 12345678 and
 87654321, which Matter also excludes ([MATTER-SDK], `IsValidSetupPIN`: "SHALL be restricted to the
 values 0x0000001 to 0x5F5E0FE (00000001 to 99999998 in decimal), excluding the invalid Passcode
-values"). That leaves 99 999 988 codes. The new device issues the code, chosen at random from them,
+values"). That leaves 99 999 988 codes; suite 0x0005 has codes of eleven digits (below). The new
+device issues the code, chosen at random from them,
 and shows it or has it printed on it; the code names neither the group nor the new device. It stands
 beside the bootstrapping codes of Section 8.1, which it does not replace.
 
-The code is checked with SPAKE2+ ([RFC9383]). The host is the Prover, which knows the code, and the
-new device the Verifier, which keeps only the registration record made from the code, `w0` and
-`L`, not the code. The shared key of SPAKE2+ takes the place of the code secret in the key of the
-bootstrapping exchange, beside the two encapsulations of the suite (Section 10.2), so the packets of
-the exchange are as secret as those of any bootstrapping exchange of the suite; the check of the code
-itself rests on the elliptic curve of SPAKE2+ (Section 15).
+The code is checked with SPAKE2+ ([RFC9383]), and in suite 0x0005 with SESPAKE ([RFC8133], below).
+The host is the Prover, which knows the code, and the new device the Verifier, which keeps only the
+registration record made from the code, `w0` and `L`, not the code. The shared key of SPAKE2+ takes
+the place of the code secret in the key of the bootstrapping exchange, beside the two encapsulations
+of the suite (Section 10.2), so the packets of the exchange are as secret as those of any
+bootstrapping exchange of the suite; the check of the code itself rests on the elliptic curve of
+SPAKE2+ (Section 15).
 
 ```
 struct {
@@ -1516,7 +1525,7 @@ struct {
     opaque device_key[Nkd];
     opaque session_key[Nks];
     uint32 boot_count;
-    opaque pbkdf_salt[Nsalt];
+    opaque pbkdf_salt[Ncs];
     uint32 pbkdf_iterations;
     opaque device_signature[Nsd];
 } ShortCodeAnnouncement;
@@ -1531,7 +1540,7 @@ struct {
     KeyRef addressee;                   /* the new device */
     SessionRef addressee_session;
     opaque encapsulation[Nenc];
-    opaque share_p[Npe];                /* shareP of SPAKE2+ */
+    opaque share_p[Npe];                /* shareP of SPAKE2+, u_1 of SESPAKE */
     opaque device_signature[Nsd];
 } ShortCodeHostAnnouncement;
 
@@ -1543,8 +1552,8 @@ struct {
     KeyRef addressee;                   /* the host */
     SessionRef addressee_session;
     opaque encapsulation[Nenc];
-    opaque share_v[Npe];                /* shareV of SPAKE2+ */
-    opaque confirm_v[Npc];              /* confirmV of SPAKE2+ */
+    opaque share_v[Npe];                /* shareV of SPAKE2+, u_2 of SESPAKE */
+    opaque confirm_v[Nvc];              /* confirmV of SPAKE2+; empty with SESPAKE */
     opaque device_signature[Nsd];
 } ShortCodeDeviceAnnouncement;
 
@@ -1552,8 +1561,15 @@ struct {
     MessageHeader header;               /* kind = short_code_confirmation */
     KeyRef addressee;                   /* the new device */
     SessionRef addressee_session;
-    opaque confirm_p[Npc];              /* confirmP of SPAKE2+ */
+    opaque confirm_p[Npc];              /* confirmP of SPAKE2+, MAC_A of SESPAKE */
 } ShortCodeConfirmation;
+
+struct {
+    MessageHeader header;               /* kind = short_code_device_confirmation */
+    KeyRef addressee;                   /* the host */
+    SessionRef addressee_session;
+    opaque confirm_b[Ndc];              /* MAC_B of SESPAKE */
+} ShortCodeDeviceConfirmation;
 
 struct {
     opaque label<1..2^8-1>;             /* "CPB short code" */
@@ -1569,7 +1585,8 @@ the group:
 | --- | --- | --- | --- |
 | 0x0001, 0x0002, 0x0003 | P-256, SHA256, HKDF-SHA256, HMAC-SHA256 | HMAC-SHA256 | 80 bytes |
 | 0x0004 | P-384, SHA512, HKDF-SHA512, HMAC-SHA512 | HMAC-SHA512 | 112 bytes |
-| 0x0005, 0x0006 | none in this version | | |
+| 0x0005 | SESPAKE in its place, below | | |
+| 0x0006 | none in this version | | |
 
 - **Registration.** The new device makes `w0s || w1s = PBKDF2(len(pw) || pw || len(nil) ||
   len(nil), pbkdf_salt, pbkdf_iterations)` ([RFC8018], Section 5.2), where `pw` is the eight digits
@@ -1619,6 +1636,52 @@ the group:
 - **The host.** The host takes the code for one bootstrapping and for a limited time, as any
   bootstrapping code (Section 8.1), and closes it after `max_short_code_failures` failed checks of
   confirmV: an attacker who poses as a new device also makes one guess for each attempt.
+
+In suite 0x0005 the code is checked with SESPAKE ([RFC8133]), a password-authenticated key exchange
+with points for the GOST curves, since no ciphersuite of SPAKE2+ uses a GOST curve ([RFC9383],
+Section 4). The rules above hold, with the registration, the elements and the transcript of SPAKE2+
+replaced as follows:
+
+- **Code.** SESPAKE takes a password "uniformly randomly chosen from a subset of cardinality 10^10
+  or greater" ([RFC8133], Section 4.1), so the code has eleven digits: from 00000000001 to
+  99999999998, other than the eight numbers whose eleven digits are all the same from 1 to 8,
+  12345678901 and 10987654321, values of the kinds that Matter excludes. That leaves
+  99 999 999 988 codes. `PW` is the eleven digits in ASCII.
+- **Parameters.** The host is subject A, which knows the password, and the new device subject B,
+  which keeps `ind`, `salt` and `Q_PW`, not the code ([RFC8133], Section 4.1). The curve is
+  id-tc26-gost-3410-2012-256-paramSetA, that of the device signature of the suite (Section 4.7),
+  with N = 1, `ind` = 1 and the point Q_1 of [RFC8133], Appendix A.1.6. HASH is GOST R 34.11-2012
+  with a 256-bit output, HMAC is HMAC_GOSTR3411_2012_256, and the PRF of F is
+  HMAC_GOSTR3411_2012_512 ([RFC7836], Section 4.1.1), with len = 256, as in [RFC8133], Appendix A.2.
+  `salt` is `pbkdf_salt`, of Ncs bytes, which is not all zero, since `salt` is in {1, ...,
+  2^128 - 1}; `pbkdf_iterations` is 2000, the count that F has in [RFC8133], Section 4.1. The new
+  device makes `Q_PW = int(F(PW, salt, 2000))*Q_1` when it issues the code.
+- **Exchange.** u_1 travels as `share_p` in ShortCodeHostAnnouncement, u_2 as `share_v` in
+  ShortCodeDeviceAnnouncement, whose `confirm_v` is empty, MAC_A as `confirm_p` in
+  ShortCodeConfirmation, and MAC_B as `confirm_b` in ShortCodeDeviceConfirmation, which has no
+  signature either. The new device sends ShortCodeDeviceConfirmation only after MAC_A has verified,
+  in the order of Steps 20 to 28 of [RFC8133], Section 4.3. A point is BYTES of [RFC8133],
+  Section 3, the x and y coordinates each little-endian, uncompressed as its Note 7 recommends;
+  each side quits on a point that is not on the curve and on the case z = 1 of the small-order point,
+  as Steps 10 to 29 say. The host sends nothing under the keys of the exchange before MAC_B has
+  verified, and the new device nothing before MAC_A has.
+- **Transcript.** `ID_A` is the key reference of the host and `ID_B` that of the new device; `ind` is
+  the single byte 0x01 and `salt` its Ncs bytes, as in the test examples of [RFC8133],
+  Appendix A.2.6; `ID_ALG` is the encoded ShortCodeContext, which [RFC8133], Section 4.3, Note 4,
+  recommends to put in the HMAC; DATA_A and DATA_B are empty. The key K, Npc bytes, takes the place
+  of `K_shared` (Section 10.2).
+- **Counts.** [RFC8133], Section 4.2, keeps three counters on each side. CLim_2, the failed attempts
+  with one code, is `max_short_code_failures`, within the {7, ..., 20} it allows; CLim_1, the failed
+  attempts in a row, is `max_short_code_failures_in_a_row`; CLim_3, all attempts, is 1000, the least
+  it allows, which a one-time code does not reach. The new device raises its counts before it sends
+  ShortCodeDeviceAnnouncement and lowers them once MAC_A has verified (Steps 4 and 25). After
+  `max_short_code_failures_in_a_row` failed attempts in a row the window closes, and a person may
+  open a new window with the same code, as Note 5 allows; a new window sets back only that count.
+  After `max_short_code_failures` failed attempts the code is spent, as Note 6 requires: a device
+  that shows its code issues a new one, and a device whose code is printed on it is bootstrapped with
+  a bootstrapping code of Section 8.1. The host closes the code after
+  `max_short_code_failures_in_a_row` failed checks of MAC_B in a row, until a person types it again,
+  and after `max_short_code_failures` in all.
 
 ## 9. Packets
 
@@ -1880,7 +1943,7 @@ struct {
 ```
 
 The host sends the bootstrap packet; it shows that the host knows the code secret, or with a short
-bootstrapping code the shared key of SPAKE2+, because only a key derived with it opens it, and gives the new device the group state the host holds and
+bootstrapping code the shared key of SPAKE2+ or SESPAKE, because only a key derived with it opens it, and gives the new device the group state the host holds and
 the host's line. The new device takes it only if the owner signature of `group_state` verifies over
 the Group of the bootstrap host announcement (for a code issued by the host, the Group of the code,
 Section 8.3),
@@ -2052,8 +2115,8 @@ key_pointer = ExpandWithLabel(prk, "key pointer", KeyContext, 8)
 A's session; each is Nss bytes. The salt is empty, which HKDF takes as Nh zero bytes ([RFC5869],
 Section 2.2). The direction from B to A swaps A and B in `ikm` and in `KeyContext`, so the two
 directions derive their keys, IVs and pointers from different inputs; two pointers coincide only by
-chance (Section 9.3). `K_shared` is the shared key of SPAKE2+ (Section 8.6), used only once the key confirmation has
-passed on the side that uses it. Every value that names the exchange, the group,
+chance (Section 9.3). `K_shared` is the shared key of SPAKE2+, or K of SESPAKE in suite 0x0005 (Section 8.6), used only
+once the key confirmation has passed on the side that uses it. Every value that names the exchange, the group,
 the two devices, their sessions and their boot counts is in the key: a packet is opened only by the
 session it was made for.
 
@@ -2309,7 +2372,7 @@ Section 13.4 gives their sizes.
 | Field | Width | Range | Reason |
 | --- | --- | --- | --- |
 | `major_version`, `minor_version` | uint8 each | 0..255 | the major and minor numbers of the specification version ([GLOSSARY]); one byte each, as D-Bus carries the major protocol version [DBUS]; the patch number changes no byte |
-| `kind`, `packet_kind` | uint8 | 30 and 10 values used | as `HandshakeType` in [RFC8446], Section 4, and the message type in D-Bus [DBUS]; new kinds come only with a major version |
+| `kind`, `packet_kind` | uint8 | 31 and 10 values used | as `HandshakeType` in [RFC8446], Section 4, and the message type in D-Bus [DBUS]; new kinds come only with a major version |
 | `length` | uint32 | up to 2^32 - 1 | 3 bytes (16 777 215) is less than the device keys alone of a full group state of 65 535 members in suite 0x0002 (Section 3.1) |
 | `cipher_suite` | uint16 | Section 16.3 | [RFC9420], Section 17.1 |
 | `application_protocol` | uint16 | any; Section 16.4 | one byte as the IP Protocol field ([RFC791], Section 3.1) gives 256 values for every project on the bus; CoAP content formats also use two bytes with a range for experiments ([RFC7252], Section 12.3) |
@@ -2326,10 +2389,12 @@ Section 13.4 gives their sizes.
 | `sequence_number` | uint64 | | at 10^9 packets a second it lasts about 584 years; uint32 at 100 000 packets a second would end in about 11.9 hours, within a session; as the record sequence number of [RFC8446], Section 5.3 |
 | `code_secret` | Ncode bytes | | a code secret is not shorter than 128 bits; the binder is in the clear, so the secret can be searched offline without any limit on attempts, and 256 bits keeps the bootstrapping code from being the weakest part of any suite; it is a secret, not a hash output, so it stays 32 bytes where the hash is longer (suite 0x0004) |
 | `code_number`, `binder` | Nh bytes | | the output of the hash; [RFC8446], Section 4.2.11, has binders of at least 32 bytes |
-| `pbkdf_salt` | Nsalt bytes | | the longest salt that Matter allows for its passcode ([MATTER-SDK], `kSpake2p_Max_PBKDF_Salt_Length`) |
-| `pbkdf_iterations` | uint32 | 1000..100 000 | as Matter ([MATTER-SDK], `kSpake2p_Min_PBKDF_Iterations` and `kSpake2p_Max_PBKDF_Iterations`) |
-| `share_p`, `share_v` | Npe bytes | | an uncompressed point of the curve of SPAKE2+ |
-| `confirm_p`, `confirm_v` | Npc bytes | | the output of the HMAC of SPAKE2+, as [RFC9383], Section 3.4, recommends for its keys |
+| `pbkdf_salt` | Ncs bytes | | the longest salt that Matter allows for its passcode ([MATTER-SDK], `kSpake2p_Max_PBKDF_Salt_Length`); in suite 0x0005 the salt of SESPAKE, which is in {1, ..., 2^128 - 1} ([RFC8133], Section 4.1) |
+| `pbkdf_iterations` | uint32 | 1000..100 000; 2000 in suite 0x0005 | as Matter ([MATTER-SDK], `kSpake2p_Min_PBKDF_Iterations` and `kSpake2p_Max_PBKDF_Iterations`); SESPAKE fixes F(PW, salt, 2000) ([RFC8133], Section 4.1) |
+| `share_p`, `share_v` | Npe bytes | | an uncompressed point of the curve of SPAKE2+, or BYTES of a point for SESPAKE ([RFC8133], Section 3) |
+| `confirm_p` | Npc bytes | | the output of the HMAC of SPAKE2+, as [RFC9383], Section 3.4, recommends for its keys, or of HMAC_GOSTR3411_2012_256 for SESPAKE |
+| `confirm_v` | Nvc bytes | | as `confirm_p`; empty with SESPAKE, whose new device sends its tag only after it has checked that of the host ([RFC8133], Section 4.3) |
+| `confirm_b` | Ndc bytes | | as `confirm_p`, with SESPAKE only |
 | `response_nonce` | Nr bytes | | max(Nn, Nk) of the AEAD, as the nonce of an encapsulated response in [RFC9458], Section 4.2 |
 | `salt` of a SaltedName | Nsalt bytes | | random, so that a name cannot be tried against `group_name_hash` or `display_name_hash`; a salt is not a hash output, and 32 random bytes, as the salts of [RFC8446], Section 4.1.2 (`Random`), suffice in every suite, suite 0x0004 with its 48-byte hash included |
 | display names | 1..255 bytes | | the 255-byte maximum of names in D-Bus [DBUS]; USB string descriptors have a 1-byte length ([USB2], Section 9.6.7) |
@@ -2466,10 +2531,11 @@ Section 2.1.3).
 | NewDeviceAnnouncement | 269 | 5023 | 6552 | 8894 | 267 | 269 |
 | BootstrapHostAnnouncement | 467 | 6259 | 10 332 | 13 154 | 527 | 467 |
 | BootstrapDeviceAnnouncement | 333 | 4895 | 5784 | 7966 | 331 | 333 |
-| ShortCodeAnnouncement | 241 | 4995 | 6524 | 8834 | 239 | 241 |
-| ShortCodeHostAnnouncement | 500 | 6292 | 10 365 | 13 203 | none | none |
-| ShortCodeDeviceAnnouncement | 398 | 4960 | 5849 | 8079 | none | none |
-| ShortCodeConfirmation | 103 | the same | the same | 167 | none | none |
+| ShortCodeAnnouncement | 241 | 4995 | 6524 | 8834 | 223 | none |
+| ShortCodeHostAnnouncement | 500 | 6292 | 10 365 | 13 203 | 559 | none |
+| ShortCodeDeviceAnnouncement | 398 | 4960 | 5849 | 8079 | 363 | none |
+| ShortCodeConfirmation | 103 | the same | the same | 167 | 103 | none |
+| ShortCodeDeviceConfirmation | none | none | none | none | 103 | none |
 | AdmissionRequest | 302 + n | 3888 + n | 7961 + n | 9967 + n | 364 + n | 302 + n |
 | OwnerRequest | 156 + the messages it carries | 1211 + the messages it carries | the same | 1691 + the messages it carries | 155 + the messages it carries | 156 + the messages it carries |
 | OwnerRequestAuthorization | 167 | 16 327 | 4730 | 4778 | 231 | 167 |
@@ -2559,7 +2625,13 @@ The values each place assigns are kept in the registries of Section 16.
   exchange can test codes offline afterward, yet cannot read the packets, whose key also depends on
   the two encapsulations of the suite (Section 10.2). P-384 is not among the algorithms of CNSA 2.0
   ([CNSA2]), so a system that must use only CNSA 2.0 algorithms uses the bootstrapping codes of
-  Section 8.1 in suite 0x0004.
+  Section 8.1 in suite 0x0004. In suite 0x0005, with SESPAKE, "an active adversary who has access to
+  a channel is not able to obtain any information that can be used to find a key in offline mode"
+  ([RFC8133], Section 4); a code chosen at random from 99 999 999 988 is guessed with its
+  `max_short_code_failures` attempts with probability at most about 2.0 x 10^-10, whoever obtains
+  `Q_PW` and `salt` of a new device can search the codes offline, slowed only by the 2000 iterations
+  of F, and the check rests on the discrete logarithm of the GOST curve of the suite. Suite 0x0006
+  has no short bootstrapping code in this version and uses the bootstrapping codes of Section 8.1.
 - **Forgery attempts.** A receiver discards a packet that fails authentication and goes on, so an
   attacker may try many forgeries under one key; the count of Section 9.10 bounds them by Nfail
   blocks per key, computed for ChaCha20-Poly1305 and AES-256-GCM ([AEAD-LIMITS], Sections 6.3.2 and
@@ -2755,6 +2827,9 @@ is not carried and changes no byte (Section 3.2).
   Specification Version 2.1", RFC 8018, DOI 10.17487/RFC8018, January 2017.
 - [RFC8126] Cotton, M., Leiba, B., and T. Narten, "Guidelines for Writing an IANA Considerations
   Section in RFCs", BCP 26, RFC 8126, DOI 10.17487/RFC8126, June 2017.
+- [RFC8133] Smyshlyaev, S., Ed., Alekseev, E., Oshkin, I., and V. Popov, "The Security Evaluated
+  Standardized Password-Authenticated Key Exchange (SESPAKE) Protocol", RFC 8133,
+  DOI 10.17487/RFC8133, March 2017.
 - [RFC8174] Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14,
   RFC 8174, DOI 10.17487/RFC8174, May 2017.
 - [RFC8439] Nir, Y. and A. Langley, "ChaCha20 and Poly1305 for IETF Protocols", RFC 8439,
@@ -2873,10 +2948,11 @@ is not carried and changes no byte (Section 3.2).
 | 0x19 | short_code_announcement | new device | on its own | 8.6 |
 | 0x1A | short_code_host_announcement | host | on its own | 8.6 |
 | 0x1B | short_code_device_announcement | new device | on its own | 8.6 |
-| 0x1C | short_code_confirmation | (its SPAKE2+ tag) | on its own | 8.6 |
+| 0x1C | short_code_confirmation | (its key confirmation tag) | on its own | 8.6 |
 | 0x1D | key_not_in_group | none | on its own | 7.6 |
 | 0x1E | announcement_with_state | (its announcement; its line and group state by the owner signature) | on its own | 7.6 |
-| 0x1F-0xFF | unassigned | | | |
+| 0x1F | short_code_device_confirmation | (its key confirmation tag) | on its own | 8.6 |
+| 0x20-0xFF | unassigned | | | |
 
 ### A.2. Packet Kinds
 

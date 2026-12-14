@@ -983,6 +983,7 @@ SIZE_ROWS: dict[str, Row] = {
     "ShortCodeHostAnnouncement": Row("ShortCodeHostAnnouncement"),
     "ShortCodeDeviceAnnouncement": Row("ShortCodeDeviceAnnouncement"),
     "ShortCodeConfirmation": Row("ShortCodeConfirmation"),
+    "ShortCodeDeviceConfirmation": Row("ShortCodeDeviceConfirmation"),
     "AdmissionRequest": Row(
         "AdmissionRequest",
         [{"n": n} for n in (1, 2, LARGEST_DISPLAY_NAME)],

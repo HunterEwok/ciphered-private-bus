@@ -1354,6 +1354,7 @@ invariant [aux_has_peer] has_peer(D, F) -> copied(D, F) | (exists S. peer(D, F, 
 # a copied key
 invariant [aux_evidence] evidence(F) -> bad(F)
 invariant [aux_signed] signed(D, S) & !bad(D) -> used_s(D, S)
+invariant [aux_unavail] unavail(D, N, H, M) -> hunav_sent(D, N, H, M) | bad(H) & !gone(H, M) | bad(D)
 invariant [aux_copied_no_peer] copied(D, F) -> !peer(D, F, S)
 invariant [aux_l_honest_host] l_honest(B) & host(l_gstate(B), H) -> le_g(l_gstate(B), known(H))
 # packets

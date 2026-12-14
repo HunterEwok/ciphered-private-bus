@@ -1065,7 +1065,8 @@ sat trace {
 }
 # the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new
 #   epoch on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it
-#   and stops, and the host bootstraps a new device into the epoch it holds
+#   and stops (it comes back only by bootstrapping, as another device: the host bootstraps a new device into the
+#   epoch it holds in an earlier run)
 sat trace {
   owner_decide
   bind
@@ -1086,8 +1087,7 @@ sat trace {
   take_announce
   host_unavailable
   take_unavailable
-  bootstrap
-  assert exists D, D2, H, X, M. unav_taken(D, X, H, M) & no_update(D) & host(known(D), H) & oepoch(D) != oepoch(H) & bootstrapped(D2, H, known(H)) & D2 != D & oepoch(D2) = oepoch(H) & !bad(D) & !bad(H)
+  assert exists D, H, X, M. unav_taken(D, X, H, M) & no_update(D) & host(known(D), H) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
 }
 # a device is captured and the adversary announces a session of it under a higher boot count; the host takes it, then
 #   the announcement of the device itself under its own lower count, and sends back the one it holds; the device takes

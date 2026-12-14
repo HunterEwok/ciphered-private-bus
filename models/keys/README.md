@@ -57,8 +57,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   new owner key and its cipher suite and nothing else: the host, the members and the permissions
   stay. The new owner key confirms, in the next epoch, the group it takes. The device that a group
   state of the next epoch names as host takes the record and the confirmation from the group owner, with
-  the signed root of that state; a member takes them only from a message of the host of a group state
-  of its group. A device checks both signatures, that the record names its cipher suite and that the
+  the signed root of that state; a member takes them from a message of the host of a group state
+  of its group, or from anybody, with a group state of the next epoch (below). A device checks both signatures, that the record names its cipher suite and that the
   confirmation names its group, and moves to the group of the next epoch with the same persistent
   key; it is not bootstrapped again. The order of the epochs, and that a device takes nothing of an
   earlier epoch, are in `../bus/bus.pyv`.
@@ -66,6 +66,10 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   that missed updates passes the epochs it missed by those records, checked as in a move, and takes
   the closure signed by the owner key of the last of them. It does not belong to an epoch it only
   passes: it takes nothing there but the closure.
+- A device of an earlier epoch takes a group state of a later epoch with the chain of owner key
+  update records and confirmations from its own epoch, which anybody may deliver. It passes the
+  epochs by the chain as above, each record checked with the owner key before it, takes the group
+  state signed by the owner key of the last of them, and then belongs to that group.
 - A device that holds the closure of its group, or that moved to the next epoch, takes no step of a
   bootstrapping as host of that group: it issues no bootstrapping code, answers no new device, gives
   no line of a group state and files no application. That after group closure it announces no session and takes
@@ -98,19 +102,21 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    reads the record a host keeps of a bootstrapping code carries the note of a step of a host: the
    rules on a host that holds the closure of its group, or has moved, speak of that note, so a step without it
    would be left to such a host.
-2. **Lemmas.** Every lemma is verified. Ten of them are runs the prover must build: a
+2. **Lemmas.** Every lemma is verified. Eleven of them are runs the prover must build: a
    bootstrapping that ends with the application of the new device; two members that learn a group
    state, exchange announcements, pass a data packet and take a message of the host with an entry of
    a certified group state; a host that takes an owner key update from the group owner and a member that
    takes it from the host and moves to the next epoch; a member that takes the closure of its group;
-   a device that missed an owner key update and takes the closure of the next epoch; a host that
+   a device that missed an owner key update and takes the closure of the next epoch; a device of an
+   earlier epoch that takes a group state of the next epoch with the owner key update record and the
+   confirmation, brought by anybody; a host that
    moves through three epochs with three owner keys; a session a host starts after a move and a
    member of the next epoch learns; a session that ends; and a request of the group owner's tool that
    the host answers with an admission request the tool takes; and a device whose key is copied that
    takes the adversary's announcement sent back by a member, raises its boot count, and whose evidence
-   a device that is not captured takes. Two are used by other lemmas: the code
-   secret stays with its holders, and a session of an uncaptured device is announced only by that
-   device.
+   a device that is not captured takes. Three are used by other lemmas: the code
+   secret stays with its holders, a session of an uncaptured device is announced only by that
+   device, and the host answers only a request the group owner's tool made.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma: an exception no run reaches would make the lemma say less than it seems to.

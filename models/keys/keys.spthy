@@ -2709,7 +2709,11 @@ lemma exception_cstate_captured_host: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex A1 G1 G2 s1 #x. Moved(A1, G1, G2, s1) @ x)
+    & not (Ex G1 G2 s1 #x. ApprovedUpdate(G1, G2, s1) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_session_announced_captured: exists-trace
   "Ex A ekA B ekB c ss #i #d #r. Learn(A, B, ekB, c) @ i & Answered(A, ekA, B, ekB, ss) @ i

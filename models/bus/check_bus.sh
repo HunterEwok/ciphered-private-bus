@@ -7,6 +7,8 @@
 # One PASS/FAIL line per check, printed as the check ends; the last line is ALL PASS or SOME FAILED.
 # JOBS is the number of checks run at the same time (default 1). Every check is a separate run of the
 # solver on its own file, so the order and the number of jobs do not change any answer.
+# PROPS (default 4) is the number of properties of one variant asked at the same time where its whole step has no
+# answer (check 6); it does not change any answer either.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
 # too, the same obligations, as a check of the answers of the first one. The proof is asked one step at a time, each
@@ -17,7 +19,7 @@
 # CVC4 are counted and named at the end. A question about a proof is put to Z3 again with a new seed (`put`). The
 # model's own proof is taken from each solver apart. A question about a variant of the model (checks 4 to 6) is
 # put to Z3 so and, after twenty seconds, to CVC4 beside it, and the first answer is taken (`ask`).
-M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
+M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}; PJ=${PROPS:-4}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
 # The second solver is on PATH only for the commands that ask it. mypyvy asks `cvc4` by itself where Z3 ends with
 # "unknown" and takes its answer; with no `cvc4` to find, such a question has no answer from Z3 and is put again.
@@ -109,10 +111,11 @@ ask() {   # $@ = a question to `verify` about a variant of the model: the answer
   printf '%s\n' "$o"
 }
 breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 and 1 of the
-             # solver at once and then 2 and 3 at once, twenty seconds each. If none gives an answer, the properties are asked one at a time, each
-             # in a run of its own and put as `ask` puts a question (Z3 with a new seed under a growing limit
+             # solver at once and then 2 and 3 at once, twenty seconds each. If none gives an answer, the properties are asked each in a run of its own,
+             # PROPS at a time, and put as `ask` puts a question (Z3 with a new seed under a growing limit
              # each time, and the second solver beside it), those that speak of the memory the variant keeps
-             # first: one property that fails is enough, whatever the solver says of the others. In one run over
+             # first: one property that fails is enough, whatever the solver says of the others; no new
+             # property is asked once one fails. In one run over
              # the whole step what the solver learns on one property changes its search on the next, so a
              # property it answers alone in a second can take minutes there. "No answer" is left only where
              # both solvers end without one.
@@ -128,11 +131,15 @@ breaks() {   # $1 = variant: does its proof fail? The whole step is asked first,
   : > $T/sw/$1.none
   # with no property to ask there is no answer: an empty list must not read as "the proof passes"
   [ -s $T/sw/$1.slow ] || { echo "no property listed" > $T/sw/$1.none; return 2; }
+  : > $T/sw/$1.brk; n=0
   for p in $(cat $T/sw/$1.slow); do
-    r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv)
-    if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
-    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi
+    ( r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
+      if echo "$r" | grep -q "is not preserved by transition $tr"; then echo $p >> $T/sw/$1.brk
+      elif ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi ) &
+    n=$((n + 1)); [ $n -lt $PJ ] && continue
+    wait; n=0; [ -s $T/sw/$1.brk ] && return 0
   done
+  wait; [ -s $T/sw/$1.brk ] && return 0
   if [ ! -s $T/sw/$1.none ]; then return 1; fi
   return 2
 }

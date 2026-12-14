@@ -25,11 +25,11 @@ The application builds everything else from transfers. For a command and respons
 
 - Group owner. The group owner is the person to whom the group belongs. They hold the owner key and approve group states with a tool of their own. They do not take part in data exchange.
 - Host. The group owner designates a group member as the host. It performs bootstrapping with new devices for the group, suspends group members, and informs group members of suspensions.
-- Group member. A group member is a device named in the group state. It trusts only the owner key it learned during bootstrapping.
+- Group member. A group member is a device named in the group state. It trusts only the owner key it received when it entered the group.
 - Device outside the group. It has no permissions and can go through bootstrapping for the group with a bootstrapping code.
 - Application. An application runs above the bus on a group member. It starts transfers and receives both the packets the bus accepts and messages from the bus.
 - Transport. The transport carries bus messages below the bus, which treats it as under the attacker's control.
-- Means of conveying a bootstrapping code. How a bootstrapping code reaches one side of the bootstrapping from the other is outside the bus.
+- Means of conveying outside the bus. It carries a bootstrapping code from one side of the bootstrapping to the other and, when the group is created, the owner key to the host of the first group state and that device's key to the group owner. How they get there is outside the bus.
 
 *USB 2.0: 4.1; RFC 9750: 2.*
 
@@ -188,7 +188,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 
 **What the bus does not protect against.** The bus does not protect against nondelivery because the attacker controlling the network can stop any exchange. The bus also does not protect against observation of who sends data to whom, when, or how much. The other exclusions appear in Outside the Bus.
 
-**Assumptions.** The bus meets its goals as long as all eight conditions hold.
+**Assumptions.** The bus meets its goals as long as all nine conditions hold.
 
 1. No owner key that the group has had has been stolen. The group owner does not approve two group states with the same number or forget the last group state number.
 2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
@@ -198,6 +198,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 6. A group member that retains the group state number knows the corresponding group state, even after a restart.
 7. Within a session, a device does not lose anything it has not chosen to forget.
 8. A bootstrapping code is known only to the host and the new device whose bootstrapping it is issued for.
+9. When the group is created, the owner key reaches the host of the first group state unaltered, and that device's key reaches the group owner unaltered.
 
 **Residual risk.** A compromised host can suspend group members until there is a new group state from the group owner. A stolen owner key gives the attacker control of the entire group. A device whose nonvolatile memory has been erased or overwritten from outside the device may not know the latest group state or the suspensions in effect, and may follow earlier ones that have been replaced.
 

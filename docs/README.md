@@ -5,3 +5,6 @@ This directory holds the specification and documentation of **Ciphered Private B
 (**CPB**), licensed under [CC BY 4.0](../LICENSES/CC-BY-4.0.txt).
 
 The formal models of the bus are in [`models/`](../models/README.md).
+
+- [Goals](spec/goals.md)
+- [Glossary](spec/glossary.md)

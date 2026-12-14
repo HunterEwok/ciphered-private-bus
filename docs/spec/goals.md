@@ -156,11 +156,11 @@ After each startup and at least once per session lifetime, a group member obtain
 
 With a new group state, the group owner makes any device named as a group member in that state the host, even if the former host is lost entirely. The group owner may approve such a group state in advance.
 
-The group owner can move the group to a new owner key through an owner key update. Both the old and new owner keys approve the owner key update, which begins a new epoch. Group members make the transition without going through bootstrapping again.
+The group owner can move the group to a new owner key through an owner key update. Both the old and new owner keys approve the owner key update, which begins a new epoch. A group member learns of the owner key update from the host, together with a group state the host certified, and makes the transition without going through bootstrapping again.
 
 Everything the group owner approves states the epoch number, and a group member accepts only what was approved in its epoch. A group member accepts an owner key update only into the epoch whose number is one greater than its own. There is no return to an earlier epoch, even when a former key becomes the owner key again. A group member that was absent passes through the epochs it missed in order, however many there were. The number of epochs in a group is finite. Once it runs out of epoch numbers, its owner key no longer changes.
 
-The group owner can close the group and may approve group closure in advance. Group closure is the final group state, after which a group member accepts no further group states or packets.
+The group owner can close the group and may approve group closure in advance. Group closure is the final group state, after which a group member accepts no further group states or packets. Anyone can deliver group closure: a group member checks only that the group owner approved it.
 
 *RFC 6781: 4.2.4 (standby key signed in advance); RFC 9147: 2 and 4.2 (an epoch is one set of keys, and its number grows with each change of keys), 4.2.1 (the epoch number does not wrap).*
 
@@ -212,7 +212,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 5. Transfer. The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one. The receiver accepts packets under the conditions in goal 7 and within the limits in goal 4.
 6. Restart. The session ends and its transfers stop. The group member begins a new session at step 4.
 7. Change. Permissions, group membership, and the host change only through a new group state from the group owner, and all transfers start again. Between group states, the host can suspend a group member.
-8. Owner key update. The new group owner approves the first group state under the new owner key. The former group owner identifies the new owner key and that state in the owner key update record. A group member makes the transition after verifying both records.
+8. Owner key update. The former group owner names only the new owner key in the owner key update record, and the new owner key confirms it. The host, the group members, and the permissions do not change. A group member learns of the update from the host and makes the transition after verifying the record.
 9. Group closure. The group owner makes group closure known, after which group members accept nothing further.
 
 *USB 2.0: 4.6; RFC 9750: 3.*

@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 # Whole check of bus.pyv: the proof for any size, and the checks that the proof is not empty.
 # usage: MYPYVY=/path/to/mypyvy JOBS=4 sh check_bus.sh
 # One PASS/FAIL line per check, printed as the check ends; the last line is ALL PASS or SOME FAILED.

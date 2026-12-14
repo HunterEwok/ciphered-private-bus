@@ -9,6 +9,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Attacker.** A party that acts against the group from outside or through devices in the group. The attacker can receive any packet on the network and can delete, modify, create, delay, and replay packets, including in another party's name. The attacker can control any number of devices in the group and send and receive packets on their behalf. The attacker cannot break the cryptography the bus uses. (Dolev and Yao, 1983: saboteur; RFC 3552: attacker; USB: none; D-Bus: approx. attacker)
 - **Boot count.** A number that a device increments each time it begins a session.
 - **Bootstrapping.** An exchange between a new device and the host, after which the device knows the group and the host knows the device.
+- **Bootstrapping code.** A one-time secret for one bootstrapping exchange, issued by the host or by the new device itself.
 - **Bus.** The CPB logical devices of the group members as described by the specification. The transport below them and the applications above them are outside the bus. (USB: bus; D-Bus: bus)
 - **Cipher suite.** A number that specifies all algorithms for the group.
 - **CPB logical device.** The part of the bus that is the same for all group members and that sends and receives transfers. (USB: approx. USB logical device; D-Bus: approx. one-to-one protocol)
@@ -25,7 +26,6 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Group state.** The number, host, group members, and permissions that the group owner approves, and the suspensions that the host records in it. (USB: approx. result of bus enumeration; D-Bus: approx. ListNames and security policy)
 - **Host.** The group member that the group owner designates as host in the group state. It bootstraps new devices into the group, suspends group members, and informs group members of suspensions. A group has one host. (USB: host; D-Bus: approx. message bus)
 - **Interface.** The input signals the CPB logical device accepts and the outputs it produces. Applications and transports interact with the bus only through the interface. All group members share the same interface. (USB: approx. USBDI; D-Bus: none)
-- **Invitation.** What the host issues for one bootstrapping exchange.
 - **Owner key.** The key with which the group owner approves group states. A group member learns it during bootstrapping.
 - **Owner key update.** The group's transition to a new owner key, approved with both the old and new keys. It begins a new epoch. (RFC 4210: approx. root CA key update)
 - **Packet.** A unit of a transfer. The transfer and the packet's number within it identify the packet. It contains control information that the bus reads, the payload, and data for verification. (USB: packet; D-Bus: approx. message)

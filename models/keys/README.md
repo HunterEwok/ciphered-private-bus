@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 HunterEwok -->
 # The keys and messages of the bus
 
 `keys.spthy` is the symbolic model (Tamarin) of what proves the origin of the messages of the bus:

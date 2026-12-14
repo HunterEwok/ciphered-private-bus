@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 HunterEwok -->
 # The bus model proved for any size
 
 `bus.pyv` is the model of the bus in first-order logic. It covers:

@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 """Cone of influence of a run: writes a copy of a model with a run in which every memory cell that nothing in
 the run reads is left out. A cell is read by a condition of a step, an axiom, a definition, an initial
 condition of a cell that is read, the change of a cell that is read, or a claim of the run. A cell is left out

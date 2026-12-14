@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 # ---------- the situations that must be impossible ----------
 
 # a setup packet nobody sent is accepted

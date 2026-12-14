@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 """For the variants of bus_mutants.py whose named property is still preserved step by step (the removed rule
 breaks an auxiliary fact first): a run of the variant in which the named property itself is violated.
 Each run must be found on its variant and must be absent on the model.

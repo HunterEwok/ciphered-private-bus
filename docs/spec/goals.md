@@ -26,10 +26,10 @@ The application builds everything else from transfers. For a command and respons
 - Group owner. The group owner is the person to whom the group belongs. They hold the owner key and approve group states with a tool of their own. They do not take part in data exchange.
 - Host. The group owner designates a group member as the host. It performs bootstrapping with new devices for the group, suspends group members, and informs group members of suspensions.
 - Group member. A group member is a device named in the group state. It trusts only the owner key it learned during bootstrapping.
-- Device outside the group. It has no permissions and can go through bootstrapping for the group with an invitation.
+- Device outside the group. It has no permissions and can go through bootstrapping for the group with a bootstrapping code.
 - Application. An application runs above the bus on a group member. It starts transfers and receives both the packets the bus accepts and messages from the bus.
 - Transport. The transport carries bus messages below the bus, which treats it as under the attacker's control.
-- Means of conveying an invitation. How an invitation reaches a new device is outside the bus.
+- Means of conveying a bootstrapping code. How a bootstrapping code reaches one side of the bootstrapping from the other is outside the bus.
 
 *USB 2.0: 4.1; RFC 9750: 2.*
 
@@ -75,9 +75,9 @@ The group owner approves the group state. The host certifies it with its key and
 
 The group owner approves only one group state under a given number. If a group state differs from one a group member accepted under the same number, the group member does not accept it and reports it to the application.
 
-A new device goes through bootstrapping for the group with an invitation from the host. The invitation is valid for one device and for a limited time. During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state. Only a group state that the group owner approves makes the new device a group member. Bootstrapping grants the device no permissions because only a group state that the group owner approves grants permissions.
+A new device goes through bootstrapping for the group with a bootstrapping code. The bootstrapping code is valid for one device and for a limited time. During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state. Only a group state that the group owner approves makes the new device a group member. Bootstrapping grants the device no permissions because only a group state that the group owner approves grants permissions.
 
-A device in groups belonging to two group owners acts as two independent group members with no shared state.
+A device in groups belonging to two group owners acts as two independent group members, each with its own key and with no shared state.
 
 The group owner gives the group and each group member a display name for people to use and approves the names with the group state. The display names are the same for all group members and are hidden from network observers. The bus does not use them to determine its behavior. A group member is identified by its key.
 
@@ -197,7 +197,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 5. The host stores what it certifies, along with its number, in nonvolatile memory before it sends it. A group member stores the number of the last group state it accepted from the host and the evidence of copied keys it holds in nonvolatile memory.
 6. A group member that retains the group state number knows the corresponding group state, even after a restart.
 7. Within a session, a device does not lose anything it has not chosen to forget.
-8. An invitation reaches only the device for which it was issued.
+8. A bootstrapping code is known only to the host and the new device whose bootstrapping it is issued for.
 
 **Residual risk.** A compromised host can suspend group members until there is a new group state from the group owner. A stolen owner key gives the attacker control of the entire group. A device whose nonvolatile memory has been erased or overwritten from outside the device may not know the latest group state or the suspensions in effect, and may follow earlier ones that have been replaced.
 
@@ -206,7 +206,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 ## Group Life Cycle
 
 1. Creation. The group owner creates the owner key and approves the first group state with a host. At the same time, the group owner may approve both group closure and an alternate group state with a different host in advance.
-2. Bootstrapping. The host issues an invitation and performs bootstrapping with the new device. During bootstrapping, the device learns the group and its owner key, and the host learns the device.
+2. Bootstrapping. The host performs bootstrapping with the new device using a bootstrapping code. During bootstrapping, the device learns the group and its owner key, and the host learns the device.
 3. Admission. The group owner approves a new group state naming the device as a group member with permissions. The group members accept that state.
 4. Session. At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission. In response, it obtains the group state from the host.
 5. Transfer. The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one. The receiver accepts packets under the conditions in goal 7 and within the limits in goal 4.

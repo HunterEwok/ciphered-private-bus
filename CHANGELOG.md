@@ -12,7 +12,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
-  message and bootstrapping of a new device by an invitation.
+  message and bootstrapping of a new device with a bootstrapping code.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Initial repository setup, licensing (`MPL-2.0` for code, `CC-BY-4.0` for specification),

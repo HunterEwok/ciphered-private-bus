@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MPL-2.0
+// SPDX-FileCopyrightText: 2026 HunterEwok
+
 /*
  * The keys and messages of the bus: what proves the origin of a group state, of a certified group state,
  * of a state packet of the host, of an owner key update, of a session announcement and of a packet, and how a new device

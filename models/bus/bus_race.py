@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 """Puts one question to two solvers and takes the answer that comes first.
 
 usage: python3 bus_race.py SECONDS ANSWER FIRST... -- SECOND...

@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 # Whole check of keys.spthy: every lemma holds on the model, each variant with one defect falsifies the
 # lemma named for it in the header of the model, and each variant that drops one of two lines keeps the
 # lemma named for it there.

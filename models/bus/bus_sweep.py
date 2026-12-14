@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 """Every single removal in bus.pyv: for each step of the bus that is not a step of the adversary, one variant per
 condition of the step (the condition removed) and one per memory cell the step changes (the cell left as it was).
 Ghost cells and the cells of the network are not varied.

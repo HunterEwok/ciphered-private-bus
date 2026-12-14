@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 """Variants of bus.pyv with one rule removed, each with the properties the rule is there for.
 The proof of each named property must fail on the variant; where the proof of the variant fails only on an
 auxiliary fact, bus_mutant_traces.py holds a run of the variant that violates the named property.

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
 # Removals that do not break the proof, each with the reason it is accepted.
 # "witness N": the removal makes the bus do less; run N of bus_traces.pyv.part must become impossible without it.
 # "memory": the owner key update only drops what a forgetting step frees, or clears memory that is never read again (its key

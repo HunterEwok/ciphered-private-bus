@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
 """For every transition of bus.pyv: a copy where the transition raises a ghost flag `fired` and `!fired` is claimed.
 The proof of that claim must FAIL at that transition: it shows the transition can be taken from a state where every
 invariant holds, so its guard and frame are not contradictory. (This is not reachability; the traces show that.)

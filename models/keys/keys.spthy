@@ -1,12 +1,13 @@
 /*
- * The keys and messages of the bus: what proves the origin of a main state, of a star decision,
- * of a report of the main host, of a session announcement and of a packet, and how a new device
+ * The keys and messages of the bus: what proves the origin of a main state, of a certified state,
+ * of a report of the main host, of a change of the owner key, of a session announcement and of a packet, and how a new device
  * is introduced to a group.
  * A symbolic model: the primitives are perfect, and every message is a term the adversary may
  * read, keep, repeat and build from what it knows.
  *
  * Keys.
- *  - The owner has a signing key. It approves main states and the closing of the group. An era is
+ *  - The owner has a signing key. It approves main states, the closing of the group and the change
+ *    of the owner key. An era is
  *    the time of one owner key; the group is named by the public half of the owner key together with
  *    the number of the era, and every approval of the owner names both. The owner chooses the suite
  *    number of the group with the key.
@@ -36,11 +37,11 @@
  *    a data packet and a report are taken only under the key of an exchange of two members; under
  *    the key of an introduction nothing is taken but the two packets of the introduction
  *    (RFC 8446, 7.3: each kind of record has its own secret).
- *  - The main host of a main state signs a numbered list of its star decisions as a whole: the
- *    main state, the number of the list, and for every star the decision about it or the word
- *    that there is none. A device takes a decision, or the word that there is none, only from a
+ *  - The main host of a main state certifies it: it signs a numbered certified state as a whole,
+ *    the main state, the number of the certified state, and for every member whether its outgoing
+ *    transfers are suspended. A device takes what a certified state says of a member only from a
  *    report: a packet of its own kind from a session of the main host of the main state the device
- *    holds to the session of the device, carrying the signed list.
+ *    holds to the session of the device, carrying the signed certified state.
  *  - An introduction. The new device announces its session with the number of the invitation and
  *    a tag made from the invitation secret; the host answers only a candidate whose tag is right.
  *    The two then exchange addressed announcements that carry the number of the invitation, and
@@ -51,13 +52,15 @@
  *  - An invitation may name the key of the new device, the key of the host and the group; a side
  *    takes only what its invitation names. An invitation made by the main host names both the
  *    host and the group.
- *  - A change of the owner key. The successor key signs the first main state of the next era, which
- *    names the group it follows; then the owner of the era signs the record of the change, which
- *    names the successor key, its era and suite, the main host and root of that first state and its
- *    hash. A device that holds both, and finds that the first state follows its own group and that
- *    the suite is its own, moves to the group of the next era with the same persistent key, and is
- *    not introduced again (a new key is vouched for with the old one and accepted by its own
- *    signature: RFC 4210, 4.4).
+ *  - A change of the owner key. The owner key of an era signs the record of the change, which names
+ *    the successor key with its suite and nothing else: the main host, the members and the rights
+ *    stay. The successor key confirms, in the next era, the group it takes. The device that a main
+ *    state of the next era names as main host takes the record and the confirmation from the owner,
+ *    with the signed root of that state; a member takes them only from a report of the main host of
+ *    a main state of its group. A device checks both signatures, that the record names its suite
+ *    and that the confirmation names its group, and moves to the group of the next era with the same
+ *    persistent key; it is not introduced again (a new key is vouched for with the old one and
+ *    accepted by its own signature: RFC 4210, 4.4).
  *
  * Abstractions, each stated here so that a reader can check them:
  *  - The owner signs the root of a hash tree of a main state, with its number and its main host; a
@@ -78,7 +81,7 @@
  *    number, and puts into its tree every line the network asks for, also after signing the root.
  *    This gives the adversary the choices of the owner. An application of a new device and an
  *    approval of the owner are not linked here.
- *  - The numbers in a packet header (main state, star, transfer, packet), the start number and the
+ *  - The numbers in a packet header (main state, transfer, packet), the start number and the
  *    suite number are opaque public terms; windows, limits and the order of start numbers are left
  *    to the state model. That a device never uses a start number twice is a fact about its
  *    persistent memory and is a restriction here. The number of the main state a device holds is
@@ -91,9 +94,9 @@
  *    shorten them are left out.
  *  - A receiver matches a field untyped, so the adversary may send any term in it, except a field
  *    that has one form in the real message: the number of a main state, a suite number and what a
- *    star decision says are public values, and a group is a public key, of any holder. The owner's
+ *    certified state says of a member are public values, and a group is a public key, of any holder. The owner's
  *    signature on the root of a line a device keeps is checked by its form. Five rules take a key
- *    out of a message by its form in this way: LearnState, LearnFirst, Move, IntroAnswerHost and
+ *    out of a message by its form in this way: LearnState, Move, MoveHost, IntroAnswerHost and
  *    IntroAnswerNew; the prover's check of what a rule can derive from its premises names these
  *    five and no other. Without these forms the prover does
  *    not finish its account of what the adversary can take out of the messages.
@@ -110,22 +113,19 @@
  *    are left to the state model, as the order of main states is; so is the comparison by which a
  *    device moves only to the era next after its own. A device that moved takes no step of an
  *    introduction as host of the group it left; that a host which was replaced takes none is left
- *    to the state model. An era is a public value, and the
- *    group of a device created by the owner may be of any era. A host gives a new device a line of
- *    a main state of its era, the first one of the era included; the new device checks the
- *    signature on a line of the first state as on any line, and does not compare the earlier group
- *    that state names: it has none to compare with.
+ *    to the state model. An era is a public value, and the group of a device created by the owner
+ *    may be of any era.
  *  - A start does not end the earlier session of the device: `End` is a step of its own, so two
  *    sessions of one device may run at once. A device that has learned a line of a main state or
- *    a star decision keeps using it after a newer one: which one is the latest, and the order of
+ *    an entry of a certified state keeps using it after a newer one: which one is the latest, and the order of
  *    sessions, are left to the state model.
  *  - The new device may take the host's packet of an introduction again and answer it again; the
  *    host files one application.
- *  - In a star decision the star and its host are public names, not keys of devices.
- *  - A list is modelled one entry at a time, each entry signed with the main state and the number
- *    of its list. Which stars a list holds, that the main host signs no two lists under one number,
- *    and that a device takes no list numbered below the last one it took, are left to the state
- *    model.
+ *  - A certified state is modelled one entry at a time, each entry signed with the main state and
+ *    the number of the certified state; an entry names a member whose line of the main state the
+ *    main host has learned. Which members a certified state names, that the main host signs no two
+ *    certified states under one number, and that a device takes no certified state numbered below
+ *    the last one it took, are left to the state model.
  *  - Two announcements of one device with one start number and two session keys, each with its
  *    signature, are evidence that the key of that device is copied. A device checks the two
  *    signatures and the three comparisons itself, whoever brings the announcements and whatever
@@ -165,23 +165,23 @@
  *   STATE_UNSIGNED        a main state is taken without the owner's signature   -> state_authentic
  *   ERA_UNSIGNED          the owner's signature on a state leaves out the era   -> state_authentic
  *   CHANGE_UNSIGNED       a record of a change is taken without its signature   -> move_by_owner
- *   CHANGE_ANY_FIRST      the hash in the record is not compared                -> move_by_owner
- *   FIRST_UNSIGNED        a first state is taken without the successor's signature -> successor_agreed
- *   FIRST_ANY_EARLIER     the group a first state follows is not compared       -> successor_agreed
  *   CHANGE_ERA_OPEN       the signature on a record leaves out the era          -> move_by_owner
- *   FIRST_ERA_OPEN        the signature on a first state leaves out its era     -> successor_agreed
- *   FIRST_LINE_UNSIGNED   a line of a first state is taken without a signature  -> state_authentic
  *   SUITE_ANY             the suite in the record is not compared               -> move_by_owner
- *   FIRST_SUITE_ANY       the suite in the first state is not compared          -> move_suite
+ *   CONFIRM_UNSIGNED      a confirmation is taken without its signature         -> successor_agreed
+ *   CONFIRM_ANY_EARLIER   the group a confirmation names is not compared        -> successor_agreed
+ *   CONFIRM_ERA_OPEN      the signature on a confirmation leaves out its era    -> successor_agreed
+ *   CONFIRM_SUITE_ANY     the suite of the confirmation is not compared         -> move_suite
+ *   HOST_MOVE_UNNAMED     the main host takes a change with no root naming it   -> move_from_host
  *   LINE_NOT_INCLUDED     a line is taken without its proof under the root      -> state_authentic
  *   CLOSING_UNSIGNED      the closing is taken without the owner's signature    -> closing_authentic
  *   CLOSING_ERA_OPEN      the owner's signature on a closing leaves out the era -> closing_authentic
- *   STAR_ANY_MEMBER       a star decision signed by any member is taken         -> star_authentic
- *   STAR_UNSIGNED         a star decision is taken without a signature          -> star_authentic
- *   NONE_UNSIGNED         the word "no decision" is taken without a signature   -> list_authentic
+ *   LIST_ANY_MEMBER       an entry signed by the member it names is taken       -> list_authentic
+ *   LIST_UNSIGNED         an entry is taken without a signature                 -> list_authentic
  *   LIST_NUMBER_OPEN      the signature on a list does not cover its number     -> list_authentic
  *   REPORT_OPEN           a report is taken in the clear, with no exchange      -> report_authentic
  *   REPORT_ANY_SENDER     a report is taken from the session of any member      -> report_from_main_host
+ *   MOVE_OPEN             a change is taken in the clear, with no exchange      -> report_authentic
+ *   MOVE_ANY_SENDER       a change is taken from the session of any member      -> report_from_main_host
  *   HELLO_UNSIGNED        no signature of a group announcement is checked       -> session_announced
  *   HELLO_UNSIGNED        the same defect, seen from the encapsulated secret    -> session_secret
  *   HELLO_UNSIGNED        the same defect, seen from the body of a packet       -> packet_secret
@@ -210,7 +210,6 @@
  *   INTRO_HOST_UNSIGNED   the new device takes a host without a signature       -> introduction_named_host
  *   INTRO_ANY_GROUP       the new device does not compare the group named       -> invitation_named_group
  *   INTRO_NO_STATE        the new device takes a group without a main state     -> introduction_main_host
- *   INTRO_FIRST_STATE_OPEN the new device takes a first state without signature  -> introduction_main_host
  *   CLOSED_INTRODUCES     a host that holds the closing still introduces       -> closed_introduces_nothing
  *   MOVED_INTRODUCES      a host that moved introduces to the group it left    -> moved_introduces_nothing
  *
@@ -310,12 +309,12 @@ macros: beside(m) = m
 macros: beside(m) = 'nothing'
 #endif
 
-// What the main host signs of a list of its star decisions: its main state, the list number l, and
-// for one star the decision about it or the word that there is none.
+// What the main host signs of a certified state: its main state, the number l of the certified state,
+// and for one member D whether its outgoing transfers are suspended.
 #ifdef LIST_NUMBER_OPEN
-macros: entry(s, O, H, e, l, root, what) = <'list', s, O, H, e, root, what>
+macros: entry(s, O, H, e, l, D, what) = <'list', s, O, H, e, D, what>
 #else
-macros: entry(s, O, H, e, l, root, what) = <'list', s, O, H, e, l, root, what>
+macros: entry(s, O, H, e, l, D, what) = <'list', s, O, H, e, l, D, what>
 #endif
 
 // What the owner signs of a main state: the suite number s, the group, which is the owner key O
@@ -334,28 +333,30 @@ macros: closing(s, O, w, e) = <'closing', s, O, e>
 macros: closing(s, O, w, e) = <'closing', s, <O, w>, e>
 #endif
 
-// A change of the owner key. The first state of the next era is signed with the successor key and
-// names the group it follows; the record of the change is signed with the key of the era and names
-// the successor key with its era and suite and, by hash, that first state. The device compares the
-// group the first state follows with its own, the suite with its own and the hash with the first
-// state it holds, the suite of the first state with its own, and checks both signatures; each
-// variant drops one of these, or leaves the era of the signer out of one of the two signed messages.
-#ifdef FIRST_ERA_OPEN
-macros: firstd(s, O, w, G0, e, H, t) = <'first', s, O, G0, e, H, t>
-#else
-macros: firstd(s, O, w, G0, e, H, t) = <'first', s, <O, w>, G0, e, H, t>
-#endif
+// A change of the owner key. The owner key of an era signs the record of the change, which names the
+// successor key with its suite and nothing else; the successor key signs, in the next era, its
+// confirmation, which names the group it takes. The device compares the suite the record names with
+// its own, the group the confirmation names with its own and the suite the successor key signs with
+// with its own, and checks both signatures; each variant drops one of these, or leaves the era of the
+// signer out of one of the two signed messages. The main host that the successor key names in a main
+// state of the next era takes the change from the owner, with the signed root of that state; the
+// variant takes it with no root.
 #ifdef CHANGE_ERA_OPEN
 macros: signer(O, w) = O
 #else
 macros: signer(O, w) = <O, w>
 #endif
-#ifdef FIRST_SUITE_ANY
+#ifdef CONFIRM_ERA_OPEN
+macros: confirm(s, O, w, G) = <'confirm', s, O, G>
+#else
+macros: confirm(s, O, w, G) = <'confirm', s, <O, w>, G>
+#endif
+#ifdef CONFIRM_SUITE_ANY
 macros: suite1(s, x) = x
 #else
 macros: suite1(s, x) = s
 #endif
-#ifdef FIRST_ANY_EARLIER
+#ifdef CONFIRM_ANY_EARLIER
 macros: earlier(G, x) = x
 #else
 macros: earlier(G, x) = G
@@ -365,20 +366,20 @@ macros: suite2(s, x) = x
 #else
 macros: suite2(s, x) = s
 #endif
-#ifdef CHANGE_ANY_FIRST
-macros: fhash(m, x) = x
-#else
-macros: fhash(m, x) = h(m)
-#endif
 #ifdef CHANGE_UNSIGNED
 macros: sigc(m, k, x) = x
 #else
 macros: sigc(m, k, x) = sign(m, k)
 #endif
-#ifdef FIRST_UNSIGNED
+#ifdef CONFIRM_UNSIGNED
 macros: sigf(m, k, x) = x
 #else
 macros: sigf(m, k, x) = sign(m, k)
+#endif
+#ifdef HOST_MOVE_UNNAMED
+macros: sigr(m, k, x) = x
+#else
+macros: sigr(m, k, x) = sign(m, k)
 #endif
 
 // The number of an invitation.
@@ -398,7 +399,7 @@ restriction Once:
 
 // The check of the owner's signature on a main state and on a closing, of the signature on an
 // announcement of a member, of the signatures of a candidate and of the signature of the host in
-// an introduction, and of the signature on an entry of a list of star decisions. A variant drops a check by
+// an introduction, and of the signature on an entry of a certified state. A variant drops a check by
 // dropping its restriction.
 restriction LineSigned:
   "All x y #i. EqState(x, y) @ i ==> x = y"
@@ -414,7 +415,7 @@ restriction ClosedIntroducesNothing:
 // A device that moved to the next era takes no step of an introduction as host of the group it left.
 #ifdef not MOVED_INTRODUCES
 restriction MovedIntroducesNothing:
-  "All H g g2 s e h t #i #j. Moved(H, g, g2, s, e, h, t) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
+  "All H g g2 s #i #j. Moved(H, g, g2, s) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
 #endif
 #ifdef not HELLO_UNSIGNED
 restriction HelloSigned:
@@ -432,13 +433,9 @@ restriction CandidateSignedAgain:
 restriction HostSigned:
   "All x y #i. EqHost(x, y) @ i ==> x = y"
 #endif
-#ifdef not STAR_UNSIGNED
-restriction StarSigned:
-  "All x y #i. EqStar(x, y) @ i ==> x = y"
-#endif
-#ifdef not NONE_UNSIGNED
-restriction NoneSigned:
-  "All x y #i. EqNone(x, y) @ i ==> x = y"
+#ifdef not LIST_UNSIGNED
+restriction ListSigned:
+  "All x y #i. EqList(x, y) @ i ==> x = y"
 #endif
 
 // A device makes no exchange with itself: it answers and takes the announcements of other devices
@@ -502,37 +499,37 @@ restriction NamedGroup:
 // owner whose key is not revealed and members that are devices; a variant keeps the capture of a
 // persistent key or of a session, the leak of an invitation and an invitation that leaves a name
 // out only where its counterexample needs it. A variant whose defect has nothing to do with a change
-// of the owner key is searched in one era: no device moves, and no first main state of a later era
-// is approved or learned.
-#ifdef STATE_UNSIGNED | FIRST_LINE_UNSIGNED | LINE_NOT_INCLUDED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | FIRST_ERA_OPEN | FIRST_SUITE_ANY | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES
+// of the owner key is searched in one era: no device moves, and no change of the owner key is
+// approved or confirmed.
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | FIRST_LINE_UNSIGNED | LINE_NOT_INCLUDED | STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | START_REUSE | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | FIRST_ERA_OPEN | FIRST_SUITE_ANY | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY
+#ifdef STATE_UNSIGNED | LINE_NOT_INCLUDED | LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | START_REUSE | HELLO_OPEN_NUMBER | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSING_UNSIGNED | CLOSING_ERA_OPEN | ERA_UNSIGNED | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
 restriction NoIntroduction:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | FIRST_ERA_OPEN | FIRST_SUITE_ANY | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES
+#ifdef REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | FIRST_ERA_OPEN | FIRST_SUITE_ANY | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY
+#ifdef LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | FIRST_ERA_OPEN | FIRST_SUITE_ANY | FIRST_UNSIGNED | FIRST_ANY_EARLIER | CHANGE_ANY_FIRST | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | INTRO_REUSE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | INTRO_NO_STATE | INTRO_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CHANGE_UNSIGNED | CHANGE_ERA_OPEN | CONFIRM_ERA_OPEN | CONFIRM_SUITE_ANY | CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | SUITE_ANY | CLOSED_INTRODUCES | MOVED_INTRODUCES | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -540,22 +537,22 @@ restriction NoCapture:
 restriction NoLeak:
   "All inv #i. LeakInv(inv) @ i ==> F"
 #endif
-#ifdef INTRO_REUSE | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES
+#ifdef INTRO_REUSE | INTRO_NO_STATE | INTRO_FIRST_UNSIGNED | INTRO_ANY_KEY | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES
 restriction NamesAll:
   "All inv H fN N fH fG O #i. Invited(inv, H, fN, N, fH, fG, O) @ i ==> not (fN = 'any') & not (fH = 'any') & not (fG = 'any')"
 #endif
-#ifdef INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES
+#ifdef INTRO_TAG_ONLY | INTRO_NO_BINDER | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | PACKET_ANY_EXCHANGE | CLOSED_INTRODUCES | MOVED_INTRODUCES
 restriction OneInvitation:
   "All i1 H1 f1 N1 g1 q1 O1 i2 H2 f2 N2 g2 q2 O2 #x #y. Invited(i1, H1, f1, N1, g1, q1, O1) @ x & Invited(i2, H2, f2, N2, g2, q2, O2) @ y ==> #x = #y"
 restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED | NONE_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | INTRO_NO_BINDER | INTRO_TAG_ONLY | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | CLOSED_INTRODUCES
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN | REPORT_OPEN | REPORT_ANY_SENDER | HELLO_UNSIGNED | HELLO_OPEN_NUMBER | START_REUSE | HELLO_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | INTRO_NO_BINDER | INTRO_TAG_ONLY | INTRO_FIRST_UNSIGNED | INTRO_SECOND_UNSIGNED | INTRO_NUMBER_SECRET | INTRO_REUSE | INTRO_ANY_KEY | INTRO_ANY_HOST | INTRO_HOST_UNSIGNED | INTRO_ANY_GROUP | INTRO_NO_STATE | CLOSED_INTRODUCES
 restriction OneEra:
-  "not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-   & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-   & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+  "not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+   & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+   & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 #endif
 
 /* ------------------------------------------------------- owner and devices */
@@ -606,20 +603,20 @@ rule ApproveRoot:
   --[ Once(<'root', pk(ok), $w, $e>), OwnerTree(~t), ApprovedRoot(<pk(ok), $w>, $e, H) ]->
     [ !Tree(<pk(ok), $w>, $e, H, ~t), Out(<~t, sign(stated(s, pk(ok), $w, $e, H, ~t), ok)>) ]
 
-// The successor key approves the first main state of its era w, which names the group G0 it follows.
-rule ApproveFirst:
-    [ !OwnerLtk(ok, s), Fr(~t), In(<$w, O0, $w0, $e, H>) ]
-  --[ Once(<'root', pk(ok), $w, $e>), OwnerTree(~t), ApprovedRoot(<pk(ok), $w>, $e, H),
-      ApprovedFirst(<pk(ok), $w>, <O0, $w0>, $e, H, ~t) ]->
-    [ !Tree(<pk(ok), $w>, $e, H, ~t), Out(<~t, sign(firstd(s, pk(ok), $w, <O0, $w0>, $e, H, ~t), ok)>) ]
-
-// The owner of an era approves the record of the change of the owner key, once in the era: its
-// number e, the main host H and the root t of the first state of the next era (the same main host,
-// members and rights), the successor key O2 with its era and suite, and the hash of that first state.
+// The owner key of an era w approves the record of the change of the owner key, once in the era: it
+// names the successor key O2 with its suite s2 and nothing else. The main host, the members and the
+// rights do not change with it.
 rule ApproveChange:
-    [ !OwnerLtk(ok, s), In(<$w, $e, H, t, O2, $w2, s2, hf>) ]
-  --[ Once(<'change', pk(ok), $w>), ApprovedChange(<pk(ok), $w>, $e, H, t, <O2, $w2>, s2, hf) ]->
-    [ Out(sign(<'change', s, signer(pk(ok), $w), $e, H, t, <O2, $w2>, s2, hf>, ok)) ]
+    [ !OwnerLtk(ok, s), In(<$w, O2, s2>) ]
+  --[ Once(<'change', pk(ok), $w>), ApprovedChange(<pk(ok), $w>, O2, s2) ]->
+    [ Out(sign(<'change', s, signer(pk(ok), $w), O2, s2>, ok)) ]
+
+// The successor key confirms, in its era w, that it takes the group of the record: the owner key and
+// the era the record was signed in.
+rule ApproveConfirm:
+    [ !OwnerLtk(ok, s), In(<$w, O1, $w1>) ]
+  --[ ApprovedConfirm(<pk(ok), $w>, <O1, $w1>) ]->
+    [ Out(sign(confirm(s, pk(ok), $w, <O1, $w1>), ok)) ]
 
 // A line of that state: member D. With an ideal hash, a line has a proof of inclusion under the
 // root only if the owner put it into the tree.
@@ -653,38 +650,25 @@ rule LearnState:
     [ !Peer(A, <O, w>, s, $e, H, D), !Line(A, <O, w>, $e, H, D, <t, sig>) ]
 #endif
 
-// A line of the first state of an era, taken in the same way. The variant takes it without the
-// signature of the key of that era.
-#ifdef FIRST_LINE_UNSIGNED
-rule LearnFirst:
-    [ !Bound(A, O, s)[-,no_precomp], In(<$e, H, D, t, G0, sig>) ]
-  --[ Included(t, <$e, H, D>), Learned(A, O, $e, H, D), LearnedFirst(A, O, $e, H, D) ]->
-    [ !Peer(A, O, s, $e, H, D), !LineFirst(A, O, $e, H, D, <G0, t, sig>) ]
-#else
-rule LearnFirst:
-  let O   = pk(ok)
-      sig = sign(firstd(s, O, w, G0, $e, H, t), ok)
+// The device that a main state of the next era names as its main host takes the change of the
+// owner key from the owner: the record, signed with the owner key of its group, which names the
+// successor key with the suite of the device; the confirmation, signed with the successor key in the
+// next era, which names the group of the device; and the root of that main state, signed with the
+// successor key in the next era, which names the device as main host. The device then belongs to
+// the group of the next era; its persistent key stays, and it is not introduced again (a new key is
+// vouched for with the old one and accepted by its own signature: RFC 4210, 4.4). It keeps the record
+// and the confirmation and gives them to the members in its reports.
+rule MoveHost:
+  let O1   = pk(ok1)
+      O2   = pk(ok2)
+      rec  = <'change', s, signer(O1, w1), O2, suite2(s, s2)>
+      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+      st   = stated(suite1(s, s1), O2, $w2, $e2, H, t)
   in
-    [ !Bound(A, <O, w>, s)[-,no_precomp], In(<$e, H, D, t, G0, sig>) ]
-  --[ Included(t, <$e, H, D>), Learned(A, <O, w>, $e, H, D), LearnedFirst(A, <O, w>, $e, H, D) ]->
-    [ !Peer(A, <O, w>, s, $e, H, D), !LineFirst(A, <O, w>, $e, H, D, <G0, t, sig>) ]
-#endif
-
-// A device moves to the next era. It holds the record of the change, signed with the owner key of
-// the group it belongs to, and the first state of the next era that the record names by hash,
-// signed with the successor key the record names; that state follows the group of the device, and
-// its main host and root are those of the record. The suite stays: the record and the first state
-// both name the suite of the device. The device then belongs to the
-// group of the next era; its persistent key stays, and it is not introduced again.
-rule Move:
-  let O1  = pk(ok1)
-      O2  = pk(ok2)
-      fs  = firstd(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0), $e2, H, t)
-      rec = <'change', s, signer(O1, w1), e1, H, t, <O2, $w2>, suite2(s, s2), fhash(fs, hf)>
-  in
-    [ !Bound(D, <O1, w1>, s)[-,no_precomp], In(<rec, sigc(rec, ok1, x1), fs, sigf(fs, ok2, x2)>) ]
-  --[ Moved(D, <O1, w1>, <O2, $w2>, s, $e2, H, t) ]->
-    [ !Bound(D, <O2, $w2>, s) ]
+    [ !Bound(H, <O1, w1>, s)[-,no_precomp],
+      In(<O2, $w2, $e2, t, sigc(rec, ok1, x1), sigf(conf, ok2, x2), sigr(st, ok2, x3)>) ]
+  --[ Moved(H, <O1, w1>, <O2, $w2>, s), MovedHost(H, <O1, w1>, <O2, $w2>, $e2) ]->
+    [ !Bound(H, <O2, $w2>, s), !Change(H, <O1, w1>, O2, $w2, s, sigc(rec, ok1, x1), sigf(conf, ok2, x2)) ]
 
 // The owner closes the group of its era w under the number e.
 rule ApproveClosing:
@@ -816,7 +800,7 @@ rule TakeEvidence:
 
 rule SendGreeting:
   let ekA = pk(skA)
-      hdr = <$e, $r, A, ekA, B, ekB, $t, $q>
+      hdr = <$e, A, ekA, B, ekB, $t, $q>
       k   = key(exch(x), s, O, mine, theirs, A, ekA, cA, B, ekB, cB)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, exch(x), s, O), !Got(A, skA, B, ekB, theirs, cB), Fr(~m) ]
@@ -825,7 +809,7 @@ rule SendGreeting:
 
 rule SendData:
   let ekA = pk(skA)
-      hdr = <$e, $r, A, ekA, B, ekB, $t, $q>
+      hdr = <$e, A, ekA, B, ekB, $t, $q>
       k   = key(exch(x), s, O, mine, theirs, A, ekA, cA, B, ekB, cB)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, exch(x), s, O), !Got(A, skA, B, ekB, theirs, cB), Fr(~m) ]
@@ -834,7 +818,7 @@ rule SendData:
 
 rule ReceiveGreeting:
   let ekB = pk(skB)
-      hdr = <e, r, A, ekA, B, ekB, t, q>
+      hdr = <e, A, ekA, B, ekB, t, q>
       k   = key(exch(x), s, O, theirs, mine, A, ekA, cA, B, ekB, cB)
   in
     [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, exch(x), s, O), !Got(B, skB, A, ekA, theirs, cA),
@@ -844,7 +828,7 @@ rule ReceiveGreeting:
 
 rule ReceiveData:
   let ekB = pk(skB)
-      hdr = <e, r, A, ekA, B, ekB, t, q>
+      hdr = <e, A, ekA, B, ekB, t, q>
       k   = key(exch(x), s, O, theirs, mine, A, ekA, cA, B, ekB, cB)
   in
     [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, exch(x), s, O), !Got(B, skB, A, ekA, theirs, cA),
@@ -852,131 +836,155 @@ rule ReceiveData:
   --[ Use(skB), Received(O, 'data', hdr, m) ]->
     [ ]
 
-/* ------------------------------------------------- star decisions and reports */
+/* --------------------------------------------------- certified states and reports */
 
-// The main host of a main state keeps a numbered list of its star decisions, signed as a whole. A
-// list is modelled one entry at a time: an entry names the main state, the list number and one
-// star, with the decision about it or the word that there is none, and is signed with all of that.
-// Which stars a list holds, and which of two lists is the newer, are left to the state model.
-// What a decision says is public values: the name of the star, a number, the name of a host, a
-// mark.
-rule ListDecision:
-  let what = <'decision', $n, $host, $closed>
-      sig  = sign(entry(s, O, H, e, $l, $root, what), ltk)
+// The main host of a main state certifies it: it signs a numbered certified state as a whole, which
+// says of every member of the main state whether its outgoing transfers are suspended. A certified
+// state is modelled one entry at a time: an entry names the main state, the number of the certified
+// state and one member whose line the main host has learned, with what it says of that member, and
+// is signed with all of that. Which members a certified state names, and which of two certified
+// states is the newer, are left to the state model. What an entry says of a member is a public value:
+// suspended or not.
+rule Certify:
+  let sig = sign(entry(s, O, H, e, $l, D, $what), ltk)
   in
     [ !Peer(H, O, s, e, H, D), !Ltk(H, ltk) ]
-  --[ Decided(H, O, e, $root, $n, $host, $closed), Listed(H, O, e, $l, $root, what) ]->
-    [ !Entry(H, O, s, e, $l, $root, what, sig), Out(sig) ]
+  --[ Listed(H, O, e, $l, D, $what) ]->
+    [ !Entry(H, O, s, e, $l, D, $what, sig), Out(sig) ]
 
-rule ListNone:
-  let sig = sign(entry(s, O, H, e, $l, $root, 'nodecision'), ltk)
-  in
-    [ !Peer(H, O, s, e, H, D), !Ltk(H, ltk) ]
-  --[ Listed(H, O, e, $l, $root, 'nodecision') ]->
-    [ !Entry(H, O, s, e, $l, $root, 'nodecision', sig), Out(sig) ]
-
-// A report: the main host gives one session of a device an entry of a list with its signature. The
-// header names the main state and the star.
+// A report: the main host gives one session of a device an entry of a certified state with its
+// signature. The header names the main state.
 rule SendReport:
   let ekH  = pk(skH)
-      hdr  = <e, root, H, ekH, A, ekA, $t, $q>
+      hdr  = <e, H, ekH, A, ekA, $t, $q>
       k    = key(exch(x), s, O, mine, theirs, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, O), !Got(H, skH, A, ekA, theirs, cA),
-      !Entry(H, O, s, e, l, root, what, sig) ]
-  --[ Use(skH), Reported(H, ekH, A, ekA, O, e, root, <'list', l, what>) ]->
-    [ Out(packet('report', hdr, <'list', l, what, sig>, k)) ]
+      !Entry(H, O, s, e, l, D, what, sig) ]
+  --[ Use(skH), Reported(H, ekH, A, ekA, O, e, <'list', l, D, what>) ]->
+    [ Out(packet('report', hdr, <'list', l, D, what, sig>, k)) ]
 
 // A device takes a report from a session of the main host of a main state it holds, addressed to
-// its own session, and checks the signature of the main host on the entry: on a decision, and on
-// the word that there is none.
-#ifdef STAR_ANY_MEMBER
+// its own session, about a member whose line of that state it has learned, and checks the signature
+// of the main host on the entry.
+#ifdef LIST_ANY_MEMBER
 rule ReceiveReport:
   let ekA  = pk(skA)
-      hdr  = <e, root, H, ekH, A, ekA, t, q>
-      what = <'decision', n, host, closed>
+      hdr  = <e, H, ekH, A, ekA, t, q>
       k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, what, sig>, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, D, what, sig>, k)) ]
   --[ Use(skA),
-      EqStar(verify(sig, entry(s, O, D, e, l, root, what), D), true),
-      LearnedStar(A, O, e, H, root, n, host, closed),
-      ListTaken(A, O, e, H, l, root, what),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, what>) ]->
+      EqList(verify(sig, entry(s, O, D, e, l, D, what), D), true),
+      ListTaken(A, O, e, H, l, D, what),
+      ReportTaken(A, ekA, H, ekH, O, e, <'list', l, D, what>) ]->
     [ ]
 #endif
 #ifdef REPORT_OPEN
 rule ReceiveReport:
   let ekA  = pk(skA)
-      hdr  = <e, root, H, ekH, A, ekA, t, q>
-      what = <'decision', n, host, closed>
+      hdr  = <e, H, ekH, A, ekA, t, q>
   in
-    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, <'list', l, what, sig>>) ]
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, <'list', l, D, what, sig>>) ]
   --[ Use(skA),
-      EqStar(verify(sig, entry(s, O, H, e, l, root, what), H), true),
-      LearnedStar(A, O, e, H, root, n, host, closed),
-      ListTaken(A, O, e, H, l, root, what),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, what>) ]->
+      EqList(verify(sig, entry(s, O, H, e, l, D, what), H), true),
+      ListTaken(A, O, e, H, l, D, what),
+      ReportTaken(A, ekA, H, ekH, O, e, <'list', l, D, what>) ]->
     [ ]
 #endif
 #ifdef REPORT_ANY_SENDER
 rule ReceiveReport:
   let ekA  = pk(skA)
-      hdr  = <e, root, M, ekM, A, ekA, t, q>
-      what = <'decision', n, host, closed>
+      hdr  = <e, M, ekM, A, ekA, t, q>
       k    = key(exch(x), s, O, theirs, mine, M, ekM, cM, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, O), !Got(A, skA, M, ekM, theirs, cM),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, what, sig>, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, D, what, sig>, k)) ]
   --[ Use(skA),
-      EqStar(verify(sig, entry(s, O, H, e, l, root, what), H), true),
-      LearnedStar(A, O, e, H, root, n, host, closed),
-      ListTaken(A, O, e, H, l, root, what),
-      ReportTaken(A, ekA, M, ekM, O, e, root, <'list', l, what>) ]->
+      EqList(verify(sig, entry(s, O, H, e, l, D, what), H), true),
+      ListTaken(A, O, e, H, l, D, what),
+      ReportTaken(A, ekA, M, ekM, O, e, <'list', l, D, what>) ]->
     [ ]
 #endif
-#ifdef not STAR_ANY_MEMBER & not REPORT_OPEN & not REPORT_ANY_SENDER
+#ifdef not LIST_ANY_MEMBER & not REPORT_OPEN & not REPORT_ANY_SENDER
 rule ReceiveReport:
   let ekA  = pk(skA)
-      hdr  = <e, root, H, ekH, A, ekA, t, q>
-      what = <'decision', n, host, closed>
+      hdr  = <e, H, ekH, A, ekA, t, q>
       k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, what, sig>, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, D, what, sig>, k)) ]
   --[ Use(skA),
-      EqStar(verify(sig, entry(s, O, H, e, l, root, what), H), true),
-      LearnedStar(A, O, e, H, root, n, host, closed),
-      ListTaken(A, O, e, H, l, root, what),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, what>) ]->
+      EqList(verify(sig, entry(s, O, H, e, l, D, what), H), true),
+      ListTaken(A, O, e, H, l, D, what),
+      ReportTaken(A, ekA, H, ekH, O, e, <'list', l, D, what>) ]->
     [ ]
 #endif
 
-#ifdef REPORT_OPEN
-rule ReceiveNoDecision:
-  let ekA  = pk(skA)
-      hdr  = <e, root, H, ekH, A, ekA, t, q>
+// The main host that took the change of the owner key gives it to a session of a member of the group
+// it left: the record and the confirmation, in a report under the main state it hosts there.
+rule SendMove:
+  let ekH  = pk(skH)
+      hdr  = <e, H, ekH, A, ekA, $t, $q>
+      k    = key(exch(x), s, G1, mine, theirs, H, ekH, cH, A, ekA, cA)
   in
-    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'report', hdr, <'list', l, 'nodecision', sig>>) ]
-  --[ Use(skA),
-      EqNone(verify(sig, entry(s, O, H, e, l, root, 'nodecision'), H), true),
-      ListTaken(A, O, e, H, l, root, 'nodecision'),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) ]->
-    [ ]
-#else
-rule ReceiveNoDecision:
+    [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, G1), !Got(H, skH, A, ekA, theirs, cA),
+      !Peer(H, G1, s, e, H, D), !Change(H, G1, O2, w2, s, sc, sf) ]
+  --[ Use(skH), Reported(H, ekH, A, ekA, G1, e, <'move', <O2, w2>, s>) ]->
+    [ Out(packet('report', hdr, <'move', O2, w2, sc, sf>, k)) ]
+
+// A member learns of the change of the owner key only from a report of the main host of a main state
+// it holds: it checks the record and the confirmation as the main host does, and then belongs to the
+// group of the next era. The variants take the report in the clear, or from a session of any member.
+#ifdef MOVE_OPEN
+rule Move:
   let ekA  = pk(skA)
-      hdr  = <e, root, H, ekH, A, ekA, t, q>
-      k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
+      O1   = pk(ok1)
+      O2   = pk(ok2)
+      hdr  = <e, H, ekH, A, ekA, t, q>
+      rec  = <'change', s, signer(O1, w1), O2, suite2(s, s2)>
+      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
   in
-    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('report', hdr, <'list', l, 'nodecision', sig>, k)) ]
-  --[ Use(skA),
-      EqNone(verify(sig, entry(s, O, H, e, l, root, 'nodecision'), H), true),
-      ListTaken(A, O, e, H, l, root, 'nodecision'),
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) ]->
-    [ ]
+    [ !Sess(A, skA, cA), !Peer(A, <O1, w1>, s, e, H, D),
+      In(<'report', hdr, <'move', O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>>) ]
+  --[ Use(skA), Moved(A, <O1, w1>, <O2, $w2>, s),
+      ReportTaken(A, ekA, H, ekH, <O1, w1>, e, <'move', <O2, $w2>, s>) ]->
+    [ !Bound(A, <O2, $w2>, s) ]
+#endif
+#ifdef MOVE_ANY_SENDER
+rule Move:
+  let ekA  = pk(skA)
+      O1   = pk(ok1)
+      O2   = pk(ok2)
+      hdr  = <e, M, ekM, A, ekA, t, q>
+      k    = key(exch(x), s, <O1, w1>, theirs, mine, M, ekM, cM, A, ekA, cA)
+      rec  = <'change', s, signer(O1, w1), O2, suite2(s, s2)>
+      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+  in
+    [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, <O1, w1>), !Got(A, skA, M, ekM, theirs, cM),
+      !Peer(A, <O1, w1>, s, e, H, D),
+      In(packet('report', hdr, <'move', O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>, k)) ]
+  --[ Use(skA), Moved(A, <O1, w1>, <O2, $w2>, s),
+      ReportTaken(A, ekA, M, ekM, <O1, w1>, e, <'move', <O2, $w2>, s>) ]->
+    [ !Bound(A, <O2, $w2>, s) ]
+#endif
+#ifdef not MOVE_OPEN & not MOVE_ANY_SENDER
+rule Move:
+  let ekA  = pk(skA)
+      O1   = pk(ok1)
+      O2   = pk(ok2)
+      hdr  = <e, H, ekH, A, ekA, t, q>
+      k    = key(exch(x), s, <O1, w1>, theirs, mine, H, ekH, cH, A, ekA, cA)
+      rec  = <'change', s, signer(O1, w1), O2, suite2(s, s2)>
+      conf = confirm(suite1(s, s1), O2, $w2, earlier(<O1, w1>, G0))
+  in
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, <O1, w1>), !Got(A, skA, H, ekH, theirs, cH),
+      !Peer(A, <O1, w1>, s, e, H, D),
+      In(packet('report', hdr, <'move', O2, $w2, sigc(rec, ok1, x1), sigf(conf, ok2, x2)>, k)) ]
+  --[ Use(skA), Moved(A, <O1, w1>, <O2, $w2>, s),
+      ReportTaken(A, ekA, H, ekH, <O1, w1>, e, <'move', <O2, $w2>, s>) ]->
+    [ !Bound(A, <O2, $w2>, s) ]
 #endif
 
 /* ---------------------------------------------------------------- introduction */
@@ -1081,41 +1089,6 @@ rule IntroGive:
   --[ Use(skH), Open(inv), Hosts(H, O), IntroGiven(H, ekH, N, ekN, inv, O) ]->
     [ Out(packet('intro', hdr, <e, D, t, sig>, k)) ]
 #endif
-
-// The same with a line of the first state of an era, signed with the key of that era.
-rule IntroGiveFirst:
-  let ekH = pk(skH)
-      hdr = <H, ekH, N, ekN>
-      k   = key(intro(inv), s, O, mine, theirs, H, ekH, cH, N, ekN, cN)
-  in
-    [ !InvHost(H, skH, inv, fN, fG, O, s), !Sess(H, skH, cH), !LineFirst(H, O, e, H, D, <G0, t, sig>),
-      !Made(H, skH, N, ekN, mine, intro(inv), s, O), !Got(H, skH, N, ekN, theirs, cN) ]
-  --[ Use(skH), Open(inv), Hosts(H, O), IntroGiven(H, ekH, N, ekN, inv, O) ]->
-    [ Out(packet('intro', hdr, <'first', e, D, G0, t, sig>, k)) ]
-
-// The new device checks the signature on a line of the first state of an era; the earlier group
-// that state names is taken as it is. The variant takes the line without the signature.
-#ifdef INTRO_FIRST_STATE_OPEN
-macros: firstok(sig, m, k) = true
-#else
-macros: firstok(sig, m, k) = verify(sig, m, k)
-#endif
-rule IntroTakeFirst:
-  let ekN  = pk(skN)
-      O    = <Ok, w>
-      hdr  = <H, ekH, N, ekN>
-      fs   = firstd(s, Ok, w, G0, e, H, t)
-      kIn  = key(intro(inv), s, O, theirs, mine, H, ekH, cH, N, ekN, cN)
-      hdr2 = <N, ekN, H, ekH>
-      kOut = key(intro(inv), s, O, mine, theirs, N, ekN, cN, H, ekH, cH)
-  in
-    [ !InvNew(N, inv, fH, fG), !Sess(N, skN, cN),
-      !Made(N, skN, H, ekH, mine, intro(inv), s, O), !Got(N, skN, H, ekH, theirs, cH),
-      In(packet('intro', hdr, <'first', e, D, G0, t, sig>, kIn)) ]
-  --[ Use(skN), EqState(firstok(sig, fs, Ok), true), Included(t, <e, H, D>),
-      Binds(N, O), IntroTaken(N, ekN, H, ekH, inv, O), IntroTakenFirst(N, H, O, e),
-      Applied(N, ekN, H, ekH, inv, O, $name) ]->
-    [ !Bound(N, O, s), Out(packet('introack', hdr2, $name, kOut)) ]
 
 // The new device checks the owner's signature on the line, takes the group and shows it knows the
 // secret.
@@ -1252,13 +1225,9 @@ prio:
 prio:
   regex "!KU\( sign\(<'state'"
 prio:
-  regex "!KU\( sign\(<'first'"
-prio:
   regex "!KU\( senc\(<'intro'"
 prio:
   regex "!Line\("
-prio:
-  regex "!LineFirst\("
 deprio:
   regex "= 'any'\)"
 deprio:
@@ -1376,43 +1345,20 @@ lemma executable_introduction: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex D G1 G2 s2 e2 H2 t2 #x. Moved(D, G1, G2, s2, e2, H2, t2) @ x)
-    & not (Ex G G0 e2 H2 t2 #x. ApprovedFirst(G, G0, e2, H2, t2) @ x)
-    & not (Ex D G e2 H2 D2 #x. LearnedFirst(D, G, e2, H2, D2) @ x)"
-
-// An introduction in which the host gives a line of the first state of an era: the key of that era
-// approved the state, and the host learned its line and is the main host named there. The host
-// was created in that era: no change of the owner key is in this run.
-lemma executable_introduction_first: exists-trace
-  "Ex H ekH N ekN name inv O s e G0 t #a #t #f #v #l #r.
-      Application(H, ekH, N, ekN, name, inv, O) @ a
-    & IntroTaken(N, ekN, H, ekH, inv, O) @ t & IntroTakenFirst(N, H, O, e) @ f
-    & Invited(inv, H, N, N, H, <s, O>, O) @ v
-    & ApprovedFirst(O, G0, e, H, t) @ r & LearnedFirst(H, O, e, H, N) @ l
-    & (All A G e2 H2 D2 #x. Learned(A, G, e2, H2, D2) @ x ==> #x = #l)
-    & (All G e2 H2 #x. ApprovedRoot(G, e2, H2) @ x ==> #x = #r)
-    & (All N2 ekN2 H2 ekH2 inv2 O2 #x. IntroTaken(N2, ekN2, H2, ekH2, inv2, O2) @ x ==> #x = #t)
-    & not (Ex G e2 H2 t2 G2 s2 h2 #x. ApprovedChange(G, e2, H2, t2, G2, s2, h2) @ x)
-    & not (Ex D #x. Captured(D) @ x)
-    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
-    & not (Ex O2 #x. RevealOwner(O2) @ x)
-    & not (Ex i #x. LeakInv(i) @ x)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All i1 H1 f1 N1 g1 q1 P1 i2 H2 f2 N2 g2 q2 P2 #x #y. Invited(i1, H1, f1, N1, g1, q1, P1) @ x & Invited(i2, H2, f2, N2, g2, q2, P2) @ y ==> #x = #y)
-    & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex D G1 G2 s2 e2 H2 t2 #x. Moved(D, G1, G2, s2, e2, H2, t2) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 // Two members learn a main state and exchange announcements; one of them is the main host. The
-// other takes a data packet and a report with a star decision from it. No introduction, and no tree
-// other than the owner's.
+// other takes a data packet and a report with an entry of a certified state from it. No
+// introduction, and no tree other than the owner's.
 lemma executable_group: exists-trace
-  "Ex O e H ekH B ekB r t q m ssB ssH c l root n host closed #a #b #b2 #b3 #c1 #d.
+  "Ex O e H ekH B ekB t q m ssB ssH c l what #a #b #b2 #b3 #c1 #d.
       Learned(B, O, e, H, H) @ a & not (B = H)
     & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB) @ b
     & Answered(H, ekH, B, ekB, ssH) @ b2 & Accepted(B, ekB, H, ekH, ssH) @ b3
-    & Received(O, 'data', <e, r, H, ekH, B, ekB, t, q>, m) @ c1
-    & ReportTaken(B, ekB, H, ekH, O, e, root, <'list', l, <'decision', n, host, closed>>) @ d
+    & Received(O, 'data', <e, H, ekH, B, ekB, t, q>, m) @ c1
+    & ReportTaken(B, ekB, H, ekH, O, e, <'list', l, H, what>) @ d
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O2 #x. RevealOwner(O2) @ x)
@@ -1422,21 +1368,43 @@ lemma executable_group: exists-trace
     & (All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
-    & not (Ex D G1 G2 s2 e2 H2 t2 #x. Moved(D, G1, G2, s2, e2, H2, t2) @ x)
-    & not (Ex G G0 e2 H2 t2 #x. ApprovedFirst(G, G0, e2, H2, t2) @ x)
-    & not (Ex D G e2 H2 D2 #x. LearnedFirst(D, G, e2, H2, D2) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
-// A device of a group moves to the next era, which has another owner key, with both approvals, and
-// then takes a line of the first state of that era.
+// The main host of a main state takes the change of the owner key from the owner, and a member of
+// the group it left takes the change from its report and moves to the next era, which has another
+// owner key. Every honest step of the run is named.
 lemma executable_move: exists-trace
-  "Ex D O1 w1 O2 w2 s e2 H t D2 #i #l. Moved(D, <O1, w1>, <O2, w2>, s, e2, H, t) @ i & not (O1 = O2)
-    & Learned(D, <O2, w2>, e2, H, D2) @ l & #i < #l
-    & not (Ex D1 #x. Captured(D1) @ x)
+  "Ex O1 w1 O2 w2 s e e2 H ekH B ekB ssB ssH c #f1 #f2 #o1 #o2 #r1 #r2 #c1 #k1 #a #a2 #b #b2 #b3 #b4 #h #p #i.
+      Founded(B, <O1, w1>) @ f1 & Founded(H, <O1, w1>) @ f2 & not (B = H)
+    & Owner(O1) @ o1 & Owner(O2) @ o2 & not (O1 = O2)
+    & ApprovedRoot(<O1, w1>, e, H) @ r1 & ApprovedRoot(<O2, w2>, e2, H) @ r2
+    & ApprovedChange(<O1, w1>, O2, s) @ c1 & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k1
+    & Learned(B, <O1, w1>, e, H, H) @ a & Learned(H, <O1, w1>, e, H, B) @ a2
+    & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB) @ b
+    & Answered(H, ekH, B, ekB, ssH) @ b2
+    & Accepted(B, ekB, H, ekH, ssH) @ b3 & Accepted(H, ekH, B, ekB, ssB) @ b4
+    & MovedHost(H, <O1, w1>, <O2, w2>, e2) @ h
+    & Reported(H, ekH, B, ekB, <O1, w1>, e, <'move', <O2, w2>, s>) @ p
+    & Moved(B, <O1, w1>, <O2, w2>, s) @ i
+    & ReportTaken(B, ekB, H, ekH, <O1, w1>, e, <'move', <O2, w2>, s>) @ i
+    & (All D G #x. Founded(D, G) @ x ==> #x = #f1 | #x = #f2)
+    & (All O #x. Owner(O) @ x ==> #x = #o1 | #x = #o2)
+    & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r1 | #x = #r2)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #a | #x = #a2)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #b | #x = #b2)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #b3 | #x = #b4)
+    & (All v0 v1 v2 v3 v4 v5 v6 #x. Reported(v0, v1, v2, v3, v4, v5, v6) @ x ==> #x = #p)
+    & (All z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x ==> #x = #h | #x = #i)
+    & (All D ek #x. Start(D, ek) @ x ==> (D = B & ek = ekB) | (D = H & ek = ekH))
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & (All D1 D3 #x #y. Device(D1) @ x & Device(D3) @ y ==> #x = #y)
-    & not (Ex D1 ek #x. Start(D1, ek) @ x)
-    & not (Ex t2 #x. AdvTree(t2) @ x)"
+    & not (Ex O3 k1 h1 m1 #x. Sent(O3, k1, h1, m1) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)"
 
 // The owner closes the group and a member takes the closing.
 lemma executable_closing: exists-trace
@@ -1447,46 +1415,52 @@ lemma executable_closing: exists-trace
     & (All D1 D3 #x #y. Device(D1) @ x & Device(D3) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
-// A device moves through two eras in a row, three eras with three owner keys, each key made by the
-// step of an owner, with both approvals each time: the record of the change by the owner of the era
-// left and the first main state by the owner of the era entered.
+// The main host moves through two eras in a row, three eras with three owner keys, each key made by
+// the step of an owner, with the record of the owner key of the era left, the confirmation of the
+// owner key of the era entered and a main state of that era that names it as main host.
 lemma executable_two_moves: exists-trace
-  "Ex D O1 w1 O2 w2 O3 w3 s e1 e2 H2 t2 h2 e2c e3 H3 t3 h3 #i #j #o1 #o2 #o3 #c1 #f1 #c2 #f2.
-      Moved(D, <O1, w1>, <O2, w2>, s, e2, H2, t2) @ i & Moved(D, <O2, w2>, <O3, w3>, s, e3, H3, t3) @ j & #i < #j
+  "Ex H O1 w1 O2 w2 O3 w3 s e2 e3 #f #i #j #o1 #o2 #o3 #c1 #k1 #r1 #c2 #k2 #r2.
+      Founded(H, <O1, w1>) @ f
+    & MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & MovedHost(H, <O2, w2>, <O3, w3>, e3) @ j & #i < #j
     & not (O1 = O2) & not (O2 = O3) & not (O1 = O3)
-    & not (w1 = w2) & not (w2 = w3) & not (w1 = w3)
     & Owner(O1) @ o1 & Owner(O2) @ o2 & Owner(O3) @ o3
-    & ApprovedChange(<O1, w1>, e1, H2, t2, <O2, w2>, s, h2) @ c1 & ApprovedFirst(<O2, w2>, <O1, w1>, e2, H2, t2) @ f1
-    & ApprovedChange(<O2, w2>, e2c, H3, t3, <O3, w3>, s, h3) @ c2 & ApprovedFirst(<O3, w3>, <O2, w2>, e3, H3, t3) @ f2
-    & (All D1 Ga Gb s1 e1 H1 t1 #x. Moved(D1, Ga, Gb, s1, e1, H1, t1) @ x ==> #x = #i | #x = #j)
+    & ApprovedChange(<O1, w1>, O2, s) @ c1 & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k1
+    & ApprovedRoot(<O2, w2>, e2, H) @ r1
+    & ApprovedChange(<O2, w2>, O3, s) @ c2 & ApprovedConfirm(<O3, w3>, <O2, w2>) @ k2
+    & ApprovedRoot(<O3, w3>, e3, H) @ r2
+    & (All D G #x. Founded(D, G) @ x ==> #x = #f)
+    & (All O #x. Owner(O) @ x ==> #x = #o1 | #x = #o2 | #x = #o3)
+    & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r1 | #x = #r2)
+    & (All z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x ==> #x = #i | #x = #j)
     & not (Ex D1 #x. Captured(D1) @ x)
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & (All D1 D3 #x #y. Device(D1) @ x & Device(D3) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)
     & not (Ex t4 #x. AdvTree(t4) @ x)"
 
-// After a move a device starts a session and announces it in the group it moved to, and a member
-// created in that group, which holds no other group, learns the session from the announcement.
+// After the move the main host starts a session and announces it in the group it moved to, and a
+// member created in that group, which holds no other group, learns the session from the
+// announcement.
 lemma executable_session_after_move: exists-trace
-  "Ex D O1 w1 O2 w2 s e2 H t A ek c #i #st #f #f1 #r #l #j #o1 #o2.
-      Founded(D, <O1, w1>) @ f1 & Moved(D, <O1, w1>, <O2, w2>, s, e2, H, t) @ i & not (O1 = O2)
+  "Ex D O1 w1 O2 w2 s e2 A ek ekA c #f1 #f #i #o1 #o2 #c1 #k1 #r #st #sa #l #j.
+      Founded(D, <O1, w1>) @ f1 & Founded(A, <O2, w2>) @ f & not (A = D)
+    & MovedHost(D, <O1, w1>, <O2, w2>, e2) @ i & not (O1 = O2)
     & Owner(O1) @ o1 & Owner(O2) @ o2
-    & Start(D, ek) @ st & #i < #st
-    & Founded(A, <O2, w2>) @ f & ApprovedFirst(<O2, w2>, <O1, w1>, e2, H, t) @ r
-    & Learned(A, <O2, w2>, e2, H, D) @ l & Learn(A, D, ek, c) @ j
-    & (All D1 Ga Gb s1 e1 H1 t1 #x. Moved(D1, Ga, Gb, s1, e1, H1, t1) @ x ==> #x = #i)
+    & ApprovedChange(<O1, w1>, O2, s) @ c1 & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k1
+    & ApprovedRoot(<O2, w2>, e2, D) @ r
+    & Start(D, ek) @ st & #i < #st & Start(A, ekA) @ sa
+    & Learned(A, <O2, w2>, e2, D, D) @ l & Learn(A, D, ek, c) @ j
+    & (All z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x ==> #x = #i)
     & (All D1 Ga #x. Founded(D1, Ga) @ x ==> #x = #f | #x = #f1)
     & (All Ga e1 H1 #x. ApprovedRoot(Ga, e1, H1) @ x ==> #x = #r)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l)
     & (All v0 v1 v2 v3 #x. Learn(v0, v1, v2, v3) @ x ==> #x = #j)
     & (All O #x. Owner(O) @ x ==> #x = #o1 | #x = #o2)
-    & (All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z)
+    & (All D1 ek1 #x. Start(D1, ek1) @ x ==> #x = #st | #x = #sa)
     & not (Ex D1 #x. Captured(D1) @ x)
     & not (Ex D1 ek1 #x. CapturedSess(D1, ek1) @ x)
     & not (Ex O #x. RevealOwner(O) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & (All D1 ek1 ek2 #x #y. Start(D1, ek1) @ x & Start(D1, ek2) @ y ==> #x = #y)
     & not (Ex t4 #x. AdvTree(t4) @ x)"
 
 // A session ends.
@@ -1494,9 +1468,9 @@ lemma executable_end: exists-trace
   "Ex D sk #i #j. Start(D, pk(sk)) @ i & Ended(sk) @ j & #i < #j"
 
 // Assumption 1: an approval of the owner cannot be forged.
-// The variants STATE_UNSIGNED, ERA_UNSIGNED, LINE_NOT_INCLUDED and FIRST_LINE_UNSIGNED are searched in
-// the default order of the prover.
-#ifdef STATE_UNSIGNED | ERA_UNSIGNED | LINE_NOT_INCLUDED | FIRST_LINE_UNSIGNED
+// The variants STATE_UNSIGNED, ERA_UNSIGNED and LINE_NOT_INCLUDED are searched in the default order of
+// the prover.
+#ifdef STATE_UNSIGNED | ERA_UNSIGNED | LINE_NOT_INCLUDED
 lemma state_authentic:
   "All A O w e H D #i #o. Learned(A, <O, w>, e, H, D) @ i & Owner(O) @ o ==>
       (Ex #j. Approved(<O, w>, e, H, D) @ j & #j < #i)
@@ -1533,85 +1507,89 @@ lemma closed_introduces_nothing:
 // it makes no invitation to that group, answers no candidate, gives no line of its main states and
 // files no application.
 lemma moved_introduces_nothing:
-  "All H g g2 s e h t #i #j. Moved(H, g, g2, s, e, h, t) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
+  "All H g g2 s #i #j. Moved(H, g, g2, s) @ i & Hosts(H, g) @ j ==> #j < #i | g = g2"
 
 // A device moves to the next era only by a record of the change approved with the owner key of the
-// group it belonged to, and that record names by hash the first state the device moved to.
-// The record names the suite of the device as the suite of the successor.
-// The variants CHANGE_UNSIGNED, CHANGE_ANY_FIRST, CHANGE_ERA_OPEN and SUITE_ANY are searched in the
-// default order of the prover.
-#ifdef CHANGE_UNSIGNED | CHANGE_ANY_FIRST | CHANGE_ERA_OPEN | SUITE_ANY
+// group it belonged to, in the era of that group; the record names the successor key and the suite
+// of the device as the suite of the successor.
+// The variants CHANGE_UNSIGNED, CHANGE_ERA_OPEN and SUITE_ANY are searched in the default order of
+// the prover.
+#ifdef CHANGE_UNSIGNED | CHANGE_ERA_OPEN | SUITE_ANY
 lemma move_by_owner:
-  "All D O1 w1 G2 s e2 H t #i #o. Moved(D, <O1, w1>, G2, s, e2, H, t) @ i & Owner(O1) @ o ==>
-      (Ex e1 #j. ApprovedChange(<O1, w1>, e1, H, t, G2, s, h(<'first', s, G2, <O1, w1>, e2, H, t>)) @ j & #j < #i)
+  "All D O1 w1 O2 w2 s #i #o. Moved(D, <O1, w1>, <O2, w2>, s) @ i & Owner(O1) @ o ==>
+      (Ex #j. ApprovedChange(<O1, w1>, O2, s) @ j & #j < #i)
     | (Ex #r. RevealOwner(O1) @ r & #r < #i)"
 #else
 lemma move_by_owner [heuristic={signatures}]:
-  "All D O1 w1 G2 s e2 H t #i #o. Moved(D, <O1, w1>, G2, s, e2, H, t) @ i & Owner(O1) @ o ==>
-      (Ex e1 #j. ApprovedChange(<O1, w1>, e1, H, t, G2, s, h(<'first', s, G2, <O1, w1>, e2, H, t>)) @ j & #j < #i)
+  "All D O1 w1 O2 w2 s #i #o. Moved(D, <O1, w1>, <O2, w2>, s) @ i & Owner(O1) @ o ==>
+      (Ex #j. ApprovedChange(<O1, w1>, O2, s) @ j & #j < #i)
     | (Ex #r. RevealOwner(O1) @ r & #r < #i)"
 #endif
 
-// The successor key agreed to take this group: it approved the first state of its era, naming the
-// group the device belonged to, with the main host and the root the device moved with.
-// The variants FIRST_UNSIGNED, FIRST_ANY_EARLIER and FIRST_ERA_OPEN are searched in the default order
-// of the prover.
-#ifdef FIRST_UNSIGNED | FIRST_ANY_EARLIER | FIRST_ERA_OPEN
+// The successor key agreed to take this group: in the era the device moved to, it confirmed the
+// group the device belonged to.
+// The variants CONFIRM_UNSIGNED, CONFIRM_ANY_EARLIER and CONFIRM_ERA_OPEN are searched in the default
+// order of the prover.
+#ifdef CONFIRM_UNSIGNED | CONFIRM_ANY_EARLIER | CONFIRM_ERA_OPEN
 lemma successor_agreed:
-  "All D G1 O2 w2 s e2 H t #i #o. Moved(D, G1, <O2, w2>, s, e2, H, t) @ i & Owner(O2) @ o ==>
-      (Ex #j. ApprovedFirst(<O2, w2>, G1, e2, H, t) @ j & #j < #i)
+  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
+      (Ex #j. ApprovedConfirm(<O2, w2>, G1) @ j & #j < #i)
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #else
 lemma successor_agreed [heuristic={signatures}]:
-  "All D G1 O2 w2 s e2 H t #i #o. Moved(D, G1, <O2, w2>, s, e2, H, t) @ i & Owner(O2) @ o ==>
-      (Ex #j. ApprovedFirst(<O2, w2>, G1, e2, H, t) @ j & #j < #i)
+  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
+      (Ex #j. ApprovedConfirm(<O2, w2>, G1) @ j & #j < #i)
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #endif
 
 // A move keeps the suite: a device moves only to a group whose owner key chose the suite of the
-// device. The successor key signs the first state with the suite of its group, and the device
+// device. The successor key signs the confirmation with the suite of its group, and the device
 // compares it with its own.
-// The variant FIRST_SUITE_ANY is searched in the default order of the prover.
-#ifdef FIRST_SUITE_ANY
+// The variant CONFIRM_SUITE_ANY is searched in the default order of the prover.
+#ifdef CONFIRM_SUITE_ANY
 lemma move_suite:
-  "All D G1 O2 w2 s e2 H t s2 #i #o. Moved(D, G1, <O2, w2>, s, e2, H, t) @ i & OwnerSuite(O2, s2) @ o ==>
+  "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
       s = s2
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #else
 lemma move_suite [heuristic={signatures}]:
-  "All D G1 O2 w2 s e2 H t s2 #i #o. Moved(D, G1, <O2, w2>, s, e2, H, t) @ i & OwnerSuite(O2, s2) @ o ==>
+  "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
       s = s2
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #endif
 
-// Assumption 2, first part: a star decision is made only by the main host of its main state. A
-// captured session of the main host does not make one.
-// The variants STAR_ANY_MEMBER and STAR_UNSIGNED are searched in the default order of the prover.
-#ifdef STAR_ANY_MEMBER | STAR_UNSIGNED
-lemma star_authentic:
-  "All A O e H root n host closed #i #d. LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d ==>
-      (Ex #j. Decided(H, O, e, root, n, host, closed) @ j & #j < #i)
-    | (Ex #r. Captured(H) @ r & #r < #i)"
+// A device learns of the change of the owner key in one of two ways: as the main host that a main
+// state of the next era names, or from a report of the main host of a main state of the group it
+// belongs to (who sent the report is report_authentic and report_from_main_host).
+// The variant HOST_MOVE_UNNAMED is searched in the default order of the prover.
+#ifdef HOST_MOVE_UNNAMED
+lemma move_from_host:
+  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
+      (Ex ekD H ekH e #j. ReportTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
+    | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
+    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #else
-lemma star_authentic [heuristic={signatures}]:
-  "All A O e H root n host closed #i #d. LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d ==>
-      (Ex #j. Decided(H, O, e, root, n, host, closed) @ j & #j < #i)
-    | (Ex #r. Captured(H) @ r & #r < #i)"
+lemma move_from_host [heuristic={signatures}]:
+  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
+      (Ex ekD H ekH e #j. ReportTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
+    | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
+    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #endif
 
-// Assumption 2, second part: an entry of a list, a decision or the word that there is none, is
-// taken under a list number only as the main host of its main state signed it under that number. A
+// Assumption 2, first part: an entry of a certified state is taken under its number only as the main
+// host of its main state signed it under that number, about the same member and saying the same. A
 // captured session of the main host does not make one.
-// The variants NONE_UNSIGNED and LIST_NUMBER_OPEN are searched in the default order of the prover.
-#ifdef NONE_UNSIGNED | LIST_NUMBER_OPEN
+// The variants LIST_ANY_MEMBER, LIST_UNSIGNED and LIST_NUMBER_OPEN are searched in the default order
+// of the prover.
+#ifdef LIST_ANY_MEMBER | LIST_UNSIGNED | LIST_NUMBER_OPEN
 lemma list_authentic:
-  "All A O e H l root what #i #d. ListTaken(A, O, e, H, l, root, what) @ i & Device(H) @ d ==>
-      (Ex #j. Listed(H, O, e, l, root, what) @ j & #j < #i)
+  "All A O e H l D what #i #d. ListTaken(A, O, e, H, l, D, what) @ i & Device(H) @ d ==>
+      (Ex #j. Listed(H, O, e, l, D, what) @ j & #j < #i)
     | (Ex #r. Captured(H) @ r & #r < #i)"
 #else
 lemma list_authentic [heuristic={signatures}]:
-  "All A O e H l root what #i #d. ListTaken(A, O, e, H, l, root, what) @ i & Device(H) @ d ==>
-      (Ex #j. Listed(H, O, e, l, root, what) @ j & #j < #i)
+  "All A O e H l D what #i #d. ListTaken(A, O, e, H, l, D, what) @ i & Device(H) @ d ==>
+      (Ex #j. Listed(H, O, e, l, D, what) @ j & #j < #i)
     | (Ex #r. Captured(H) @ r & #r < #i)"
 #endif
 
@@ -1654,17 +1632,17 @@ lemma session_secret [reuse, heuristic={secrets}]:
 // of the prover.
 #ifdef SAME_KIND | ONE_SECRET | HEADER_OPEN | GROUP_UNBOUND
 lemma packet_authentic:
-  "All O kind e r A ekA B ekB t q m #i #d.
-      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
-      (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
+  "All O kind e A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
+      (Ex #j. Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
     | (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
     | ((Ex #x. Captured(A) @ x & #x < #i) & not (Ex #s. Start(A, ekA) @ s))"
 #else
 lemma packet_authentic [heuristic={packets}]:
-  "All O kind e r A ekA B ekB t q m #i #d.
-      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
-      (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
+  "All O kind e A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d ==>
+      (Ex #j. Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
     | (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
     | ((Ex #x. Captured(A) @ x & #x < #i) & not (Ex #s. Start(A, ekA) @ s))"
@@ -1676,37 +1654,37 @@ lemma packet_authentic [heuristic={packets}]:
 // The variants HELLO_UNSIGNED and CLEAR_PACKET are searched in the default order of the prover.
 #ifdef HELLO_UNSIGNED | CLEAR_PACKET
 lemma packet_secret:
-  "All O kind e r A ekA B ekB t q m #i #k #d.
-      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
+  "All O kind e A ekA B ekB t q m #i #k #d.
+      Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
       (Ex #x. CapturedSess(A, ekA) @ x)
     | (Ex #x. CapturedSess(B, ekB) @ x)
     | ((Ex #x. Captured(B) @ x & #x < #i) & not (Ex #s. Start(B, ekB) @ s))"
 #else
 lemma packet_secret [heuristic={sessions}]:
-  "All O kind e r A ekA B ekB t q m #i #k #d.
-      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
+  "All O kind e A ekA B ekB t q m #i #k #d.
+      Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
       (Ex #x. CapturedSess(A, ekA) @ x)
     | (Ex #x. CapturedSess(B, ekB) @ x)
     | ((Ex #x. Captured(B) @ x & #x < #i) & not (Ex #s. Start(B, ekB) @ s))"
 #endif
 
-// Assumption 2, third part: a report taken by a session of a device as "from session ekH of H"
-// was made by that session for the session of the device, about the same main state and star and
-// with the same content. The exceptions are those of a packet.
+// Assumption 2, second part: a report taken by a session of a device as "from session ekH of H"
+// was made by that session for the session of the device, about the same main state and with the
+// same content. The exceptions are those of a packet.
 // The variant REPORT_OPEN is searched in the default order of the prover.
 #ifdef REPORT_OPEN
 lemma report_authentic:
-  "All A ekA H ekH O e root what #i #d.
-      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d ==>
-      (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j & #j < #i)
+  "All A ekA H ekH O e what #i #d.
+      ReportTaken(A, ekA, H, ekH, O, e, what) @ i & Device(H) @ d ==>
+      (Ex #j. Reported(H, ekH, A, ekA, O, e, what) @ j & #j < #i)
     | (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
     | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s))"
 #else
 lemma report_authentic [heuristic={packets}]:
-  "All A ekA H ekH O e root what #i #d.
-      ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i & Device(H) @ d ==>
-      (Ex #j. Reported(H, ekH, A, ekA, O, e, root, what) @ j & #j < #i)
+  "All A ekA H ekH O e what #i #d.
+      ReportTaken(A, ekA, H, ekH, O, e, what) @ i & Device(H) @ d ==>
+      (Ex #j. Reported(H, ekH, A, ekA, O, e, what) @ j & #j < #i)
     | (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
     | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s))"
@@ -1714,16 +1692,16 @@ lemma report_authentic [heuristic={packets}]:
 
 // A report is taken only from the main host of a main state the device has learned.
 lemma report_from_main_host:
-  "All A ekA H ekH O e root what #i. ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i ==>
+  "All A ekA H ekH O e what #i. ReportTaken(A, ekA, H, ekH, O, e, what) @ i ==>
       (Ex D #l. Learned(A, O, e, H, D) @ l & #l < #i)"
 
 // A packet or a report is taken only under the exchange of two members: the receiver has learned the
 // session of the sender from an announcement in the group. Under the key of an introduction nothing
 // is taken but the two packets of the introduction.
 lemma members_only:
-  "(All O kind e r A ekA B ekB t q m #i. Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i ==>
+  "(All O kind e A ekA B ekB t q m #i. Received(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i ==>
       (Ex c #j. Learn(B, A, ekA, c) @ j & #j < #i))
- & (All A ekA H ekH O e root what #i. ReportTaken(A, ekA, H, ekH, O, e, root, what) @ i ==>
+ & (All A ekA H ekH O e what #i. ReportTaken(A, ekA, H, ekH, O, e, what) @ i ==>
       (Ex c #j. Learn(A, H, ekH, c) @ j & #j < #i))"
 
 // The secret of an invitation is not learned from the messages. The lemmas below use this one.
@@ -1788,7 +1766,7 @@ lemma invitation_named_group:
       IntroTaken(N, ekN, H, ekH, inv, O) @ i & Invited(inv, H0, fN, N0, fH, fG, O0) @ v & not (fG = 'any') ==> O = O0"
 
 // The new device takes a group only from a device the owner of that group named as main host.
-#ifdef INTRO_NO_STATE | INTRO_FIRST_STATE_OPEN
+#ifdef INTRO_NO_STATE
 lemma introduction_main_host:
   "All N ekN H ekH inv O w #i #o. IntroTaken(N, ekN, H, ekH, inv, <O, w>) @ i & Owner(O) @ o ==>
       (Ex e #j. ApprovedRoot(<O, w>, e, H) @ j & #j < #i)
@@ -1836,9 +1814,9 @@ lemma invitation_named:
 
 // Every exception a lemma above names can happen: a run for each, in a small world. A lemma with an
 // exception that no run reaches would say less than it seems to.
-// A run that ends with the three lines `not ... Moved`, `not ... ApprovedFirst`, `not ... LearnedFirst`
-// is shown in one era: no device moves, and no first main state of a later era is approved or
-// learned. Its exception has nothing to do with a change of the owner key and is the same in every
+// A run that ends with the three lines `not ... Moved`, `not ... ApprovedChange`,
+// `not ... ApprovedConfirm` is shown in one era: no device moves, and no change of the owner key is
+// approved or confirmed. Its exception has nothing to do with a change of the owner key and is the same in every
 // era; the lines only spare the prover the search through earlier eras.
 // A run may name the honest steps it is made of (`Learned`, `Answered`, `Accepted`, ...) and say that
 // there are no others of their kind: it is then one run of the small world, and the prover is spared
@@ -1859,55 +1837,51 @@ lemma exception_closing_owner_key: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_move_owner_key: exists-trace
-  "Ex D O1 w1 G2 s e2 H t #i #o #r. Moved(D, <O1, w1>, G2, s, e2, H, t) @ i & Owner(O1) @ o & RevealOwner(O1) @ r & #r < #i
-    & not (Ex e1 s2 hf #j. ApprovedChange(<O1, w1>, e1, H, t, G2, s2, hf) @ j)
+  "Ex H O1 w1 O2 w2 s e2 #i #o #r. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
+    & Owner(O1) @ o & RevealOwner(O1) @ r & #r < #i
+    & not (Ex #j. ApprovedChange(<O1, w1>, O2, s) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
 lemma exception_move_successor_key: exists-trace
-  "Ex D O1 w1 O2 w2 s e1 e2 H t hf #i #o #r #c. Moved(D, <O1, w1>, <O2, w2>, s, e2, H, t) @ i & Owner(O2) @ o & RevealOwner(O2) @ r & #r < #i
-    & not (O1 = O2) & ApprovedChange(<O1, w1>, e1, H, t, <O2, w2>, s, hf) @ c
+  "Ex H O1 w1 O2 w2 s e2 #i #o #r #c. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
+    & Owner(O2) @ o & RevealOwner(O2) @ r & #r < #i
+    & not (O1 = O2) & ApprovedChange(<O1, w1>, O2, s) @ c
     & (All O #x. RevealOwner(O) @ x ==> O = O2)
-    & not (Ex G0 #j. ApprovedFirst(<O2, w2>, G0, e2, H, t) @ j)
+    & not (Ex #j. ApprovedConfirm(<O2, w2>, <O1, w1>) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
 // The exception of move_suite: with the successor key revealed, a device moves to a group whose
-// owner key chose another suite; the first state is signed with the revealed key and not approved.
+// owner key chose another suite; the confirmation is signed with the revealed key and not approved.
 lemma exception_move_suite_successor_key: exists-trace
-  "Ex D O1 w1 O2 w2 s s2 e1 e2 H t hf #i #o #r #c. Moved(D, <O1, w1>, <O2, w2>, s, e2, H, t) @ i & OwnerSuite(O2, s2) @ o & not (s = s2)
+  "Ex H O1 w1 O2 w2 s s2 e2 #i #o #r #c. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
+    & OwnerSuite(O2, s2) @ o & not (s = s2)
     & RevealOwner(O2) @ r & #r < #i
-    & not (O1 = O2) & ApprovedChange(<O1, w1>, e1, H, t, <O2, w2>, s, hf) @ c
+    & not (O1 = O2) & ApprovedChange(<O1, w1>, O2, s) @ c
     & (All O #x. RevealOwner(O) @ x ==> O = O2)
-    & not (Ex G0 #j. ApprovedFirst(<O2, w2>, G0, e2, H, t) @ j)
+    & not (Ex G0 #j. ApprovedConfirm(<O2, w2>, G0) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
     & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
-lemma exception_star_captured_host: exists-trace
-  "Ex A ekA O e H ekH root n host closed ssA ssX #i #d #r #l1 #a1 #a2.
-      LearnedStar(A, O, e, H, root, n, host, closed) @ i & Device(H) @ d & Captured(H) @ r & #r < #i & not (A = H)
-    & Learned(A, O, e, H, H) @ l1
-    & Answered(A, ekA, H, ekH, ssA) @ a1 & Accepted(A, ekA, H, ekH, ssX) @ a2
-    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
-    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1)
-    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a2)
-    & not (Ex ek #x. Start(H, ek) @ x)
-    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
-    & (All D #x. Captured(D) @ x ==> D = H)
-    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
-    & not (Ex P #x. RevealOwner(P) @ x)
+// The exception of move_from_host: with the successor key revealed, a device moves as main host by a
+// main state of the next era that the owner did not approve.
+lemma exception_move_host_owner_key: exists-trace
+  "Ex H O1 w1 O2 w2 s e2 #i #o #r #c #k. MovedHost(H, <O1, w1>, <O2, w2>, e2) @ i & Moved(H, <O1, w1>, <O2, w2>, s) @ i
+    & Owner(O2) @ o & RevealOwner(O2) @ r & #r < #i
+    & not (O1 = O2) & ApprovedChange(<O1, w1>, O2, s) @ c & ApprovedConfirm(<O2, w2>, <O1, w1>) @ k
+    & (All O #x. RevealOwner(O) @ x ==> O = O2)
+    & not (Ex e #j. ApprovedRoot(<O2, w2>, e, H) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
-    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
+    & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)"
 
 lemma exception_list_captured_host: exists-trace
-  "Ex A ekA O e H ekH l root ssA ssX #i #d #r #l1 #a1 #a2.
-      ListTaken(A, O, e, H, l, root, 'nodecision') @ i & Device(H) @ d & Captured(H) @ r & #r < #i & not (A = H)
+  "Ex A ekA O e H ekH l what ssA ssX #i #d #r #l1 #a1 #a2.
+      ListTaken(A, O, e, H, l, H, what) @ i & Device(H) @ d & Captured(H) @ r & #r < #i & not (A = H)
     & Learned(A, O, e, H, H) @ l1
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Accepted(A, ekA, H, ekH, ssX) @ a2
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
@@ -1919,7 +1893,7 @@ lemma exception_list_captured_host: exists-trace
     & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & not (Ex H2 O2 e2 l2 r2 w2 #x. Listed(H2, O2, e2, l2, r2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
@@ -1949,9 +1923,9 @@ lemma exception_announcement_captured: exists-trace
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_session_secret_sender_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -1960,9 +1934,9 @@ lemma exception_session_secret_sender_session: exists-trace
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_session_secret_receiver_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -1971,9 +1945,9 @@ lemma exception_session_secret_receiver_session: exists-trace
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_session_secret_undrawn_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -1984,8 +1958,8 @@ lemma exception_session_secret_undrawn_session: exists-trace
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)"
 
 lemma exception_packet_authentic_sender_session: exists-trace
-  "Ex O e r A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
-      Received(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
+  "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
+      Received(O, 'greeting', <e, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
     & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
     & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
     & Accepted(B, ekB, A, ekA, ssA) @ a3
@@ -1998,17 +1972,16 @@ lemma exception_packet_authentic_sender_session: exists-trace
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_packet_authentic_receiver_session: exists-trace
-  "Ex O e r A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
-      Received(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
+  "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
+      Received(O, 'greeting', <e, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
     & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
     & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
     & Accepted(B, ekB, A, ekA, ssA) @ a3
@@ -2021,30 +1994,29 @@ lemma exception_packet_authentic_receiver_session: exists-trace
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_packet_authentic_undrawn_session: exists-trace
-  "Ex O kind e r A ekA B ekB t q m #i #d.
-      Received(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
-    & not (Ex #j. Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ j)
+  "Ex O kind e A ekA B ekB t q m #i #d.
+      Received(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
+    & not (Ex #j. Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ j)
     & (Ex #x. Captured(A) @ x & #x < #i) & not (Ex #x. Start(A, ekA) @ x) & not (A = B)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_packet_secret_sender_session: exists-trace
-  "Ex O e r A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
-      Sent(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
+  "Ex O e A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
+      Sent(O, 'greeting', <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
     & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
     & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
     & Accepted(A, ekA, B, ekB, ssB) @ a3
@@ -2057,17 +2029,16 @@ lemma exception_packet_secret_sender_session: exists-trace
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_packet_secret_receiver_session: exists-trace
-  "Ex O e r A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
-      Sent(O, 'greeting', <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
+  "Ex O e A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
+      Sent(O, 'greeting', <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
     & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
     & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
     & Accepted(A, ekA, B, ekB, ssB) @ a3
@@ -2080,30 +2051,29 @@ lemma exception_packet_secret_receiver_session: exists-trace
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_packet_secret_undrawn_session: exists-trace
-  "Ex O kind e r A ekA B ekB t q m #i #k #d.
-      Sent(O, kind, <e, r, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
+  "Ex O kind e A ekA B ekB t q m #i #k #d.
+      Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
     & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x) & not (A = B)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_report_sender_session: exists-trace
-  "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) @ i & Device(H) @ d & not (A = H)
-    & Listed(H, O, e, l, root, 'nodecision') @ e1
+  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
+      ReportTaken(A, ekA, H, ekH, O, e, <'list', l, H, what>) @ i & Device(H) @ d & not (A = H)
+    & Listed(H, O, e, l, H, what) @ e1
     & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
     & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
@@ -2117,18 +2087,17 @@ lemma exception_report_sender_session: exists-trace
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_report_receiver_session: exists-trace
-  "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) @ i & Device(H) @ d & not (A = H)
-    & Listed(H, O, e, l, root, 'nodecision') @ e1
+  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #a1 #a2 #a3 #e1.
+      ReportTaken(A, ekA, H, ekH, O, e, <'list', l, H, what>) @ i & Device(H) @ d & not (A = H)
+    & Listed(H, O, e, l, H, what) @ e1
     & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
     & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
@@ -2142,17 +2111,16 @@ lemma exception_report_receiver_session: exists-trace
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_report_undrawn_session: exists-trace
-  "Ex A ekA H ekH O e l root ssA ssH #i #d #l1 #a1 #a3 #c.
-      ReportTaken(A, ekA, H, ekH, O, e, root, <'list', l, 'nodecision'>) @ i & Device(H) @ d & not (A = H)
+  "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #a1 #a3 #c.
+      ReportTaken(A, ekA, H, ekH, O, e, <'list', l, H, what>) @ i & Device(H) @ d & not (A = H)
     & Captured(H) @ c & #c < #i & not (Ex #x. Start(H, ekH) @ x)
     & Learned(A, O, e, H, H) @ l1
     & Answered(A, ekA, H, ekH, ssA) @ a1
@@ -2165,14 +2133,13 @@ lemma exception_report_undrawn_session: exists-trace
     & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. Invited(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 r2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, r2, w2) @ x)
-    & not (Ex H2 O2 e2 r2 n2 h2 c2 #x. Decided(H2, O2, e2, r2, n2, h2, c2) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. Reported(H2, ek2, A2, ek3, O2, e2, w2) @ x)
     & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_invitation_secret_leaked: exists-trace
   "Ex inv H fN N fH fG O #i #k #l. Invited(inv, H, fN, N, fH, fG, O) @ i & KU(inv) @ k & LeakInv(inv) @ l & #l < #k
@@ -2180,9 +2147,9 @@ lemma exception_invitation_secret_leaked: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_invitation_binder_leaked: exists-trace
   "Ex H N ekN inv #i #l. HostAnswered(H, N, ekN, inv) @ i & LeakInv(inv) @ l & #l < #i
@@ -2192,9 +2159,9 @@ lemma exception_invitation_binder_leaked: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_introduction_device_leaked: exists-trace
   "Ex N ekN H ekH inv O H0 s #i #l #v. IntroTaken(N, ekN, H, ekH, inv, O) @ i & LeakInv(inv) @ l & #l < #i
@@ -2205,9 +2172,9 @@ lemma exception_introduction_device_leaked: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_named_host_host_session: exists-trace
   "Ex N ekN H ekH inv O s #i #v #l.
@@ -2220,9 +2187,9 @@ lemma exception_named_host_host_session: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_named_host_device_session: exists-trace
   "Ex N ekN H ekH inv O s #i #v #l.
@@ -2235,9 +2202,9 @@ lemma exception_named_host_device_session: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_named_host_undrawn_session: exists-trace
   "Ex N ekN H ekH inv O s #i #v #l.
@@ -2250,9 +2217,9 @@ lemma exception_named_host_undrawn_session: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_main_host_owner_key: exists-trace
   "Ex N ekN H ekH inv O w s #i #o #r #v. IntroTaken(N, ekN, H, ekH, inv, <O, w>) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
@@ -2263,9 +2230,9 @@ lemma exception_main_host_owner_key: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex D G1 G2 s2 e2 H2 t2 #x. Moved(D, G1, G2, s2, e2, H2, t2) @ x)
-    & not (Ex G G0 e2 H2 t2 #x. ApprovedFirst(G, G0, e2, H2, t2) @ x)
-    & not (Ex D G e2 H2 D2 #x. LearnedFirst(D, G, e2, H2, D2) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_introduction_host_leaked: exists-trace
   "Ex H ekH N ekN name inv O N0 s #i #l #v. Application(H, ekH, N, ekN, name, inv, O) @ i & LeakInv(inv) @ l & #l < #i
@@ -2276,9 +2243,9 @@ lemma exception_introduction_host_leaked: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 lemma exception_key_holder_captured: exists-trace
   "Ex H ekH N ekN name inv O s ssH ssN #i #d #r #v #lk #a1 #a2 #g.
@@ -2298,9 +2265,9 @@ lemma exception_key_holder_captured: exists-trace
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex A B ek c #x. Learn(A, B, ek, c) @ x)
-    & not (Ex z1 z2 z3 z4 z5 z6 z7 #x. Moved(z1, z2, z3, z4, z5, z6, z7) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. ApprovedFirst(z1, z2, z3, z4, z5) @ x)
-    & not (Ex z1 z2 z3 z4 z5 #x. LearnedFirst(z1, z2, z3, z4, z5) @ x)"
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedChange(z1, z2, z3) @ x)
+    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 
 // Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
 // or under a start number other than the one the device drew it with.

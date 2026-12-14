@@ -20,6 +20,6 @@ swap:
   introductions? of (?:a |the )?(?:new )?devices?: bootstrapping   # RFC 8995, 1.3.4
   session start numbers?: boot count   # RFC 9711, 4.2.12
   closing (?:of )?(?:the |a )?groups?: group closure   # this specification
-  eras?: epoch   # RFC 9147, section 2
+  (?<!the[ -]quantum[ -])eras?: epoch   # RFC 9147, section 2; not in the title of a cited article
   session keys?(?! pairs?): session key pair   # RFC 9180 (KEM key pair)
   invitations?: bootstrapping code   # this specification

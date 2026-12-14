@@ -42,10 +42,7 @@ struct {
 
 ### 4.2. Lengths
 
-| Length | Meaning | 0x0001 | 0x0002 |
-| --- | --- | --- | --- |
-| Nk | a key | 32 | 64 |
-| Nfail | a count | 2^36 | 2^36 |
+{SUITE_TABLE}
 
 ### 13.1. Widths
 
@@ -61,7 +58,17 @@ Lists:
 | --- | --- | --- | --- |
 | `items` | 10 | uint16 | ten at most |
 | small | 255 bytes | uint8 | as above |
-"""
+""".replace(
+    "{SUITE_TABLE}",
+    "\n".join(
+        (
+            "| Length | Meaning | " + " | ".join(c.SUITES) + " |",
+            "| --- | --- | " + " | ".join("---" for _ in c.SUITES) + " |",
+            "| Nk | a key | 32 | " + " | ".join("64" for _ in c.SUITES[1:]) + " |",
+            "| Nfail | a count | " + " | ".join("2^36" for _ in c.SUITES) + " |",
+        )
+    ),
+)
 
 
 def mini_errors(text: str, *steps) -> list[str]:
@@ -93,10 +100,17 @@ class Units(unittest.TestCase):
         self.assertEqual([c.length_width(n) for n in (255, 256, 2**16 - 1, 2**24 - 1, 2**32 - 1)], [1, 2, 2, 3, 4])
 
     def test_lineset_bytes(self):
-        self.assertEqual(c.lineset_bytes(0, 100), (0, 0))
-        self.assertEqual(c.lineset_bytes(6, 100), (12, 0))
-        self.assertEqual(c.lineset_bytes(7, 100), (0, 13))
-        self.assertEqual(c.lineset_bytes(65534, 65535), (0, 8192))
+        self.assertEqual(c.lineset_bytes(0, 0, 100), (0, 0, 0))
+        self.assertEqual(c.lineset_bytes(6, 6, 100), (12, 0, 0))
+        self.assertEqual(c.lineset_bytes(7, 7, 100), (0, 0, 13))
+        self.assertEqual(c.lineset_bytes(7, 1, 100), (0, 4, 0))
+        self.assertEqual(c.lineset_bytes(2, 1, 100), (4, 0, 0))  # a tie goes to the list
+        self.assertEqual(c.lineset_bytes(65534, 1, 65535), (0, 4, 0))
+        self.assertEqual(c.lineset_bytes(65534, 2, 65535), (0, 8, 0))
+        self.assertEqual(c.lineset_bytes(32768, 32768, 65535), (0, 0, 8192))
+        self.assertEqual(c.lineset_bytes(4096, 2048, 65535), (8192, 0, 0))  # a tie of all three goes to the list
+        self.assertEqual(c.lineset_bytes(4097, 2048, 65535), (0, 0, 8192))  # runs not shorter than the bitmap
+        self.assertEqual(c.lineset_bytes(4096, 2047, 65535), (0, 8188, 0))
 
     def test_formula(self):
         expr = c.formula_to_python("4 + 32 · ceil(log2 N)")
@@ -104,6 +118,8 @@ class Units(unittest.TestCase):
         expr = c.formula_to_python("16 326 + 32 666 per owner key update")
         self.assertEqual(c.evaluate(expr, {"u": 2}), 16326 + 2 * 32666)
         self.assertEqual(c.evaluate(c.formula_to_python("69 + min(2p, ceil(N/8))"), {"p": 5, "N": 64}), 77)
+        expr = c.formula_to_python("103 + min(2p, 4r, ceil(N/8))")
+        self.assertEqual(c.evaluate(expr, {"p": 9, "r": 2, "N": 64}), 111)
         with self.assertRaises(c.FormatError):
             c.formula_to_python("69 + __import__('os')")
 

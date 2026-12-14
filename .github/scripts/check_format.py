@@ -51,7 +51,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "spec" / "format.md"
 SCHEMA = ROOT / "docs" / "spec" / "format-schema.json"
 
-SUITES = ("0x0001", "0x0002")
+SUITES = ("0x0001", "0x0002", "0x0003", "0x0004", "0x0005", "0x0006")
 NUMBERS = {"uint8": 1, "uint16": 2, "uint24": 3, "uint32": 4, "uint64": 8}
 BASE_TYPES = set(NUMBERS) | {"opaque"}
 # The longest name a named number may have (the readable-code rule of CONTRIBUTING.md).
@@ -455,11 +455,14 @@ class Fact:
 
 
 # A LineSet has at most one non-empty field (Section 5).
-EXCLUSIVE = {"LineSet": ("list", "bitmap")}
-EXCLUSIVE_FACT = Fact("or with both fields non-empty, is malformed")
+EXCLUSIVE = {"LineSet": ("list", "runs", "bitmap")}
+EXCLUSIVE_FACT = Fact("or with more than one field non-empty, is malformed")
 # A `[...]` field that is not last in the message it sits in carries a whole message, read by its
 # own header and length (Section 7.3).
-SELF_DELIMITED = {("AnnouncedSession", "announcement"): ("SessionAnnouncement", "AddressedSessionAnnouncement")}
+SELF_DELIMITED = {
+    ("AnnouncedSession", "announcement"): ("SessionAnnouncement", "AddressedSessionAnnouncement"),
+    ("AnnouncementWithLine", "announcement"): ("SessionAnnouncement", "AddressedSessionAnnouncement"),
+}
 SELF_DELIMITED_FACT = Fact("`announcement` is read by its own header")
 # The payload of a data packet is at most 1024 bytes (Sections 9.5 and 13.1).
 REST_MAX = {("DataPacketContent", "payload"): "max_payload_length"}
@@ -800,19 +803,42 @@ def sealed(content: str, extra: Filler = lambda m, s, v: {}, field_name: str = "
     return fill
 
 
-def lineset_bytes(p: int, n: int) -> tuple[int, int]:
-    """Bytes of `list` and of `bitmap` of a set of p lines out of n (Section 5)."""
+def lineset_bytes(p: int, r: int, n: int) -> tuple[int, int, int]:
+    """Bytes of `list`, `runs` and `bitmap` of a set of p lines in r runs out of n (Section 5)."""
     b = math.ceil(n / 8)
     if p == 0:
-        return 0, 0
-    if 2 * p <= b:
-        return 2 * p, 0
-    return 0, b
+        return 0, 0, 0
+    if 2 * p <= 4 * r and 2 * p <= b:
+        return 2 * p, 0, 0
+    if 4 * r < b:
+        return 0, 4 * r, 0
+    return 0, 0, b
 
 
 def line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
-    lst, bm = lineset_bytes(v["p"], v["N"])
-    return {"LineSet.list": lst, "LineSet.bitmap": bm}
+    lst, runs, bm = lineset_bytes(v.get("p", 0), v.get("r", 0), v["N"])
+    return {"LineSet.list": lst, "LineSet.runs": runs, "LineSet.bitmap": bm}
+
+
+# Run counts at the edges of the `runs` form: max_line_runs and one more (Section 5).
+EDGE_RUNS = (2047, 2048)
+# The length of an AEAD block in bytes, for the counts of Sections 9.2 and 9.10.
+AEAD_BLOCK = 16
+
+
+def line_samples(sizes: tuple[int, ...]) -> list[dict[str, int]]:
+    """Sets of p lines in r runs out of N; a set of p lines has from 1 to min(p, N - p) runs."""
+    out = []
+    for n in sizes:
+        for p in (0, 1, 2, 4, 5, 100, 4096, 4097, 10_000, n - 1):
+            if p >= n:
+                continue
+            edges = {min(p, e) for e in EDGE_RUNS}
+            for r in sorted({0 if p == 0 else 1, min(p, 2), *edges, min(p, max(1, n - p))}):
+                if (p == 0) != (r == 0) or r > max(1, n - p):
+                    continue
+                out.append({"p": p, "r": r, "N": n})
+    return out
 
 
 def proof_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
@@ -821,15 +847,18 @@ def proof_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
 
 
 def host_line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
+    """The host's line has no permissions (Section 6.2)."""
     updates = {"HostLine.owner_key_updates": v.get("u", 0) * m.size("OwnerKeyUpdate", suite, {})}
-    return {**line_fill(m, suite, v), **proof_fill(m, suite, v), **updates}
+    return {**proof_fill(m, suite, v), **updates}
+
+
+def named_line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
+    return {**line_fill(m, suite, v), **proof_fill(m, suite, v), "SaltedName.name": v["n"]}
 
 
 def largest_host_line(m: Model, suite: str) -> int:
     """A HostLine with as many owner key updates as the host keeps by default (Section 7.4)."""
     largest = {
-        "p": LARGEST_GROUP - 1,
-        "N": LARGEST_GROUP,
         "d": max(PATH_LENGTHS),
         "u": m.named["default_kept_owner_key_updates"],
     }
@@ -858,14 +887,9 @@ SIZE_ROWS: dict[str, Row] = {
     "GroupState": Row("GroupState"),
     "GroupStateLine": Row(
         "GroupStateLine",
-        [
-            {"p": p, "N": n}
-            for n in (1, 2, 8, 9, 64, 65, 1000, LARGEST_GROUP)
-            for p in (0, 1, 2, 4, 5, 100, 4096, n - 1)
-            if p < n
-        ],
+        line_samples((1, 2, 8, 9, 64, 65, 1000, 16_400, LARGEST_GROUP)),
         line_fill,
-        {"p": LARGEST_GROUP - 1, "N": LARGEST_GROUP},
+        {"p": 32_768, "r": 32_768, "N": LARGEST_GROUP},
     ),
     "InclusionProof": Row("InclusionProof", [{"d": d} for d in PATH_LENGTHS], proof_fill, {"d": 16}),
     "OwnerKeyUpdateRecord": Row("OwnerKeyUpdateRecord"),
@@ -877,19 +901,22 @@ SIZE_ROWS: dict[str, Row] = {
         [{"u": u} for u in (0, 1, 2, 255, LARGEST_GROUP)],
         lambda m, s, v: {"GroupClosure.owner_key_updates": v["u"] * m.size("OwnerKeyUpdate", s, {})},
     ),
+    "AnnouncementWithLine with a SessionAnnouncement": Row(
+        "AnnouncementWithLine",
+        [{**x, "d": d} for x in line_samples((2, 1000, LARGEST_GROUP)) for d in PATH_LENGTHS],
+        lambda m, s, v: {
+            **line_fill(m, s, v),
+            **proof_fill(m, s, v),
+            "AnnouncementWithLine.announcement": m.size("SessionAnnouncement", s, {}),
+        },
+    ),
     "CertifiedGroupState with empty sets and lists": Row("CertifiedGroupState"),
     "SessionAnnouncement": Row("SessionAnnouncement"),
     "AddressedSessionAnnouncement": Row("AddressedSessionAnnouncement"),
     "CopiedKeyEvidence": Row("CopiedKeyEvidence"),
     "HostLine": Row(
         "HostLine",
-        [
-            {"p": p, "N": n, "d": d, "u": u}
-            for n in (2, 9, 1000, LARGEST_GROUP)
-            for p in (0, 1, 5, n - 1)
-            for d in PATH_LENGTHS
-            for u in (0, 1, 255)
-        ],
+        [{"d": d, "u": u} for d in PATH_LENGTHS for u in (0, 1, 255)],
         host_line_fill,
     ),
     "BootstrappingCode": Row("BootstrappingCode"),
@@ -938,6 +965,11 @@ SIZE_ROWS: dict[str, Row] = {
     ),
     "Update unavailable packet": Row("Packet", [{}], sealed("UpdateUnavailablePacketContent")),
     "State request packet": Row("Packet", [{}], sealed("StateRequestPacketContent")),
+    "Line packet": Row(
+        "Packet",
+        [{**x, "d": d, "n": n} for x in line_samples((2, 1000, LARGEST_GROUP)) for d in (0, 16) for n in (1, 255)],
+        sealed("LinePacketContent", named_line_fill),
+    ),
 }
 
 
@@ -1022,20 +1054,29 @@ Claim = tuple[str, str, Callable[[Model], tuple[int, ...]]]
 
 
 def full_mesh_state(m: Model, suite: str) -> int:
-    """The largest FullGroupState: 65 535 members, each may send to every other, longest names."""
+    """The largest FullGroupState: 65 535 members, the permissions of each a bitmap, longest names."""
     n = m.named["max_members"]
-    lst, bm = lineset_bytes(n - 1, n)
-    line = m.size("GroupStateLine", suite, {"LineSet.list": lst, "LineSet.bitmap": bm})
+    line = m.size("GroupStateLine", suite, {"LineSet.bitmap": math.ceil(n / 8)})
     longest = m.bounds("DisplayName", suite)[1] or 0
+    salted = m.bounds("SaltedName", suite)[1] or 0
     return m.size(
         "FullGroupState",
         suite,
         {
             "FullGroupState.lines": n * line,
-            "DisplayNames.group_display_name": longest - 1,
-            "DisplayNames.member_display_names": n * longest,
+            "SaltedName.name": longest - 1,
+            "DisplayNames.member_names": n * salted,
         },
     )
+
+
+def all_suites(f: Callable[[str], int]) -> tuple[int, ...]:
+    return tuple(f(s) for s in SUITES)
+
+
+def every_suite(group: str) -> str:
+    """A pattern for one number per suite, written "a, b, ... and z"."""
+    return ", ".join([group] * (len(SUITES) - 1)) + " and " + group
 
 
 def text_claims() -> list[Claim]:
@@ -1119,16 +1160,17 @@ def text_claims() -> list[Claim]:
             "13.1",
             r"at most 65 535 × (\d+) = ([\d ]+) bytes",
             lambda m: (
-                m.bounds("DisplayName", "0x0002")[1],
-                m.named["max_members"] * (m.bounds("DisplayName", "0x0002")[1] or 0),
+                m.bounds("SaltedName", "0x0002")[1],
+                m.named["max_members"] * (m.bounds("SaltedName", "0x0002")[1] or 0),
             ),
         ),
         (
             "13.1",
-            r"ceil\(log2 65 535\) = (\d+) hashes, (\d+) bytes",
+            r"ceil\(log2 65 535\) = (\d+) hashes, (\d+) to (\d+) bytes",
             lambda m: (
                 math.ceil(math.log2(m.named["max_members"])),
-                math.ceil(math.log2(m.named["max_members"])) * m.lengths["0x0002"]["Nh"],
+                math.ceil(math.log2(m.named["max_members"])) * min(m.lengths[s]["Nh"] for s in SUITES),
+                math.ceil(math.log2(m.named["max_members"])) * max(m.lengths[s]["Nh"] for s in SUITES),
             ),
         ),
         (
@@ -1142,14 +1184,15 @@ def text_claims() -> list[Claim]:
         (
             "13.1",
             (
-                r"is ([\d ]+) bytes in suite 0x0002 \(lines 65 535 × \((\d+) \+ (\d+) \+ (\d+)\); "
+                r"is ([\d ]+) bytes in suite 0x0004 \(lines 65 535 × \((\d+) \+ (\d+) \+ (\d+) \+ (\d+)\); "
                 r"the bitmaps alone ([\d ]+)\) and ([\d ]+) bytes in suite 0x0001"
             ),
             lambda m: (
-                full_mesh_state(m, "0x0002"),
-                m.lengths["0x0002"]["Nkd"],
-                m.bounds("LineSet", "0x0002")[0],
+                full_mesh_state(m, "0x0004"),
+                m.lengths["0x0004"]["Nkd"],
+                m.bounds("LineSet", "0x0004")[0],
                 math.ceil(m.named["max_members"] / 8),
+                m.lengths["0x0004"]["Nh"],
                 m.named["max_members"] * math.ceil(m.named["max_members"] / 8),
                 full_mesh_state(m, "0x0001"),
             ),
@@ -1158,7 +1201,10 @@ def text_claims() -> list[Claim]:
             "13.3",
             r"In this version each record and confirmation is at most ([\d ]+) bytes",
             lambda m: (
-                max(m.size("OwnerKeyUpdateRecord", "0x0002", {}), m.size("OwnerKeyUpdateConfirmation", "0x0002", {})),
+                max(
+                    max(m.size("OwnerKeyUpdateRecord", s, {}), m.size("OwnerKeyUpdateConfirmation", s, {}))
+                    for s in SUITES
+                ),
             ),
         ),
         (
@@ -1171,23 +1217,22 @@ def text_claims() -> list[Claim]:
         ),
         (
             "13.3",
-            r"A Group is `Nko` \+ 2 bytes: (\d+) bytes in suite 0x0001 and (\d+) bytes in suite 0x0002",
-            lambda m: (m.size("Group", "0x0001", {}), m.size("Group", "0x0002", {})),
+            r"A Group is `Nko` \+ 2 bytes: " + every_suite(r"(\d+)") + " bytes in suites 0x0001 to " + SUITES[-1],
+            lambda m: all_suites(lambda s: m.size("Group", s, {})),
         ),
         (
             "13.3",
-            r"keeps ([\d ]+) Groups: ([\d ]+) bytes in suite 0x0001 and ([\d ]+) bytes in suite\s+0x0002",
+            r"keeps ([\d ]+) Groups: " + every_suite(r"([\d ]+)") + " bytes in suites 0x0001 to " + SUITES[-1],
             lambda m: (
                 m.named["max_epoch"] + 1,
-                (m.named["max_epoch"] + 1) * m.size("Group", "0x0001", {}),
-                (m.named["max_epoch"] + 1) * m.size("Group", "0x0002", {}),
+                *all_suites(lambda s: (m.named["max_epoch"] + 1) * m.size("Group", s, {})),
             ),
         ),
         ("13.3", r"hold the whole group closure, up to ([\d ]+) bytes", lambda m: (largest_closure(m),)),
         (
             "15",
             r"A group closure can be ([\d ]+) bytes and a full group state ([\d ]+) bytes",
-            lambda m: (largest_closure(m), full_mesh_state(m, "0x0002")),
+            lambda m: (largest_closure(m), full_mesh_state(m, "0x0004")),
         ),
     ]
 
@@ -1221,9 +1266,26 @@ def number_bits(m: Model, struct: str, name: str) -> int:
     return int(field_width(m, f, SUITES[0])[len("uint") :])
 
 
+def longest_packet_blocks(m: Model, suite: str) -> int:
+    """16-byte blocks of associated data and plaintext of the longest packet of a suite (Section 9.10)."""
+    header = m.size("PacketHeader", suite, {})
+    longest = max(m.bounds(d.name, suite)[1] or 0 for d in m.order if d.name.endswith("PacketContent"))
+    return math.ceil(header / AEAD_BLOCK) + math.ceil(longest / AEAD_BLOCK)
+
+
 def extra_claims() -> list[Claim]:
-    """Exact sizes from Sections 9.3, 12 and 13.1 that are not sizes of structures."""
+    """Exact sizes from Sections 9.2, 9.3, 9.10, 12 and 13.1 that are not sizes of structures."""
     return [
+        (
+            "9.2",
+            r"With P blocks in the longest packet, ([\d ]+) in that suite",
+            lambda m: (longest_packet_blocks(m, "0x0005"),),
+        ),
+        (
+            "9.10",
+            r"with P = ([\d ]+) blocks in the longest packet",
+            lambda m: (longest_packet_blocks(m, "0x0005"),),
+        ),
         (
             "12",
             (
@@ -1252,14 +1314,15 @@ def extra_claims() -> list[Claim]:
         (
             "13.1",
             (
-                r"a line index is (\d+) bytes against Nh = (\d+) bytes of a key reference; a set of lines is at most "
-                r"([\d ]+) bytes"
+                r"a line index is (\d+) bytes against Nh = (\d+) to (\d+) bytes of a key reference; a set of lines is "
+                r"at most ([\d ]+) bytes"
             ),
             lambda m: (
                 m.size("LineIndex", "0x0001", {})
                 if m.decl("LineIndex").kind != "alias"
                 else NUMBERS[m.decl("LineIndex").fields[0].type],
-                m.lengths["0x0001"]["Nh"],
+                min(m.lengths[s]["Nh"] for s in SUITES),
+                max(m.lengths[s]["Nh"] for s in SUITES),
                 m.bounds("LineSet", "0x0001")[1],
             ),
         ),
@@ -1402,10 +1465,13 @@ def check_approx(model: Model, errors: list[str]) -> None:
 
 
 def largest_closure(m: Model) -> int:
-    return m.size(
-        "GroupClosure",
-        "0x0002",
-        {"GroupClosure.owner_key_updates": m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {})},
+    return max(
+        m.size(
+            "GroupClosure",
+            s,
+            {"GroupClosure.owner_key_updates": m.named["max_epoch"] * m.size("OwnerKeyUpdate", s, {})},
+        )
+        for s in SUITES
     )
 
 

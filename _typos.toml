@@ -8,3 +8,8 @@
 SHS = "SHS"
 # "CBOR Object Signing and Encryption (COSE)", the title of RFC 9052 and RFC 9053.
 COSE = "COSE"
+
+[default.extend-words]
+# "GOST R 34.10-2012: Digital Signature Algorithm", the title of RFC 7091, and the GOST cipher
+# suites of RFC 9367.
+gost = "gost"

@@ -1,0 +1,16 @@
+# ---------- single removals shown by a run ----------
+# A removal whose proof fails, shown by a run instead of by the solver's answer on one step: the run ends in a
+# state where the named proved property is false. It must be found on the variant and be absent on the model.
+# The line before a run is "# <removal> <property>".
+
+# take_announce__g1 announced_first
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  compromise
+  adv_send_setup
+  take_announce
+  recv_setup
+  assert exists K, L. acc_setup(K, L) & !announced(k_from(K), k_ss(K))
+}

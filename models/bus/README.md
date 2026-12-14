@@ -1,0 +1,137 @@
+# The bus model proved for any size
+
+`bus.pyv` is the model of the bus in first-order logic. It covers:
+
+- the group states approved by the group owner, each with its number, its host, its members (the host
+  among them) and the permissions between them; group closure under the greatest number of an epoch,
+  after which a device accepts nothing further;
+- the group state the host certifies: the group state, a number of the host, the members whose
+  outgoing transfers the host suspends, and the members of whose key it holds evidence that it is
+  copied; a member takes a newer group state, and the suspensions in force, only from a message of
+  the host made for its own session; the host keeps its suspensions in persistent memory;
+- the owner key update, which opens the next epoch, and the move of a device to it, one epoch at a
+  time by the device's own comparison of the epochs; group closure carries the records of all owner
+  key updates, anybody may deliver it, and a device that missed updates passes the epochs it missed
+  by those records;
+- device sessions and their order, the session lifetime, after which a device starts a new session
+  before any other step, session announcements, and the one session of each other device a device
+  holds;
+- evidence that the key of a device is copied, which takes the place of that session for good in
+  every device that holds it, which the host records in the group state it certifies, and after which
+  a device that holds it of its own key stops;
+- bootstrapping of a new device by the host of the group state it holds;
+- transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
+  receiver's limit and the receiver's thresholds of transfers and packets;
+- an adversary that owns the network and may compromise any device at any time.
+
+It is the only record of the model.
+
+Devices, epochs, group states, certified group states, sessions, transfers and packets are unbounded
+sorts. The proof therefore holds for any number of each.
+
+## What is checked
+
+`sh check_bus.sh` prints the hash of the model (comments and blank lines do not count), the versions
+of mypyvy and Z3 it runs with, one `PASS` or `FAIL` line per check, the number of checks, and ends with
+`ALL PASS`. `JOBS` sets how many checks run at the
+same time; every check is a separate run of the solver on its own file, so it changes no answer.
+
+1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
+   preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
+   (`aux_...`) are auxiliary facts the induction needs. Each step is proved in a run of the solver of
+   its own, so that what the solver learns on one step does not change its search on another; the
+   line of the proof counts the obligations of the initial state once and those of every step.
+2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
+   build from the initial state. A long run may also state what holds part of the way; the solver
+   must then build a run that passes through such states, which shortens its search.
+3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
+   impossible, and one of them is also claimed to exist, to see the search report it as absent.
+4. **Every step can be taken.** A step of a reachable run found in check 2 is taken in a reachable
+   state. For a step no run names, a copy of the model claims it never fires; the proof of that claim
+   must fail at that step, which shows the step can be taken from a state where all proved facts hold.
+   Either way no condition of the step contradicts the proved facts.
+5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the properties the rule
+   is there for. The proof of each named property must fail on the variant. Where the property is still
+   preserved step by step, because the removed rule breaks an auxiliary fact first,
+   `bus_mutant_traces.py` holds a run that violates the named property itself; the run must be found
+   on the variant and be absent on the model. Every `safety` line of `bus.pyv` must be named by at
+   least one removal; the check fails otherwise. Some of the removals lift an assumption on the
+   environment instead of a rule of the bus: they show which property rests on it.
+   Ten properties have the form "this flag is never raised" (nothing sent or accepted against a
+   suspension, nothing accepted before the certified group state, this session, this group state, at
+   most once, no older session of a sender, no older session of a receiver, nothing accepted from and
+   nothing sent to a device whose key is known to be copied, no packet at or below a threshold of its receiver).
+   Such a property says nothing at a step that does not raise its flag. For every step that sends or
+   accepts a packet, a message of the host or an announcement and every flag it must carry,
+   `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must
+   then fail at that very step. Three more properties say that no device takes a step it must not
+   take: after evidence of a copied key of its own, before it has started a new session where it has
+   to, and after group closure. `bus_mutants.py` lists the steps that must carry each of these
+   conditions, and the check compares the text of the model with the lists.
+6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
+   (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
+   of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.
+   `bus_sweep_expected.txt` lists the only removals allowed to pass, with the reason: a condition that
+   only says whose step it is; a removal that makes the bus do less, in which case a named run of
+   check 2 must become impossible; or a cell that a forgetting step drops only to free memory. Any
+   other removal that passes, or a listed one that stops passing, fails the check.
+   For a removal named in `bus_sweep_runs.pyv.part` the failure of the proof is shown by a run instead
+   of by the solver's answer on one step: the run ends in a state where a proved property is false; it
+   must be found on the variant and be absent on the model.
+   A removal that gives the same model as a removal of check 5 (the two texts are equal once comments and
+   spaces are left out) is not asked again: its line names that removal and the property it breaks.
+
+Checks 2 to 6 guard against an empty proof: a model in which nothing can happen, a property that
+cannot fail, or a rule no property needs would pass check 1 alone.
+
+## Tool
+
+mypyvy (https://github.com/wilcoxjay/mypyvy, commit cd80557) with Z3 5.5.0 (`pip install z3-solver
+typing_extensions networkx`). Run: `MYPYVY=/path/to/mypyvy sh check_bus.sh`. The programs, the
+methods and the literature are listed in [`../README.md`](../README.md#tools-methods-and-references).
+
+With `CVC4=/path/to/dir`, a folder that holds the `cvc4` program (CVC4 1.8), the proof is asked of a
+second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an obligation wrongly
+passed by one solver would have to be wrongly passed by the other too. The two proofs are kept
+apart: `cvc4` is on `PATH` only for the commands that ask CVC4, because mypyvy asks a `cvc4` it
+finds there by itself where Z3 ends with "unknown". A question on which Z3 ends so has no answer
+from Z3 and is put to Z3 again with a new seed. A run of checks 2 to 6 is
+asked of Z3 and, if Z3 has not answered in twenty seconds, of CVC4 beside it (`bus_race.py`). The
+first answer is taken, a run found or a run shown to be absent; neither solver is stopped for the
+time it takes, and the check names at its end every run answered by CVC4. Without `CVC4` every run
+is asked of Z3. A solver that gives no answer on a run is reported as such, not as a run that does
+not exist.
+
+A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
+the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
+axiom, definition or claim of the run, and no change or initial condition of a cell that is read. A
+cell is left out only if each step sets it once, as a function of the state before the step; it then has
+exactly one value after each step and nothing depends on it, so the copy has a run exactly when the
+model has one. Most of the cells left out are ghost cells that only the properties read, and the
+properties are not part of a question about a run.
+
+mypyvy does not check that the verification conditions lie in a decidable fragment. A result
+"all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under
+one seed and no answer in minutes under another, on the same property of the same step. No question
+about a proof is therefore left to one seed; the method and its sources are under "Restarts and a
+portfolio of solvers" in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step for a minute; the
+properties it has not answered by then are asked one at a time, each in a solver run of its own, with
+the seeds 0 to 3 a short time each, then a longer time each, then with a new seed and twice the time
+each time, until there is an answer. A proof completed under any seed is a proof, and the check names
+at its end the steps asked so. The proof of the model itself is thus taken from each solver apart. A
+question about a variant of the model (checks 4 to 6), whether its proof fails, is put to Z3 in the
+same way and, if Z3 has not answered in twenty seconds, to CVC4 beside it (`bus_race.py`); the first
+answer of either solver is taken, a state that breaks the proof or a proof, and the check names at its
+end the variants answered by CVC4. In check 6 the whole step is asked of Z3 first, briefly; if no seed
+answers, each property is asked in a run of its own, in the way just described, since in one run over
+the whole step what the solver learns on one property can slow its search on the next. Check 6
+reports `FAIL` for no answer only if both solvers end without one.
+
+mypyvy stops at the first obligation that fails. The checks above therefore ask about one named
+property (`--check-invariant`) or one step (`--check-transition`) at a time where it matters.
+
+## Limits
+
+- The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
+  cryptographic algorithms and liveness are not in the model.
+- The assumptions on the environment are listed at the top of `bus.pyv`.

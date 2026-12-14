@@ -1,0 +1,332 @@
+#!/bin/sh
+# Whole check of bus.pyv: the proof for any size, and the checks that the proof is not empty.
+# usage: MYPYVY=/path/to/mypyvy JOBS=4 sh check_bus.sh
+# One PASS/FAIL line per check, printed as the check ends; the last line is ALL PASS or SOME FAILED.
+# JOBS is the number of checks run at the same time (default 1). Every check is a separate run of the
+# solver on its own file, so the order and the number of jobs do not change any answer.
+# Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
+# CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
+# too, the same obligations, as a check of the answers of the first one. The proof is asked one step at a time, each
+# step in a run of the solver of its own, so that what the solver learns on one step does not change its search on another.
+# No question is left to one run of one solver with one seed: the time Z3 takes on a question depends on its random
+# seed, a second under one seed and no end under another. A question about a run is put to Z3 and, if Z3 has not
+# answered in twenty seconds, to CVC4 beside it, and the first answer is taken (`bus_race.py`); the runs answered by
+# CVC4 are counted and named at the end. A question about a proof is put to Z3 again with a new seed (`put`). The
+# model's own proof is taken from each solver apart. A question about a variant of the model (checks 4 to 6) is
+# put to Z3 so and, after twenty seconds, to CVC4 beside it, and the first answer is taken (`ask`).
+M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
+V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
+# The second solver is on PATH only for the commands that ask it. mypyvy asks `cvc4` by itself where Z3 ends with
+# "unknown" and takes its answer; with no `cvc4` to find, such a question has no answer from Z3 and is put again.
+C2=; [ -z "$CVC4" ] || C2="env PATH=$CVC4:$PATH"
+search() {
+  f=${1##*/}
+  # the run is asked on its cone of influence: the memory cells nothing in the run reads are left out
+  # (bus_slice.py says why the answer is the same); a ghost cell written at every step costs the solver
+  # a quantified update in every state of the run and changes no answer
+  python3 bus_slice.py "$1" "$1.cone" > /dev/null || return
+  if [ -z "$CVC4" ]; then o=$(python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" 2>&1)
+  else
+    # Z3 first; if it has not answered in twenty seconds the second solver is asked beside it, and the first
+    # answer is taken: a run found, or a run shown to be absent, by either solver
+    o=$(python3 bus_race.py 20 "$ANSWER" python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" -- $C2 python3 $M/src/mypyvy.py trace --no-minimize-models --cvc4 "$1.cone" 2>&1)
+    [ $? = 3 ] && echo "$f" >> $T/second.list
+  fi
+  printf '%s\n' "$o"
+}
+ANSWER="checked 1 traces and found 0 errors|trace declared (sat but was unsat|unsat but was sat)"
+X=search
+found() { $X "$1" 2>&1 | tail -n 1 | grep -q "checked 1 traces and found 0 errors"; }
+absent() { $X "$1" 2>&1 | grep -q "trace declared sat but was unsat"; }
+
+# ---------- one check: prints its line ----------
+silent() {   # $1 = how a run of Z3 ended, $o = what it printed: stopped at its limit, or ended with "unknown"
+  [ "$1" = 124 ] && return 0
+  case "$o" in *"Solver.check: encountered unknown"*) return 0;; esac
+  return 1
+}
+put() {   # $@ = a question to `verify`, put to Z3. Whether Z3 answers at once or wanders for a long time depends on
+          # its random seed, so the question is put with the seeds 0 to 3, twenty seconds each, then with the same
+          # seeds two minutes each, and then with a new seed each time and twice the time of the time before, until
+          # there is an answer. The first answer is taken: a state found under any seed is a state, and a proof
+          # completed under any seed is a proof. A run in which Z3 ends with "unknown" is no answer either.
+  if command -v timeout > /dev/null; then
+    for lim in 20 120; do
+      for sd in 0 1 2 3; do
+        o=$(timeout $lim $V --seed $sd "$@" 2>&1); r=$?; silent $r || { printf '%s\n' "$o"; return; }
+      done
+    done
+    sd=4; lim=240; u=0
+    while :; do
+      o=$(timeout $lim $V --seed $sd "$@" 2>&1); r=$?; silent $r || { printf '%s\n' "$o"; return; }
+      # Z3 ended by itself with "unknown": after eight new seeds that end so, the question is left without an answer
+      [ $r = 124 ] || { u=$((u + 1)); [ $u -lt 8 ] || { printf '%s\n' "$o"; return; }; }
+      sd=$((sd + 1)); lim=$((lim * 2))
+    done
+  fi
+  $V "$@" 2>&1
+}
+ask() {   # $@ = a question to `verify` about a variant of the model: the answer is a state the solver has to find
+          # (the proof of the variant fails) or a proof. Z3 is asked as `put` asks; if it has not answered in twenty
+          # seconds the second solver is asked beside it, and the first answer of either is taken. The variants
+          # answered by the second solver are counted and named at the end.
+  if [ -z "$CVC4" ]; then put "$@"; return; fi
+  o=$(python3 bus_race.py 20 "all ok!|is not preserved" sh "$0" put "$@" -- $C2 $V --cvc4 "$@" 2>&1)
+  if [ $? = 3 ]; then for a; do :; done; echo "${a##*/}" >> $T/second.ask; fi
+  printf '%s\n' "$o"
+}
+breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 to 3 of the
+             # solver, twenty seconds each. If none gives an answer, the properties are asked one at a time, each
+             # in a run of its own and put as `ask` puts a question (Z3 with a new seed under a growing limit
+             # each time, and the second solver beside it), those that speak of the memory the variant keeps
+             # first: one property that fails is enough, whatever the solver says of the others. In one run over
+             # the whole step what the solver learns on one property changes its search on the next, so a
+             # property it answers alone in a second can take minutes there. "No answer" is left only where
+             # both solvers end without one.
+  tr=${1%%__*}; x=-; case "$1" in *__u_*) x=${1##*__u_};; esac
+  grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1 > $T/sw/$1.slow; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1 >> $T/sw/$1.slow
+  if command -v timeout > /dev/null; then
+    for sd in 0 1 2 3; do
+      timeout 20 $V --seed $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
+      if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
+      if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
+    done
+  fi
+  : > $T/sw/$1.none
+  # with no property to ask there is no answer: an empty list must not read as "the proof passes"
+  [ -s $T/sw/$1.slow ] || { echo "no property listed" > $T/sw/$1.none; return 2; }
+  for p in $(cat $T/sw/$1.slow); do
+    r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv)
+    if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
+    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi
+  done
+  if [ ! -s $T/sw/$1.none ]; then return 1; fi
+  return 2
+}
+one() {
+  case "$1" in
+  step)   # 1. the proof of one step, a run of the solver of its own: $2 = z3 or cvc4, $3 = the step. Every run
+          #    checks the initial state as well; the obligations of the step are those after its heading.
+          #    Z3 is given the whole step for a minute. The properties it has not answered by then are asked one
+          #    at a time, each in a run of its own, as `put` puts a question to Z3 alone: the time Z3 takes on
+          #    one property depends on its seed. The step is proved when every property has its answer from Z3.
+    out=$T/step_$2_$3.out; all=$(wc -l < $T/mentions | tr -d ' ')
+    if [ "$2" = z3 ] && command -v timeout > /dev/null; then
+      timeout 60 $V --check-transition $3 bus.pyv > $out 2>&1; r=$?
+      # not even the initial state in a minute: the whole step again, with no limit
+      if [ $r = 124 ] && ! grep -q '^checking transition' $out; then $V --check-transition $3 bus.pyv > $out 2>&1; r=$?; fi
+    elif [ "$2" = z3 ]; then $V --check-transition $3 bus.pyv > $out 2>&1; r=$?
+    else $C2 $V --cvc4 --check-transition $3 bus.pyv > $out 2>&1; r=$?
+    fi
+    # Z3 ended with "unknown" on some property: no answer from Z3, the properties left are asked one at a time
+    if [ "$2" = z3 ] && grep -q "Solver.check: encountered unknown" $out; then r=124; fi
+    sed -n '/^checking transition/,$p' $out | sed -n 's/^  preserves invariant \([a-z_0-9]*\)\.\.\. ok.*/\1/p' > $out.done
+    if [ $r = 124 ]; then
+      echo "$3" >> $T/alone.list
+      for p in $(cut -d' ' -f1 $T/mentions); do
+        grep -q "^$p\$" $out.done && continue
+        a=$(put --check-transition $3 --check-invariant $p bus.pyv); printf '%s\n' "$a" >> $out.alone
+        if printf '%s\n' "$a" | tail -n 1 | grep -q "all ok!" && printf '%s\n' "$a" | grep -q "^  preserves invariant $p\.\.\. ok"; then echo "$p" >> $out.done; else break; fi
+      done
+    elif ! tail -n 1 $out | grep -q "all ok!"; then : > $out.done; fi
+    k=$(sort -u $out.done | wc -l | tr -d ' ')
+    if [ "$k" = "$all" ] && [ "$k" -gt 0 ]; then echo "PASS step $3 ($2): $k obligations"; else echo "FAIL proof of the step $3 ($2)"; fi;;
+  reachable)   # 2. the expected situations are reachable
+    i=$2; what=$(grep "^$i " $T/bus_traces.list | cut -d' ' -f2-)
+    case "$($X $T/bus_traces_$i.pyv 2>&1)" in
+      *"checked 1 traces and found 0 errors") echo "$i $(cat $T/steps_$i)" >> $T/taken.list; echo "PASS reachable $i: $what";;
+      *"trace declared sat but was unsat"*) echo "FAIL not reachable $i: $what";;
+      *) echo "FAIL no answer from the solver on reachable $i: $what";;
+    esac;;
+  impossible)   # 3. the forbidden ones are not
+    i=$2; what=$(grep "^$i " $T/bus_impossible.list | cut -d' ' -f2-)
+    case "$($X $T/bus_impossible_$i.pyv 2>&1)" in
+      *"checked 1 traces and found 0 errors") echo "PASS impossible $i: $what";;
+      *"trace declared unsat but was sat"*) echo "FAIL possible $i: $what";;
+      *) echo "FAIL no answer from the solver on impossible $i: $what";;
+    esac;;
+  control)   # control of the search itself: the first forbidden run, claimed to exist, must be reported as absent
+    sed 's/^unsat trace/sat trace/' $T/bus_impossible_1.pyv > $T/control.pyv
+    if absent $T/control.pyv; then echo "PASS control: a run that does not exist is reported as absent"; else echo "FAIL control: the search accepts a run that does not exist"; fi;;
+  fire)   # 4. every step can be taken: it is a step of a reachable run found, or, for a step no run names, the claim
+          #    "this step never fires" fails at that step, so the step can be taken from a state where all proved facts hold
+    n=$2; i=$(grep -E " $n( |\$)" $T/taken.sorted | head -n 1 | cut -d' ' -f1)
+    if [ -n "$i" ]; then echo "PASS can fire: $n (a step of reachable run $i)"
+    elif ask --check-transition $n --check-invariant never_fired $T/live_$n.pyv | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS can fire: $n (from a state where all proved facts hold)"
+    else echo "FAIL cannot fire: $n"; fi;;
+  removal)   # 5. the named rules: removing one breaks the proof of each property it is there for, or a run violating
+             #    that property exists
+    n=$2; p=$3
+    if ask --check-invariant $p $T/mut_$n.pyv | grep -q "invariant $p is not preserved"; then echo "PASS removal $n breaks $p (its proof fails)"
+    elif grep -q "^$n $p\$" $T/harm.list && found $T/harm_${n}__$p.pyv; then echo "PASS removal $n breaks $p (run violating it found)"
+    else echo "FAIL removal $n does not break $p"; fi;;
+  harm)   # every run of bus_mutant_traces.py, whether or not the proof of its removal fails: it is found on the
+          # variant and is absent on the model, so it shows the harm of that removal and of nothing else
+    n=$2; p=$3
+    if ! found $T/harm_${n}__$p.pyv; then echo "FAIL run of the removal $n against $p: not found on the variant"
+    elif ! absent $T/sound_${n}__$p.pyv; then echo "FAIL run of the removal $n against $p: the model itself has it"
+    else echo "PASS run of the removal $n against $p: found on the variant, absent on the model"; fi;;
+  alarm)   # every property of the form "this flag is never raised" fails at each step that must raise the flag
+    st=$2; p=$3; n=$4
+    if ask --check-transition $st --check-invariant $p $T/mut_$n.pyv | grep -q "invariant $p is not preserved by transition $st"; then echo "PASS alarm $p is raised by $st (removal $n)"
+    else echo "FAIL alarm $p is not raised by $st (removal $n)"; fi;;
+  single)   # 6. every single removal: each condition and each memory change of each step of the bus, one at a time.
+            #    The proof must fail; the removals listed in bus_sweep_expected.txt are the only ones allowed to pass,
+            #    and a "witness N" removal must make run N of check 2 impossible. For an "again X" removal the step
+            #    with the condition turned round and X denied must never fire where the proved properties hold.
+            #    For a removal named in bus_sweep_runs.pyv.part the failure is shown by a run instead: it ends in a
+            #    state where a proved property is false, is found on the variant and is absent on the model.
+    n=$2; what=$(cat $T/sw/$n.txt); exp=$(grep "^$n " bus_sweep_expected.txt | cut -d' ' -f2-)
+    p=$(grep "^$n " $T/swrun.list | cut -d' ' -f2)
+    if [ -n "$p" ]; then cat $T/sw/$n.pyv $T/swrun_$n.part > $T/sw/broken_$n.pyv; r=3; else breaks $n; r=$?; fi
+    if [ $r = 3 ]; then
+      if [ -n "$exp" ]; then echo "FAIL single removal $n ($what): listed as allowed, and a run is named in which $p is false"
+      elif ! found $T/sw/broken_$n.pyv; then echo "FAIL single removal $n ($what): the run in which $p is false is not found"
+      elif ! absent $T/swrun_$n.pyv; then echo "FAIL single removal $n ($what): the model itself has the run in which $p is false"
+      else echo "PASS single removal $n ($what): proof fails (run in which $p is false found; the model has no such run)"; fi
+    elif [ $r = 2 ]; then echo "FAIL single removal $n ($what): no answer from the solver on $(tr '\n' ' ' < $T/sw/$n.none)"
+    elif [ $r = 0 ]; then
+      if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else echo "FAIL single removal $n ($what): listed as allowed, but the proof fails"; fi
+    else
+      case "$exp" in
+        memory) echo "PASS single removal $n ($what): allowed, only frees memory";;
+        witness*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
+          if absent $T/sw/kill_$n.pyv; then echo "PASS single removal $n ($what): allowed, makes run $i impossible"; else echo "FAIL single removal $n ($what): run $i still exists"; fi;;
+        again*) ag=${exp#again }
+          if ask --check-transition ${n%%__*} --check-invariant sw_again_never $T/sw/$n.again.pyv | tail -n 1 | grep -q "all ok!"; then echo "PASS single removal $n ($what): allowed, follows from the other conditions save where $ag"
+          else echo "FAIL single removal $n ($what): the step fires anew where not $ag"; fi;;
+        *) echo "FAIL single removal $n ($what): the proof still passes";;
+      esac
+    fi;;
+  twin)   # 6, for a single removal that gives the same model as a removal written by hand: $2 = the single
+          #    removal, $3 = the removal written by hand. The model was asked once, in check 5.
+    n=$2; what=$(cat $T/sw/$n.txt); exp=$(grep "^$n " bus_sweep_expected.txt | cut -d' ' -f2-)
+    p=$(sed -n "s/^PASS removal $3 breaks \([a-z_0-9]*\) .*/\1/p" $T/all.out | head -n 1)
+    if [ -n "$exp" ]; then echo "FAIL single removal $n ($what): listed as allowed, and the removal $3, the same model, is to break the proof"
+    elif [ -n "$p" ]; then echo "PASS single removal $n ($what): proof fails (the same model as the removal $3, which breaks $p)"
+    else echo "FAIL single removal $n ($what): the same model as the removal $3, which breaks no property"; fi;;
+  *) echo "FAIL unknown check: $*";;
+  esac
+}
+if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; one "$@"; exit 0; fi
+if [ "$1" = put ]; then shift; put "$@"; exit 0; fi
+
+# ---------- the whole check ----------
+# mypyvy asks a `cvc4` it finds on PATH by itself where Z3 ends with "unknown": with one there, an answer counted
+# as an answer of Z3 could come from the second solver, so the check does not start
+if command -v cvc4 > /dev/null; then echo "STOPPED: cvc4 is on PATH ($(command -v cvc4)); name its folder in CVC4 and take it off PATH"; exit 2; fi
+T=$(mktemp -d); CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY CVC4
+bad() { echo "FAIL $1" | tee -a $T/all.out; }
+# a helper that fails, or a list that comes out empty, is a failure of the whole check
+made() { [ -s "$1" ] || bad "nothing to check in $1"; }
+# the checks of a list, JOBS at a time; each prints one line
+run() { xargs -P $J -L 1 sh "$0" one < "$1" | tee -a $T/all.out; }
+: > $T/all.out; : > $T/taken.list
+[ -z "$CVC4" ] || [ -x "$CVC4/cvc4" ] || bad "no cvc4 program in $CVC4"
+echo "file  $(sha256sum bus.pyv | cut -d' ' -f1)  bus.pyv"
+# the hash of the model itself: comments and blank lines do not count
+echo "model $(sed -e 's/#.*$//' -e 's/[[:space:]]*$//' bus.pyv | grep -v '^$' | sha256sum | cut -d' ' -f1)  bus.pyv without comments"
+echo "tool  mypyvy $(git -C $M rev-parse --short HEAD 2>/dev/null), Z3 $(python3 -c 'import z3; print(z3.get_version_string())' 2>/dev/null)"
+echo "jobs  $J"
+
+# the files of every check
+python3 - "$T" <<'P'
+import re, sys
+base = open('bus.pyv').read()
+# a run of bus_traces is one `sat trace`, a run of bus_impossible one `unsat trace`: the solver's "0 errors"
+# reads the same for both kinds, so the kind is checked here
+def kinds(c): return re.findall(r'^((?:un)?sat trace)\b', c, re.M)
+for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
+    # a block that is only a comment goes with the run after it; every other block must be one run of its kind,
+    # so a run whose first line is misspelled stops the check
+    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if re.search(r'^[^#\s]', c, re.M)]
+    for c in runs: assert kinds(c) == [kind], (nm, c.splitlines()[0], kinds(c))
+    with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
+        for i, c in enumerate(runs, 1):
+            open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + c + '\n')
+            open(f"{sys.argv[1]}/{nm}_{i}.part", 'w').write('\n' + c + '\n')
+            lst.write(f"{i} {c.splitlines()[0].lstrip('# ')}\n")
+            if nm == 'bus_traces':
+                open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
+with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
+    for c in re.split(r'\n(?=# \S)', open('bus_sweep_runs.pyv.part').read().strip()):
+        if kinds(c):
+            assert kinds(c) == ['sat trace'], ('bus_sweep_runs', c.splitlines()[0], kinds(c))
+            n, p = c.splitlines()[0].lstrip('# ').split()
+            open(f"{sys.argv[1]}/swrun_{n}.pyv", 'w').write(base + '\n' + c + '\n')
+            open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
+            lst.write(f"{n} {p}\n")
+P
+[ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
+python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
+python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list; made $T/alarm.list
+python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
+mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list
+# a single removal that gives the same model as a removal written by hand (the two texts are equal once comments
+# and runs of blanks read as one blank) is not asked a second time: its line follows from the line of that removal
+python3 - "$T" > $T/same.list <<'P'
+import re, sys, hashlib
+T = sys.argv[1]
+def model(f): return hashlib.sha256(re.sub(r'\s+', ' ', re.sub(r'#.*', '', open(f).read())).strip().encode()).hexdigest()
+hand = {}
+for n in sorted(set(l.split()[0] for l in open(T + '/mut.list'))): hand.setdefault(model(f'{T}/mut_{n}.pyv'), n)
+for s in open(T + '/sw.list').read().split():
+    n = hand.get(model(f'{T}/sw/{s}.pyv'))
+    if n: print(s, n)
+P
+[ $? = 0 ] || bad "comparing the removals"
+# every property with the names it speaks of
+python3 - > $T/mentions <<'P'
+import re
+for m in re.finditer(r'^(?:safety|invariant) \[([a-z_0-9]+)\](.*(?:\n[ \t]+\S.*)*)', open('bus.pyv').read(), re.M):
+    print(m.group(1), ' '.join(sorted(set(re.findall(r'[a-z_][a-z_0-9]*', m.group(2))))))
+P
+[ $? = 0 ] || bad "listing the properties"; made $T/mentions
+while read n p; do
+  grep -q "^$n\$" $T/sw.list || bad "bus_sweep_runs.pyv.part names $n, which is not a single removal"
+  grep -q "^$p " $T/mentions || bad "bus_sweep_runs.pyv.part names $p, which is not a property"
+done < $T/swrun.list
+
+# checks 1 to 3 and the control; the proof is asked one step at a time
+grep -o '^transition [a-z_0-9]*' bus.pyv | cut -d' ' -f2 > $T/steps.list; made $T/steps.list
+{ sed 's/^/step z3 /' $T/steps.list; [ -z "$CVC4" ] || sed 's/^/step cvc4 /' $T/steps.list; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first
+run $T/first
+sort -n $T/taken.list > $T/taken.sorted
+# the proof: every step passed; its obligations are those of the initial state, once, and of every step
+for sv in z3 ${CVC4:+cvc4}; do
+  n=$(wc -l < $T/steps.list | tr -d ' '); ok=$(grep -c "^PASS step [a-z_0-9]* ($sv):" $T/all.out)
+  if [ "$ok" = "$n" ]; then
+    i=$(sed -n '/^checking init/,/^checking transition/p' $T/step_${sv}_$(head -n 1 $T/steps.list).out | grep -c '\.\.\. ok')
+    k=$(grep "^PASS step [a-z_0-9]* ($sv):" $T/all.out | grep -o '[0-9]* obligations' | awk '{t += $1} END {print t}')
+    if [ "$sv" = z3 ]; then w=; else w=", second solver ($($CVC4/cvc4 --version | head -n 1 | grep -o 'CVC4 version [0-9.]*'))"; fi
+    if [ "$i" = "$(wc -l < $T/mentions | tr -d ' ')" ]; then echo "PASS proof$w: $((i + k)) obligations, $n steps each in a run of its own" | tee -a $T/all.out
+    else bad "proof ($sv): $i obligations of the initial state, not one for each property"; fi
+  else bad "proof ($sv): $((n - ok)) of $n steps not proved"; fi
+done
+
+# checks 4 to 6
+# a single removal with a run named for it keeps its own check
+cut -d' ' -f1 $T/swrun.list > $T/swrun.names
+awk 'NR == FNR { r[$1]; next } !($1 in r)' $T/swrun.names $T/same.list > $T/twin.list
+cut -d' ' -f1 $T/twin.list > $T/twin.names
+{ sed 's/^/fire /' $T/live.list; sed 's/^/removal /' $T/mut.list; sed 's/^/harm /' $T/harm.list; sed 's/^/alarm /' $T/alarm.list; grep -vxFf $T/twin.names $T/sw.list | sed 's/^/single /'; } > $T/second
+run $T/second
+sed 's/^/twin /' $T/twin.list > $T/third
+[ ! -s $T/third ] || run $T/third
+
+# every `safety` line of the model has at least one removal that breaks it
+for p in $(grep -o '^safety \[[a-z_0-9]*\]' bus.pyv | sed 's/.*\[\(.*\)\]/\1/'); do
+  grep -q " $p\$" $T/mut.list || bad "no removal is named for the property $p"
+done
+# every listed removal exists
+grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/sw.list || bad "listed removal $n does not exist"; done
+# every check gave its line
+# (the two lines of the whole proof are not lines of a check and do not count)
+want=$(cat $T/first $T/second $T/third | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) ' $T/all.out | grep -vc '^PASS proof')
+[ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
+[ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
+[ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"
+[ ! -s $T/second.ask ] || echo "variants of the model answered by the second solver before the first: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"
+echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/harm.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
+if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
+echo "ALL PASS"

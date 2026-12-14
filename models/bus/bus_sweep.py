@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Every single removal in bus.pyv: for each step of the bus that is not a step of the adversary, one variant per
+condition of the step (the condition removed) and one per memory cell the step changes (the cell left as it was).
+Ghost cells and the cells of the network are not varied.
+For a removal that bus_sweep_expected.txt lists as "again X" one more file is written, <step>__<tag>.again.pyv: the
+model with the condition turned round in that step, X denied, and a flag the step raises, with the property that
+the flag is never raised.
+usage: python3 bus_sweep.py <out-dir>   (writes <step>__<tag>.pyv and .txt, prints the names)"""
+import re, sys
+src = open('bus.pyv').read()
+AGAIN = dict(m.groups() for m in re.finditer(r'^(\w+) again (.+)$', open('bus_sweep_expected.txt').read(), re.M))
+GHOST = {'max_known','sent_setup','sent_d','sent_d_len','acc_setup','acc_d','acc_d_len','dup','old_sess','old_state','used_s','net_setup','net_d',
+         'state_packet','hstate_packet','hstate','l_legit','ever_l','announced','issued','bad','gone',
+         'net_dl','sent_end','acc_end','acc_plain','adopted','has_peer','old_peer','late_to',
+         'updated','upd_suite','moved','left','ended','s_epoch','acted','spoke',
+         'bootstrapped','base_l','early','evidence','from_copied','to_copied','susp_used','unready','own_used',
+         'ever_copied','below_threshold'}
+def split_top(s):
+    out, depth, cur = [], 0, ''
+    for ch in s:
+        if ch == '(': depth += 1
+        if ch == ')': depth -= 1
+        if ch == '&' and depth == 0:
+            out.append(cur.strip()); cur = ''
+        else: cur += ch
+    out.append(cur.strip()); return out
+def lead(c):   # the cell a conjunct sets, if it begins with one: a ghost cell is kept as the step sets it, read
+               # from the memory the variant keeps
+    m = re.match(r'\(?new\((\w+)', c)
+    return m.group(1) if m else None
+names = []
+for m in re.finditer(r'^transition (\w+)\((.*?)\)\n  modifies (.*?)\n((?:  .*\n)+)', src, re.M):
+    name, params, mods, body = m.groups()
+    if name.startswith('adv_') or name == 'compromise': continue
+    conj = split_top(body)
+    mods = [x.strip() for x in mods.split(',')]
+    def emit(tag, cs, ms):
+        t = src[:m.start()] + 'transition %s(%s)\n  modifies %s\n  %s\n' % (name, params, ', '.join(ms), ' &\n  '.join(cs)) + src[m.end():]
+        fn = '%s__%s' % (name, tag)
+        open(sys.argv[1] + '/' + fn + '.pyv', 'w').write(t); names.append(fn)
+    gi = 0
+    for i, c in enumerate(conj):
+        if 'new(' in c: continue
+        gi += 1
+        rest = conj[:i] + conj[i+1:]
+        open('%s/%s__g%d.txt' % (sys.argv[1], name, gi), 'w').write(c + '\n')
+        emit('g%d' % gi, rest, mods)
+        x = AGAIN.get('%s__g%d' % (name, gi))
+        if x:
+            cs = rest + ['!(%s)' % c, '!(%s)' % x, 'new(sw_again)']
+            open('%s/%s__g%d.again.pyv' % (sys.argv[1], name, gi), 'w').write(
+                src[:m.start()] + 'mutable relation sw_again()\ninit !sw_again\nsafety [sw_again_never] !sw_again\n'
+                + 'transition %s(%s)\n  modifies %s\n  %s\n' % (name, params, ', '.join(mods + ['sw_again']), ' &\n  '.join(cs))
+                + src[m.end():])
+    for x in mods:
+        if x in GHOST: continue
+        rest = [re.sub(r'new\((%s\([^()]*\))\)' % x, r'\1', c) if lead(c) in GHOST else c
+                for c in conj if not re.search(r'new\(%s[(),= ]' % x, c) or lead(c) in GHOST]
+        if len(rest) == len(conj) or not any('new(' in c for c in rest): continue
+        open('%s/%s__u_%s.txt' % (sys.argv[1], name, x), 'w').write('keeps %s unchanged\n' % x)
+        emit('u_' + x, rest, [y for y in mods if y != x])
+print('\n'.join(names))

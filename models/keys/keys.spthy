@@ -555,6 +555,17 @@ restriction OneEra:
    & not (Ex z1 z2 #x. ApprovedConfirm(z1, z2) @ x)"
 #endif
 
+// A variant about the report that carries a change of the owner key needs no main host that took the
+// change itself: the record and the confirmation are public once the owners signed them. With the
+// owner key not revealed, a tree the adversary builds holds no line a device takes, so the search
+// leaves such trees out.
+#ifdef MOVE_OPEN | MOVE_ANY_SENDER
+restriction NoHostMove:
+  "All H g1 g2 e #x. MovedHost(H, g1, g2, e) @ x ==> F"
+restriction NoAdvTree:
+  "All t #x. AdvTree(t) @ x ==> F"
+#endif
+
 /* ------------------------------------------------------- owner and devices */
 
 // The mark `[-,no_precomp]` on a premise `!Bound`. Before any proof the prover works out, for each
@@ -1191,13 +1202,9 @@ prio:
 prio:
   regex "!KU\( ~ltk"
 
-// For a lemma that rests on a signature: first who made the signature. A record of a change of the
-// owner key that a main host keeps (`!Change`) is asked before all: it leads back to the signature
-// the main host took, where the other order asks who knows the key of the report that carries it.
+// For a lemma that rests on a signature: first who made the signature.
 tactic: signatures
 presort: S
-prio:
-  regex "!Change\("
 prio:
   regex "!KU\( sign\("
 prio:
@@ -1218,6 +1225,32 @@ deprio:
   regex "!InvNew\("
 deprio:
   regex "!Bound\("
+
+// For a lemma about a change of the owner key: first the record a main host keeps (`!Change`), then
+// who signed the record of the change and the confirmation. The other signatures (of announcements
+// and of main states) and the keys of sessions are asked last: a member takes the change in a
+// report, and the other order follows the exchange that carried the report, and the introductions
+// behind it.
+tactic: moves
+presort: S
+prio:
+  regex "!Change\("
+prio:
+  regex "!KU\( ~ok"
+prio:
+  regex "!KU\( sign\(<'(change|confirm)'"
+prio:
+  regex "!KU\( senc\(<'report'"
+deprio:
+  regex "!KU\( sign\(<'(state|hello|candidate|introhello)'"
+deprio:
+  regex "!KU\( h\(<'key'"
+deprio:
+  regex "!KU\( ~(ss|sk|ltk|inv)"
+deprio:
+  regex "!KU\( senc\(<'(intro|greeting|data|packet)"
+deprio:
+  regex "!(Sess|Made|Got|Peer|Bound|InvHost|InvNew|Line)\("
 
 // For a lemma about the line of a main state a new device takes: first who signed a line, then
 // where the packet with the line came from. The other order follows a host that was itself
@@ -1524,7 +1557,7 @@ lemma move_by_owner:
       (Ex #j. ApprovedChange(<O1, w1>, O2, s) @ j & #j < #i)
     | (Ex #r. RevealOwner(O1) @ r & #r < #i)"
 #else
-lemma move_by_owner [heuristic={signatures}]:
+lemma move_by_owner [heuristic={moves}]:
   "All D O1 w1 O2 w2 s #i #o. Moved(D, <O1, w1>, <O2, w2>, s) @ i & Owner(O1) @ o ==>
       (Ex #j. ApprovedChange(<O1, w1>, O2, s) @ j & #j < #i)
     | (Ex #r. RevealOwner(O1) @ r & #r < #i)"
@@ -1540,7 +1573,7 @@ lemma successor_agreed:
       (Ex #j. ApprovedConfirm(<O2, w2>, G1) @ j & #j < #i)
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #else
-lemma successor_agreed [heuristic={signatures}]:
+lemma successor_agreed [heuristic={moves}]:
   "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
       (Ex #j. ApprovedConfirm(<O2, w2>, G1) @ j & #j < #i)
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
@@ -1556,7 +1589,7 @@ lemma move_suite:
       s = s2
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
 #else
-lemma move_suite [heuristic={signatures}]:
+lemma move_suite [heuristic={moves}]:
   "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
       s = s2
     | (Ex #r. RevealOwner(O2) @ r & #r < #i)"

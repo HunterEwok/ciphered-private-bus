@@ -231,7 +231,11 @@ one() {
       if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else echo "FAIL single removal $n ($what): listed as allowed, but the proof fails"; fi
     else
       case "$exp" in
-        memory) echo "PASS single removal $n ($what): allowed, only frees memory";;
+        # only the change of a cell that holds what a device may forget: the removal must name one of them
+        memory) case "$n" in
+            *__u_seen|*__u_threshold_t|*__u_next_t|*__u_held_l) echo "PASS single removal $n ($what): allowed, only frees memory";;
+            *) echo "FAIL single removal $n ($what): listed as memory, but it is not the change of seen, threshold_t, next_t or held_l";;
+          esac;;
         witness*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
           if absent $T/sw/kill_$n.pyv; then echo "PASS single removal $n ($what): allowed, makes run $i impossible"; else echo "FAIL single removal $n ($what): run $i still exists"; fi;;
         again*) ag=${exp#again }

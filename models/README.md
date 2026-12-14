@@ -17,7 +17,7 @@ proves them as lemmas. Each check prints one `PASS` or `FAIL` line per check and
 | Program | Version | What it does here |
 |---|---|---|
 | mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
-| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof and builds every run. |
+| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it and of CVC4 side by side. |
 | CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
@@ -34,8 +34,9 @@ The bus model:
 - **Bounded model checking** [9]. A run given as a sequence of steps is unrolled from the initial
   state and the solver builds it or shows it impossible. It is used for the situations that must be
   reachable, for those that must not, and for the runs that break a property after a removal.
-- **Mutation analysis** [12]. Every condition and every memory change of every step is removed in
-  turn; the proof must fail, or the removal must be one of the listed harmless ones.
+- **Mutation analysis** [12]. Every condition and every memory change of every step of the bus is
+  removed in turn (steps of the adversary, ghost cells and the network are not varied); the proof
+  must fail, or the removal must be one of the listed harmless ones.
 - **A second solver.** The obligations of the proof are also given to CVC4, a solver written
   independently of Z3.
 - **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy

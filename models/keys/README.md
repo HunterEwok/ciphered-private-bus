@@ -7,7 +7,8 @@ the group owner's approval of a group state and of group closure, the owner key 
 state the host certifies and the message of the host that carries it, a session announcement, a
 packet of a transfer, the evidence of a copied key, bootstrapping of a new device by a bootstrapping
 code, and the sealed exchange of the group owner's tool with the host. `../bus/bus.pyv` is the model
-of the bus itself; it takes these facts as assumptions on the environment (assumptions 1, 2, 3, 9 and 10 in its header). Here they are lemmas.
+of the bus itself; it takes these facts as assumptions on the environment (assumptions 1, 2, 3, 5, 9 and 10
+in its header). Here they are lemmas.
 
 The model does not name the algorithms. A signature, a key encapsulation, an authenticated
 encryption and a hash are perfect primitives. The lemmas are about the messages built from them;
@@ -16,8 +17,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 ## The design in the model
 
 - The group owner has a signing key and chooses the cipher suite of its group. An epoch is the time
-  of one owner key; the group is the public half of the owner key together with the number of the
-  epoch, and every approval of the group owner names both. A device has a persistent signing key. At every
+  of one owner key; the group of one epoch is named by the public half of the owner key together
+  with the number of the epoch and the hash of the next owner key, which the group owner keeps apart
+  (the structure Group of the format), and every approval of the group owner names the group. A device has a persistent signing key. At every
   start it takes a session key pair of a key encapsulation mechanism, kept in volatile memory only,
   and a boot count it has never used.
 - The group owner signs a group state as the root of a hash tree, with the number and the host of the
@@ -34,13 +36,15 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   and compares the numbers and the keys itself, whoever brings the announcements. They exist only
   after the persistent key of that device is captured.
 - A device that holds a session of another device and takes an announcement of it under a lower boot
-  count sends back the announcement it holds. A device that takes an announcement signed with its own
+  count sends back the announcement it holds; the model sends it back under any other boot count,
+  which is wider. A device that takes an announcement signed with its own
   key under a boot count above its own raises its boot count to that one and announces a session under
   it, so it makes the evidence of its copied key itself; an old announcement of its own played again
   does nothing.
 - A device answers a session of a group member once, with an announcement addressed to it. It
   answers an announcement addressed to nobody or to its own session; an announcement addressed to
-  another session is not taken. A device makes no exchange with itself.
+  another session is not taken. A device makes no exchange with itself. An exchange of two members
+  and a bootstrapping exchange between the same two sessions are two exchanges, each with its own key.
 - The key of the packets from one session to another is derived from the two encapsulated secrets,
   a label of the exchange, the cipher suite, the group and what the two addressed announcements say:
   both devices, the public halves of both session key pairs and both boot counts. A packet is encrypted and authenticated with
@@ -51,23 +55,31 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   member whether its outgoing transfers are suspended. A member takes what a certified group state
   says of a member only from a message of the host: a packet of its own kind from a session of the
   host of the group state the member holds, to the member's own session, carrying the signed
-  certified group state. The model takes a certified group state one entry at a time, each entry
-  signed with the group state and the number; which one is the newer is in `../bus/bus.pyv`.
-- An owner key update. The owner key of an epoch signs the record of the update, which names the
-  new owner key and its cipher suite and nothing else: the host, the members and the permissions
-  stay. The new owner key confirms, in the next epoch, the group it takes. The device that a group
-  state of the next epoch names as host takes the record and the confirmation from the group owner, with
-  the signed root of that state; a member takes them from a message of the host of a group state
-  of its group, or from anybody, with a group state of the next epoch (below). A device checks both signatures, that the record names its cipher suite and that the
-  confirmation names its group, and moves to the group of the next epoch with the same persistent
-  key; it is not bootstrapped again. The order of the epochs, and that a device takes nothing of an
-  earlier epoch, are in `../bus/bus.pyv`.
+  certified group state and what the group state holds only by its hash: the name of the group and
+  the display names of its members, which only the two sessions read. The model takes a certified
+  group state one entry at a time, each entry signed with the group state and the number; which one
+  is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
+  cannot bring it to its epoch (update unavailable).
+- An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). The record of the
+  update names the group it leaves, the new owner key with its cipher suite and the new epoch, and the
+  hash of the owner key after it, and nothing else: no host and no members. It is signed with the new
+  owner key, the next owner key of the group it leaves, which shows itself in it; the owner key of the
+  epoch left signs nothing of it, so its loss or theft neither moves the group nor closes it. The new
+  owner key approves the group states of the next epoch as any owner key does. The device that a
+  group state of the next epoch names as host takes the record from the group owner, with the signed
+  root of that state; a member takes it from a message of the host of a group state of its group, or
+  from anybody, with a group state of the next epoch (below). A device checks the signature, that the
+  key that signed is the one whose hash its group holds, and that the record names its group and its
+  cipher suite, and moves to the group of the next epoch with the same persistent key; it is not
+  bootstrapped again. The order of the epochs, and that a device takes nothing of an earlier epoch,
+  are in `../bus/bus.pyv`.
 - Group closure carries the records of all owner key updates, and anybody may deliver it. A device
   that missed updates passes the epochs it missed by those records, checked as in a move, and takes
-  the closure signed by the owner key of the last of them.
+  the closure signed by the next owner key of the last group; the owner key of a group cannot close
+  it.
 - A device of an earlier epoch takes a group state of a later epoch with the chain of owner key
-  update records and confirmations from its own epoch, which anybody may deliver. It passes the
-  epochs by the chain as above, each record checked with the owner key before it, takes the group
+  update records from its own epoch, which anybody may deliver. It passes the epochs by the chain as
+  above, each record checked against the hash the group before it holds, and takes the group
   state signed by the owner key of the last of them. A device that passes an epoch belongs to its
   group also before it takes the closure or a group state there, which is more than the bus allows;
   the order is left to `../bus/bus.pyv`.
@@ -79,9 +91,20 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   tag made from the code secret, and the host answers only a new device whose tag is right. The
   two exchange addressed announcements, and the code secret is added to the key. The host
   gives a line of a group state that names it as host; the new device takes the group only when the
-  owner's signature on the root and the proof of that line are right, gives its name, and the
-  bootstrapping code is closed. A bootstrapping code may name the key of the new device, the key of
+  owner's signature on the root and the proof of that line are right, proposes its display name,
+  which only the host reads, and the bootstrapping code is closed. A bootstrapping code may name the key of the new device, the key of
   the host and the group; a side takes only what its bootstrapping code names.
+- A bootstrapping code is long, a secret of at least 128 bits, or short, a few digits a person types
+  in. A short code runs through a password-authenticated key exchange (SPAKE2+, RFC 9383) whose output
+  is mixed into the keys of the bootstrapping, so a recorded run tests no guess: the adversary tests
+  one guess in each run it takes part in (the query TestPwd of password-based key exchange: Canetti,
+  Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). Here every such guess is right, and no attempt
+  is made after the window of the code closes.
+- A removal notice. A device whose key a later group state of its group leaves out takes, from the
+  host of that state, the state signed by the group owner, the proof that its key is absent from it,
+  and the host's signature over the notice; it then takes no step in that group. The group state
+  holds a second tree, of the keys of its members in sorted order, and the absence of a key is shown
+  by the two leaves around it (as NSEC shows a name absent from a signed zone, RFC 4034, 4).
 - The group owner's tool sends the host the messages of the group owner sealed to a session of the
   host (HPKE in base mode, RFC 9180, 5.1.1, in the manner of Oblivious HTTP, RFC 9458, 4.3 and 4.4).
   It takes the session key pair from the host's session announcement in the group and checks it
@@ -90,7 +113,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   the host, its session and the encapsulation; the host answers only such a request with the
   admission requests it holds, each signed with its device key and sealed with a key exported from
   the context of the request. The tool takes a response only if it opens with the context of its own
-  request.
+  request. The host keeps the display names it opened and the admission requests in persistent
+  memory, so the capture of its device gives them; the owner key and what the tool keeps of a
+  request go together.
 
 ## What is checked
 
@@ -98,26 +123,29 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 `ALL PASS`.
 
 1. **Well-formedness.** The model and every variant pass the checks of the prover. The check of
-   what a rule can derive from its premises is made on the model and names only the six rules that
+   what a rule can derive from its premises is made on the model and names only the seven rules that
    the header states: those that take a key out of a message by its form. Every rule that writes or
    reads the record a host keeps of a bootstrapping code carries the note of a step of a host: the
    rules on a host that holds the closure of its group, or has moved, speak of that note, so a step without it
    would be left to such a host.
-2. **Lemmas.** Every lemma is verified. Eleven of them are runs the prover must build: a
-   bootstrapping that ends with the application of the new device; two members that learn a group
+2. **Lemmas.** Every lemma is verified. Thirteen of them are runs the prover must build: a
+   bootstrapping that ends with the application of the new device, by a long code and by a short
+   code that nobody guessed; two members that learn a group
    state, exchange announcements, pass a data packet and take a message of the host with an entry of
    a certified group state; a host that takes an owner key update from the group owner and a member that
    takes it from the host and moves to the next epoch; a member that takes the closure of its group;
    a device that missed an owner key update and takes the closure of the next epoch; a device of an
-   earlier epoch that takes a group state of the next epoch with the owner key update record and the
-   confirmation, brought by anybody; a host that
+   earlier epoch that takes a group state of the next epoch with the owner key update record, brought
+   by anybody; a host that
    moves through three epochs with three owner keys; a session a host starts after a move and a
    member of the next epoch learns; a session that ends; and a request of the group owner's tool that
    the host answers with an admission request the tool takes; and a device whose key is copied that
    takes the adversary's announcement sent back by a member, raises its boot count, and whose evidence
-   a device that is not captured takes. Three are used by other lemmas: the code
-   secret stays with its holders, a session of an uncaptured device is announced only by that
-   device, and the host answers only a request the group owner's tool made.
+   a device that is not captured takes; and a device that takes from the host the notice that the
+   group owner removed it. Four are used by other lemmas: the secret encapsulated to a
+   session stays with its two sessions, the code secret stays with its holders, a session of an uncaptured
+   device is announced only by that device, and the host answers only a request the group owner's tool
+   made.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma: an exception no run reaches would make the lemma say less than it seems to.
@@ -131,11 +159,15 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    the counterexample stands. Every lemma that states a property is named by at least one variant,
    so no lemma holds for a reason other than the rule it is there for.
 4. **Rules bound twice.** Where a rule has a second line behind it, the header lists the variants
-   that drop one of the two lines and the lemma each must keep; the prover must verify it, in the
-   same small world as the variant that drops both lines, which is in the list of 3. The two answers
-   are of one world: with one line dropped the lemma holds there, with both it does not. For the
-   group named in the announcements and in the key of the packets that world has one epoch; the
-   header of the model says what changes with an owner key update.
+   that drop one line and the lemma each must keep, and the prover must verify it. The group is
+   named in the announcements and in the key of the packets: the variant that drops both lines is in
+   the list of 3, and the two that drop one are checked in its small world, so the two answers are of
+   one world: with one line dropped the lemma holds there, with both it does not. That world has one
+   epoch; the header of the model says what changes with an owner key update. In a bootstrapping the signature
+   of the first announcement of the new device shows its key; the signature of its addressed
+   announcement is the second line for that lemma, and is needed for another: without it the host
+   and the new device do not agree on the announcements of the exchange, which a variant in the list
+   of 3 shows.
 
 `JOBS` sets how many checks run at the same time, `CORES` the cores of one prover and `MEM` its
 largest heap; none changes an answer. A check that ends with no answer under `MEM` is asked again
@@ -150,6 +182,8 @@ starts itself. The programs, the methods and the literature are listed in
 ## What the model leaves out
 
 Permissions, numbers, thresholds and limits are in `../bus/bus.pyv`. The time limit of a
-bootstrapping code, the session lifetime, the carrier of a bootstrapping code and of the keys that
+bootstrapping code, the number of failed attempts and the time after which the window of a short
+code closes (here one step closes it), the session lifetime, the carrier of a bootstrapping code and of the keys that
 cross outside the bus at the creation of a group, a request of the group owner's tool without an
-authorization, and the sizes of messages are outside this model.
+authorization, the exchange before a removal notice and the number of notices a host gives, and the
+sizes of messages are outside this model.

@@ -550,7 +550,7 @@ sat trace {
   take_announce
   host_send_state
   learn
-  assert exists D, H, E. D != H & host(known(D), D) & known(H) = known(D) & has_l(H) & host(E, H) & !bad(D) & !bad(H)
+  assert exists D, H, E. D != H & host(known(D), D) & known(H) = known(D) & member(known(D), H) & has_l(H) & host(E, H) & !bad(D) & !bad(H)
 }
 # the owner key changes: the host takes a group state of the next epoch from the group owner and starts a new
 #   session; a member takes that state as the host certified it, with the owner key update record, and starts a
@@ -674,7 +674,8 @@ sat trace {
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !host(known(D), D) & !bad(D) & !member(E, D)
 }
 # evidence that the key of a member is copied appears; the host takes it and certifies a state that names
-#   the member; a device takes that state as its first and holds the evidence too
+#   the member; a device that holds a session of that member takes that state as its first and holds the
+#   evidence too
 sat trace {
   owner_decide
   bind
@@ -683,15 +684,17 @@ sat trace {
   compromise
   adv_evidence
   host_evidence
+  adv_announce
   announce
   announce
+  take_announce
   take_announce
   host_send_state
   learn
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F)
 }
-# a member holds a certified group state; evidence that the key of another member is copied appears, the host
-#   takes it, and the member takes the certified group state that names it
+# a member holds a certified group state and a session of another member; evidence that the key of that member
+#   is copied appears, the host takes it, and the member takes the certified group state that names it
 sat trace {
   owner_decide
   bind
@@ -704,6 +707,8 @@ sat trace {
   host_send_state
   learn
   compromise
+  adv_announce
+  take_announce
   adv_evidence
   host_evidence
   host_send_state
@@ -792,6 +797,7 @@ sat trace {
   host_send_state
   learn
   expire
+  assert exists D. pending(D) & !host(known(D), D) & !bad(D)
   restart
   announce
   take_announce
@@ -1053,6 +1059,7 @@ sat trace {
   learn_host
   host_certify
   expire
+  assert exists H. pending(H) & host(known(H), H) & !bad(H)
   restart
   announce
   announce
@@ -1106,4 +1113,131 @@ sat trace {
   take_evidence
   host_evidence
   assert exists D, H, X, S. answered(H, D, X, S) & own_raised(D) & copied(D, D) & copied(H, D) & host(known(H), H) & !bad(H) & H != D
+}
+# the adversary makes an update unavailable packet in the name of a captured host, for the session of the host a
+#   member holds; the member takes it and stops
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  compromise
+  adv_unavailable
+  take_unavailable
+  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & no_update(D) & pending(D)
+}
+# the owner key changes and the host moves to the new epoch; it drops the owner key update record of the epoch it
+#   left; a device that joins in the new epoch takes the certified group state from it
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  owner_update
+  owner_decide
+  learn_host
+  restart
+  host_trim
+  host_certify
+  bind
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  assert exists D, H, W. D != H & host(known(D), H) & has_l(D) & left(H, W) & hlow(H) = oepoch(H) & oepoch(D) = oepoch(H) & !bad(D) & !bad(H)
+}
+# a member takes an update unavailable packet and stops; it restarts, and holds the evidence of that from then on
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  owner_update
+  owner_decide
+  learn_host
+  restart
+  host_trim
+  announce
+  take_announce
+  host_unavailable
+  take_unavailable
+  assert exists D. pending(D) & no_update(D) & !bad(D)
+  restart
+  assert exists D, X, H, M. unav_taken(D, X, H, M) & no_update(D) & !pending(D) & X != boot(D) & !bad(D)
+}
+# the host bootstraps a new device; the group owner then names that device the host of a new group state, and the
+#   device takes it
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  host_certify
+  bootstrap
+  owner_decide
+  learn_host
+  assert exists D, H, E. bootstrapped(D, H, E) & D != H & host(known(D), D) & !bad(D) & !bad(H)
+}
+# the permission is one way: the host opens a transfer to a member that may not send to the host
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  setup
+  recv_setup
+  assert exists K, L. acc_setup(K, L) & host(k_gstate(K), k_from(K)) & !perm(k_gstate(K), k_to(K), k_from(K)) & !bad(k_from(K)) & !bad(k_to(K))
+}
+# the group owner approves a new group state without a member; the host takes it and tells the member that it was
+# removed, and the member takes the removal notice
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  owner_decide
+  learn_host
+  host_removed
+  take_removed
+  assert exists D, N, H, E, E2. hrm_sent(D, N, H, E, E2) & rm_by(D, E) & !bad(D) & !bad(H)
+}
+# evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that holds
+#   a session of that member, and the member takes it
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  compromise
+  adv_announce
+  take_announce
+  adv_evidence
+  host_evidence
+  host_send_evidence
+  take_evidence
+  assert exists D, H, E, F. hev_sent(D, H, E, F) & copied(D, F) & D != H & !bad(D) & !bad(H)
 }

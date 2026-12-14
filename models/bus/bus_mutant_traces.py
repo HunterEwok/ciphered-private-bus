@@ -26,6 +26,42 @@ T = [
   take_unavailable
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & !bad(D) & !bad(H)
 }"""),
+ # the host answers a session of an epoch for which it keeps the owner key update records with an update unavailable
+ #   packet: an uncaptured device takes it though it has not fallen behind
+ ('unavailable_in_window', 'unavailable_only_behind', """sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  host_unavailable
+  take_unavailable
+  assert exists D, X, H, M. unav_taken(D, X, H, M) & !bad(D) & !bad(H) & le_e(hlow(H), oepoch(D))
+}"""),
+ # ... and from a session the host ended before it was captured: a member takes one made in a session of the host
+ #   that ended at its restart
+ ('forge_unavailable_ended', 'unavailable_authentic', """sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  restart
+  compromise
+  adv_unavailable
+  take_unavailable
+  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & gone(H, M) & !bad(D)
+}"""),
  # any captured device makes a state packet: an uncaptured device holds a certified group state the key of the host never signed
  ('forge', 'state_by_host_key', """sat trace {
   owner_decide

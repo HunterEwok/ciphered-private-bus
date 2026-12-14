@@ -11,19 +11,31 @@
   outgoing transfers the host suspends, and the members of whose key it holds evidence that it is
   copied; a member takes a newer group state, and the suspensions in force, only from a message of
   the host made for its own session; the host keeps its suspensions in persistent memory;
-- the owner key update, which opens the next epoch, and the move of a device to it, one epoch at a
-  time by the device's own comparison of the epochs; group closure carries the records of all owner
+- the owner key update, which opens the next epoch and which only the next owner key, whose hash the
+  epoch holds, approves, as it alone closes the group (pre-rotation); the move of a device to it, epoch by epoch
+  through the record of each, by the device's own comparison of the epochs, in one step; group closure carries the records of all owner
   key updates, anybody may deliver it, and a device that missed updates passes the epochs it missed
   by those records;
 - the owner key update records the host keeps, from an epoch on, and the update unavailable packet
-  it sends to a member of an earlier epoch, after which the member takes no step in its group and
-  comes back only by bootstrapping, as another device;
+  that only the host of the group state sends, to a member of an epoch earlier than every record it
+  keeps, after which the member takes no step in its group and comes back only by bootstrapping, as
+  another device;
+- the removal notice, which only the host of a group state sends, to a device that held an earlier
+  state of its group and whose key that state, approved by the group owner, leaves out; after it the
+  device takes no step in its group;
 - device sessions and their order, the session lifetime, after which a device starts a new session
-  before any other step, session announcements, and the one session of each other device a device
-  holds;
+  before any other step, session announcements, which the host answers only when they are signed with
+  the key of the device, and the one session of each other device a device holds; a stop (group
+  closure of the epoch a device holds, an update unavailable packet) ends the session as well;
 - evidence that the key of a device is copied, which takes the place of that session for good in
-  every device that holds it, which the host records in the group state it certifies, and after which
-  a device that holds it of its own key stops; a device that takes an announcement of another device
+  every device that holds it, and after which a device that holds it of its own key stops; the host
+  names the devices whose key is copied in the group state it certifies and sends each member, in
+  packets of their own, the evidence about the devices that member may exchange packets with; a device
+  keeps such evidence, and refuses a device for good, only by evidence it has checked itself and only
+  of a key whose line it holds (its own, the host's, those of the devices whose sessions it holds); a
+  device named in the certified group state is refused, as under a suspension, also before its
+  evidence arrives, until a later certified group state, which the model leaves out, so the model
+  lets a device do more; a device that takes an announcement of another device
   under a lower boot count than the one it holds sends that one back, and a device that takes an
   announcement signed with its own key under a boot count above its own makes the evidence itself;
 - bootstrapping of a new device by the host of the group state it holds;
@@ -66,11 +78,12 @@ run: the longest checks then start first. Neither changes any answer.
    on the variant and be absent on the model. Every `safety` line of `bus.pyv` must be named by at
    least one removal; the check fails otherwise. Some of the removals lift an assumption on the
    environment instead of a rule of the bus: they show which property rests on it.
-   Eleven properties have the form "this flag is never raised" (nothing sent or accepted against a
-   suspension, nothing accepted before the certified group state, this session, this group state, at
+   Twelve properties have the form "this flag is never raised" (nothing sent or accepted against a
+   suspension, nothing sent, and nothing but packets of the host accepted, before the certified group state, this session, this group state, at
    most once, no older session of a sender, no older session of a receiver, nothing accepted from and
    nothing sent to a device whose key is known to be copied, no packet at or below a threshold of its
-   receiver, no state packet beyond the owner key update records the host keeps).
+   receiver, no state packet beyond the owner key update records the host keeps, no update unavailable
+   packet but from the host of the group state).
    Such a property says nothing at a step that does not raise its flag. For every step that sends or
    accepts a packet, a message of the host or an announcement and every flag it must carry,
    `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must
@@ -79,12 +92,15 @@ run: the longest checks then start first. Neither changes any answer.
    to, after group closure, and after an update unavailable packet. `bus_mutants.py` lists the steps that must carry each of these
    conditions, and the check compares the text of the model with the lists.
 6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
-   (the condition removed) and one for each memory cell a step changes (the cell left as it was); steps
-   of the adversary, ghost cells and the network are not varied. The proof of every variant must fail.
-   `bus_sweep_expected.txt` lists the only removals allowed to pass, with the reason: a condition that
-   only says whose step it is; a removal that makes the bus do less, in which case a named run of
-   check 2 must become impossible; or a cell that a forgetting step drops only to free memory. Any
-   other removal that passes, or a listed one that stops passing, fails the check.
+   (the condition removed) and one for each memory cell a step changes (the cell left as it was),
+   unless the step would then change nothing; steps of the adversary, ghost cells and the network are
+   not varied. The proof of every variant must fail. `bus_sweep_expected.txt` lists the only removals
+   allowed to pass, with the reason: a removal that makes the bus do less, in which case a named run
+   of check 2 must become impossible; a cell that is only dropped to free memory, or cleared where it
+   is never read again or is set anew before it is read (only `seen`, `threshold_t`, `next_t` and
+   `held_l`, which the check compares); or a condition that follows from the other conditions of the
+   step and the proved properties, which the check shows. Any other removal that passes, or a listed
+   one that stops passing, fails the check.
    For a removal named in `bus_sweep_runs.pyv.part` the failure of the proof is shown by a run instead
    of by the solver's answer on one step: the run ends in a state where a proved property is false; it
    must be found on the variant and be absent on the model.
@@ -146,3 +162,8 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- That the evidence about a device reaches a member is not guaranteed. The model has a run in which
+  it arrives, and the host sends it only if it holds the evidence and the member may exchange packets
+  with that device; the network, which the adversary owns, may drop it, a host that is captured or
+  stopped need not send it, and a member keeps none of a device whose line it does not hold. Until it
+  arrives the member refuses that device as under a suspension.

@@ -2,4 +2,8 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-exec python3 .github/scripts/check_hygiene.py --pre-commit
+python3 .github/scripts/check_hygiene.py --pre-commit || exit 1
+python3 .github/scripts/check_format.py || exit 1
+python3 .github/scripts/check_front_page.py || exit 1
+# The linters of CI that need no network (.github/workflows/lint.yml and links.yml).
+exec sh .github/scripts/lint.sh local

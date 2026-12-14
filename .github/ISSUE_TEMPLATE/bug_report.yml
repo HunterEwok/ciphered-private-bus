@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a bug in the specification, test vectors, or Rust reference implementation.
+description: Report a bug in the specification, the models, or the Rust reference implementation.
 labels: ["bug"]
 body:
   - type: markdown
@@ -13,15 +13,15 @@ body:
       label: Component
       multiple: true
       options:
-        - Formal specification (docs/)
-        - Framing / wire format
-        - Endpoint addressing
-        - Access arbitration
-        - Replay protection
-        - Post-quantum E2EE
-        - Root recovery
-        - Rust reference implementation
-        - Test vectors (testdata/)
+        - Goals or glossary (docs/spec/)
+        - Message format (docs/spec/format.md)
+        - Group state, owner key update, group closure
+        - Sessions, session announcements, copied key evidence
+        - Bootstrapping
+        - Packets, transfers and their keys
+        - Exchange with the group owner's tool
+        - Formal models (models/)
+        - Rust reference implementation (crates/)
     validations:
       required: true
   - type: textarea

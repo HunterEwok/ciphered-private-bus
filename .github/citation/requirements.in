@@ -1,0 +1,3 @@
+# The validator of CITATION.cff, pinned with hashes in requirements.txt:
+#   pip-compile --generate-hashes --allow-unsafe --strip-extras --no-header requirements.in
+check-jsonschema==0.40.0

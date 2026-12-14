@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# flake8 runs only two rules of wemake-python-styleguide here; Ruff (ruff.toml) does the rest.
+# WPS432: no bare numbers in code; a meaningful number gets a name (CONTRIBUTING.md, Code style).
+# WPS118: names at most 64 characters.
+[flake8]
+select = WPS432, WPS118
+max-name-length = 64
+# The model scripts in models/ are kept unchanged while the models are being verified; they are
+# checked again once that work ends.
+extend-exclude = models
+# A test writes the values it expects literally, so that the reader sees what is checked.
+per-file-ignores =
+    .github/scripts/test_*.py: WPS432

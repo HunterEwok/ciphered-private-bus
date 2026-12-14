@@ -3,7 +3,7 @@
 
 [package]
 name = "cpb"
-description = "Reference implementation of the Ciphered Private Bus protocol."
+description = "Reference implementation of Ciphered Private Bus, a bus for the devices of one group owner."
 readme = "README.md"
 keywords = ["protocol", "cryptography", "post-quantum", "bus"]
 categories = ["cryptography", "network-programming"]

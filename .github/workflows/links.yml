@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks every link in the public texts with lychee (lychee.toml): on every pull request, and
+# once a week, because a page elsewhere can move without any change here. lychee is built from
+# crates.io by .github/scripts/install_lint_tools.sh; the token is read-only and only spares the
+# rate limit of github.com.
+
+name: links
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: links-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  links:
+    name: links
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tool
+        run: |
+          sh .github/scripts/install_lint_tools.sh lychee
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py LinksOfflineTest
+      - name: Check the links
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sh .github/scripts/lint.sh links

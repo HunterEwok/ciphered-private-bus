@@ -2193,7 +2193,10 @@ The values each place assigns are kept in the registries of Section 16.
   network observer can link the packets of a pair of sessions; the sequence number shows how many
   packets were sealed. Session announcements, bootstrapping codes carried outside the bus and copied key
   evidence are in the clear; a session announcement shows the epoch, that is, how many times the
-  owner key has changed, but not the cipher suite or the owner key (Section 7.1); the bus does not hide who exchanges data with whom ([GOALS], What the
+  owner key has changed, but not the cipher suite or the owner key (Section 7.1). The line that comes
+  with an announcement is in the clear too: it shows the sender's key, its line index, the line
+  indexes it may send to, the hash of its display name and the number of the group state (Section
+  7.5); the salt keeps the name itself hidden (Section 6.3). The bus does not hide who exchanges data with whom ([GOALS], What the
   bus does not protect against). The payload, the display names and every field of a packet's
   content are sealed; the packet header is in the clear (Section 9.1).
 - **Exchange with the group owner's tool.** Requests and responses are sealed to the recipient's
@@ -2260,7 +2263,7 @@ The values each place assigns are kept in the registries of Section 16.
   (Section 7.4). Its application notices this only by its own timeout ([GOALS], Outside the Bus),
   and the device returns to the group only by bootstrapping again with a new device key
   (Section 13.3).
-- **Traffic analysis.** A network observer sees the session announcements with their epochs, the copied key evidence
+- **Traffic analysis.** A network observer sees the session announcements with their epochs and lines, the copied key evidence
   and the group closure, the key pointer and sequence number of every packet, and the length of every
   message; the length of a data packet shows the length of its payload, which is not padded. The bus
   does not conceal when and how much data is exchanged, or who exchanges data with whom; that is the

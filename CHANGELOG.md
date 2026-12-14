@@ -11,8 +11,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Goals and glossary of the bus in `docs/spec/`: what the bus guarantees, against whom, and
   the terms the specification is written in.
 - Message format of the bus in `docs/spec/format.md`: the bytes of every message and packet,
-  the two cipher suites, key derivation, the exchange with the group owner's tool, limits,
-  and registries. Goals and glossary now say how the first host of a group receives the
+  six cipher suites (classical, post-quantum with ML-DSA keys that hardware key stores hold,
+  CNSA 2.0, GOST and SM), key derivation, the exchange with the group owner's tool, limits,
+  and registries. A group member keeps only its own line, the host's line and the group
+  state; each device brings its line with its session announcement. Each epoch names the next
+  owner key by its hash, and only that key moves the group to the next epoch or closes it. A new
+  device can also be bootstrapped with a short numeric code checked with SPAKE2+, or with SESPAKE in the GOST suite, a removed
+  device learns that it was removed, and a group member receives the evidence of a copied key
+  only about the devices it exchanges packets with. Goals and glossary now say how the first host of a group receives the
   owner key, and the glossary defines a packet as the unit sealed between two sessions.
 - C interface of the bus in `docs/spec/api.md`: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with

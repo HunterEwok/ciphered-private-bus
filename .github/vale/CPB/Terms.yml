@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Names that are not terms of the field, each with the established term that replaces it
+# and the source of that term. The match ignores case and takes whole words only.
+extends: substitution
+message: "Use the established term '%[1]s' instead of '%[2]s'."
+link: https://github.com/HunterEwok/ciphered-private-bus/blob/main/CONTRIBUTING.md#terminology
+level: error
+ignorecase: true
+swap:
+  main hosts?: host   # USB 2.0, 4.1.1.1
+  main states?: group state   # RFC 9420, 3.2
+  greetings?: setup packet   # USB 2.0, 5.5.1
+  star decisions?: suspension   # USB 2.0, 7.1.7.6 (suspend)
+  star roots?: suspended member   # suspension: USB 2.0, 7.1.7.6; group member: RFC 9420, section 2
+  # "tiered star" and "star topology" are USB 2.0 terms and stay allowed.
+  (?<!tiered )stars?(?! topolog| decision| root): outgoing transfers of a group member   # USB 2.0, chapter 2 (transfer); RFC 9420, section 2 (member)
+  handovers?: owner key update   # RFC 4210, 4.4
+  introductions? of (?:a |the )?(?:new )?devices?: bootstrapping   # RFC 8995, 1.3.4
+  session start numbers?: boot count   # RFC 9711, 4.2.12
+  closing (?:of )?(?:the |a )?groups?: group closure   # this specification
+  eras?: epoch   # RFC 9147, section 2
+  session keys?(?! pairs?): session key pair   # RFC 9180 (KEM key pair)

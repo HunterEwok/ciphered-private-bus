@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+# Removals that do not break the proof, each with the reason it is accepted.
+# "witness N": the removal makes the bus do less; run N of bus_traces.pyv.part must become impossible without it.
+# "memory": the owner key update only drops what a forgetting step frees, or clears memory that is never read again (its key
+# names a session or a group state the device has left) or is set anew before it is read again; a device that keeps
+# it is as safe and refuses the same.
+# "again X": the condition follows from the other conditions of the step and the proved properties, save where X
+# holds; without it the step is only taken once more there (`false`: nowhere, the condition follows everywhere).
+# The step with the condition turned round and X denied never fires in a state where the proved properties hold.
+owner_decide__u_host witness 1
+bind__u_bound witness 1
+learn__u_has_l witness 1
+take_cstate__u_has_l witness 4
+restart__u_next_t witness 13
+learn_host__u_next_t witness 14
+learn__u_next_t witness 15
+take_announce__u_threshold_t witness 18
+learn_host__u_threshold_t witness 21
+learn__u_threshold_t witness 22
+forget_t__u_seen memory
+forget_q__u_seen memory
+restart__u_seen memory
+take_announce__u_seen memory
+learn__u_seen memory
+learn_host__u_seen memory
+take_closure__u_seen memory
+restart__u_threshold_t memory
+take_closure__u_threshold_t memory
+take_closure__u_next_t memory
+take_closure__u_held_l memory
+learn_host__u_held_l memory
+take_closure__g1 again false

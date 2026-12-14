@@ -1,0 +1,224 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+# Ciphered Private Bus: Goals
+
+## Purpose and Scope
+
+The bus connects the devices of a single group owner in a private group over any transport and any network. Group members exchange data directly under permissions the group owner approves. The bus trusts neither the network nor intermediaries.
+
+The specification aims to let devices from different manufacturers and ecosystems work together in the same group when implemented from the specification alone.
+
+The specification describes how the bus handles the group and its permissions, sessions, transfers and their protection, and bootstrapping a new device for the group. Its scope excludes the transport below the bus and the applications above it.
+
+*USB 2.0: 1.1, 1.2, 1.3.*
+
+## Application Space
+
+The bus is designed for groups in which devices of different sizes work together, from a microcontroller without an operating system to a server. The smallest device can be a group member under the same rules as the other group members, with its memory and timing limits stated on the basis of measurements.
+
+The bus has one kind of transfer. Each transfer is finite and has a maximum length stated at the start. The bus does not distinguish between types of data or guarantee bandwidth or delivery time.
+
+The application builds everything else from transfers. For a command and response, it uses two transfers linked by the application protocol. It uses one long transfer for a file and a series of finite transfers for a stream.
+
+*USB 2.0: 3.2, 4.7; RFC 8216: 1, 2 (a stream as a series of finite segments).*
+
+## System Components
+
+- Group owner. The group owner is the person to whom the group belongs. They hold the owner key and approve group states with a tool of their own. They do not take part in data exchange.
+- Host. The group owner designates a group member as the host. It performs bootstrapping with new devices for the group, suspends group members, and informs group members of suspensions.
+- Group member. A group member is a device named in the group state. It trusts only the owner key it learned during bootstrapping.
+- Device outside the group. It has no permissions and can go through bootstrapping for the group with a bootstrapping code.
+- Application. An application runs above the bus on a group member. It starts transfers and receives both the packets the bus accepts and messages from the bus.
+- Transport. The transport carries bus messages below the bus, which treats it as under the attacker's control.
+- Means of conveying a bootstrapping code. How a bootstrapping code reaches one side of the bootstrapping from the other is outside the bus.
+
+*USB 2.0: 4.1; RFC 9750: 2.*
+
+## Topology
+
+The bus is a logical network over any transport.
+
+The data plane is a directed graph with group members as vertices and permissions as edges. Each permission is a one-way, end-to-end link from a sender to a receiver. Depending on the permissions, the graph can take any shape, from a single star topology to full connectivity, where N group members have N × (N - 1) one-way links.
+
+The control plane has a star topology with the host at the center. A group member learns of suspensions only from the host.
+
+*Topology names: RFC 4110, 4.2.3 (hub and spoke, partial mesh, full mesh).*
+
+## Bus Properties
+
+These five properties follow from the bus topology.
+
+1. Data goes directly from sender to receiver because there is no intermediary in the data path.
+2. Data exchange has no single point of failure because a group member's failure does not disrupt transfers for which it is neither sender nor receiver, and because data exchange continues in current sessions while the host is unavailable.
+3. Compromising one group member exposes only its own links.
+4. A permission is one-way, so permission to send does not grant permission to send in response.
+5. Removing a group member does not require the remaining group members to exchange keys again.
+
+*USB 2.0: 3.3 (properties listed in a separate section).*
+
+## Axiom
+
+The CPB logical device performs only permitted actions.
+
+*Saltzer and Schroeder, 1975 (fail-safe defaults).*
+
+## Goals
+
+### 1. Interoperability
+
+The specification is open and self-contained, so an implementation based on it alone provides the same bus. Any two independent implementations of the same major specification version and the same cipher suite can exchange data, and the entire group uses one cipher suite.
+
+*USB 2.0: 1.2, 3.1.*
+
+### 2. Group Integrity
+
+The group owner approves the group state. The host certifies it with its key and distributes it to group members. A group member accepts a group state only if the group owner approved it, the host of that group state certified it, and its number is not less than that of the last group state the group member accepted. An accepted group state does not revert to an earlier one, even after a restart.
+
+The group owner approves only one group state under a given number. If a group state differs from one a group member accepted under the same number, the group member does not accept it and reports it to the application.
+
+A new device goes through bootstrapping for the group with a bootstrapping code. The bootstrapping code is valid for one device and for a limited time. During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state. Only a group state that the group owner approves makes the new device a group member. Bootstrapping grants the device no permissions because only a group state that the group owner approves grants permissions.
+
+A device in groups belonging to two group owners acts as two independent group members, each with its own key and with no shared state.
+
+The group owner gives the group and each group member a display name for people to use and approves the names with the group state. The display names are the same for all group members and are hidden from network observers. The bus does not use them to determine its behavior. A group member is identified by its key.
+
+*USB 2.0: 4.6.3, 5.2.1. The group owner provisions are specific to this bus.*
+
+### 3. Direct Exchange and Transfer Independence
+
+Data goes directly from the sender to the receiver. Neither the host nor any other group member is in the data path. A group member does not exchange data with itself.
+
+Transfers proceed concurrently. The outcome of a transfer depends only on the transfer itself, the group state, and the sessions of its sender and receiver. If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.
+
+When the bus accepts a packet, it reports the packet number and the end-of-transfer flag to the application. The setup packet states the application protocol number, and the application uses that application protocol to read the payload of the packets in the transfer. The bus interprets neither the application protocol number nor the payload.
+
+*USB 2.0: 3.3, 4.5, 5.3.2, 5.4; RFC 791: 3.1 (the Protocol field indicates the next level protocol); RFC 9293: 3.5.1 (a party that learns of the other party's restart ends the old connection).*
+
+### 4. Flow Control
+
+At the start of a transfer, the sender sets its maximum length in packets. The receiver sets the maximum number of packets it will accept for that transfer and does not accept any packet beyond the transfer length or its own limit.
+
+A receiver with finite memory may forget old information. It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or transfer whose number is at or below that threshold.
+
+*USB 2.0: 3.3; RFC 4303: 3.4.3.*
+
+### 5. Resilience
+
+A group member's failure does not disrupt transfers for which it is neither sender nor receiver, and removing a group member does not require the others to exchange keys again.
+
+While the host is unavailable, group members continue to exchange data in current sessions.
+
+*USB 2.0: 4.5.*
+
+### 6. State Machine
+
+The CPB logical device is a Mealy finite-state machine. For each pair of state and input signal, it has exactly one defined next state and exactly one defined output. The host and the other group members operate under the same rules.
+
+*Mealy, 1955; USB 2.0: 8.5, 9.1.*
+
+### 7. Confidentiality and Authenticity
+
+A group member sends packets only to group members to which the group state gives it permission to send. A permission is one-way, so permission for one group member to send to another does not give the other group member permission to send in response. The host has permission to send to every group member.
+
+A group member accepts a packet at most once and only if all four conditions hold.
+
+1. The packet is addressed to the group member.
+2. The group state the group member has accepted gives the sender permission for the transfer.
+3. The sender created the packet in its current session for the receiver's current session.
+4. The packet has not been modified.
+
+Only the sender and receiver of a packet can read its payload.
+
+*RFC 3552: 3; Dolev and Yao, 1983; Canetti and Krawczyk, 2001.*
+
+### 8. Limiting Damage
+
+An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive. Compromising one group member exposes only its own links.
+
+Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot create or read packets for those sessions. The session lifetime cannot exceed the maximum that the group owner sets in the group state. The application may shorten it.
+
+A compromised host can send to any group member but cannot grant permissions to a device outside the group.
+
+Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied. A group member that receives evidence of a copied key keeps it, reports it to the application, and passes it to the host. The host includes this evidence in every group state it certifies while the device remains in the group. A group member that holds such evidence accepts nothing from that device and sends nothing to it. A device that holds such evidence about itself stops and can rejoin the group only by going through bootstrapping with a new key.
+
+*RFC 3552: 3; Dolev and Yao, 1983; RFC 8446: Appendix E.1.*
+
+### 9. Suspension
+
+Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension. A new group state approved by the group owner starts with no suspensions. The host adds no permissions.
+
+The host records suspensions in the group state it certifies. A group member does not accept the same group state with a lower host number than that of the last one it accepted.
+
+After each startup and at least once per session lifetime, a group member obtains the group state from the host. Until it does so, it sends no transfers and accepts only transfers from the host.
+
+*USB 2.0: 7.1.7.6.2 (suspending an individual device); RFC 5280: 3.3 (signed, numbered list), 5.3.1 (temporary suspension, certificateHold).*
+
+### 10. Recovery, Owner Key Update and Group Closure
+
+With a new group state, the group owner makes any device named as a group member in that state the host, even if the former host is lost entirely. The group owner may approve such a group state in advance.
+
+The group owner can move the group to a new owner key through an owner key update.
+
+Everything the group owner approves states the epoch number, and a group member accepts only what was approved in its epoch. A group member accepts an owner key update only into the epoch whose number is one greater than its own. There is no return to an earlier epoch, even when a former key becomes the owner key again. A group member that was absent passes through the epochs it missed in order, however many there were. The number of epochs in a group is finite. Once it runs out of epoch numbers, its owner key no longer changes.
+
+The group owner can close the group and may approve group closure in advance. Group closure is the final group state, after which a group member accepts no further group states or packets. Group closure contains the records of all owner key updates. Anyone can deliver group closure: a group member passes through the epochs it missed using these records and checks only that the group owner approved the closure.
+
+*RFC 6781: 4.2.4 (standby key signed in advance); RFC 9147: 2 and 4.2 (an epoch is one set of keys, and its number grows with each change of keys), 4.2.1 (the epoch number does not wrap).*
+
+## Outside the Bus
+
+- Delivery, responses, their timing, and bandwidth. The application determines how long to wait for a response.
+- Beginning an exchange after startup or after the session lifetime expires while the host is unavailable.
+- Storing packets and retransmitting lost ones. Both are the responsibility of the transport below the bus and the application above it (Saltzer, Reed, and Clark, 1984).
+- Packets arriving in the order in which they were sent. The application restores that order using packet numbers (RFC 8085: 3.3).
+- Acceptance of a packet that arrives after the window the receiver remembers (RFC 4303: 3.4.3).
+- Acceptance of a transfer beyond the number of concurrent transfers the receiver can accept.
+- Concealing from a network observer when and how much data is exchanged, which devices belong to the group, and who exchanges data with whom. The bus conceals the payload and the display names, and session announcements and the rest of the group state are sent in the clear. The transport below the bus is responsible for concealing this information (RFC 9750, Section 8).
+- Protection against a compromised host beyond goal 8, because the host can suspend group members and conceal its earlier suspensions until the group owner approves a new group state.
+- Protection against group states approved with a stolen owner key.
+- Protection of a device's nonvolatile memory against erasure or overwriting.
+- Erasure of data the attacker has already stored.
+- Exchange between implementations of different major specification versions or different cipher suites.
+- Protection of a group using a classical cipher suite against an attacker with a quantum computer, including an attacker who records exchanges now to read them in the future.
+
+## Attacker and Assumptions
+
+**Attacker.** The attacker has complete control of the network that carries bus messages. The attacker can monitor the entire network and read everything sent in the clear. The attacker can delay, delete, or replay any message and can inject a new or modified message into the network. The attacker can compromise any number of devices, including the host, and can obtain everything a compromised device stores and act on its behalf.
+
+**What the bus protects against.** As stated in goals 7 and 8, the bus protects against outsiders reading the payload, packet modification, injection of another party's packets, packet replay, sender impersonation, and intermediaries between sender and receiver. The receiver can detect that a transfer has been cut short by checking the end-of-transfer flag.
+
+**What the bus does not protect against.** The bus does not protect against nondelivery because the attacker controlling the network can stop any exchange. The bus also does not protect against observation of who sends data to whom, when, or how much. The other exclusions appear in Outside the Bus.
+
+**Assumptions.** The bus meets its goals as long as all eight conditions hold.
+
+1. No owner key that the group has had has been stolen. The group owner does not approve two group states with the same number or forget the last group state number.
+2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
+3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart.
+4. The data in a device's nonvolatile memory keeps its integrity. The device's boot count only increases.
+5. The host stores what it certifies, along with its number, in nonvolatile memory before it sends it. A group member stores the number of the last group state it accepted from the host and the evidence of copied keys it holds in nonvolatile memory.
+6. A group member that retains the group state number knows the corresponding group state, even after a restart.
+7. Within a session, a device does not lose anything it has not chosen to forget.
+8. A bootstrapping code is known only to the host and the new device whose bootstrapping it is issued for.
+
+**Residual risk.** A compromised host can suspend group members until there is a new group state from the group owner. A stolen owner key gives the attacker control of the entire group. A device whose nonvolatile memory has been erased or overwritten from outside the device may not know the latest group state or the suspensions in effect, and may follow earlier ones that have been replaced.
+
+*RFC 3552: 3, 5; RFC 9750: 8; Dolev and Yao, 1983.*
+
+## Group Life Cycle
+
+1. Creation. The group owner creates the owner key and approves the first group state with a host. At the same time, the group owner may approve both group closure and an alternate group state with a different host in advance.
+2. Bootstrapping. The host performs bootstrapping with the new device using a bootstrapping code. During bootstrapping, the device learns the group and its owner key, and the host learns the device.
+3. Admission. The group owner approves a new group state naming the device as a group member with permissions. The group members accept that state.
+4. Session. At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission. In response, it obtains the group state from the host.
+5. Transfer. The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one. The receiver accepts packets under the conditions in goal 7 and within the limits in goal 4.
+6. Restart. The session ends and its transfers stop. The group member begins a new session at step 4.
+7. Change. Permissions, group membership, and the host change only through a new group state from the group owner, and all transfers start again. Between group states, the host can suspend a group member.
+8. Owner key update. The owner key update record names the new owner key and is signed with the old one. The update takes effect only after the new owner key confirms acceptance, and it begins a new epoch. The host, the group members, and the permissions do not change. A group member learns of the update from the host and makes the transition after verifying the record, without going through bootstrapping again.
+9. Group closure. The group owner makes group closure known, after which group members accept nothing further.
+
+*USB 2.0: 4.6; RFC 9750: 3.*
+
+## Conformance
+
+An implementation conforms to the specification if it follows all its rules and passes its test vectors. Conformance is claimed for a major specification version and a cipher suite. The specification uses requirement keywords as defined in BCP 14 for its rules.
+
+*USB 2.0: 1.4; RFC 2119 and RFC 8174 (BCP 14).*

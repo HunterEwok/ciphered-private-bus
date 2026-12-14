@@ -7,14 +7,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 ## [Unreleased]
 
 ### Added
+- Goals and glossary of the bus in `docs/spec/`: what the bus guarantees, against whom, and
+  the terms the specification is written in.
+- Model of the bus in first-order logic, proved for any number of devices, sessions and
+  transfers, in `models/bus/`, with checks that the proof is not empty.
+- Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
+  message and bootstrapping of a new device with a bootstrapping code.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
-- Protocol requirements specification (draft, baseline for gate G0) in `docs/spec/`: the
-  requirements, Appendix B (wire format), Appendix C (CDDL schema and size analysis), and a
-  glossary of terms and code identifiers.
-- CDDL schema of the wire format (`docs/spec/cpb.cddl`) and scripts in `tools/cddl/` that
-  build the largest instance of every object, validate it against the schema, and check
-  negative examples.
 - Initial repository setup, licensing (`MPL-2.0` for code, `CC-BY-4.0` for specification),
   branding policy, and contributor documentation.
 - Rust Cargo workspace with a pinned toolchain, shared lints, and a placeholder `cpb`

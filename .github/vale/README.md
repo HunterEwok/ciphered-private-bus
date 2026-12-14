@@ -9,7 +9,7 @@ is [`.vale.ini`](../../.vale.ini) and the check runs from
 checked against their own rules.
 
 - `CPB/InternalRecords.yml`: references to numbered records kept outside the repository.
-- `CPB/Terms.yml` (once it has an entry): names that are not terms of the field, each
+- `CPB/Terms.yml`: names that are not terms of the field, each
   with the established term that replaces it and the source of that term:
 
   ```yaml

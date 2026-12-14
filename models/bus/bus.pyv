@@ -98,7 +98,8 @@
 # session, and with that it drops what it received in the older session. A sender that has taken the announcement
 # of a newer session of a receiver sends nothing more to an older one: it opens no transfer to it and sends no
 # packet in a transfer it had opened to it (a peer that finds the other side restarted aborts the old connection:
-# RFC 9293, 3.5.1). A sender that holds no session of a receiver may name any: only the right one is accepted.
+# RFC 9293, 3.5.1). A sender that holds no session of a receiver may name any: the receiver accepts a packet only in
+# the session it names.
 # The last data packet of a transfer may carry an end mark; the mark is a field of the packet in the sense of 3.
 # A report of the main host is a message of its own kind, outside the transfers; a device takes it only from the
 # session of the main host it holds. The main host certifies its main state anew, under the next number, with every
@@ -139,7 +140,8 @@
 # A device that holds the closing of its group takes nothing more: no main state, no other closing, no
 # announcement and no evidence that a key is copied.
 # The model is wider than the bus in the places below, and every property is proved with them.
-# A device that never joined the group takes announcements and evidence that a key is copied, and a device that
+# A device that never joined the group announces its session and takes announcements and evidence that a key is
+# copied, and a device that
 # joined it takes the announcement of any device, not only of a member a right links it with. The adversary that
 # holds a receiver makes packets to it also for the sessions the receiver ended before it was captured: a device
 # takes a packet only in the session it is in, and it is in no session it has ended (`ended_session_unused`).
@@ -149,7 +151,11 @@
 # removed it and takes the certified state, which gives it no right). A receiver may raise the floor of packet numbers of a
 # transfer it has not opened, also for a session it has not drawn. A sender keeps the record of a transfer it
 # opened to an older session of a receiver, which no step uses again. A sender that holds a session of a receiver
-# may name any session not below it; only the right one is accepted. A device that has taken evidence that a key
+# may name any session not below it, also one the receiver has not drawn yet: the receiver accepts the packet only
+# in the session it names, once it is in it, and in the bus a packet for a session not yet drawn cannot be made.
+# A device that takes a main state or the closing of a later era checks the records of the changes of the owner
+# key that exist when it takes it: the model does not tie the records to the report or the closing that brings
+# them, which in the bus carry them. A device that has taken evidence that a key
 # is copied keeps the packets it accepted from that device and its floors, which no step that accepts a packet
 # reads again. The adversary
 # announces any session number of any device (5). The owner
@@ -632,7 +638,8 @@ transition restart(d: dev, s: sess)
   (new(floor_t(D, F)) = if D = d then zero_t else floor_t(D, F))
 
 # A device announces its session number. A sender that holds no session of a receiver may name any number in
-# a greeting, and only the right one is accepted. A device that holds the closing of its group announces nothing.
+# a greeting; the receiver accepts it only in the session it names. A device that holds the closing of its group
+# announces nothing.
 transition say_hello(d: dev)
   modifies hello, acted, spoke, own_used
   (new(hello(D, S)) <-> hello(D, S) | D = d & S = boot(d)) &
@@ -1019,6 +1026,8 @@ safety [move_ends_session] pending(D) & !bad(D) -> gone(D, boot(D))
 # A device is in no session it has ended: the session it is in is ended only while it has to start a new one.
 safety [ended_session_unused] gone(D, boot(D)) -> pending(D)
 safety [closed_empty] closed_at(E) -> !host(E, D) & !member(E, D) & !right(E, D1, D2)
+# The main host of a main state is one of its members.
+safety [host_is_member] host(E, H) -> member(E, H)
 # The main host may send to every member.
 safety [main_star_all] host(E, H) & member(E, T) & T != H -> right(E, H, T)
 # The main host suspends only a member other than itself: nobody suspends the main host.
@@ -1028,7 +1037,7 @@ safety [certified_shape] l_honest(B) & l_susp(B, R) -> member(l_epoch(B), R) & !
 safety [suspension_certified] susp(E, R) -> ltop(E) != zero_l
 # A device holds a certified state only of the main state it holds, signed with the key of the main host of that
 # state, under the number it keeps; the main host holds none.
-safety [state_by_host_key] has_l(D) & !bad(D) ->
+safety [state_by_host_key] has_l(D) ->
   l_legit(the_l(D)) & l_epoch(the_l(D)) = known(D) & l_num(the_l(D)) = held_l(D) & !host(known(D), D)
 # A certified state signed with the key of an uncaptured main host was signed by the main host itself.
 safety [signed_by_host] l_legit(B) & host(l_epoch(B), H) & !bad(H) -> l_honest(B)
@@ -1039,10 +1048,12 @@ safety [fresh_state] has_l(D) & !bad(D) & host(known(D), H) & !bad(H) -> hrep(D,
 # that state: a suspension, or its cancelling, and the certified state that holds it are signed in one step (in
 # X.509 an entry enters the next list: RFC 5280, 3.3; here there is no time between the two),
 safety [list_is_current] l_honest(B) & l_num(B) = ltop(l_epoch(B)) -> (l_susp(B, R) <-> susp(l_epoch(B), R))
+# the main host signs no two certified states under one number of a main state (6),
+safety [one_list_per_number] l_honest(B1) & l_honest(B2) & l_epoch(B1) = l_epoch(B2) & l_num(B1) = l_num(B2) -> B1 = B2
 # the main host makes no report for itself: it reads its suspensions from its memory,
 safety [no_own_report] hrep_list(D, X, M, B) -> !host(l_epoch(B), D)
 # A device never accepts a certified state numbered below one it accepted in this main state, also after a restart.
-safety [list_no_rollback] ever_l(D, V) & !bad(D) -> le_l(V, held_l(D))
+safety [list_no_rollback] ever_l(D, V) -> le_l(V, held_l(D))
 # The certified state a device holds from an uncaptured main host is not older than the last one the main host had
 # signed for that main state when the device drew its session, if nobody announced the session before the device
 # drew it (assumption 5). An uncaptured main host answers only with its last certified state (RFC 5280, 5.2.3: the
@@ -1056,8 +1067,8 @@ safety [suspension_kept] !susp_used
 # packets only from the main host, until it holds a certified state. The two lines that follow carry this from the
 # greeting to the data packets of a transfer: a device that holds a transfer open still knows the suspensions.
 safety [state_first] !unready
-invariant [aux_mine_ready] mine(K, L) & !bad(k_from(K)) -> ready(k_from(K))
-invariant [aux_open_ready] open(K, L) & !bad(k_to(K)) -> host(known(k_to(K)), k_from(K)) | ready(k_to(K))
+invariant [aux_mine_ready] mine(K, L) -> ready(k_from(K))
+invariant [aux_open_ready] open(K, L) -> host(known(k_to(K)), k_from(K)) | ready(k_to(K))
 # Every accepted packet was made for the main state and the session the receiver had then,
 safety [this_state] !old_state
 safety [this_session] !old_sess

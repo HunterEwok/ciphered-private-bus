@@ -53,6 +53,7 @@ MUTS = {
   'move_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & e_era(l_epoch(l)) != oera(d) & !bad(d)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n", 1)]),
   'moved_accepts': ('waits_for_session session_one_era_r', [("  !pending(k_to(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\n# The receiver forgets", "  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\n# The receiver forgets", 1)]),
   'host_right_missing': ('main_star_all', [("  (new(member(e, D)) & D != h -> new(right(e, h, D))) &\n", "", 1)]),
+  'host_not_member': ('host_is_member', [("  new(member(e, h)) &\n", "", 1)]),
   # the introduction of a new device
   'intro_any_member': ('intro_by_host', [("  host(known(h), h) & !bound(d) &", "  !bound(d) &", 1)]),
   'intro_other_era': ('shown_by_intro', [(" & !bound(d) & oera(d) = oera(h) &", " & !bound(d) &", 1)]),
@@ -75,7 +76,7 @@ MUTS = {
   'host_lists_part': ('list_is_current', [(HOLDS, "  (forall R. l_susp(l, R) -> susp(known(h), R)) &\n", 2)]),
   'suspension_without_list': ('list_is_current suspension_certified', [("  modifies susp, ltop, l_legit, l_honest, acted, own_used\n" + SUSPEND + "  l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n  (forall R. l_susp(l, R) <-> susp(known(h), R) | R = r) &\n" + NAMES + "  (new(susp(E, R)) <-> susp(E, R) | E = known(h) & R = r) &\n" + SIGNED,
                                                   "  modifies susp, acted, own_used\n" + SUSPEND + "  (new(susp(E, R)) <-> susp(E, R) | E = known(h) & R = r) &\n", 1)]),
-  'list_number_reuse': ('list_is_current', [("  host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n", "  host(known(h), h) & l_epoch(l) = known(h) &\n", 1)]),
+  'list_number_reuse': ('list_is_current one_list_per_number', [("  host(known(h), h) & l_epoch(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n", "  host(known(h), h) & l_epoch(l) = known(h) &\n", 1)]),
   'any_list_reported': ('fresh_list', [("  l_num(l) = ltop(known(h)) &\n", "", 1)]),
   # no packet against a suspension, and none before the certified state
   'send_ignores_suspension': ('suspension_kept', [("  !susp_for(k_from(k), k_from(k)) &\n", "", 2)]),

@@ -916,3 +916,147 @@ sat trace {
   recv_d
   assert exists K, Q1, Q2, C1, C2. acc_d(K, Q1, C1) & acc_d(K, Q2, C2) & le_q(Q1, Q2) & Q1 != Q2 & le_c(C2, C1) & C1 != C2 & !bad(k_from(K)) & !bad(k_to(K))
 }
+# the adversary holds a device and makes a data packet and an end mark to it in the name of an uncaptured device,
+#   which never sent them; the captured device accepts both
+sat trace {
+  owner_decide
+  join
+  learn_host
+  compromise
+  adv_send_g
+  adv_hello
+  take_hello
+  recv_g
+  adv_send_d
+  recv_d
+  adv_send_dl
+  recv_d
+  assert exists K, Q1, Q2. acc_plain(K, Q1) & acc_end(K, Q2) & !sent_d(K, Q1) & !sent_end(K, Q2) & !bad(k_from(K)) & bad(k_to(K))
+}
+# two members, neither of them the main host, exchange data: a greeting and a data packet are accepted
+sat trace {
+  owner_decide
+  join
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  say_hello
+  take_hello
+  take_hello
+  host_report
+  host_report
+  learn
+  learn
+  take_hello
+  greet
+  recv_g
+  send
+  recv_d
+  assert exists K, L, Q, C. acc_g(K, L) & acc_d(K, Q, C) & sent_d(K, Q) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_epoch(K), k_from(K)) & !host(k_epoch(K), k_to(K))
+}
+# a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops
+#   the transfer, and goes on accepting from the main host
+sat trace {
+  owner_decide
+  join
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  say_hello
+  take_hello
+  take_hello
+  host_report
+  host_report
+  learn
+  learn
+  take_hello
+  greet
+  recv_g
+  compromise
+  adv_evidence
+  take_evidence
+  greet
+  recv_g
+  assert exists D, F, K, L, K2, L2. copied(D, F) & acc_g(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_epoch(K), k_from(K)) & !bad(D)
+}
+# the main host takes evidence that the key of a member is copied and certifies a state that names it; the member
+#   takes that state in a report and with it the evidence about itself
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  say_hello
+  say_hello
+  take_hello
+  compromise
+  adv_evidence
+  host_evidence
+  adv_report
+  learn
+  assert exists D. copied(D, D) & has_l(D) & l_copied(the_l(D), D) & l_honest(the_l(D))
+}
+# the owner approves in advance a second main state with another main host; the first main host is lost, and a
+#   member that held the first state takes the second one as its main host certified it
+sat trace {
+  owner_decide
+  owner_decide
+  join
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  learn_host
+  host_list
+  say_hello
+  take_hello
+  host_report
+  learn
+  assert exists D, H1, H2, X, M, B. has_l(D) & host(known(D), H2) & hrep_list(D, X, M, B) & host(l_epoch(B), H1) & H1 != H2 & known(H1) = l_epoch(B) & !bad(D) & !bad(H2)
+}
+# a member that holds a certified state takes the closing of its group
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  owner_close
+  take_closing
+  assert exists D, H, E. ended(D) & closed_at(known(D)) & host(E, H) & member(E, D) & H != D & !bad(D)
+}
+# the lifetime of a session of the main host runs out: the main host starts a new session, reports to a member and
+#   opens a transfer to it
+sat trace {
+  owner_decide
+  join
+  join
+  learn_host
+  host_list
+  expire
+  restart
+  say_hello
+  say_hello
+  take_hello
+  host_report
+  learn
+  greet
+  recv_g
+  assert exists K, L, S. acc_g(K, L) & host(k_epoch(K), k_from(K)) & gone(k_from(K), S) & S != k_ss(K) & !bad(k_from(K)) & !bad(k_to(K))
+}

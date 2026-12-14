@@ -6,7 +6,6 @@
 # "again X": the condition follows from the other conditions of the step and the proved properties, save where X
 # holds; without it the step is only taken once more there (`false`: nowhere, the condition follows everywhere).
 # The step with the condition turned round and X denied never fires in a state where the proved properties hold.
-owner_decide__u_member witness 1
 owner_decide__u_host witness 1
 join__u_bound witness 1
 learn__u_has_l witness 1

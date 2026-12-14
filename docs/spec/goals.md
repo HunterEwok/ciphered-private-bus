@@ -138,7 +138,11 @@ Compromising a device does not expose sessions it ended before the compromise, a
 
 A compromised host can send to any group member but cannot grant permissions to a device outside the group.
 
-Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied. A group member that receives evidence of a copied key keeps it, reports it to the application, and passes it to the host. The host includes this evidence in every group state it certifies while the device remains in the group. A group member that holds such evidence accepts nothing from that device and sends nothing to it. A device that holds such evidence about itself stops and can rejoin the group only by going through bootstrapping with a new key.
+At each startup a device announces a new session and states its boot count, which only increases, in the announcement. Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied: an uncompromised device does not make them.
+
+A group member that receives a session announcement from a device with a lower boot count than the announcement of that device it already holds sends the announcement it holds to that device. A device that receives an announcement signed with its own key and a boot count it has not reached knows that someone else is using its key. It then announces a session with that boot count, and the group has the evidence.
+
+A group member that receives evidence of a copied key keeps it, reports it to the application, and passes it to the host. The host includes this evidence in every group state it certifies while the device remains in the group. A group member that holds such evidence accepts nothing from that device and sends nothing to it. A device that holds evidence that its own key is copied stops and can rejoin the group only by going through bootstrapping with a new key.
 
 *RFC 3552: 3; Dolev and Yao, 1983; RFC 8446: Appendix E.1.*
 
@@ -200,7 +204,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 8. A bootstrapping code is known only to the host and the new device whose bootstrapping it is issued for.
 9. When the group is created, the owner key reaches the host of the first group state unaltered, and that device's key reaches the group owner unaltered.
 
-**Residual risk.** A compromised host can suspend group members until there is a new group state from the group owner. A stolen owner key gives the attacker control of the entire group. A device whose nonvolatile memory has been erased or overwritten from outside the device may not know the latest group state or the suspensions in effect, and may follow earlier ones that have been replaced.
+**Residual risk.** A compromised host can suspend group members until there is a new group state from the group owner. A stolen owner key gives the attacker control of the entire group. A device whose nonvolatile memory has been erased or overwritten from outside the device may not know the latest group state or the suspensions in effect, and may follow earlier ones that have been replaced. An attacker that holds a copied device key and the whole network between that device and the group is not detected and acts as that device until the group owner removes the device from the group.
 
 *RFC 3552: 3, 5; RFC 9750: 8; Dolev and Yao, 1983.*
 

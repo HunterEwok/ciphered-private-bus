@@ -704,6 +704,16 @@ struct {
   announcements may differ: a device has its own key in each group, so two announcements under one
   key are evidence whichever groups they name.
 
+A group member that receives a session announcement of a device with a lower `boot_count` than an
+announcement of that device it already holds sends the announcement it holds, as it is, to that
+device (goal 8): the announcement keeps the device's own signature, and nothing new is signed. A
+device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies
+with its own device key and whose `boot_count` is above its own raises its boot count in nonvolatile
+memory to that value and announces a session with it. The two announcements with that boot count
+are then the evidence of this section. The device acts as a monitor of Certificate Transparency
+does, which watches the log "for correct behavior, for certificates of interest, or for both"
+([RFC9162], Section 8.2), with its own key as the entry of interest.
+
 ## 8. Bootstrapping Messages
 
 ### 8.1. Bootstrapping Codes
@@ -1530,6 +1540,10 @@ There are no reserved fields and no extension lists inside messages ([RFC9170], 
   member reads a group closure and the owner key updates of a group state update packet as a stream
   (Sections 6.6 and 13.3) and does not hold them whole; a full group state goes only to the host and
   to the host of an alternate group state (Section 6.4).
+- **Non-extractable device keys.** An implementation SHOULD keep the device key in storage from
+  which it cannot be extracted, such as a secure element or a TPM. The bus detects a copied device
+  key only when the device can reach at least one group member (goal 8); a copied key together with
+  the whole network between the device and the group is not detected.
 - **Traffic analysis.** A network observer sees the session announcements, the copied key evidence
   and the group closure, the key pointer and sequence number of every packet, and the length of every
   message; the length of a data packet shows the length of its payload, which is not padded. The bus

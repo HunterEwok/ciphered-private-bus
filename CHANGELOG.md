@@ -7,6 +7,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 ## [Unreleased]
 
 ### Added
+
 - Goals and glossary of the bus in `docs/spec/`: what the bus guarantees, against whom, and
   the terms the specification is written in.
 - Message format of the bus in `docs/spec/format.md`: the bytes of every message and packet,
@@ -19,6 +20,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   message and bootstrapping of a new device with a bootstrapping code.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
+- Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare
+  numbers and long names), typos, markdownlint-cli2, actionlint, editorconfig-checker, and
+  lychee for links on every pull request and weekly.
 - Initial repository setup, licensing (`MPL-2.0` for code, `CC-BY-4.0` for specification),
   branding policy, and contributor documentation.
 - Rust Cargo workspace with a pinned toolchain, shared lints, and a placeholder `cpb`
@@ -28,6 +32,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - OpenSSF Scorecard and GitHub Actions workflow auditing.
 
 ### Changed
+
 - Contribution policy: code from outside is not accepted; the repository is written by its
   maintainer alone. Issues and private security reports stay open.
 - The repository hygiene check now also scans dot-files and directories (previously

@@ -43,9 +43,9 @@ import json
 import math
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "spec" / "format.md"
@@ -54,6 +54,15 @@ SCHEMA = ROOT / "docs" / "spec" / "format-schema.json"
 SUITES = ("0x0001", "0x0002")
 NUMBERS = {"uint8": 1, "uint16": 2, "uint24": 3, "uint32": 4, "uint64": 8}
 BASE_TYPES = set(NUMBERS) | {"opaque"}
+# The longest name a named number may have (the readable-code rule of CONTRIBUTING.md).
+MAX_NAME_LENGTH = 64
+HEX_BASE = 16
+DECIMAL_BASE = 10
+# How much text before a match the messages show, and how far back a reference to another
+# document ("[RFC8446], Section 4") is looked for.
+CONTEXT_BEFORE_SIZE = 50
+REFERENCE_LOOKBEHIND = 20
+REFERENCE_CONTEXT = 40
 
 
 class FormatError(Exception):
@@ -92,18 +101,18 @@ class Document:
                 start = h.line
                 depth = number.count(".")
                 end = len(lines)
-                for later in self.headings[i + 1:]:
+                for later in self.headings[i + 1 :]:
                     if later.number.count(".") <= depth:
                         end = later.line - 1
                         break
-                return "\n".join(lines[start - 1:end])
+                return "\n".join(lines[start - 1 : end])
         raise FormatError(f"section {number} not found")
 
     def tables(self, number: str) -> list[list[list[str]]]:
         """The tables of a section, each as rows of cells, without the header and rule rows."""
         out: list[list[list[str]]] = []
         current: list[list[str]] = []
-        for line in self.section_text(number).splitlines() + [""]:
+        for line in [*self.section_text(number).splitlines(), ""]:
             if line.startswith("|"):
                 cells = [c.strip() for c in line.strip().strip("|").split("|")]
                 current.append(cells)
@@ -227,7 +236,7 @@ def split_statements(block: str) -> list[tuple[str, str, int]]:
         comment = ""
         while "/*" in line:
             start = line.index("/*")
-            rest = line[start + 2:]
+            rest = line[start + 2 :]
             j = i
             while "*/" not in rest:
                 j += 1
@@ -236,7 +245,7 @@ def split_statements(block: str) -> list[tuple[str, str, int]]:
                 rest += " " + code_lines[j].strip()
             end = rest.index("*/")
             comment = (comment + " " + rest[:end].strip()).strip()
-            line = line[:start] + rest[end + 2:]
+            line = line[:start] + rest[end + 2 :]
             i = j
         out.append((line.rstrip(), comment, i))
         i += 1
@@ -261,10 +270,14 @@ def parse_declarations(doc: Document, named: dict[str, int] | None = None) -> li
                 k += 1
                 continue
             if re.match(r"enum\s*\{", stripped):
-                raise FormatError(f"{where}: an enumeration without its width; write enum : uint8 {{ ... }} (Section 2.2)")
+                raise FormatError(
+                    f"{where}: an enumeration without its width; write enum : uint8 {{ ... }} (Section 2.2)"
+                )
             one_enum = re.fullmatch(r"enum : (uint8|uint16) \{(.*)\} ([A-Za-z_][A-Za-z0-9_]*);", stripped)
             if one_enum:
-                decls.append(parse_enum(one_enum.group(3), one_enum.group(2).split(","), block, line, one_enum.group(1)))
+                decls.append(
+                    parse_enum(one_enum.group(3), one_enum.group(2).split(","), block, line, one_enum.group(1))
+                )
                 k += 1
                 continue
             opened = ENUM_OPEN.fullmatch(stripped)
@@ -285,7 +298,8 @@ def parse_declarations(doc: Document, named: dict[str, int] | None = None) -> li
                 name = end.group(1)
                 if kind == "enum":
                     items = [c.strip() for c, _, _ in body]
-                    assert opened is not None
+                    if opened is None:
+                        raise FormatError(f"{name}: the enum has no opening line")
                     decls.append(parse_enum(name, items, block, line, opened.group(1)))
                 else:
                     fields = []
@@ -308,13 +322,15 @@ def parse_enum(name: str, items: list[str], block: Block, line: int, width: str)
     decl = Decl(name, "enum", block.section, line)
     decl.enum_bytes = NUMBERS[width]
     decl.enum_max = 2 ** (8 * decl.enum_bytes) - 1
-    for item in items:
-        item = item.strip().rstrip(",").strip()
+    for raw_item in items:
+        item = raw_item.strip().rstrip(",").strip()
         if not item:
             continue
         if re.fullmatch(r"\(\d+\)", item):
-            raise FormatError(f"line {line}: enumeration {name} gives its width by the bare number {item}; "
-                              f"write enum : {width} {{ ... }} (Section 2.2)")
+            raise FormatError(
+                f"line {line}: enumeration {name} gives its width by the bare number {item}; "
+                f"write enum : {width} {{ ... }} (Section 2.2)"
+            )
         m = re.fullmatch(r"([a-z_][a-z0-9_]*)\((0x[0-9A-Fa-f]+|\d+)\)", item)
         if not m:
             raise FormatError(f"line {line}: cannot read the enumeration item '{item}'")
@@ -363,8 +379,8 @@ def parse_named_numbers(doc: Document) -> dict[str, int]:
             raise FormatError(f"Section 2.4: cannot read the name {row[0]}")
         if m.group(1) in out:
             raise FormatError(f"Section 2.4: {m.group(1)} is named twice")
-        if len(m.group(1)) > 64:
-            raise FormatError(f"Section 2.4: the name {m.group(1)} is longer than 64 characters")
+        if len(m.group(1)) > MAX_NAME_LENGTH:
+            raise FormatError(f"Section 2.4: the name {m.group(1)} is longer than {MAX_NAME_LENGTH} characters")
         out[m.group(1)] = parse_number(row[1])
     return out
 
@@ -386,7 +402,7 @@ def parse_suite_lengths(doc: Document) -> dict[str, dict[str, int]]:
             numbers = [int(v.replace(" ", "")) for v in values]
         except ValueError:
             continue  # a count such as Nfail, not a length
-        for suite, number in zip(SUITES, numbers):
+        for suite, number in zip(SUITES, numbers, strict=True):
             lengths[suite][name] = number
     return lengths
 
@@ -505,7 +521,8 @@ class Model:
                 return min(s[0] for s in sizes), max_or_none([s[1] for s in sizes])
             return 0, self.named[REST_MAX[key]] if key in REST_MAX else None
         # list
-        assert f.ceiling is not None and f.floor is not None
+        if f.ceiling is None or f.floor is None:
+            raise FormatError(f"{struct}.{f.name}: a list without bounds")
         prefix = length_width(f.ceiling)
         maximum = f.ceiling
         lm = self.list_max(struct, f)
@@ -566,7 +583,8 @@ class Model:
             return self.resolve_length(f.length or "", suite)
         if f.form == "rest":
             return fill.get(key, 0)
-        assert f.ceiling is not None
+        if f.ceiling is None:
+            raise FormatError(f"{key}: a field without a ceiling")
         content = fill.get(key, f.floor or 0)
         if not (f.floor or 0) <= content <= f.ceiling:
             raise FormatError(f"{key}: {content} bytes are outside {f.floor}..{f.ceiling}")
@@ -683,7 +701,7 @@ def check_width_tables(model: Model, errors: list[str]) -> None:
                 actual = field_width(model, f, SUITES[0])
                 if actual != stated:
                     errors.append(f"Section 13.1: `{name}` is {stated}, but {struct}.{name} is {actual}")
-    for name_cell, maximum, width, _reason in tables[1]:
+    for name_cell, _maximum, width, _reason in tables[1]:
         names = re.findall(r"`([a-z_]+)`", name_cell)
         if names:
             found = [x for n in names for x in fields_named(model, n, wire) if x[1].form == "list"]
@@ -693,10 +711,13 @@ def check_width_tables(model: Model, errors: list[str]) -> None:
         if not found:
             errors.append(f"Section 13.1: the list '{name_cell}' is not a list of any message")
         for struct, f in found:
-            assert f.ceiling is not None
+            if f.ceiling is None:
+                raise FormatError(f"{struct}.{f.name}: a field without a ceiling")
             actual = f"uint{8 * length_width(f.ceiling)}"
             if actual != width:
-                errors.append(f"Section 13.1: list '{name_cell}' has a {width} length, but {struct}.{f.name} has {actual}")
+                errors.append(
+                    f"Section 13.1: list '{name_cell}' has a {width} length, but {struct}.{f.name} has {actual}"
+                )
             lm = model.list_max(struct, f)
             for suite in SUITES:
                 element = model.element_size(struct, f, suite, "max")
@@ -704,8 +725,10 @@ def check_width_tables(model: Model, errors: list[str]) -> None:
                 if lm and lm.elements is not None and element is not None:
                     most = lm.elements * element
                 if most is not None and most > f.ceiling:
-                    errors.append(f"Section 13.1: list '{name_cell}' reaches {most} bytes in suite {suite}, "
-                                  f"above the ceiling {f.ceiling} of {struct}.{f.name}")
+                    errors.append(
+                        f"Section 13.1: list '{name_cell}' reaches {most} bytes in suite {suite}, "
+                        f"above the ceiling {f.ceiling} of {struct}.{f.name}"
+                    )
 
 
 def check_types(model: Model, errors: list[str]) -> None:
@@ -734,7 +757,8 @@ def check_types(model: Model, errors: list[str]) -> None:
             if f.form == "rest" and i != len(d.fields) - 1:
                 errors.append(f"{where}: [...] runs to the end, so it must be the last field")
             if f.form == "list":
-                assert f.floor is not None and f.ceiling is not None
+                if f.floor is None or f.ceiling is None:
+                    raise FormatError(f"{where}: a list without bounds")
                 if f.floor > f.ceiling:
                     errors.append(f"{where}: floor above ceiling")
                 if d.name in wire and model.list_max(d.name, f) is None:
@@ -744,12 +768,16 @@ def check_types(model: Model, errors: list[str]) -> None:
         for i, f in enumerate(d.fields):
             if f.type in model.decls and i != len(d.fields) - 1:
                 inner = model.decls[f.type]
-                if inner.kind == "struct" and inner.fields and inner.fields[-1].form == "rest":
-                    if (inner.name, inner.fields[-1].name) not in SELF_DELIMITED:
-                        errors.append(
-                            f"line {d.line}: {d.name}.{f.name}: {inner.name} ends in [...] and "
-                            f"is not the last field, so its end cannot be found"
-                        )
+                if (
+                    inner.kind == "struct"
+                    and inner.fields
+                    and inner.fields[-1].form == "rest"
+                    and (inner.name, inner.fields[-1].name) not in SELF_DELIMITED
+                ):
+                    errors.append(
+                        f"line {d.line}: {d.name}.{f.name}: {inner.name} ends in [...] and "
+                        f"is not the last field, so its end cannot be found"
+                    )
 
 
 # 13.4 rows: label to (structure, variables and their sample values, how to fill the structure).
@@ -799,8 +827,12 @@ def host_line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
 
 def largest_host_line(m: Model, suite: str) -> int:
     """A HostLine with as many owner key updates as the host keeps by default (Section 7.4)."""
-    largest = {"p": LARGEST_GROUP - 1, "N": LARGEST_GROUP, "d": max(PATH_LENGTHS),
-               "u": m.named["default_kept_owner_key_updates"]}
+    largest = {
+        "p": LARGEST_GROUP - 1,
+        "N": LARGEST_GROUP,
+        "d": max(PATH_LENGTHS),
+        "u": m.named["default_kept_owner_key_updates"],
+    }
     return m.size("HostLine", suite, host_line_fill(m, suite, largest))
 
 
@@ -818,13 +850,20 @@ QUIC_MINIMUM_DATAGRAM = 1200
 UDP_PAYLOAD_ROOM = IPV6_MINIMUM_MTU - IPV6_HEADER_LENGTH - UDP_HEADER_LENGTH
 # The largest length a 3-byte field can hold (Section 3.1).
 THREE_BYTE_MAXIMUM = 2**24 - 1
+# A sample of a large sealed content in the size table.
+ONE_MEBIBYTE = 1_048_576  # 2^20
 
 
 SIZE_ROWS: dict[str, Row] = {
     "GroupState": Row("GroupState"),
     "GroupStateLine": Row(
         "GroupStateLine",
-        [{"p": p, "N": n} for n in (1, 2, 8, 9, 64, 65, 1000, LARGEST_GROUP) for p in (0, 1, 2, 4, 5, 100, 4096, n - 1) if p < n],
+        [
+            {"p": p, "N": n}
+            for n in (1, 2, 8, 9, 64, 65, 1000, LARGEST_GROUP)
+            for p in (0, 1, 2, 4, 5, 100, 4096, n - 1)
+            if p < n
+        ],
         line_fill,
         {"p": LARGEST_GROUP - 1, "N": LARGEST_GROUP},
     ),
@@ -844,7 +883,13 @@ SIZE_ROWS: dict[str, Row] = {
     "CopiedKeyEvidence": Row("CopiedKeyEvidence"),
     "HostLine": Row(
         "HostLine",
-        [{"p": p, "N": n, "d": d, "u": u} for n in (2, 9, 1000, LARGEST_GROUP) for p in (0, 1, 5, n - 1) for d in PATH_LENGTHS for u in (0, 1, 255)],
+        [
+            {"p": p, "N": n, "d": d, "u": u}
+            for n in (2, 9, 1000, LARGEST_GROUP)
+            for p in (0, 1, 5, n - 1)
+            for d in PATH_LENGTHS
+            for u in (0, 1, 255)
+        ],
         host_line_fill,
     ),
     "BootstrappingCode": Row("BootstrappingCode"),
@@ -854,12 +899,16 @@ SIZE_ROWS: dict[str, Row] = {
     "BootstrapHostAnnouncement": Row("BootstrapHostAnnouncement"),
     "BootstrapDeviceAnnouncement": Row("BootstrapDeviceAnnouncement"),
     "AdmissionRequest": Row(
-        "AdmissionRequest", [{"n": n} for n in (1, 2, LARGEST_DISPLAY_NAME)], lambda m, s, v: {"AdmissionRequest.proposed_display_name": v["n"]}
+        "AdmissionRequest",
+        [{"n": n} for n in (1, 2, LARGEST_DISPLAY_NAME)],
+        lambda m, s, v: {"AdmissionRequest.proposed_display_name": v["n"]},
     ),
     "OwnerRequest": Row(
         "OwnerRequest",
-        [{"m": x} for x in (0, 7, 1000, 2**20)],
-        sealed("OwnerRequestContent", lambda m, s, v: {"OwnerRequestContent.messages": v["m"]}, "OwnerRequest.ciphertext"),
+        [{"m": x} for x in (0, 7, 1000, ONE_MEBIBYTE)],
+        sealed(
+            "OwnerRequestContent", lambda m, s, v: {"OwnerRequestContent.messages": v["m"]}, "OwnerRequest.ciphertext"
+        ),
     ),
     "OwnerRequestAuthorization": Row("OwnerRequestAuthorization"),
     "OwnerRequest that asks only for admission requests": Row(
@@ -874,7 +923,11 @@ SIZE_ROWS: dict[str, Row] = {
     "HostResponse": Row(
         "HostResponse",
         [{"a": x} for x in (0, 270, 3856, 10**6)],
-        sealed("HostResponseContent", lambda m, s, v: {"HostResponseContent.admission_requests": v["a"]}, "HostResponse.ciphertext"),
+        sealed(
+            "HostResponseContent",
+            lambda m, s, v: {"HostResponseContent.admission_requests": v["a"]},
+            "HostResponse.ciphertext",
+        ),
     ),
     "Setup packet": Row("Packet", [{}], sealed("SetupPacketContent")),
     "Data packet": Row(
@@ -925,9 +978,8 @@ def check_size_table(model: Model, errors: list[str]) -> None:
             errors.append(f"Section 13.4: row '{label}' does not have a value for each suite")
             continue
         previous = ""
-        for suite, cell in zip(SUITES, cells):
-            if cell == "the same":
-                cell = previous
+        for suite, stated_cell in zip(SUITES, cells, strict=True):
+            cell = previous if stated_cell == "the same" else stated_cell
             previous = cell
             check_size_cell(model, label, row, suite, cell, errors)
     for label in SIZE_ROWS:
@@ -975,111 +1027,286 @@ def full_mesh_state(m: Model, suite: str) -> int:
     lst, bm = lineset_bytes(n - 1, n)
     line = m.size("GroupStateLine", suite, {"LineSet.list": lst, "LineSet.bitmap": bm})
     longest = m.bounds("DisplayName", suite)[1] or 0
-    return m.size("FullGroupState", suite, {
-        "FullGroupState.lines": n * line,
-        "DisplayNames.group_display_name": longest - 1,
-        "DisplayNames.member_display_names": n * longest,
-    })
+    return m.size(
+        "FullGroupState",
+        suite,
+        {
+            "FullGroupState.lines": n * line,
+            "DisplayNames.group_display_name": longest - 1,
+            "DisplayNames.member_display_names": n * longest,
+        },
+    )
 
 
 def text_claims() -> list[Claim]:
     nt = lambda m: m.lengths["0x0001"]["Nt"]  # noqa: E731
     return [
-        ("3.1", r"\(65 535 × (\d+) bytes\), above the ([\d ]+) bytes of a 3-byte length",
-         lambda m: (m.lengths["0x0002"]["Nkd"], THREE_BYTE_MAXIMUM)),
-        ("9.1", r"associated data is the (\d+) bytes of `PacketHeader`",
-         lambda m: (m.size("PacketHeader", "0x0001", {}),)),
-        ("9.5", r"A setup packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
-         lambda m: (19, m.size("SetupPacketContent", "0x0001", {}), nt(m),
-                    m.size("PacketHeader", "0x0001", {}) + m.size("SetupPacketContent", "0x0001", {}) + nt(m))),
-        ("9.5", r"A data packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes plus the payload, at most (\d+) bytes",
-         lambda m: (m.size("PacketHeader", "0x0001", {}), m.size("DataPacketContent", "0x0001", {}), nt(m),
-                    m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m),
-                    m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m) + m.named["max_payload_length"])),
-        ("9.7", r"GroupState with an owner signature \(([\d ]+) bytes in suite 0x0002\)",
-         lambda m: (m.size("GroupState", "0x0002", {}),)),
-        ("7.4", r"a HostLine is at most ([\d ]+) bytes in suite 0x0001 and ([\d ]+) bytes in suite 0x0002",
-         lambda m: (largest_host_line(m, "0x0001"), largest_host_line(m, "0x0002"))),
-        ("9.11", r"A state request packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
-         lambda m: (m.size("PacketHeader", "0x0001", {}), m.size("StateRequestPacketContent", "0x0001", {}), nt(m),
-                    m.size("PacketHeader", "0x0001", {}) + m.size("StateRequestPacketContent", "0x0001", {}) + nt(m))),
-        ("9.8", r"The packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
-         lambda m: (m.size("PacketHeader", "0x0001", {}), m.size("UpdateUnavailablePacketContent", "0x0001", {}), nt(m),
-                    m.size("PacketHeader", "0x0001", {}) + m.size("UpdateUnavailablePacketContent", "0x0001", {}) + nt(m))),
-        ("12", r"A data packet of the largest payload is ([\d ]+) bytes",
-         lambda m: (m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m) + m.named["max_payload_length"],)),
-        ("13.1", r"at most 65 535 × (\d+) = ([\d ]+) bytes",
-         lambda m: (m.bounds("DisplayName", "0x0002")[1], m.named["max_members"] * (m.bounds("DisplayName", "0x0002")[1] or 0))),
-        ("13.1", r"ceil\(log2 65 535\) = (\d+) hashes, (\d+) bytes",
-         lambda m: (math.ceil(math.log2(m.named["max_members"])), math.ceil(math.log2(m.named["max_members"])) * m.lengths["0x0002"]["Nh"])),
-        ("13.1", r"one per epoch; 65 535 × ([\d ]+) = ([\d ]+) bytes in suite 0x0002",
-         lambda m: (m.size("OwnerKeyUpdate", "0x0002", {}), m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {}))),
-        ("13.1", r"is ([\d ]+) bytes in suite 0x0002 \(lines 65 535 × \((\d+) \+ (\d+) \+ (\d+)\); the bitmaps alone ([\d ]+)\) and ([\d ]+) bytes in suite 0x0001",
-         lambda m: (full_mesh_state(m, "0x0002"), m.lengths["0x0002"]["Nkd"], m.bounds("LineSet", "0x0002")[0],
-                    math.ceil(m.named["max_members"] / 8), m.named["max_members"] * math.ceil(m.named["max_members"] / 8),
-                    full_mesh_state(m, "0x0001"))),
-        ("13.3", r"In this version each record and confirmation is at most ([\d ]+) bytes",
-         lambda m: (max(m.size("OwnerKeyUpdateRecord", "0x0002", {}), m.size("OwnerKeyUpdateConfirmation", "0x0002", {})),)),
-        ("13.3", r"in suite 0x0002 an update is ([\d ]+) bytes, so 255 updates are ([\d ]+) bytes",
-         lambda m: (m.size("OwnerKeyUpdate", "0x0002", {}), m.named["default_kept_owner_key_updates"] * m.size("OwnerKeyUpdate", "0x0002", {}))),
-        ("13.3", r"A Group is `Nko` \+ 2 bytes: (\d+) bytes in suite 0x0001 and (\d+) bytes in suite 0x0002",
-         lambda m: (m.size("Group", "0x0001", {}), m.size("Group", "0x0002", {}))),
-        ("13.3", r"keeps ([\d ]+) Groups: ([\d ]+) bytes in suite 0x0001 and ([\d ]+) bytes in suite\s+0x0002",
-         lambda m: (m.named["max_epoch"] + 1, (m.named["max_epoch"] + 1) * m.size("Group", "0x0001", {}),
-                    (m.named["max_epoch"] + 1) * m.size("Group", "0x0002", {}))),
-        ("13.3", r"hold the whole group closure, up to ([\d ]+) bytes",
-         lambda m: (largest_closure(m),)),
-        ("15", r"A group closure can be ([\d ]+) bytes and a full group state ([\d ]+) bytes",
-         lambda m: (largest_closure(m), full_mesh_state(m, "0x0002"))),
+        (
+            "3.1",
+            r"\(65 535 × (\d+) bytes\), above the ([\d ]+) bytes of a 3-byte length",
+            lambda m: (m.lengths["0x0002"]["Nkd"], THREE_BYTE_MAXIMUM),
+        ),
+        (
+            "9.1",
+            r"associated data is the (\d+) bytes of `PacketHeader`",
+            lambda m: (m.size("PacketHeader", "0x0001", {}),),
+        ),
+        (
+            "9.5",
+            r"A setup packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
+            lambda m: (
+                19,
+                m.size("SetupPacketContent", "0x0001", {}),
+                nt(m),
+                m.size("PacketHeader", "0x0001", {}) + m.size("SetupPacketContent", "0x0001", {}) + nt(m),
+            ),
+        ),
+        (
+            "9.5",
+            r"A data packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes plus the payload, at most (\d+) bytes",
+            lambda m: (
+                m.size("PacketHeader", "0x0001", {}),
+                m.size("DataPacketContent", "0x0001", {}),
+                nt(m),
+                m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m),
+                m.size("PacketHeader", "0x0001", {})
+                + m.size("DataPacketContent", "0x0001", {})
+                + nt(m)
+                + m.named["max_payload_length"],
+            ),
+        ),
+        (
+            "9.7",
+            r"GroupState with an owner signature \(([\d ]+) bytes in suite 0x0002\)",
+            lambda m: (m.size("GroupState", "0x0002", {}),),
+        ),
+        (
+            "7.4",
+            r"a HostLine is at most ([\d ]+) bytes in suite 0x0001 and ([\d ]+) bytes in suite 0x0002",
+            lambda m: (largest_host_line(m, "0x0001"), largest_host_line(m, "0x0002")),
+        ),
+        (
+            "9.11",
+            r"A state request packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
+            lambda m: (
+                m.size("PacketHeader", "0x0001", {}),
+                m.size("StateRequestPacketContent", "0x0001", {}),
+                nt(m),
+                m.size("PacketHeader", "0x0001", {}) + m.size("StateRequestPacketContent", "0x0001", {}) + nt(m),
+            ),
+        ),
+        (
+            "9.8",
+            r"The packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
+            lambda m: (
+                m.size("PacketHeader", "0x0001", {}),
+                m.size("UpdateUnavailablePacketContent", "0x0001", {}),
+                nt(m),
+                m.size("PacketHeader", "0x0001", {}) + m.size("UpdateUnavailablePacketContent", "0x0001", {}) + nt(m),
+            ),
+        ),
+        (
+            "12",
+            r"A data packet of the largest payload is ([\d ]+) bytes",
+            lambda m: (
+                m.size("PacketHeader", "0x0001", {})
+                + m.size("DataPacketContent", "0x0001", {})
+                + nt(m)
+                + m.named["max_payload_length"],
+            ),
+        ),
+        (
+            "13.1",
+            r"at most 65 535 × (\d+) = ([\d ]+) bytes",
+            lambda m: (
+                m.bounds("DisplayName", "0x0002")[1],
+                m.named["max_members"] * (m.bounds("DisplayName", "0x0002")[1] or 0),
+            ),
+        ),
+        (
+            "13.1",
+            r"ceil\(log2 65 535\) = (\d+) hashes, (\d+) bytes",
+            lambda m: (
+                math.ceil(math.log2(m.named["max_members"])),
+                math.ceil(math.log2(m.named["max_members"])) * m.lengths["0x0002"]["Nh"],
+            ),
+        ),
+        (
+            "13.1",
+            r"one per epoch; 65 535 × ([\d ]+) = ([\d ]+) bytes in suite 0x0002",
+            lambda m: (
+                m.size("OwnerKeyUpdate", "0x0002", {}),
+                m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {}),
+            ),
+        ),
+        (
+            "13.1",
+            (
+                r"is ([\d ]+) bytes in suite 0x0002 \(lines 65 535 × \((\d+) \+ (\d+) \+ (\d+)\); "
+                r"the bitmaps alone ([\d ]+)\) and ([\d ]+) bytes in suite 0x0001"
+            ),
+            lambda m: (
+                full_mesh_state(m, "0x0002"),
+                m.lengths["0x0002"]["Nkd"],
+                m.bounds("LineSet", "0x0002")[0],
+                math.ceil(m.named["max_members"] / 8),
+                m.named["max_members"] * math.ceil(m.named["max_members"] / 8),
+                full_mesh_state(m, "0x0001"),
+            ),
+        ),
+        (
+            "13.3",
+            r"In this version each record and confirmation is at most ([\d ]+) bytes",
+            lambda m: (
+                max(m.size("OwnerKeyUpdateRecord", "0x0002", {}), m.size("OwnerKeyUpdateConfirmation", "0x0002", {})),
+            ),
+        ),
+        (
+            "13.3",
+            r"in suite 0x0002 an update is ([\d ]+) bytes, so 255 updates are ([\d ]+) bytes",
+            lambda m: (
+                m.size("OwnerKeyUpdate", "0x0002", {}),
+                m.named["default_kept_owner_key_updates"] * m.size("OwnerKeyUpdate", "0x0002", {}),
+            ),
+        ),
+        (
+            "13.3",
+            r"A Group is `Nko` \+ 2 bytes: (\d+) bytes in suite 0x0001 and (\d+) bytes in suite 0x0002",
+            lambda m: (m.size("Group", "0x0001", {}), m.size("Group", "0x0002", {})),
+        ),
+        (
+            "13.3",
+            r"keeps ([\d ]+) Groups: ([\d ]+) bytes in suite 0x0001 and ([\d ]+) bytes in suite\s+0x0002",
+            lambda m: (
+                m.named["max_epoch"] + 1,
+                (m.named["max_epoch"] + 1) * m.size("Group", "0x0001", {}),
+                (m.named["max_epoch"] + 1) * m.size("Group", "0x0002", {}),
+            ),
+        ),
+        ("13.3", r"hold the whole group closure, up to ([\d ]+) bytes", lambda m: (largest_closure(m),)),
+        (
+            "15",
+            r"A group closure can be ([\d ]+) bytes and a full group state ([\d ]+) bytes",
+            lambda m: (largest_closure(m), full_mesh_state(m, "0x0002")),
+        ),
     ]
 
 
 def largest_data_packet(m: Model) -> int:
-    return m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + m.lengths["0x0001"]["Nt"] + m.named["max_payload_length"]
+    return (
+        m.size("PacketHeader", "0x0001", {})
+        + m.size("DataPacketContent", "0x0001", {})
+        + m.lengths["0x0001"]["Nt"]
+        + m.named["max_payload_length"]
+    )
 
 
 def check_datagram(model: Model, errors: list[str]) -> None:
     """Section 12: the largest data packet fits one datagram on any IPv6 path and any QUIC path."""
     for suite in SUITES:
-        size = model.size("PacketHeader", suite, {}) + model.size("DataPacketContent", suite, {}) + model.lengths[suite]["Nt"] + model.named["max_payload_length"]
+        size = (
+            model.size("PacketHeader", suite, {})
+            + model.size("DataPacketContent", suite, {})
+            + model.lengths[suite]["Nt"]
+            + model.named["max_payload_length"]
+        )
         if size > min(UDP_PAYLOAD_ROOM, QUIC_MINIMUM_DATAGRAM):
-            errors.append(f"Section 12: a data packet of the largest payload is {size} bytes in suite {suite}, above one datagram")
+            errors.append(
+                f"Section 12: a data packet of the largest payload is {size} bytes in suite {suite}, above one datagram"
+            )
 
 
 def number_bits(m: Model, struct: str, name: str) -> int:
     f = next(f for f in m.decl(struct).fields if f.name == name)
-    return int(field_width(m, f, SUITES[0])[len("uint"):])
+    return int(field_width(m, f, SUITES[0])[len("uint") :])
 
 
 def extra_claims() -> list[Claim]:
     """Exact sizes from Sections 9.3, 12 and 13.1 that are not sizes of structures."""
     return [
-        ("12", r"is ([\d ]+) bytes, below ([\d ]+) bytes, the room for a UDP payload in the minimum IPv6 MTU of "
-               r"([\d ]+) bytes \(\[RFC8200\], Section 5\) less (\d+) bytes of IPv6 header and (\d+) bytes of UDP header, "
-               r"and below the ([\d ]+) bytes QUIC",
-         lambda m: (largest_data_packet(m), UDP_PAYLOAD_ROOM, IPV6_MINIMUM_MTU, IPV6_HEADER_LENGTH, UDP_HEADER_LENGTH,
-                    QUIC_MINIMUM_DATAGRAM)),
-        ("13.1", r"\| (\d) bytes \(([\d ]+)\) is less than the device keys alone of a full group state of ([\d ]+) members",
-         lambda m: (3, THREE_BYTE_MAXIMUM, m.named["max_members"])
-         if m.named["max_members"] * m.lengths["0x0002"]["Nkd"] > THREE_BYTE_MAXIMUM else (-1, -1, -1)),
-        ("13.1", r"a line index is (\d+) bytes against Nh = (\d+) bytes of a key reference; a set of lines is at most "
-                 r"([\d ]+) bytes",
-         lambda m: (m.size("LineIndex", "0x0001", {}) if m.decl("LineIndex").kind != "alias"
-                    else NUMBERS[m.decl("LineIndex").fields[0].type], m.lengths["0x0001"]["Nh"],
-                    m.bounds("LineSet", "0x0001")[1])),
-        ("13.1", r"a message other than a packet is at most 2\^32 \+ (\d+) bytes",
-         lambda m: (m.size("MessageHeader", "0x0001", {}) - 1,)),
-        ("13.1", r"one UDP datagram at the minimum IPv6 MTU with up to (\d+) bytes of extension headers",
-         lambda m: (UDP_PAYLOAD_ROOM - largest_data_packet(m),)),
-        ("12", r"IPv6 extension headers \(\[RFC8200\], Section 4\) take from the remaining (\d+) bytes",
-         lambda m: (UDP_PAYLOAD_ROOM - largest_data_packet(m),)),
-        ("9.3", r"pairs of (\d+)-byte pointers",
-         lambda m: (next(m.resolve_length(f.length or "", "0x0001") for f in m.decl("PacketHeader").fields
-                         if f.name == "key_pointer"),)),
+        (
+            "12",
+            (
+                r"is ([\d ]+) bytes, below ([\d ]+) bytes, the room for a UDP payload in the minimum IPv6 MTU of "
+                r"([\d ]+) bytes \(\[RFC8200\], Section 5\) less (\d+) bytes of IPv6 header "
+                r"and (\d+) bytes of UDP header, and below the ([\d ]+) bytes QUIC"
+            ),
+            lambda m: (
+                largest_data_packet(m),
+                UDP_PAYLOAD_ROOM,
+                IPV6_MINIMUM_MTU,
+                IPV6_HEADER_LENGTH,
+                UDP_HEADER_LENGTH,
+                QUIC_MINIMUM_DATAGRAM,
+            ),
+        ),
+        (
+            "13.1",
+            r"\| (\d) bytes \(([\d ]+)\) is less than the device keys alone of a full group state of ([\d ]+) members",
+            lambda m: (
+                (3, THREE_BYTE_MAXIMUM, m.named["max_members"])
+                if m.named["max_members"] * m.lengths["0x0002"]["Nkd"] > THREE_BYTE_MAXIMUM
+                else (-1, -1, -1)
+            ),
+        ),
+        (
+            "13.1",
+            (
+                r"a line index is (\d+) bytes against Nh = (\d+) bytes of a key reference; a set of lines is at most "
+                r"([\d ]+) bytes"
+            ),
+            lambda m: (
+                m.size("LineIndex", "0x0001", {})
+                if m.decl("LineIndex").kind != "alias"
+                else NUMBERS[m.decl("LineIndex").fields[0].type],
+                m.lengths["0x0001"]["Nh"],
+                m.bounds("LineSet", "0x0001")[1],
+            ),
+        ),
+        (
+            "13.1",
+            r"a message other than a packet is at most 2\^32 \+ (\d+) bytes",
+            lambda m: (m.size("MessageHeader", "0x0001", {}) - 1,),
+        ),
+        (
+            "13.1",
+            r"one UDP datagram at the minimum IPv6 MTU with up to (\d+) bytes of extension headers",
+            lambda m: (UDP_PAYLOAD_ROOM - largest_data_packet(m),),
+        ),
+        (
+            "12",
+            r"IPv6 extension headers \(\[RFC8200\], Section 4\) take from the remaining (\d+) bytes",
+            lambda m: (UDP_PAYLOAD_ROOM - largest_data_packet(m),),
+        ),
+        (
+            "9.3",
+            r"pairs of (\d+)-byte pointers",
+            lambda m: (
+                next(
+                    m.resolve_length(f.length or "", "0x0001")
+                    for f in m.decl("PacketHeader").fields
+                    if f.name == "key_pointer"
+                ),
+            ),
+        ),
     ]
 
 
-YEAR = 365.25 * 24 * 3600
+# Units of time and data for the approximate numbers the text states.
+SECONDS_PER_HOUR = 3_600
+SECONDS_PER_DAY = 86_400
+DAYS_PER_YEAR = 365.25
+YEAR = DAYS_PER_YEAR * SECONDS_PER_DAY
+BYTES_PER_TIB = 1_099_511_627_776  # 2^40
+BITS_PER_BYTE = 8
+# Rates and widths that the text of Section 13.1 and 9.3 takes as examples.
+GROUP_STATES_PER_DAY = 10
+TRANSFERS_PER_SECOND = 1000
+FAST_PACKETS_PER_SECOND = 10**9
+SLOW_PACKETS_PER_SECOND = 100_000
+SHORT_KEY_POINTER_BYTES = 4
+UINT16_BITS = 16
+UINT32_BITS = 32
 # Approximate numbers: (section, pattern, computed value). A stated "about X" agrees when X is the
 # computed value rounded or cut to the digits X is written with.
 Approx = tuple[str, str, Callable[[Model], float]]
@@ -1087,24 +1314,67 @@ Approx = tuple[str, str, Callable[[Model], float]]
 
 def approx_claims() -> list[Approx]:
     return [
-        ("9.3", r"for k = 65 535, about (\d+(?:\.\d+)? × 10\^-?\d+)", lambda m: m.named["max_members"] ** 2 / 2 / 2**64),
-        ("9.3", r"with 4 bytes it would be about (\d+(?:\.\d+)?)", lambda m: m.named["max_members"] ** 2 / 2 / 2**32),
-        ("13.1", r"one group state a second lasts about (\d+) years",
-         lambda m: 2 ** number_bits(m, "GroupState", "group_state_number") / YEAR),
-        ("13.1", r"2 bytes, at ten group states a day, about (\d+) years", lambda m: 2**16 / 10 / 365.25),
-        ("13.1", r"certifying once a second lasts about (\d+) years",
-         lambda m: 2 ** number_bits(m, "CertifiedGroupState", "host_number") / YEAR),
-        ("13.1", r"a new session every second lasts about (\d+) years",
-         lambda m: 2 ** number_bits(m, "SessionAnnouncement", "boot_count") / YEAR),
-        ("13.1", r"every 10 seconds, about (\d+) years",
-         lambda m: 10 * 2 ** number_bits(m, "SessionAnnouncement", "boot_count") / YEAR),
-        ("13.1", r"at 1000 transfers a second it lasts about (\d+(?:\.\d+)?) days",
-         lambda m: 2 ** number_bits(m, "DataPacketContent", "transfer_number") / 1000 / 86400),
-        ("13.1", r"packets of 1024 bytes carries up to (\d+) TiB",
-         lambda m: (2 ** number_bits(m, "DataPacketContent", "packet_number") - 1) * m.named["max_payload_length"] / 2**40),
-        ("13.1", r"at 10\^9 packets a second it lasts about (\d+) years",
-         lambda m: 2 ** number_bits(m, "PacketHeader", "sequence_number") / 1e9 / YEAR),
-        ("13.1", r"uint32 at 100 000 packets a second would end in about (\d+(?:\.\d+)?) hours", lambda m: 2**32 / 100000 / 3600),
+        (
+            "9.3",
+            r"for k = 65 535, about (\d+(?:\.\d+)? × 10\^-?\d+)",
+            lambda m: m.named["max_members"] ** 2 / 2 / 2 ** (BITS_PER_BYTE * m.lengths["0x0001"]["Nkp"]),
+        ),
+        (
+            "9.3",
+            r"with 4 bytes it would be about (\d+(?:\.\d+)?)",
+            lambda m: m.named["max_members"] ** 2 / 2 / 2 ** (BITS_PER_BYTE * SHORT_KEY_POINTER_BYTES),
+        ),
+        (
+            "13.1",
+            r"one group state a second lasts about (\d+) years",
+            lambda m: 2 ** number_bits(m, "GroupState", "group_state_number") / YEAR,
+        ),
+        (
+            "13.1",
+            r"2 bytes, at ten group states a day, about (\d+) years",
+            lambda m: 2**UINT16_BITS / GROUP_STATES_PER_DAY / DAYS_PER_YEAR,
+        ),
+        (
+            "13.1",
+            r"certifying once a second lasts about (\d+) years",
+            lambda m: 2 ** number_bits(m, "CertifiedGroupState", "host_number") / YEAR,
+        ),
+        (
+            "13.1",
+            r"a new session every second lasts about (\d+) years",
+            lambda m: 2 ** number_bits(m, "SessionAnnouncement", "boot_count") / YEAR,
+        ),
+        (
+            "13.1",
+            r"every 10 seconds, about (\d+) years",
+            lambda m: 10 * 2 ** number_bits(m, "SessionAnnouncement", "boot_count") / YEAR,
+        ),
+        (
+            "13.1",
+            r"at 1000 transfers a second it lasts about (\d+(?:\.\d+)?) days",
+            lambda m: (
+                2 ** number_bits(m, "DataPacketContent", "transfer_number") / TRANSFERS_PER_SECOND / SECONDS_PER_DAY
+            ),
+        ),
+        (
+            "13.1",
+            r"packets of 1024 bytes carries up to (\d+) TiB",
+            lambda m: (
+                (2 ** number_bits(m, "DataPacketContent", "packet_number") - 1)
+                * m.named["max_payload_length"]
+                / BYTES_PER_TIB
+            ),
+        ),
+        (
+            "13.1",
+            r"at 10\^9 packets a second it lasts about (\d+) years",
+            lambda m: 2 ** number_bits(m, "PacketHeader", "sequence_number") / FAST_PACKETS_PER_SECOND / YEAR,
+        ),
+        (
+            "13.1",
+            r"uint32 at 100 000 packets a second would end in about (\d+(?:\.\d+)?) hours",
+            lambda m: 2**UINT32_BITS / SLOW_PACKETS_PER_SECOND / SECONDS_PER_HOUR,
+        ),
     ]
 
 
@@ -1112,7 +1382,7 @@ def approx_agrees(stated: str, value: float) -> bool:
     m = re.fullmatch(r"([\d.]+) × 10\^(-?\d+)", stated)
     if m:
         mantissa, exponent = m.group(1), int(m.group(2))
-        value /= 10.0**exponent
+        value /= float(DECIMAL_BASE) ** exponent
         stated = mantissa
     decimals = len(stated.split(".")[1]) if "." in stated else 0
     scale = 10**decimals
@@ -1132,7 +1402,11 @@ def check_approx(model: Model, errors: list[str]) -> None:
 
 
 def largest_closure(m: Model) -> int:
-    return m.size("GroupClosure", "0x0002", {"GroupClosure.owner_key_updates": m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {})})
+    return m.size(
+        "GroupClosure",
+        "0x0002",
+        {"GroupClosure.owner_key_updates": m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {})},
+    )
 
 
 def check_text_sizes(model: Model, errors: list[str]) -> None:
@@ -1159,7 +1433,7 @@ def unchecked_sizes(model: Model) -> list[str]:
     out = []
     for m in re.finditer(r"\d[\d ]* bytes", flat):
         if not any(a <= m.start() < b for a, b in covered):
-            out.append(flat[max(0, m.start() - 50):m.end()])
+            out.append(flat[max(0, m.start() - CONTEXT_BEFORE_SIZE) : m.end()])
     return out
 
 
@@ -1168,8 +1442,8 @@ def range_cells(cell: str) -> tuple[int, int]:
     m = re.fullmatch(r"(0x[0-9A-Fa-f]+)(?:-(0x[0-9A-Fa-f]+))?", cell)
     if not m:
         raise FormatError(f"cannot read the value or range '{cell}'")
-    low = int(m.group(1), 16)
-    return low, int(m.group(2), 16) if m.group(2) else low
+    low = int(m.group(1), HEX_BASE)
+    return low, int(m.group(2), HEX_BASE) if m.group(2) else low
 
 
 # Registration status words of [RFC8126], Section 6, used in the value tables.
@@ -1193,11 +1467,11 @@ def check_value_table(name: str, decl: Decl, rows: list[list[str]], errors: list
             named[low] = row[1]
         else:
             ranges[(low, high)] = row[1]
-    full = set(range(0, decl.enum_max + 1))
+    full = set(range(decl.enum_max + 1))
     missing = full - set(covered)
     if missing:
         errors.append(f"{name}: values {min(missing):#x} to {max(missing):#x} are not listed")
-    values = dict((v, n) for n, v in named_values(decl))
+    values = {v: n for n, v in named_values(decl)}
     for v, n in values.items():
         if v not in named:
             errors.append(f"{name}: {decl.name} value {v:#x} ({n}) is not in the table")
@@ -1233,7 +1507,9 @@ def check_kind_comments(model: Model, errors: list[str]) -> None:
         for value in names:
             found = users.get((enum_name, value), [])
             if len(found) != 1:
-                errors.append(f"{enum_name} {value} is the kind of {len(found)} structures ({', '.join(found) or 'none'})")
+                errors.append(
+                    f"{enum_name} {value} is the kind of {len(found)} structures ({', '.join(found) or 'none'})"
+                )
         for (e, value), structs in users.items():
             if e == enum_name and value not in names:
                 errors.append(f"{', '.join(structs)}: kind {value} is not a value of {enum_name}")
@@ -1264,21 +1540,25 @@ def check_enums(model: Model, errors: list[str]) -> None:
         if named.count(n) != 1:
             errors.append(f"Section 9.4: packet kind {n} is named {named.count(n)} times in the table")
     # The registries of Section 16 cover each enumeration from 0 to its largest value.
-    for section, decl in (("16.1", kinds), ("16.2", packets), ("16.3", suites), ("16.4", protocols), ("16.6", exchanges)):
+    for section, decl in (
+        ("16.1", kinds),
+        ("16.2", packets),
+        ("16.3", suites),
+        ("16.4", protocols),
+        ("16.6", exchanges),
+    ):
         rows = doc.tables(section)[0]
         covered: set[int] = set()
         for row in rows:
             low, high = range_cells(row[0])
             covered |= set(range(low, high + 1))
-        if covered != set(range(0, decl.enum_max + 1)):
+        if covered != set(range(decl.enum_max + 1)):
             errors.append(f"Section {section}: the ranges do not cover 0 to {decl.enum_max:#x} exactly")
     # Section 13.1 counts the kinds in use.
     flat = " ".join(doc.section_text("13.1").split())
     m = re.search(r"\| (\d+) and (\d+) values used \|", flat)
     if not m or (int(m.group(1)), int(m.group(2))) != (len(kinds.values), len(packets.values)):
-        errors.append(
-            f"Section 13.1: the count of kinds in use is not {len(kinds.values)} and {len(packets.values)}"
-        )
+        errors.append(f"Section 13.1: the count of kinds in use is not {len(kinds.values)} and {len(packets.values)}")
 
 
 def check_versions(model: Model, errors: list[str]) -> None:
@@ -1296,14 +1576,17 @@ def check_versions(model: Model, errors: list[str]) -> None:
 def check_named_numbers(model: Model, errors: list[str]) -> None:
     """Each named number of Section 2.4 is used outside that section, by its name, and the sample
     sizes of this program reach the largest of them."""
-    for name, sample in (("max_members", LARGEST_GROUP), ("max_display_name_length", LARGEST_DISPLAY_NAME),
-                         ("max_path_hashes", max(PATH_LENGTHS))):
+    for name, sample in (
+        ("max_members", LARGEST_GROUP),
+        ("max_display_name_length", LARGEST_DISPLAY_NAME),
+        ("max_path_hashes", max(PATH_LENGTHS)),
+    ):
         if model.named.get(name) != sample:
             errors.append(f"Section 2.4: {name} is {model.named.get(name)}, but this program samples up to {sample}")
     lines = model.doc.text.splitlines()
     start = next(h.line for h in model.doc.headings if h.number == "2.4")
     end = next((h.line for h in model.doc.headings if h.line > start), len(lines))
-    rest = "\n".join(lines[: start - 1] + lines[end - 1:])
+    rest = "\n".join(lines[: start - 1] + lines[end - 1 :])
     for name in model.named:
         if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", rest):
             errors.append(f"Section 2.4: {name} is not used in the document")
@@ -1317,19 +1600,23 @@ def check_contents(model: Model, errors: list[str]) -> None:
         errors.append("the document has no Contents")
         return
     listed = []
-    for line in lines[lines.index("## Contents") + 1:]:
+    for line in lines[lines.index("## Contents") + 1 :]:
         if line.startswith("#"):
             break
         m = re.fullmatch(r"\s*- (.+)", line)
         if m:
-            listed.append(m.group(1).strip())
+            # A top-level entry escapes its number ("1\. Introduction") so that Markdown does not
+            # read it as an ordered list.
+            listed.append(re.sub(r"^(\d+)\\\.", r"\1.", m.group(1).strip()))
     headings = []
     for line in model.doc.text.splitlines():
         m = re.fullmatch(r"#{2,3} ((?:\d+(?:\.\d+)*\.|Appendix [A-Z]\.) .+)", line)
         if m and not re.match(r"[A-Z]\.\d", m.group(1)):
             headings.append(m.group(1).strip())
     if listed != headings:
-        for a, b in zip(listed + ["(none)"] * len(headings), headings + ["(none)"] * len(listed)):
+        padded_listed = listed + ["(none)"] * (len(headings) - len(listed))
+        padded_headings = headings + ["(none)"] * (len(listed) - len(headings))
+        for a, b in zip(padded_listed, padded_headings, strict=True):
             if a != b:
                 errors.append(f"Contents: lists '{a}' where the heading is '{b}'")
                 break
@@ -1344,14 +1631,14 @@ def check_section_refs(model: Model, errors: list[str]) -> None:
     known = {h.number for h in model.doc.headings}
     flat = " ".join(model.doc.text.split())
     for m in REF_RE.finditer(flat):
-        if EXTERNAL_BEFORE.search(flat[max(0, m.start() - 20):m.start()]):
+        if EXTERNAL_BEFORE.search(flat[max(0, m.start() - REFERENCE_LOOKBEHIND) : m.start()]):
             continue
-        for number in re.split(r", | and |-", m.group(2)):
-            number = number.strip().rstrip(".")
+        for part in re.split(r", | and |-", m.group(2)):
+            number = part.strip().rstrip(".")
             if not number or not re.match(r"^([A-Z](\.\d+)*|\d+(\.\d+)*)$", number):
                 continue
             if number not in known:
-                context = flat[max(0, m.start() - 40):m.end()]
+                context = flat[max(0, m.start() - REFERENCE_CONTEXT) : m.end()]
                 errors.append(f"reference to {m.group(1).rstrip('s')} {number}, which does not exist: '{context}'")
 
 
@@ -1361,7 +1648,20 @@ def check(text: str) -> tuple[Model | None, list[str]]:
         model = build_model(text)
     except FormatError as exc:
         return None, [str(exc)]
-    for step in (check_facts, check_types, check_width_tables, check_size_table, check_text_sizes, check_approx, check_datagram, check_enums, check_kind_comments, check_section_refs, check_named_numbers, check_contents):
+    for step in (
+        check_facts,
+        check_types,
+        check_width_tables,
+        check_size_table,
+        check_text_sizes,
+        check_approx,
+        check_datagram,
+        check_enums,
+        check_kind_comments,
+        check_section_refs,
+        check_named_numbers,
+        check_contents,
+    ):
         try:
             step(model, errors)
         except FormatError as exc:
@@ -1475,7 +1775,9 @@ def main(argv: list[str] | None = None) -> int:
             elif not args.schema.exists():
                 errors.append(f"{args.schema.name} is missing; run check_format.py --write")
             elif args.schema.read_text(encoding="utf-8") != schema:
-                errors.append(f"{args.schema.name} differs from the one built from format.md; run check_format.py --write")
+                errors.append(
+                    f"{args.schema.name} differs from the one built from format.md; run check_format.py --write"
+                )
     if errors:
         print("Format check failed:", file=sys.stderr)
         for e in errors:

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The rules of the repository, with one change for the files of this directory.
+extends: ../.markdownlint.yaml
+# The pull request template is the body of a pull request, which GitHub shows under the pull
+# request's own title, so it begins with a second-level heading.
+MD041: false

@@ -44,7 +44,7 @@ commands listed there. The reference implementation in Rust has no code yet.
 ## Repository layout
 
 | Path | Contents | License |
-|---|---|---|
+| --- | --- | --- |
 | `docs/spec/` | Goals, glossary and message format of the bus | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
 | `models/` | Formal models of the bus and of its keys and messages, and their checks | [MPL-2.0](LICENSE) |
 | `crates/` | Rust reference implementation (Cargo workspace), not yet written | [MPL-2.0](LICENSE) |

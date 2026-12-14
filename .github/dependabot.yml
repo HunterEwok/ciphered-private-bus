@@ -30,3 +30,23 @@ updates:
       timezone: "UTC"
     cooldown:
       default-days: 7
+
+  # The pinned linters of .github/lint; actionlint, editorconfig-checker and lychee are pinned
+  # by version in .github/scripts/install_lint_tools.sh, which Dependabot does not read.
+  - package-ecosystem: "pip"
+    directory: "/.github/lint"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      timezone: "UTC"
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: "npm"
+    directory: "/.github/lint"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      timezone: "UTC"
+    cooldown:
+      default-days: 7

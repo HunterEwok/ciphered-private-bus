@@ -32,6 +32,7 @@ README = REPO_ROOT / "README.md"
 ABOUT = REPO_ROOT / ".github" / "about.toml"
 REPOSITORY = "HunterEwok/ciphered-private-bus"
 API = "https://api.github.com"
+API_TIMEOUT_SECONDS = 30
 
 # GitHub's limits for the About settings: a description of 350 characters; topics of lowercase
 # letters, digits and hyphens, at most 50 characters each, at most 20 of them.
@@ -40,7 +41,7 @@ MAX_TOPICS = 20
 TOPIC_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,49}")
 
 LINK_RE = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
-TABLE_PATH_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|", re.M)
+TABLE_PATH_RE = re.compile(r"^\|\s*`([^`]+)`\s*\|", re.MULTILINE)
 CODE_PATH_RE = re.compile(r"`([A-Za-z0-9_.-]+/[A-Za-z0-9_./-]*)`")
 PUBLIC_TEXT = (".md", ".yml", ".yaml", ".toml", ".cff", ".rs")
 # Paths in code spans that are not paths of this repository.
@@ -49,7 +50,7 @@ OUTSIDE = {
     ".git/info/exclude",  # inside each clone's Git directory, never tracked
     "include/mbedtls/mbedtls_config.h",  # a file of Mbed TLS, cited in the message format
 }
-QUOTE_RE = re.compile(r"<!-- from (\S+): (.+?) -->\n(.*?)\n<!-- end -->", re.S)
+QUOTE_RE = re.compile(r"<!-- from (\S+): (.+?) -->\n(.*?)\n<!-- end -->", re.DOTALL)
 
 
 def is_external(target: str) -> bool:
@@ -87,7 +88,7 @@ def check_public_paths(root: Path, files: list[str], errors: list[str]) -> None:
 
 def section_text(markdown: str, heading: str) -> str | None:
     """The body of the section `## heading`, without source notes (paragraphs in italics)."""
-    m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", markdown, re.S | re.M)
+    m = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", markdown, re.DOTALL | re.MULTILINE)
     if not m:
         return None
     paragraphs = [p.strip() for p in m.group(1).strip().split("\n\n")]
@@ -113,7 +114,9 @@ def check_about(about: dict, errors: list[str]) -> None:
     if not description:
         errors.append(".github/about.toml has no description")
     if len(description) > MAX_DESCRIPTION_LENGTH:
-        errors.append(f".github/about.toml: the description is {len(description)} characters, above {MAX_DESCRIPTION_LENGTH}")
+        errors.append(
+            f".github/about.toml: the description is {len(description)} characters, above {MAX_DESCRIPTION_LENGTH}"
+        )
     if len(topics) > MAX_TOPICS:
         errors.append(f".github/about.toml: {len(topics)} topics, above {MAX_TOPICS}")
     for topic in topics:
@@ -124,11 +127,11 @@ def check_about(about: dict, errors: list[str]) -> None:
 
 
 def fetch_repository(repository: str, token: str | None) -> dict:
-    request = urllib.request.Request(f"{API}/repos/{repository}")
+    request = urllib.request.Request(f"{API}/repos/{repository}")  # noqa: S310 (fixed https URL)
     request.add_header("Accept", "application/vnd.github+json")
     if token:
         request.add_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 (fixed https URL)
+    with urllib.request.urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:  # noqa: S310 (fixed https URL)
         return json.load(response)
 
 

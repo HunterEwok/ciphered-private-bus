@@ -11,7 +11,7 @@ Ciphered Private Bus is maintained in the open without paid support.
 ## Where to go
 
 | You have | Go to |
-|---|---|
+| --- | --- |
 | A question, proposal, or protocol idea | An issue with the **Feature request** form |
 | A bug in the code or specification | An issue with the **Bug report** form |
 | A security vulnerability | A private report — never a public issue: see [SECURITY.md](SECURITY.md) |

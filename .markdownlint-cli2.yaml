@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Which files markdownlint-cli2 (https://github.com/DavidAnson/markdownlint-cli2) checks; the rules
+# are in .markdownlint.yaml.
+globs:
+  - "**/*.md"
+ignores:
+  # The model documents in models/ are kept unchanged while the models are being verified; they
+  # are checked again once that work ends.
+  - "models/**"
+  - "node_modules/**"
+  - "target/**"

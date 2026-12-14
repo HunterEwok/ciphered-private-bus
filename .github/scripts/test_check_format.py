@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import check_format as c  # noqa: E402
+import check_format as c
 
 MINI = """\
 ## 2. Notation
@@ -116,7 +116,9 @@ class Units(unittest.TestCase):
         self.assertFalse(c.approx_agrees("1.3 × 10^-10", 1.164e-10))
 
     def test_section_references(self):
-        found = [m.group(2) for m in c.REF_RE.finditer("see Section 4.3 and Section 4.4, Sections 9.6-9.8, Appendix A.1")]
+        found = [
+            m.group(2) for m in c.REF_RE.finditer("see Section 4.3 and Section 4.4, Sections 9.6-9.8, Appendix A.1")
+        ]
         self.assertEqual(found, ["4.3", "4.4", "9.6-9.8", "A.1"])
 
 
@@ -140,21 +142,27 @@ class Mini(unittest.TestCase):
         self.assertTrue(any("Unknown" in e for e in mini_errors(MINI.replace("Count count;", "Unknown count;"))))
 
     def test_duplicate_field(self):
-        self.assertTrue(any("two fields named a" in e for e in mini_errors(MINI.replace("uint8 a;", "uint8 a;\n    uint8 a;"))))
+        self.assertTrue(
+            any("two fields named a" in e for e in mini_errors(MINI.replace("uint8 a;", "uint8 a;\n    uint8 a;")))
+        )
 
     def test_defined_twice(self):
         with self.assertRaises(c.FormatError):
             c.build_model(MINI.replace("} ThingContent;", "} Count;"))
 
     def test_rest_not_last(self):
-        text = MINI.replace("    opaque rest[...];\n", "").replace("    uint8 a;\n", "    opaque rest[...];\n    uint8 a;\n")
+        text = MINI.replace("    opaque rest[...];\n", "").replace(
+            "    uint8 a;\n", "    opaque rest[...];\n    uint8 a;\n"
+        )
         self.assertTrue(mini_errors(text))
 
     def test_rest_not_opaque(self):
         self.assertTrue(mini_errors(MINI.replace("opaque rest[...];", "uint8 rest[...];")))
 
     def test_list_without_maximum(self):
-        self.assertTrue(any("named maximum" in e for e in mini_errors(MINI.replace("| `items` | 10 |", "| `other` | 10 |"))))
+        self.assertTrue(
+            any("named maximum" in e for e in mini_errors(MINI.replace("| `items` | 10 |", "| `other` | 10 |")))
+        )
 
     def test_unknown_length(self):
         errors: list[str] = []
@@ -172,30 +180,52 @@ class Mini(unittest.TestCase):
                 return str(exc)
 
         self.assertEqual(c.build_model(MINI).decl("Small").fields[0].ceiling, 255)
-        self.assertIn("bare number", error(MINI.replace("enum : uint8 { one(1), two(2) } Count;",
-                                                         "enum : uint8 { one(1), two(2), (255) } Count;")))
-        self.assertIn("without its width", error(MINI.replace("enum : uint8 { one(1), two(2) } Count;",
-                                                               "enum { one(1), two(2) } Count;")))
+        self.assertIn(
+            "bare number",
+            error(
+                MINI.replace("enum : uint8 { one(1), two(2) } Count;", "enum : uint8 { one(1), two(2), (255) } Count;")
+            ),
+        )
+        self.assertIn(
+            "without its width",
+            error(MINI.replace("enum : uint8 { one(1), two(2) } Count;", "enum { one(1), two(2) } Count;")),
+        )
         self.assertIn("does not fit", error(MINI.replace("two(2)", "two(256)")))
         self.assertIn("has no name", error(MINI.replace("key[Nk]", "key[32]")))
         self.assertIn("neither 2^k-1", error(MINI.replace("<1..max_small>", "<1..255>")))
         self.assertIn("longer than 64", error(MINI.replace("`max_small`", "`" + "m" * 65 + "`")))
-        self.assertIn("has no", error(MINI.replace("enum : uint8 { one(1), two(2) } Count;",
-                                                    "enum : uint8 { one(1), private_use_first(0xF0) } Count;")))
+        self.assertIn(
+            "has no",
+            error(
+                MINI.replace(
+                    "enum : uint8 { one(1), two(2) } Count;", "enum : uint8 { one(1), private_use_first(0xF0) } Count;"
+                )
+            ),
+        )
 
     def test_width_table(self):
-        self.assertTrue(any("`a` is uint16" in e for e in mini_errors(MINI.replace("| `a` | uint8 |", "| `a` | uint16 |"))))
-        self.assertTrue(any("`key`" in e for e in mini_errors(MINI.replace("| `key` | Nk bytes |", "| `key` | 32 bytes |"))))
-        self.assertTrue(any("not a field" in e for e in mini_errors(MINI.replace("| `a` | uint8 |", "| `b` | uint8 |"))))
+        self.assertTrue(
+            any("`a` is uint16" in e for e in mini_errors(MINI.replace("| `a` | uint8 |", "| `a` | uint16 |")))
+        )
+        self.assertTrue(
+            any("`key`" in e for e in mini_errors(MINI.replace("| `key` | Nk bytes |", "| `key` | 32 bytes |")))
+        )
+        self.assertTrue(
+            any("not a field" in e for e in mini_errors(MINI.replace("| `a` | uint8 |", "| `b` | uint8 |")))
+        )
 
     def test_width_table_owner(self):
         self.assertEqual(mini_errors(MINI.replace("| `a` | uint8 |", "| `a` of ThingContent | uint8 |")), [])
         self.assertTrue(mini_errors(MINI.replace("| `a` | uint8 |", "| `a` of Other | uint8 |")))
 
     def test_list_table(self):
-        self.assertTrue(any("uint8 length" in e for e in mini_errors(MINI.replace("| 10 | uint16 |", "| 10 | uint8 |"))))
+        self.assertTrue(
+            any("uint8 length" in e for e in mini_errors(MINI.replace("| 10 | uint16 |", "| 10 | uint8 |")))
+        )
         # 40 000 elements of 2 bytes do not fit a 2-byte length.
-        self.assertTrue(any("above the ceiling" in e for e in mini_errors(MINI.replace("| 10 | uint16 |", "| 40 000 | uint16 |"))))
+        self.assertTrue(
+            any("above the ceiling" in e for e in mini_errors(MINI.replace("| 10 | uint16 |", "| 40 000 | uint16 |")))
+        )
 
     def test_enum_width(self):
         with self.assertRaises(c.FormatError):
@@ -234,7 +264,7 @@ class Document(unittest.TestCase):
                 i = next(k for k, line in enumerate(lines) if line.startswith(f"| {label} |"))
                 changed = re.sub(r"(?<=\| )(\d+)", lambda m: str(int(m.group(1)) + 1), lines[i], count=1)
                 self.assertNotEqual(changed, lines[i])
-                self.assertTrue(self.new_errors("\n".join(lines[:i] + [changed] + lines[i + 1:])))
+                self.assertTrue(self.new_errors("\n".join([*lines[:i], changed, *lines[i + 1 :]])))
 
     def test_text_claims(self):
         original = c.text_claims, c.extra_claims
@@ -245,7 +275,7 @@ class Document(unittest.TestCase):
                     wrong = (section, pattern, lambda m, f=compute: tuple(v + 1 for v in f(m)))
                     claims = original[0]() + original[1]()
                     claims[index] = wrong
-                    c.text_claims, c.extra_claims = (lambda cl=claims: cl), (lambda: [])
+                    c.text_claims, c.extra_claims = (lambda cl=claims: cl), (list)
                     errors: list[str] = []
                     c.check_text_sizes(self.model, errors)
                     self.assertEqual(len(errors), 1)
@@ -274,9 +304,11 @@ class Document(unittest.TestCase):
             with self.subTest(section=section):
                 row = self.model.doc.tables(section)[0][1]  # the first assigned value
                 start = next(h.line for h in self.model.doc.headings if h.number == section)
-                i = next(k for k, line in enumerate(lines) if k >= start and line.startswith(f"| {row[0]} | {row[1]} |"))
+                i = next(
+                    k for k, line in enumerate(lines) if k >= start and line.startswith(f"| {row[0]} | {row[1]} |")
+                )
                 changed = lines[i].replace(f"| {row[1]} |", f"| {row[1]}_x |", 1)
-                self.assertTrue(self.new_errors("\n".join(lines[:i] + [changed] + lines[i + 1:])))
+                self.assertTrue(self.new_errors("\n".join([*lines[:i], changed, *lines[i + 1 :]])))
 
     def test_registry_values(self):
         lines = self.text.splitlines()
@@ -285,22 +317,30 @@ class Document(unittest.TestCase):
             "A.4": ("| 0x0001-0xEFFF | unassigned | |", "| 0x0001-0xEFFE | unassigned | |"),
             "A.6": ("| 0x01 | pair |", "| 0x01 | pairs |"),
             "A.7": ("| 1 | 0 | 1.0.0 |", "| 1 | 1 | 1.0.0 |"),
-            "16.6": ("| 0x01-0xFF | assigned only by this specification, with a new major version (Section 14) |",
-                     "| 0x02-0xFF | assigned only by this specification, with a new major version (Section 14) |"),
+            "16.6": (
+                "| 0x01-0xFF | assigned only by this specification, with a new major version (Section 14) |",
+                "| 0x02-0xFF | assigned only by this specification, with a new major version (Section 14) |",
+            ),
         }
         for section, (old, new) in cases.items():
             with self.subTest(section=section):
                 start = next(h.line for h in self.model.doc.headings if h.number == section)
                 i = next(k for k, line in enumerate(lines) if k >= start and line.startswith(old))
                 changed = lines[i].replace(old, new, 1)
-                self.assertTrue(self.new_errors("\n".join(lines[:i] + [changed] + lines[i + 1:])))
+                self.assertTrue(self.new_errors("\n".join([*lines[:i], changed, *lines[i + 1 :]])))
 
     def test_contents(self):
         self.assertTrue(self.new_errors(self.text.replace("  - 9.11. State Request Packet\n", "", 1)))
         self.assertTrue(self.new_errors(self.text.replace("### 9.12. Packets Without", "### 9.12. Packets Lacking", 1)))
-        self.assertTrue(self.new_errors(self.text.replace(
-            "## Appendix B. Correspondence with the Symbolic Model (informative)",
-            "## Appendix B. Correspondence with the Symbolic Model", 1)))
+        self.assertTrue(
+            self.new_errors(
+                self.text.replace(
+                    "## Appendix B. Correspondence with the Symbolic Model (informative)",
+                    "## Appendix B. Correspondence with the Symbolic Model",
+                    1,
+                )
+            )
+        )
 
     def test_kind_comments(self):
         self.assertTrue(self.new_errors(self.text.replace("/* kind = group_state */", "/* kind = no_such_kind */", 1)))

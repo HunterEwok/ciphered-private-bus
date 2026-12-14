@@ -16,14 +16,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import check_hygiene as h  # noqa: E402
+import check_hygiene as h
+
+# Lengths of the secret parts of two credential formats the hygiene check must catch: a GitHub
+# personal access token after "ghp_" and an AWS access key ID after "AKIA".
+GITHUB_TOKEN_BODY_LENGTH = 36
+AWS_KEY_ID_BODY_LENGTH = 16
 
 
-def setUpModule() -> None:  # noqa: N802 (unittest hook)
+def setUpModule() -> None:
     # The terminology checks run Vale; without it the tests cannot say anything.
     try:
         h.vale_executable()
-    except h.ValeUnavailable as exc:
+    except h.ValeUnavailableError as exc:
         raise RuntimeError(f"the hygiene tests need Vale: {exc}") from exc
 
 
@@ -81,8 +86,8 @@ class TextTests(unittest.TestCase):
     def test_secrets_and_paths_fail(self) -> None:
         for text in [
             "-----BEGIN PRIVATE KEY-----",
-            "ghp_" + "a" * 36,
-            "AKIA" + "A" * 16,
+            "ghp_" + "a" * GITHUB_TOKEN_BODY_LENGTH,
+            "AKIA" + "A" * AWS_KEY_ID_BODY_LENGTH,
             "see /home/alice/project/file.rs",
             "see /Users/alice/project",
             "C:\\Users\\alice\\project",
@@ -149,7 +154,14 @@ def branch_errors(branch: str) -> list[str]:
 
 class BranchTests(unittest.TestCase):
     def test_regular_branches_pass(self) -> None:
-        for branch in ["", "main", "chore/repo-hygiene", "feat/frame-codec", "fix/maintain-order", "dependabot/cargo/x-1.2"]:
+        for branch in [
+            "",
+            "main",
+            "chore/repo-hygiene",
+            "feat/frame-codec",
+            "fix/maintain-order",
+            "dependabot/cargo/x-1.2",
+        ]:
             self.assertEqual(branch_errors(branch), [], branch)
 
     def test_tool_branches_fail(self) -> None:
@@ -165,7 +177,7 @@ class BranchTests(unittest.TestCase):
             self.assertNotEqual(branch_errors(branch), [], branch)
 
     def test_push_checks_branch_name(self) -> None:
-        zero = "0" * 40
+        zero = "0" * h.GIT_SHA1_HEX_LENGTH
         errors: list[str] = []
         # Deleting a remote ref is always allowed; it is how a bad branch gets removed.
         h.check_push([f"(delete) {zero} refs/heads/codex/old {zero}"], errors)
@@ -193,7 +205,7 @@ swap:
   blue widgets?: endpoint   # sample entry
 """
 
-    def __enter__(self) -> "ExtraRules":
+    def __enter__(self) -> ExtraRules:
         self._tmp = tempfile.TemporaryDirectory()
         Path(self._tmp.name, "Terms.yml").write_text(self.TERMS, encoding="utf-8")
         self._saved = os.environ.get("HYGIENE_EXTRA_RULES")
@@ -340,7 +352,9 @@ class TerminologyTests(unittest.TestCase):
         if not terms.exists():
             self.skipTest("no established terms are listed yet")
         text = terms.read_text(encoding="utf-8")
-        entries = re.findall(r"(?m)^  (?!#)(\S.*?):[ \t]*(.*?)[ \t]*(?:#[ \t]*(.*?))?[ \t]*$", text.split("swap:", 1)[1])
+        entries = re.findall(
+            r"(?m)^  (?!#)(\S.*?):[ \t]*(.*?)[ \t]*(?:#[ \t]*(.*?))?[ \t]*$", text.split("swap:", 1)[1]
+        )
         self.assertNotEqual(entries, [])
         for name, term, source in entries:
             self.assertTrue(term, name)
@@ -353,6 +367,7 @@ class TerminologyTests(unittest.TestCase):
         self.assertGreaterEqual(tuple(int(x) for x in m.groups()), h.VALE_MIN_VERSION)
         workflow = (h.REPO_ROOT / ".github/workflows/hygiene.yml").read_text(encoding="utf-8")
         self.assertIn("sh .github/scripts/install_vale.sh", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

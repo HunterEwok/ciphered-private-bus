@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Words of the field that typos (https://github.com/crate-ci/typos) takes for misspellings. Each
+# entry names its source; add a word only with one.
+[default.extend-identifiers]
+# "Secure Hash Standard (SHS)", the title of FIPS 180-4.
+SHS = "SHS"
+# "CBOR Object Signing and Encryption (COSE)", the title of RFC 9052 and RFC 9053.
+COSE = "COSE"

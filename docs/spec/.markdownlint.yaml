@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The rules of the repository, with one change for the files of this directory.
+extends: ../../.markdownlint.yaml
+# The structures of format.md are written in the presentation language of RFC 8446, Section 3,
+# which has no language name for a fenced block.
+MD040: false

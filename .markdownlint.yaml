@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Markdown rules of the repository (https://github.com/DavidAnson/markdownlint). Every rule is on
+# except those below, each with its reason. A directory may add to them in a .markdownlint.yaml
+# of its own that extends this file.
+default: true
+# Line length carries no meaning in rendered Markdown. The goals and glossary keep one paragraph on
+# one line, and the tables of the specification are as wide as their rows; .editorconfig governs
+# the remaining whitespace.
+MD013: false
+# Stable anchors for sections that other documents link to (CONTRIBUTING.md, "code-style").
+MD033:
+  allowed_elements: [a]

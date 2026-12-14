@@ -44,6 +44,17 @@ The rest of this file records the conventions the maintainer follows.
 - Install [Vale](https://vale.sh), which the hygiene check runs for terminology: `brew install
   vale` on macOS, or `sh .github/scripts/install_vale.sh` with Go installed (CI uses the
   version pinned in that script).
+- Install the linters that the pre-commit hook and CI run (ShellCheck, Ruff, two rules of
+  wemake-python-styleguide, typos, markdownlint-cli2, actionlint, editorconfig-checker and
+  lychee) at the versions CI uses:
+
+  ```sh
+  sh .github/scripts/install_lint_tools.sh
+  ```
+
+  It needs Python 3, Node.js with npm, Go and Cargo, and links the tools into `~/.local/bin`.
+  `sh .github/scripts/lint.sh local` runs every check that needs no network, as the hook does;
+  `sh .github/scripts/lint.sh links` also checks the links over the network.
 - Before pushing, run:
 
   ```sh
@@ -54,6 +65,7 @@ The rest of this file records the conventions the maintainer follows.
   python3 -m unittest discover -s .github/scripts -p 'test_*.py'
   python3 .github/scripts/check_format.py
   python3 .github/scripts/check_front_page.py
+  sh .github/scripts/lint.sh local
   ```
 
 ## Conventions
@@ -101,3 +113,6 @@ The rest of this file records the conventions the maintainer follows.
   - **Meaningful names.** Functions, variables, types and files are named by what they are or
     do, in whole words of the field. A name is usually at most 64 characters; shorter is
     better while it stays clear.
+  - **Checked in Python.** Two rules of wemake-python-styleguide check the Python scripts
+    (`.flake8`): WPS432 for bare numbers and WPS118 for names longer than 64 characters. A test
+    may write the values it expects as they are.

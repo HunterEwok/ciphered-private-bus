@@ -18,23 +18,23 @@ Appendix B is informative.
 
 ## Contents
 
-- 1. Introduction
+- 1\. Introduction
   - 1.1. Requirements Language
   - 1.2. Terminology
   - 1.3. Overview
-- 2. Presentation Language
+- 2\. Presentation Language
   - 2.1. Byte Order
   - 2.2. Field Kinds
   - 2.3. What the Notation Does Not Have
   - 2.4. Named Numbers
-- 3. Message Framing
+- 3\. Message Framing
   - 3.1. Message Header
   - 3.2. Specification Version on the Wire
   - 3.3. Length and the Tail of a Later Minor Version
   - 3.4. Signatures
   - 3.5. Reading a Message
   - 3.6. Invariants
-- 4. Cipher Suites
+- 4\. Cipher Suites
   - 4.1. Values
   - 4.2. Lengths That a Cipher Suite Sets
   - 4.3. Suite 0x0001
@@ -42,8 +42,8 @@ Appendix B is informative.
   - 4.5. Use of the Algorithms
   - 4.6. Private-Use Suites
   - 4.7. Mandatory-to-Implement Cipher Suites
-- 5. Common Structures
-- 6. Group State Messages
+- 5\. Common Structures
+- 6\. Group State Messages
   - 6.1. Group State
   - 6.2. Group State Lines and Inclusion Proofs
   - 6.3. Display Names
@@ -51,18 +51,18 @@ Appendix B is informative.
   - 6.5. Owner Key Update
   - 6.6. Group Closure
   - 6.7. Certified Group State
-- 7. Session Messages
+- 7\. Session Messages
   - 7.1. Session Announcement
   - 7.2. Addressed Session Announcement
   - 7.3. Copied Key Evidence
   - 7.4. Host Line
-- 8. Bootstrapping Messages
+- 8\. Bootstrapping Messages
   - 8.1. Bootstrapping Codes
   - 8.2. New Device Announcement
   - 8.3. Bootstrap Host Announcement
   - 8.4. Bootstrap Device Announcement
   - 8.5. Admission Request
-- 9. Packets
+- 9\. Packets
   - 9.1. Packet Framing
   - 9.2. Sequence Number and Nonce
   - 9.3. Key Pointer
@@ -75,25 +75,25 @@ Appendix B is informative.
   - 9.10. Failed Authentication
   - 9.11. State Request Packet
   - 9.12. Packets Without a Number of Their Own
-- 10. Key Derivation
+- 10\. Key Derivation
   - 10.1. Expand with a Label
   - 10.2. Packet Keys
   - 10.3. Binder
   - 10.4. References
-- 11. Exchange with the Group Owner's Tool
+- 11\. Exchange with the Group Owner's Tool
   - 11.1. Recipient Key
   - 11.2. HPKE Identifiers
   - 11.3. Owner Request
   - 11.4. Host Response
-- 12. Transport Requirements
-- 13. Limits
+- 12\. Transport Requirements
+- 13\. Limits
   - 13.1. Widths and Their Reasons
   - 13.2. Numbers That Do Not Wrap
   - 13.3. Owner Key Updates: Memory and the Build Parameter
   - 13.4. Sizes
-- 14. Extensibility
-- 15. Security Considerations
-- 16. Registries
+- 14\. Extensibility
+- 15\. Security Considerations
+- 16\. Registries
   - 16.1. Message Kinds
   - 16.2. Packet Kinds
   - 16.3. Cipher Suites
@@ -101,7 +101,7 @@ Appendix B is informative.
   - 16.5. Labels
   - 16.6. Key Exchanges
   - 16.7. Specification Versions
-- 17. References
+- 17\. References
   - 17.1. Normative References
   - 17.2. Informative References
 - Appendix A. Values (normative)

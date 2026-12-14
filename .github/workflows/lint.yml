@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The linters of the repository, one job per tool, each with the tests of its configuration
+# (.github/scripts/test_lint.py). .github/scripts/install_lint_tools.sh installs the pinned
+# versions and .github/scripts/lint.sh runs them, as the pre-commit hook does. Links are checked
+# by links.yml. The jobs run on every pull request, without path filters, so that each of them
+# can be a required check.
+
+name: lint
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lint-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  shellcheck:
+    # ShellCheck: shell scripts and Git hooks
+    name: shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tool
+        run: |
+          sh .github/scripts/install_lint_tools.sh python
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py ShellCheckTest
+      - name: Check the repository
+        run: sh .github/scripts/lint.sh shellcheck
+
+  ruff:
+    # Ruff: Python lint and format
+    name: ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tool
+        run: |
+          sh .github/scripts/install_lint_tools.sh python
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py RuffTest
+      - name: Check the repository
+        run: sh .github/scripts/lint.sh ruff
+
+  wemake:
+    # wemake-python-styleguide: bare numbers and long names in Python
+    name: wemake
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tool
+        run: |
+          sh .github/scripts/install_lint_tools.sh python
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py WemakeTest
+      - name: Check the repository
+        run: sh .github/scripts/lint.sh wemake
+
+  typos:
+    # typos: misspellings
+    name: typos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tool
+        run: |
+          sh .github/scripts/install_lint_tools.sh python
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py TyposTest
+      - name: Check the repository
+        run: sh .github/scripts/lint.sh typos
+
+  markdownlint:
+    # markdownlint-cli2: Markdown style
+    name: markdownlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tool
+        run: |
+          sh .github/scripts/install_lint_tools.sh node
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py MarkdownlintTest
+      - name: Check the repository
+        run: sh .github/scripts/lint.sh markdownlint
+
+  actionlint:
+    # actionlint: GitHub Actions workflows
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tools
+        # ShellCheck and Pyflakes check the scripts of "run:" steps.
+        run: |
+          sh .github/scripts/install_lint_tools.sh go python
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py ActionlintTest
+      - name: Check the repository
+        run: sh .github/scripts/lint.sh actionlint
+
+  editorconfig:
+    # editorconfig-checker: the rules of .editorconfig
+    name: editorconfig
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned tool
+        run: |
+          sh .github/scripts/install_lint_tools.sh go
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Test the configuration
+        run: python3 .github/scripts/test_lint.py EditorconfigTest
+      - name: Check the repository
+        run: sh .github/scripts/lint.sh editorconfig

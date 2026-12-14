@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks the front page: the paths that public texts name exist, README.md quotes the goals
+# word for word, and the About settings on GitHub are those of .github/about.toml (read only).
+
+name: front-page
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: front-page-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  front-page:
+    name: front-page
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the front page checker
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_front_page.py'
+      - name: Check the front page and the About settings
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_front_page.py --remote

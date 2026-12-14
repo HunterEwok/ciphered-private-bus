@@ -48,5 +48,5 @@ If you distribute a fork or modified version of the code or specification:
    as the product or crate name, and does not imply endorsement or official status.
 2. You **must** clearly state that your version is a modified fork and link back to the
    upstream repository.
-3. If your changes alter the wire format, cryptography, access arbitration, or security
+3. If your changes alter the message format, cryptography, rights in the group, or security
    properties, you **must not** claim compatibility with Ciphered Private Bus.

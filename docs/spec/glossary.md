@@ -7,7 +7,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Application.** A program on a group member that uses the bus through the CPB logical device. (USB: approx. client software; D-Bus: application)
 - **Application protocol.** The rules by which applications read the payload of the packets of a transfer. The setup packet identifies the application protocol by a number. The bus does not interpret this number. (USB: approx. device class; D-Bus: approx. interface; RFC 791: approx. protocol)
 - **Attacker.** A party that acts against the group from outside or through devices in the group. The attacker can receive any packet on the network and can delete, modify, create, delay, and replay packets, including in another party's name. The attacker can control any number of devices in the group and send and receive packets on their behalf. The attacker cannot break the cryptography the bus uses. (Dolev and Yao, 1983: saboteur; RFC 3552: attacker; USB: none; D-Bus: approx. attacker)
-- **Boot count.** A number that a device increments each time it begins a session.
+- **Boot count.** A number that a device increases each time it begins a session. A device that sees its own key used with a higher boot count raises its own count to that one.
 - **Bootstrapping.** An exchange between a new device and the host, after which the device knows the group and the host knows the device.
 - **Bootstrapping code.** A one-time secret for one bootstrapping exchange, issued by the host or by the new device itself.
 - **Bus.** The CPB logical devices of the group members as described by the specification. The transport below them and the applications above them are outside the bus. (USB: bus; D-Bus: bus)
@@ -24,17 +24,17 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Group member.** A device named in the group state. (USB: approx. host and devices; D-Bus: approx. connection)
 - **Group owner.** The person who determines which devices belong to the group and what permissions they have. (USB: approx. End User; D-Bus: approx. system administrator)
 - **Group state.** The number, host, group members, and permissions that the group owner approves, and the suspensions that the host records in it. (USB: approx. result of bus enumeration; D-Bus: approx. ListNames and security policy)
-- **Host.** The group member that the group owner designates as host in the group state. It bootstraps new devices into the group, suspends group members, and informs group members of suspensions. A group has one host. (USB: host; D-Bus: approx. message bus)
+- **Host.** The group member that the group owner designates as host in the group state. It bootstraps new devices into the group and passes them to the group owner's tool, suspends group members, informs group members of suspensions, and brings group members of earlier epochs to the current one with the owner key update records it keeps. A group has one host. (USB: host; D-Bus: approx. message bus)
 - **Interface.** The input signals the CPB logical device accepts and the outputs it produces. Applications and transports interact with the bus only through the interface. All group members share the same interface. (USB: approx. USBDI; D-Bus: none)
-- **Owner key.** The key with which the group owner approves group states. A group member learns it during bootstrapping.
+- **Owner key.** The key with which the group owner approves group states. A device receives it when it enters the group: the host of the first group state receives it from the group owner when the group is created, any other device receives it during bootstrapping.
 - **Owner key update.** The group's transition to a new owner key, approved with both the old and new keys. It begins a new epoch. (RFC 4210: approx. root CA key update)
-- **Packet.** A unit of a transfer. The transfer and the packet's number within it identify the packet. It contains control information that the bus reads, the payload, and data for verification. (USB: packet; D-Bus: approx. message)
+- **Packet.** A unit exchanged between two sessions and sealed with their key. It holds control information that the bus reads, the content, and data for verification. The content is the payload of a transfer, a group state or bootstrapping. A packet of a transfer is identified by the transfer and the packet's number within it. (USB: packet; D-Bus: approx. message)
 - **Payload.** Application data inside a packet. (USB: data payload; D-Bus: message body)
 - **Permission.** A grant from the group owner that allows a group member to send transfers to a specific receiver. A permission is one-way. The host has permission to send to every group member. (USB: none; D-Bus: approx. security policy)
 - **Receiver.** The group member that the sender names in the transfer. (USB: approx. sink; D-Bus: approx. destination)
 - **Sender.** The group member that begins a transfer with a setup packet. (USB: approx. source; D-Bus: approx. sender)
-- **Session.** The operation of a group member from one startup or owner key update to the next.
-- **Session announcement.** A message from a group member about its new session.
+- **Session.** The operation of a device from one startup, owner key update or raise of its boot count to the next.
+- **Session announcement.** A message from a device about its new session.
 - **Session key pair.** A key pair that a device generates for one session and keeps only in volatile memory.
 - **Session lifetime.** The maximum duration of operation within a single session.
 - **Setup packet.** The first packet of a transfer, in which the sender tells the receiver the maximum transfer length in packets and the application protocol number. (USB: approx. Setup stage; TLS: approx. handshake)

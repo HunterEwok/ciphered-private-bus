@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Words of an earlier draft of the specification, which the goals and the glossary no longer
+# use. Public text names the parts of the bus in the terms of docs/spec/glossary.md.
+extends: existence
+message: "'%s' is a word of an earlier draft; name the part of the bus in the terms of docs/spec/glossary.md."
+link: https://github.com/HunterEwok/ciphered-private-bus/blob/main/CONTRIBUTING.md#terminology
+level: error
+ignorecase: true
+tokens:
+  - 'endpoint addressing'
+  - '(?:access )?arbitration'
+  - 'replay[- ]protect(?:ed|ion)'
+  - 'root (?:recovery|authority)'
+  - 'E2EE'
+  - 'uniform framing'
+  - 'command dispatch'
+  - 'frame header'

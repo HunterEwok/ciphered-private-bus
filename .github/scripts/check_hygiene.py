@@ -61,6 +61,11 @@ BLOCKED_EMAIL_RE = re.compile(
 
 # Allowed non-ASCII characters (standard typographic punctuation and math/symbols).
 ALLOWED_NON_ASCII = set("—–‘’“”•…·§©®™°±×÷≠≤≥→←↔⇒⇔")
+ASCII_MAX = 127
+# A git object name in SHA-1 form: 40 hexadecimal digits; all zeros stands for no object.
+GIT_SHA1_HEX_LENGTH = 40
+# How much of Vale's output an error message quotes.
+VALE_OUTPUT_EXCERPT = 200
 
 # Forbidden scripts (Cyrillic, CJK, Arabic, Hebrew, etc.).
 FORBIDDEN_SCRIPT_RE = re.compile(
@@ -80,14 +85,21 @@ _TOOL = (
 
 AI_TRACE_PATTERNS = [
     # Notices such as "Generated with [Tool](link)" or "Co-written by an AI".
-    (re.compile(rf"(?i)\b(?:generated|made|written|created|authored|assisted|produced|drafted)"
-                rf"\s+(?:by|with|using|via)\s+[\[(*_`\s]*{_TOOL}\b"), "AI generation notice"),
+    (
+        re.compile(
+            rf"(?i)\b(?:generated|made|written|created|authored|assisted|produced|drafted)"
+            rf"\s+(?:by|with|using|via)\s+[\[(*_`\s]*{_TOOL}\b"
+        ),
+        "AI generation notice",
+    ),
     (re.compile(r"(?i)\bai[- ](?:generated|assisted|written|authored|powered\s+coding)\b"), "AI generation notice"),
     (re.compile(r"(?i)\bas\s+an\s+ai\b"), "AI assistant phrasing"),
     # Product and vendor names.
     (re.compile(r"(?i)\b(?:claude|anthropic|chatgpt|openai|copilot|codex|antigravity)\b"), "AI tool or vendor name"),
-    (re.compile(r"(?i)\b(?:cursor|windsurf|devin|codeium|tabnine)\s+(?:ai|agent|ide|chat|composer|rules)\b"),
-     "AI tool name"),
+    (
+        re.compile(r"(?i)\b(?:cursor|windsurf|devin|codeium|tabnine)\s+(?:ai|agent|ide|chat|composer|rules)\b"),
+        "AI tool name",
+    ),
     (re.compile(r"(?i)\baider\.chat\b"), "AI tool name"),
     (re.compile(r"(?i)\b(?:llms?|large\s+language\s+models?|language\s+model)\b"), "language model reference"),
     # Model identifiers.
@@ -101,8 +113,10 @@ AI_TRACE_PATTERNS = [
     (re.compile(r"(?i)aistudio\.google\.com/"), "chat link"),
     (re.compile(r"(?i)conversation://"), "internal conversation URI"),
     # Trailers that tools append to commit messages.
-    (re.compile(r"(?im)^\s*(?:[a-z]+-session|ai-assisted|assisted-by|generated-by|co-developed-by)\s*:"),
-     "AI tool trailer"),
+    (
+        re.compile(r"(?im)^\s*(?:[a-z]+-session|ai-assisted|assisted-by|generated-by|co-developed-by)\s*:"),
+        "AI tool trailer",
+    ),
 ]
 
 SECRET_AND_PATH_PATTERNS = [
@@ -143,8 +157,7 @@ VALE_EXEMPT_PREFIXES = (".github/vale/",)
 # Oldest Vale that reads the rules; CI installs the version pinned in install_vale.sh.
 VALE_MIN_VERSION = (3, 0, 0)
 VALE_INSTALL_HINT = (
-    "install Vale: `brew install vale` on macOS, or `sh .github/scripts/install_vale.sh` "
-    "with Go installed"
+    "install Vale: `brew install vale` on macOS, or `sh .github/scripts/install_vale.sh` with Go installed"
 )
 
 
@@ -156,7 +169,7 @@ def check_text(label: str, text: str, errors: list[str], *, check_scripts: bool 
                 errors.append(f"{label}:{idx}: non-English script character {m.group(0)!r} found")
                 continue
             for ch in line:
-                if ord(ch) > 127 and ch not in ALLOWED_NON_ASCII:
+                if ord(ch) > ASCII_MAX and ch not in ALLOWED_NON_ASCII:
                     errors.append(f"{label}:{idx}: unexpected non-ASCII character {ch!r} (U+{ord(ch):04X})")
                     break
 
@@ -166,7 +179,7 @@ def check_text(label: str, text: str, errors: list[str], *, check_scripts: bool 
             errors.append(f"{label}: forbidden {desc}: {m.group(0)!r}")
 
 
-class ValeUnavailable(Exception):
+class ValeUnavailableError(Exception):
     """Vale is missing, too old, or failed to run."""
 
 
@@ -174,18 +187,19 @@ _vale_checked: list[str] = []
 
 
 def vale_executable() -> str:
-    """Returns the path of a usable Vale executable or raises ValeUnavailable."""
+    """Returns the path of a usable Vale executable or raises ValeUnavailableError."""
     if _vale_checked:
         return _vale_checked[0]
     exe = shutil.which(os.environ.get("VALE", "vale"))
     if not exe:
-        raise ValeUnavailable(f"Vale is not installed; {VALE_INSTALL_HINT}")
-    res = subprocess.run([exe, "--version"], capture_output=True, text=True)
+        raise ValeUnavailableError(f"Vale is not installed; {VALE_INSTALL_HINT}")
+    res = subprocess.run([exe, "--version"], capture_output=True, text=True, check=False)
     m = re.search(r"(\d+)\.(\d+)\.(\d+)", res.stdout)
     if not m or tuple(int(x) for x in m.groups()) < VALE_MIN_VERSION:
         found = res.stdout.strip() or res.stderr.strip()
-        raise ValeUnavailable(f"Vale {'.'.join(map(str, VALE_MIN_VERSION))} or later is needed, found {found!r}; "
-                              f"{VALE_INSTALL_HINT}")
+        raise ValeUnavailableError(
+            f"Vale {'.'.join(map(str, VALE_MIN_VERSION))} or later is needed, found {found!r}; {VALE_INSTALL_HINT}"
+        )
     _vale_checked.append(exe)
     return exe
 
@@ -203,7 +217,7 @@ def vale_config() -> str:
         return _vale_config[0]
     extra_dir = Path(extra).expanduser().resolve()
     if not extra_dir.is_dir():
-        raise ValeUnavailable(f"HYGIENE_EXTRA_RULES is not a directory: {extra}")
+        raise ValeUnavailableError(f"HYGIENE_EXTRA_RULES is not a directory: {extra}")
     styles = Path(tempfile.mkdtemp(prefix="hygiene-vale-"))
     atexit.register(shutil.rmtree, styles, True)
     (styles / "CPB").symlink_to(REPO_ROOT / ".github/vale/CPB", target_is_directory=True)
@@ -225,17 +239,20 @@ def run_vale(args: list[str], stdin: str | None = None) -> dict[str, list[dict]]
         input=stdin,
         capture_output=True,
         text=True,
+        check=False,
     )
     # Exit status 1 means alerts were found; anything else is a failure of Vale itself.
     if res.returncode not in (0, 1):
-        raise ValeUnavailable(f"Vale failed (exit status {res.returncode}): {res.stderr.strip() or res.stdout.strip()}")
+        raise ValeUnavailableError(
+            f"Vale failed (exit status {res.returncode}): {res.stderr.strip() or res.stdout.strip()}"
+        )
     try:
         return json.loads(res.stdout or "{}")
     except json.JSONDecodeError as exc:
-        raise ValeUnavailable(f"Vale output is not JSON ({exc}): {res.stdout[:200]!r}") from exc
+        raise ValeUnavailableError(f"Vale output is not JSON ({exc}): {res.stdout[:VALE_OUTPUT_EXCERPT]!r}") from exc
 
 
-def report_unavailable(label: str, exc: ValeUnavailable, errors: list[str]) -> None:
+def report_unavailable(label: str, exc: ValeUnavailableError, errors: list[str]) -> None:
     """Reports a missing or broken Vale once, not once per checked text."""
     message = f"terminology check: {exc}"
     if message not in errors:
@@ -253,7 +270,7 @@ def check_terms(label: str, text: str, errors: list[str]) -> None:
         return
     try:
         result = run_vale(["--ext=.txt"], stdin=text)
-    except ValeUnavailable as exc:
+    except ValeUnavailableError as exc:
         report_unavailable(label, exc, errors)
         return
     for alerts in result.values():
@@ -265,12 +282,12 @@ def check_terms_in_files(paths: list[str], errors: list[str]) -> None:
     if not paths:
         return
     try:
-        result = run_vale(["--"] + paths)
-    except ValeUnavailable as exc:
+        result = run_vale(["--", *paths])
+    except ValeUnavailableError as exc:
         report_unavailable("files", exc, errors)
         return
     for name, alerts in sorted(result.items()):
-        report_vale(normalize_path(os.path.relpath(name) if os.path.isabs(name) else name), alerts, errors)
+        report_vale(normalize_path(os.path.relpath(name) if Path(name).is_absolute() else name), alerts, errors)
 
 
 def words_of_name(name: str) -> str:
@@ -301,12 +318,14 @@ def check_branch(label: str, branch: str, errors: list[str]) -> None:
 
 
 def check_local_branch(errors: list[str]) -> None:
-    res = subprocess.run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True)
+    res = subprocess.run(
+        ["git", "symbolic-ref", "--quiet", "--short", "HEAD"], capture_output=True, text=True, check=False
+    )
     check_branch("current branch", res.stdout, errors)
 
 
 def normalize_path(rel: str) -> str:
-    return rel[2:] if rel.startswith("./") else rel
+    return rel.removeprefix("./")
 
 
 def check_paths(paths: list[str], errors: list[str]) -> None:
@@ -364,8 +383,8 @@ def check_commits(base: str, head: str, errors: list[str], *, strict: bool) -> N
         text=True,
         check=True,
     )
-    for record in res.stdout.split(sep):
-        record = record.strip("\n")
+    for raw_record in res.stdout.split(sep):
+        record = raw_record.strip("\n")
         if not record:
             continue
         parts = record.split(field_sep, 5)
@@ -382,21 +401,21 @@ def check_commits(base: str, head: str, errors: list[str], *, strict: bool) -> N
 
 
 def check_local_identity(errors: list[str]) -> None:
-    res = subprocess.run(["git", "var", "GIT_AUTHOR_IDENT"], capture_output=True, text=True)
+    res = subprocess.run(["git", "var", "GIT_AUTHOR_IDENT"], capture_output=True, text=True, check=False)
     m = re.match(r"(.*?)\s*<([^>]*)>", res.stdout)
     if m:
         check_identity("local git author", m.group(1), m.group(2), errors, strict=False)
 
 
 def local_identity_is_maintainer() -> bool:
-    res = subprocess.run(["git", "var", "GIT_AUTHOR_IDENT"], capture_output=True, text=True)
+    res = subprocess.run(["git", "var", "GIT_AUTHOR_IDENT"], capture_output=True, text=True, check=False)
     m = re.match(r".*?<([^>]*)>", res.stdout)
     return bool(m) and m.group(1).strip().lower() in MAINTAINER_EMAILS
 
 
 def check_push(lines: list[str], errors: list[str]) -> None:
     """Checks refs in the pre-push format: <local ref> <local sha> <remote ref> <remote sha>."""
-    zero = "0" * 40
+    zero = "0" * GIT_SHA1_HEX_LENGTH
     strict = local_identity_is_maintainer()
     for line in lines:
         parts = line.split()
@@ -406,7 +425,7 @@ def check_push(lines: list[str], errors: list[str]) -> None:
         if local_sha == zero:
             continue  # Deleting a remote ref
         if remote_ref.startswith("refs/heads/"):
-            check_branch("pushed branch", remote_ref[len("refs/heads/"):], errors)
+            check_branch("pushed branch", remote_ref[len("refs/heads/") :], errors)
         if remote_sha == zero:
             # New ref: check every commit that no remote-tracking branch has yet.
             res = subprocess.run(
@@ -425,7 +444,7 @@ def main(argv: list[str]) -> int:
 
     base = os.environ.get("BASE_SHA", "").strip()
     head = os.environ.get("HEAD_SHA", "").strip()
-    if base and head and base != "0" * 40:
+    if base and head and base != "0" * GIT_SHA1_HEX_LENGTH:
         check_commits(base, head, errors, strict=strict)
 
     pr_title = os.environ.get("PR_TITLE", "")

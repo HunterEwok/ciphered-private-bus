@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Lint and format rules for the Python scripts of the repository (https://docs.astral.sh/ruff/).
+line-length = 120
+target-version = "py312"
+# The model scripts in models/ are kept unchanged while the models are being verified; they are
+# checked again once that work ends.
+extend-exclude = ["models"]
+
+[lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # Pyflakes
+    "I",        # import order
+    "B",        # flake8-bugbear: likely bugs
+    "UP",       # pyupgrade: current syntax for the target version
+    "SIM",      # simpler forms
+    "C4",       # comprehensions
+    "N",        # PEP 8 naming
+    "RUF",      # Ruff's own rules
+    "PIE",      # unnecessary code
+    "S",        # flake8-bandit: security
+    "PLE",      # Pylint errors
+    "PLW",      # Pylint warnings
+    "PTH",      # pathlib instead of os.path
+    "FURB",     # refurb: modern idioms
+    "ISC",      # implicit string concatenation
+    "T10",      # debugger calls left in
+    "EXE",      # shebang and executable bit agree
+]
+
+# The scripts read and write the typography of the specification on purpose (the multiplication
+# sign of sizes, the en dash of ranges, typographic quotes allowed by the hygiene check).
+allowed-confusables = ["×", "–", "‘", "’"]
+
+[lint.per-file-ignores]
+# The check scripts run git and Vale, found on PATH, with arguments they build themselves; that is
+# their job (S603: subprocess call, S607: executable by name).
+".github/scripts/*.py" = ["S603", "S607"]

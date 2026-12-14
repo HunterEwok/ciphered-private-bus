@@ -31,7 +31,7 @@ jobs:
           sh .github/scripts/install_vale.sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Test the hygiene checker
-        run: python3 -m unittest discover -s .github/scripts
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_hygiene*.py'
       - name: Check repository, commit, and PR hygiene
         env:
           # Only the maintainer's own pull requests are limited to the maintainer's identities;

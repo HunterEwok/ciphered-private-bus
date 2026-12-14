@@ -1,5 +1,10 @@
 root = true
 
+# editorconfig-checker (.editorconfig-checker.json) checks these rules in CI, except the indent
+# size: Ruff format and rustfmt check the indentation of code, and text in Markdown and in
+# docstrings aligns with its content. It skips the license texts, which are kept exactly as
+# published, and models/, which is kept unchanged while the models are being verified.
+
 [*]
 charset = utf-8
 end_of_line = lf
@@ -21,3 +26,9 @@ indent_style = tab
 
 [*.md]
 trim_trailing_whitespace = false
+# List items and the structures in code blocks align with their text, not with a fixed step.
+indent_size = unset
+
+[*.py]
+# PEP 8, "Indentation".
+indent_size = 4

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Links in the public texts, checked by lychee (https://lychee.cli.rs) on every pull request and
+# once a week (.github/workflows/links.yml), and without the network by the pre-commit hook.
+
+# Keep results for a day, so that repeated runs on one machine ask each site once a day.
+cache = true
+max_cache_age = "1d"
+# Ask each host at most twice at a time and at most once a second, so that sites such as
+# rfc-editor.org and doi.org do not refuse the runner.
+host_concurrency = 2
+host_request_interval = "1s"
+max_retries = 3
+# Check the anchor of a link to a section, not only the page.
+include_fragments = "anchor-only"
+require_https = true
+
+exclude = [
+  # Opening a security advisory needs a signed-in user; the page answers anyone else with an error.
+  'github\.com/HunterEwok/ciphered-private-bus/security/advisories/new$',
+]
+exclude_path = [
+  # The model documents in models/ are kept unchanged while the models are being verified; they
+  # are checked again once that work ends.
+  '^models/',
+  '^target/',
+]

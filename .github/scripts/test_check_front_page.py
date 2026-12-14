@@ -1,0 +1,115 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Tests for check_front_page.py: for every check, a front page it accepts and one it rejects.
+
+Run: python3 -m unittest discover -s .github/scripts -p 'test_check_front_page.py'
+"""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_front_page as f
+
+GOALS = """# Goals
+
+## Purpose
+
+The bus connects devices.
+
+It trusts nobody.
+
+*USB 2.0: 1.1.*
+
+## Next
+
+Other text.
+"""
+
+README = """# Project
+
+<!-- from docs/goals.md: Purpose -->
+The bus connects devices.
+
+It trusts nobody.
+<!-- end -->
+
+See [the goals](docs/goals.md) and [the web](https://example.org/x).
+
+| Path | Contents |
+|---|---|
+| `docs/` | Documents |
+"""
+
+ABOUT = 'description = "A bus."\ntopics = ["bus", "formal-verification"]\n'
+
+
+class FrontPage(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "docs").mkdir()
+        (self.root / ".github").mkdir()
+        (self.root / "docs" / "goals.md").write_text(GOALS, encoding="utf-8")
+        self.write(README, ABOUT)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def write(self, readme: str, about: str) -> None:
+        (self.root / "README.md").write_text(readme, encoding="utf-8")
+        (self.root / ".github" / "about.toml").write_text(about, encoding="utf-8")
+
+    def errors(self, readme: str = README, about: str = ABOUT, remote: dict | None = None) -> list[str]:
+        self.write(readme, about)
+        return f.check(self.root, remote, files=["README.md", "docs/goals.md"])
+
+    def test_front_page_passes(self):
+        self.assertEqual(self.errors(), [])
+
+    def test_missing_path(self):
+        self.assertTrue(self.errors(README.replace("| `docs/` |", "| `testdata/` |")))
+        self.assertTrue(self.errors(README.replace("(docs/goals.md)", "(docs/none.md)")))
+
+    def test_public_paths(self):
+        (self.root / "docs" / "goals.md").write_text(GOALS + "\nVectors are in `testdata/v1.json`.\n", encoding="utf-8")
+        self.assertTrue(any("testdata/v1.json" in e for e in self.errors()))
+        (self.root / "docs" / "goals.md").write_text(GOALS + "\nSee [the readme](../README.md).\n", encoding="utf-8")
+        self.assertEqual(self.errors(), [])
+
+    def test_quote_differs(self):
+        self.assertTrue(self.errors(README.replace("It trusts nobody.", "It trusts everybody.")))
+        self.assertTrue(self.errors(README.replace("docs/goals.md: Purpose", "docs/goals.md: Purposes")))
+
+    def test_about(self):
+        self.assertTrue(self.errors(about='description = ""\ntopics = []\n'))
+        self.assertTrue(self.errors(about=f'description = "{"x" * (f.MAX_DESCRIPTION_LENGTH + 1)}"\ntopics = []\n'))
+        self.assertTrue(self.errors(about='description = "A bus."\ntopics = ["Bus"]\n'))
+        self.assertTrue(self.errors(about='description = "A bus."\ntopics = ["bus", "bus"]\n'))
+
+    def test_about_limits(self):
+        def about(description: str, topics: list[str]) -> str:
+            listed = ", ".join(f'"{topic}"' for topic in topics)
+            return f'description = "{description}"\ntopics = [{listed}]\n'
+
+        topics = [f"topic-{number}" for number in range(f.MAX_TOPICS)]
+        self.assertEqual(self.errors(about=about("x" * f.MAX_DESCRIPTION_LENGTH, topics)), [])
+        self.assertTrue(self.errors(about=about("A bus.", [*topics, "one-more"])))
+        self.assertTrue(self.errors(about=about("A bus.", ["x" * 51])))
+
+    def test_remote(self):
+        shown = {"description": "A bus.", "topics": ["formal-verification", "bus"]}
+        self.assertEqual(self.errors(remote=shown), [])
+        self.assertTrue(self.errors(remote={**shown, "description": "Another bus."}))
+        self.assertTrue(self.errors(remote={**shown, "topics": ["bus"]}))
+
+    def test_repository_front_page(self):
+        self.assertEqual(f.check(), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

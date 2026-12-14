@@ -20,9 +20,9 @@ MINI = """\
 ## 2. Notation
 
 ```
-opaque Small<1..255>;
+opaque Small<1..max_small>;
 
-enum { one(1), two(2), (255) } Count;
+enum : uint8 { one(1), two(2) } Count;
 
 struct {
     uint8 a;
@@ -33,6 +33,12 @@ struct {
     opaque rest[...];
 } ThingContent;
 ```
+
+### 2.4. Named Numbers
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `max_small` | 255 | the longest small string |
 
 ### 4.2. Lengths
 
@@ -158,6 +164,25 @@ class Mini(unittest.TestCase):
             errors = [str(exc)]
         self.assertTrue(any("Nq" in e for e in errors))
 
+    def test_named_numbers(self):
+        def error(text: str) -> str:
+            try:
+                return " ".join(mini_errors(text))
+            except c.FormatError as exc:
+                return str(exc)
+
+        self.assertEqual(c.build_model(MINI).decl("Small").fields[0].ceiling, 255)
+        self.assertIn("bare number", error(MINI.replace("enum : uint8 { one(1), two(2) } Count;",
+                                                         "enum : uint8 { one(1), two(2), (255) } Count;")))
+        self.assertIn("without its width", error(MINI.replace("enum : uint8 { one(1), two(2) } Count;",
+                                                               "enum { one(1), two(2) } Count;")))
+        self.assertIn("does not fit", error(MINI.replace("two(2)", "two(256)")))
+        self.assertIn("has no name", error(MINI.replace("key[Nk]", "key[32]")))
+        self.assertIn("neither 2^k-1", error(MINI.replace("<1..max_small>", "<1..255>")))
+        self.assertIn("longer than 64", error(MINI.replace("`max_small`", "`" + "m" * 65 + "`")))
+        self.assertIn("has no", error(MINI.replace("enum : uint8 { one(1), two(2) } Count;",
+                                                    "enum : uint8 { one(1), private_use_first(0xF0) } Count;")))
+
     def test_width_table(self):
         self.assertTrue(any("`a` is uint16" in e for e in mini_errors(MINI.replace("| `a` | uint8 |", "| `a` | uint16 |"))))
         self.assertTrue(any("`key`" in e for e in mini_errors(MINI.replace("| `key` | Nk bytes |", "| `key` | 32 bytes |"))))
@@ -174,7 +199,7 @@ class Mini(unittest.TestCase):
 
     def test_enum_width(self):
         with self.assertRaises(c.FormatError):
-            c.build_model(MINI.replace("(255) } Count", "(127) } Count"))
+            c.build_model(MINI.replace("enum : uint8 {", "enum : uint12 {"))
 
 
 @unittest.skipUnless(c.DOC.exists(), "docs/spec/format.md is not present")
@@ -252,6 +277,30 @@ class Document(unittest.TestCase):
                 i = next(k for k, line in enumerate(lines) if k >= start and line.startswith(f"| {row[0]} | {row[1]} |"))
                 changed = lines[i].replace(f"| {row[1]} |", f"| {row[1]}_x |", 1)
                 self.assertTrue(self.new_errors("\n".join(lines[:i] + [changed] + lines[i + 1:])))
+
+    def test_registry_values(self):
+        lines = self.text.splitlines()
+        cases = {
+            "A.3": ("| 0x0001 | cpb_p256_chacha20poly1305_sha256 |", "| 0x0001 | cpb_p256_x |"),
+            "A.4": ("| 0x0001-0xEFFF | unassigned | |", "| 0x0001-0xEFFE | unassigned | |"),
+            "A.6": ("| 0x01 | pair |", "| 0x01 | pairs |"),
+            "A.7": ("| 1 | 0 | 1.0.0 |", "| 1 | 1 | 1.0.0 |"),
+            "16.6": ("| 0x01-0xFF | assigned only by this specification, with a new major version (Section 14) |",
+                     "| 0x02-0xFF | assigned only by this specification, with a new major version (Section 14) |"),
+        }
+        for section, (old, new) in cases.items():
+            with self.subTest(section=section):
+                start = next(h.line for h in self.model.doc.headings if h.number == section)
+                i = next(k for k, line in enumerate(lines) if k >= start and line.startswith(old))
+                changed = lines[i].replace(old, new, 1)
+                self.assertTrue(self.new_errors("\n".join(lines[:i] + [changed] + lines[i + 1:])))
+
+    def test_contents(self):
+        self.assertTrue(self.new_errors(self.text.replace("  - 9.11. State Request Packet\n", "", 1)))
+        self.assertTrue(self.new_errors(self.text.replace("### 9.12. Packets Without", "### 9.12. Packets Lacking", 1)))
+        self.assertTrue(self.new_errors(self.text.replace(
+            "## Appendix B. Correspondence with the Symbolic Model (informative)",
+            "## Appendix B. Correspondence with the Symbolic Model", 1)))
 
     def test_kind_comments(self):
         self.assertTrue(self.new_errors(self.text.replace("/* kind = group_state */", "/* kind = no_such_kind */", 1)))

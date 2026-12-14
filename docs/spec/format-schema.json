@@ -1,6 +1,19 @@
 {
   "description": "The structures of the message format of Ciphered Private Bus, built from docs/spec/format.md by .github/scripts/check_format.py. Where this file and format.md differ, format.md is right.",
   "specification_version": "1.0.0",
+  "named_numbers": {
+    "Nsalt": 32,
+    "Ncode": 32,
+    "Nkp": 8,
+    "max_members": 65535,
+    "max_epoch": 65535,
+    "closure_state_number": 4294967295,
+    "max_line_list_entries": 4096,
+    "max_path_hashes": 16,
+    "max_display_name_length": 255,
+    "max_payload_length": 1024,
+    "default_kept_owner_key_updates": 255
+  },
   "cipher_suites": {
     "0x0001": {
       "Nkd": 65,
@@ -13,7 +26,8 @@
       "Nh": 32,
       "Nk": 32,
       "Nn": 12,
-      "Nt": 16
+      "Nt": 16,
+      "Nr": 32
     },
     "0x0002": {
       "Nkd": 1312,
@@ -26,7 +40,8 @@
       "Nh": 32,
       "Nk": 32,
       "Nn": 12,
-      "Nt": 16
+      "Nt": 16,
+      "Nr": 32
     }
   },
   "types": [
@@ -123,6 +138,10 @@
         {
           "name": "owner_request_authorization",
           "value": 22
+        },
+        {
+          "name": "host_line",
+          "value": 23
         }
       ],
       "size": {
@@ -223,6 +242,14 @@
         {
           "name": "cpb_mldsa44_slhdsa192s_xwing_chacha20poly1305_sha256",
           "value": 2
+        },
+        {
+          "name": "private_use_first",
+          "value": 61440
+        },
+        {
+          "name": "private_use_last",
+          "value": 65535
         }
       ],
       "size": {
@@ -410,7 +437,16 @@
       "kind": "enum",
       "section": "5",
       "width": 2,
-      "values": [],
+      "values": [
+        {
+          "name": "private_use_first",
+          "value": 61440
+        },
+        {
+          "name": "private_use_last",
+          "value": 65535
+        }
+      ],
       "size": {
         "0x0001": {
           "min": 2,
@@ -419,6 +455,31 @@
         "0x0002": {
           "min": 2,
           "max": 2
+        }
+      }
+    },
+    {
+      "name": "TreeHash",
+      "kind": "alias",
+      "section": "5",
+      "of": {
+        "name": "TreeHash",
+        "type": "opaque",
+        "kind": "bytes",
+        "length": "Nh",
+        "length_in_suite": {
+          "0x0001": 32,
+          "0x0002": 32
+        }
+      },
+      "size": {
+        "0x0001": {
+          "min": 32,
+          "max": 32
+        },
+        "0x0002": {
+          "min": 32,
+          "max": 32
         }
       }
     },
@@ -554,15 +615,14 @@
         },
         {
           "name": "path",
-          "type": "opaque",
+          "type": "TreeHash",
           "kind": "list",
           "floor": 0,
           "ceiling": 65535,
           "length_width": 2,
           "maximum": {
             "elements": 16
-          },
-          "element_length": "Nh"
+          }
         }
       ],
       "size": {
@@ -617,7 +677,11 @@
           "name": "salt",
           "type": "opaque",
           "kind": "bytes",
-          "length": 32
+          "length": "Nsalt",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
         },
         {
           "name": "group_display_name",
@@ -1004,6 +1068,12 @@
           "kind": "struct"
         },
         {
+          "name": "epoch",
+          "type": "uint16",
+          "kind": "number",
+          "width": 2
+        },
+        {
           "name": "device",
           "type": "KeyRef",
           "alias": true,
@@ -1038,12 +1108,12 @@
       ],
       "size": {
         "0x0001": {
-          "min": 172,
-          "max": 172
+          "min": 174,
+          "max": 174
         },
         "0x0002": {
-          "min": 3679,
-          "max": 3679
+          "min": 3681,
+          "max": 3681
         }
       }
     },
@@ -1056,6 +1126,12 @@
           "name": "header",
           "type": "MessageHeader",
           "kind": "struct"
+        },
+        {
+          "name": "epoch",
+          "type": "uint16",
+          "kind": "number",
+          "width": 2
         },
         {
           "name": "device",
@@ -1114,12 +1190,12 @@
       ],
       "size": {
         "0x0001": {
-          "min": 301,
-          "max": 301
+          "min": 303,
+          "max": 303
         },
         "0x0002": {
-          "min": 4863,
-          "max": 4863
+          "min": 4865,
+          "max": 4865
         }
       }
     },
@@ -1128,12 +1204,6 @@
       "kind": "struct",
       "section": "7.3",
       "fields": [
-        {
-          "name": "cipher_suite",
-          "type": "CipherSuite",
-          "kind": "enum",
-          "width": 2
-        },
         {
           "name": "group",
           "type": "Group",
@@ -1205,6 +1275,49 @@
       }
     },
     {
+      "name": "HostLine",
+      "kind": "struct",
+      "section": "7.4",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "owner_key_updates",
+          "type": "OwnerKeyUpdate",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 4294967295,
+          "length_width": 4,
+          "maximum": {
+            "elements": 65535
+          }
+        },
+        {
+          "name": "group_state",
+          "type": "GroupState",
+          "kind": "struct"
+        },
+        {
+          "name": "host_line",
+          "type": "ProvenLine",
+          "kind": "struct"
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 300,
+          "max": 27140494
+        },
+        "0x0002": {
+          "min": 17690,
+          "max": 2140792704
+        }
+      }
+    },
+    {
       "name": "BootstrappingCode",
       "kind": "struct",
       "section": "8.1",
@@ -1218,7 +1331,11 @@
           "name": "code_secret",
           "type": "opaque",
           "kind": "bytes",
-          "length": 32
+          "length": "Ncode",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
         },
         {
           "name": "cipher_suite",
@@ -1263,7 +1380,11 @@
           "name": "code_secret",
           "type": "opaque",
           "kind": "bytes",
-          "length": 32
+          "length": "Ncode",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
         },
         {
           "name": "cipher_suite",
@@ -1314,7 +1435,11 @@
           "name": "code_secret",
           "type": "opaque",
           "kind": "bytes",
-          "length": 32
+          "length": "Ncode",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
         },
         {
           "name": "new_device",
@@ -1768,7 +1893,11 @@
           "name": "key_pointer",
           "type": "opaque",
           "kind": "bytes",
-          "length": 8
+          "length": "Nkp",
+          "length_in_suite": {
+            "0x0001": 8,
+            "0x0002": 8
+          }
         },
         {
           "name": "sequence_number",
@@ -1848,6 +1977,10 @@
         {
           "name": "update_unavailable",
           "value": 7
+        },
+        {
+          "name": "state_request",
+          "value": 8
         }
       ],
       "size": {
@@ -1972,12 +2105,6 @@
           "width": 1
         },
         {
-          "name": "group_state_number",
-          "type": "uint32",
-          "kind": "number",
-          "width": 4
-        },
-        {
           "name": "certified_group_state",
           "type": "CertifiedGroupState",
           "kind": "struct"
@@ -1985,12 +2112,12 @@
       ],
       "size": {
         "0x0001": {
-          "min": 163,
-          "max": 53353845
+          "min": 159,
+          "max": 53353841
         },
         "0x0002": {
-          "min": 2502,
-          "max": 730791479
+          "min": 2498,
+          "max": 730791475
         }
       }
     },
@@ -2147,6 +2274,35 @@
         "0x0002": {
           "min": 3,
           "max": 257
+        }
+      }
+    },
+    {
+      "name": "StateRequestPacketContent",
+      "kind": "struct",
+      "section": "9.11",
+      "fields": [
+        {
+          "name": "packet_kind",
+          "type": "PacketKind",
+          "kind": "enum",
+          "width": 1
+        },
+        {
+          "name": "group_state_number",
+          "type": "uint32",
+          "kind": "number",
+          "width": 4
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 5,
+          "max": 5
+        },
+        "0x0002": {
+          "min": 5,
+          "max": 5
         }
       }
     },
@@ -2477,10 +2633,7 @@
           "kind": "list",
           "floor": 0,
           "ceiling": 4294967295,
-          "length_width": 4,
-          "maximum": {
-            "bytes": 4294967295
-          }
+          "length_width": 4
         }
       ],
       "size": {
@@ -2572,7 +2725,11 @@
           "name": "response_nonce",
           "type": "opaque",
           "kind": "bytes",
-          "length": 32
+          "length": "Nr",
+          "length_in_suite": {
+            "0x0001": 32,
+            "0x0002": 32
+          }
         },
         {
           "name": "ciphertext",

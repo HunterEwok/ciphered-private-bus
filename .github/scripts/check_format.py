@@ -163,10 +163,13 @@ class Decl:
     fields: list[Field] = field(default_factory=list)  # struct; alias has one field
     values: list[tuple[str, int]] = field(default_factory=list)  # enum
     enum_max: int = 0
+    enum_bytes: int = 0
 
 
-def parse_number(text: str) -> int:
+def parse_number(text: str, named: dict[str, int] | None = None) -> int:
     text = text.strip().replace(" ", "")
+    if named and text in named:
+        return named[text]
     m = re.fullmatch(r"2\^(\d+)(?:-(\d+))?", text)
     if m:
         return 2 ** int(m.group(1)) - int(m.group(2) or 0)
@@ -179,7 +182,19 @@ FIELD_RE = re.compile(
 )
 
 
-def parse_field(text: str, comment: str, where: str) -> Field:
+def parse_bound(text: str, named: dict[str, int], where: str, ceiling: bool) -> int:
+    """A list floor or ceiling: a ceiling is the largest value of a width (2^k-1) or a named
+    number (Section 2.2); a floor is a small number or a named number."""
+    t = text.strip()
+    if t in named:
+        return named[t]
+    if ceiling and not re.fullmatch(r"2\^\d+-1", t):
+        raise FormatError(f"{where}: the ceiling {t} is neither 2^k-1 nor a named number (Sections 2.2 and 2.4)")
+    return parse_number(t)
+
+
+def parse_field(text: str, comment: str, where: str, named: dict[str, int] | None = None) -> Field:
+    named = named or {}
     m = FIELD_RE.match(text)
     if not m:
         raise FormatError(f"{where}: cannot read the field '{text}'")
@@ -187,14 +202,16 @@ def parse_field(text: str, comment: str, where: str) -> Field:
         fixed = m.group("fixed").strip()
         if fixed == "...":
             return Field(m.group("type"), m.group("name"), "rest", comment=comment)
+        if re.fullmatch(r"\d+", fixed):
+            raise FormatError(f"{where}: the length {fixed} of {m.group('name')} has no name (Section 2.4)")
         return Field(m.group("type"), m.group("name"), "fixed", length=fixed, comment=comment)
     if m.group("floor") is not None:
         return Field(
             m.group("type"),
             m.group("name"),
             "list",
-            floor=parse_number(m.group("floor")),
-            ceiling=parse_number(m.group("ceiling")),
+            floor=parse_bound(m.group("floor"), named, where, ceiling=False),
+            ceiling=parse_bound(m.group("ceiling"), named, where, ceiling=True),
             comment=comment,
         )
     return Field(m.group("type"), m.group("name"), "single", comment=comment)
@@ -226,7 +243,11 @@ def split_statements(block: str) -> list[tuple[str, str, int]]:
     return out
 
 
-def parse_declarations(doc: Document) -> list[Decl]:
+ENUM_OPEN = re.compile(r"enum : (uint8|uint16) \{")
+
+
+def parse_declarations(doc: Document, named: dict[str, int] | None = None) -> list[Decl]:
+    named = named or {}
     decls: list[Decl] = []
     for block in doc.blocks:
         statements = split_statements(block.text)
@@ -239,13 +260,18 @@ def parse_declarations(doc: Document) -> list[Decl]:
             if not stripped:
                 k += 1
                 continue
-            one_enum = re.fullmatch(r"enum \{(.*)\} ([A-Za-z_][A-Za-z0-9_]*);", stripped)
+            if re.match(r"enum\s*\{", stripped):
+                raise FormatError(f"{where}: an enumeration without its width; write enum : uint8 {{ ... }} (Section 2.2)")
+            one_enum = re.fullmatch(r"enum : (uint8|uint16) \{(.*)\} ([A-Za-z_][A-Za-z0-9_]*);", stripped)
             if one_enum:
-                decls.append(parse_enum(one_enum.group(2), one_enum.group(1).split(","), block, line))
+                decls.append(parse_enum(one_enum.group(3), one_enum.group(2).split(","), block, line, one_enum.group(1)))
                 k += 1
                 continue
-            if stripped in ("struct {", "enum {"):
-                kind = stripped.split()[0]
+            opened = ENUM_OPEN.fullmatch(stripped)
+            if stripped.startswith("enum") and not opened:
+                raise FormatError(f"{where}: cannot read the enumeration '{stripped}'; its width is uint8 or uint16")
+            if stripped == "struct {" or opened:
+                kind = "enum" if opened else "struct"
                 body: list[tuple[str, str, int]] = []
                 k += 1
                 while k < len(statements) and not statements[k][0].strip().startswith("}"):
@@ -259,45 +285,88 @@ def parse_declarations(doc: Document) -> list[Decl]:
                 name = end.group(1)
                 if kind == "enum":
                     items = [c.strip() for c, _, _ in body]
-                    decls.append(parse_enum(name, items, block, line))
+                    assert opened is not None
+                    decls.append(parse_enum(name, items, block, line, opened.group(1)))
                 else:
                     fields = []
                     for code2, comment2, off2 in body:
                         if code2.strip():
-                            fields.append(parse_field(code2.strip(), comment2, f"line {block.line + off2}"))
+                            fields.append(parse_field(code2.strip(), comment2, f"line {block.line + off2}", named))
                     decls.append(Decl(name, "struct", block.section, line, fields=fields))
                 k += 1
                 continue
             alias = FIELD_RE.match(stripped)
             if alias and alias.group("type") in BASE_TYPES:
-                f = parse_field(stripped, comment, where)
+                f = parse_field(stripped, comment, where, named)
                 decls.append(Decl(f.name, "alias", block.section, line, fields=[f]))
             # Any other line of a block is pseudocode (key schedule, sealing), not a declaration.
             k += 1
     return decls
 
 
-def parse_enum(name: str, items: list[str], block: Block, line: int) -> Decl:
+def parse_enum(name: str, items: list[str], block: Block, line: int, width: str) -> Decl:
     decl = Decl(name, "enum", block.section, line)
+    decl.enum_bytes = NUMBERS[width]
+    decl.enum_max = 2 ** (8 * decl.enum_bytes) - 1
     for item in items:
         item = item.strip().rstrip(",").strip()
         if not item:
             continue
-        m = re.fullmatch(r"\((\d+)\)", item)
-        if m:
-            decl.enum_max = int(m.group(1))
-            continue
+        if re.fullmatch(r"\(\d+\)", item):
+            raise FormatError(f"line {line}: enumeration {name} gives its width by the bare number {item}; "
+                              f"write enum : {width} {{ ... }} (Section 2.2)")
         m = re.fullmatch(r"([a-z_][a-z0-9_]*)\((0x[0-9A-Fa-f]+|\d+)\)", item)
         if not m:
             raise FormatError(f"line {line}: cannot read the enumeration item '{item}'")
         decl.values.append((m.group(1), int(m.group(2), 0)))
-    if decl.enum_max not in (255, 65535):
-        raise FormatError(f"line {line}: enumeration {name} has no width (255) or (65535)")
+    for v_name, value in decl.values:
+        if value > decl.enum_max:
+            raise FormatError(f"line {line}: {name}.{v_name} = {value:#x} does not fit {width}")
+    range_bounds(decl)
     return decl
 
 
 def enum_width(decl: Decl) -> int:
-    return 1 if decl.enum_max == 255 else 2
+    return decl.enum_bytes
+
+
+def range_bounds(decl: Decl) -> dict[str, tuple[int, int]]:
+    """Ranges named by their ends, `<range>_first` and `<range>_last` (Section 2.2)."""
+    values = dict(decl.values)
+    out = {}
+    for n, v in decl.values:
+        if n.endswith("_first"):
+            stem = n[: -len("_first")]
+            if f"{stem}_last" not in values:
+                raise FormatError(f"{decl.name}: {n} has no {stem}_last")
+            out[stem] = (v, values[f"{stem}_last"])
+    for n, _v in decl.values:
+        if n.endswith("_last") and n[: -len("_last")] not in out:
+            raise FormatError(f"{decl.name}: {n} has no {n[: -len('_last')]}_first")
+    return out
+
+
+def named_values(decl: Decl) -> list[tuple[str, int]]:
+    """The values of an enumeration that are not the ends of a range."""
+    return [(n, v) for n, v in decl.values if not n.endswith(("_first", "_last"))]
+
+
+# --------------------------------------------------------------------------- named numbers
+
+
+def parse_named_numbers(doc: Document) -> dict[str, int]:
+    """The table of Section 2.4: name to value."""
+    out: dict[str, int] = {}
+    for row in doc.tables("2.4")[0]:
+        m = re.fullmatch(r"`([A-Za-z_][A-Za-z0-9_]*)`", row[0])
+        if not m:
+            raise FormatError(f"Section 2.4: cannot read the name {row[0]}")
+        if m.group(1) in out:
+            raise FormatError(f"Section 2.4: {m.group(1)} is named twice")
+        if len(m.group(1)) > 64:
+            raise FormatError(f"Section 2.4: the name {m.group(1)} is longer than 64 characters")
+        out[m.group(1)] = parse_number(row[1])
+    return out
 
 
 # --------------------------------------------------------------------------- suite lengths
@@ -344,6 +413,9 @@ def parse_list_maxima(doc: Document) -> dict[str, ListMax]:
             m = re.fullmatch(r"by bytes, up to (.+)", maximum)
             if m:
                 lm = ListMax(bytes=parse_number(m.group(1)))
+            elif maximum.startswith("by bytes"):
+                # Bounded only by the length of the message that holds the list.
+                lm = ListMax()
             elif maximum.endswith(" bytes"):
                 lm = ListMax(bytes=parse_number(maximum[: -len(" bytes")]))
             else:
@@ -374,14 +446,12 @@ EXCLUSIVE_FACT = Fact("or with both fields non-empty, is malformed")
 SELF_DELIMITED = {("AnnouncedSession", "announcement"): ("SessionAnnouncement", "AddressedSessionAnnouncement")}
 SELF_DELIMITED_FACT = Fact("`announcement` is read by its own header")
 # The payload of a data packet is at most 1024 bytes (Sections 9.5 and 13.1).
-REST_MAX = {("DataPacketContent", "payload"): 1024}
-REST_MAX_FACT = Fact("at most 1024 bytes in every group")
+REST_MAX = {("DataPacketContent", "payload"): "max_payload_length"}
+REST_MAX_FACT = Fact("at most `max_payload_length` bytes in every group")
 # The elements of the `path` of an inclusion proof are hashes of Nh bytes (Section 6.2).
-ELEMENT_LENGTH = {("InclusionProof", "path"): "Nh"}
-ELEMENT_LENGTH_FACT = Fact("at most 16 hashes of Nh bytes")
 # The document says that the schema is built from it and that it takes precedence (Section 2).
 SCHEMA_FACT = Fact("where the two differ, this document takes precedence")
-FACTS = (EXCLUSIVE_FACT, SELF_DELIMITED_FACT, REST_MAX_FACT, ELEMENT_LENGTH_FACT, SCHEMA_FACT)
+FACTS = (EXCLUSIVE_FACT, SELF_DELIMITED_FACT, REST_MAX_FACT, SCHEMA_FACT)
 
 
 # --------------------------------------------------------------------------- model
@@ -394,6 +464,7 @@ class Model:
     order: list[Decl]
     lengths: dict[str, dict[str, int]]
     maxima: dict[str, ListMax]
+    named: dict[str, int] = field(default_factory=dict)
 
     def decl(self, name: str) -> Decl:
         if name not in self.decls:
@@ -409,9 +480,6 @@ class Model:
 
     def element_size(self, struct: str, f: Field, suite: str, which: str) -> int | None:
         if f.type == "opaque":
-            key = (struct, f.name)
-            if key in ELEMENT_LENGTH:
-                return self.resolve_length(ELEMENT_LENGTH[key], suite)
             return 1
         return self.bounds(f.type, suite)[0 if which == "min" else 1]
 
@@ -435,7 +503,7 @@ class Model:
             if key in SELF_DELIMITED:
                 sizes = [self.bounds(t, suite) for t in SELF_DELIMITED[key]]
                 return min(s[0] for s in sizes), max_or_none([s[1] for s in sizes])
-            return 0, REST_MAX.get(key)
+            return 0, self.named[REST_MAX[key]] if key in REST_MAX else None
         # list
         assert f.ceiling is not None and f.floor is not None
         prefix = length_width(f.ceiling)
@@ -520,13 +588,21 @@ def length_width(ceiling: int) -> int:
 
 def build_model(text: str) -> Model:
     doc = parse_document(text)
-    order = parse_declarations(doc)
+    named = parse_named_numbers(doc)
+    order = parse_declarations(doc, named)
     decls: dict[str, Decl] = {}
     for d in order:
         if d.name in decls:
             raise FormatError(f"line {d.line}: {d.name} is defined twice (first at line {decls[d.name].line})")
         decls[d.name] = d
-    return Model(doc, decls, order, parse_suite_lengths(doc), parse_list_maxima(doc))
+    lengths = parse_suite_lengths(doc)
+    for suite in SUITES:
+        for name, value in named.items():
+            if name.startswith("N"):
+                if name in lengths[suite]:
+                    raise FormatError(f"{name} is named in both Section 2.4 and Section 4.2")
+                lengths[suite][name] = value
+    return Model(doc, decls, order, lengths, parse_list_maxima(doc), named)
 
 
 # --------------------------------------------------------------------------- checks
@@ -712,33 +788,65 @@ def line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
 
 
 def proof_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
-    n = v["N"]
-    depth = math.ceil(math.log2(n)) if n > 1 else 0
-    return {"InclusionProof.path": depth * m.lengths[suite]["Nh"]}
+    """`d` hashes in the path of an inclusion proof."""
+    return {"InclusionProof.path": v["d"] * m.lengths[suite]["Nh"]}
+
+
+def host_line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
+    updates = {"HostLine.owner_key_updates": v.get("u", 0) * m.size("OwnerKeyUpdate", suite, {})}
+    return {**line_fill(m, suite, v), **proof_fill(m, suite, v), **updates}
+
+
+def largest_host_line(m: Model, suite: str) -> int:
+    """A HostLine with as many owner key updates as the host keeps by default (Section 7.4)."""
+    largest = {"p": LARGEST_GROUP - 1, "N": LARGEST_GROUP, "d": max(PATH_LENGTHS),
+               "u": m.named["default_kept_owner_key_updates"]}
+    return m.size("HostLine", suite, host_line_fill(m, suite, largest))
+
+
+PATH_LENGTHS = (0, 1, 2, 15, 16)
+# Sample sizes of a group for the size table; the largest is max_members of Section 2.4, which
+# check_named_numbers compares with the document.
+LARGEST_GROUP = 65535
+LARGEST_DISPLAY_NAME = 255
+# Datagram sizes that Section 12 relies on: the minimum IPv6 MTU ([RFC8200], Section 5), the
+# IPv6 and UDP headers, and the smallest datagram QUIC requires of a path ([RFC9000], 8.2.1).
+IPV6_MINIMUM_MTU = 1280
+IPV6_HEADER_LENGTH = 40
+UDP_HEADER_LENGTH = 8
+QUIC_MINIMUM_DATAGRAM = 1200
+UDP_PAYLOAD_ROOM = IPV6_MINIMUM_MTU - IPV6_HEADER_LENGTH - UDP_HEADER_LENGTH
+# The largest length a 3-byte field can hold (Section 3.1).
+THREE_BYTE_MAXIMUM = 2**24 - 1
 
 
 SIZE_ROWS: dict[str, Row] = {
     "GroupState": Row("GroupState"),
     "GroupStateLine": Row(
         "GroupStateLine",
-        [{"p": p, "N": n} for n in (1, 2, 8, 9, 64, 65, 1000, 65535) for p in (0, 1, 2, 4, 5, 100, 4096, n - 1) if p < n],
+        [{"p": p, "N": n} for n in (1, 2, 8, 9, 64, 65, 1000, LARGEST_GROUP) for p in (0, 1, 2, 4, 5, 100, 4096, n - 1) if p < n],
         line_fill,
-        {"p": 65534, "N": 65535},
+        {"p": LARGEST_GROUP - 1, "N": LARGEST_GROUP},
     ),
-    "InclusionProof": Row("InclusionProof", [{"N": n} for n in (1, 2, 3, 4, 5, 1000, 65535)], proof_fill, {"N": 65535}),
+    "InclusionProof": Row("InclusionProof", [{"d": d} for d in PATH_LENGTHS], proof_fill, {"d": 16}),
     "OwnerKeyUpdateRecord": Row("OwnerKeyUpdateRecord"),
     "OwnerKeyUpdateConfirmation": Row("OwnerKeyUpdateConfirmation"),
     "OwnerKeyUpdate": Row("OwnerKeyUpdate"),
     "GroupClosureApproval": Row("GroupClosureApproval"),
     "GroupClosure": Row(
         "GroupClosure",
-        [{"u": u} for u in (0, 1, 2, 255, 65535)],
+        [{"u": u} for u in (0, 1, 2, 255, LARGEST_GROUP)],
         lambda m, s, v: {"GroupClosure.owner_key_updates": v["u"] * m.size("OwnerKeyUpdate", s, {})},
     ),
     "CertifiedGroupState with empty sets and lists": Row("CertifiedGroupState"),
     "SessionAnnouncement": Row("SessionAnnouncement"),
     "AddressedSessionAnnouncement": Row("AddressedSessionAnnouncement"),
     "CopiedKeyEvidence": Row("CopiedKeyEvidence"),
+    "HostLine": Row(
+        "HostLine",
+        [{"p": p, "N": n, "d": d, "u": u} for n in (2, 9, 1000, LARGEST_GROUP) for p in (0, 1, 5, n - 1) for d in PATH_LENGTHS for u in (0, 1, 255)],
+        host_line_fill,
+    ),
     "BootstrappingCode": Row("BootstrappingCode"),
     "BootstrappingCodeNamedDevice": Row("BootstrappingCodeNamedDevice"),
     "BootstrappingCodeFromDevice": Row("BootstrappingCodeFromDevice"),
@@ -746,7 +854,7 @@ SIZE_ROWS: dict[str, Row] = {
     "BootstrapHostAnnouncement": Row("BootstrapHostAnnouncement"),
     "BootstrapDeviceAnnouncement": Row("BootstrapDeviceAnnouncement"),
     "AdmissionRequest": Row(
-        "AdmissionRequest", [{"n": n} for n in (1, 2, 255)], lambda m, s, v: {"AdmissionRequest.proposed_display_name": v["n"]}
+        "AdmissionRequest", [{"n": n} for n in (1, 2, LARGEST_DISPLAY_NAME)], lambda m, s, v: {"AdmissionRequest.proposed_display_name": v["n"]}
     ),
     "OwnerRequest": Row(
         "OwnerRequest",
@@ -776,6 +884,7 @@ SIZE_ROWS: dict[str, Row] = {
         {"payload": 1024},
     ),
     "Update unavailable packet": Row("Packet", [{}], sealed("UpdateUnavailablePacketContent")),
+    "State request packet": Row("Packet", [{}], sealed("StateRequestPacketContent")),
 }
 
 
@@ -862,7 +971,7 @@ Claim = tuple[str, str, Callable[[Model], tuple[int, ...]]]
 
 def full_mesh_state(m: Model, suite: str) -> int:
     """The largest FullGroupState: 65 535 members, each may send to every other, longest names."""
-    n = 65535
+    n = m.named["max_members"]
     lst, bm = lineset_bytes(n - 1, n)
     line = m.size("GroupStateLine", suite, {"LineSet.list": lst, "LineSet.bitmap": bm})
     longest = m.bounds("DisplayName", suite)[1] or 0
@@ -877,7 +986,7 @@ def text_claims() -> list[Claim]:
     nt = lambda m: m.lengths["0x0001"]["Nt"]  # noqa: E731
     return [
         ("3.1", r"\(65 535 × (\d+) bytes\), above the ([\d ]+) bytes of a 3-byte length",
-         lambda m: (m.lengths["0x0002"]["Nkd"], 2**24 - 1)),
+         lambda m: (m.lengths["0x0002"]["Nkd"], THREE_BYTE_MAXIMUM)),
         ("9.1", r"associated data is the (\d+) bytes of `PacketHeader`",
          lambda m: (m.size("PacketHeader", "0x0001", {}),)),
         ("9.5", r"A setup packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
@@ -886,28 +995,38 @@ def text_claims() -> list[Claim]:
         ("9.5", r"A data packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes plus the payload, at most (\d+) bytes",
          lambda m: (m.size("PacketHeader", "0x0001", {}), m.size("DataPacketContent", "0x0001", {}), nt(m),
                     m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m),
-                    m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m) + 1024)),
+                    m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m) + m.named["max_payload_length"])),
         ("9.7", r"GroupState with an owner signature \(([\d ]+) bytes in suite 0x0002\)",
          lambda m: (m.size("GroupState", "0x0002", {}),)),
+        ("7.4", r"a HostLine is at most ([\d ]+) bytes in suite 0x0001 and ([\d ]+) bytes in suite 0x0002",
+         lambda m: (largest_host_line(m, "0x0001"), largest_host_line(m, "0x0002"))),
+        ("9.11", r"A state request packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
+         lambda m: (m.size("PacketHeader", "0x0001", {}), m.size("StateRequestPacketContent", "0x0001", {}), nt(m),
+                    m.size("PacketHeader", "0x0001", {}) + m.size("StateRequestPacketContent", "0x0001", {}) + nt(m))),
         ("9.8", r"The packet is (\d+) \+ (\d+) \+ (\d+) = (\d+) bytes",
          lambda m: (m.size("PacketHeader", "0x0001", {}), m.size("UpdateUnavailablePacketContent", "0x0001", {}), nt(m),
                     m.size("PacketHeader", "0x0001", {}) + m.size("UpdateUnavailablePacketContent", "0x0001", {}) + nt(m))),
         ("12", r"A data packet of the largest payload is ([\d ]+) bytes",
-         lambda m: (m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m) + 1024,)),
+         lambda m: (m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + nt(m) + m.named["max_payload_length"],)),
         ("13.1", r"at most 65 535 × (\d+) = ([\d ]+) bytes",
-         lambda m: (m.bounds("DisplayName", "0x0002")[1], 65535 * (m.bounds("DisplayName", "0x0002")[1] or 0))),
+         lambda m: (m.bounds("DisplayName", "0x0002")[1], m.named["max_members"] * (m.bounds("DisplayName", "0x0002")[1] or 0))),
         ("13.1", r"ceil\(log2 65 535\) = (\d+) hashes, (\d+) bytes",
-         lambda m: (math.ceil(math.log2(65535)), math.ceil(math.log2(65535)) * m.lengths["0x0002"]["Nh"])),
+         lambda m: (math.ceil(math.log2(m.named["max_members"])), math.ceil(math.log2(m.named["max_members"])) * m.lengths["0x0002"]["Nh"])),
         ("13.1", r"one per epoch; 65 535 × ([\d ]+) = ([\d ]+) bytes in suite 0x0002",
-         lambda m: (m.size("OwnerKeyUpdate", "0x0002", {}), 65535 * m.size("OwnerKeyUpdate", "0x0002", {}))),
+         lambda m: (m.size("OwnerKeyUpdate", "0x0002", {}), m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {}))),
         ("13.1", r"is ([\d ]+) bytes in suite 0x0002 \(lines 65 535 × \((\d+) \+ (\d+) \+ (\d+)\); the bitmaps alone ([\d ]+)\) and ([\d ]+) bytes in suite 0x0001",
          lambda m: (full_mesh_state(m, "0x0002"), m.lengths["0x0002"]["Nkd"], m.bounds("LineSet", "0x0002")[0],
-                    math.ceil(65535 / 8), 65535 * math.ceil(65535 / 8),
+                    math.ceil(m.named["max_members"] / 8), m.named["max_members"] * math.ceil(m.named["max_members"] / 8),
                     full_mesh_state(m, "0x0001"))),
-        ("13.3", r"is at most ([\d ]+) bytes, so the list can be",
+        ("13.3", r"In this version each record and confirmation is at most ([\d ]+) bytes",
          lambda m: (max(m.size("OwnerKeyUpdateRecord", "0x0002", {}), m.size("OwnerKeyUpdateConfirmation", "0x0002", {})),)),
         ("13.3", r"in suite 0x0002 an update is ([\d ]+) bytes, so 255 updates are ([\d ]+) bytes",
-         lambda m: (m.size("OwnerKeyUpdate", "0x0002", {}), 255 * m.size("OwnerKeyUpdate", "0x0002", {}))),
+         lambda m: (m.size("OwnerKeyUpdate", "0x0002", {}), m.named["default_kept_owner_key_updates"] * m.size("OwnerKeyUpdate", "0x0002", {}))),
+        ("13.3", r"A Group is `Nko` \+ 2 bytes: (\d+) bytes in suite 0x0001 and (\d+) bytes in suite 0x0002",
+         lambda m: (m.size("Group", "0x0001", {}), m.size("Group", "0x0002", {}))),
+        ("13.3", r"keeps ([\d ]+) Groups: ([\d ]+) bytes in suite 0x0001 and ([\d ]+) bytes in suite\s+0x0002",
+         lambda m: (m.named["max_epoch"] + 1, (m.named["max_epoch"] + 1) * m.size("Group", "0x0001", {}),
+                    (m.named["max_epoch"] + 1) * m.size("Group", "0x0002", {}))),
         ("13.3", r"hold the whole group closure, up to ([\d ]+) bytes",
          lambda m: (largest_closure(m),)),
         ("15", r"A group closure can be ([\d ]+) bytes and a full group state ([\d ]+) bytes",
@@ -916,14 +1035,14 @@ def text_claims() -> list[Claim]:
 
 
 def largest_data_packet(m: Model) -> int:
-    return m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + m.lengths["0x0001"]["Nt"] + 1024
+    return m.size("PacketHeader", "0x0001", {}) + m.size("DataPacketContent", "0x0001", {}) + m.lengths["0x0001"]["Nt"] + m.named["max_payload_length"]
 
 
 def check_datagram(model: Model, errors: list[str]) -> None:
     """Section 12: the largest data packet fits one datagram on any IPv6 path and any QUIC path."""
     for suite in SUITES:
-        size = model.size("PacketHeader", suite, {}) + model.size("DataPacketContent", suite, {}) + model.lengths[suite]["Nt"] + 1024
-        if size > min(1280 - 40 - 8, 1200):
+        size = model.size("PacketHeader", suite, {}) + model.size("DataPacketContent", suite, {}) + model.lengths[suite]["Nt"] + model.named["max_payload_length"]
+        if size > min(UDP_PAYLOAD_ROOM, QUIC_MINIMUM_DATAGRAM):
             errors.append(f"Section 12: a data packet of the largest payload is {size} bytes in suite {suite}, above one datagram")
 
 
@@ -938,15 +1057,25 @@ def extra_claims() -> list[Claim]:
         ("12", r"is ([\d ]+) bytes, below ([\d ]+) bytes, the room for a UDP payload in the minimum IPv6 MTU of "
                r"([\d ]+) bytes \(\[RFC8200\], Section 5\) less (\d+) bytes of IPv6 header and (\d+) bytes of UDP header, "
                r"and below the ([\d ]+) bytes QUIC",
-         lambda m: (largest_data_packet(m), 1280 - 40 - 8, 1280, 40, 8, 1200)),
+         lambda m: (largest_data_packet(m), UDP_PAYLOAD_ROOM, IPV6_MINIMUM_MTU, IPV6_HEADER_LENGTH, UDP_HEADER_LENGTH,
+                    QUIC_MINIMUM_DATAGRAM)),
         ("13.1", r"\| (\d) bytes \(([\d ]+)\) is less than the device keys alone of a full group state of ([\d ]+) members",
-         lambda m: (3, 2**24 - 1, 65535) if 65535 * m.lengths["0x0002"]["Nkd"] > 2**24 - 1 else (-1, -1, -1)),
+         lambda m: (3, THREE_BYTE_MAXIMUM, m.named["max_members"])
+         if m.named["max_members"] * m.lengths["0x0002"]["Nkd"] > THREE_BYTE_MAXIMUM else (-1, -1, -1)),
         ("13.1", r"a line index is (\d+) bytes against Nh = (\d+) bytes of a key reference; a set of lines is at most "
                  r"([\d ]+) bytes",
          lambda m: (m.size("LineIndex", "0x0001", {}) if m.decl("LineIndex").kind != "alias"
-                    else NUMBERS[m.decl("LineIndex").fields[0].type], m.lengths["0x0001"]["Nh"], math.ceil(65535 / 8))),
+                    else NUMBERS[m.decl("LineIndex").fields[0].type], m.lengths["0x0001"]["Nh"],
+                    m.bounds("LineSet", "0x0001")[1])),
+        ("13.1", r"a message other than a packet is at most 2\^32 \+ (\d+) bytes",
+         lambda m: (m.size("MessageHeader", "0x0001", {}) - 1,)),
+        ("13.1", r"one UDP datagram at the minimum IPv6 MTU with up to (\d+) bytes of extension headers",
+         lambda m: (UDP_PAYLOAD_ROOM - largest_data_packet(m),)),
+        ("12", r"IPv6 extension headers \(\[RFC8200\], Section 4\) take from the remaining (\d+) bytes",
+         lambda m: (UDP_PAYLOAD_ROOM - largest_data_packet(m),)),
         ("9.3", r"pairs of (\d+)-byte pointers",
-         lambda m: (next(int(f.length or 0) for f in m.decl("PacketHeader").fields if f.name == "key_pointer"),)),
+         lambda m: (next(m.resolve_length(f.length or "", "0x0001") for f in m.decl("PacketHeader").fields
+                         if f.name == "key_pointer"),)),
     ]
 
 
@@ -958,8 +1087,8 @@ Approx = tuple[str, str, Callable[[Model], float]]
 
 def approx_claims() -> list[Approx]:
     return [
-        ("9.3", r"65 535\^2 / 2 / 2\^64, about (\d+(?:\.\d+)? × 10\^-?\d+)", lambda m: 65535**2 / 2 / 2**64),
-        ("9.3", r"with 4 bytes it would be about (\d+(?:\.\d+)?)", lambda m: 65535**2 / 2 / 2**32),
+        ("9.3", r"for k = 65 535, about (\d+(?:\.\d+)? × 10\^-?\d+)", lambda m: m.named["max_members"] ** 2 / 2 / 2**64),
+        ("9.3", r"with 4 bytes it would be about (\d+(?:\.\d+)?)", lambda m: m.named["max_members"] ** 2 / 2 / 2**32),
         ("13.1", r"one group state a second lasts about (\d+) years",
          lambda m: 2 ** number_bits(m, "GroupState", "group_state_number") / YEAR),
         ("13.1", r"2 bytes, at ten group states a day, about (\d+) years", lambda m: 2**16 / 10 / 365.25),
@@ -972,7 +1101,7 @@ def approx_claims() -> list[Approx]:
         ("13.1", r"at 1000 transfers a second it lasts about (\d+(?:\.\d+)?) days",
          lambda m: 2 ** number_bits(m, "DataPacketContent", "transfer_number") / 1000 / 86400),
         ("13.1", r"packets of 1024 bytes carries up to (\d+) TiB",
-         lambda m: (2 ** number_bits(m, "DataPacketContent", "packet_number") - 1) * 1024 / 2**40),
+         lambda m: (2 ** number_bits(m, "DataPacketContent", "packet_number") - 1) * m.named["max_payload_length"] / 2**40),
         ("13.1", r"at 10\^9 packets a second it lasts about (\d+) years",
          lambda m: 2 ** number_bits(m, "PacketHeader", "sequence_number") / 1e9 / YEAR),
         ("13.1", r"uint32 at 100 000 packets a second would end in about (\d+(?:\.\d+)?) hours", lambda m: 2**32 / 100000 / 3600),
@@ -1003,7 +1132,7 @@ def check_approx(model: Model, errors: list[str]) -> None:
 
 
 def largest_closure(m: Model) -> int:
-    return m.size("GroupClosure", "0x0002", {"GroupClosure.owner_key_updates": 65535 * m.size("OwnerKeyUpdate", "0x0002", {})})
+    return m.size("GroupClosure", "0x0002", {"GroupClosure.owner_key_updates": m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {})})
 
 
 def check_text_sizes(model: Model, errors: list[str]) -> None:
@@ -1043,32 +1172,43 @@ def range_cells(cell: str) -> tuple[int, int]:
     return low, int(m.group(2), 16) if m.group(2) else low
 
 
-def check_value_table(name: str, decl: Decl, rows: list[list[str]], errors: list[str], with_names: bool = True) -> None:
-    """A table of values: the enumeration values must appear by value (and name), and the rows
-    together must cover 0 to the largest value of the width exactly once."""
+# Registration status words of [RFC8126], Section 6, used in the value tables.
+UNNAMED = ("reserved", "unassigned", "private use")
+
+
+def check_value_table(name: str, decl: Decl, rows: list[list[str]], errors: list[str]) -> None:
+    """A table of values: each named value of the enumeration appears by value and name, each range
+    named by its ends is one row named after the range, and the rows together cover 0 to the
+    largest value of the width exactly once."""
     covered: dict[int, str] = {}
     named: dict[int, str] = {}
+    ranges: dict[tuple[int, int], str] = {}
     for row in rows:
         low, high = range_cells(row[0])
         for v in range(low, high + 1):
             if v in covered:
                 errors.append(f"{name}: value {v:#x} is listed twice")
             covered[v] = row[1]
-        if low == high and row[1] not in ("not assigned", "private use"):
+        if low == high and row[1] not in UNNAMED:
             named[low] = row[1]
+        else:
+            ranges[(low, high)] = row[1]
     full = set(range(0, decl.enum_max + 1))
     missing = full - set(covered)
     if missing:
         errors.append(f"{name}: values {min(missing):#x} to {max(missing):#x} are not listed")
-    values = dict((v, n) for n, v in decl.values)
+    values = dict((v, n) for n, v in named_values(decl))
     for v, n in values.items():
         if v not in named:
             errors.append(f"{name}: {decl.name} value {v:#x} ({n}) is not in the table")
-        elif with_names and named[v] != n:
+        elif named[v] != n:
             errors.append(f"{name}: value {v:#x} is {named[v]} in the table and {n} in {decl.name}")
     for v, n in named.items():
         if v not in values:
             errors.append(f"{name}: value {v:#x} ({n}) is in the table but not in {decl.name}")
+    for stem, span in range_bounds(decl).items():
+        if ranges.get(span) != stem.replace("_", " "):
+            errors.append(f"{name}: the range {stem} ({span[0]:#x}-{span[1]:#x}) of {decl.name} is not a row")
 
 
 def check_kind_comments(model: Model, errors: list[str]) -> None:
@@ -1106,10 +1246,14 @@ def check_enums(model: Model, errors: list[str]) -> None:
     suites = model.decl("CipherSuite")
     check_value_table("Appendix A.1", kinds, doc.tables("A.1")[0], errors)
     check_value_table("Appendix A.2", packets, doc.tables("A.2")[0], errors)
-    suite_rows = [r for r in doc.tables("A.3")[0]]
-    check_value_table("Appendix A.3", suites, suite_rows, errors, with_names=False)
+    exchanges = model.decl("Exchange")
+    protocols = model.decl("ApplicationProtocol")
+    check_value_table("Appendix A.3", suites, doc.tables("A.3")[0], errors)
+    check_value_table("Appendix A.4", protocols, doc.tables("A.4")[0], errors)
+    check_value_table("Appendix A.6", exchanges, doc.tables("A.6")[0], errors)
+    check_versions(model, errors)
     # Section 4.2 has a column for each defined suite.
-    defined = [f"{v:#06x}" for _n, v in suites.values]
+    defined = [f"{v:#06x}" for _n, v in named_values(suites)]
     if defined != list(SUITES):
         errors.append(f"Section 4.1: the suites {defined} are not the columns {list(SUITES)} of Section 4.2")
     # The packet kinds of Section 9.4 name each kind once.
@@ -1120,7 +1264,7 @@ def check_enums(model: Model, errors: list[str]) -> None:
         if named.count(n) != 1:
             errors.append(f"Section 9.4: packet kind {n} is named {named.count(n)} times in the table")
     # The registries of Section 16 cover each enumeration from 0 to its largest value.
-    for section, decl in (("16.1", kinds), ("16.2", packets), ("16.3", suites)):
+    for section, decl in (("16.1", kinds), ("16.2", packets), ("16.3", suites), ("16.4", protocols), ("16.6", exchanges)):
         rows = doc.tables(section)[0]
         covered: set[int] = set()
         for row in rows:
@@ -1135,6 +1279,60 @@ def check_enums(model: Model, errors: list[str]) -> None:
         errors.append(
             f"Section 13.1: the count of kinds in use is not {len(kinds.values)} and {len(packets.values)}"
         )
+
+
+def check_versions(model: Model, errors: list[str]) -> None:
+    """Appendix A.7 lists the version of this document as Section 1 states it."""
+    version = specification_version(model)
+    major, minor, _patch = version.split(".")
+    rows = model.doc.tables("A.7")[0]
+    if not any(r[0] == major and r[1] == minor and r[2] == version for r in rows):
+        errors.append(f"Appendix A.7: specification version {version} ({major}, {minor}) is not in the table")
+    flat = " ".join(model.doc.section_text("1").split())
+    if f"`major_version = {major}`, `minor_version = {minor}`" not in flat:
+        errors.append(f"Section 1: the wire version of {version} is not stated")
+
+
+def check_named_numbers(model: Model, errors: list[str]) -> None:
+    """Each named number of Section 2.4 is used outside that section, by its name, and the sample
+    sizes of this program reach the largest of them."""
+    for name, sample in (("max_members", LARGEST_GROUP), ("max_display_name_length", LARGEST_DISPLAY_NAME),
+                         ("max_path_hashes", max(PATH_LENGTHS))):
+        if model.named.get(name) != sample:
+            errors.append(f"Section 2.4: {name} is {model.named.get(name)}, but this program samples up to {sample}")
+    lines = model.doc.text.splitlines()
+    start = next(h.line for h in model.doc.headings if h.number == "2.4")
+    end = next((h.line for h in model.doc.headings if h.line > start), len(lines))
+    rest = "\n".join(lines[: start - 1] + lines[end - 1:])
+    for name in model.named:
+        if not re.search(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])", rest):
+            errors.append(f"Section 2.4: {name} is not used in the document")
+
+
+def check_contents(model: Model, errors: list[str]) -> None:
+    """The Contents list names every heading of Sections 1 to 17 and the appendices, in order, as
+    the headings read."""
+    lines = model.doc.text.splitlines()
+    if "## Contents" not in lines:
+        errors.append("the document has no Contents")
+        return
+    listed = []
+    for line in lines[lines.index("## Contents") + 1:]:
+        if line.startswith("#"):
+            break
+        m = re.fullmatch(r"\s*- (.+)", line)
+        if m:
+            listed.append(m.group(1).strip())
+    headings = []
+    for line in model.doc.text.splitlines():
+        m = re.fullmatch(r"#{2,3} ((?:\d+(?:\.\d+)*\.|Appendix [A-Z]\.) .+)", line)
+        if m and not re.match(r"[A-Z]\.\d", m.group(1)):
+            headings.append(m.group(1).strip())
+    if listed != headings:
+        for a, b in zip(listed + ["(none)"] * len(headings), headings + ["(none)"] * len(listed)):
+            if a != b:
+                errors.append(f"Contents: lists '{a}' where the heading is '{b}'")
+                break
 
 
 REF_ITEM = r"(?:[A-Z]|\d+)(?:\.\d+)*(?![A-Za-z0-9])"
@@ -1163,7 +1361,7 @@ def check(text: str) -> tuple[Model | None, list[str]]:
         model = build_model(text)
     except FormatError as exc:
         return None, [str(exc)]
-    for step in (check_facts, check_types, check_width_tables, check_size_table, check_text_sizes, check_approx, check_datagram, check_enums, check_kind_comments, check_section_refs):
+    for step in (check_facts, check_types, check_width_tables, check_size_table, check_text_sizes, check_approx, check_datagram, check_enums, check_kind_comments, check_section_refs, check_named_numbers, check_contents):
         try:
             step(model, errors)
         except FormatError as exc:
@@ -1206,17 +1404,17 @@ def field_schema(model: Model, struct: str, f: Field) -> dict[str, object]:
         out["ceiling"] = f.ceiling
         out["length_width"] = length_width(f.ceiling or 0)
         lm = model.list_max(struct, f)
-        if lm is not None:
-            out["maximum"] = {"elements": lm.elements} if lm.elements is not None else {"bytes": lm.bytes}
-        if (struct, f.name) in ELEMENT_LENGTH:
-            out["element_length"] = ELEMENT_LENGTH[(struct, f.name)]
+        if lm is not None and lm.elements is not None:
+            out["maximum"] = {"elements": lm.elements}
+        elif lm is not None and lm.bytes is not None:
+            out["maximum"] = {"bytes": lm.bytes}
     return out
 
 
 def specification_version(model: Model) -> str:
-    m = re.search(r"specification version (\d+\.\d+\.\d+)", " ".join(model.doc.section_text("1").split()))
+    m = re.search(r"This document is part of specification version (\d+\.\d+\.\d+)", " ".join(model.doc.text.split()))
     if not m:
-        raise FormatError("Section 1 does not name the specification version")
+        raise FormatError("the Status of This Document does not name the specification version")
     return m.group(1)
 
 
@@ -1244,7 +1442,8 @@ def build_schema(model: Model) -> str:
             "format.md differ, format.md is right."
         ),
         "specification_version": specification_version(model),
-        "cipher_suites": {s: model.lengths[s] for s in SUITES},
+        "named_numbers": model.named,
+        "cipher_suites": {s: {k: v for k, v in model.lengths[s].items() if k not in model.named} for s in SUITES},
         "types": types,
     }
     return json.dumps(schema, indent=2, ensure_ascii=True) + "\n"

@@ -62,11 +62,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   copied. A member takes what a certified group state
   says of a member only from a message of the host: a packet of its own kind from a session of the
   host of the group state the member holds, to the member's own session, carrying the signed
-  certified group state, the display name of the member it names and what else the group state holds
-  only by its hash: the name of the group and the other display names, which only the two sessions
-  read. A line of a group state carries the hash of the display name of its member, and the member
-  compares the name with that hash: a name it takes is the one the group owner put into the line, and
-  one member has one name under one number of a group state at every device. The model takes a certified
+  certified group state, the display name of the member it names, the name of the group, and what else
+  the group state holds only by its hash: the other display names, which only the two sessions read. A
+  line of a group state carries the hash of the display name of its member and the group state the hash
+  of the name of the group, and the member compares each name with its hash: a name it takes is the one
+  the group owner gave, and a member, or the group, has one name under one number of a group state at
+  every device. The model takes a certified
   group state one entry at a time, each entry signed with the group state and the number; which one
   is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
   cannot bring it to its epoch (update unavailable).
@@ -222,4 +223,4 @@ code closes (here one step closes it), the session lifetime, the carrier of a bo
 cross outside the bus at the creation of a group, a request of the group owner's tool without an
 authorization, the exchange before a removal notice, the session it names and the number of notices a
 host gives, and the sizes of messages are outside this model. The salt of a display name is left
-out: the name of the member an entry names is public here, and its hash only binds it.
+out: the two names a device compares are public here, and a hash only binds its name.

@@ -390,14 +390,14 @@ note = "each group is modelled alone; a device in a second group is left out (ke
 section = "2. Group Integrity"
 phrase = "The group owner gives the group and each group member a display name"
 status = "open"
-note = "that the names are the ones the group owner approved is in neither model"
+note = "not modelled: a line of a group state carries no hash of the display names, and a state packet carries them as a fresh secret of the host; a lemma needs that hash under the group owner's signature and its comparison when a device takes the names"
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The display names are the same for all group members and are hidden"
 status = "open"
 properties = ["state_packet_secret", "proposed_name_secret"]
-note = "hidden from observers is proved; that they are the same at every member is not"
+note = "hidden from observers is proved; that they are the same at every member needs the same hash of the names under the group owner's signature, which the model does not have"
 
 [[sentence]]
 section = "2. Group Integrity"
@@ -513,8 +513,8 @@ status = "text"
 [[sentence]]
 section = "6. State Machine"
 phrase = "For each pair of state and input signal, it has exactly one defined"
-status = "open"
-note = "one next state and one output for each state and input is a property of neither model"
+status = "outside"
+note = "one next state and one output for each state and input is checked by the simulator and the conformance tests of the implementation, not by the models"
 
 [[sentence]]
 section = "6. State Machine"
@@ -694,8 +694,9 @@ properties = ["suspension_shape", "suspension_certified"]
 [[sentence]]
 section = "9. Suspension"
 phrase = "A new group state approved by the group owner starts with no suspensions."
-status = "open"
-note = "no property states that a new group state starts with no suspensions"
+status = "proven"
+properties = ["suspension_certified", "cstate_is_current"]
+note = "a group state has no suspension before the host certifies it, and the host suspends only by certifying"
 
 [[sentence]]
 section = "9. Suspension"
@@ -804,8 +805,8 @@ status = "text"
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "Once it runs out of epoch numbers, its owner key no longer changes."
-status = "open"
-note = "the last epoch number is a property of neither model"
+status = "outside"
+note = "the models have no largest epoch (an epoch number does not overflow); the bound is the width of the field in the format, checked by the tests of the implementation"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"

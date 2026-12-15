@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Tests of check_goals_trace.py on a small set of goals and models."""
+
+from __future__ import annotations
+
+import copy
+import unittest
+
+import check_goals_trace as g
+
+GOALS = """# Goals
+
+## Scope
+
+The bus connects devices. The bus trusts no network.
+
+### 1. Integrity
+
+- A member accepts a packet at most once.
+- The host certifies the state.
+"""
+
+BUS = """safety [at_most_once] !dup
+invariant [aux_dup] !dup
+safety [aux_other] !dup
+"""
+
+KEYS = """lemma packet_authentic:
+lemma packet_authentic [heuristic={p}]:
+lemma executable_run: exists-trace
+lemma exception_run: exists-trace
+"""
+
+README = "The check prints them. 1 of the 4 sentences of the goals are\nopen; it says so."
+
+TRACE = {
+    "sentence": [
+        {"section": "Scope", "phrase": "The bus connects devices.", "status": "text"},
+        {"section": "Scope", "phrase": "trusts no network", "status": "proven", "properties": ["packet_authentic"]},
+        {"section": "1. Integrity", "phrase": "at most once", "status": "proven", "properties": ["at_most_once"]},
+        {"section": "1. Integrity", "phrase": "The host certifies", "status": "open", "note": "not yet"},
+    ]
+}
+
+
+def run(trace=None, goals=GOALS, bus=BUS, keys=KEYS, readme=README):
+    return g.check(goals, TRACE if trace is None else trace, bus, keys, readme)
+
+
+def changed(index, **fields):
+    trace = copy.deepcopy(TRACE)
+    trace["sentence"][index].update(fields)
+    return trace
+
+
+class GoalsTraceTest(unittest.TestCase):
+    def test_complete_table_passes_and_prints_open_rows(self):
+        errors, open_rows = run()
+        self.assertEqual(errors, [])
+        self.assertEqual(open_rows, ["open: 1. Integrity: The host certifies (not yet)"])
+
+    def test_sections_split_as_the_whole(self):
+        self.assertEqual([name for name, _found in g.sections(GOALS)], ["Scope", "1. Integrity"])
+
+    def test_sentence_without_row(self):
+        trace = copy.deepcopy(TRACE)
+        del trace["sentence"][0]
+        errors, _ = run(trace)
+        self.assertIn("goals-trace.toml: no row for the sentence of 'Scope': The bus connects devices.", errors)
+
+    def test_stale_phrase(self):
+        errors, _ = run(changed(1, phrase="trusts no transport"))
+        self.assertTrue(any("no sentence of 'Scope' says: trusts no transport" in e for e in errors))
+
+    def test_phrase_in_two_sentences(self):
+        errors, _ = run(changed(0, phrase="The bus"))
+        self.assertTrue(any("sentences of 'Scope' say: The bus" in e for e in errors))
+
+    def test_second_row_for_one_sentence(self):
+        trace = copy.deepcopy(TRACE)
+        trace["sentence"].append({"section": "Scope", "phrase": "connects", "status": "text"})
+        errors, _ = run(trace)
+        self.assertTrue(any("has a second row" in e for e in errors))
+
+    def test_unknown_section(self):
+        errors, _ = run(changed(0, section="Purpose"))
+        self.assertTrue(any("no section with sentences named 'Purpose'" in e for e in errors))
+
+    def test_proven_without_property(self):
+        errors, _ = run(changed(2, properties=[]))
+        self.assertTrue(any("a proven sentence names no property" in e for e in errors))
+
+    def test_unknown_status(self):
+        errors, _ = run(changed(0, status="done"))
+        self.assertTrue(any("the status 'done' is none of" in e for e in errors))
+
+    def test_wider_and_outside_need_a_note(self):
+        for status in ("wider", "outside"):
+            errors, _ = run(changed(0, status=status))
+            self.assertTrue(any(f"a {status} sentence says in no note" in e for e in errors), status)
+
+    def test_unknown_property(self):
+        errors, _ = run(changed(2, properties=["at_most_twice", "at_most_once"]))
+        self.assertTrue(any("at_most_twice is no safety of bus.pyv and no lemma of keys.spthy" in e for e in errors))
+
+    def test_property_named_by_no_row(self):
+        errors, _ = run(bus=BUS + "safety [thresholds_kept] !below\n")
+        self.assertIn("goals-trace.toml: the property thresholds_kept is named by no row", errors)
+
+    def test_invariants_and_runs_need_no_row(self):
+        errors, _ = run()
+        self.assertFalse(any("aux_" in e or "executable_" in e or "exception_" in e for e in errors))
+
+    def test_name_in_both_models(self):
+        errors, _ = run(keys=KEYS + "lemma at_most_once:\n")
+        self.assertIn("at_most_once is both a safety of bus.pyv and a lemma of keys.spthy", errors)
+
+    def test_readme_must_state_the_open_count(self):
+        errors, _ = run(readme="2 of the 4 sentences of the goals are open")
+        self.assertIn('models/README.md: it must say "1 of the 4 sentences of the goals are open"', errors)
+
+    def test_unknown_field_and_kind(self):
+        trace = changed(0, owner="x")
+        trace["property"] = []
+        errors, _ = run(trace)
+        self.assertIn("goals-trace.toml row 1: unknown field owner", errors)
+        self.assertIn("goals-trace.toml: unknown kind of row [[property]]", errors)
+
+    def test_real_table_passes(self):
+        self.assertEqual(g.main(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

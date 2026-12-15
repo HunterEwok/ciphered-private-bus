@@ -10,6 +10,18 @@ The bus model takes the origin of messages as assumptions on the environment; th
 proves them as lemmas. Each check prints one `PASS` or `FAIL` line per check and ends with
 `ALL PASS`.
 
+## The goals and the properties
+
+[`goals-trace.toml`](goals-trace.toml) ties every sentence of the goals
+([`../docs/spec/goals.md`](../docs/spec/goals.md)) to the properties of the two models that bear on
+it: proven by the properties named, wider in a model as its note says, met outside the models where
+its note says, a definition with nothing to prove, or open. Every property of the models is named
+by at least one sentence, save the inductive invariants of the bus model and the runs the keys
+prover builds. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
+and a sentence that changes leaves its row stale and fails the check. That a property says what
+its sentence says is a judgment the check cannot make. 5 of the 217 sentences of the goals are
+open; the check prints them on every run.
+
 ## Tools, methods and references
 
 ### Programs

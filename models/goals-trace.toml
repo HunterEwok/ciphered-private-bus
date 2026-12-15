@@ -1,0 +1,1265 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Every sentence of docs/spec/goals.md and the properties of the models that bear on it, checked by
+# .github/scripts/check_goals_trace.py. status: proven (the properties named prove it), wider (a model is
+# wider than the sentence, as the note says), outside (met outside the models, where the note says), text (a
+# definition or an explanation, nothing to prove) or open (no model covers it yet).
+
+# ---------- Purpose and Scope
+
+[[sentence]]
+section = "Purpose and Scope"
+phrase = "The bus connects the devices of a single group owner in a private"
+status = "text"
+
+[[sentence]]
+section = "Purpose and Scope"
+phrase = "Group members exchange data directly under permissions the group owner approves."
+status = "proven"
+properties = ["send_setup", "send_d", "accept_setup", "accept_d"]
+
+[[sentence]]
+section = "Purpose and Scope"
+phrase = "The bus trusts neither the network nor intermediaries."
+status = "proven"
+properties = ["packet_authentic", "authentic_setup", "authentic_d"]
+note = "the adversary owns the network in both models"
+
+[[sentence]]
+section = "Purpose and Scope"
+phrase = "The specification aims to let devices from different manufacturers and"
+status = "outside"
+note = "interoperability rests on the format and its conformance, not on the models"
+
+[[sentence]]
+section = "Purpose and Scope"
+phrase = "The specification describes how the bus handles the group and its"
+status = "text"
+
+[[sentence]]
+section = "Purpose and Scope"
+phrase = "Its scope excludes the transport below the bus and the applications above it."
+status = "text"
+
+# ---------- Application Space
+
+[[sentence]]
+section = "Application Space"
+phrase = "The bus is designed for groups in which devices of different sizes"
+status = "text"
+
+[[sentence]]
+section = "Application Space"
+phrase = "The smallest device can be a group member under the same rules as the"
+status = "outside"
+note = "memory and timing limits are measurements of an implementation"
+
+[[sentence]]
+section = "Application Space"
+phrase = "The bus has one kind of transfer."
+status = "text"
+
+[[sentence]]
+section = "Application Space"
+phrase = "Each transfer is finite and has a maximum length stated at the start."
+status = "proven"
+properties = ["one_length", "send_length", "length"]
+
+[[sentence]]
+section = "Application Space"
+phrase = "The bus does not distinguish between types of data or guarantee"
+status = "text"
+
+[[sentence]]
+section = "Application Space"
+phrase = "The application builds everything else from transfers."
+status = "text"
+
+[[sentence]]
+section = "Application Space"
+phrase = "For a command and response, it uses two transfers linked by the application protocol."
+status = "text"
+
+[[sentence]]
+section = "Application Space"
+phrase = "It uses one long transfer for a file and a series of finite transfers for a stream."
+status = "text"
+
+# ---------- System Components
+
+[[sentence]]
+section = "System Components"
+phrase = "Group owner."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "The group owner is the person to whom the group belongs."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "They hold the owner key and, kept apart, the next owner key, and"
+status = "proven"
+properties = ["only_owner", "state_authentic", "update_by_next_key"]
+
+[[sentence]]
+section = "System Components"
+phrase = "They do not take part in data exchange."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "Host."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "The group owner designates a group member as the host."
+status = "proven"
+properties = ["host_is_member"]
+
+[[sentence]]
+section = "System Components"
+phrase = "It performs bootstrapping with new devices for the group and passes"
+status = "proven"
+properties = ["bootstrapped_by_host", "bootstrapping_host", "admission_authentic", "suspension_certified", "window_holds_own_epoch", "notice_by_host"]
+
+[[sentence]]
+section = "System Components"
+phrase = "Group member."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "A group member is a device named in the group state."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "It trusts only the owner key it received when it entered the group and"
+status = "proven"
+properties = ["move_by_owner", "update_by_next_key", "epoch_by_epoch", "state_authentic"]
+
+[[sentence]]
+section = "System Components"
+phrase = "Device outside the group."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "It has no permissions and can go through bootstrapping for the group"
+status = "proven"
+properties = ["bootstrapping_host", "code_binder"]
+
+[[sentence]]
+section = "System Components"
+phrase = "Application."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "An application runs above the bus on a group member."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "It starts transfers and receives both the packets the bus accepts and"
+status = "outside"
+note = "the interface to the application: docs/spec/api.md"
+
+[[sentence]]
+section = "System Components"
+phrase = "Transport."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "The transport carries bus messages below the bus, which treats it as"
+status = "text"
+note = "the network adversary of both models"
+
+[[sentence]]
+section = "System Components"
+phrase = "Means of conveying outside the bus."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "It carries a bootstrapping code from one side of the bootstrapping to"
+status = "outside"
+note = "the carrier is outside the bus; the keys model takes its result as trusted (Found, the device key the tool holds)"
+
+[[sentence]]
+section = "System Components"
+phrase = "How they get there is outside the bus."
+status = "outside"
+note = "outside the bus by definition"
+
+# ---------- Topology
+
+[[sentence]]
+section = "Topology"
+phrase = "The bus is a logical network over any transport."
+status = "text"
+
+[[sentence]]
+section = "Topology"
+phrase = "The data plane is a directed graph with group members as vertices and"
+status = "text"
+
+[[sentence]]
+section = "Topology"
+phrase = "Each permission is a one-way, end-to-end link from a sender to a receiver."
+status = "proven"
+properties = ["send_setup", "accept_setup"]
+
+[[sentence]]
+section = "Topology"
+phrase = "Depending on the permissions, the graph can take any shape, from a"
+status = "text"
+
+[[sentence]]
+section = "Topology"
+phrase = "The control plane has a star topology with the host at the center."
+status = "text"
+
+[[sentence]]
+section = "Topology"
+phrase = "A group member learns of suspensions only from the host."
+status = "proven"
+properties = ["state_by_host_key", "fresh_state", "state_packet_from_host", "state_packet_to_signed"]
+
+# ---------- Bus Properties
+
+[[sentence]]
+section = "Bus Properties"
+phrase = "These five properties follow from the bus topology."
+status = "text"
+
+[[sentence]]
+section = "Bus Properties"
+phrase = "Data goes directly from sender to receiver because there is no"
+status = "proven"
+properties = ["authentic_d", "packet_authentic"]
+
+[[sentence]]
+section = "Bus Properties"
+phrase = "Data exchange has no single point of failure because a group member's"
+status = "outside"
+note = "liveness is not in the models (bus README, Limits)"
+
+[[sentence]]
+section = "Bus Properties"
+phrase = "Compromising one group member exposes only its own links."
+status = "proven"
+properties = ["packet_secret", "session_secret"]
+
+[[sentence]]
+section = "Bus Properties"
+phrase = "A permission is one-way, so permission to send does not grant"
+status = "proven"
+properties = ["send_setup", "accept_setup"]
+
+[[sentence]]
+section = "Bus Properties"
+phrase = "Removing a group member does not require the remaining group members"
+status = "outside"
+note = "the packets of a pair are keyed by that pair alone (keys model, key of the packets); removal needs no step of the others"
+
+# ---------- Axiom
+
+[[sentence]]
+section = "Axiom"
+phrase = "The CPB logical device performs only permitted actions."
+status = "proven"
+properties = ["send_setup", "send_d", "accept_setup", "accept_d"]
+
+# ---------- 1. Interoperability
+
+[[sentence]]
+section = "1. Interoperability"
+phrase = "The specification is open and self-contained, so an implementation"
+status = "outside"
+note = "a property of the specification text"
+
+[[sentence]]
+section = "1. Interoperability"
+phrase = "Any two independent implementations of the same major specification"
+status = "outside"
+note = "interoperability rests on the format and its conformance"
+
+# ---------- 2. Group Integrity
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The group owner approves the group state."
+status = "proven"
+properties = ["only_owner", "state_authentic"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The host certifies it with its key and distributes it to group members."
+status = "proven"
+properties = ["signed_by_host", "cstate_authentic", "suspension_certified"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "A group member accepts a group state other than group closure only if"
+status = "proven"
+properties = ["state_by_host_key", "no_rollback", "state_authentic", "cstate_authentic", "closure_authentic"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "An accepted group state does not revert to an earlier one, even after a restart."
+status = "proven"
+properties = ["no_rollback"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The group owner approves only one group state under a given number."
+status = "outside"
+note = "an assumption on the group owner (Attacker and Assumptions); the keys model takes it as a restriction (Once)"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "A group member does not accept a group state that differs from one it"
+status = "proven"
+properties = ["state_authentic", "no_rollback"]
+note = "with one root under one number, a state taken under a number is the one approved"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "A new device goes through bootstrapping for the group with a bootstrapping code."
+status = "proven"
+properties = ["bootstrapping_device", "bootstrapping_host", "code_binder"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The bootstrapping code is valid for one device and for a limited time."
+status = "wider"
+properties = ["code_once"]
+note = "the time limit of a bootstrapping code is left out of the keys model"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "It is either a secret of at least 128 bits or a short number that the"
+status = "wider"
+properties = ["short_code_guessed", "guess_in_window", "code_secret"]
+note = "the count of failed attempts is left out: one step closes the window"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "During bootstrapping, the new device learns the group state the host"
+status = "proven"
+properties = ["shown_kept", "shown_by_bootstrap", "bootstrapping_host_in_state"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "Only a group state that the group owner approves makes the new device a group member."
+status = "proven"
+properties = ["bootstrapping_host_in_state", "only_owner", "bootstrapped_by_host", "bind_first"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "Bootstrapping grants the device no permissions because only a group"
+status = "proven"
+properties = ["accept_setup", "send_setup"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "A device that the group owner has removed from the group learns this"
+status = "proven"
+properties = ["removed_by_owner", "removed_by_state", "removal_authentic", "removal_from_host", "notice_by_host", "notice_to_nonmember", "notice_to_signed", "notice_to_former_member"]
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The device then reports this to the application, takes no further part"
+status = "proven"
+properties = ["removed_stops", "removed_acts_nothing"]
+note = "the report to the application is in docs/spec/api.md"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "A device in groups belonging to two group owners acts as two"
+status = "outside"
+note = "each group is modelled alone; a device in a second group is left out (keys OneGroup)"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The group owner gives the group and each group member a display name"
+status = "open"
+note = "that the names are the ones the group owner approved is in neither model"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The display names are the same for all group members and are hidden"
+status = "open"
+properties = ["state_packet_secret", "proposed_name_secret"]
+note = "hidden from observers is proved; that they are the same at every member is not"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "The bus does not use them to determine its behavior."
+status = "text"
+
+[[sentence]]
+section = "2. Group Integrity"
+phrase = "A group member is identified by its key."
+status = "text"
+
+# ---------- 3. Direct Exchange and Transfer Independence
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "Data goes directly from the sender to the receiver."
+status = "proven"
+properties = ["authentic_d", "packet_authentic"]
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "Neither the host nor any other group member is in the data path."
+status = "proven"
+properties = ["packet_secret", "authentic_d"]
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "A group member does not exchange data with itself."
+status = "proven"
+properties = ["no_self_exchange", "no_own_session"]
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "Transfers proceed concurrently."
+status = "text"
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "The outcome of a transfer depends only on the transfer itself, the"
+status = "proven"
+properties = ["this_state", "this_session", "peer_session", "receiver_session"]
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "If the group state changes or the sender or receiver restarts, the"
+status = "proven"
+properties = ["move_ends_session", "this_state", "this_session", "session_one_epoch_s", "session_one_epoch_r"]
+note = "the application starts the transfer again"
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "When the bus accepts a packet, it reports the packet number and the"
+status = "outside"
+note = "the interface to the application: docs/spec/api.md"
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "The setup packet states the application protocol number, and the"
+status = "outside"
+note = "the interface to the application: docs/spec/api.md"
+
+[[sentence]]
+section = "3. Direct Exchange and Transfer Independence"
+phrase = "The bus interprets neither the application protocol number nor the payload."
+status = "text"
+
+# ---------- 4. Flow Control
+
+[[sentence]]
+section = "4. Flow Control"
+phrase = "At the start of a transfer, the sender sets its maximum length in packets."
+status = "proven"
+properties = ["one_length", "send_length"]
+
+[[sentence]]
+section = "4. Flow Control"
+phrase = "The receiver sets the maximum number of packets it will accept for"
+status = "proven"
+properties = ["length", "limit_below", "limit_one_rank_one_packet", "limit_one_packet_one_rank", "after_setup"]
+
+[[sentence]]
+section = "4. Flow Control"
+phrase = "A receiver with finite memory may forget old information."
+status = "text"
+
+[[sentence]]
+section = "4. Flow Control"
+phrase = "It then remembers a threshold, the highest number it has forgotten,"
+status = "proven"
+properties = ["thresholds_kept"]
+
+# ---------- 5. Resilience
+
+[[sentence]]
+section = "5. Resilience"
+phrase = "A group member's failure does not disrupt transfers for which it is"
+status = "outside"
+note = "liveness is not in the models (bus README, Limits)"
+
+[[sentence]]
+section = "5. Resilience"
+phrase = "While the host is unavailable, group members continue to exchange data"
+status = "outside"
+note = "liveness is not in the models (bus README, Limits)"
+
+# ---------- 6. State Machine
+
+[[sentence]]
+section = "6. State Machine"
+phrase = "The CPB logical device is a Mealy finite-state machine."
+status = "text"
+
+[[sentence]]
+section = "6. State Machine"
+phrase = "For each pair of state and input signal, it has exactly one defined"
+status = "open"
+note = "one next state and one output for each state and input is a property of neither model"
+
+[[sentence]]
+section = "6. State Machine"
+phrase = "The host and the other group members operate under the same rules."
+status = "text"
+
+# ---------- 7. Confidentiality and Authenticity
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "A group member sends transfers only to group members to which the"
+status = "proven"
+properties = ["send_setup", "send_d"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "A permission is one-way, so permission for one group member to send to"
+status = "proven"
+properties = ["send_setup", "accept_setup"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "The host has permission to send to every group member."
+status = "proven"
+properties = ["host_perm_all"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "A group member accepts a packet at most once and only if all four conditions hold."
+status = "proven"
+properties = ["at_most_once", "accept_setup", "accept_d", "members_only"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "The packet is addressed to the group member."
+status = "proven"
+properties = ["receiver_session", "packet_authentic"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "For a packet of a transfer, the group state the group member has"
+status = "proven"
+properties = ["accept_setup", "accept_d"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "The sender created the packet in its current session for the receiver's current session."
+status = "proven"
+properties = ["this_session", "peer_session", "announced_first", "ended_session_setup", "ended_session_d", "packet_authentic"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "The packet has not been modified."
+status = "proven"
+properties = ["packet_authentic", "authentic_setup", "authentic_d"]
+
+[[sentence]]
+section = "7. Confidentiality and Authenticity"
+phrase = "Only the sender and receiver of a packet can read its payload."
+status = "proven"
+properties = ["packet_secret", "session_secret"]
+
+# ---------- 8. Limiting Damage
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "An attacker who controls devices in the group can act through them"
+status = "proven"
+properties = ["accept_setup", "accept_d", "packet_secret"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "Compromising one group member exposes only its own links."
+status = "proven"
+properties = ["packet_secret", "session_secret"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "Compromising a device does not expose sessions it ended before the"
+status = "proven"
+properties = ["ended_session_setup", "ended_session_d", "ended_session_state_packet", "ended_session_end", "ended_session_unused", "packet_secret"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "The session lifetime cannot exceed the maximum that the group owner"
+status = "wider"
+note = "the model has no clock: a session may run out at any time"
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "The application may shorten it."
+status = "text"
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "A compromised host can send to any group member but cannot grant"
+status = "proven"
+properties = ["accept_setup", "accept_d", "host_perm_all"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "At each startup a device announces a new session and states its boot"
+status = "proven"
+properties = ["session_announced", "announced_first"]
+note = "that the boot count only increases is an assumption (Attacker and Assumptions)"
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "Two session announcements from the same device with the same boot"
+status = "proven"
+properties = ["copied_key_evidence", "evidence_of_captured", "copied_only_captured"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "A group member that receives a session announcement from a device with"
+status = "proven"
+properties = ["answer_lower"]
+note = "the keys model sends back under any other boot count (wider)"
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "A device that receives an announcement signed with its own key and a"
+status = "proven"
+properties = ["raise_only_captured", "own_higher_only_captured"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "It then announces a session with that boot count, and the group has the evidence."
+status = "proven"
+properties = ["own_higher_only_captured"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "A group member that receives evidence that its own key, the host's key"
+status = "proven"
+properties = ["evidence_kept", "blocked_on_evidence"]
+note = "the report to the application is in docs/spec/api.md"
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "The host keeps the evidence, marks the device as copied in every group"
+status = "proven"
+properties = ["cstate_names_copied", "cstate_copied_real", "evidence_sent_real", "evidence_sent_to_peer"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "While the certified group state a group member holds marks a device as"
+status = "proven"
+properties = ["mark_kept"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "A group member refuses a device for good only on evidence it has"
+status = "proven"
+properties = ["copied_only_captured", "evidence_about_held", "evidence_of_captured"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "A group member that holds such evidence or such a reference accepts"
+status = "proven"
+properties = ["nothing_from_copied", "nothing_to_copied"]
+
+[[sentence]]
+section = "8. Limiting Damage"
+phrase = "A device that holds evidence that its own key is copied stops and can"
+status = "proven"
+properties = ["stops_on_own_copy"]
+
+# ---------- 9. Suspension
+
+[[sentence]]
+section = "9. Suspension"
+phrase = "Without involving the group owner, the host can suspend another group"
+status = "proven"
+properties = ["suspension_shape", "suspension_certified"]
+
+[[sentence]]
+section = "9. Suspension"
+phrase = "A new group state approved by the group owner starts with no suspensions."
+status = "open"
+note = "no property states that a new group state starts with no suspensions"
+
+[[sentence]]
+section = "9. Suspension"
+phrase = "The host adds no permissions."
+status = "proven"
+properties = ["accept_setup", "accept_d"]
+
+[[sentence]]
+section = "9. Suspension"
+phrase = "The host records suspensions in the group state it certifies."
+status = "proven"
+properties = ["suspension_certified", "certified_shape", "suspension_kept"]
+
+[[sentence]]
+section = "9. Suspension"
+phrase = "A group member does not accept the same group state with a lower host"
+status = "proven"
+properties = ["cstate_no_rollback", "fresh_cstate", "cstate_is_current", "one_cstate_per_number"]
+
+[[sentence]]
+section = "9. Suspension"
+phrase = "After each startup and at least once per session lifetime, a group"
+status = "wider"
+properties = ["state_first", "waits_for_session"]
+note = "the model has no clock: once per session lifetime is left out"
+
+[[sentence]]
+section = "9. Suspension"
+phrase = "Until it does so, it sends no transfers and accepts only transfers from the host."
+status = "proven"
+properties = ["state_first", "no_own_state_packet"]
+
+# ---------- 10. Recovery, Owner Key Update and Group Closure
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "With a new group state, the group owner makes any device named as a"
+status = "proven"
+properties = ["lost_by_owner", "lost_leaves", "step_down_authentic", "removed_by_owner_authentic"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The group owner may approve such a group state in advance."
+status = "text"
+note = "the group owner signs any group state asked of it in the keys model"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The group owner can move the group to a new owner key through an owner key update."
+status = "proven"
+properties = ["move_by_owner", "move_by_record"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Each epoch names, by its hash, the owner key of the next epoch, which"
+status = "proven"
+properties = ["update_by_next_key", "closure_by_next_key", "move_by_owner", "closure_authentic", "state_authentic"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Once the owner key update is made, the group owner's tool erases the"
+status = "outside"
+note = "the erasure is not modelled: a past owner key may be stolen at any time (keys exception_move_past_key)"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Everything the group owner approves states the epoch number, and a"
+status = "proven"
+properties = ["state_authentic", "held_epoch", "move_suite"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "A group member accepts an owner key update only into the epoch whose"
+status = "proven"
+properties = ["epoch_by_epoch", "move_by_record"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "There is no return to an earlier epoch, even when a former key becomes"
+status = "proven"
+properties = ["no_way_back", "moved_acts_nothing"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "A group member that was absent passes through the epochs it missed in order."
+status = "proven"
+properties = ["epoch_by_epoch"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The host keeps the records of only the latest owner key updates that"
+status = "proven"
+properties = ["window_holds_own_epoch", "window_kept"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "To a group member that fell further behind, the host reports that it"
+status = "proven"
+properties = ["unavailable_from_host", "unavailable_by_host", "unavailable_authentic", "unavailable_only_behind", "unavailable_only_below", "unavailable_to_signed", "no_update_kept", "no_update_is_silent", "state_packet_from_host"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The number of epochs in a group is finite."
+status = "text"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Once it runs out of epoch numbers, its owner key no longer changes."
+status = "open"
+note = "the last epoch number is a property of neither model"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The group owner can close the group and may approve group closure in advance."
+status = "proven"
+properties = ["closure_authentic", "closure_by_next_key"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Group closure ends the group: after it a group member accepts no"
+status = "proven"
+properties = ["closed_is_silent", "closure_final", "closed_acts_nothing", "closed_empty", "closed_is_last", "top_is_closure"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Group closure contains the records of the owner key updates from the"
+status = "proven"
+properties = ["closure_reached", "epoch_by_epoch"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Anyone can deliver group closure: a group member passes through the"
+status = "proven"
+properties = ["closure_authentic", "closure_reached"]
+
+# ---------- Outside the Bus
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Delivery, responses, their timing, and bandwidth."
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "The application determines how long to wait for a response."
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Beginning an exchange after startup or after the session lifetime"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Storing packets and retransmitting lost ones."
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Both are the responsibility of the transport below the bus and the"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Packets arriving in the order in which they were sent."
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "The application restores that order using packet numbers (RFC 8085: 3.3)."
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Acceptance of a packet that arrives after the window the receiver"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Acceptance of a transfer beyond the number of concurrent transfers the"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Concealing from a network observer when and how much data is"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "The bus conceals the payload and the display names; it does not"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "The transport below the bus is responsible for concealing this"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Protection against a compromised host beyond goal 8, because the host"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Protection against group states approved with a stolen owner key in"
+status = "text"
+note = "keys exception_state_owner_key"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Protection of a device's nonvolatile memory against erasure or overwriting."
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Erasure of data the attacker has already stored."
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Exchange between implementations of different major specification"
+status = "text"
+
+[[sentence]]
+section = "Outside the Bus"
+phrase = "Protection of a group using a classical cipher suite against an"
+status = "text"
+
+# ---------- Attacker and Assumptions
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "**Attacker.** The attacker has complete control of the network that carries bus messages."
+status = "text"
+note = "the network adversary of both models, with the capture of devices"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The attacker can monitor the entire network and read everything sent in the clear."
+status = "text"
+note = "the network adversary of both models, with the capture of devices"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The attacker can delay, delete, or replay any message and can inject a"
+status = "text"
+note = "the network adversary of both models, with the capture of devices"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The attacker can compromise any number of devices, including the host,"
+status = "text"
+note = "the network adversary of both models, with the capture of devices"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "**What the bus protects against.** As stated in goals 7 and 8, the bus"
+status = "text"
+note = "a summary of goals 7 and 8"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The receiver can detect that a transfer has been cut short by checking"
+status = "proven"
+properties = ["end_is_last", "authentic_end", "end_kept"]
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "**What the bus does not protect against.** The bus does not protect"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The bus also does not protect against observation of who sends data to"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The other exclusions appear in Outside the Bus."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "**Assumptions.** The bus meets its goals as long as all nine conditions hold."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "No next owner key has been stolen before the owner key update that"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "If the owner key of an epoch is stolen, the bus meets its goals again"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The group owner does not approve two group states with the same number"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The cipher suite's algorithms are secure, so signatures cannot be"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "An uncompromised device keeps its keys secret."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The session key pair is kept only in volatile memory and is erased on restart."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The data in a device's nonvolatile memory keeps its integrity."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The device's boot count only increases."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "The host stores what it certifies, along with its number, in"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A group member stores in nonvolatile memory the number of the last"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A new device stores in nonvolatile memory the number of failed"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A group member that retains the group state number knows the"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "Within a session, a device does not lose anything it has not chosen to forget."
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A bootstrapping code is known only to the host and the new device"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "When the group is created, the cipher suite, the owner key and the"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "**Residual risk.** A compromised host can suspend group members until"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A stolen owner key of the current epoch gives the attacker control of"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A stolen owner key of an epoch the group has left, including one taken"
+status = "text"
+note = "keys exception_move_past_key"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A group member led away in this way does not return by itself; it"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A device whose nonvolatile memory has been erased or overwritten from"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "An attacker that holds a copied device key and the whole network"
+status = "text"
+
+# ---------- Group Life Cycle
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Creation."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The group owner creates the owner key and the next owner key and"
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "At the same time, the group owner may approve both group closure and"
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Bootstrapping."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The host performs bootstrapping with the new device using a bootstrapping code."
+status = "proven"
+properties = ["bootstrapping_host"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "During bootstrapping, the device learns the group and its owner key,"
+status = "proven"
+properties = ["bootstrapping_device", "bootstrapping_key_holder", "bootstrapping_named_host", "code_named", "code_named_host", "code_named_group", "announcement_agreement"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Admission."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The host passes the new device to the group owner's tool only in"
+status = "proven"
+properties = ["request_secret", "response_to_tool", "response_secret", "admission_authentic"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The group owner approves a new group state naming the device as a"
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The group members accept that state."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Session."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "At each startup, a group member begins a session, announces it, and"
+status = "proven"
+properties = ["session_announced", "announced_first"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "In response, it obtains the group state from the host."
+status = "proven"
+properties = ["state_first"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Transfer."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The sender begins the transfer with a setup packet that states the"
+status = "proven"
+properties = ["end_is_last", "one_length"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The receiver accepts packets under the conditions in goal 7 and within"
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Restart."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The session ends and its transfers stop."
+status = "proven"
+properties = ["ended_session_unused", "move_ends_session"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The group member begins a new session at step 4."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Change."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Permissions, group membership, and the host change only through a new"
+status = "proven"
+properties = ["only_owner"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Between group states, the host can suspend a group member."
+status = "proven"
+properties = ["suspension_shape"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Owner key update."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The owner key update reveals the next owner key, whose hash the group"
+status = "proven"
+properties = ["update_by_next_key", "move_by_owner"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "It begins a new epoch."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The update names only the new owner key: by itself it changes neither"
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "A group member learns of the update from the host and makes the"
+status = "proven"
+properties = ["move_from_host", "state_packet_from_host", "state_packet_authentic", "epoch_by_epoch"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "Group closure."
+status = "text"
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The group owner makes group closure known, signed with the next owner"
+status = "proven"
+properties = ["closure_by_next_key", "closed_is_silent"]
+
+# ---------- Conformance
+
+[[sentence]]
+section = "Conformance"
+phrase = "An implementation conforms to the specification if it follows all its rules."
+status = "text"
+
+[[sentence]]
+section = "Conformance"
+phrase = "Conformance is claimed for a major specification version and a cipher suite."
+status = "text"
+
+[[sentence]]
+section = "Conformance"
+phrase = "The specification uses requirement keywords as defined in BCP 14 for its rules."
+status = "text"

@@ -32,5 +32,9 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_api.py'
       - name: Check the interface description and the files built from it
         run: python3 .github/scripts/check_api.py
+      - name: Test the checker of the goals and the properties of the models
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_goals_trace.py'
+      - name: Check that every sentence of the goals has its row and every property of the models is named
+        run: python3 .github/scripts/check_goals_trace.py
       - name: Compile the header with every compiler of the runner
         run: sh .github/scripts/compile_header.sh

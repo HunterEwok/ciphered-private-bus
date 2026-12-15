@@ -302,6 +302,7 @@
  *   UPDATE_ANY_EARLIER          the group a record names is not compared                             -> move_by_owner
  *   UPDATE_CURRENT_KEY          a record is signed with the owner key of the group it leaves         -> move_by_owner
  *   NEXT_UNCHECKED              the key that signs a record is not compared with the hash it must have -> move_by_owner
+ *   NEXT_UNCHECKED              the same defect, with no step that commits to the key                  -> move_by_next_key
  *   NEXT_HASH_OPEN              the signature on a record leaves out the hash of the key after it     -> move_by_owner
  *   CHAIN_GAP                   a device passes epochs by a chain with a missing link                -> move_by_owner
  *   SUITE_ANY                   the suite in the record is not compared                              -> move_suite
@@ -371,7 +372,7 @@
  *   REQUEST_OPEN                the key of a request leaves out the encapsulated secret              -> request_secret
  *   REQUEST_UNSIGNED            the host answers a request without the authorization                 -> response_to_tool
  *   RESPONSE_NOT_EXPORTED       the key of a response leaves out the secret of its request           -> response_secret
- *   ADMISSION_UNSIGNED          the tool takes an admission request without the host's signature     -> admission_authentic
+ *   ADMISSION_UNSIGNED          the tool takes an admission request without the host's signature     -> admission_signed
  *   RESPONSE_ANY_REQUEST        the tool opens a response with the key of another request it made    -> admission_authentic
  *   BOOTSTRAP_SECOND_UNSIGNED   the host takes an addressed announcement unsigned                    -> announcement_agreement
  *   CLEAR_PACKET                the same defect, seen from a state packet                            -> state_packet_secret
@@ -2011,6 +2012,8 @@ deprio:
 tactic: moves
 presort: S
 prio:
+  regex "last\("
+prio:
   regex "!Update\("
 prio:
   regex "!KU\( ~ok"
@@ -2026,6 +2029,65 @@ deprio:
   regex "!KU\( ~(ss|sk|ltk|code_secret)"
 deprio:
   regex "!KU\( senc\(<'(bootstrap|setup|data|packet)"
+deprio:
+  regex "!(Sess|Made|Got|Peer|Bound|CodeHost|CodeNew|Line)\("
+
+// For the lemmas on the owner key update a host gives on: first the earlier steps of the same record
+// (the induction and the lemma before), then the record a host keeps (`!Update`), then who signed the
+// record and where the state packet came from. The public keys and their hashes, the trees, the
+// bootstrapping and the exchanges that made the sessions are asked last.
+tactic: relay
+presort: S
+prio:
+  regex "last\("
+prio:
+  regex "ApprovedUpdate\("
+prio:
+  regex "Committed\("
+prio:
+  regex "!Update\("
+prio:
+  regex "!KU\( ~ok"
+prio:
+  regex "!KU\( sign\(<'update'"
+prio:
+  regex "!KU\( senc\(<'statepacket'"
+deprio:
+  regex "!KU\( (pk|h)\("
+deprio:
+  regex "InTree\("
+deprio:
+  regex "'any'"
+deprio:
+  regex "!KU\( sign\(<'(state|announcement|newdevice|bootstrapannouncement)'"
+deprio:
+  regex "!KU\( ~(ss|sk|ltk|code_secret)"
+deprio:
+  regex "!KU\( senc\(<'(bootstrap|setup|data|packet)"
+deprio:
+  regex "!(Sess|Made|Got|Peer|Bound|CodeHost|CodeNew|Line)\("
+
+// For the lemma on how a device learns of an owner key update: first who signed the group state that names
+// a host and the record it carries, then the owner keys; the state packets, the announcements, the
+// bootstrapping and the keys of sessions are asked last.
+tactic: hostmove
+presort: S
+prio:
+  regex "!KU\( ~ok"
+prio:
+  regex "!KU\( sign\(<'(state|update)'"
+deprio:
+  regex "!KU\( (pk|h)\("
+deprio:
+  regex "InTree\("
+deprio:
+  regex "'any'"
+deprio:
+  regex "!KU\( sign\(<'(announcement|newdevice|bootstrapannouncement)'"
+deprio:
+  regex "!KU\( ~(ss|sk|ltk|code_secret)"
+deprio:
+  regex "!KU\( senc\("
 deprio:
   regex "!(Sess|Made|Got|Peer|Bound|CodeHost|CodeNew|Line)\("
 
@@ -2417,7 +2479,17 @@ lemma executable_state_by_chain: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l)
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f)
+    & (All v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x ==> #x = #p)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 // The host moves through two epochs in a row, three epochs with three owner keys, each key made by
 // the step of a group owner, with the record signed by the owner key of the epoch entered, which the
@@ -2571,60 +2643,6 @@ lemma moved_acts_nothing:
 lemma removed_acts_nothing:
   "(All X G e H #i #j. Removed(X, G, e, H) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
  & (All X G e #i #j. RemovedByOwner(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)"
-
-// A device moves to the next epoch only by an owner key update record approved with the next owner
-// key that the group it belonged to commits to: the record names that group, the group it moves to,
-// with the hash of the owner key after it, and the suite of the device. The owner key of the group
-// left takes no part, so its being revealed is no exception.
-// The variants are searched in the default order of the prover.
-#ifdef UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | CHAIN_GAP
-lemma move_by_owner:
-  "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>
-      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
-    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
-#else
-lemma move_by_owner [heuristic={moves}]:
-  "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>
-      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
-    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
-#endif
-
-// A move keeps the suite: a device moves only to a group whose owner key chose the suite of the
-// device. The new owner key signs the record with the suite of its group, and the device compares it
-// with its own.
-// The variant SUITE_ANY is searched in the default order of the prover.
-#ifdef SUITE_ANY
-lemma move_suite:
-  "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
-      s = s2
-    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
-#else
-lemma move_suite [heuristic={moves}]:
-  "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
-      s = s2
-    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
-#endif
-
-// A device learns of the owner key update in one of three ways: as the host that a group
-// state of the next epoch names, from a state packet of the host of a group state of the group it
-// belongs to (who sent the state packet is state_packet_authentic and state_packet_from_host), or by passing
-// the epoch by the chain of records that anybody delivers.
-// The variant HOST_MOVE_UNNAMED is searched in the default order of the prover.
-#ifdef HOST_MOVE_UNNAMED
-lemma move_from_host:
-  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
-      (Ex ekD H ekH e #j. StatePacketTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
-    | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
-    | (Ex #j. Passed(D, G1, <O2, w2>, s) @ j & #j = #i)
-    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
-#else
-lemma move_from_host [heuristic={signatures}]:
-  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
-      (Ex ekD H ekH e #j. StatePacketTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
-    | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
-    | (Ex #j. Passed(D, G1, <O2, w2>, s) @ j & #j = #i)
-    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
-#endif
 
 // Assumption 2, first part: an entry of a certified group state is taken under its number only as the
 // host of its group state signed it under that number, about the same member and saying the same. A
@@ -2798,17 +2816,59 @@ lemma name_unique [heuristic={names}]:
       & Owner(O) @ o ==> n1 = n2 | (Ex #r. RevealOwner(O) @ r)"
 #endif
 
-// A device makes no exchange with itself.
+// A device makes no exchange with itself. The variant SELF_EXCHANGE states it for one run: the answer of a device
+// that holds one line, every other step a case of the conclusion.
+#ifdef SELF_EXCHANGE
+// This form is weaker than the lemma: it assumes more and has more cases that make it hold.
+lemma no_self_exchange:
+  "All A ekA B ekB ss O e H #i #l1. Answered(A, ekA, B, ekB, ss) @ i & Learned(A, O, e, H, B) @ l1 ==>
+      not (A = B)
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #i))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x) | (Ex P #x. RevealOwner(P) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#else
 lemma no_self_exchange:
   "(All A ekA B ekB ss #i. Answered(A, ekA, B, ekB, ss) @ i ==> not (A = B))
  & (All A ekA B ekB ss #i. Accepted(A, ekA, B, ekB, ss) @ i ==> not (A = B))"
+#endif
 
 // An announcement addressed to a session, with its secret, is the one its signer
 // made. This holds for the announcements of two members and for those of a bootstrapping exchange.
+// The variant ANNOUNCEMENT_OPEN_ADDRESSEE states it for one run: a device takes an announcement of a member
+// that answered it, every other step a case of the conclusion.
+#ifdef ANNOUNCEMENT_OPEN_ADDRESSEE
+// This form is weaker than the lemma: it assumes more and has more cases that make it hold.
+lemma announcement_agreement:
+  "All A ekA B ekB ss O e H ek2 ss2 #i #d #l1 #l2 #a1. Accepted(A, ekA, B, ekB, ss) @ i & Device(B) @ d
+      & Learned(A, O, e, H, B) @ l1 & Learned(B, O, e, H, A) @ l2 & Answered(B, ekB, A, ek2, ss2) @ a1 ==>
+      (Ex #j. Answered(B, ekB, A, ekA, ss) @ j & #j < #i)
+    | (Ex #r. Captured(B) @ r & #r < #i)
+    | (Ex #x. CapturedSess(B, ekB) @ x) | (Ex D #x. Captured(D) @ x)
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1) & not (#x = #l2))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #a1))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #i))
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x) | (Ex P #x. RevealOwner(P) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#else
 lemma announcement_agreement:
   "All A ekA B ekB ss #i #d. Accepted(A, ekA, B, ekB, ss) @ i & Device(B) @ d ==>
       (Ex #j. Answered(B, ekB, A, ekA, ss) @ j & #j < #i)
     | (Ex #r. Captured(B) @ r & #r < #i)"
+#endif
 
 // A secret encapsulated to a session of a device is known to the two sessions only. The exceptions:
 // one of the two sessions was captured while it ran; or the device was captured before and the
@@ -3414,6 +3474,12 @@ lemma admission_authentic:
     | (Ex #c. CapturedSess(H, ekH) @ c & #c < #i)
     | (Ex #r. RevealOwner(P) @ r & #r < #i)"
 
+// An admission request the tool takes was made by the host in a response to the group owner, unless the host's
+// device key is captured: only the host signs an admission request.
+lemma admission_signed:
+  "All O H ekH z a #i. ToolAdmitted(O, H, ekH, z, a) @ i ==>
+      (Ex ek #j. HostResponded(H, ek, O, a) @ j & #j < #i) | (Ex #c. Captured(H) @ c & #c < #i)"
+
 /* ------------------------------------------------------------------ exceptions */
 
 // Every exception a lemma above names can happen: a run for each, in a small world. A lemma with an
@@ -3748,7 +3814,7 @@ lemma exception_session_announced_captured: exists-trace
 // The device announces a session it drew; it is captured after that, and the holder of the copy
 // announces another session key pair under the same boot count.
 lemma exception_copied_key: exists-trace
-  "Ex A ekA B ek1 ek2 c ss1 ss2 #i #j #d #r. Learn(A, B, ek1, c) @ i & Answered(A, ekA, B, ek1, ss1) @ i
+  "Ex A ekA B ek1 ek2 c ss1 ss2 #i #j #d #r O e H #l1. Learn(A, B, ek1, c) @ i & Answered(A, ekA, B, ek1, ss1) @ i
     & Learn(A, B, ek2, c) @ j & Answered(A, ekA, B, ek2, ss2) @ j & not (ek1 = ek2)
     & Device(B) @ d & Captured(B) @ r & #i < #r & #r < #j & not (A = B)
     & (Ex #s1. Start(B, ek1) @ s1) & not (Ex #x. Start(B, ek2) @ x)
@@ -3759,7 +3825,18 @@ lemma exception_copied_key: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    & Learned(A, O, e, H, B) @ l1
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #i | #x = #j)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_announcement_captured: exists-trace
   "Ex A ekA B ekB ss #i #d #r O e H #l1. Accepted(A, ekA, B, ekB, ss) @ i & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
@@ -3833,7 +3910,7 @@ lemma exception_session_secret_receiver_session: exists-trace
     & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_session_secret_undrawn_session: exists-trace
-  "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
+  "Ex A ekA B ekB ss #i #k #d O e H #l1. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
     & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x) & not (A = B)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
@@ -3843,7 +3920,18 @@ lemma exception_session_secret_undrawn_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    & Learned(A, O, e, H, B) @ l1
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_packet_authentic_sender_session: exists-trace
   "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
@@ -4667,5 +4755,139 @@ lemma exception_evidence_captured: exists-trace
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+
+/* ----------------------------------------------------------------------- moves */
+
+// A device moves to the next epoch only by an owner key update record that the next owner key of the
+// group it leaves approved, unless that key is revealed or is no owner key (a group the adversary made a
+// device move to). A host gives on the record it took and checked when it moved, so the step stands on
+// the same step of an earlier device: it is proved by induction and used by the lemmas after it. The lemmas
+// about moves stand last, so that no other lemma rests on it.
+// The variants that change the record or its checks state it without `reuse`.
+// Weaker, for the variant: a device that founded its group passes by the chain, and no owner key is revealed.
+#ifdef NEXT_UNCHECKED
+lemma move_by_next_key:
+  "All D O1 w1 N G2 s #i #f. Moved(D, <O1, w1, h(N)>, G2, s) @ i & Passed(D, <O1, w1, h(N)>, G2, s) @ i
+    & Founded(D, <O1, w1, h(N)>) @ f & (All D2 G3 #x. Founded(D2, G3) @ x ==> #x = #f)
+    & not (Ex P #x. RevealOwner(P) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x) ==>
+      (Ex #j. ApprovedUpdate(<O1, w1, h(N)>, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)
+    | not (Ex #o. Owner(N) @ o)"
+#endif
+#ifdef UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_HASH_OPEN | CHAIN_GAP | SUITE_ANY
+lemma move_by_next_key:
+  "All D O1 w1 N G2 s #i. Moved(D, <O1, w1, h(N)>, G2, s) @ i ==>
+      (Ex #j. ApprovedUpdate(<O1, w1, h(N)>, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)
+    | not (Ex #o. Owner(N) @ o)"
+#endif
+#ifdef not UPDATE_UNSIGNED & not UPDATE_EPOCH_OPEN & not UPDATE_ANY_EARLIER & not UPDATE_CURRENT_KEY & not NEXT_UNCHECKED & not NEXT_HASH_OPEN & not CHAIN_GAP & not SUITE_ANY
+lemma move_by_next_key [reuse, use_induction, heuristic={relay}]:
+  "All D O1 w1 N G2 s #i. Moved(D, <O1, w1, h(N)>, G2, s) @ i ==>
+      (Ex #j. ApprovedUpdate(<O1, w1, h(N)>, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)
+    | not (Ex #o. Owner(N) @ o)"
+#endif
+
+// A device moves to the next epoch only by an owner key update record approved with the next owner
+// key that the group it belonged to commits to: the record names that group, the group it moves to,
+// with the hash of the owner key after it, and the suite of the device. The owner key of the group
+// left takes no part, so its being revealed is no exception.
+// The variants are searched in the default order of the prover.
+#ifdef UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | NEXT_HASH_OPEN
+lemma move_by_owner:
+  "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>
+      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
+#endif
+// Weaker, for the variant: a device that founded its group passes by the chain, and no owner key is revealed.
+#ifdef NEXT_UNCHECKED
+lemma move_by_owner:
+  "All D G1 G2 s N #i #c #f. Moved(D, G1, G2, s) @ i & Passed(D, G1, G2, s) @ i & Committed(G1, N) @ c
+    & Founded(D, G1) @ f & (All D2 G3 #x. Founded(D2, G3) @ x ==> #x = #f)
+    & not (Ex P #x. RevealOwner(P) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x) ==>
+      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
+#endif
+// Weaker, for the variant: a device that founded its group passes by the chain.
+#ifdef UPDATE_CURRENT_KEY
+lemma move_by_owner:
+  "All D G1 G2 s N #i #c #f. Moved(D, G1, G2, s) @ i & Passed(D, G1, G2, s) @ i & Committed(G1, N) @ c
+    & Founded(D, G1) @ f & (All D2 G3 #x. Founded(D2, G3) @ x ==> #x = #f)
+    & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x) ==>
+      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
+#endif
+// Weaker, for the variant: a device that founded its group passes by the chain, and no owner key is revealed.
+#ifdef CHAIN_GAP
+lemma move_by_owner:
+  "All D G1 G2 s N #i #c #f. Moved(D, G1, G2, s) @ i & Passed(D, G1, G2, s) @ i & Committed(G1, N) @ c
+    & Founded(D, G1) @ f & (All D2 G3 #x. Founded(D2, G3) @ x ==> #x = #f)
+    & not (Ex P #x. RevealOwner(P) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x) ==>
+      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
+#endif
+#ifdef not UPDATE_UNSIGNED & not UPDATE_EPOCH_OPEN & not UPDATE_ANY_EARLIER & not UPDATE_CURRENT_KEY & not NEXT_UNCHECKED & not NEXT_HASH_OPEN & not CHAIN_GAP
+lemma move_by_owner [heuristic={relay}]:
+  "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>
+      (Ex #j. ApprovedUpdate(G1, G2, s) @ j & #j < #i)
+    | (Ex #r. RevealOwner(N) @ r & #r < #i)"
+#endif
+
+// A move keeps the suite: a device moves only to a group whose owner key chose the suite of the
+// device. The new owner key signs the record with the suite of its group, and the device compares it
+// with its own.
+// The variant SUITE_ANY is searched in the default order of the prover.
+#ifdef SUITE_ANY
+lemma move_suite:
+  "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
+      s = s2
+    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
+#else
+lemma move_suite [use_induction, heuristic={moves}]:
+  "All D G1 O2 w2 s s2 #i #o. Moved(D, G1, <O2, w2>, s) @ i & OwnerSuite(O2, s2) @ o ==>
+      s = s2
+    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
+#endif
+
+// A device learns of the owner key update in one of three ways: as the host that a group
+// state of the next epoch names, from a state packet of the host of a group state of the group it
+// belongs to (who sent the state packet is state_packet_authentic and state_packet_from_host), or by passing
+// the epoch by the chain of records that anybody delivers.
+// The variant HOST_MOVE_UNNAMED is searched in the default order of the prover.
+#ifdef HOST_MOVE_UNNAMED
+lemma move_from_host:
+  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
+      (Ex ekD H ekH e #j. StatePacketTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
+    | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
+    | (Ex #j. Passed(D, G1, <O2, w2>, s) @ j & #j = #i)
+    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
+#else
+lemma move_from_host [heuristic={hostmove}]:
+  "All D G1 O2 w2 s #i #o. Moved(D, G1, <O2, w2>, s) @ i & Owner(O2) @ o ==>
+      (Ex ekD H ekH e #j. StatePacketTaken(D, ekD, H, ekH, G1, e, <'move', <O2, w2>, s>) @ j & #j = #i)
+    | (Ex e2 #j. ApprovedRoot(<O2, w2>, e2, D) @ j & #j < #i)
+    | (Ex #j. Passed(D, G1, <O2, w2>, s) @ j & #j = #i)
+    | (Ex #r. RevealOwner(O2) @ r & #r < #i)"
+#endif
 
 end

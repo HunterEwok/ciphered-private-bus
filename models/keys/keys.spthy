@@ -1471,7 +1471,9 @@ rule SendMove:
 // A member learns of the owner key update only from a state packet of the host of a group state
 // it holds: it checks the record as the host does, and then belongs to the
 // group of the next epoch. It keeps the record, so that a host of the epoch left that moved as a member
-// gives it on (`SendMove`). The variants take the state packet in the clear, or from a session of any member.
+// gives it on (`SendMove`). The group it moves to holds a hash of the owner key after it, whoever made it;
+// the variant that drops the signature of the record takes a fresh value in its place. The variants take
+// the state packet in the clear, or from a session of any member.
 #ifdef MOVE_OPEN
 rule Move:
   let ekA  = pk(skA)
@@ -1511,6 +1513,7 @@ rule Move:
   let ekA  = pk(skA)
       O1   = pk(ok1)
       O2   = pk(ok2)
+      c2   = h(n2)
       G1   = <O1, w1, nexthash(O2, c1)>
       G2   = <O2, $w2, c2>
       hdr  = <e, H, ekH, A, ekA, t, q>
@@ -1519,10 +1522,10 @@ rule Move:
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, G1), !Got(A, skA, H, ekH, exch(x), theirs, cH),
       !Peer(A, G1, s, e, H, D),
-      In(packet('statepacket', hdr, <'move', G2, sigc(rec, updkey(ok1, ok2), x1)>, k)) ]
+      In(packet('statepacket', hdr, <'move', G2, sigc(rec, updkey(ok1, ok2), ~x1)>, k)) ]
   --[ Acts(A, G1), Use(skA), Moved(A, G1, G2, s),
       StatePacketTaken(A, ekA, H, ekH, G1, e, <'move', G2, s>) ]->
-    [ !Bound(A, G2, s), !Update(A, G1, G2, s, sigc(rec, updkey(ok1, ok2), x1)) ]
+    [ !Bound(A, G2, s), !Update(A, G1, G2, s, sigc(rec, updkey(ok1, ok2), ~x1)) ]
 #endif
 
 // The host that cannot bring a member to its epoch, since it keeps no owner key update record that far
@@ -1803,10 +1806,12 @@ rule CaptureAdmissions:
   -->
     [ Out(a) ]
 
+// Display names come from the tool as fresh values; names in a request the adversary sealed are ones it
+// already knows, so only the fresh ones are given out here.
 rule CaptureNames:
-    [ !Seized(H), !HostNames(H, n) ]
+    [ !Seized(H), !HostNames(H, ~n) ]
   -->
-    [ Out(n) ]
+    [ Out(~n) ]
 
 // The tool takes a response only if it opens with the context of its own request, and an admission request
 // in it only with the host's signature. The variant opens it with the context of another request it made to
@@ -2933,7 +2938,9 @@ lemma exception_name_owner_key: exists-trace
     & not (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x)
     & not (Ex D2 c #x. Raised(D2, c) @ x)
     & not (Ex O2 H ekH n #x. ToolSealed(O2, H, ekH, n) @ x)
-    & not (Ex H ekH O2 n #x. HostOpened(H, ekH, O2, n) @ x)"
+    & not (Ex H ekH O2 n #x. HostOpened(H, ekH, O2, n) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_name_two_owner_key: exists-trace
   "Ex A1 A2 O w e D n1 n2 #i #j #o #r. NameTaken(A1, <O, w>, e, D, n1) @ i & NameTaken(A2, <O, w>, e, D, n2) @ j
@@ -2948,7 +2955,9 @@ lemma exception_name_two_owner_key: exists-trace
     & not (Ex A3 B c1 c2 #x. SentBack(A3, B, c1, c2) @ x)
     & not (Ex D2 c #x. Raised(D2, c) @ x)
     & not (Ex O2 H ekH n #x. ToolSealed(O2, H, ekH, n) @ x)
-    & not (Ex H ekH O2 n #x. HostOpened(H, ekH, O2, n) @ x)"
+    & not (Ex H ekH O2 n #x. HostOpened(H, ekH, O2, n) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 // The witnesses of an exception of the next owner key have two owner keys: the owner key of the group stays
 // unrevealed, and only the next key is revealed.

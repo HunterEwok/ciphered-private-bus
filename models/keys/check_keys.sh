@@ -79,6 +79,10 @@ done
 # restrictions on a device that holds the group closure, has moved or was removed speak of that note, so a step
 # without it would be left to such a device
 python3 keys_acts.py > $T/acts.out 2>&1 || { cat $T/acts.out; bad "the note Acts of a step does not follow its premises (keys_acts.py)"; }
+# the sources the prover computes for the model leave no message half taken apart: one left over makes every
+# search that meets it grow without end, so the checks do not start
+tamarin-prover keys.spthy --derivcheck-timeout=0 --precompute-only 2>&1 | grep -q '^Refined sources: .*deconstructions complete' \
+  || { bad "partial deconstructions are left in the sources of the model"; exit 1; }
 
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
 # 3. each variant with one defect falsifies its lemma,

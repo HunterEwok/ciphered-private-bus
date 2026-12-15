@@ -145,9 +145,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   host of a group state of that group, and answers only such a request with the
   admission requests it holds, each signed with its device key and sealed with a key exported from
   the context of the request. The tool takes a response only if it opens with the context of its own
-  request. The host keeps the display names it opened and the admission requests in persistent
-  memory, so the capture of its device gives them; the owner key and what the tool keeps of a
-  request go together.
+  request. The host keeps the display names and the admission requests in persistent memory, so
+  the capture of its device gives them; it gives every display name the tool sealed to that host,
+  opened or not (wider). The owner key and what the tool keeps of a request go together.
 
 ## What is checked
 

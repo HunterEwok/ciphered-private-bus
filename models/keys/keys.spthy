@@ -235,8 +235,9 @@
  *    signatures are; what the request hides stands for a fresh secret, the display names of the members.
  *    What an admission request says of the new device is a fresh secret as well. Every request
  *    carries an authorization; a request without one, which the host answers with no admission request,
- *    is left out. The host keeps the display names it opened and the admission requests it holds in
- *    persistent memory, so a capture of its device gives them at any time (`CaptureAdmissions`):
+ *    is left out. The host keeps the display names and the admission requests it holds in persistent
+ *    memory, so a capture of its device gives them at any time (`CaptureNames`, `CaptureAdmissions`);
+ *    the capture gives every display name the tool sealed to the host, opened or not (wider):
  *    request_secret and response_secret name a capture of the host with no time. The owner key and
  *    what the tool keeps of a request go together (`RevealToolRequest`).
  *  - Which device the tool seals a request to is its own choice, from the host line of a group state it
@@ -1774,11 +1775,11 @@ rule ToolRequest:
     [ !OwnerLtk(ok, s), !Tree(O, e, H, t), !Ltk(H, ltkH), In(<ekH, cH, sigH>), Fr(~z), Fr(~names) ]
   --[ EqToolKey(verify(sigH, announcement(s, O, H, ekH, cH, 'any'), H), true),
       ToolSealed(O, H, ekH, ~names), ToolDrew(O, H, ekH, ~z) ]->
-    [ !ToolWaits(O, s, H, ekH, ~z),
+    [ !ToolWaits(O, s, H, ekH, ~z), !ToolNames(H, ~names),
       Out(<O, H, ekH, enc, senc(<'request', ~names, sign(request(s, O, H, ekH, enc), ok)>, requestkey(s, O, H, ekH, ~z))>) ]
 
 // The host opens a request to its session in its group, as the host of a group state it holds: its own line
-// names it as host. It keeps the context of the request, and the display names it opened in persistent memory.
+// names it as host. It keeps the context of the request.
 rule HostOpen:
   let ekH = pk(skH)
       enc = aenc(z, ekH)
@@ -1786,7 +1787,7 @@ rule HostOpen:
     [ !Sess(H, skH, cH), !Peer(H, O, s, e, H, H),
       In(<O, H, ekH, enc, senc(<'request', names, ask>, requestkey(s, O, H, ekH, z))>) ]
   --[ Acts(H, O), Use(skH), HostOpened(H, ekH, O, names) ]->
-    [ !Opened(H, skH, O, s, enc, ask, z), !HostNames(H, names) ]
+    [ !Opened(H, skH, O, s, enc, ask, z) ]
 
 // The host answers a request that carries the group owner's signature over its context with the admission
 // requests it holds, each signed with its device key, sealed with the key exported from the context of the request.
@@ -1806,10 +1807,10 @@ rule CaptureAdmissions:
   -->
     [ Out(a) ]
 
-// Display names come from the tool as fresh values; names in a request the adversary sealed are ones it
-// already knows, so only the fresh ones are given out here.
+// The display names the tool sealed to a host are given with its device, whether the host opened the request
+// or not (wider): the capture needs no step of the host, so a goal on a fresh value never waits on one.
 rule CaptureNames:
-    [ !Seized(H), !HostNames(H, ~n) ]
+    [ !Seized(H), !ToolNames(H, ~n) ]
   -->
     [ Out(~n) ]
 
@@ -2015,6 +2016,37 @@ deprio:
   regex "!CodeNew\("
 deprio:
   regex "!CodeHost\("
+deprio:
+  regex "!Sess\("
+deprio:
+  regex "!Made\("
+deprio:
+  regex "!Got\("
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!Bound\("
+
+// For the names a device takes: first the line it holds and the tree that holds the hash, then the group
+// owner's signature on the root and the tree it signed; where the state packet came from is asked last.
+tactic: names
+presort: S
+prio:
+  regex "!Line\("
+prio:
+  regex "InTree\("
+prio:
+  regex "!KU\( ~ok"
+prio:
+  regex "!KU\( sign\(<'state'"
+prio:
+  regex "!Tree\("
+deprio:
+  regex "!KU\( senc\("
+deprio:
+  regex "!KU\( sign\(<'announcement'"
+deprio:
+  regex "!KU\( sign\(<'cstate'"
 deprio:
   regex "!Sess\("
 deprio:
@@ -2550,7 +2582,7 @@ lemma name_authentic:
       (Ex #j. NamedByOwner(<O, w>, e, D, dn) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 #else
-lemma name_authentic [heuristic={signatures}]:
+lemma name_authentic [heuristic={names}]:
   "All A O w e D dn #i #o. NameTaken(A, <O, w>, e, D, dn) @ i & Owner(O) @ o ==>
       (Ex #j. NamedByOwner(<O, w>, e, D, dn) @ j & #j < #i)
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
@@ -2565,7 +2597,7 @@ lemma name_unique:
   "All A1 A2 O w e D n1 n2 #i #j #o. NameTaken(A1, <O, w>, e, D, n1) @ i & NameTaken(A2, <O, w>, e, D, n2) @ j
       & Owner(O) @ o ==> n1 = n2 | (Ex #r. RevealOwner(O) @ r)"
 #else
-lemma name_unique [heuristic={signatures}]:
+lemma name_unique [heuristic={names}]:
   "All A1 A2 O w e D n1 n2 #i #j #o. NameTaken(A1, <O, w>, e, D, n1) @ i & NameTaken(A2, <O, w>, e, D, n2) @ j
       & Owner(O) @ o ==> n1 = n2 | (Ex #r. RevealOwner(O) @ r)"
 #endif
@@ -3458,7 +3490,10 @@ lemma exception_state_packet_secret_undrawn_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 // The exceptions of proposed_name_secret. The key of a bootstrapping exchange also needs the code secret, so
 // in each run the code is read as well.
@@ -3478,7 +3513,9 @@ lemma exception_proposed_name_new_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
 lemma exception_proposed_name_host_session: exists-trace
   "Ex N ekN H ekH code_secret O pname #i #k #d. Applied(N, ekN, H, ekH, code_secret, O, pname) @ i & K(pname) @ k & Device(H) @ d
@@ -3496,7 +3533,9 @@ lemma exception_proposed_name_host_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
 lemma exception_proposed_name_undrawn_session: exists-trace
   "Ex N ekN H ekH code_secret O pname #i #k #d. Applied(N, ekN, H, ekH, code_secret, O, pname) @ i & K(pname) @ k & Device(H) @ d
@@ -3513,7 +3552,9 @@ lemma exception_proposed_name_undrawn_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
 lemma exception_state_packet_sender_session: exists-trace
   "Ex A ekA H ekH O e l what ssA ssH #i #d #l1 #l2 #l3 #a1 #a2 #a3 #e1 #f1 #f2 #r1 #p1 #p2.
@@ -3933,7 +3974,9 @@ lemma exception_admission_session: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 // With the owner key revealed, what the tool keeps of its requests is known, and the same happens.
 lemma exception_admission_owner_key: exists-trace

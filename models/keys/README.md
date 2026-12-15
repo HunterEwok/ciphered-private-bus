@@ -194,7 +194,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    a small world, stated in the model: two devices, one session of each, no more moves of the
    adversary than the counterexample needs, and one epoch where the defect has nothing to do with an
    owner key update. A run of the small world is a run of the variant, so
-   the counterexample stands. Every lemma that states a property is named by at least one variant,
+   the counterexample stands. For a few variants the lemma is stated, in that variant only, for one
+   run named step by step, with any other step making it hold; a counterexample to that narrower
+   statement is one to the lemma. Every lemma that states a property is named by at least one variant,
    so no lemma holds for a reason other than the rule it is there for.
 4. **Rules bound twice.** Where a rule has a second line behind it, the header lists the variants
    that drop one line and the lemma each must keep, and the prover must verify it. The group is

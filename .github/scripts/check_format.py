@@ -1125,16 +1125,18 @@ Claim = tuple[str, str, Callable[[Model], tuple[int, ...]]]
 
 
 def full_mesh_state(m: Model, suite: str) -> int:
-    """The largest FullGroupState: 65 535 members, the permissions of each a bitmap, longest names."""
+    """The largest FullGroupState: 65 535 members, the permissions of each but the host a bitmap (the
+    host's line has none, Section 6.2), longest names."""
     n = m.named["max_members"]
     line = m.size("GroupStateLine", suite, {"LineSet.bitmap": math.ceil(n / 8)})
+    host_line = m.size("GroupStateLine", suite, {})
     longest = m.bounds("DisplayName", suite)[1] or 0
     salted = m.bounds("SaltedName", suite)[1] or 0
     return m.size(
         "FullGroupState",
         suite,
         {
-            "FullGroupState.lines": n * line,
+            "FullGroupState.lines": (n - 1) * line + host_line,
             "SaltedName.name": longest - 1,
             "DisplayNames.member_names": n * salted,
         },
@@ -1255,8 +1257,9 @@ def text_claims() -> list[Claim]:
         (
             "13.1",
             (
-                r"is ([\d ]+) bytes in suite 0x0004 \(lines 65 535 × \((\d+) \+ (\d+) \+ (\d+) \+ (\d+)\); "
-                r"the bitmaps alone ([\d ]+)\) and ([\d ]+) bytes in suite 0x0001"
+                r"is ([\d ]+) bytes in suite 0x0004 \(lines 65 535 × \((\d+) \+ (\d+) \+ (\d+) \+ (\d+)\), "
+                r"less the (\d+) bytes of the host's line, which has no permissions \(Section 6.2\); the bitmaps "
+                r"alone ([\d ]+)\) and ([\d ]+) bytes in suite 0x0001"
             ),
             lambda m: (
                 full_mesh_state(m, "0x0004"),
@@ -1264,7 +1267,8 @@ def text_claims() -> list[Claim]:
                 m.bounds("LineSet", "0x0004")[0],
                 math.ceil(m.named["max_members"] / 8),
                 m.lengths["0x0004"]["Nh"],
-                m.named["max_members"] * math.ceil(m.named["max_members"] / 8),
+                math.ceil(m.named["max_members"] / 8),
+                (m.named["max_members"] - 1) * math.ceil(m.named["max_members"] / 8),
                 full_mesh_state(m, "0x0001"),
             ),
         ),
@@ -1335,10 +1339,23 @@ def number_bits(m: Model, struct: str, name: str) -> int:
     return int(field_width(m, f, SUITES[0])[len("uint") :])
 
 
+def packet_content_max(m: Model, name: str, suite: str) -> int:
+    """The longest content of a packet kind. A group state update packet never has both a non-empty
+    own_line and a non-empty own_absence (Section 9.7), and its host_line has no permissions
+    (Section 6.2), so the permissions of host_line and own_absence, which is shorter than own_line,
+    are left out of the field-by-field bound."""
+    top = m.bounds(name, suite)[1] or 0
+    if name == "GroupStateUpdatePacketContent":
+        for struct in ("LineSet", "KeyAbsenceProof"):
+            low, high = m.bounds(struct, suite)
+            top -= (high or 0) - low
+    return top
+
+
 def longest_packet_blocks(m: Model, suite: str) -> int:
     """16-byte blocks of associated data and plaintext of the longest packet of a suite (Section 9.10)."""
     header = m.size("PacketHeader", suite, {})
-    longest = max(m.bounds(d.name, suite)[1] or 0 for d in m.order if d.name.endswith("PacketContent"))
+    longest = max(packet_content_max(m, d.name, suite) for d in m.order if d.name.endswith("PacketContent"))
     return math.ceil(header / AEAD_BLOCK) + math.ceil(longest / AEAD_BLOCK)
 
 

@@ -17,6 +17,8 @@ learn_host__u_next_t witness 14
 learn__u_next_t witness 15
 take_announce__u_threshold_t witness 18
 learn_host__u_threshold_t witness 21
+host_lost__u_next_t witness 76
+host_lost__u_threshold_t witness 77
 learn__u_threshold_t witness 22
 host_trim__u_hlow witness 61
 forget_t__u_seen memory
@@ -25,10 +27,12 @@ restart__u_seen memory
 take_announce__u_seen memory
 learn__u_seen memory
 learn_host__u_seen memory
+host_lost__u_seen memory
 take_closure__u_seen memory
 restart__u_threshold_t memory
 take_closure__u_threshold_t memory
 take_closure__u_next_t memory
 take_closure__u_held_l memory
 learn_host__u_held_l memory
+host_lost__u_held_l memory
 take_closure__g1 again false

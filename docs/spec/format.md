@@ -1324,7 +1324,8 @@ struct {
    with, so the message has no signature: a forged one makes a device send one AnnouncementWithState
    and leads to nothing else.
 2. A device that takes a KeyNotInGroup naming its key and its current session answers, at most once
-   in a session, with an AnnouncementWithState to the host of its group state: its latest group state,
+   in a session, with an AnnouncementWithState to the host of its group state, or to the host of a
+   later group state whose line it took from a HostLine (Section 7.4): its latest group state,
    its line in it with the inclusion proof, and its session announcement.
 3. The host checks the AnnouncementWithState: the epoch of `group_state` is one it serves, is not
    older than the oldest owner key update it holds (Section 13.3), and its owner signature verifies
@@ -1888,7 +1889,7 @@ certified group state names.
 
 ### 9.7. Group State Update Packet
 
-Sent by the host to one session of a group member in answer to its state request packet
+Sent by the host of `group_state` to one session of a group member in answer to its state request packet
 (Section 9.11), when the member holds an earlier group state or an earlier epoch than the host.
 
 ```

@@ -14,11 +14,11 @@ src = open('bus.pyv').read()
 AGAIN = dict(m.groups() for m in re.finditer(r'^(\w+) again (.+)$', open('bus_sweep_expected.txt').read(), re.M))
 GHOST = {'max_known','sent_setup','sent_d','sent_d_len','acc_setup','acc_d','acc_d_len','dup','old_sess','old_state','used_s','net_setup','net_d',
          'state_packet','hstate_packet','hstate','l_legit','ever_l','announced','issued','bad','gone',
-         'net_dl','sent_end','acc_end','acc_plain','adopted','has_peer','old_peer','late_to',
-         'updated','upd_suite','own_upd','own_closed','moved','left','ended','s_epoch','acted','spoke',
-         'bootstrapped','base_l','early','signed','answered','own_raised','evidence','from_copied','to_copied','susp_used','unready','own_used',
-         'ever_copied','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','after_no_update','beyond_window','unav_off','hrm_sent','rm_by','hev_sent','ev_other',
-         'rm_learned','lost','mark_used'}
+         'net_dl','sent_end','acc_end','acc_plain','adopted','old_peer','late_to',
+         'updated','upd_suite','own_upd','own_closed','moved','left','ended','acted','stop_used','close_used','closed_from',
+         'bootstrapped','base_l','early','signed','answered','own_raised','evidence','from_copied','to_copied','susp_used','unready',
+         'ever_copied','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','beyond_window','unav_off','rm_by','hev_sent','ev_other',
+         'mark_used','acc_state','substituted'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:

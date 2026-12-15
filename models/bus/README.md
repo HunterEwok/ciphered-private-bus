@@ -9,36 +9,48 @@
   after which a device accepts nothing further;
 - the group state the host certifies: the group state, a number of the host, the members whose
   outgoing transfers the host suspends, and the members of whose key it holds evidence that it is
-  copied; a member takes a newer group state, and the suspensions in force, only from a message of
-  the host made for its own session; the host keeps its suspensions in persistent memory;
+  copied (a key revocation); a member takes a newer group state the group owner approved from anybody
+  who brings it, and then the certified group state of it, with the suspensions and key revocations in
+  force, only from a message of the host made for its own session, and before that it exchanges no
+  packet with another member; it never takes another certified group state under a number it has
+  already taken one under; the host keeps its suspensions in persistent memory;
 - the owner key update, which opens the next epoch and which only the next owner key, whose hash the
   epoch holds, approves, as it alone closes the group (pre-rotation); the move of a device to it, epoch by epoch
-  through the record of each, by the device's own comparison of the epochs, in one step; group closure carries the records of all owner
-  key updates, anybody may deliver it, and a device that missed updates passes the epochs it missed
-  by those records;
+  through the record of each, by the device's own comparison of the epochs, in one step; the records
+  are taken from anybody, the host brings them; group closure carries only the signature of the next
+  owner key, anybody may deliver it, a device takes it in the epoch it closes, which a device that
+  missed updates reaches by the records (the model takes group closure of a later epoch in one step,
+  with the records); a device keeps the group closure it took in persistent memory;
 - the owner key update records the host keeps, from an epoch on, and the update unavailable packet
   that only the host of the group state sends, to a member of an epoch earlier than every record it
   keeps, after which the member takes no step in its group and comes back only by bootstrapping, as
-  another device;
+  another device; the host that took group closure keeps its records and goes on bringing members
+  that fell behind, and takes no other step; every other device that takes group closure stops;
 - removal by a newer group state, approved by the group owner, that leaves the key of a device out:
-  the device learns of it from a message of the host of that state, from a removal notice, which only
-  that host sends, to a device that shows its line of an earlier state of its group, or, as the former
-  host, from the tool of the group owner; after it the device takes no step in its group;
+  the device takes that state from anybody who brings it, the host of that state, any member or, as
+  the former host, the tool of the group owner; a device that no group state has named yet is not
+  removed by it; after it the device takes no step in its group;
 - the change of the host: the group owner names another host in a newer group state and its tool
   sends that state to the former host as well, which is the host no more and stays as a member or
   stops as a removed device;
 - device sessions and their order, the session lifetime, after which a device starts a new session
   before any other step, session announcements, which the host answers only when they are signed with
-  the key of the device, and the one session of each other device a device holds; a stop (group
-  closure of the epoch a device holds, an update unavailable packet, a removal) ends the session as well;
+  the key of the device, and the one session of each other device a device holds; packets pass only
+  between members of the group, each side by the group state it holds (the host alone also bootstraps
+  a new device and tells a member that has fallen behind that it cannot bring it to its epoch), and a
+  device takes a packet only from the session of the sender it holds, in its own current session, and
+  at most once; a stop (group closure of the epoch a device holds, an update unavailable packet, a
+  removal, evidence that its own key is copied) ends the session as well, and a device that has
+  stopped takes no further step: it comes back only by bootstrapping, with a new device key;
 - evidence that the key of a device is copied, which takes the place of that session for good in
   every device that holds it, and after which a device that holds it of its own key stops; the host
   names the devices whose key is copied in the group state it certifies and sends each member, in
   packets of their own, the evidence about the devices that member may exchange packets with; a device
   keeps such evidence, and refuses a device for good, only by evidence it has checked itself and only
   of a key whose line it holds (its own, the host's, those of the devices whose sessions it holds); a
-  device the certified group state marks as copied is refused, as under a suspension, also before
-  its evidence arrives, until a later certified group state no longer marks it; a device that takes
+  device whose key the certified group state revokes is refused, as under a suspension, also before
+  its evidence arrives, until a later certified group state no longer revokes that key (the key
+  revocation is `l_copied` in the model, and a device so held back `marked`); a device that takes
   an announcement of another device
   under a lower boot count than the one it holds sends that one back, and a device that takes an
   announcement signed with its own key under a boot count above its own makes the evidence itself;
@@ -85,22 +97,30 @@ run: the longest checks then start first. Neither changes any answer.
    on the variant and be absent on the model. Every `safety` line of `bus.pyv` must be named by at
    least one removal; the check fails otherwise. Some of the removals lift an assumption on the
    environment instead of a rule of the bus: they show which property rests on it.
-   Fourteen properties have the form "this flag is never raised" (nothing sent or accepted against a
-   suspension, nothing taken, sent or accepted against the mark of a copied key, nothing sent, and nothing but packets of the host accepted, before the certified group state, this session, this group state, at
+   Fifteen properties have the form "this flag is never raised" (nothing sent or accepted against a
+   suspension, nothing taken, sent or accepted against a key revocation, nothing sent, and nothing but packets of the host accepted, before the certified group state, this session, this group state, at
    most once, no older session of a sender, no older session of a receiver, nothing accepted from and
    nothing sent to a device whose key is known to be copied, no packet at or below a threshold of its
    receiver, no state packet beyond the owner key update records the host keeps, no update unavailable
    packet but from the host of the group state, no evidence taken of a key whose line the device does
-   not hold).
+   not hold, no other certified group state under a number already taken).
    Such a property says nothing at a step that does not raise its flag. For every step that sends or
    accepts a packet, a message of the host or an announcement and every flag it must carry,
    `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must
-   then fail at that very step. Four more properties say that no device takes a step it must not
-   take: after evidence of a copied key of its own, before it has started a new session where it has
-   to, after group closure, and after an update unavailable packet, a removal notice or a group state
-   that does not name it. `bus_flags.py` writes the flag of each of the four into every step of a
-   device, for every device that takes it, and the check compares the text of the model with what it
-   writes; no list of steps says where a flag is not needed. A step that does not hold the condition
+   then fail at that very step. Three more properties say that no device takes a step it must not
+   take: before it has started a new session where it has to, after it has stopped (evidence of a
+   copied key of its own, group closure, an update unavailable packet, or a group state that does not
+   name it), and, for the host that took group closure, any step but those that bring members that
+   fell behind (one table of `bus_axioms.py`). `bus_flags.py` writes the flag of each of the three
+   into every step of a device that it covers, for every device that takes it, and checks that every
+   such step holds the condition that the device has not stopped and, outside that table, that it is
+   not that host; the check compares the text of the model with what it writes; no list of steps says
+   where a flag is not needed. `bus_axioms.py` checks, from one table each, that every step that makes or
+   takes a packet holds its condition of membership, that a device takes what its superior signs
+   exactly when that signature is current, whoever delivers it, that every step that takes a packet
+   holds the conditions of its channel, and the conditions of goal 8 on copied keys and key
+   revocations; no other step may do what a table covers. The removals of the conditions of the
+   channel, and the properties each must break, come from its table. A step that does not hold the condition
    itself leaves the proof to show that the condition never holds when the step is taken. Every
    parameter of a step of a device is named either as a device that takes the step or as one the step
    only speaks of, so a new step or parameter fails the check until it is named.
@@ -184,4 +204,4 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
   with that device; the network, which the adversary owns, may drop it, a host that is captured or
   stopped need not send it, and a member keeps none of a device whose line it does not hold. Until it
   arrives the member refuses that device as under a suspension, for as long as the certified group
-  state it holds marks it.
+  state it holds revokes its key.

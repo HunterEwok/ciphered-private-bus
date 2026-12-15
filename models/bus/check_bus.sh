@@ -321,8 +321,10 @@ with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
 P
 [ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
 python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
-# the four stop flags in every step of a device, as bus_flags.py writes them
+# the two stop flags and the stop guard in every step of a device, as bus_flags.py writes and checks them, and the
+# axioms in the steps their tables name
 python3 bus_flags.py > $T/flags.out || bad "bus_flags.py: $(tail -n 1 $T/flags.out)"
+python3 bus_axioms.py > $T/axioms.out || bad "bus_axioms.py: $(tail -n 1 $T/axioms.out)"
 python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list; made $T/alarm.list
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list

@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
+"""The axioms of the bus, checked in the steps of bus.pyv from one table each, not from a list kept by hand.
+
+A guard cannot be replaced by a property: a step is taken whenever its guard holds. What an axiom gives the model is
+one place: the conditions it demands are written here once, and this script checks that every step it covers holds
+them, and that no other step does what it covers. The properties that the conditions are there for are proved by
+mypyvy; bus_mutants.py removes the conditions one by one (the alarms of the channel come from the table below).
+
+  - Membership: packets pass only between members of the group, each side by the group state it holds; the host
+    alone has two exceptions, the bootstrapping of a new device and the update unavailable packet to a device that has
+    fallen behind. Every step that makes or takes a packet holds its condition of membership.
+  - Subordination: a device takes the signature of its superior if and only if it is current, whoever delivers it.
+    `take_state` holds exactly the conditions of a current signature of the group owner and nothing about a sender;
+    the signature of the host is taken only from the host of the group state the device holds.
+  - Channel: a device takes a packet only in its current channel with the sender (its own current session, the
+    session of the sender it holds), and at most once. Every step that takes a packet holds the three conditions and
+    raises the flag of each.
+  - Goal 8: a device exchanges nothing with a device of whose key it holds evidence that it is copied; with a device
+    other than its superior it also exchanges nothing while the certified group state it holds revokes its key (a key
+    revocation; `marked` in the model). A revocation never stops a device from taking what its superior signs.
+
+The stop of a device (`stopped`) is checked by bus_flags.py.
+
+usage: python3 bus_axioms.py [model]   (default bus.pyv)"""
+import re, sys
+import bus_flags
+
+STEP = bus_flags.STEP
+
+# ---------- subordination ----------
+# the guard of take_state: a current signature of the group owner, and the device's own conditions; nothing else
+TAKE_STATE_GUARD = ['!le_g(e, known(d))', 'bound(d)', 'issued(e)', 'chained(oepoch(d), g_epoch(e))',
+                    'le_g(shown(d), e)', '(closed_at(e) | member(e, d) | member(known(d), d))',
+                    '!stopped(d)', '!closing(d)', '!pending(d)']
+# the steps that take a signature of the host: only from the host of the group state the device holds
+SUPERIOR = {'take_cstate': '(exists H. host(known(d), H) & peer(d, H, m))', 'take_unavailable': 'host(known(d), h)'}
+
+# ---------- membership ----------
+# the cells a step writes when it makes or takes a packet
+PACKET_CELLS = {'net_setup', 'net_d', 'net_dl', 'state_packet', 'hstate_packet', 'unavail', 'hunav_sent', 'hev_sent',
+                'acc_setup', 'acc_d', 'acc_state', 'unav_taken'}
+MEMBERSHIP = {
+    'setup': 'allowed(known(k_from(k)), k_from(k), k_to(k))',
+    'send': 'mine(k, len)',                       # inside the transfer setup opened
+    'recv_setup': 'allowed(known(k_to(k)), k_from(k), k_to(k))',
+    'recv_d': 'open(k, len)',                     # inside the transfer recv_setup accepted
+    'host_send_state': 'member(known(h), d)',
+    'host_send_evidence': '(allowed(known(h), d, f) | allowed(known(h), f, d))',
+    'take_cstate': SUPERIOR['take_cstate'],       # the host is a member (`host_is_member`)
+    'take_unavailable': SUPERIOR['take_unavailable'],
+}
+MEMBER_EXCEPTIONS = {'bootstrap': 'the bootstrapping of a new device',
+                     'host_unavailable': 'the update unavailable packet to a device that has fallen behind'}
+# the host that took the group closure of its group (`closing`) does one thing: it brings the members that fell behind,
+# under the exception of the host in this axiom. These are the steps it takes; bus_flags.py writes the guard !closing
+# and the flag close_used into every other step of a device (`closing_host_only_brings`)
+BRINGING = {'announce': 'it announces a session, so that a member that fell behind can take its packet',
+            'host_unavailable': 'it tells a member it cannot bring that it cannot',
+            'host_trim': 'it drops its earliest owner key update records',
+            'take_own': 'it takes an announcement of its own key under a higher boot count, the evidence of a copy',
+            'take_evidence': 'it takes evidence that its own key is copied, which stops it'}
+CLOSING_GUARD = {'host_unavailable': '(host(known(h), h) | closing(h))'}
+
+# ---------- channel ----------
+# step: (current session of the receiver, its flag), (session of the sender held, its flag), (at most once, its
+# flag), and the mutants that remove each condition (for the alarms of bus_mutants.py)
+OLD_SESS = '(new(old_sess) <-> old_sess | %s)'
+OLD_PEER = '(new(old_peer) <-> old_peer | %s)'
+CHANNEL = {
+    'recv_setup': (('k_rs(k) = boot(k_to(k))', OLD_SESS % 'k_rs(k) != boot(k_to(k))'),
+                   ('peer(k_to(k), k_from(k), k_ss(k))',
+                    OLD_PEER % '(exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))'),
+                   ('(forall L. !open(k, L))', '(new(dup) <-> dup | (exists L. acc_setup(k, L)))'),
+                   {'this_session': 'no_session', 'peer_session': 'any_peer_session', 'at_most_once': 'two_lengths'}),
+    'recv_d': (('open(k, len)', OLD_SESS % 'k_rs(k) != boot(k_to(k))'),
+               ('open(k, len)', OLD_PEER % '(exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))'),
+               ('!seen(k, q)', '(new(dup) <-> dup | (exists C. acc_d(k, q, C)))'),
+               {'this_session': 'no_setup', 'peer_session': 'no_setup', 'at_most_once': 'no_once'}),
+    'take_cstate': (('n = boot(d)', OLD_SESS % 'n != boot(d)'),
+                    (SUPERIOR['take_cstate'],
+                     OLD_PEER % '(exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))'),
+                    ('!(has_l(d) & l_num(l) = held_l(d))', '(new(dup) <-> dup | has_l(d) & l_num(l) = held_l(d))'),
+                    {'this_session': 'cstate_old_session', 'peer_session': 'state_packet_any_session',
+                     'at_most_once': 'cstate_again_taken'}),
+    # at most once by the stop: the step stops the device for good
+    'take_unavailable': (('n = boot(d)', OLD_SESS % 'n != boot(d)'),
+                         ('peer(d, h, m)', OLD_PEER % '(exists X. adopted(d, h, X) & !le_s(X, m))'),
+                         ('stops', '(new(no_update(D)) <-> no_update(D) | D = d)'),
+                         {'this_session': 'unavailable_old_session', 'peer_session': 'unavailable_any_session'}),
+}
+TAKEN_CELLS = {'acc_setup', 'acc_d', 'acc_state', 'unav_taken'}
+
+# ---------- goal 8 ----------
+# receiver, sender, kind: 'peer' (evidence and revocation), 'superior' (evidence only: no revocation), 'bootstrap' (evidence
+# only, as a guard)
+FROM = {'take_announce': ('d', 'f', 'peer'), 'recv_setup': ('k_to(k)', 'k_from(k)', 'peer'),
+        'recv_d': ('k_to(k)', 'k_from(k)', 'peer'), 'take_cstate': ('d', 'H', 'superior'),
+        'take_unavailable': ('d', 'h', 'superior'), 'bootstrap': ('d', 'h', 'bootstrap')}
+FROM_FLAG = {'take_cstate': '(new(from_copied) <-> from_copied | (exists H. host(known(d), H) & copied(d, H)))'}
+# sender, receiver, kind: 'peer' (evidence and revocation), 'host' (its own evidence as a guard, no revocation), 'answer'
+# (an announcement sent back, no packet: the revocation only)
+TO = {'setup': ('k_from(k)', 'k_to(k)', 'peer'), 'send': ('k_from(k)', 'k_to(k)', 'peer'),
+      'answer': ('m', 'f', 'answer'), 'host_send_state': ('h', 'd', 'host'), 'host_unavailable': ('h', 'd', 'host'),
+      'host_send_evidence': ('h', 'd', 'host'), 'bootstrap': ('h', 'd', 'host')}
+
+
+def atoms(body):
+    """The conjuncts of a step, split at every top-level '&'."""
+    out = []
+    for chunk in body.split(' &\n'):
+        depth, cur = 0, ''
+        parts = re.split(r'( & |[()])', chunk.strip())
+        for p in parts:
+            if p == '(':
+                depth += 1
+            elif p == ')':
+                depth -= 1
+            if p == ' & ' and depth == 0:
+                out.append(cur.strip()); cur = ''
+            else:
+                cur += p
+        out.append(cur.strip())
+    return [a for a in out if a]
+
+
+def check(src):
+    errors = []
+    steps = {m.group(1): (m.group(3), atoms(m.group(4))) for m in STEP.finditer(src)}
+    mods = {s: {c.strip() for c in m.split(',')} for s, (m, _) in steps.items()}
+
+    def need(st, a, why):
+        if st not in steps:
+            errors.append('%s: no step %s' % (why, st))
+        elif a not in steps[st][1]:
+            errors.append('%s: step %s lacks %s' % (why, st, a))
+
+    # subordination
+    if 'take_state' in steps:
+        guard = [a for a in steps['take_state'][1] if not a.startswith('(new(')]
+        for a in sorted(set(guard) - set(TAKE_STATE_GUARD)):
+            errors.append('subordination: take_state holds %s, which is no condition of a current signature' % a)
+        for a in sorted(set(TAKE_STATE_GUARD) - set(guard)):
+            errors.append('subordination: take_state lacks %s' % a)
+    for st, a in SUPERIOR.items():
+        need(st, a, 'subordination')
+    # membership
+    for st, a in MEMBERSHIP.items():
+        need(st, a, 'membership')
+    for st in MEMBER_EXCEPTIONS:
+        if st not in steps:
+            errors.append('membership: the exception %s is no step' % st)
+    for st in steps:
+        if st in bus_flags.NO_ACTOR:
+            continue
+        if mods[st] & PACKET_CELLS and st not in MEMBERSHIP and st not in MEMBER_EXCEPTIONS:
+            errors.append('membership: step %s makes or takes a packet and is not in the table' % st)
+    # the host after the group closure: the steps it takes exist, and the step that sends the update unavailable
+    # packet holds the guard that lets it
+    for st in BRINGING:
+        if st not in steps:
+            errors.append('membership: the step %s of the host after the group closure is no step' % st)
+    for st, a in CLOSING_GUARD.items():
+        need(st, a, 'membership')
+    # channel
+    for st, (rs, ss, once, _) in CHANNEL.items():
+        for g, f in (rs, ss, once):
+            if g != 'stops':
+                need(st, g, 'channel')
+            need(st, f, 'channel')
+    for st in steps:
+        if mods[st] & TAKEN_CELLS and st not in CHANNEL:
+            errors.append('channel: step %s takes a packet and is not in the table' % st)
+    # goal 8
+    for st, (r, x, kind) in FROM.items():
+        need(st, FROM_FLAG.get(st, '(new(from_copied) <-> from_copied | copied(%s, %s))' % (r, x)), 'goal 8')
+        marks = [a for a in steps.get(st, ('', []))[1] if 'marked(' in a]
+        if kind == 'peer':
+            need(st, '!marked(%s, %s)' % (r, x), 'goal 8')
+            need(st, '(new(mark_used) <-> mark_used | marked(%s, %s))' % (r, x), 'goal 8')
+        elif kind == 'bootstrap':
+            need(st, '!copied(%s, %s)' % (r, x), 'goal 8')
+        if kind != 'peer' and [a for a in marks if 'marked(%s, ' % r in a]:
+            errors.append('goal 8: step %s checks a key revocation on what its superior signs or on the host that bootstraps it'
+                          % st)
+    for st, (s, x, kind) in TO.items():
+        if kind in ('peer', 'answer'):
+            need(st, '!marked(%s, %s)' % (s, x), 'goal 8')
+            need(st, '(new(mark_used) <-> mark_used | marked(%s, %s))' % (s, x), 'goal 8')
+        if kind == 'peer':
+            need(st, '(new(to_copied) <-> to_copied | copied(%s, %s))' % (s, x), 'goal 8')
+        if kind == 'host':
+            need(st, '!copied(%s, %s)' % (s, x), 'goal 8')
+            need(st, '(new(to_copied) <-> to_copied | copied(%s, %s))' % (s, x), 'goal 8')
+            if [a for a in steps.get(st, ('', []))[1] if a.startswith('!marked(%s, ' % s)]:
+                errors.append('goal 8: the host checks a key revocation in step %s: it holds its own evidence' % st)
+    for st, (_, body) in steps.items():
+        if any('marked(' in a for a in body) and st not in FROM and st not in TO:
+            errors.append('goal 8: step %s checks a key revocation and is not in the table' % st)
+        if any(a.startswith('(new(from_copied)') for a in body) and st not in FROM:
+            errors.append('goal 8: step %s raises from_copied and is not in the table' % st)
+        if any(a.startswith('(new(to_copied)') for a in body) and st not in TO:
+            errors.append('goal 8: step %s raises to_copied and is not in the table' % st)
+    return errors
+
+
+def main(argv):
+    path = argv[0] if argv else 'bus.pyv'
+    errors = check(open(path).read())
+    for e in errors:
+        print('bus_axioms: ' + e)
+    if errors:
+        return 1
+    print('bus_axioms: subordination, membership (with the host after the group closure), channel and goal 8 hold '
+          'in every step the tables name, and no other step does what they cover')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

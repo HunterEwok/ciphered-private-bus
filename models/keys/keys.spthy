@@ -57,9 +57,9 @@
  *    its outgoing transfers are suspended and whether its key is marked as copied. A device takes what a certified group state says of a member only from a
  *    state packet: a packet of its own kind from a session of the host of the group state the device
  *    holds to the session of the device, carrying the signed certified group state, the display name of
- *    the member it names, which the device compares with the hash in the line of that member, and what
- *    else the group state holds only by its hash, the name of the group and the other display names (a
- *    fresh secret here, state_packet_secret). The host also tells a session of a member in a state packet that
+ *    the member it names and the name of the group, which the device compares with their hashes in the
+ *    line of that member and in the group state, and what else the group state holds only by its hash,
+ *    the other display names (a fresh secret here, state_packet_secret). The host also tells a session of a member in a state packet that
  *    it cannot bring it to its epoch (update unavailable).
  *  - When the group owner names another host in a group state, its tool sends that state, signed by the
  *    group owner, to the former host as well, and the former host stops being host (as a bus connection
@@ -221,11 +221,13 @@
  *    label holds with two).
  *  - Any member of a group takes a group state that names another host as the former host does
  *    (`StepDown`, `StepDownRemoved`); the specification sends it to the former host only (wider).
- *  - A line of a group state carries the hash of the display name of its member, and a device compares
- *    the name that a state packet carries with that hash (`name_authentic`, `name_unique`). The name of
- *    the member an entry names is a public value here, from the network; the other names the group state
- *    holds only by its hash stand for a fresh secret, and their secrecy is a lemma. The salt of a name
- *    is left out: the name is public here, and its hash only binds it.
+ *  - A line of a group state carries the hash of the display name of its member, and the group state the
+ *    hash of the name of the group, here a leaf of its tree that no line can be; a device compares the
+ *    two names that a state packet carries with those hashes (`name_authentic`, `name_unique`, where the
+ *    name of the group is the name of the entry 'group', a value no line names). The two names are
+ *    public values here, from the network; the other names the group state holds only by its hash stand
+ *    for a fresh secret, and their secrecy is a lemma. The salt of a name is left out: the names are
+ *    public here, and a hash only binds its name.
  *  - `Found`: the device on which the group owner creates the group learns the owner key directly;
  *    that step is trusted. The tool holds the true device key of the host it seals to (`!Ltk`): for
  *    the first host of a group the key crosses outside the bus, later it comes in an admission request.
@@ -317,6 +319,7 @@
  *   CSTATE_UNSIGNED             an entry is taken without a signature                                -> cstate_authentic
  *   CSTATE_NUMBER_OPEN          the signature on a certified group state does not cover its number   -> cstate_authentic
  *   NAME_UNCHECKED              a display name is taken without comparing it with the hash in a line -> name_authentic
+ *   GROUP_NAME_UNCHECKED        the name of the group is taken without comparing it with its hash    -> name_authentic
  *   LINE_TWICE                  the group owner puts two lines of one key into a tree                -> name_unique
  *   STATE_PACKET_OPEN           a state packet is taken in the clear, with no exchange               -> state_packet_authentic
  *   STATE_PACKET_ANY_SENDER     a state packet is taken from the session of any member               -> state_packet_from_host
@@ -761,25 +764,25 @@ restriction NamedGroup:
 // persistent key or of a session, the leak of a bootstrapping code and a bootstrapping code that leaves a name
 // out only where its counterexample needs it. A variant whose defect has nothing to do with an owner key update
 // of the owner key is searched in one epoch: no device moves, and no owner key update is approved.
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 #endif
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | TREE_EXTENDED | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | TREE_EXTENDED | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction NoBootstrapping:
   "All code_secret H fN N fH fG O #i. CodeIssued(code_secret, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction OneOwner:
   "All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
@@ -787,11 +790,11 @@ restriction NoOwnerReveal:
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | UNAVAILABLE_OPEN | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | NAME_UNCHECKED | LINE_TWICE
+#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | MOVE_OPEN | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | UNAVAILABLE_OPEN | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | MOVE_OPEN | MOVE_ANY_SENDER | HOST_MOVE_UNNAMED | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -810,7 +813,7 @@ restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
-#ifdef REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction OneEpoch:
   "not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
@@ -832,7 +835,7 @@ restriction NoAdvTree:
 // the adversary holds already. A variant
 // that drops one of two lines, and the variant that drops both, keep them, so that the lemma kept is
 // proved in the whole of their world.
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CHAIN_GAP | SUITE_ANY | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | HOST_MOVE_UNNAMED | LINE_NOT_INCLUDED | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | CLOSURE_UNREACHED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | MOVE_OPEN | MOVE_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | MOVED_ACTS | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | LINE_TWICE
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | NOTICE_UNSIGNED | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CHAIN_GAP | SUITE_ANY | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | HOST_MOVE_UNNAMED | LINE_NOT_INCLUDED | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | CLOSURE_UNREACHED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | MOVE_OPEN | MOVE_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | MOVED_ACTS | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | STEP_DOWN_UNSIGNED | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE
 restriction NoSendBack:
   "All A B c1 c2 #x. SentBack(A, B, c1, c2) @ x ==> F"
 restriction NoRaise:
@@ -897,10 +900,13 @@ rule Found:
 // hash tree whose leaves are the lines of the state, one member each. The root stands for the hash
 // of the tree: a fresh public value. A number and an epoch are public values. The group owner approves one
 // state under one number of a group. The group is any the adversary names, with the owner key: w stands
-// for the epoch and the hash of the next owner key, and the owner signs a state of any of them.
+// for the epoch and the hash of the next owner key, and the owner signs a state of any of them. The group
+// state holds the hash of the name of the group, which the adversary names: a leaf of the tree here, of
+// another form than a line.
 rule ApproveRoot:
-    [ !OwnerLtk(ok, s), Fr(~t), In(<w, $e, H>) ]
-  --[ Once(<'root', pk(ok), w, $e>), OwnerTree(~t), ApprovedRoot(<pk(ok), w>, $e, H) ]->
+    [ !OwnerLtk(ok, s), Fr(~t), In(<w, $e, H, gn>) ]
+  --[ Once(<'root', pk(ok), w, $e>), OwnerTree(~t), ApprovedRoot(<pk(ok), w>, $e, H),
+      InTree(~t, <'gname', $e, h(gn)>), NamedByOwner(<pk(ok), w>, $e, 'group', gn) ]->
     [ !Tree(<pk(ok), w>, $e, H, ~t), Out(<~t, sign(stated(s, pk(ok), w, $e, H, ~t), ok)>) ]
 
 // The next owner key N of a group G1 approves the owner key update record, once for the group: it
@@ -917,17 +923,19 @@ rule ApproveUpdate:
   --[ Once(<'update', G1>), ApprovedUpdate(G1, G2, s), Committed(G2, N3) ]->
     [ Out(sign(<'update', s, earlier(G1, G1), signer(N, $w2), named(h(N3))>, updkey(ok1, nk))) ]
 
-// A line of that state: member D. With an ideal hash, a line has a proof of inclusion under the
-// root only if the group owner put it into the tree.
+// A line of that state: member D, with the hash of its display name, which the adversary names. With an
+// ideal hash, a line has a proof of inclusion under the root only if the group owner put it into the
+// tree. No line names the value 'group', which stands for the group in the names a device takes.
 #ifdef LINE_TWICE
 rule Approve:
     [ !Tree(O, e, H, t), In(<D, dn>) ]
-  --[ Approved(O, e, H, D), InTree(t, <e, H, D, h(dn)>), NamedByOwner(O, e, D, dn) ]->
+  --[ Neq(D, 'group'), Approved(O, e, H, D), InTree(t, <e, H, D, h(dn)>), NamedByOwner(O, e, D, dn) ]->
     [ ]
 #else
 rule Approve:
     [ !Tree(O, e, H, t), In(<D, dn>) ]
-  --[ Once(<'line', t, D>), Approved(O, e, H, D), InTree(t, <e, H, D, h(dn)>), NamedByOwner(O, e, D, dn) ]->
+  --[ Once(<'line', t, D>), Neq(D, 'group'), Approved(O, e, H, D), InTree(t, <e, H, D, h(dn)>),
+      NamedByOwner(O, e, D, dn) ]->
     [ ]
 #endif
 
@@ -1344,22 +1352,24 @@ rule Certify:
 
 // A state packet: the host gives one session of a device an entry of a certified group state with its
 // signature. The header names the group state. The packet carries the display name of the member the entry
-// names, which the host has from the group owner's tool and here takes from the network, and what else the
-// group state holds only by its hash, the name of the group and the other display names: here a fresh secret.
+// names and the name of the group, which the host has from the group owner's tool and here takes from the
+// network, and what else the group state holds only by its hash, the other display names: here a fresh
+// secret.
 rule SendStatePacket:
   let ekH  = pk(skH)
       hdr  = <e, H, ekH, A, ekA, $t, $q>
       k    = key(exch(x), s, O, mine, theirs, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, O), !Got(H, skH, A, ekA, exch(x), theirs, cA),
-      !Entry(H, O, s, e, l, D, what, sig), In(dn), Fr(~nm) ]
+      !Entry(H, O, s, e, l, D, what, sig), In(<dn, gn>), Fr(~nm) ]
   --[ Acts(H, O), Use(skH), StatePacketSent(H, ekH, A, ekA, O, e, <'cstate', l, D, what>), NamesSent(H, ekH, A, ekA, ~nm) ]->
-    [ Out(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, ~nm>, k)), Out(beside(~nm)) ]
+    [ Out(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, ~nm>, k)), Out(beside(~nm)) ]
 
 // A device takes a state packet from a session of the host of a group state it holds, addressed to
 // its own session, about a member whose line of that state it has learned, and checks the signature
-// of the host on the entry and the display name of the member against the hash in its line. The variant
-// NAME_UNCHECKED does not compare the name.
+// of the host on the entry, the display name of the member against the hash in its line and the name of
+// the group against its hash under the same root. The variant NAME_UNCHECKED compares neither name,
+// GROUP_NAME_UNCHECKED not the name of the group.
 #ifdef CSTATE_ANY_MEMBER
 rule ReceiveStatePacket:
   let ekA  = pk(skA)
@@ -1367,7 +1377,7 @@ rule ReceiveStatePacket:
       k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, nm>, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
   --[ Acts(A, O), Use(skA),
       EqCState(verify(sig, entry(s, O, D, e, l, D, what), D), true),
       CStateTaken(A, O, e, H, l, D, what),
@@ -1379,7 +1389,7 @@ rule ReceiveStatePacket:
   let ekA  = pk(skA)
       hdr  = <e, H, ekH, A, ekA, t, q>
   in
-    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'statepacket', hdr, <'cstate', l, D, what, sig, dn, nm>>) ]
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, D), In(<'statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>>) ]
   --[ Acts(A, O), Use(skA),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
       CStateTaken(A, O, e, H, l, D, what),
@@ -1393,7 +1403,7 @@ rule ReceiveStatePacket:
       k    = key(exch(x), s, O, theirs, mine, M, ekM, cM, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, O), !Got(A, skA, M, ekM, exch(x), theirs, cM),
-      !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, nm>, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
   --[ Acts(A, O), Use(skA),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
       CStateTaken(A, O, e, H, l, D, what),
@@ -1407,14 +1417,14 @@ rule ReceiveStatePacket:
       k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
-      !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, nm>, k)) ]
+      !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
   --[ Acts(A, O), Use(skA),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
-      CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn),
+      CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn), NameTaken(A, O, e, 'group', gn),
       StatePacketTaken(A, ekA, H, ekH, O, e, <'cstate', l, D, what>) ]->
     [ ]
 #endif
-#ifdef not CSTATE_ANY_MEMBER & not STATE_PACKET_OPEN & not STATE_PACKET_ANY_SENDER & not NAME_UNCHECKED
+#ifdef GROUP_NAME_UNCHECKED
 rule ReceiveStatePacket:
   let ekA  = pk(skA)
       hdr  = <e, H, ekH, A, ekA, t, q>
@@ -1422,10 +1432,26 @@ rule ReceiveStatePacket:
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
       !Peer(A, O, s, e, H, D), !Line(A, O, e, H, D, <tl, sl, h(dn)>),
-      In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, nm>, k)) ]
+      In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
+  --[ Acts(A, O), Use(skA),
+      EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
+      CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn), NameTaken(A, O, e, 'group', gn),
+      StatePacketTaken(A, ekA, H, ekH, O, e, <'cstate', l, D, what>) ]->
+    [ ]
+#endif
+#ifdef not CSTATE_ANY_MEMBER & not STATE_PACKET_OPEN & not STATE_PACKET_ANY_SENDER & not NAME_UNCHECKED & not GROUP_NAME_UNCHECKED
+rule ReceiveStatePacket:
+  let ekA  = pk(skA)
+      hdr  = <e, H, ekH, A, ekA, t, q>
+      k    = key(exch(x), s, O, theirs, mine, H, ekH, cH, A, ekA, cA)
+  in
+    [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
+      !Peer(A, O, s, e, H, D), !Line(A, O, e, H, D, <tl, sl, h(dn)>),
+      In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
   --[ Acts(A, O), Use(skA),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
       CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn),
+      Included(tl, <'gname', e, h(gn)>), NameTaken(A, O, e, 'group', gn),
       StatePacketTaken(A, ekA, H, ekH, O, e, <'cstate', l, D, what>) ]->
     [ ]
 #endif
@@ -2509,10 +2535,11 @@ lemma cstate_authentic [heuristic={signatures}]:
 #endif
 
 // Goal 2, the display names: a device takes for a member, with an entry of a certified group state, only
-// the display name whose hash the group owner put into the line of that member, unless the owner key is
-// revealed. The variant NAME_UNCHECKED does not compare the name with the hash; it is searched in the
-// default order of the prover.
-#ifdef NAME_UNCHECKED
+// the display name whose hash the group owner put into the line of that member, and for the group only
+// the name whose hash the group owner put into the group state, unless the owner key is revealed. The
+// variants NAME_UNCHECKED and GROUP_NAME_UNCHECKED do not compare a name with its hash; they are searched
+// in the default order of the prover.
+#ifdef NAME_UNCHECKED | GROUP_NAME_UNCHECKED
 lemma name_authentic:
   "All A O w e D dn #i #o. NameTaken(A, <O, w>, e, D, dn) @ i & Owner(O) @ o ==>
       (Ex #j. NamedByOwner(<O, w>, e, D, dn) @ j & #j < #i)
@@ -2524,8 +2551,9 @@ lemma name_authentic [heuristic={signatures}]:
     | (Ex #r. RevealOwner(O) @ r & #r < #i)"
 #endif
 
-// One display name for a member under one number of a group state, the same at every device that takes
-// it: one root under one number, and one line of a key in a tree. The variant LINE_TWICE lets the group
+// One display name for a member, and one for the group, under one number of a group state, the same at
+// every device that takes it: one root under one number, one line of a key in a tree, and one name of the
+// group under a root. The variant LINE_TWICE lets the group
 // owner put two lines of one key into a tree; it is searched in the default order of the prover.
 #ifdef LINE_TWICE
 lemma name_unique:

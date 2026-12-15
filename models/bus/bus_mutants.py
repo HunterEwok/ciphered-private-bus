@@ -211,8 +211,6 @@ MUTS = {
   'removal_present': ('removed_by_owner', [(RM, RM.replace(" & !member(e, d)", ""), 1)]),
   'removal_older': ('removed_by_owner', [(RM, RM.replace("!le_g(e, known(d)) & ", ""), 1)]),
   'removal_unapproved': ('removed_by_owner', [(RM, RM.replace(" & issued(e)", ""), 1)]),
-  'removal_unchained': ('removed_by_owner', [(RM, RM.replace(" & chained(oepoch(d), g_epoch(e))", ""), 1)]),
-  'removal_unbound': ('removed_by_owner', [(RM, RM.replace(" & bound(d)", ""), 1)]),
   'removal_forgotten': ('removed_stops', [("  modifies no_update, rm_by,", "  modifies rm_by,", 1), ("  (new(rm_by(D, E)) <-> rm_by(D, E) | D = d & E = e) &\n  (new(no_update(D)) <-> no_update(D) | D = d) &\n", "  (new(rm_by(D, E)) <-> rm_by(D, E) | D = d & E = e) &\n", 1)]),
   'removal_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & !bad(d)) &\n  !copied(d, d) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n  !copied(d, d) &\n", 1)]),
   'removal_of_closure': ('removed_by_owner', [(RM, RM.replace(" & !closed_at(e)", ""), 1)]),

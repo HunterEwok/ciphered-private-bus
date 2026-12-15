@@ -268,6 +268,14 @@ int cpb_header_test(void)
         cpb_tool *, uint32_t) =
         cpb_tool_cancel_signature_request;
     (void)cpb_tool_cancel_signature_request_pointer;
+    cpb_status (*cpb_tool_poll_key_erasure_pointer)(
+        cpb_tool *, cpb_key_erasure_request *) =
+        cpb_tool_poll_key_erasure;
+    (void)cpb_tool_poll_key_erasure_pointer;
+    cpb_status (*cpb_tool_confirm_key_erasure_pointer)(
+        cpb_tool *, uint32_t, cpb_status, int32_t) =
+        cpb_tool_confirm_key_erasure;
+    (void)cpb_tool_confirm_key_erasure_pointer;
     cpb_status (*cpb_tool_create_group_pointer)(
         cpb_tool *, const uint8_t *, size_t, const uint8_t *, size_t) =
         cpb_tool_create_group;

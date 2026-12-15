@@ -353,6 +353,12 @@ typedef enum cpb_status {
      */
     CPB_STATUS_SHORT_CODE_WINDOW_CLOSED = 31,
     /**
+     * The external key store could not delete the owner key of an epoch that has ended. The group
+     * owner has to delete it there or keep that store safe: a stolen owner key of an ended epoch
+     * gives the attacker the group members still in that epoch (format 11).
+     */
+    CPB_STATUS_KEY_NOT_ERASED = 32,
+    /**
      * The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an
      * error of the transfer.
      */
@@ -588,7 +594,8 @@ typedef enum cpb_check {
     CPB_CHECK_HOST = 28,
     /**
      * An owner request that fails to open, is malformed, or carries an authorization that does not
-     * verify (format 11.3).
+     * verify with the owner key of the epoch the core held when it opened the request (format
+     * 11.3). A core that is no longer the host answers with an empty list (format 11.4).
      */
     CPB_CHECK_OWNER_REQUEST = 29,
     /**
@@ -879,7 +886,8 @@ typedef enum cpb_role {
      */
     CPB_ROLE_MEMBER = 2,
     /**
-     * The host of the group state it holds.
+     * The host of the group state it holds. A newer group state that names another host ends the
+     * role at once (CPB_EVENT_HOST_LOST).
      */
     CPB_ROLE_HOST = 3,
     /**
@@ -911,8 +919,10 @@ typedef enum cpb_stop_reason {
      */
     CPB_STOP_GROUP_CLOSED = 3,
     /**
-     * The core took a removal notice: a group state the group owner approved, later than its own,
-     * does not name its key (goal 2, format 7.6). It returns to the group only by bootstrapping.
+     * A group state the group owner approved, later than its own, does not name its key, with the
+     * proof that the key is absent: in a removal notice (format 7.6), in a group state update
+     * packet (format 9.7), or sent by the tool to the core as former host (format 11). It returns
+     * to the group only by bootstrapping (goal 2).
      */
     CPB_STOP_REMOVED = 5,
     /**
@@ -1289,6 +1299,14 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SHORT_CODE_WINDOW_CLOSED = 20,
     /**
+     * Former host: the tool sent a newer group state that names another host, and the core stopped
+     * being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device,
+     * certifies and sends no group state, and answers the tool with an empty list. If the group
+     * state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows
+     * with CPB_STOP_REMOVED (format 11).
+     */
+    CPB_EVENT_HOST_LOST = 21,
+    /**
      * The core can take more data packets of an outgoing transfer: after it was opened, and after
      * CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC).
      */
@@ -1321,6 +1339,12 @@ typedef enum cpb_tool_event_kind {
      * The group closure is built and queued for transmission to all devices.
      */
     CPB_TOOL_EVENT_GROUP_CLOSURE_READY = 4,
+    /**
+     * The owner key of the epoch in the event, which has ended, could not be erased from its
+     * external store (CPB_STATUS_KEY_NOT_ERASED). The application tells the group owner (format
+     * 11).
+     */
+    CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED = 5,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_TOOL_EVENT_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_tool_event_kind;
@@ -2133,6 +2157,30 @@ typedef struct cpb_signature_request {
      */
     cpb_bytes signed_content;
 } cpb_signature_request;
+
+/**
+ * An owner key held outside the library (CPB_KEY_EXTERNAL) that the tool asks the application to
+ * delete from its key store, because the epoch of the key has ended (format 11). The application
+ * answers with cpb_tool_confirm_key_erasure.
+ */
+typedef struct cpb_key_erasure_request {
+    /**
+     * sizeof(cpb_key_erasure_request), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * The number to answer with.
+     */
+    uint32_t request_id;
+    /**
+     * The epoch the key was the owner key of.
+     */
+    uint16_t epoch;
+    /**
+     * Its public key, so that the application finds the private key in its key store.
+     */
+    cpb_bytes public_key;
+} cpb_key_erasure_request;
 
 /**
  * The configuration of a tool.
@@ -3008,6 +3056,34 @@ cpb_status cpb_tool_supply_signature(
 cpb_status cpb_tool_cancel_signature_request(cpb_tool *tool, uint32_t request_id);
 
 /**
+ * Gives the next request to delete an owner key held outside the library from its key store, after
+ * the owner key update that ended its epoch is confirmed (format 11). Copies kept outside the bus
+ * are not the library's to ask for. Not thread-safe: call it for one object from one thread at a
+ * time.
+ *
+ * @param tool The tool.
+ * @param request Receives the request.
+ */
+cpb_status cpb_tool_poll_key_erasure(cpb_tool *tool, cpb_key_erasure_request *request);
+
+/**
+ * Answers a key erasure request. With CPB_STATUS_KEY_NOT_ERASED the tool queues
+ * CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED and a log record, so that the group owner learns which key is
+ * still there; it asks no more for that key. Not thread-safe: call it for one object from one
+ * thread at a time.
+ *
+ * @param tool The tool.
+ * @param request_id The request_id.
+ * @param result CPB_STATUS_OK once the store has deleted the key, or CPB_STATUS_KEY_NOT_ERASED.
+ * @param underlying_code The key store's error code if it could not delete the key; 0 otherwise.
+ */
+cpb_status cpb_tool_confirm_key_erasure(
+    cpb_tool *tool,
+    uint32_t request_id,
+    cpb_status result,
+    int32_t underlying_code);
+
+/**
  * Creates the group: makes the owner key of epoch 0 and the next owner key, or takes the external
  * ones, signs with the next owner key the group closure of epoch 0 in advance and keeps it as a
  * record, and takes the public key of the device that will host the first group state, which
@@ -3144,8 +3220,10 @@ cpb_status cpb_tool_draft_set_group_name(
 /**
  * Approves the draft: signs it under the next group state number of the epoch, queues it as a
  * record, and once the record is confirmed seals it to the session of the host, or of the device it
- * names as host of an alternate group state (format 11). Not thread-safe: call it for one object
- * from one thread at a time.
+ * names as host of an alternate group state. When the group state names a host other than the host
+ * of the group state before it, the tool also seals it, with the owner key updates from the former
+ * host's epoch on, to the session of the former host (format 11). Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param tool The tool.
  */
@@ -3155,9 +3233,12 @@ cpb_status cpb_tool_approve_draft(cpb_tool *tool);
  * Moves the group to the next owner key by pre-rotation: makes a new next owner key, or takes the
  * external one, has the next owner key sign the owner key update that reveals it and names the hash
  * of the new next owner key, signs with the new next owner key the group closure of the new epoch
- * in advance, and sends the update to the host. The old owner key takes no part. The update changes
- * neither the host, nor the group members, nor the permissions (goal 10, format 6.5, 6.6). Not
- * thread-safe: call it for one object from one thread at a time.
+ * in advance, and sends the update to the host. The old owner key takes no part. Once the update is
+ * confirmed, the tool erases the owner key of the epoch that has ended: in the library at once, by
+ * rewriting CPB_RECORD_OWNER_KEY with the key the update revealed; held outside, by a key erasure
+ * request (cpb_tool_poll_key_erasure). The update changes neither the host, nor the group members,
+ * nor the permissions (goal 10, format 6.5, 6.6). Not thread-safe: call it for one object from one
+ * thread at a time.
  *
  * @param tool The tool.
  */

@@ -23,8 +23,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - C interface of the bus in `docs/spec/api.md`: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with
   messages to send, records to keep with confirmation, events, signature requests and log
-  records; and the group owner's tool, which holds the next owner key apart and approves the
-  group closure in advance. Records stay on the device and carry the version of their form.
+  records; and the group owner's tool, which holds the next owner key apart, approves the group
+  closure in advance, erases the owner key of an epoch that has ended, and tells a former host
+  that it is no longer the host. Records stay on the device and carry the version of their form.
   `docs/spec/api.toml` describes it; `check_api.py`
   builds `include/cpb.h` and the reference tables from it, checks it against the message
   format and the traceability table `docs/spec/api-trace.toml`, and CI compiles the header

@@ -45,7 +45,7 @@ elements = ["cpb_core_issue_short_code", "cpb_core_open_short_code_window", "cpb
 
 [[bus_step]]
 step = "learn"
-elements = ["cpb_core_receive", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFIED_STATE_NUMBER"]
+elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFIED_STATE_NUMBER"]
 
 [[bus_step]]
 step = "learn_host"
@@ -130,6 +130,10 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_REPLY
 [[bus_step]]
 step = "take_removed"
 elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_STATUS_STOPPED"]
+
+[[bus_step]]
+step = "host_lost"
+elements = ["cpb_tool_approve_draft", "cpb_tool_poll_transmit", "cpb_core_receive", "CPB_EVENT_HOST_LOST", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED"]
 
 [[bus_step]]
 step = "setup"
@@ -402,6 +406,14 @@ elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_UPDATE_UNAVAILABL
 rule = "CloseWindow"
 elements = ["cpb_core_poll_deadline", "cpb_core_handle_timeout", "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED"]
 
+[[keys_rule]]
+rule = "StepDown"
+elements = ["cpb_tool_approve_draft", "cpb_core_receive", "CPB_EVENT_HOST_LOST"]
+
+[[keys_rule]]
+rule = "StepDownRemoved"
+elements = ["cpb_core_receive", "CPB_EVENT_HOST_LOST", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED"]
+
 [[keys_rule_outside]]
 rule = "RevealOwner"
 reason = "The attacker learns the owner key; the interface offers no function that exports a private key."
@@ -441,6 +453,10 @@ reason = "The attacker guesses a short bootstrapping code; the core limits the a
 [[keys_rule_outside]]
 rule = "OfflineTest"
 reason = "A variant that shows what the format rules out: no message of a short code lets a guess be tested offline."
+
+[[keys_rule_outside]]
+rule = "CaptureNames"
+reason = "The attacker that captures a host takes the display names it opened from owner requests; the interface offers no function that exports a record to another device."
 
 [[keys_rule_outside]]
 rule = "CaptureAdmissions"
@@ -618,8 +634,8 @@ elements = ["cpb_core_receive", "CPB_EVENT_COPIED_KEY_EVIDENCE", "CPB_RECORD_COP
 
 [[message_route]]
 from = "group owner's tool"
-to = "host; device named as host of an alternate group state"
-elements = ["cpb_tool_approve_draft", "cpb_tool_update_owner_key", "cpb_tool_request_admission_requests", "cpb_tool_poll_transmit", "cpb_core_receive"]
+to = "host; device named as host of an alternate group state; former host"
+elements = ["CPB_EVENT_HOST_LOST", "cpb_tool_approve_draft", "cpb_tool_update_owner_key", "cpb_tool_request_admission_requests", "cpb_tool_poll_transmit", "cpb_core_receive"]
 
 [[message_route]]
 from = "host; device named as host of an alternate group state"
@@ -868,8 +884,13 @@ elements = ["cpb_tool_create_group", "cpb_tool_update_owner_key", "cpb_tool_fini
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "only that key signs the owner key update into the next epoch and group closure"
+phrase = "that key signs only the owner key update into the next epoch and group closure"
 elements = ["cpb_tool_update_owner_key", "cpb_group_binding.next_owner_key_hash", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_CHECK_NEXT_OWNER_KEY"]
+
+[[goal]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Once the owner key update is made, the group owner's tool erases the owner key of the epoch that has ended in every copy the bus holds."
+elements = ["cpb_tool_update_owner_key", "cpb_tool_poll_key_erasure", "cpb_tool_confirm_key_erasure", "CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED", "CPB_STATUS_KEY_NOT_ERASED", "CPB_RECORD_OWNER_KEY"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -947,6 +968,26 @@ elements = ["cpb_core_set_external_device_key", "cpb_core_poll_signature_request
 section = "4.11"
 phrase = "An implementation MUST support at least one of the cipher suites 0x0001 to 0x0006"
 elements = ["cpb_core_config.cipher_suites", "CPB_STATUS_UNSUPPORTED_CIPHER_SUITE"]
+
+[[format_rule]]
+section = "11"
+phrase = "it reports to the group owner a store that cannot delete it"
+elements = ["cpb_tool_confirm_key_erasure", "CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED", "CPB_STATUS_KEY_NOT_ERASED"]
+
+[[format_rule]]
+section = "11"
+phrase = "It then stops being the host at once"
+elements = ["CPB_EVENT_HOST_LOST", "CPB_ROLE_HOST"]
+
+[[format_rule]]
+section = "11.3"
+phrase = "the epoch it held when it opened the request"
+elements = ["CPB_CHECK_OWNER_REQUEST", "cpb_core_receive"]
+
+[[format_rule]]
+section = "9.7"
+phrase = "own_absence"
+elements = ["CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_STOPPED"]
 
 [[format_rule]]
 section = "13.2"

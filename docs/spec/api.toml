@@ -294,6 +294,7 @@ values = [
   { name = "CPB_STATUS_PEER_HELD_BACK", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 29, description = "The certified group state the core holds marks the other device as copied; the core deals with it again once a later certified group state lifts the mark (format 6.7)." },
   { name = "CPB_STATUS_PEER_KEY_COPIED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 30, description = "The core has checked evidence that the other device's key is copied and deals with it no more (goal 8)." },
   { name = "CPB_STATUS_SHORT_CODE_WINDOW_CLOSED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 31, description = "No window for the short bootstrapping code is open, or its code is spent; a person opens a window, or the device issues a new code (format 8.6)." },
+  { name = "CPB_STATUS_KEY_NOT_ERASED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 32, description = "The external key store could not delete the owner key of an epoch that has ended. The group owner has to delete it there or keep that store safe: a stolen owner key of an ended epoch gives the attacker the group members still in that epoch (format 11)." },
   { name = "CPB_STATUS_BLOCKED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 25, description = "The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer." },
 ]
 
@@ -374,7 +375,7 @@ values = [
   { name = "CPB_CHECK_LINE_NOT_HELD", value = 26, description = "A message about a device whose line the core does not hold (format 7.1, 7.3)." },
   { name = "CPB_CHECK_BOOTSTRAPPING_CODE", value = 27, description = "A wrong binder, an unknown or closed bootstrapping code, or a key the code does not name (format 8.2, 8.3)." },
   { name = "CPB_CHECK_HOST", value = 28, description = "A message that only the host of the group state may make came from another device (format 9.6, 9.8)." },
-  { name = "CPB_CHECK_OWNER_REQUEST", value = 29, description = "An owner request that fails to open, is malformed, or carries an authorization that does not verify (format 11.3)." },
+  { name = "CPB_CHECK_OWNER_REQUEST", value = 29, description = "An owner request that fails to open, is malformed, or carries an authorization that does not verify with the owner key of the epoch the core held when it opened the request (format 11.3). A core that is no longer the host answers with an empty list (format 11.4)." },
   { name = "CPB_CHECK_COPIED_MARK", value = 31, description = "The certified group state marks the sender's line as copied (format 6.7)." },
   { name = "CPB_CHECK_SHORT_CODE", value = 32, description = "A key confirmation of a short bootstrapping code did not verify, or its window is closed (format 8.6)." },
   { name = "CPB_CHECK_ABSENCE_PROOF", value = 33, description = "A proof of absence or a removal notice does not verify (format 6.8, 7.6)." },
@@ -474,7 +475,7 @@ values = [
   { name = "CPB_ROLE_OUTSIDE", value = 0, description = "No group yet." },
   { name = "CPB_ROLE_NEW_DEVICE", value = 1, description = "Bootstrapped: knows the group, but no group state names it yet (goal 2)." },
   { name = "CPB_ROLE_MEMBER", value = 2, description = "A group member." },
-  { name = "CPB_ROLE_HOST", value = 3, description = "The host of the group state it holds." },
+  { name = "CPB_ROLE_HOST", value = 3, description = "The host of the group state it holds. A newer group state that names another host ends the role at once (CPB_EVENT_HOST_LOST)." },
   { name = "CPB_ROLE_STOPPED", value = 4, description = "Takes no further step in this group (goals 8 and 10)." },
 ]
 
@@ -487,7 +488,7 @@ values = [
   { name = "CPB_STOP_OWN_KEY_COPIED", value = 1, description = "The core holds evidence that its own device key is copied (goal 8)." },
   { name = "CPB_STOP_UPDATE_UNAVAILABLE", value = 2, description = "The host reported that it cannot bring the device to the current epoch (goal 10, format 9.8)." },
   { name = "CPB_STOP_GROUP_CLOSED", value = 3, description = "The core holds the group closure (goal 10)." },
-  { name = "CPB_STOP_REMOVED", value = 5, description = "The core took a removal notice: a group state the group owner approved, later than its own, does not name its key (goal 2, format 7.6). It returns to the group only by bootstrapping." },
+  { name = "CPB_STOP_REMOVED", value = 5, description = "A group state the group owner approved, later than its own, does not name its key, with the proof that the key is absent: in a removal notice (format 7.6), in a group state update packet (format 9.7), or sent by the tool to the core as former host (format 11). It returns to the group only by bootstrapping (goal 2)." },
   { name = "CPB_STOP_BOOT_COUNT_EXHAUSTED", value = 4, description = "The boot count reached its largest value and the last session ended (format 13.2)." },
 ]
 
@@ -615,6 +616,7 @@ values = [
   { name = "CPB_EVENT_COPIED_MARK_CHANGED", value = 18, description = "A certified group state marked or lifted the mark of another device as copied: while marked, the core deals with it as with a suspended device (format 6.7)." },
   { name = "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED", value = 19, description = "New device: an attempt with its short bootstrapping code failed; the detail gives the counts (format 8.6)." },
   { name = "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", value = 20, description = "New device: the window for its short bootstrapping code closed; the detail says why (format 8.6)." },
+  { name = "CPB_EVENT_HOST_LOST", value = 21, description = "Former host: the tool sent a newer group state that names another host, and the core stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, certifies and sends no group state, and answers the tool with an empty list. If the group state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED (format 11)." },
   { name = "CPB_EVENT_TRANSFER_WRITABLE", value = 17, description = "The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC)." },
 ]
 
@@ -629,6 +631,7 @@ values = [
   { name = "CPB_TOOL_EVENT_REQUEST_ANSWERED", value = 2, description = "The host answered an owner request (format 11.4)." },
   { name = "CPB_TOOL_EVENT_ADMISSION_REQUEST", value = 3, description = "The host gave the tool a device it bootstrapped (format 8.5)." },
   { name = "CPB_TOOL_EVENT_GROUP_CLOSURE_READY", value = 4, description = "The group closure is built and queued for transmission to all devices." },
+  { name = "CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED", value = 5, description = "The owner key of the epoch in the event, which has ended, could not be erased from its external store (CPB_STATUS_KEY_NOT_ERASED). The application tells the group owner (format 11)." },
 ]
 
 [[enum]]
@@ -981,6 +984,17 @@ fields = [
   { name = "message_kind", type = "cpb_message_kind", description = "The message the signature is for, so that the application can say in its own words what is signed." },
   { name = "purpose", type = "const char *", description = "The same in short static English text, such as \"announce a new session of this device\"." },
   { name = "signed_content", type = "cpb_bytes", description = "The SignatureContent to sign, or for a new device announcement the content of format 8.2." },
+]
+
+[[struct]]
+name = "cpb_key_erasure_request"
+group = "tool"
+description = "An owner key held outside the library (CPB_KEY_EXTERNAL) that the tool asks the application to delete from its key store, because the epoch of the key has ended (format 11). The application answers with cpb_tool_confirm_key_erasure."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_key_erasure_request), set by the caller." },
+  { name = "request_id", type = "uint32_t", description = "The number to answer with." },
+  { name = "epoch", type = "uint16_t", description = "The epoch the key was the owner key of." },
+  { name = "public_key", type = "cpb_bytes", description = "Its public key, so that the application finds the private key in its key store." },
 ]
 
 [[struct]]
@@ -1671,6 +1685,28 @@ parameters = [
 ]
 
 [[function]]
+name = "cpb_tool_poll_key_erasure"
+group = "tool"
+returns = "cpb_status"
+description = "Gives the next request to delete an owner key held outside the library from its key store, after the owner key update that ended its epoch is confirmed (format 11). Copies kept outside the bus are not the library's to ask for."
+parameters = [
+  { name = "tool", type = "cpb_tool *", description = "The tool." },
+  { name = "request", type = "cpb_key_erasure_request *", description = "Receives the request." },
+]
+
+[[function]]
+name = "cpb_tool_confirm_key_erasure"
+group = "tool"
+returns = "cpb_status"
+description = "Answers a key erasure request. With CPB_STATUS_KEY_NOT_ERASED the tool queues CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED and a log record, so that the group owner learns which key is still there; it asks no more for that key."
+parameters = [
+  { name = "tool", type = "cpb_tool *", description = "The tool." },
+  { name = "request_id", type = "uint32_t", description = "The request_id." },
+  { name = "result", type = "cpb_status", description = "CPB_STATUS_OK once the store has deleted the key, or CPB_STATUS_KEY_NOT_ERASED." },
+  { name = "underlying_code", type = "int32_t", description = "The key store's error code if it could not delete the key; 0 otherwise." },
+]
+
+[[function]]
 name = "cpb_tool_create_group"
 group = "tool"
 returns = "cpb_status"
@@ -1787,7 +1823,7 @@ parameters = [
 name = "cpb_tool_approve_draft"
 group = "tool"
 returns = "cpb_status"
-description = "Approves the draft: signs it under the next group state number of the epoch, queues it as a record, and once the record is confirmed seals it to the session of the host, or of the device it names as host of an alternate group state (format 11)."
+description = "Approves the draft: signs it under the next group state number of the epoch, queues it as a record, and once the record is confirmed seals it to the session of the host, or of the device it names as host of an alternate group state. When the group state names a host other than the host of the group state before it, the tool also seals it, with the owner key updates from the former host's epoch on, to the session of the former host (format 11)."
 parameters = [
   { name = "tool", type = "cpb_tool *", description = "The tool." },
 ]
@@ -1796,7 +1832,7 @@ parameters = [
 name = "cpb_tool_update_owner_key"
 group = "tool"
 returns = "cpb_status"
-description = "Moves the group to the next owner key by pre-rotation: makes a new next owner key, or takes the external one, has the next owner key sign the owner key update that reveals it and names the hash of the new next owner key, signs with the new next owner key the group closure of the new epoch in advance, and sends the update to the host. The old owner key takes no part. The update changes neither the host, nor the group members, nor the permissions (goal 10, format 6.5, 6.6)."
+description = "Moves the group to the next owner key by pre-rotation: makes a new next owner key, or takes the external one, has the next owner key sign the owner key update that reveals it and names the hash of the new next owner key, signs with the new next owner key the group closure of the new epoch in advance, and sends the update to the host. The old owner key takes no part. Once the update is confirmed, the tool erases the owner key of the epoch that has ended: in the library at once, by rewriting CPB_RECORD_OWNER_KEY with the key the update revealed; held outside, by a key erasure request (cpb_tool_poll_key_erasure). The update changes neither the host, nor the group members, nor the permissions (goal 10, format 6.5, 6.6)."
 parameters = [
   { name = "tool", type = "cpb_tool *", description = "The tool." },
 ]

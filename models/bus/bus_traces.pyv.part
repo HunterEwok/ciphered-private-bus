@@ -845,7 +845,7 @@ sat trace {
   assert exists D, H, X, M, B. state_packet(D, X, M, B) & !hstate_packet(D, X, M, B) & bad(D) & host(l_gstate(B), H) & !bad(H) & has_l(D) & the_l(D) = B & l_num(B) != ltop(l_gstate(B))
 }
 # the group owner approves a new group state without a member; the removed member takes that state as the host
-#   certified it
+#   certified it, holds it and stops
 sat trace {
   owner_decide
   bind
@@ -862,7 +862,8 @@ sat trace {
   host_certify
   host_send_state
   learn
-  assert exists D, E. known(D) != zero & !member(known(D), D) & member(E, D) & !bad(D) & has_l(D) & g_epoch(E) = g_epoch(known(D))
+  assert exists D, E. known(D) != zero & !member(known(D), D) & member(E, D) & !bad(D) & has_l(D) & g_epoch(E) = g_epoch(known(D)) &
+    no_update(D) & rm_learned(D, known(D))
 }
 # a member holds two transfers of another member open at the same time; neither is the host
 sat trace {
@@ -1206,7 +1207,7 @@ sat trace {
   assert exists K, L. acc_setup(K, L) & host(k_gstate(K), k_from(K)) & !perm(k_gstate(K), k_to(K), k_from(K)) & !bad(k_from(K)) & !bad(k_to(K))
 }
 # the group owner approves a new group state without a member; the host takes it and tells the member that it was
-# removed, and the member takes the removal notice
+#   removed, and the member takes the removal notice
 sat trace {
   owner_decide
   bind
@@ -1225,13 +1226,18 @@ sat trace {
   assert exists D, N, H, E, E2. hrm_sent(D, N, H, E, E2) & rm_by(D, E) & !bad(D) & !bad(H)
 }
 # evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that holds
-#   a session of that member, and the member takes it
+#   the group state and a session of that member, and the member takes it
 sat trace {
   owner_decide
   bind
   bind
   learn_host
   host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
   compromise
   adv_announce
   take_announce
@@ -1239,5 +1245,125 @@ sat trace {
   host_evidence
   host_send_evidence
   take_evidence
-  assert exists D, H, E, F. hev_sent(D, H, E, F) & copied(D, F) & D != H & !bad(D) & !bad(H)
+  assert exists D, H, E, F. hev_sent(D, H, E, F) & copied(D, F) & D != H & known(D) = E & member(E, D) & member(E, F) &
+    !bad(D) & !bad(H)
+}
+# the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and the host
+#   moves to the next epoch by that record
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  adv_steal
+  adv_update
+  owner_decide
+  learn_host
+  assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(nkey(W1)) & !bad(D)
+}
+# the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
+#   device takes it
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  adv_steal
+  adv_close
+  take_closure
+  assert exists D. ended(D) & !own_closed(known(D)) & !bad(D)
+}
+# the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner
+#   key of the epoch before, and the adversary closes the group with it for a device still in that earlier epoch
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  owner_update
+  adv_steal
+  adv_close
+  take_closure
+  assert exists D, W1, W2. next_e(W1, W2) & own_upd(W1) & stolen(ekey(W2)) & ended(D) & g_epoch(known(D)) = W1 & !own_closed(known(D))
+}
+# the group owner moves the group to the next epoch with a new group state that does not name a member; the host moves,
+#   and the member, after a restart, takes the removal notice across the epoch without moving
+sat trace {
+  owner_decide
+  bind
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  learn
+  owner_update
+  owner_decide
+  learn_host
+  restart
+  restart
+  announce
+  host_removed
+  take_removed
+  assert exists D, E. rm_by(D, E) & g_epoch(E) != oepoch(D) & no_update(D) & !bad(D)
+}
+# the group owner names another host in a newer group state that still names the former host; the tool sends it to
+#   the former host, which is the host no more and holds that state as a member
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  owner_decide
+  host_lost
+  assert exists H, E. lost(H, E) & known(H) = E & !host(E, H) & member(E, H) & !no_update(H) & !bad(H)
+}
+# the group owner names another host in a newer group state that does not name the former host; the former host stops
+#   as a removed device
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  owner_decide
+  host_lost
+  assert exists H, E. lost(H, E) & rm_by(H, E) & no_update(H) & !member(E, H) & !bad(H)
+}
+# after a new group state that names another host the former host, as a member, opens a transfer under a number it
+#   used as the host in the old state
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  setup
+  owner_decide
+  host_lost
+  bind
+  learn_host
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_cstate
+  setup
+  assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) &
+    k_tid(K1) = k_tid(K2) & lost(k_from(K1), k_gstate(K2))
+}
+# the host forgets a transfer; after a new group state that names another host, the former host accepts a transfer
+#   from the new host under a number not above the forgotten one
+sat trace {
+  owner_decide
+  bind
+  learn_host
+  compromise
+  adv_announce
+  take_announce
+  adv_send_setup
+  recv_setup
+  forget_t
+  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
+  owner_decide
+  host_lost
+  adv_send_setup
+  recv_setup
+  assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) &
+    k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_to(K1)) & lost(k_to(K1), k_gstate(K2))
 }

@@ -23,12 +23,14 @@ NAMES = "  (forall F. l_copied(l, F) <-> copied(h, F) & member(known(h), F)) &\n
 HOLDS = "  (forall R. l_susp(l, R) <-> susp(known(h), R)) &\n"
 RESTART = "  modifies boot, used_s, s_epoch, has_l, next_t, mine, open, seen, threshold_t, gone, peer, has_peer, adopted, pending, base_l\n"
 SHOWS = "definition shows(l: cstate, f: dev) = l_copied(l, f) & evidence(f)\n"
-TAKE_LIST = "transition take_cstate(d: dev, m: sess, l: cstate)\n  modifies has_l, the_l, held_l, ever_l, old_peer, copied, peer, open, from_copied, acted, own_used, ever_copied, after_no_update\n  state_packet(d, boot(d), m, l) &"
+TAKE_LIST = "transition take_cstate(d: dev, m: sess, l: cstate)\n  modifies has_l, the_l, held_l, ever_l, old_peer, copied, peer, open, from_copied, acted, own_used, ever_copied, after_no_update, spoke\n  state_packet(d, boot(d), m, l) &"
 RECV = "  net_setup(k, len) & k_gstate(k) = known(k_to(k)) & k_rs(k) = boot(k_to(k)) &\n"
 ADV = "  (bad(k_from(k)) & !gone(k_from(k), k_ss(k)) | bad(k_to(k))) & "
 ADV_OLD = "  (bad(k_from(k)) | bad(k_to(k))) & "
-RM = "  !le_g(e, known(d)) & bound(d) & issued(e) & !member(e, d) & chained(oepoch(d), g_epoch(e)) &\n"
-RMH = "  host(known(h), h) & !member(known(h), d) &\n  signed(d, n) &\n  member(f, d) & le_g(f, known(h)) &\n"
+RM = "  !le_g(e, known(d)) & bound(d) & issued(e) & !closed_at(e) & !member(e, d) & member(known(d), d) &\n  chained(oepoch(d), g_epoch(e)) &\n"
+RMH = "  host(known(h), h) & !member(known(h), d) &\n  signed(d, n) &\n  !copied(h, d) &\n  (new(to_copied) <-> to_copied | copied(h, d)) &\n  member(f, d) & le_g(f, known(h)) &\n"
+SENDEV = "  host(known(h), h) & copied(h, f) & d != h &\n  (allowed(known(h), d, f) | allowed(known(h), f, d)) &\n"
+LOST = "  host(known(h), h) & !le_g(e, known(h)) & issued(e) & !host(e, h) & !closed_at(e) & chained(oepoch(h), g_epoch(e)) &\n"
 MUTS = {
   # the group owner and the group state
   'no_sig': ('only_owner', [(" & bound(h) & host(e, h) & chained(oepoch(h), g_epoch(e)) &", " & bound(h) & chained(oepoch(h), g_epoch(e)) &", 1)]),
@@ -37,7 +39,7 @@ MUTS = {
   'close_any_number': ('closed_is_last closed_empty', [("  is_top(e) &\n  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", "  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", 1)]),
   'decide_top': ('top_is_closure', [("  e != zero & !is_top(e) & (forall E.", "  e != zero & (forall E.", 1)]),
   # the epochs of the owner keys
-  'epoch_unwritten': ('held_epoch', [("copied, peer, from_copied, acted, oepoch, left, moved, pending, gone, own_used, ever_copied, after_no_update\n", "copied, peer, from_copied, acted, left, moved, pending, gone, own_used, ever_copied, after_no_update\n", 1),
+  'epoch_unwritten': ('held_epoch', [("copied, peer, from_copied, acted, oepoch, left, moved, pending, gone, own_used, ever_copied, after_no_update, no_update, rm_learned, spoke\n", "copied, peer, from_copied, acted, left, moved, pending, gone, own_used, ever_copied, after_no_update, no_update, rm_learned, spoke\n", 1),
                                  ("  (new(oepoch(D)) = if D = d then g_epoch(l_gstate(l)) else oepoch(D)) &\n", "", 1)]),
   'no_record': ('move_by_record epoch_by_epoch', [(CHAINED, "  le_e(a, b)\n", 1)]),
   'any_suite': ('move_by_record epoch_by_epoch', [(CHAINED, CHAINED.replace(" & upd_suite(W) = g_suite", ""), 1)]),
@@ -51,15 +53,17 @@ MUTS = {
   # the lifetime of a session: the session runs out and the device goes on in it; the key of the session is kept
   'expired_goes_on': ('ended_session_unused', [("  modifies pending, gone\n  (new(pending(D)) <-> pending(D) | D = d) &\n", "  modifies gone\n", 1)]),
   'expired_keeps_key': ('move_ends_session', [("  (new(pending(D)) <-> pending(D) | D = d) &\n  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & !bad(d))\n", "  (new(pending(D)) <-> pending(D) | D = d) &\n  (new(gone(D, X)) <-> gone(D, X))\n", 1)]),
-  'closed_takes_announcement': ('closed_is_silent', [("  !closed_at(known(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- a copied key", "  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- a copied key", 1)]),
+  'closed_takes_own': ('closed_is_silent', [("  !closed_at(known(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- a copied key", "  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d)))\n\n# ---------- a copied key", 1)]),
+  'closed_takes_announcement': ('closed_is_silent', [("  !closed_at(known(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d))) &\n  !marked(d, f) &", "  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d))) &\n  !marked(d, f) &", 1)]),
+  'closed_answers': ('closed_is_silent', [("  !closed_at(known(m)) &\n  (new(spoke(D)) <-> spoke(D) | D = m & closed_at(known(m)))\n", "  (new(spoke(D)) <-> spoke(D) | D = m & closed_at(known(m)))\n", 1)]),
   'epoch_back': ('no_way_back', [(CHAINED, CHAINED.replace("  le_e(a, b) & (", "  ("), 1)]),
   # an owner key update record or a group closure taken signed with the owner key of the epoch, not its next owner key
   'update_current_key': ('update_by_next_key', [(CHAINED, CHAINED.replace("updated(W) & upd_suite(W) = g_suite", "(updated(W) & upd_suite(W) = g_suite | cur_upd(W))"), 1)]),
   'closure_current_key': ('closure_by_next_key', [(" & closed_at(e) & chained(oepoch(d), g_epoch(e)) &\n", " & (closed_at(e) | cur_closed(e)) & chained(oepoch(d), g_epoch(e)) &\n", 1)]),
   'epoch_skipped': ('epoch_by_epoch', [(CHAINED, "  le_e(a, b) & (a != b -> updated(a) & upd_suite(a) = g_suite)\n", 1)]),
-  'moved_sends_setup': ('waits_for_session session_one_epoch_s', [("  !pending(k_from(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\n# An honest device sends a data packet", "  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k)))\n\n# An honest device sends a data packet", 1)]),
-  'move_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & g_epoch(l_gstate(l)) != oepoch(d) & !bad(d)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n", 1)]),
-  'moved_accepts': ('waits_for_session session_one_epoch_r', [("  !pending(k_to(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\n# The receiver forgets", "  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k)))\n\n# The receiver forgets", 1)]),
+  'moved_sends_setup': ('waits_for_session session_one_epoch_s', [("  !pending(k_from(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k))) &\n  (new(spoke(D)) <-> spoke(D) | D = k_from(k) & closed_at(known(k_from(k))))\n\n# An honest device sends a data packet", "  (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k))) &\n  (new(spoke(D)) <-> spoke(D) | D = k_from(k) & closed_at(known(k_from(k))))\n\n# An honest device sends a data packet", 1)]),
+  'move_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & (g_epoch(l_gstate(l)) != oepoch(d) | !member(l_gstate(l), d)) & !bad(d)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n", 1)]),
+  'moved_accepts': ('waits_for_session session_one_epoch_r', [("  !pending(k_to(k)) &\n  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k))) &\n  (new(spoke(D)) <-> spoke(D) | D = k_to(k) & closed_at(known(k_to(k))))\n\n# The receiver forgets", "  (new(acted(D)) <-> acted(D) | D = k_to(k) & pending(k_to(k))) &\n  (new(spoke(D)) <-> spoke(D) | D = k_to(k) & closed_at(known(k_to(k))))\n\n# The receiver forgets", 1)]),
   'host_perm_missing': ('host_perm_all', [("  (new(member(e, D)) & D != h -> new(perm(e, h, D))) &\n", "", 1)]),
   'host_not_member': ('host_is_member', [("  new(member(e, h)) &\n", "", 1)]),
   # the bootstrapping of a new device
@@ -82,8 +86,8 @@ MUTS = {
   'cstate_rollback': ('cstate_no_rollback', [(" & le_l(held_l(d), l_num(l)) &\n", " &\n", 1)]),
   'restart_forgets_cstate': ('cstate_no_rollback', [(RESTART, RESTART.replace("gone, peer, has_peer, adopted", "gone, peer, has_peer, adopted, held_l") + "  new(held_l(d)) = zero_l & (forall D. D != d -> new(held_l(D)) = held_l(D)) &\n", 1)]),
   'host_certifies_part': ('cstate_is_current', [(HOLDS, "  (forall R. l_susp(l, R) -> susp(known(h), R)) &\n", 2)]),
-  'suspension_without_cstate': ('cstate_is_current suspension_certified', [("  modifies susp, ltop, l_legit, l_honest, acted, own_used\n" + SUSPEND + "  l_gstate(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n  (forall R. l_susp(l, R) <-> susp(known(h), R) | R = r) &\n" + NAMES + "  (new(susp(E, R)) <-> susp(E, R) | E = known(h) & R = r) &\n" + SIGNED,
-                                                  "  modifies susp, acted, own_used\n" + SUSPEND + "  (new(susp(E, R)) <-> susp(E, R) | E = known(h) & R = r) &\n", 1)]),
+  'suspension_without_cstate': ('cstate_is_current suspension_certified', [("  modifies susp, ltop, l_legit, l_honest, acted, own_used, after_no_update, spoke\n" + SUSPEND + "  l_gstate(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n  (forall R. l_susp(l, R) <-> susp(known(h), R) | R = r) &\n" + NAMES + "  (new(susp(E, R)) <-> susp(E, R) | E = known(h) & R = r) &\n" + SIGNED,
+                                                  "  modifies susp, acted, own_used, after_no_update, spoke\n" + SUSPEND + "  (new(susp(E, R)) <-> susp(E, R) | E = known(h) & R = r) &\n", 1)]),
   'cstate_number_reuse': ('cstate_is_current one_cstate_per_number', [("  host(known(h), h) & l_gstate(l) = known(h) & !le_l(l_num(l), ltop(known(h))) &\n", "  host(known(h), h) & l_gstate(l) = known(h) &\n", 1)]),
   'any_cstate_sent': ('fresh_cstate', [("  l_num(l) = ltop(known(h)) &\n", "", 1)]),
   # no packet against a suspension, and none before the certified group state
@@ -134,9 +138,12 @@ MUTS = {
   # a device takes evidence of a key whose line it does not hold; the host sends evidence it does not hold, being
   # no host, or to a member that may not exchange packets with that device
   'evidence_any_key': ('evidence_about_held', [("  (f = d | host(known(d), f) | has_peer(d, f)) &\n  (new(ev_other)", "  (new(ev_other)", 1)]),
-  'evidence_sent_unheld': ('evidence_sent_real', [("  host(known(h), h) & copied(h, f) &\n  (perm(known(h), d, f)", "  host(known(h), h) &\n  (perm(known(h), d, f)", 1)]),
-  'evidence_sent_any_host': ('evidence_sent_to_peer', [("  host(known(h), h) & copied(h, f) &\n  (perm(known(h), d, f)", "  copied(h, f) &\n  (perm(known(h), d, f)", 1)]),
-  'evidence_sent_to_any': ('evidence_sent_to_peer', [("  (perm(known(h), d, f) | perm(known(h), f, d)) &\n", "", 1)]),
+  'evidence_sent_unheld': ('evidence_sent_real', [(SENDEV, SENDEV.replace(" copied(h, f) &", ""), 1)]),
+  'evidence_sent_any_host': ('evidence_sent_to_peer', [(SENDEV, SENDEV.replace("host(known(h), h) & ", ""), 1)]),
+  'evidence_sent_to_any': ('evidence_sent_to_peer', [(SENDEV, SENDEV.replace("  (allowed(known(h), d, f) | allowed(known(h), f, d)) &\n", ""), 1)]),
+  'evidence_sent_to_itself': ('evidence_sent_to_peer', [(SENDEV, SENDEV.replace(" & d != h", ""), 1)]),
+  'evidence_sent_to_copied': ('nothing_to_copied', [("  !copied(h, d) &\n  (new(to_copied) <-> to_copied | copied(h, d)) &\n  (new(hev_sent(", "  (new(to_copied) <-> to_copied | copied(h, d)) &\n  (new(hev_sent(", 1)]),
+  'evidence_of_nonmember': ('evidence_about_held', [("  host(known(h), h) & evidence(f) & member(known(h), f) &\n", "  host(known(h), h) & evidence(f) &\n", 1)]),
   'copied_announces': ('nothing_from_copied', [("  !copied(d, f) &\n  (new(from_copied)", "  (new(from_copied)", 1)]),
   'to_copied_key': ('nothing_to_copied', [(NAME, "definition may_name(d: dev, t: dev, x: sess) = (forall S. peer(d, t, S) -> le_s(S, x))\n", 1)]),
   'state_packet_to_copied': ('nothing_to_copied', [("  !copied(h, d) &\n  (new(to_copied) <-> to_copied | copied(h, d)) &\n  (new(state_packet(", "  (new(to_copied) <-> to_copied | copied(h, d)) &\n  (new(state_packet(", 1)]),
@@ -155,8 +162,8 @@ MUTS = {
   # a receiver loses an open transfer without raising its threshold (assumption 8)
   'stale_state': ('send_setup', [("  allowed(known(k_from(k)), k_from(k), k_to(k)) &\n", "  (exists E. issued(E) & le_g(E, known(k_from(k))) & allowed(E, k_from(k), k_to(k))) &\n", 1)]),
   'host_forgets': ('cstate_is_current', [(RESTART, RESTART.replace("gone, peer, has_peer, adopted", "gone, peer, has_peer, adopted, susp") + "  (new(susp(E, R)) <-> susp(E, R) & !host(E, d)) &\n", 1)]),
-  'transfer_lost': ('at_most_once', [("  modifies threshold_t, open, seen, acted, own_used, after_no_update\n  !le_t(t, threshold_t(d, f)) &\n  (new(threshold_t(D, F)) = if D = d & F = f then t else threshold_t(D, F)) &\n",
-                                      "  modifies open, seen, acted, own_used, after_no_update\n  !le_t(t, threshold_t(d, f)) &\n", 1)]),
+  'transfer_lost': ('at_most_once', [("  modifies threshold_t, open, seen, acted, own_used, after_no_update, spoke\n  !le_t(t, threshold_t(d, f)) &\n  (new(threshold_t(D, F)) = if D = d & F = f then t else threshold_t(D, F)) &\n",
+                                      "  modifies open, seen, acted, own_used, after_no_update, spoke\n  !le_t(t, threshold_t(d, f)) &\n", 1)]),
   'no_len': ('length', [("  !le_q(q, threshold_q(k)) & le_q(q, len) &\n", "  !le_q(q, threshold_q(k)) &\n", 1)]),
   'no_limit': ('limit_below', [(RANK, "  !le_c(c, last_c(k)) &\n", 1)]),
   'same_rank': ('limit_one_rank_one_packet', [(RANK, "  c != lim(k) & le_c(c, lim(k)) &\n", 1)]),
@@ -182,7 +189,7 @@ MUTS = {
   'unavailable_old_session': ('this_session', [("  n = boot(d) &\n  (new(old_sess) <-> old_sess | n != boot(d))\n", "  (new(old_sess) <-> old_sess | n != boot(d))\n", 1)]),
   # the host sends a state packet to a session nobody signed, or an update unavailable packet to a device that has
   # not fallen behind
-  'state_any_session': ('state_packet_to_signed', [("pending(h)) &\n  signed(d, n)\n\n", "pending(h))\n\n", 1)]),
+  'state_any_session': ('state_packet_to_signed', [("pending(h)) &\n  (new(spoke(D)) <-> spoke(D) | D = h & closed_at(known(h))) &\n  signed(d, n)\n\n", "pending(h)) &\n  (new(spoke(D)) <-> spoke(D) | D = h & closed_at(known(h)))\n\n", 1)]),
   'unavailable_in_window': ('unavailable_only_behind', [("  !le_e(hlow(h), s_epoch(d, n)) &\n  !copied(h, d) &\n", "  !copied(h, d) &\n", 1)]),
   'unavailable_from_any': ('unavailable_from_host', [("  host(known(h), h) & d != h &\n  (new(unav_off)", "  (new(unav_off)", 1)]),
   # a stop leaves the device its session: the update unavailable packet
@@ -191,8 +198,8 @@ MUTS = {
   'no_update_forgotten': ('no_update_kept', [("  modifies no_update, unav_taken,", "  modifies unav_taken,", 1), ("  (new(from_copied) <-> from_copied | copied(d, h)) &\n  (new(no_update(D)) <-> no_update(D) | D = d) &\n", "  (new(from_copied) <-> from_copied | copied(d, h)) &\n", 1)]),
   'stopped_sends': ('no_update_is_silent', [("  !no_update(k_from(k)) &\n", "", 2)]),
   'stopped_accepts': ('no_update_is_silent', [("  !no_update(k_to(k)) &\n", "", 3)]),
-  'stopped_learns': ('no_update_is_silent', [("  !no_update(d) &\n  (new(after_no_update(D)) <-> after_no_update(D) | D = d & no_update(d)) &\n  !pending(d) &\n  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &\n  le_g(shown(d), l_gstate(l))\n",
-                                              "  (new(after_no_update(D)) <-> after_no_update(D) | D = d & no_update(d)) &\n  !pending(d) &\n  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &\n  le_g(shown(d), l_gstate(l))\n", 1)]),
+  'stopped_learns': ('no_update_is_silent', [("  !no_update(d) &\n  (new(after_no_update(D)) <-> after_no_update(D) | D = d & no_update(d)) &\n  !pending(d) &\n  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d))) &\n  le_g(shown(d), l_gstate(l))\n",
+                                              "  (new(after_no_update(D)) <-> after_no_update(D) | D = d & no_update(d)) &\n  !pending(d) &\n  (new(acted(D)) <-> acted(D) | D = d & pending(d)) &\n  (new(spoke(D)) <-> spoke(D) | D = d & closed_at(known(d))) &\n  le_g(shown(d), l_gstate(l))\n", 1)]),
   # an announcement of a lower boot count answered by one not higher; an announcement of its own taken unchecked,
   # or under a boot count not above its own, or taken without making the evidence
   'answer_not_lower': ('answer_lower', [("  announced(f, x) &\n  !le_s(s, x) &\n", "  announced(f, x) &\n", 1)]),
@@ -207,7 +214,24 @@ MUTS = {
   'removal_unchained': ('removed_by_owner', [(RM, RM.replace(" & chained(oepoch(d), g_epoch(e))", ""), 1)]),
   'removal_unbound': ('removed_by_owner', [(RM, RM.replace(" & bound(d)", ""), 1)]),
   'removal_forgotten': ('removed_stops', [("  modifies no_update, rm_by,", "  modifies rm_by,", 1), ("  (new(rm_by(D, E)) <-> rm_by(D, E) | D = d & E = e) &\n  (new(no_update(D)) <-> no_update(D) | D = d) &\n", "  (new(rm_by(D, E)) <-> rm_by(D, E) | D = d & E = e) &\n", 1)]),
-  'removal_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & !bad(d)) &\n  !copied(d, d) &\n  (new(own_used(D)) <-> own_used(D) | D = d & copied(d, d)) &\n  !no_update(d) &\n  (new(after_no_update(D)) <-> after_no_update(D) | D = d & no_update(d)) &\n  !pending(d) &\n  (new(acted(D)) <-> acted(D) | D = d & pending(d))\n\n# ---------- transfers", "  (new(gone(D, X)) <-> gone(D, X)) &\n  !copied(d, d) &\n  (new(own_used(D)) <-> own_used(D) | D = d & copied(d, d)) &\n  !no_update(d) &\n  (new(after_no_update(D)) <-> after_no_update(D) | D = d & no_update(d)) &\n  !pending(d) &\n  (new(acted(D)) <-> acted(D) | D = d & pending(d))\n\n# ---------- transfers", 1)]),
+  'removal_keeps_session': ('move_ends_session', [("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & !bad(d)) &\n  !copied(d, d) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n  !copied(d, d) &\n", 1)]),
+  'removal_of_closure': ('removed_by_owner', [(RM, RM.replace(" & !closed_at(e)", ""), 1)]),
+  'removal_without_line': ('removed_by_owner', [(RM, RM.replace(" & member(known(d), d)", ""), 1)]),
+  # a device takes from its host a group state that does not name it and goes on
+  'removed_state_goes_on': ('removed_by_state', [("after_no_update, no_update, rm_learned, spoke\n", "after_no_update, rm_learned, spoke\n", 1), ("  (new(no_update(D)) <-> no_update(D) | D = d & !member(l_gstate(l), d)) &\n", "", 1)]),
+  # the former host is the host no more by a state that names it as the host, or keeps its old state
+  'lost_any_host': ('lost_by_owner', [(LOST, LOST.replace(" & !host(e, h)", ""), 1)]),
+  'lost_keeps_state': ('lost_leaves', [("  modifies known, max_known, held_l, ever_l, next_t, mine, open, seen, threshold_t, oepoch,", "  modifies max_known, held_l, ever_l, next_t, mine, open, seen, threshold_t, oepoch,", 1), ("  (new(known(D)) = if D = h & member(e, h) then e else known(D)) &\n", "", 1)]),
+  # a step of the host taken by a device that took a removal notice
+  'stopped_certifies': ('no_update_is_silent', [("  !no_update(h) &\n  (new(after_no_update(D)) <-> after_no_update(D) | D = h & no_update(h)) &\n  !pending(h) &\n  (new(acted(D)) <-> acted(D) | D = h & pending(h)) &\n  (new(spoke(D)) <-> spoke(D) | D = h & closed_at(known(h)))\n\n# The adversary holding the host of a state",
+                                                  "  (new(after_no_update(D)) <-> after_no_update(D) | D = h & no_update(h)) &\n  !pending(h) &\n  (new(acted(D)) <-> acted(D) | D = h & pending(h)) &\n  (new(spoke(D)) <-> spoke(D) | D = h & closed_at(known(h)))\n\n# The adversary holding the host of a state", 1)]),
+  # the host makes an update unavailable packet for a session nobody signed
+  'unavailable_unsigned': ('unavailable_to_signed', [("  signed(d, n) &\n  host(known(h), h) & d != h &\n", "  host(known(h), h) & d != h &\n", 1)]),
+  # a device sends to, accepts from, or takes the announcement of a device the certified group state it holds marks
+  'send_ignores_mark': ('mark_kept', [("  !marked(k_from(k), k_to(k)) &\n", "", 2)]),
+  'recv_ignores_mark': ('mark_kept', [("  !marked(k_to(k), k_from(k)) &\n", "", 2)]),
+  'announcement_ignores_mark': ('mark_kept', [("  !marked(d, f) &\n", "", 1)]),
+  'notice_to_copied': ('nothing_to_copied', [(RMH, RMH.replace("  !copied(h, d) &\n", ""), 1)]),
   # a removal notice sent by a device that is not the host, to a member, to a session nobody signed, or to a device
   # that showed no line, or a line of a later group state
   'notice_any_host': ('notice_by_host', [(RMH, RMH.replace("host(known(h), h) & ", ""), 1)]),
@@ -217,7 +241,7 @@ MUTS = {
   'notice_later_line': ('notice_to_former_member', [(RMH, RMH.replace(" & le_g(f, known(h))", ""), 1)]),
   'own_no_evidence': ('own_higher_only_captured', [("  modifies evidence, own_raised,", "  modifies own_raised,", 1), ("  (new(evidence(F)) <-> evidence(F) | F = d) &\n  (new(own_raised", "  (new(own_raised", 1)]),
 }
-# The alarms. Twelve properties say "this flag is never raised"; such a property is empty at a step that does not
+# The alarms. Fourteen properties say "this flag is never raised"; such a property is empty at a step that does not
 # raise the flag. For every step that sends or accepts a packet or a state packet and every flag it must carry: the
 # removal that lets the step do the forbidden thing, after which the property must fail at that very step.
 SEND = ['setup', 'send']
@@ -252,59 +276,18 @@ ALARMS[('take_unavailable', 'nothing_from_copied')] = 'unavailable_any_session'
 ALARMS[('take_unavailable', 'this_session')] = 'unavailable_old_session'
 ALARMS[('host_unavailable', 'unavailable_from_host')] = 'unavailable_from_any'
 ALARMS[('take_evidence', 'evidence_about_held')] = 'evidence_any_key'
+ALARMS[('host_evidence', 'evidence_about_held')] = 'evidence_of_nonmember'
+ALARMS[('host_send_evidence', 'nothing_to_copied')] = 'evidence_sent_to_copied'
+ALARMS[('host_removed', 'nothing_to_copied')] = 'notice_to_copied'
+for st in SEND:
+    ALARMS[(st, 'mark_kept')] = 'send_ignores_mark'
+for st in RECV_STEPS:
+    ALARMS[(st, 'mark_kept')] = 'recv_ignores_mark'
+ALARMS[('take_announce', 'mark_kept')] = 'announcement_ignores_mark'
 # Four more properties say "this flag is never raised for any device": `stops_on_own_copy`, `waits_for_session`,
-# `closed_is_silent` and `no_update_is_silent`. Each is empty at a step that neither checks the condition nor raises the flag, so the
-# steps that must carry each flag are listed here, each with the devices that take the step, and the text of the
-# model is compared with the list: the step holds the condition and raises the flag for that device. That every
-# such condition is needed is shown by its single removal (bus_sweep.py), after which the proof must fail.
-# A step of a device that holds evidence that its own key is copied, and a step of a device that has to start a
-# session: every step of a device but the restart and the end of the lifetime of a session.
-ACTORS = {'bind': ['d'], 'bootstrap': ['h', 'd'], 'learn': ['d'], 'learn_host': ['h'], 'take_closure': ['d'],
-          'announce': ['d'], 'take_announce': ['d'], 'take_evidence': ['d'], 'host_evidence': ['h'],
-          'host_suspend': ['h'], 'host_cancel': ['h'], 'host_certify': ['h'], 'host_send_state': ['h'], 'take_cstate': ['d'],
-          'setup': ['k_from(k)'], 'send': ['k_from(k)'], 'recv_setup': ['k_to(k)'], 'recv_d': ['k_to(k)'],
-          'host_unavailable': ['h'], 'take_unavailable': ['d'], 'answer': ['m'], 'take_own': ['d'],
-          'forget_t': ['d'], 'forget_q': ['k_to(k)'], 'host_trim': ['h'], 'host_removed': ['h'], 'take_removed': ['d'], 'host_send_evidence': ['h']}
-# The steps of the group owner, of the adversary and of the environment carry no flag, and neither do the restart and
-# the end of the lifetime of a session.
-NO_ACTOR = ['owner_decide', 'owner_close', 'owner_update', 'adv_steal', 'adv_update', 'adv_close', 'adv_update_current',
-            'adv_close_current', 'restart', 'expire', 'adv_announce', 'adv_evidence',
-            'adv_certify', 'adv_send_state', 'adv_unavailable', 'adv_send_setup', 'adv_send_d', 'adv_send_dl', 'compromise']
-# A step of a device that holds the group closure of its group, where no other condition of the step stops it: a group
-# state that has a host, a member or a permission is no group closure (`closed_empty`, `aux_l_legit`), so every other
-# step of a device is stopped by what it reads of its group state.
-CLOSED = ['take_closure', 'announce', 'take_announce', 'answer', 'take_own', 'take_evidence']
-# A step of a device that took an update unavailable packet or a removal notice. The steps of the host that read the group state of the
-# device as one it is the host of are not here: the device took the packet from the host of its group state, which is
-# not itself (`no_own_session`, `aux_one_host`), and takes no group state again; the bootstrapping of a new device is
-# not here either, since such a device is bound (`bind_first`).
-STOPPED = {'bind': 'd', 'learn': 'd', 'learn_host': 'h', 'take_closure': 'd', 'announce': 'd', 'take_announce': 'd',
-           'take_evidence': 'd', 'take_cstate': 'd', 'setup': 'k_from(k)', 'send': 'k_from(k)', 'recv_setup': 'k_to(k)',
-           'recv_d': 'k_to(k)', 'host_unavailable': 'h', 'take_unavailable': 'd', 'answer': 'm', 'take_own': 'd',
-           'forget_t': 'd', 'forget_q': 'k_to(k)', 'host_trim': 'h', 'host_removed': 'h', 'take_removed': 'd', 'host_send_evidence': 'h'}
-def inventory(src):
-    import re
-    body = {m.group(1): [c.strip() for c in m.group(2).split(' &\n')]
-            for m in re.finditer(r'^transition (\w+)\(.*?\)\n  modifies .*?\n((?:  .*\n)+)', src, re.M)}
-    assert sorted(body) == sorted(list(ACTORS) + NO_ACTOR), sorted(set(body) ^ set(list(ACTORS) + NO_ACTOR))
-    def carries(step, cond, cell, when):
-        cs = body[step]
-        assert cond in cs, (step, cond)
-        assert any(c.startswith('(new(%s(D)) <-> %s(D) | ' % (cell, cell)) and when in c for c in cs), (step, cell, when)
-    for step, devs in ACTORS.items():
-        for x in devs:
-            carries(step, '!pending(%s)' % x, 'acted', 'D = %s & pending(%s)' % (x, x))
-            carries(step, '!copied(%s, %s)' % (x, x), 'own_used', 'D = %s & copied(%s, %s)' % (x, x, x))
-    for step in CLOSED:
-        x = ACTORS[step][0]
-        carries(step, '!closed_at(known(%s))' % x, 'spoke', 'D = %s & closed_at(known(%s))' % (x, x))
-    for step, x in STOPPED.items():
-        carries(step, '!no_update(%s)' % x, 'after_no_update', 'D = %s & no_update(%s)' % (x, x))
-    for step in body:
-        for cell in ('acted', 'own_used', 'spoke', 'after_no_update'):
-            listed = step in ACTORS and (cell == 'acted' or cell == 'own_used' or cell == 'spoke' and step in CLOSED
-                                         or cell == 'after_no_update' and step in STOPPED)
-            assert listed or all('new(%s(' % cell not in c for c in body[step]), (step, cell)
+# `closed_is_silent` and `no_update_is_silent`. bus_flags.py writes the four flags into every step of a device, for
+# every device that takes it, and checks that the model is as it writes it: no list of steps says where they are
+# needed, and a step that holds no condition for a flag leaves the proof to show that the condition never holds there.
 if __name__ == '__main__':
     import re
     steps = re.findall(r'^transition (\w+)\(', src, re.M)
@@ -312,7 +295,9 @@ if __name__ == '__main__':
     assert [t for t in steps if t.startswith('recv_')] == RECV_STEPS, steps
     flags = dict(re.findall(r'^safety \[(\w+)\] !(\w+)$', src, re.M))
     assert sorted(flags) == sorted({p for _, p in ALARMS}), flags
-    inventory(src)
+    import bus_flags
+    written, errors = bus_flags.rewrite(src)
+    assert not errors and written == src, errors or 'bus.pyv differs from what bus_flags.py writes'
     with open(f"{sys.argv[1]}/alarm.list", "w") as f:
         for (st, p), name in ALARMS.items():
             assert name in MUTS, name

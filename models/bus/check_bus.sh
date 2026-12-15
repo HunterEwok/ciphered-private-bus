@@ -291,11 +291,20 @@ base = open('bus.pyv').read()
 # a run of bus_traces is one `sat trace`, a run of bus_impossible one `unsat trace`: the solver's "0 errors"
 # reads the same for both kinds, so the kind is checked here
 def kinds(c): return re.findall(r'^((?:un)?sat trace)\b', c, re.M)
-for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
-    # a block that is only a comment goes with the run after it; every other block must be one run of its kind,
-    # so a run whose first line is misspelled stops the check
-    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if re.search(r'^[^#\s]', c, re.M)]
+# the runs of a file: a block begins at a line "# " followed by a letter, the first line of the comment of a run; a
+# comment goes on in lines "#   ". A block that is only a comment is the head of the file, before the first run;
+# one after it is a comment line that splits the name of a run, and stops the check. Every other block must be one
+# run of its kind, so a run whose first line is misspelled stops the check too
+def runs_of(nm, kind):
+    blocks = re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip())
+    runs = [c for c in blocks if re.search(r'^[^#\s]', c, re.M)]
+    if runs:
+        late = [c for c in blocks[blocks.index(runs[0]):] if c not in runs]
+        assert not late, (nm, 'a comment outside a run', late[0].splitlines()[0])
     for c in runs: assert kinds(c) == [kind], (nm, c.splitlines()[0], kinds(c))
+    return runs
+for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
+    runs = runs_of(nm, kind)
     with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
         for i, c in enumerate(runs, 1):
             open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + c + '\n')
@@ -304,16 +313,16 @@ for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace'))
             if nm == 'bus_traces':
                 open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
 with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
-    for c in re.split(r'\n(?=# \S)', open('bus_sweep_runs.pyv.part').read().strip()):
-        if kinds(c):
-            assert kinds(c) == ['sat trace'], ('bus_sweep_runs', c.splitlines()[0], kinds(c))
-            n, p = c.splitlines()[0].lstrip('# ').split()
-            open(f"{sys.argv[1]}/swrun_{n}.pyv", 'w').write(base + '\n' + c + '\n')
-            open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
-            lst.write(f"{n} {p}\n")
+    for c in runs_of('bus_sweep_runs', 'sat trace'):
+        n, p = c.splitlines()[0].lstrip('# ').split()
+        open(f"{sys.argv[1]}/swrun_{n}.pyv", 'w').write(base + '\n' + c + '\n')
+        open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
+        lst.write(f"{n} {p}\n")
 P
 [ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
 python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
+# the four stop flags in every step of a device, as bus_flags.py writes them
+python3 bus_flags.py > $T/flags.out || bad "bus_flags.py: $(tail -n 1 $T/flags.out)"
 python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list; made $T/alarm.list
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list

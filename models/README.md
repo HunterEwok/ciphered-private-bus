@@ -17,7 +17,7 @@ proves them as lemmas. Each check prints one `PASS` or `FAIL` line per check and
 | Program | Version | What it does here |
 |---|---|---|
 | mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
-| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it and of CVC4 side by side. |
+| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it first, and of CVC4 as well if Z3 has not answered in twenty seconds. |
 | CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
@@ -45,7 +45,8 @@ The bus model:
   remedy shown for randomized algorithms of this kind in [13]. The limit is doubled each time and not
   taken from the sequence of [13], because some questions are answered surely but slowly, and many
   short tries would only cut them off. A question about a run, or about a variant of the model, is
-  put to Z3 and to CVC4 side by side and the first answer is taken, a portfolio of two solvers [15].
+  put to Z3, and if Z3 has not answered in twenty seconds to CVC4 beside it, and the first answer is
+  taken, a portfolio of two solvers [15]; without CVC4 it is put to Z3 alone.
   The proof of the model itself is not shared so: each solver proves every obligation.
 
 The keys model:

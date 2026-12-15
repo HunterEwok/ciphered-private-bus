@@ -2574,13 +2574,39 @@ lemma cstate_authentic [heuristic={signatures}]:
 // Goal 2, the display names: a device takes for a member, with an entry of a certified group state, only
 // the display name whose hash the group owner put into the line of that member, and for the group only
 // the name whose hash the group owner put into the group state, unless the owner key is revealed. The
-// variants NAME_UNCHECKED and GROUP_NAME_UNCHECKED do not compare a name with its hash; they are searched
-// in the default order of the prover.
+// variants NAME_UNCHECKED and GROUP_NAME_UNCHECKED do not compare a name with its hash. For them the lemma is
+// stated for one run: two devices, the group state of the owner with the lines of both, one exchange between
+// them, and the state packet of the host about itself; any other step makes it hold. A counterexample to this
+// narrower statement is one to the lemma, and the prover searches one run instead of all of them.
 #ifdef NAME_UNCHECKED | GROUP_NAME_UNCHECKED
 lemma name_authentic:
-  "All A O w e D dn #i #o. NameTaken(A, <O, w>, e, D, dn) @ i & Owner(O) @ o ==>
+  "All A O w e D dn H ekA ekH l what ssA ssH #i #o #l1 #l2 #l3 #a1 #a2 #a3 #a4 #e1 #f1 #f2 #r1 #p1 #p2.
+      NameTaken(A, <O, w>, e, D, dn) @ i & Owner(O) @ o
+    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ i
+    & Listed(H, <O, w>, e, l, H, what) @ e1 & Founded(H, <O, w>) @ f1 & Founded(A, <O, w>) @ f2
+    & Learned(A, <O, w>, e, H, H) @ l1 & Learned(H, <O, w>, e, H, A) @ l2 & Learned(H, <O, w>, e, H, H) @ l3
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
+    & Accepted(A, ekA, H, ekH, ssH) @ a3 & Accepted(H, ekH, A, ekA, ssA) @ a4
+    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, H) @ p1 & Approved(<O, w>, e, H, A) @ p2 ==>
       (Ex #j. NamedByOwner(<O, w>, e, D, dn) @ j & #j < #i)
-    | (Ex #r. RevealOwner(O) @ r & #r < #i)"
+    | (Ex #r. RevealOwner(O) @ r & #r < #i)
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1) & not (#x = #l2) & not (#x = #l3))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #a1) & not (#x = #a2))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #a3) & not (#x = #a4))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x & not (#x = #e1))
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1) & not (#x = #p2))
+    | (Ex O1 #x. Owner(O1) @ x & not (#x = #o))
+    | (Ex D2 ek1 ek2 #x #y. Start(D2, ek1) @ x & Start(D2, ek2) @ y & not (#x = #y))
+    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+
 #else
 lemma name_authentic [heuristic={names}]:
   "All A O w e D dn #i #o. NameTaken(A, <O, w>, e, D, dn) @ i & Owner(O) @ o ==>
@@ -2591,11 +2617,40 @@ lemma name_authentic [heuristic={names}]:
 // One display name for a member, and one for the group, under one number of a group state, the same at
 // every device that takes it: one root under one number, one line of a key in a tree, and one name of the
 // group under a root. The variant LINE_TWICE lets the group
-// owner put two lines of one key into a tree; it is searched in the default order of the prover.
+// owner put two lines of one key into a tree; for it the lemma is stated for one run, as name_authentic for its
+// variants, in which the device learns both lines of the host and takes two state packets. The two steps that
+// learn a line of the host are not stated to be the only ones: they look alike, and the prover would try each
+// for each.
 #ifdef LINE_TWICE
 lemma name_unique:
-  "All A1 A2 O w e D n1 n2 #i #j #o. NameTaken(A1, <O, w>, e, D, n1) @ i & NameTaken(A2, <O, w>, e, D, n2) @ j
-      & Owner(O) @ o ==> n1 = n2 | (Ex #r. RevealOwner(O) @ r)"
+  "All A O w e H n1 n2 ekA ekH l what ssA ssH t #i #j #o #l1 #l2 #l3 #l4 #a1 #a2 #a3 #a4 #e1 #f1 #f2 #r1 #p1 #p2 #p3.
+      NameTaken(A, <O, w>, e, H, n1) @ i & NameTaken(A, <O, w>, e, H, n2) @ j & Owner(O) @ o
+    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ i
+    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ j
+    & Listed(H, <O, w>, e, l, H, what) @ e1 & Founded(H, <O, w>) @ f1 & Founded(A, <O, w>) @ f2
+    & Learned(A, <O, w>, e, H, H) @ l1 & Learned(A, <O, w>, e, H, H) @ l2
+    & Learned(H, <O, w>, e, H, A) @ l4 & Learned(H, <O, w>, e, H, H) @ l3
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
+    & Accepted(A, ekA, H, ekH, ssH) @ a3 & Accepted(H, ekH, A, ekA, ssA) @ a4
+    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, H) @ p1 & Approved(<O, w>, e, H, H) @ p3
+    & Approved(<O, w>, e, H, A) @ p2 & NamedByOwner(<O, w>, e, H, n1) @ p1 & NamedByOwner(<O, w>, e, H, n2) @ p3
+    & Included(t, <e, H, H, h(n1)>) @ l1 & Included(t, <e, H, H, h(n2)>) @ l2 & #i < #j ==>
+      n1 = n2 | (Ex #r. RevealOwner(O) @ r)
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #a1) & not (#x = #a2))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #a3) & not (#x = #a4))
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x & not (#x = #e1))
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1) & not (#x = #p2) & not (#x = #p3))
+    | (Ex O1 #x. Owner(O1) @ x & not (#x = #o))
+    | (Ex D2 ek1 ek2 #x #y. Start(D2, ek1) @ x & Start(D2, ek2) @ y & not (#x = #y))
+    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+
 #else
 lemma name_unique [heuristic={names}]:
   "All A1 A2 O w e D n1 n2 #i #j #o. NameTaken(A1, <O, w>, e, D, n1) @ i & NameTaken(A2, <O, w>, e, D, n2) @ j
@@ -2696,16 +2751,58 @@ lemma state_packet_secret [heuristic={sessions}]:
 // Assumption 2, second part: a state packet taken by a session of a device as "from session ekH of H"
 // was made by that session for the session of the device, about the same group state and with the
 // same content. The exceptions are those of a packet.
-// The variant STATE_PACKET_OPEN is searched in the default order of the prover.
-#ifdef STATE_PACKET_OPEN | UNAVAILABLE_OPEN
+// The variants STATE_PACKET_OPEN and UNAVAILABLE_OPEN state it for one run each, as name_authentic for its
+// variants.
+#ifdef UNAVAILABLE_OPEN
 lemma state_packet_authentic:
-  "All A ekA H ekH O e what #i #d.
-      StatePacketTaken(A, ekA, H, ekH, O, e, what) @ i & Device(H) @ d ==>
-      (Ex #j. StatePacketSent(H, ekH, A, ekA, O, e, what) @ j & #j < #i)
+  "All A ekA H ekH O w e D #i #d #o #f1 #l1 #r1 #p1.
+      StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'unavailable'>) @ i & Device(H) @ d & Owner(O) @ o
+    & Founded(A, <O, w>) @ f1 & Learned(A, <O, w>, e, H, D) @ l1
+    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, D) @ p1 ==>
+      (Ex #j. StatePacketSent(H, ekH, A, ekA, <O, w>, e, <'unavailable'>) @ j & #j < #i)
     | (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
-    | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s))"
-#else
+    | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s))
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    | (Ex A2 G2 #x. Founded(A2, G2) @ x & not (#x = #f1))
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1))
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#endif
+#ifdef STATE_PACKET_OPEN
+lemma state_packet_authentic:
+  "All A ekA H ekH O w e l what #i #d #o #l1 #l2 #r1 #p1 #e1.
+      StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ i & Device(H) @ d & Owner(O) @ o
+    & Learned(A, <O, w>, e, H, H) @ l1 & Learned(H, <O, w>, e, H, H) @ l2
+    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, H) @ p1
+    & Listed(H, <O, w>, e, l, H, what) @ e1 ==>
+      (Ex #j. StatePacketSent(H, ekH, A, ekA, <O, w>, e, <'cstate', l, H, what>) @ j & #j < #i)
+    | A = H
+    | (Ex #x. CapturedSess(H, ekH) @ x & #x < #i)
+    | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
+    | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s))
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1) & not (#x = #l2))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x & not (#x = #e1))
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1))
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#endif
+#ifdef not STATE_PACKET_OPEN & not UNAVAILABLE_OPEN
 lemma state_packet_authentic [heuristic={packets}]:
   "All A ekA H ekH O e what #i #d.
       StatePacketTaken(A, ekA, H, ekH, O, e, what) @ i & Device(H) @ d ==>
@@ -2715,10 +2812,34 @@ lemma state_packet_authentic [heuristic={packets}]:
     | ((Ex #x. Captured(H) @ x & #x < #i) & not (Ex #s. Start(H, ekH) @ s))"
 #endif
 
-// A state packet is taken only from the host of a group state the device has learned.
+// A state packet is taken only from the host of a group state the device has learned. The variant
+// UNAVAILABLE_ANY_SENDER states it for one run, as name_authentic for its variants.
+#ifdef UNAVAILABLE_ANY_SENDER
+lemma state_packet_from_host:
+  "All A ekA M ekM O w e H ssA ssM #i #o #f1 #l1 #r1 #p1 #a1 #a3.
+      StatePacketTaken(A, ekA, M, ekM, <O, w>, e, <'unavailable'>) @ i & Owner(O) @ o
+    & Founded(A, <O, w>) @ f1 & Learned(A, <O, w>, e, H, M) @ l1
+    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, M) @ p1
+    & Answered(A, ekA, M, ekM, ssA) @ a1 & Accepted(A, ekA, M, ekM, ssM) @ a3 ==>
+      (Ex D #l. Learned(A, <O, w>, e, M, D) @ l & #l < #i)
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #a1))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #a3))
+    | (Ex A2 G2 #x. Founded(A2, G2) @ x & not (#x = #f1))
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1))
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#else
 lemma state_packet_from_host:
   "All A ekA H ekH O e what #i. StatePacketTaken(A, ekA, H, ekH, O, e, what) @ i ==>
       (Ex D #l. Learned(A, O, e, H, D) @ l & #l < #i)"
+#endif
 
 // A packet or a state packet is taken only under the exchange of two members: the receiver has learned the
 // session of the sender from an announcement in the group. A bootstrapping exchange teaches no session so
@@ -2955,39 +3076,70 @@ lemma exception_state_owner_key: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
-// With the owner key revealed, a device takes a display name the group owner never gave, and two devices
-// take two names for one member under one number.
+// With the owner key revealed, a device takes a display name the group owner never gave, and a device takes
+// two names for the group under one number, from a root that holds two names of the group and that the
+// adversary signs with the owner key. Each run is one exchange of two devices; in the second the adversary
+// also plays the side of the host, which it captured, so that the run stays short. The names come from the
+// root alone: no group state of the owner is approved there, and without the owner key no other root is signed.
 lemma exception_name_owner_key: exists-trace
-  "Ex A O w e D dn #i #o #r. NameTaken(A, <O, w>, e, D, dn) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i
-    & not (Ex #j. NamedByOwner(<O, w>, e, D, dn) @ j)
-    & not (Ex D2 #x. Captured(D2) @ x)
-    & not (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
-    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+  "Ex A ekA H ekH O w e dn l what ssA ssH #i #o #r #d #l1 #l2 #l3 #a1 #a2 #a3 #a4 #e1 #f1 #f2.
+      NameTaken(A, <O, w>, e, H, dn) @ i & Owner(O) @ o & RevealOwner(O) @ r & #r < #i & Device(H) @ d
+    & not (A = H) & not (Ex #j. NamedByOwner(<O, w>, e, H, dn) @ j)
+    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ i
+    & Listed(H, <O, w>, e, l, H, what) @ e1 & Founded(H, <O, w>) @ f1 & Founded(A, <O, w>) @ f2
+    & Learned(A, <O, w>, e, H, H) @ l1 & Learned(H, <O, w>, e, H, A) @ l2 & Learned(H, <O, w>, e, H, H) @ l3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2 | #x = #l3)
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
+    & Accepted(A, ekA, H, ekH, ssH) @ a3 & Accepted(H, ekH, A, ekA, ssA) @ a4
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
     & (All D2 ek1 ek2 #x #y. Start(D2, ek1) @ x & Start(D2, ek2) @ y ==> #x = #y)
+    & (All D2 G2 #x. Founded(D2, G2) @ x ==> #x = #f1 | #x = #f2)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3 | #x = #a4)
+    & (All v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x ==> #x = #e1)
+    & not (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x)
+    & not (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x)
+    & not (Ex D2 #x. Captured(D2) @ x)
+    & not (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
     & not (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x)
     & not (Ex D2 c #x. Raised(D2, c) @ x)
-    & not (Ex O2 H ekH n #x. ToolSealed(O2, H, ekH, n) @ x)
-    & not (Ex H ekH O2 n #x. HostOpened(H, ekH, O2, n) @ x)
+    & not (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x)
+    & not (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
     & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
     & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_name_two_owner_key: exists-trace
-  "Ex A1 A2 O w e D n1 n2 #i #j #o #r. NameTaken(A1, <O, w>, e, D, n1) @ i & NameTaken(A2, <O, w>, e, D, n2) @ j
-    & Owner(O) @ o & RevealOwner(O) @ r & not (n1 = n2)
-    & not (Ex D2 #x. Captured(D2) @ x)
-    & not (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+  "Ex A ekA H ekH O w e n1 n2 l what ssA ssX #i #j #d #o #r #c #l1 #a1 #a2.
+      NameTaken(A, <O, w>, e, 'group', n1) @ i & NameTaken(A, <O, w>, e, 'group', n2) @ j & not (n1 = n2) & #i < #j
+    & Owner(O) @ o & RevealOwner(O) @ r & Device(H) @ d & Captured(H) @ c & not (A = H)
+    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ i
+    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ j
+    & Learned(A, <O, w>, e, H, H) @ l1
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Accepted(A, ekA, H, ekH, ssX) @ a2
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a2)
+    & not (Ex ek #x. Start(H, ek) @ x)
+    & not (Ex D ek #x. CapturedSess(D, ek) @ x)
+    & (All D #x. Captured(D) @ x ==> D = H)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. StatePacketSent(H2, ek2, A2, ek3, O2, e2, w2) @ x)
+    & not (Ex H2 O2 e2 l2 r2 w2 #x. Listed(H2, O2, e2, l2, r2, w2) @ x)
+    & not (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x)
+    & not (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
-    & (All D2 ek1 ek2 #x #y. Start(D2, ek1) @ x & Start(D2, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex A3 B c1 c2 #x. SentBack(A3, B, c1, c2) @ x)
-    & not (Ex D2 c #x. Raised(D2, c) @ x)
-    & not (Ex O2 H ekH n #x. ToolSealed(O2, H, ekH, n) @ x)
-    & not (Ex H ekH O2 n #x. HostOpened(H, ekH, O2, n) @ x)
+    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
+    & not (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x)
+    & not (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    & not (Ex A1 G1 G2 s1 #x. Moved(A1, G1, G2, s1) @ x)
+    & not (Ex G1 G2 s1 #x. ApprovedUpdate(G1, G2, s1) @ x)
     & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
     & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
@@ -3498,7 +3650,9 @@ lemma exception_state_packet_secret_undrawn_session: exists-trace
 // The exceptions of proposed_name_secret. The key of a bootstrapping exchange also needs the code secret, so
 // in each run the code is read as well.
 lemma exception_proposed_name_new_session: exists-trace
-  "Ex N ekN H ekH code_secret O pname #i #k #d. Applied(N, ekN, H, ekH, code_secret, O, pname) @ i & K(pname) @ k & Device(H) @ d
+  "Ex N ekN H ekH code_secret O s pname #i #k #d #v #kk. Applied(N, ekN, H, ekH, code_secret, O, pname) @ i & K(pname) @ k & Device(H) @ d
+    & CodeIssued(code_secret, H, N, N, H, <s, O>, O) @ v & CodeKind(code_secret, 'long') @ kk
+    & not (Ex G #f. Founded(N, G) @ f)
     & (Ex #x. CapturedSess(N, ekN) @ x)
     & (All D ek #x. CapturedSess(D, ek) @ x ==> D = N & ek = ekN)
     & not (Ex D #x. Captured(D) @ x)
@@ -3515,10 +3669,15 @@ lemma exception_proposed_name_new_session: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
-    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & (Ex #x. CodeLeaked(code_secret) @ x)"
 
 lemma exception_proposed_name_host_session: exists-trace
-  "Ex N ekN H ekH code_secret O pname #i #k #d. Applied(N, ekN, H, ekH, code_secret, O, pname) @ i & K(pname) @ k & Device(H) @ d
+  "Ex N ekN H ekH code_secret O s pname #i #k #d #v #kk. Applied(N, ekN, H, ekH, code_secret, O, pname) @ i & K(pname) @ k & Device(H) @ d
+    & CodeIssued(code_secret, H, N, N, H, <s, O>, O) @ v & CodeKind(code_secret, 'long') @ kk
+    & not (Ex G #f. Founded(N, G) @ f)
     & (Ex #x. CapturedSess(H, ekH) @ x)
     & (All D ek #x. CapturedSess(D, ek) @ x ==> D = H & ek = ekH)
     & not (Ex D #x. Captured(D) @ x)
@@ -3535,7 +3694,10 @@ lemma exception_proposed_name_host_session: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
-    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & (Ex #x. CodeLeaked(code_secret) @ x)"
 
 lemma exception_proposed_name_undrawn_session: exists-trace
   "Ex N ekN H ekH code_secret O pname #i #k #d. Applied(N, ekN, H, ekH, code_secret, O, pname) @ i & K(pname) @ k & Device(H) @ d

@@ -167,7 +167,9 @@
  *    derive from its premises names these nine and no other. The two rules of a bootstrapping exchange
  *    that take a group from the bootstrapping code match it as a public owner key, an epoch and the hash
  *    of a public key (`<pk(ok), $w, h(pk(nk))>`): a run in which an owner key, once revealed, names a
- *    group whose third part is no such hash is left out. Without these forms the prover does
+ *    group whose third part is no such hash is left out. So do the two rules by which a device follows an
+ *    owner key update and keeps the record (Move, MoveHost): the hash of the next owner key in it is the hash
+ *    of a public key, as in a record the group owner makes. Without these forms the prover does
  *    not finish its account of what the adversary can take out of the messages.
  *  - A removal notice carries a group state signed by the group owner, the proof that the key of the device
  *    is absent from it, and the host's signature. The group state has a second tree, of the keys of its
@@ -990,6 +992,7 @@ rule MoveHost:
   let O1   = pk(ok1)
       O2   = pk(ok2)
       G1   = <O1, w1, nexthash(O2, c1)>
+      c2   = h(pk(n3))
       G2   = <O2, $w2, c2>
       rec  = <'update', suite2(s, s2), earlier(G1, G0), signer(O2, $w2), named(c2)>
       st   = stated(s, O2, <$w2, c2>, $e2, H, t)
@@ -1514,7 +1517,7 @@ rule Move:
   let ekA  = pk(skA)
       O1   = pk(ok1)
       O2   = pk(ok2)
-      c2   = h(n2)
+      c2   = h(pk(n2))
       G1   = <O1, w1, nexthash(O2, c1)>
       G2   = <O2, $w2, c2>
       hdr  = <e, H, ekH, A, ekA, t, q>
@@ -1938,6 +1941,35 @@ prio:
   regex "!KU\( ~sk"
 prio:
   regex "!Opened\("
+deprio:
+  regex "!KU\( sign\(<'(state|announcement|newdevice|bootstrapannouncement|update)'"
+deprio:
+  regex "!KU\( senc\(<'(bootstrap|setup|data|packet|statepacket)"
+deprio:
+  regex "!(Peer|Bound|CodeHost|CodeNew|Line|Tree|Made|Got)\("
+
+// For the secrecy of the response of the host to the group owner's tool in the model: first the context
+// the host kept of the request, then the key of the response and the secrets it is made of. The public
+// keys, the trees, the request itself and the signatures of announcements and of group states are asked
+// last: they only follow how the host's session became known to the tool.
+tactic: response
+presort: S
+prio:
+  regex "!Opened\("
+prio:
+  regex "!KU\( h\(<'host_response'"
+prio:
+  regex "!KU\( ~z"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ok"
+deprio:
+  regex "!KU\( pk\("
+deprio:
+  regex "InTree\("
+deprio:
+  regex "!KU\( (senc|sign)\(<'(request|owner_request_authorization)'"
 deprio:
   regex "!KU\( sign\(<'(state|announcement|newdevice|bootstrapannouncement|update)'"
 deprio:
@@ -3304,7 +3336,8 @@ lemma proposed_name_secret [heuristic={sessions}]:
 
 // The exchange of the group owner's tool with the host can be walked: the tool seals a request, the host opens it
 // and answers, and the tool takes the admission request; nothing is captured. One device, one group owner,
-// one session, one epoch, no bootstrapping.
+// one session, one epoch, no bootstrapping. The run names the steps that make the host's group state
+// (`Founded`, `ApprovedRoot`, `Approved`, `Learned`, `Start`) and says there are no others.
 lemma executable_tool_exchange: exists-trace
   "Ex O H ekH n z a #i #j #k #l.
       ToolSealed(O, H, ekH, n) @ i & HostOpened(H, ekH, O, n) @ j
@@ -3319,7 +3352,20 @@ lemma executable_tool_exchange: exists-trace
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    & (Ex e #f #r1 #p1 #l1 #s1. Founded(H, O) @ f & ApprovedRoot(O, e, H) @ r1 & Approved(O, e, H, H) @ p1
+       & Learned(H, O, e, H, H) @ l1 & Start(H, ekH) @ s1
+       & (All D2 G2 #x. Founded(D2, G2) @ x ==> #x = #f)
+       & (All G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x ==> #x = #r1)
+       & (All G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x ==> #x = #p1)
+       & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+       & (All D2 ek2 #x. Start(D2, ek2) @ x ==> #x = #s1))
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
 // What the tool sends the host is hidden from the adversary unless the host's device key or that session of
 // the host is captured: the tool seals it to a session it checked with the host's device key.
@@ -3343,10 +3389,18 @@ lemma response_to_tool [reuse, heuristic={authorization}]:
 
 // The admission requests in the host's response to a request of the group owner are hidden from the adversary
 // unless that session of the host is captured or the owner key is revealed: the host answers only a request
-// the group owner signed, and seals the response with a key only the maker of the request can derive.
+// the group owner signed, and seals the response with a key only the maker of the request can derive. The
+// variant is searched in another order (`sealed`): the order of the model follows the key of the response
+// before a run is built.
+#ifdef RESPONSE_NOT_EXPORTED
 lemma response_secret [heuristic={sealed}]:
   "All H ekH O w a #i #k #o. HostResponded(H, ekH, <O, w>, a) @ i & KU(a) @ k & Owner(O) @ o ==>
       (Ex #r. RevealOwner(O) @ r) | (Ex #c. CapturedSess(H, ekH) @ c) | (Ex #c. Captured(H) @ c)"
+#else
+lemma response_secret [heuristic={response}]:
+  "All H ekH O w a #i #k #o. HostResponded(H, ekH, <O, w>, a) @ i & KU(a) @ k & Owner(O) @ o ==>
+      (Ex #r. RevealOwner(O) @ r) | (Ex #c. CapturedSess(H, ekH) @ c) | (Ex #c. Captured(H) @ c)"
+#endif
 
 // The tool takes an admission request only as the host made it in its response to this very request: the same
 // session of the host and the same encapsulated secret. A response cannot be moved to another request, since
@@ -3708,7 +3762,7 @@ lemma exception_copied_key: exists-trace
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_announcement_captured: exists-trace
-  "Ex A ekA B ekB ss #i #d #r. Accepted(A, ekA, B, ekB, ss) @ i & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
+  "Ex A ekA B ekB ss #i #d #r O e H #l1. Accepted(A, ekA, B, ekB, ss) @ i & Device(B) @ d & Captured(B) @ r & #r < #i & not (A = B)
     & not (Ex #j. Answered(B, ekB, A, ekA, ss) @ j)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
@@ -3719,10 +3773,19 @@ lemma exception_announcement_captured: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & Learned(A, O, e, H, B) @ l1
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #i)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_session_secret_sender_session: exists-trace
-  "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
+  "Ex A ekA B ekB ss #i #k #d O e H #l1. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
     & (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
     & not (Ex #x. CapturedSess(B, ekB) @ x) & not (Ex D #x. Captured(D) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
@@ -3734,10 +3797,19 @@ lemma exception_session_secret_sender_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & Learned(A, O, e, H, B) @ l1
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_session_secret_receiver_session: exists-trace
-  "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
+  "Ex A ekA B ekB ss #i #k #d O e H #l1. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
     & (Ex #x. CapturedSess(B, ekB) @ x & #x < #k)
     & not (Ex #x. CapturedSess(A, ekA) @ x) & not (Ex D #x. Captured(D) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
@@ -3749,7 +3821,16 @@ lemma exception_session_secret_receiver_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & Learned(A, O, e, H, B) @ l1
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_session_secret_undrawn_session: exists-trace
   "Ex A ekA B ekB ss #i #k #d. Answered(A, ekA, B, ekB, ss) @ i & KU(ss) @ k & Device(B) @ d
@@ -3892,7 +3973,7 @@ lemma exception_packet_secret_receiver_session: exists-trace
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_packet_secret_undrawn_session: exists-trace
-  "Ex O kind e A ekA B ekB t q m #i #k #d.
+  "Ex O kind e A ekA B ekB t q m #i #k #d e2 H ssA ssB #l1 #a1 #a3.
       Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d
     & (Ex #x. Captured(B) @ x & #x < #i) & not (Ex #x. Start(B, ekB) @ x) & not (A = B)
     & not (Ex D ek #x. CapturedSess(D, ek) @ x)
@@ -3905,7 +3986,16 @@ lemma exception_packet_secret_undrawn_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & Learned(A, O, e2, H, B) @ l1 & Answered(A, ekA, B, ekB, ssA) @ a1 & Accepted(A, ekA, B, ekB, ssB) @ a3
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
+    & (All O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 // The exceptions of state_packet_secret: the session of the host, or of the device, captured while it ran;
 // or the device captured and the session one it never drew.
@@ -4434,7 +4524,24 @@ lemma exception_request_session: exists-trace
     & not (Ex #x. Captured(H) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    & (All O1 O2 #x #y. Owner(O1) @ x & Owner(O2) @ y ==> #x = #y)
+    & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
+    & not (Ex t #x. AdvTree(t) @ x)
+    & (Ex e #f #r1 #s1. Founded(H, O) @ f & ApprovedRoot(O, e, H) @ r1 & Start(H, ekH) @ s1
+       & (All D2 G2 #x. Founded(D2, G2) @ x ==> #x = #f)
+       & (All G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x ==> #x = #r1)
+       & (All D2 ek2 #x. Start(D2, ek2) @ x ==> #x = #s1))
+    & not (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+    & (All O2 H2 ek2 n2 #x. ToolSealed(O2, H2, ek2, n2) @ x ==> #x = #i)
+    & not (Ex H2 ek2 O2 n2 #x. HostOpened(H2, ek2, O2, n2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
 lemma exception_response_owner_key: exists-trace
   "Ex H ekH O w a #i #k #r. HostResponded(H, ekH, <O, w>, a) @ i & K(a) @ k & RevealOwner(O) @ r
@@ -4456,7 +4563,23 @@ lemma exception_response_session: exists-trace
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    & (Ex e #f #r1 #p1 #l1 #s1. Founded(H, <O, w>) @ f & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, H) @ p1
+       & Learned(H, <O, w>, e, H, H) @ l1 & Start(H, ekH) @ s1
+       & (All D2 G2 #x. Founded(D2, G2) @ x ==> #x = #f)
+       & (All G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x ==> #x = #r1)
+       & (All G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x ==> #x = #p1)
+       & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1)
+       & (All D2 ek2 #x. Start(D2, ek2) @ x ==> #x = #s1))
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & (Ex n #t #o. ToolSealed(<O, w>, H, ekH, n) @ t & HostOpened(H, ekH, <O, w>, n) @ o
+       & (All O2 H3 ek2 n2 #x. ToolSealed(O2, H3, ek2, n2) @ x ==> #x = #t))
+    & (All H3 ek2 O2 a2 #x. HostResponded(H3, ek2, O2, a2) @ x ==> #x = #i)"
 
 lemma exception_request_owner_key: exists-trace
   "Ex P w H ekH n #i #k #r. ToolSealed(<P, w>, H, ekH, n) @ i & K(n) @ k & RevealOwner(P) @ r

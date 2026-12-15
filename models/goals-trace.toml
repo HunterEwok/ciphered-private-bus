@@ -124,7 +124,7 @@ properties = ["host_is_member"]
 section = "System Components"
 phrase = "It performs bootstrapping with new devices for the group and passes"
 status = "proven"
-properties = ["bootstrapped_by_host", "bootstrapping_host", "admission_authentic", "suspension_certified", "window_holds_own_epoch", "notice_by_host"]
+properties = ["bootstrapped_by_host", "bootstrapping_host", "admission_authentic", "admission_signed", "suspension_certified", "window_holds_own_epoch", "notice_by_host"]
 
 [[sentence]]
 section = "System Components"
@@ -748,7 +748,7 @@ note = "the group owner signs any group state asked of it in the keys model"
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "The group owner can move the group to a new owner key through an owner key update."
 status = "proven"
-properties = ["move_by_owner", "move_by_record"]
+properties = ["move_by_owner", "move_by_next_key", "move_by_record"]
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -1133,7 +1133,7 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "The host passes the new device to the group owner's tool only in"
 status = "proven"
-properties = ["request_secret", "response_to_tool", "response_secret", "admission_authentic"]
+properties = ["request_secret", "response_to_tool", "response_secret", "admission_authentic", "admission_signed"]
 
 [[sentence]]
 section = "Group Life Cycle"

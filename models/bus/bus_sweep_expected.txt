@@ -36,3 +36,4 @@ take_closure__u_held_l memory
 learn_host__u_held_l memory
 host_lost__u_held_l memory
 take_closure__g1 again false
+take_removed__g2 again false

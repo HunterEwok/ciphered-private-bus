@@ -609,6 +609,7 @@ sat trace {
   bind
   bind
   learn_host
+  restart
   host_certify
   announce
   announce

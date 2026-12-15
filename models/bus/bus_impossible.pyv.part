@@ -991,7 +991,7 @@ unsat trace {
   learn
   restart
   announce
-  assert exists D, E. rm_learned(D, E) & announced(D, boot(D))
+  assert exists D, E, X. rm_learned(D, E) & gone(D, X) & X != boot(D) & announced(D, boot(D))
 }
 # a new device, bootstrapped into a group state, takes a removal notice of an earlier one
 unsat trace {

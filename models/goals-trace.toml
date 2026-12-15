@@ -391,14 +391,14 @@ section = "2. Group Integrity"
 phrase = "The group owner gives the group and each group member a display name"
 status = "proven"
 properties = ["name_authentic"]
-note = "the name of a member, by its hash in the line under the group owner's signature; the name of the group, by its hash in the group state under the same signature, stands with the other names for a fresh secret"
+note = "the name of a member by its hash in its line, the name of the group by its hash in the group state, both under the group owner's signature"
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The display names are the same for all group members and are hidden"
 status = "proven"
 properties = ["name_unique", "state_packet_secret", "proposed_name_secret"]
-note = "the same at every member for the name of a member (name_unique); hidden from observers for all names"
+note = "the same at every member for the name of a member and of the group (name_unique); hidden from observers for all names"
 
 [[sentence]]
 section = "2. Group Integrity"

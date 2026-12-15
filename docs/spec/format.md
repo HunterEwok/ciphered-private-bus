@@ -6,7 +6,7 @@
 This document defines the bytes of every message of the Ciphered Private Bus (CPB), a bus on which
 devices of a group exchange packets under keys of their own sessions: the session announcements, the
 group state and the messages that the group owner approves, the certified group state, the messages
-of bootstrapping, the exchange with the group owner's tool, and the packets. It defines two cipher
+of bootstrapping, the exchange with the group owner's tool, and the packets. It defines six cipher
 suites, the inputs of every key, hash and signature, the limits of every number, and the registries
 of the numbers it assigns.
 
@@ -121,7 +121,7 @@ Appendix B is informative.
 
 This document defines the bytes of every message of the Ciphered Private Bus (CPB): the session
 announcements, the group state and everything the group owner approves, the certified group state,
-the messages of bootstrapping and the packets. It defines the two cipher suites of the bus, the
+the messages of bootstrapping and the packets. It defines the six cipher suites of the bus, the
 inputs of every key, hash and signature, and the limits of every number.
 
 The document defines how a CPB logical device reads each message, and the rules that belong to a
@@ -142,8 +142,8 @@ here.
 
 ### 1.2. Terminology
 
-The terms of the bus (group, group member, group owner, host, group state, epoch, owner key, owner
-key update, group closure, session, session announcement, session key pair, session lifetime, boot
+The terms of the bus (group, group member, group owner, host, group state, certified group state,
+epoch, owner key, owner key update, group closure, session, session announcement, session key pair, session lifetime, boot
 count, bootstrapping, suspension, cipher suite, packet, setup packet, transfer, payload,
 end-of-transfer flag, application protocol, display name, specification version, transport) are used
 as the Glossary [GLOSSARY] defines them. The structure `Group` (Section 5) names a group in one
@@ -170,20 +170,19 @@ document adds the following terms for parts of messages.
 - **Next owner key.** The owner key of the next epoch, which the Group of an epoch names by its hash
   before the key is used. **Owner key update.** The message in which the next owner key reveals itself,
   names the hash of the owner key after it and signs the move to the next epoch (Section 6.5).
-- **Certified group state.** The suspensions and the lines whose keys are copied that the host
-  records in a group state, signed by the host. **Host number.** The number of a certified group state within
-  its group state.
+- **Host number.** The number of a certified group state within its group state.
 - **Copied key evidence.** Two session announcements of one device with the same boot count and
   different session key pairs.
 - **State packet.** A packet from the host to one session of a group member that carries a certified
   group state or a new group state.
-- **Bootstrapping code.** What makes one bootstrapping possible: a one-time secret for one device and
-  a limited time, issued by the host or by the new device and carried to the other side outside the
-  bus (Section 8.1).
+- **Bootstrapping code.** In this document, a bootstrapping code of Section 8.1: a one-time secret
+  for one device and a limited time, issued by the host or by the new device and carried to the other
+  side outside the bus. The short number that the Glossary also calls a bootstrapping code is a short
+  bootstrapping code here.
 - **Code secret, code number, binder.** The secret a bootstrapping code carries, its hash that
   names the code on the wire, and the value with which a new device shows that it knows the
   secret.
-- **Short bootstrapping code.** A bootstrapping code of eight decimal digits, eleven in suite 0x0005,
+- **Short bootstrapping code.** A number of eight decimal digits, eleven in suite 0x0005,
   that a person types on the host, issued by the new device and checked with SPAKE2+, or with
   SESPAKE in suite 0x0005 (Section 8.6).
 - **Admission request.** The message in which the host gives the group owner's tool a device it has
@@ -199,10 +198,10 @@ of them (Section 9).
 
 | From | To | Messages | Protection |
 | --- | --- | --- | --- |
-| group owner's tool | host; device named as host of an alternate group state | OwnerRequest with FullGroupState, OwnerKeyUpdate, GroupClosure, OwnerRequestAuthorization (Section 11) | owner signatures; sealed to the recipient's session (HPKE) |
+| group owner's tool | host; device named as host of an alternate group state; former host | OwnerRequest with FullGroupState, OwnerKeyUpdate, GroupClosure, OwnerRequestAuthorization (Section 11) | owner signatures; sealed to the recipient's session (HPKE) |
 | host; device named as host of an alternate group state | group owner's tool | HostResponse with AdmissionRequest values, an empty list from a device that is not the host (Sections 8.5, 11.4) | host signature on each AdmissionRequest; sealed with a key exported from the request |
-| any device | other devices | SessionAnnouncement inside an AnnouncementWithLine (Sections 7.1, 7.5) | device signature; the line by the owner signature over the root; in the clear |
-| device | one session of a device it exchanges packets with (Section 7.2) | AddressedSessionAnnouncement inside an AnnouncementWithLine (Section 7.5) | as above |
+| any device | other devices | SessionAnnouncement inside an AnnouncementWithLine, or on its own (Sections 7.1, 7.5) | device signature; the line by the owner signature over the root; in the clear |
+| device | one session of a device it exchanges packets with (Section 7.2) | AddressedSessionAnnouncement inside an AnnouncementWithLine, or on its own (Section 7.5) | as above |
 | anyone | any device | CopiedKeyEvidence (Section 7.3) | the device signatures of the two announcements; in the clear |
 | anyone | any group member | GroupClosure (Section 6.6), HostLine (Section 7.4) | owner signature; in the clear |
 | host | a device whose key its group state does not name | KeyNotInGroup, then RemovalNotice (Section 7.6) | none; then the owner signature and the host signature; in the clear |
@@ -246,6 +245,7 @@ A message has four kinds of field and nothing else.
    (Section 4). `opaque name[...];` is a byte string whose length the enclosing value gives: as the
    last field, it runs to the end of the message, of the signed input or of the plaintext that holds
    it; where it holds a whole message (Section 3.1), it ends where that message's `length` says,
+   also as the last field, so that a tail of the enclosing message (Section 3.3) is not read into it,
    and may stand before other fields (Section 7.3).
 3. **List.** `T name<floor..ceiling>;` is a length followed by that many bytes of elements of type
    `T`. The length counts bytes, not elements, and is a number just wide enough to hold `ceiling`
@@ -410,12 +410,14 @@ struct {
 `cipher_suite` and `group` are those of the group in which the message is made: for a message that
 carries them, the same values again; for a session announcement and an addressed session
 announcement, which carry only the epoch, the cipher suite and the Group of that epoch, which the
-signer and the verifier both hold (Section 7.1); for a bootstrap device announcement and an owner
-request authorization, which carry neither, the values the signer and the verifier both hold. The one exception is the new device announcement, which signs another content
-(Section 8.2). That content begins with the reserved cipher suite 0x0000, which no SignatureContent
-has, so the two are never read as one another. A message that carries a large list, the group closure, keeps the list out of its
-signed message, and each link of the list is signed on its own (Section 6.6), so the rule has no
-further exception.
+signer and the verifier both hold (Section 7.1); for a bootstrap device announcement, a short code
+device announcement and an owner request authorization, which carry neither, the values the signer
+and the verifier both hold. The exceptions are the new device announcement and the short code
+announcement, which sign another content (Sections 8.2 and 8.6). That content begins with the reserved cipher suite 0x0000, which no SignatureContent
+has, so the two are never read as one another. A message that carries a large list keeps the list
+out of what it signs, and each link of the list is signed on its own: the group closure signs a
+GroupClosureApproval without the list (Section 6.6), and the host signs a removal notice as if its
+list of owner key updates were empty (Section 7.6). The rule has no further exception.
 
 The label of a signature is the first three bytes of `to_be_signed`: `major_version`,
 `minor_version` and `kind`. Each signed message has its own kind, so a signature of one kind is never
@@ -664,16 +666,21 @@ quantum computer.
 ### 4.10. Private-Use Suites
 
 A cipher suite in the range 0xF000-0xFFFF is defined by whoever uses it. It MUST give every value
-of Section 4.2 as a fixed number, Nfail and Nseal included. A field whose length the cipher suite sets has one
+of Section 4.2 as a fixed number, Nfail included, or as none where Section 4.2 allows it: Nseal for a
+suite whose authenticated encryption needs no limit on what one key seals, and the lengths of the
+short bootstrapping code for a suite without one. A field whose length the cipher suite sets has one
 length, so an algorithm whose keys or signatures vary in length cannot be used unless it is padded to
 a fixed length by the suite's own rule. Its lengths MUST keep every message within its fields: a
-KeyContext (Section 10.2), of 13 + Nko + 4 × Nh bytes, MUST fit the 2-byte length of a context
-(Section 10.1), and a GroupClosure with 65 535 owner key updates, each of 26 + 4 × Nko + 2 × Nso
+KeyContext (Section 10.2), of 13 + Nko + 5 × Nh bytes, MUST fit the 2-byte length of a context
+(Section 10.1), and a GroupClosure with 65 535 owner key updates, each of 13 + 2 × Nko + 2 × Nh + Nso
 bytes, MUST fit the 4-byte length of a message (Section 3.1). It MUST give a hash, an HKDF over
 that hash, and an authenticated encryption with a nonce of at least 8 bytes, because the key
 schedule (Section 10) and the nonce (Section 9.2) are built from them. It MUST give the HPKE
 identifiers of its KEM, KDF and AEAD, or use its own number in their place as suites 0x0005 and
-0x0006 do (Section 11.2), and its KEM MUST satisfy the HPKE KEM interface ([RFC9180], Section 4). Two developers may choose the same private value; the bus does not tell
+0x0006 do (Section 11.2), and its KEM MUST satisfy the HPKE KEM interface ([RFC9180], Section 4).
+A suite with a short bootstrapping code MUST name its password-authenticated key exchange, the group
+of that exchange, the function that stretches the code and whether the short code device
+confirmation is sent, as Section 8.6 does for suites 0x0001 to 0x0005. Two developers may choose the same private value; the bus does not tell
 their suites apart ([RFC9420], Section 17.1, has no registry for the private range either).
 
 ### 4.11. Mandatory-to-Implement Cipher Suites
@@ -1157,8 +1164,8 @@ struct {
   cipher suite, and each SignatureContent takes that suite.
 - The evidence is valid if both announcements name `RefHash("CPB key reference", device_key)` as
   `device`, each has the `epoch` of the `group` beside it, have the same `boot_count`, have different `session_key` values, and both signatures
-  verify with `device_key` over their own `SignatureContent`. The groups of the two announcements may
-  differ, for example in epoch: a device has its own key in each group, so two announcements under one
+  verify with `device_key` over their own `SignatureContent`. The Groups of the two announcements may
+  differ, for example in epoch: a device keeps its key in every epoch, so two announcements under one
   key are evidence whichever epochs they name.
 
 A group member that receives a session announcement of a device with a lower `boot_count` than an
@@ -1176,8 +1183,8 @@ does, which watches the log "for correct behavior, for certificates of interest,
 A group member takes copied key evidence only about the key of a line it holds: its own, that of
 the host, or that of a device whose session it holds (Section 7.5); the host takes it about the key
 of any line of its group state. A device discards other evidence without checking it. A group member
-that takes evidence reports it to the application and sends it at once to the host as a message of
-its own; from then on it keeps in nonvolatile memory only the key reference of the copied key, not
+that takes evidence reports it to the application and, unless the evidence came from the host in an
+evidence packet (Section 9.14), sends it at once to the host as a message of its own; from then on it keeps in nonvolatile memory only the key reference of the copied key, not
 the evidence ([GOALS], goal 8; Assumptions, 5). It accepts nothing from a device whose key it keeps
 as copied and sends it nothing. The host keeps the evidence itself, marks the line of that device in
 `copied` of the certified group states it makes (Section 6.7), and sends the evidence to each group
@@ -1217,7 +1224,8 @@ order, and discards the whole message at the first check that fails:
    key the link before it reached.
 2. The owner signature of `group_state` verifies over the Group reached by the last link, or over
    the Group the receiver holds if the list is empty.
-3. `host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to
+3. `group_state` is later than the group state the receiver holds.
+4. `host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to
    `group_state.root` (Section 6.2).
 
 The receiver then takes the line of the host only. It does not move to the epoch it reached: it
@@ -1250,7 +1258,10 @@ owner signature over the root of the tree authenticates it (Section 6.2), as a c
 is authenticated by its issuer and not by the key it names ([RFC8446], Section 4.4.2). An
 announcement sent back (Section 7.3) or carried as evidence travels alone. A new device that no group
 state names yet sends its announcements to its host alone; the host checks them with the key of the
-new device announcement (Section 8.2).
+new device announcement (Section 8.2). The host sends its own announcements alone too: a group member
+checks them with the host's line it holds, and a group member of an earlier epoch (Section 7.1) or the
+group owner's tool, at the creation of the group (Section 11.1), could not use a line of the host's
+latest group state.
 
 A group member checks the announcement of the host of the group state it holds, or of a host whose
 line it took from a HostLine, with the line of that host it holds (Sections 7.4 and 9.7). For any
@@ -1315,8 +1326,9 @@ struct {
 2. A device that takes a KeyNotInGroup naming its key and its current session answers, at most once
    in a session, with an AnnouncementWithState to the host of its group state: its latest group state,
    its line in it with the inclusion proof, and its session announcement.
-3. The host checks the AnnouncementWithState: the epoch of `group_state` is one it serves and its
-   owner signature verifies over the Group of that epoch; `group_state` is not later than the host's
+3. The host checks the AnnouncementWithState: the epoch of `group_state` is one it serves, is not
+   older than the oldest owner key update it holds (Section 13.3), and its owner signature verifies
+   over the Group of that epoch; `group_state` is not later than the host's
    latest group state; the inclusion proof of `line` leads to its `root`;
    `RefHash("CPB key reference", line.line.member_key)` equals `device` of the announcement, which is
    not the key reference of a line of the host's latest group state; and the signature of the
@@ -1324,7 +1336,10 @@ struct {
    a RemovalNotice: the owner key updates from the epoch of `group_state` to that of its latest group
    state, as in a HostLine (Section 7.4), its latest group state, the proof of absence of the device's
    key reference in it (Section 6.8), and its signature with its device key over the
-   `SignatureContent` of the Group of the device's epoch (Section 3.4).
+   `SignatureContent` of the Group of the device's epoch (Section 3.4), computed as if
+   `owner_key_updates` were empty: each link is signed on its own, and the device reads the list as
+   a stream (Section 13.3). A device of an epoch older than the oldest update the host holds gets
+   nothing from it, as with a HostLine (Section 7.4).
 
 The host answers each key at most once in each of its own sessions, in both steps, and keeps for that
 only the key references it has answered, in volatile memory; it stores nothing else for a device it
@@ -1474,8 +1489,8 @@ struct {
 The host takes it only if `code_number` is that of an open bootstrapping code of its own, `device`
 and `session_key` are those of the new device announcement it answered for that code, `addressee`
 and `addressee_session` name the host and the session of its bootstrap host announcement, and
-`device_signature` verifies with the new device's key over the cipher suite and the Group of the
-code; it takes one for each new device announcement it answered. The two answers are two kinds
+`device_signature` verifies with the new device's key over the cipher suite and the Group of its
+bootstrap host announcement; it takes one for each new device announcement it answered. The two answers are two kinds
 because their fields differ (Section 2.3). After them, the host and the new device exchange the two
 bootstrap packets (Section 9.9).
 
@@ -1485,8 +1500,8 @@ After the bootstrap acknowledgement, the host gives the group owner's tool the n
 the group owner can approve a group state naming it ([GOALS], goal 2; Group Life Cycle, step 3). The
 host holds the admission request in nonvolatile memory until the tool asks, and sends it inside a HostResponse
 (Section 11.4). How many admission requests a host holds is a build parameter of the implementation,
-at most `max_members`; a host that holds that many answers no new device announcement until the tool has
-taken them.
+at most `max_members`; a host that holds that many answers no new device announcement and no short
+code announcement until the tool has taken them.
 
 ```
 struct {
@@ -1501,7 +1516,10 @@ struct {
 } AdmissionRequest;
 ```
 
-The proposed display name decides nothing: the display name in force is the one the group owner
+`code_number` is that of the bootstrapping code (Section 8.2); after a short bootstrapping code,
+which has no code number, it is `RefHash("CPB code number", pbkdf_salt)` over the salt of the new
+device's ShortCodeAnnouncement (Section 8.6), which differs for each code the device issues. The
+proposed display name decides nothing: the display name in force is the one the group owner
 approves with the group state (Section 6.3).
 
 ### 8.6. Short Bootstrapping Code
@@ -1601,8 +1619,8 @@ the group:
   the table, and `w0 = w0s mod p`, `w1 = w1s mod p`, `L = w1*P`. `pbkdf_salt` is random and
   `pbkdf_iterations` is from `min_pbkdf_iterations` to `max_pbkdf_iterations`, as Matter allows
   ([MATTER-SDK], `kSpake2p_Min_PBKDF_Iterations` and `kSpake2p_Max_PBKDF_Iterations`). [RFC9383],
-  Section 3.2, recommends a memory-hard function; PBKDF2 is the one that every cipher suite has with
-  its own hash, and the count of failed attempts below, not the cost of the function, is what bounds
+  Section 3.2, recommends a memory-hard function; PBKDF2 is the one that every cipher suite has, with
+  the HMAC of the table above, and the count of failed attempts below, not the cost of the function, is what bounds
   online guessing.
 - **Exchange.** The new device sends ShortCodeAnnouncement; its signature covers
   `NewDeviceContentUnnamed` (Section 8.2) with `code_kind` = `short_code_announcement`. The host,
@@ -1615,8 +1633,9 @@ the group:
   sends nothing under the keys of the exchange before it has checked confirmP, as [RFC9383],
   Section 3.3, asks of the Verifier. Then the two
   exchange the bootstrap packets (Section 9.9). Each side takes the other's message only if its
-  `addressee` and `addressee_session` name it and its session, `device` and `session_key` repeat
-  those of the new device's announcement, and the signature verifies; and it checks every element
+  `addressee` and `addressee_session` name it and its session, `device` and `session_key` of a
+  ShortCodeDeviceAnnouncement repeat those of the ShortCodeAnnouncement, and its signature, where
+  it has one, verifies; and it checks every element
   it receives as [RFC9383], Section 6, says.
 - **Transcript.** `Context` is the encoded ShortCodeContext, with the cipher suite and the Group of
   the host announcement; `idProver` is the key reference of the host and `idVerifier` that of the
@@ -1684,9 +1703,12 @@ replaced as follows:
   open a new window with the same code, as Note 5 allows; a new window sets back only that count.
   After `max_short_code_failures` failed attempts the code is spent, as Note 6 requires: a device
   that shows its code issues a new one, and a device whose code is printed on it is bootstrapped with
-  a bootstrapping code of Section 8.1. The host closes the code after
-  `max_short_code_failures_in_a_row` failed checks of MAC_B in a row, until a person types it again,
-  and after `max_short_code_failures` in all.
+  a bootstrapping code of Section 8.1. The host counts in the same way: MAC_A lets whoever receives
+  it test one guess, so the host raises its counts when it takes ShortCodeDeviceAnnouncement, before
+  it sends ShortCodeConfirmation, and lowers them only once MAC_B has verified (Steps 2 and 30); an
+  exchange that ends in any other way stays counted. The host closes the code after
+  `max_short_code_failures_in_a_row` failed attempts in a row, until a person types it again, and
+  after `max_short_code_failures` in all.
 
 ## 9. Packets
 
@@ -1742,7 +1764,7 @@ chance of telling q packets of s blocks in all from random data is at most (s + 
 at or below 2^-57, the target of [RFC9001], Appendix B; the same holds for SM4-GCM in suite 0x0006
 (Section 4.8). For MGM in suite 0x0005 the chance is at most 3(s + 4q)^2 / 2^128 for each key of
 TLSTREE ([RFC9058], Section 6), and a key of TLSTREE seals at most 8 packets (Section 4.7). With P
-blocks in the longest packet, 1 890 433 in that suite (a group state update packet), the sum over
+blocks in the longest packet, 1 889 921 in that suite (a group state update packet), the sum over
 the keys of TLSTREE is at most 3 × (8P + 32) × (s + 4q) / 2^128, where s + 4q now counts every packet
 sealed under the key of the direction; every packet has at least 2 blocks of associated data, so
 s + 4q is at most twice the weighted count, and Nseal = 2^42 keeps that chance at or below 2^-57.
@@ -1855,9 +1877,9 @@ that may follow; to a session of an earlier epoch it sends an update unavailable
   ([GOALS], goal 9).
 - If `certified_group_state` names a later group state or a later epoch than the receiver holds, the
   receiver asks the host for it with a state request packet (Section 9.11). It does not hold the
-  `line_count` of that group state, so it checks `host` and `suspended` (Section 5) only when it takes
-  the certified group state from the group state update packet, and discards that packet if either
-  is malformed.
+  `line_count` of that group state, so it checks `host`, `suspended` and `copied` (Section 5) only
+  when it takes the certified group state from the group state update packet, and discards that
+  packet if any of them is malformed.
 - Otherwise the receiver keeps what it holds.
 
 A group member takes a certified group state only from a certified state packet or a group state
@@ -1879,6 +1901,7 @@ struct {
     SaltedName group_name;
     ProvenLine host_line;
     NamedLine own_line<0..2^16-1>;      /* the receiver's, if group_state names it */
+    KeyAbsenceProof own_absence;        /* of the receiver's key, if group_state does not name it */
     CertifiedGroupState certified_group_state;
 } GroupStateUpdatePacketContent;
 
@@ -1895,9 +1918,12 @@ struct {
 - `group_state_number` is the number the receiver named in its state request.
 - `host_line` is the line of the host of `group_state`, with its inclusion proof. `own_line` holds
   the receiver's own line with its inclusion proof and its display name if `group_state` names it,
-  and is empty otherwise; a receiver that `group_state` does not name holds that group state,
-  reports to the application that the group owner has removed it, and takes no further step in the
-  group, as after a removal notice (Section 7.6). The receiver takes the lines and names of other devices from
+  and is empty otherwise. `own_absence` has no neighbors if `own_line` is not empty, and is otherwise
+  the proof that the receiver's key reference is not in `group_state` (Section 6.8); any other
+  combination makes the packet malformed. A receiver whose key `own_absence` shows absent holds that
+  group state, reports to the application that the group owner has removed it, and takes no further
+  step in the group, as after a removal notice (Section 7.6); without that proof nothing removes it,
+  so a host cannot remove a group member that the group state names. The receiver takes the lines and names of other devices from
   those devices (Sections 7.5 and 9.13).
 - The receiver takes `group_name` and `own_line` only if their hashes equal `group_name_hash` of
   `group_state` and `display_name_hash` of the line (Section 6.3); otherwise it discards the
@@ -1950,8 +1976,8 @@ struct {
 The host sends the bootstrap packet; it shows that the host knows the code secret, or with a short
 bootstrapping code the shared key of SPAKE2+ or SESPAKE, because only a key derived with it opens it, and gives the new device the group state the host holds and
 the host's line. The new device takes it only if the owner signature of `group_state` verifies over
-the Group of the bootstrap host announcement (for a code issued by the host, the Group of the code,
-Section 8.3),
+the Group of the bootstrap host announcement or of the short code host announcement (for a code
+issued by the host, the Group of the code, Section 8.3),
 `host_line_proof.line_index` equals `group_state.host`, `host_line.member_key` equals `device_key` of
 the bootstrap host announcement or the short code host announcement, and the proof leads to `group_state.root`. It then answers with the
 bootstrap acknowledgement, which carries only the display name it proposes. Nothing else is taken
@@ -1983,7 +2009,7 @@ The count is 2^63 there: with at most 2^36 - 1 sealed (Section 9.2) it keeps s +
 and the chance at or below 2^-64; suite 0x0006 takes the same count for SM4-GCM (Section 4.8). For
 MGM in suite 0x0005 one forgery of l blocks under a key of TLSTREE that has sealed s blocks in q
 packets succeeds with chance at most (3(s + 4q + l + 3)^2 + 2) / 2^128 ([RFC9058], Section 6). A
-key of TLSTREE seals at most 8 packets, so with P = 1 890 433 blocks in the longest packet
+key of TLSTREE seals at most 8 packets, so with P = 1 889 921 blocks in the longest packet
 (Section 9.2) each failed packet has a chance of at most 3(9P + 35)^2 / 2^128 + 2^-127, below 2^-78.
 Every failed packet adds at least 3 to the count, so a count of 2^18 allows fewer than 2^16.5 of
 them and keeps the chance at or below 2^-57; a data packet of the largest payload adds 68, so a key
@@ -2048,11 +2074,14 @@ struct {
 ```
 
 Sent by the host to one session of a group member, one for each line marked in `copied` of the
-certified group state it sends that is the line of the receiver itself, of the host or of a device
-the receiver exchanges packets with (Section 7.2), after the certified state packet or group state
+certified group state it sends that is the line of a device, other than the receiver and the host,
+that the receiver exchanges packets with (Section 7.2), after the certified state packet or group state
 update packet that carries the mark. The host sends no evidence about other lines, so a group member
-receives evidence only about the devices it deals with, whatever the size of the group. The receiver
-checks the evidence and takes it as Section 7.3 says; until it has done so, the mark holds it back
+receives evidence only about the devices it deals with, whatever the size of the group. The host
+sends nothing to a device whose own key is marked, and a host whose own key is copied stops
+(Section 7.3), so it sends no evidence about the receiver or itself. The receiver checks the
+evidence and takes it as Section 7.3 says; the host does not know which sessions the receiver holds,
+so the receiver may discard evidence about a device whose session it does not hold; until it has done so, the mark holds it back
 from that device only while the mark stands (Section 6.7). A host that marks a line and does not send
 the evidence keeps the receiver from that device only for as long as it marks it, as it can with a
 suspension; a host that does not mark the line lets the receiver go on as if no copy were known,
@@ -2088,7 +2117,7 @@ short code host announcement and the short code device announcement.
 `group` in KeyContext is the Group over which the two sessions signed their addressed session
 announcements: the epoch both hold, or, between the host and a group member of an earlier epoch,
 the epoch of the group member (Section 7.1). In bootstrapping it is the Group of the bootstrap host
-announcement.
+announcement or of the short code host announcement.
 
 For the direction from session A of device A to session B of device B:
 
@@ -2183,11 +2212,34 @@ itself, in the manner of Oblivious HTTP ([RFC9458], Sections 4.3 and 4.4) over H
 | --- | --- | --- |
 | tool | host, including the host of the first group state of the group | FullGroupState for each new group state; for an owner key update, the OwnerKeyUpdate and the FullGroupState of the first group state of the new epoch; GroupClosure; an OwnerRequestAuthorization, to ask for admission requests |
 | tool | device named as host of an alternate group state | FullGroupState of the alternate group state |
+| tool | former host, when a new group state names another host | the owner key updates from the former host's epoch on and the FullGroupState of that group state |
 | host or that device | tool | AdmissionRequest values the host holds (none from a device that is not the host) |
 
 The tool keeps every owner key update of the group, from epoch 0, so that it can make the group
 closure (Section 6.6). Where it keeps them is its own choice; each link is signed, and the tool
 checks what it reads back against a hash of the list that it keeps itself.
+
+Once the tool has made the owner key update into epoch w + 1, it erases the owner key of epoch w in
+every copy that the bus holds: in the implementation itself, and in an external key store by that
+store's command for deleting a key; it reports to the group owner a store that cannot delete it.
+Copies that the group owner keeps outside the bus are not the bus's to erase. In KERI each key ends
+the same way: "Finally on the following rotation that keypair is discarded" ([KERI], Section 4.2).
+
+When a new group state names a host other than the host of the group state before it, the tool also
+sends that group state, with the owner key updates from the former host's epoch on, to the former
+host. The former host takes it as a group member takes a newer group state: it takes each owner key
+update from its own epoch on, one link at a time (Sections 6.5 and 13.3), and the group state only
+if its owner signature verifies over the Group the last link reaches, or over its own if the list
+is empty, and its number is later than that of the group state it holds. It then stops being the
+host at once: it bootstraps no device, certifies and sends no group state, and answers every later
+request of the tool with an empty list (Section 11.4). D-Bus tells a connection the same way that it
+is no longer the owner of a name: the NameLost signal "is sent to a specific application when it
+loses ownership of a name" ([DBUS], Message Bus Interface: org.freedesktop.DBus). If the group state
+names the former host, it goes on as a group member of that group state, in the epoch it reached;
+if it does not, the former host reports to the application that the group owner has removed it and
+takes no further step in the group, as after a removal notice (Section 7.6). A group member that
+holds an earlier group state learns the new host from a HostLine, which anyone may deliver
+(Section 7.4), so the group does not depend on the former host being reached.
 
 Every message the tool sends is signed with an owner key or carries signed parts that cover the
 rest (Sections 6.4 and 6.6), and every AdmissionRequest is signed by the host (Section 8.5). The
@@ -2288,7 +2340,8 @@ The recipient opens it with `SetupBaseR(enc, skR, info)` and `rctxt.Open(aad, ci
 `rctxt` for its response. `messages` holds whole FullGroupState, OwnerKeyUpdate, GroupClosure and
 OwnerRequestAuthorization messages, each read by its own header; a message of another kind, or more than one OwnerRequestAuthorization, makes the
 request malformed. A request that carries an owner key update is sealed, and its authorization
-signed, in the old epoch. Once the recipient has taken the update, it ends its session and begins a
+signed, in the old epoch, the epoch of `group` in OwnerRequestInfo. The recipient answers the request
+(Section 11.4) before it ends its session; once it has answered, it ends that session and begins a
 new one in the new epoch, as a group member does at an owner key update ([GLOSSARY], Session), and
 the tool seals its next request to that session.
 
@@ -2296,8 +2349,8 @@ The OwnerRequestAuthorization asks for the admission requests the recipient hold
 and the group are not on the wire: they are in the signed `SignatureContent` (Section 3.4), and the
 recipient uses those of its own group. The tool computes `enc` first, signs the authorization over
 the recipient, its session and `request_ref`, and then seals the content that carries it. The
-recipient takes the authorization only if the signature verifies with the owner key of the epoch it
-holds and the three fields equal `recipient` and `recipient_session` of this OwnerRequest and
+recipient takes the authorization only if the signature verifies with the owner key of the Group in
+OwnerRequestInfo, the epoch it held when it opened the request, and the three fields equal `recipient` and `recipient_session` of this OwnerRequest and
 `RefHash("CPB request reference", enc)` of its `enc`. A copied authorization therefore serves no
 other request, since another request has another `enc`, and a replayed request gets a response that
 only the holder of `sctxt` can open (Section 11.4). ACME binds each signed request to a nonce that
@@ -2338,6 +2391,9 @@ nonce          = ExpandWithLabel(prk, "response nonce", "", Nn)
 aad            = the bytes of HostResponse from major_version to the end of response_nonce
 ciphertext     = AEAD-Seal(key, nonce, aad, HostResponseContent)
 ```
+
+In suite 0x0005 the first bit of `nonce` is set to zero, as for HPKE (Section 11.2), and TLSTREE is not
+used, since the key seals one message.
 
 The tool finds its request by `request_ref`, derives the same values from its sending context
 `sctxt`, opens the response and then deletes `sctxt`. It takes an AdmissionRequest from the response
@@ -2425,8 +2481,9 @@ Lists:
 
 `length` is at most 2^32 - 1, so a message other than a packet is at most 2^32 + 6 bytes. The
 largest FullGroupState, 65 535 group members whose permissions are each written as a bitmap, with
-display names of 255 bytes, is 729 150 154 bytes in suite 0x0004 (lines 65 535 × (2592 + 6 + 8192 +
-48); the bitmaps alone 536 862 720) and 562 487 495 bytes in suite 0x0001, well within the limit.
+display names of 255 bytes, is 729 141 962 bytes in suite 0x0004 (lines 65 535 × (2592 + 6 + 8192 +
+48), less the 8192 bytes of the host's line, which has no permissions (Section 6.2); the bitmaps
+alone 536 854 528) and 562 479 303 bytes in suite 0x0001, well within the limit.
 Where every group member may send to every other, each set of permissions is at most two runs, 8
 bytes (Section 5).
 
@@ -2468,6 +2525,8 @@ number of owner key updates.
 - **Group state update packet.** A group member learns of an owner key update from the host ([GOALS], Group
   Life Cycle, step 8), so it takes the key and epoch it reaches while reading the list only once the
   tag of the packet verifies; until then it holds them as a candidate beside its current key.
+- **HostLine and removal notice.** A group member holds the Group the list reaches only to check
+  that message and does not take it (Sections 7.4 and 7.6).
 - **Group closure.** The owner signature is over the small GroupClosureApproval, and each link of the
   list is signed on its own (Section 6.6). A device keeps the approval, reads the list as a stream and checks
   the signature once it holds the owner key of the approval's group, so in no suite does it
@@ -2564,7 +2623,8 @@ The format can be extended in exactly three places, and in no other:
    version adds fields at the end of a message other than a packet, an OwnerRequest and a
    HostResponse (Section 3.3), which an older device skips.
 2. **The cipher suite.** A new suite, including a private-use one (Section 4.10), changes the
-   algorithms and the lengths of Section 4.2, not the structure of messages.
+   algorithms and the lengths of Section 4.2, and with the lengths which fields are empty and which
+   messages of the short bootstrapping code it uses (Section 8.6); it adds no other message or field.
 3. **The application protocol number.** It names the protocol by which applications read the
    payload; the bus does not interpret it.
 
@@ -2607,7 +2667,8 @@ The values each place assigns are kept in the registries of Section 16.
   HostLine do not already show, apart from the number of its group state. A RemovalNotice cannot be
   forged without the owner key of the group state it carries and the host's device key, and a group
   state that names the device cannot be made to deny it, since the proof of absence leads to the
-  signed key root (Section 6.8). A network observer of the exchange learns that the device has been
+  signed key root (Section 6.8). A group state update packet removes a device only with the same
+  proof (Section 9.7). A network observer of the exchange learns that the device has been
   removed, the latest group state and two key references of group members with their positions in
   the key tree; the suspensions and the copied keys of the certified group state are not in it
   (Section 7.6).
@@ -2619,8 +2680,9 @@ The values each place assigns are kept in the registries of Section 16.
   search of the secret; its 256 bits make that search infeasible (Section 13.1).
 - **Short bootstrapping code.** SPAKE2+ derives "a strong shared key with no risk of disclosing the
   password" ([RFC9383], Section 1), so an attacker on the network learns nothing it can test the code
-  against offline; each attempt tests one guess, and the new device and the
-  host each close the code after `max_short_code_failures` failed attempts (Section 8.6). A code
+  against offline; each attempt tests one guess, against the new device or against the host, and
+  each of them counts its attempts and closes the code after `max_short_code_failures` failed
+  attempts (Section 8.6). A code
   chosen at random from 99 999 988 is guessed within one window with probability at most
   20 / 99 999 988, about 2.0 x 10^-7, and within k windows at most k times that. Whoever reads the
   code off the device and reaches it while the window is open can bootstrap a device of its own,
@@ -2628,8 +2690,9 @@ The values each place assigns are kept in the registries of Section 16.
   group owner makes it a group member (Section 8.5). Whoever obtains the registration record of a new
   device can search the 99 999 988 codes offline, slowed only by PBKDF2. The check of the code rests
   on the discrete logarithm of P-256 or P-384: an attacker with a quantum computer who records the
-  exchange can test codes offline afterward, yet cannot read the packets, whose key also depends on
-  the two encapsulations of the suite (Section 10.2). P-384 is not among the algorithms of CNSA 2.0
+  exchange can test codes offline afterward; in suites 0x0002 to 0x0004 it cannot read the packets,
+  whose key also depends on the two encapsulations of the suite (Section 10.2), while in suite 0x0001
+  those rest on P-256 too and it reads them (Section 4.3). P-384 is not among the algorithms of CNSA 2.0
   ([CNSA2]), so a system that must use only CNSA 2.0 algorithms uses the bootstrapping codes of
   Section 8.1 in suite 0x0004. In suite 0x0005, with SESPAKE, "an active adversary who has access to
   a channel is not able to obtain any information that can be used to find a key in offline mode"
@@ -2670,7 +2733,7 @@ The values each place assigns are kept in the registries of Section 16.
   or another suite; exchange between different major versions or suites is outside the bus ([GOALS],
   Outside the Bus).
 - **Large messages.** A group closure can be 1 074 593 771 bytes and a full group state
-  729 150 154 bytes (Sections 13.1 and 13.3). A device learns the length of a message from its header before
+  729 141 962 bytes (Sections 13.1 and 13.3). A device learns the length of a message from its header before
   it reads the rest and checks it against the length the transport delivered (Section 3.5). A group
   member reads a group closure and the owner key updates of a group state update packet as a stream
   (Sections 6.6 and 13.3) and does not hold them whole; a full group state goes only to the host and
@@ -2679,8 +2742,13 @@ The values each place assigns are kept in the registries of Section 16.
   the move to the next epoch and the group closure are signed by the next owner key, which the Group
   names by its hash before it is used (Sections 6.5 and 6.6). A party that obtains the current owner
   key approves group states of the current epoch until the group owner's tool makes the owner key
-  update, after which group members take nothing approved in that epoch; it can neither move the group
-  to a key of its own nor close it. A party that obtains the next owner key controls the group from
+  update, after which group members that have taken the update take nothing approved in that epoch;
+  it can neither move the group to a key of its own nor close it. The tool erases that key once the
+  update is made (Section 11), but a copy obtained before, or kept outside the bus, still approves
+  group states of that epoch: whoever holds it can lead a group member still in that epoch into a
+  branch of the group of its own, naming any key as host there, or close the group for it, without
+  capturing the host. Such a group member does not return by itself; it returns only by bootstrapping
+  with a new device key ([GOALS], Assumptions). A party that obtains the next owner key controls the group from
   the next epoch on, as a stolen owner key does without pre-rotation ([GOALS], Assumptions). A closure
   approved in advance reveals the next owner key of its epoch to whoever holds it, before the update
   does; the hash hides the next owner key from everyone else. A device that stays in an epoch the
@@ -2766,8 +2834,9 @@ is not already registered.
 ### 16.5. Labels
 
 The labels of Appendix A.5 begin with "CPB " and are assigned only by this specification. A label is
-never used for two purposes, so that a signature, key or hash made for one purpose is not valid for
-another ([RFC9420], Section 5.1.2). A registration gives the label, the construction that uses it
+never used for two purposes, so that a key, hash or sealed message made for one purpose is not valid
+for another ([RFC9420], Section 5.1.2); a signature is bound to its purpose by the kind of its
+message instead (Section 3.4). A registration gives the label, the construction that uses it
 and the section that defines it.
 
 ### 16.6. Key Exchanges
@@ -2878,7 +2947,8 @@ is not carried and changes no byte (Section 3.2).
   Profile for TLS", Work in Progress, Internet-Draft, draft-becker-cnsa2-tls-profile-05,
   19 July 2026.
 - [DBUS] "D-Bus Specification", version 0.43, sections Message Protocol: Message Format and Valid
-  Names, <https://dbus.freedesktop.org/doc/dbus-specification.html>.
+  Names, and Message Bus Interface: org.freedesktop.DBus,
+  <https://dbus.freedesktop.org/doc/dbus-specification.html>.
 - [KERI] Smith, S., "Key Event Receipt Infrastructure (KERI)", Work in Progress, Internet-Draft,
   draft-ssmith-keri-00, 27 July 2023.
 - [MATTER-SDK] Project CHIP, "connectedhomeip", the open-source implementation of Matter, files
@@ -2934,8 +3004,8 @@ is not carried and changes no byte (Section 3.2).
 | 0x05 | owner_key_update | group owner, next owner key | inside other messages and packets | 6.5 |
 | 0x06 | removal_notice | host | on its own | 7.6 |
 | 0x07 | certified_group_state | host | inside state packets | 6.7 |
-| 0x08 | session_announcement | device | on its own; inside a CopiedKeyEvidence | 7.1 |
-| 0x09 | addressed_session_announcement | device | on its own; inside a CopiedKeyEvidence | 7.2 |
+| 0x08 | session_announcement | device | on its own; inside an AnnouncementWithLine, an AnnouncementWithState or a CopiedKeyEvidence | 7.1 |
+| 0x09 | addressed_session_announcement | device | on its own; inside an AnnouncementWithLine or a CopiedKeyEvidence | 7.2 |
 | 0x0A | copied_key_evidence | (its announcements) | on its own; inside an evidence packet | 7.3 |
 | 0x0B | bootstrapping_code | none | outside the bus | 8.1 |
 | 0x0C | bootstrapping_code_named_device | none | outside the bus | 8.1 |
@@ -2990,6 +3060,11 @@ is not carried and changes no byte (Section 3.2).
 | 0x0006 | cpb_sm2_sm4gcm_sm3 | SM2, ECDHE on curveSM2, SM4-GCM, SM3 | Section 4.8 |
 | 0x0007-0xEFFF | unassigned | | |
 | 0xF000-0xFFFF | private use | | Section 4.10 |
+
+The key derivation function of every suite is HKDF with the hash of the suite (Section 4.9). The
+short bootstrapping code is checked with SPAKE2+ on P-256 in suites 0x0001 to 0x0003, on P-384 in
+suite 0x0004, and with SESPAKE on id-tc26-gost-3410-2012-256-paramSetA in suite 0x0005; suite
+0x0006 has none (Section 8.6).
 
 ### A.4. Application Protocols
 

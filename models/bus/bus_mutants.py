@@ -241,7 +241,7 @@ MUTS = {
   'notice_later_line': ('notice_to_former_member', [(RMH, RMH.replace(" & le_g(f, known(h))", ""), 1)]),
   'own_no_evidence': ('own_higher_only_captured', [("  modifies evidence, own_raised,", "  modifies own_raised,", 1), ("  (new(evidence(F)) <-> evidence(F) | F = d) &\n  (new(own_raised", "  (new(own_raised", 1)]),
 }
-# The alarms. Twelve properties say "this flag is never raised"; such a property is empty at a step that does not
+# The alarms. Fourteen properties say "this flag is never raised"; such a property is empty at a step that does not
 # raise the flag. For every step that sends or accepts a packet or a state packet and every flag it must carry: the
 # removal that lets the step do the forbidden thing, after which the property must fail at that very step.
 SEND = ['setup', 'send']

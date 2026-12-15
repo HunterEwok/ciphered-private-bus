@@ -112,10 +112,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   which only the host reads, and the bootstrapping code is closed. A bootstrapping code may name the key of the new device, the key of
   the host and the group; a side takes only what its bootstrapping code names.
 - A bootstrapping code is long, a secret of at least 128 bits, or short, a few digits a person types
-  in. A short code runs through a password-authenticated key exchange (SPAKE2+, RFC 9383) whose output
+  in. A short code runs through a password-authenticated key exchange (SPAKE2+, RFC 9383, or SESPAKE,
+  RFC 8133, in the suite that uses it; one suite has no short code) whose output
   is mixed into the keys of the bootstrapping, so a recorded run tests no guess: the adversary tests
   one guess in each run it takes part in (the query TestPwd of password-based key exchange: Canetti,
-  Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). SPAKE2+ itself is not in the model: a short
+  Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). Neither exchange itself is in the model: a short
   code runs through the exchange of a long one, and one rule stands for the one guess of each attempt;
   every such guess is right. An attempt is the answer of the new device, and none is made after the
   window of the code closes.

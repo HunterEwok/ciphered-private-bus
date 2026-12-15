@@ -161,7 +161,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    the closure of its group, has moved or was removed speak of that note, so a step without it would
    be left to such a device. Every lemma, every line of the header that names a variant, and every
    variant is read: a variant must change a rule, a macro or a restriction of the model, not only the
-   small world it is searched in.
+   small world it is searched in. The sources the prover computes for the model take every message
+   apart completely: a message left half taken apart makes every search that meets it grow without
+   end, so the checks do not start then.
 2. **Lemmas.** Every lemma is verified. Seventeen of them are runs the prover must build: a
    bootstrapping that ends with the application of the new device, by a long code and by a short
    code that nobody guessed; two members that learn a group

@@ -175,6 +175,10 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- Some of what a device stores is in neither model as stored state: the admission requests a host
+  holds and the groups of earlier epochs it keeps for the owner key update records it gives (the keys
+  model has them only as facts that last), the count of failed attempts of a short code, and which
+  evidence a host has sent.
 - That the evidence about a device reaches a member is not guaranteed. The model has a run in which
   it arrives, and the host sends it only if it holds the evidence and the member may exchange packets
   with that device; the network, which the adversary owns, may drop it, a host that is captured or

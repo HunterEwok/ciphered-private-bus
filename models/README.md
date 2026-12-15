@@ -19,7 +19,7 @@ its note says, a definition with nothing to prove, or open. Every property of th
 by at least one sentence, save the inductive invariants of the bus model and the runs the keys
 prover builds. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
-its sentence says is a judgment the check cannot make. 2 of the 217 sentences of the goals are
+its sentence says is a judgment the check cannot make. 0 of the 217 sentences of the goals are
 open; the check prints them on every run.
 
 ## Tools, methods and references

@@ -389,15 +389,16 @@ note = "each group is modelled alone; a device in a second group is left out (ke
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The group owner gives the group and each group member a display name"
-status = "open"
-note = "not modelled: a line of a group state carries no hash of the display names, and a state packet carries them as a fresh secret of the host; a lemma needs that hash under the group owner's signature and its comparison when a device takes the names"
+status = "proven"
+properties = ["name_authentic"]
+note = "the name of a member, by its hash in the line under the group owner's signature; the name of the group, by its hash in the group state under the same signature, stands with the other names for a fresh secret"
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The display names are the same for all group members and are hidden"
-status = "open"
-properties = ["state_packet_secret", "proposed_name_secret"]
-note = "hidden from observers is proved; that they are the same at every member needs the same hash of the names under the group owner's signature, which the model does not have"
+status = "proven"
+properties = ["name_unique", "state_packet_secret", "proposed_name_secret"]
+note = "the same at every member for the name of a member (name_unique); hidden from observers for all names"
 
 [[sentence]]
 section = "2. Group Integrity"

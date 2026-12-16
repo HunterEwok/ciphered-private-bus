@@ -10,9 +10,9 @@
 - the group state the host certifies: the group state, a number of the host, the members whose
   outgoing transfers the host suspends, and the members of whose key it holds evidence that it is
   copied (a key revocation); a member takes a newer group state the group owner approved from anybody
-  who brings it, and then the certified group state of it, with the suspensions and key revocations in
+  who brings it, and then the group state certificate of it, with the suspensions and key revocations in
   force, only from a message of the host made for its own session, and before that it exchanges no
-  packet with another member; it never takes another certified group state under a number it has
+  packet with another member; it never takes another group state certificate under a number it has
   already taken one under; the host keeps its suspensions in persistent memory;
 - the owner key update, which opens the next epoch and which only the next owner key, whose hash the
   epoch holds, approves, as it alone closes the group (pre-rotation); the move of a device to it, epoch by epoch
@@ -48,8 +48,8 @@
   packets of their own, the evidence about the devices that member may exchange packets with; a device
   keeps such evidence, and refuses a device for good, only by evidence it has checked itself and only
   of a key whose line it holds (its own, the host's, those of the devices whose sessions it holds); a
-  device whose key the certified group state revokes is refused, as under a suspension, also before
-  its evidence arrives, until a later certified group state no longer revokes that key (the key
+  device whose key the group state certificate revokes is refused, as under a suspension, also before
+  its evidence arrives, until a later group state certificate no longer revokes that key (the key
   revocation is `l_copied` in the model, and a device so held back `marked`); a device that takes
   an announcement of another device
   under a lower boot count than the one it holds sends that one back, and a device that takes an
@@ -64,7 +64,7 @@
 
 It is the only record of the model.
 
-Devices, epochs, group states, certified group states, sessions, transfers and packets are unbounded
+Devices, epochs, group states, group state certificates, sessions, transfers and packets are unbounded
 sorts. The proof therefore holds for any number of each.
 
 ## What is checked
@@ -98,12 +98,12 @@ run: the longest checks then start first. Neither changes any answer.
    least one removal; the check fails otherwise. Some of the removals lift an assumption on the
    environment instead of a rule of the bus: they show which property rests on it.
    Fifteen properties have the form "this flag is never raised" (nothing sent or accepted against a
-   suspension, nothing taken, sent or accepted against a key revocation, nothing sent, and nothing but packets of the host accepted, before the certified group state, this session, this group state, at
+   suspension, nothing taken, sent or accepted against a key revocation, nothing sent, and nothing but packets of the host accepted, before the group state certificate, this session, this group state, at
    most once, no older session of a sender, no older session of a receiver, nothing accepted from and
    nothing sent to a device whose key is known to be copied, no packet at or below a threshold of its
-   receiver, no state packet beyond the owner key update records the host keeps, no update unavailable
+   receiver, no certificate packet beyond the owner key update records the host keeps, no update unavailable
    packet but from the host of the group state, no evidence taken of a key whose line the device does
-   not hold, no other certified group state under a number already taken).
+   not hold, no other group state certificate under a number already taken).
    Such a property says nothing at a step that does not raise its flag. For every step that sends or
    accepts a packet, a message of the host or an announcement and every flag it must carry,
    `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must
@@ -203,5 +203,5 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
   it arrives, and the host sends it only if it holds the evidence and the member may exchange packets
   with that device; the network, which the adversary owns, may drop it, a host that is captured or
   stopped need not send it, and a member keeps none of a device whose line it does not hold. Until it
-  arrives the member refuses that device as under a suspension, for as long as the certified group
-  state it holds revokes its key.
+  arrives the member refuses that device as under a suspension, for as long as the group state
+  certificate it holds revokes its key.

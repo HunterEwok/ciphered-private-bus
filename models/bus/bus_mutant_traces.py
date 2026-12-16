@@ -65,9 +65,9 @@ T = [
   take_unavailable
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & gone(H, M) & !bad(D)
 }"""),
- # any captured device makes a state packet: an uncaptured device holds a certified group state the key of the host never signed
- # the adversary holding the host makes a state packet in a session the host ended before it was captured: a member
- #   that holds that session takes a certified group state the host never sent it
+ # any captured device makes a certificate packet: an uncaptured device holds a group state certificate the key of the host never signed
+ # the adversary holding the host makes a certificate packet in a session the host ended before it was captured: a member
+ #   that holds that session takes a group state certificate the host never sent it
  ('old_session_state_packet', 'authentic_state', """sat trace {
   owner_decide
   bind
@@ -95,7 +95,7 @@ T = [
   take_cstate
   assert exists D. has_l(D) & !bad(D) & !l_legit(the_l(D))
 }"""),
- # the host answers with a certified group state that is not its last: after a restart a device holds a certified group state older than the last one the host had signed when the device drew its session
+ # the host answers with a group state certificate that is not its last: after a restart a device holds a group state certificate older than the last one the host had signed when the device drew its session
  ('any_cstate_sent', 'fresh_cstate', """sat trace {
   owner_decide
   bind

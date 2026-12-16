@@ -19,7 +19,7 @@ mypyvy; bus_mutants.py removes the conditions one by one (the alarms of the chan
     session of the sender it holds), and at most once. Every step that takes a packet holds the three conditions and
     raises the flag of each.
   - Goal 8: a device exchanges nothing with a device of whose key it holds evidence that it is copied; with a device
-    other than its superior it also exchanges nothing while the certified group state it holds revokes its key (a key
+    other than its superior it also exchanges nothing while the group state certificate it holds revokes its key (a key
     revocation; `marked` in the model). A revocation never stops a device from taking what its superior signs.
 
 The stop of a device (`stopped`) is checked by bus_flags.py.

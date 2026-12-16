@@ -66,7 +66,7 @@ sat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# after a restart a member takes a state packet for its new session and sends again
+# after a restart a member takes a certificate packet for its new session and sends again
 sat trace {
   owner_decide
   bind
@@ -89,7 +89,7 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & !bad(k_from(K)) & !host(k_gstate(K), k_from(K)) & gone(k_from(K), S) & has_l(k_from(K))
 }
-# after a restart a member accepts a setup packet of the host before it holds a certified group state
+# after a restart a member accepts a setup packet of the host before it holds a group state certificate
 sat trace {
   owner_decide
   bind
@@ -129,7 +129,7 @@ sat trace {
   take_state
   assert exists D. closed_at(known(D)) & bound(D)
 }
-# the adversary holding the host certifies a state with a suspension and sends it in a state packet, and a device takes it
+# the adversary holding the host certifies a state with a suspension and sends it in a certificate packet, and a device takes it
 sat trace {
   owner_decide
   bind
@@ -148,7 +148,7 @@ sat trace {
   restart
   assert exists D1, D2, S1, S2. D1 != D2 & boot(D1) = boot(D2) & used_s(D1, S1) & S1 != boot(D1) & used_s(D2, S2) & S2 != boot(D2)
 }
-# the host suspends a member; the member learns it from the certified group state it takes
+# the host suspends a member; the member learns it from the group state certificate it takes
 sat trace {
   owner_decide
   bind
@@ -167,7 +167,7 @@ sat trace {
   assert exists D. has_l(D) & !bad(D) & l_honest(the_l(D)) & l_susp(the_l(D), D)
 }
 # the host suspends a member and restarts; a member takes the announcement of its new session and then a
-#   state packet made in that session, which holds the suspension
+#   certificate packet made in that session, which holds the suspension
 sat trace {
   owner_decide
   bind
@@ -255,7 +255,7 @@ sat trace {
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) & k_tid(K1) = k_tid(K2) & !host(k_gstate(K2), k_from(K2))
 }
 # a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the
-#   certified group state with the suspension
+#   group state certificate with the suspension
 sat trace {
   owner_decide
   bind
@@ -535,7 +535,7 @@ sat trace {
   recv_setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & gone(k_to(K1), k_rs(K1)) & k_rs(K2) = boot(k_to(K2)) & peer(k_from(K2), k_to(K2), k_rs(K2)) & !bad(k_from(K1)) & adopted(k_from(K1), k_to(K1), k_rs(K1))
 }
-# a device takes a certified group state, accepts a newer group state, and the certified group state it takes with it is
+# a device takes a group state certificate, accepts a newer group state, and the group state certificate it takes with it is
 #   numbered below the first
 sat trace {
   owner_decide
@@ -600,8 +600,8 @@ sat trace {
   recv_setup
   assert exists K, L, W1, W2. acc_setup(K, L) & moved(k_to(K), W1, W2) & moved(k_from(K), W1, W2) & g_epoch(k_gstate(K)) = W2 & !bad(k_from(K)) & !bad(k_to(K))
 }
-# a member holds a certified group state of its epoch; the owner key changes, the member takes a group state of the
-#   next epoch from the group owner and, after a new start, the certified group state of its host, with a number below
+# a member holds a group state certificate of its epoch; the owner key changes, the member takes a group state of the
+#   next epoch from the group owner and, after a new start, the group state certificate of its host, with a number below
 #   the one it held
 sat trace {
   owner_decide
@@ -727,8 +727,8 @@ sat trace {
   take_cstate
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F)
 }
-# a member holds a certified group state and a session of another member; evidence that the key of that member
-#   is copied appears, the host takes it, and the member takes the certified group state that names it
+# a member holds a group state certificate and a session of another member; evidence that the key of that member
+#   is copied appears, the host takes it, and the member takes the group state certificate that names it
 sat trace {
   owner_decide
   bind
@@ -818,7 +818,7 @@ sat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2) & closed_at(known(D)) & g_epoch(known(D)) = W2 & oepoch(D) = W2 & pending(D)
 }
-# the lifetime of a session of a member runs out: the member starts a new session, takes a state packet for it and
+# the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it and
 #   sends again
 sat trace {
   owner_decide
@@ -865,8 +865,8 @@ sat trace {
   recv_d
   assert exists K, L, Q. acc_end(K, Q) & sent_setup(K, L) & !sent_end(K, Q) & bad(k_from(K)) & !bad(k_to(K))
 }
-# the adversary holds a device and puts a certified group state the uncaptured host signed, not its last one, in a
-#   state packet for that device, which the host never made; the captured device takes it
+# the adversary holds a device and puts a group state certificate the uncaptured host signed, not its last one, in a
+#   certificate packet for that device, which the host never made; the captured device takes it
 sat trace {
   owner_decide
   bind
@@ -882,8 +882,8 @@ sat trace {
   take_cstate
   assert exists D, H, X, M, B. state_packet(D, X, M, B) & !hstate_packet(D, X, M, B) & bad(D) & host(l_gstate(B), H) & !bad(H) & has_l(D) & the_l(D) = B & l_num(B) != ltop(l_gstate(B))
 }
-# the group owner approves a new group state without a member; the member, which holds a certified group state,
-#   takes that state, keeps the state it held, drops its certified group state and stops
+# the group owner approves a new group state without a member; the member, which holds a group state certificate,
+#   takes that state, keeps the state it held, drops its group state certificate and stops
 sat trace {
   owner_decide
   bind
@@ -926,7 +926,7 @@ sat trace {
   recv_setup
   assert exists K1, K2, L1, L2. K1 != K2 & open(K1, L1) & open(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & !bad(k_from(K1)) & !bad(k_to(K1)) & !host(k_gstate(K1), k_from(K1)) & !host(k_gstate(K1), k_to(K1))
 }
-# a member that holds a certified group state that suspends it still accepts a setup packet of the host: a suspension
+# a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a suspension
 #   stops only what the member sends
 sat trace {
   owner_decide
@@ -1039,7 +1039,7 @@ sat trace {
   assert exists D, F, K, L, K2, L2. copied(D, F) & acc_setup(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_gstate(K), k_from(K)) & !bad(D)
 }
 # the host takes evidence that the key of a member is copied and certifies a state that names it; the member
-#   takes that state in a state packet and with it the evidence about itself
+#   takes that state in a certificate packet and with it the evidence about itself
 sat trace {
   owner_decide
   bind
@@ -1081,7 +1081,7 @@ sat trace {
   take_cstate
   assert exists D, H1, H2, X, M, B. has_l(D) & host(known(D), H2) & hstate_packet(D, X, M, B) & host(l_gstate(B), H1) & H1 != H2 & known(H1) = l_gstate(B) & !bad(D) & !bad(H2)
 }
-# a member that holds a certified group state takes the group closure of its group
+# a member that holds a group state certificate takes the group closure of its group
 sat trace {
   owner_decide
   bind
@@ -1098,7 +1098,7 @@ sat trace {
   take_state
   assert exists D, H, E. ended(D) & closed_at(known(D)) & host(E, H) & member(E, D) & H != D & !bad(D)
 }
-# the lifetime of a session of the host runs out: the host starts a new session, sends a state packet to a member and
+# the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a member and
 #   opens a transfer to it
 sat trace {
   owner_decide
@@ -1184,7 +1184,7 @@ sat trace {
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & no_update(D) & pending(D)
 }
 # the owner key changes and the host moves to the new epoch; it drops the owner key update record of the epoch it
-#   left; a device that joins in the new epoch takes the certified group state from it
+#   left; a device that joins in the new epoch takes the group state certificate from it
 sat trace {
   owner_decide
   bind
@@ -1418,7 +1418,7 @@ sat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2) & !host(known(D), D) & !bad(D) & !(exists X, M, B. state_packet(D, X, M, B))
 }
-# after a restart a device takes again the certified group state it held: the same one, under the same number
+# after a restart a device takes again the group state certificate it held: the same one, under the same number
 sat trace {
   owner_decide
   bind

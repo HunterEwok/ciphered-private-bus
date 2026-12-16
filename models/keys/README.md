@@ -62,16 +62,16 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   key of a bootstrapping only its two packets are.
 - The host certifies a group state: it signs, as a whole, the group state, a number, and what it says
   of every member: whether its outgoing transfers are suspended and whether its key is revoked.
-  A member takes what a certified group state
+  A member takes what a group state certificate
   says of a member only from a message of the host: a packet of its own kind from a session of the
   host of the group state the member holds, to the member's own session, carrying the signed
-  certified group state, the display name of the member it names, the name of the group, and what else
+  group state certificate, the display name of the member it names, the name of the group, and what else
   the group state holds only by its hash: the other display names, which only the two sessions read. A
   line of a group state carries the hash of the display name of its member and the group state the hash
   of the name of the group, and the member compares each name with its hash: a name it takes is the one
   the group owner gave, and a member, or the group, has one name under one number of a group state at
-  every device. The model takes a certified
-  group state one entry at a time, each entry signed with the group state and the number; which one
+  every device. The model takes a group
+  state certificate one entry at a time, each entry signed with the group state and the number; which one
   is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
   cannot bring it to its epoch (update unavailable).
 - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). The record of the
@@ -181,7 +181,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    bootstrapping that ends with the application of the new device, by a long code and by a short
    code that nobody guessed; two members that learn a group
    state, exchange announcements, pass a data packet and take a message of the host with an entry of
-   a certified group state; a setup packet between two members; a host that moves to the next epoch
+   a group state certificate; a setup packet between two members; a host that moves to the next epoch
    and then tells a member of the epoch it left that it cannot bring it to its epoch, once also
    after it took the group closure of the next epoch, over an exchange made after it; a host and a
    member that both move to the next epoch by the owner key update record, the member also taking its
@@ -204,7 +204,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma, with no capture the exception does not name: an exception no run reaches
    would make the lemma say less than it seems to. One exception has no run: the capture of the host
-   in the lemma on the display names of a state packet. The host keeps those names in persistent
+   in the lemma on the display names of a certificate packet. The host keeps those names in persistent
    memory, so the lemma names its capture at any time, and no rule of the model gives them out.
    A run whose exception has nothing to do with an owner key update may be shown in one epoch; the
    lemma then says so.

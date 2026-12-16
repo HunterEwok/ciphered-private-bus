@@ -13,7 +13,7 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L)
 }
-# a device that is not the host of a group state takes that state with no state packet of its host
+# a device that is not the host of a group state takes that state with no certificate packet of its host
 unsat trace {
   owner_decide
   bind
@@ -73,7 +73,7 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & host(k_gstate(K), k_to(K)) & susp(k_gstate(K), k_from(K))
 }
-# a member holds a certified group state that suspends a sender and still accepts a setup packet of that sender
+# a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender
 unsat trace {
   owner_decide
   bind
@@ -96,7 +96,7 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_to(K)) & !host(k_gstate(K), k_to(K)) & has_l(k_to(K)) & l_susp(the_l(k_to(K)), k_from(K))
 }
-# a member that holds a certified group state that suspends it opens a transfer
+# a member that holds a group state certificate that suspends it opens a transfer
 unsat trace {
   owner_decide
   bind
@@ -115,7 +115,7 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & !host(k_gstate(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
 }
-# a member that holds a certified group state that suspends it sends data in a transfer it opened before
+# a member that holds a group state certificate that suspends it sends data in a transfer it opened before
 unsat trace {
   owner_decide
   bind
@@ -135,7 +135,7 @@ unsat trace {
   send
   assert exists K, Q. sent_d(K, Q) & !host(k_gstate(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
 }
-# a member holds a certified group state of the honest host that suspends the host or a device outside the
+# a member holds a group state certificate of the honest host that suspends the host or a device outside the
 #   group
 unsat trace {
   owner_decide
@@ -154,8 +154,8 @@ unsat trace {
   take_cstate
   assert exists D, R. has_l(D) & !bad(D) & l_honest(the_l(D)) & l_susp(the_l(D), R) & (!member(known(D), R) | host(known(D), R))
 }
-# after a restart a member accepts a setup packet of a device that is not the host before it holds a certified
-#   state
+# after a restart a member accepts a setup packet of a device that is not the host before it holds a group state
+#   certificate
 unsat trace {
   owner_decide
   bind
@@ -176,7 +176,7 @@ unsat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & gone(k_to(K), S) & !has_l(k_to(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# after a restart a member opens a transfer before it holds a certified group state
+# after a restart a member opens a transfer before it holds a group state certificate
 unsat trace {
   owner_decide
   bind
@@ -363,7 +363,7 @@ unsat trace {
   owner_decide
   assert exists D, E. is_top(E) & (host(E, D) | member(E, D))
 }
-# a device took the announcement of a newer session of the host and still accepts a state packet made in the
+# a device took the announcement of a newer session of the host and still accepts a certificate packet made in the
 #   session the host ended
 unsat trace {
   owner_decide
@@ -386,7 +386,7 @@ unsat trace {
   take_cstate
   assert exists D, H, S, X. has_l(D) & !bad(D) & gone(D, S) & host(known(D), H) & gone(H, X) & peer(D, H, boot(H))
 }
-# a device accepts a state packet of the host and holds no session of the host
+# a device accepts a certificate packet of the host and holds no session of the host
 unsat trace {
   owner_decide
   bind
@@ -438,7 +438,7 @@ unsat trace {
   take_announce
   assert exists D, S. peer(D, D, S)
 }
-# the host makes a state packet for itself
+# the host makes a certificate packet for itself
 unsat trace {
   owner_decide
   bind
@@ -448,7 +448,7 @@ unsat trace {
   host_send_state
   assert exists H, N, M, B. host(l_gstate(B), H) & hstate_packet(H, N, M, B)
 }
-# an uncaptured host answers a session with a certified group state that is not its last
+# an uncaptured host answers a session with a group state certificate that is not its last
 unsat trace {
   owner_decide
   bind
@@ -468,7 +468,7 @@ unsat trace {
   host_certify
   assert exists B1, B2. B1 != B2 & l_honest(B1) & l_honest(B2) & l_gstate(B1) = l_gstate(B2) & l_num(B1) = l_num(B2)
 }
-# after a restart a member takes a certified group state numbered below the last one it took in its group state
+# after a restart a member takes a group state certificate numbered below the last one it took in its group state
 unsat trace {
   owner_decide
   bind
@@ -492,7 +492,7 @@ unsat trace {
   take_cstate
   assert exists D, V. ever_l(D, V) & !le_l(V, held_l(D)) & !bad(D)
 }
-# a member holds a certified group state for a group state other than the one it holds
+# a member holds a group state certificate for a group state other than the one it holds
 unsat trace {
   owner_decide
   bind
@@ -631,7 +631,7 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !sent_setup(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K)) & !bad(k_to(K))
 }
-# a host moves and is captured before it starts a new session; a state packet it did not make in the session it
+# a host moves and is captured before it starts a new session; a certificate packet it did not make in the session it
 #   was in is taken
 unsat trace {
   owner_decide
@@ -768,7 +768,7 @@ unsat trace {
   assert exists K, L. sent_setup(K, L) & copied(k_from(K), k_to(K))
 }
 # the host holds evidence that the key of a device is copied and answers a session of that device with a
-#   state packet
+#   certificate packet
 unsat trace {
   owner_decide
   bind
@@ -851,7 +851,7 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & copied(k_to(K), k_to(K))
 }
-# the host holds evidence that its own key is copied and answers a session with a state packet
+# the host holds evidence that its own key is copied and answers a session with a certificate packet
 unsat trace {
   owner_decide
   bind
@@ -973,7 +973,7 @@ unsat trace {
   bind
   assert exists D. copied(D, D) & bound(D)
 }
-# the adversary holds a device other than the host and signs a certified group state with the key of the host
+# the adversary holds a device other than the host and signs a group state certificate with the key of the host
 unsat trace {
   owner_decide
   bind
@@ -1077,7 +1077,7 @@ unsat trace {
   host_send_evidence
   assert exists D, H, E, F. hev_sent(D, H, E, F) & (D = H | copied(H, D))
 }
-# after a restart a device takes another certified group state under the number it accepted in its group state
+# after a restart a device takes another group state certificate under the number it accepted in its group state
 unsat trace {
   owner_decide
   bind
@@ -1104,7 +1104,7 @@ unsat trace {
   bind
   assert exists D. bound(D) & hlow(D) != oepoch(D)
 }
-# a member sends to a device whose key the certified group state it holds revokes
+# a member sends to a device whose key the group state certificate it holds revokes
 unsat trace {
   owner_decide
   bind
@@ -1122,7 +1122,7 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & has_l(k_from(K)) & l_copied(the_l(k_from(K)), k_to(K))
 }
-# a member takes the announcement of a device whose key the certified group state it holds revokes
+# a member takes the announcement of a device whose key the group state certificate it holds revokes
 unsat trace {
   owner_decide
   bind
@@ -1163,7 +1163,7 @@ unsat trace {
   bootstrap
   assert exists D, H, E, E2. bootstrapped(D, H, E) & rm_by(H, E2)
 }
-# the host sends a state packet to a device its group state does not name
+# the host sends a certificate packet to a device its group state does not name
 unsat trace {
   owner_decide
   bind
@@ -1174,7 +1174,7 @@ unsat trace {
   host_send_state
   assert exists D, X, M, B. hstate_packet(D, X, M, B) & !member(l_gstate(B), D)
 }
-# a member takes a newer group state and opens a transfer before it takes the certified group state of its host
+# a member takes a newer group state and opens a transfer before it takes the group state certificate of its host
 unsat trace {
   owner_decide
   bind
@@ -1193,7 +1193,7 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & !host(k_gstate(K), k_from(K)) & !has_l(k_from(K)) & !bad(k_from(K))
 }
-# a device takes the certified group state of a host of whose key it holds evidence that it is copied
+# a device takes the group state certificate of a host of whose key it holds evidence that it is copied
 unsat trace {
   owner_decide
   bind

@@ -8,13 +8,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   take_announce
   setup
   recv_setup
@@ -27,13 +28,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   send
@@ -46,7 +48,7 @@ sat trace {
   bind
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
@@ -55,25 +57,28 @@ sat trace {
   take_announce
   host_send_state
   host_send_state
-  learn
-  learn
+  take_state
+  take_cstate
+  take_state
+  take_cstate
   take_announce
   setup
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# after a restart a member takes a state packet for its new session and sends again
+# after a restart a member takes a certificate packet for its new session and sends again
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   restart
   announce
   take_announce
@@ -84,18 +89,19 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & !bad(k_from(K)) & !host(k_gstate(K), k_from(K)) & gone(k_from(K), S) & has_l(k_from(K))
 }
-# after a restart a member accepts a setup packet of the host before it holds a certified group state
+# after a restart a member accepts a setup packet of the host before it holds a group state certificate
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   restart
   take_announce
   setup
@@ -106,7 +112,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -118,12 +124,12 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   assert exists D. closed_at(known(D)) & bound(D)
 }
-# the adversary holding the host certifies a state with a suspension and sends it in a state packet, and a device takes it
+# the adversary holding the host certifies a state with a suspension and sends it in a certificate packet, and a device takes it
 sat trace {
   owner_decide
   bind
@@ -132,7 +138,8 @@ sat trace {
   adv_announce
   take_announce
   adv_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, R. has_l(D) & !bad(D) & !l_honest(the_l(D)) & l_susp(the_l(D), R)
 }
 # two devices have the same session number
@@ -141,36 +148,38 @@ sat trace {
   restart
   assert exists D1, D2, S1, S2. D1 != D2 & boot(D1) = boot(D2) & used_s(D1, S1) & S1 != boot(D1) & used_s(D2, S2) & S2 != boot(D2)
 }
-# the host suspends a member; the member learns it from the certified group state it takes
+# the host suspends a member; the member learns it from the group state certificate it takes
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_suspend
   host_send_state
   take_cstate
   assert exists D. has_l(D) & !bad(D) & l_honest(the_l(D)) & l_susp(the_l(D), D)
 }
 # the host suspends a member and restarts; a member takes the announcement of its new session and then a
-#   state packet made in that session, which holds the suspension
+#   certificate packet made in that session, which holds the suspension
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_suspend
   restart
   announce
@@ -185,16 +194,17 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_suspend
   owner_decide
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   take_announce
   setup
   recv_setup
@@ -204,7 +214,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   setup
   restart
   setup
@@ -214,10 +224,10 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   setup
   owner_decide
-  learn_host
+  take_state
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) & k_tid(K1) = k_tid(K2)
 }
@@ -226,35 +236,38 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   owner_decide
-  learn_host
+  take_state
   host_certify
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) & k_tid(K1) = k_tid(K2) & !host(k_gstate(K2), k_from(K2))
 }
 # a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the
-#   certified group state with the suspension
+#   group state certificate with the suspension
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   take_announce
   setup
   recv_setup
@@ -273,13 +286,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   forget_t
@@ -293,13 +307,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   forget_t
@@ -316,13 +331,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   send
@@ -338,13 +354,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   forget_t
@@ -362,7 +379,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   take_announce
@@ -371,7 +388,7 @@ sat trace {
   forget_t
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
   owner_decide
-  learn_host
+  take_state
   adv_send_setup
   recv_setup
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) & k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_to(K1))
@@ -382,22 +399,24 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   forget_t
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
   owner_decide
-  learn_host
+  take_state
   host_certify
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) & k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1)) & !host(k_gstate(K2), k_to(K2))
@@ -408,13 +427,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   compromise
@@ -427,7 +447,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   restart
   compromise
   adv_send_setup
@@ -441,13 +461,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   send
@@ -462,13 +483,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   restart
   announce
@@ -485,8 +507,8 @@ sat trace {
   owner_close
   owner_decide
   bind
-  learn_host
-  take_closure
+  take_state
+  take_state
   assert exists D, E. closed_at(known(D)) & issued(E) & E != zero & !is_top(E) & host(E, D) & bound(D)
 }
 # a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts,
@@ -495,13 +517,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   take_announce
   setup
   restart
@@ -512,24 +535,26 @@ sat trace {
   recv_setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & gone(k_to(K1), k_rs(K1)) & k_rs(K2) = boot(k_to(K2)) & peer(k_from(K2), k_to(K2), k_rs(K2)) & !bad(k_from(K1)) & adopted(k_from(K1), k_to(K1), k_rs(K1))
 }
-# a device takes a certified group state, accepts a newer group state, and the certified group state it takes with it is
+# a device takes a group state certificate, accepts a newer group state, and the group state certificate it takes with it is
 #   numbered below the first
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_decide
-  learn_host
+  take_state
   host_certify
   host_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, B1, X1, M1. hstate_packet(D, X1, M1, B1) & l_gstate(B1) != known(D) & has_l(D) & !le_l(l_num(B1), held_l(D)) & !bad(D) & hstate_packet(D, boot(D), M1, the_l(D))
 }
 # a member becomes the host of a new group state and certifies it; the former host takes it as a member
@@ -537,67 +562,71 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_decide
-  learn_host
+  take_state
   host_certify
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, H, E. D != H & host(known(D), D) & known(H) = known(D) & member(known(D), H) & has_l(H) & host(E, H) & !bad(D) & !bad(H)
 }
 # the owner key changes: the host takes a group state of the next epoch from the group owner and starts a new
-#   session; a member takes that state as the host certified it, with the owner key update record, and starts a
-#   new session; a setup packet of the host is accepted in the new epoch
+#   session; a member takes that state from the group owner too, with the owner key update record, and starts a new
+#   session; a setup packet of the host is accepted in the new epoch
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  learn
+  take_state
   restart
+  announce
   take_announce
   setup
   recv_setup
   assert exists K, L, W1, W2. acc_setup(K, L) & moved(k_to(K), W1, W2) & moved(k_from(K), W1, W2) & g_epoch(k_gstate(K)) = W2 & !bad(k_from(K)) & !bad(k_to(K))
 }
-# a member holds a certified group state of its epoch; the owner key changes, and the member takes a group state of the
-#   next epoch as its host certified it, with a number below the one it held
+# a member holds a group state certificate of its epoch; the owner key changes, the member takes a group state of the
+#   next epoch from the group owner and, after a new start, the group state certificate of its host, with a number below
+#   the one it held
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   host_certify
+  take_state
+  restart
+  announce
   announce
   take_announce
   host_send_state
-  learn
+  take_cstate
   assert exists D, W1, W2, X, M, B. moved(D, W1, W2) & !bad(D) & !host(known(D), D) & hstate_packet(D, X, M, B) & g_epoch(l_gstate(B)) = W1 & g_epoch(known(D)) = W2 & !le_l(l_num(B), held_l(D))
 }
 # a device passes two owner key updates at once: the group state it takes is two epochs above its own and
@@ -608,14 +637,16 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   restart
   host_certify
+  take_state
+  restart
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_cstate
   assert exists D, W1, W2, W. moved(D, W1, W2) & le_e(W1, W) & W != W1 & W != W2 & le_e(W, W2) & !bad(D) & !host(known(D), D)
 }
 # after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that has not
@@ -624,23 +655,23 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   assert exists D1, D2, W. closed_at(known(D1)) & g_epoch(known(D1)) = W & left(D2, W) & !closed_at(known(D2)) & known(D2) != zero
 }
 # after a move to a later epoch a sender opens a transfer under a number it used in the earlier epoch
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   setup
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & g_epoch(k_gstate(K1)) != g_epoch(k_gstate(K2)) & k_tid(K1) = k_tid(K2)
@@ -649,10 +680,10 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   bootstrap
   assert exists D, H, E, W. bootstrapped(D, H, E) & left(H, W) & g_epoch(E) = oepoch(H) & oepoch(D) = oepoch(H)
@@ -662,16 +693,17 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   bootstrap
   owner_decide
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !host(known(D), D) & !bad(D) & !member(E, D)
 }
 # evidence that the key of a member is copied appears; the host takes it and certifies a state that names
@@ -681,7 +713,7 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -691,22 +723,24 @@ sat trace {
   take_announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F)
 }
-# a member holds a certified group state and a session of another member; evidence that the key of that member
-#   is copied appears, the host takes it, and the member takes the certified group state that names it
+# a member holds a group state certificate and a session of another member; evidence that the key of that member
+#   is copied appears, the host takes it, and the member takes the group state certificate that names it
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   compromise
   adv_announce
   take_announce
@@ -730,7 +764,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   setup
   assert exists K, L. sent_setup(K, L) & bad(k_from(K))
@@ -740,7 +774,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -759,7 +793,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -778,25 +812,26 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   owner_close
-  take_closure
+  take_state
   assert exists D, W1, W2. moved(D, W1, W2) & closed_at(known(D)) & g_epoch(known(D)) = W2 & oepoch(D) = W2 & pending(D)
 }
-# the lifetime of a session of a member runs out: the member starts a new session, takes a state packet for it and
+# the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it and
 #   sends again
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   expire
   assert exists D. pending(D) & !host(known(D), D) & !bad(D)
   restart
@@ -815,13 +850,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   compromise
@@ -829,42 +865,40 @@ sat trace {
   recv_d
   assert exists K, L, Q. acc_end(K, Q) & sent_setup(K, L) & !sent_end(K, Q) & bad(k_from(K)) & !bad(k_to(K))
 }
-# the adversary holds a device and puts a certified group state the uncaptured host signed, not its last one, in a
-#   state packet for that device, which the host never made; the captured device takes it
+# the adversary holds a device and puts a group state certificate the uncaptured host signed, not its last one, in a
+#   certificate packet for that device, which the host never made; the captured device takes it
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   host_certify
   announce
   take_announce
   compromise
   adv_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, H, X, M, B. state_packet(D, X, M, B) & !hstate_packet(D, X, M, B) & bad(D) & host(l_gstate(B), H) & !bad(H) & has_l(D) & the_l(D) = B & l_num(B) != ltop(l_gstate(B))
 }
-# the group owner approves a new group state without a member; the removed member takes that state as the host
-#   certified it, holds it and stops
+# the group owner approves a new group state without a member; the member, which holds a group state certificate,
+#   takes that state, keeps the state it held, drops its group state certificate and stops
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_decide
-  learn_host
-  host_certify
-  host_send_state
-  learn
-  assert exists D, E. known(D) != zero & !member(known(D), D) & member(E, D) & !bad(D) & has_l(D) & g_epoch(E) = g_epoch(known(D)) &
-    no_update(D) & rm_learned(D, known(D))
+  take_state
+  assert exists D, E. rm_by(D, E) & known(D) != zero & member(known(D), D) & !member(E, D) & g_epoch(E) = g_epoch(known(D)) & no_update(D) & !has_l(D) & !bad(D)
 }
 # a member holds two transfers of another member open at the same time; neither is the host
 sat trace {
@@ -872,7 +906,7 @@ sat trace {
   bind
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
@@ -881,8 +915,10 @@ sat trace {
   take_announce
   host_send_state
   host_send_state
-  learn
-  learn
+  take_state
+  take_cstate
+  take_state
+  take_cstate
   take_announce
   setup
   setup
@@ -890,19 +926,20 @@ sat trace {
   recv_setup
   assert exists K1, K2, L1, L2. K1 != K2 & open(K1, L1) & open(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & !bad(k_from(K1)) & !bad(k_to(K1)) & !host(k_gstate(K1), k_from(K1)) & !host(k_gstate(K1), k_to(K1))
 }
-# a member that holds a certified group state that suspends it still accepts a setup packet of the host: a suspension
+# a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a suspension
 #   stops only what the member sends
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_suspend
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   assert exists K, L. acc_setup(K, L) & has_l(k_to(K)) & l_susp(the_l(k_to(K)), k_to(K)) & !bad(k_to(K)) & !bad(k_from(K))
@@ -912,13 +949,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   send
@@ -932,7 +970,7 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -950,7 +988,7 @@ sat trace {
   bind
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
@@ -959,8 +997,10 @@ sat trace {
   take_announce
   host_send_state
   host_send_state
-  learn
-  learn
+  take_state
+  take_cstate
+  take_state
+  take_cstate
   take_announce
   setup
   recv_setup
@@ -975,7 +1015,7 @@ sat trace {
   bind
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
@@ -984,8 +1024,10 @@ sat trace {
   take_announce
   host_send_state
   host_send_state
-  learn
-  learn
+  take_state
+  take_cstate
+  take_state
+  take_cstate
   take_announce
   setup
   recv_setup
@@ -997,12 +1039,12 @@ sat trace {
   assert exists D, F, K, L, K2, L2. copied(D, F) & acc_setup(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_gstate(K), k_from(K)) & !bad(D)
 }
 # the host takes evidence that the key of a member is copied and certifies a state that names it; the member
-#   takes that state in a state packet and with it the evidence about itself
+#   takes that state in a certificate packet and with it the evidence about itself
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   announce
   announce
   take_announce
@@ -1010,7 +1052,8 @@ sat trace {
   adv_evidence
   host_evidence
   adv_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D. copied(D, D) & has_l(D) & l_copied(the_l(D), D) & l_honest(the_l(D))
 }
 # the group owner approves in advance a second group state with another host; the first host is lost, and a
@@ -1021,44 +1064,47 @@ sat trace {
   bind
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
-  learn_host
+  take_state
+  take_cstate
+  take_state
   host_certify
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, H1, H2, X, M, B. has_l(D) & host(known(D), H2) & hstate_packet(D, X, M, B) & host(l_gstate(B), H1) & H1 != H2 & known(H1) = l_gstate(B) & !bad(D) & !bad(H2)
 }
-# a member that holds a certified group state takes the group closure of its group
+# a member that holds a group state certificate takes the group closure of its group
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_close
-  take_closure
+  take_state
   assert exists D, H, E. ended(D) & closed_at(known(D)) & host(E, H) & member(E, D) & H != D & !bad(D)
 }
-# the lifetime of a session of the host runs out: the host starts a new session, sends a state packet to a member and
+# the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a member and
 #   opens a transfer to it
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   expire
   assert exists H. pending(H) & host(known(H), H) & !bad(H)
@@ -1067,7 +1113,8 @@ sat trace {
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & host(k_gstate(K), k_from(K)) & gone(k_from(K), S) & S != k_ss(K) & !bad(k_from(K)) & !bad(k_to(K))
@@ -1080,16 +1127,17 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   host_trim
   announce
@@ -1105,7 +1153,7 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   take_announce
@@ -1122,27 +1170,28 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   compromise
   adv_unavailable
   take_unavailable
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & no_update(D) & pending(D)
 }
 # the owner key changes and the host moves to the new epoch; it drops the owner key update record of the epoch it
-#   left; a device that joins in the new epoch takes the certified group state from it
+#   left; a device that joins in the new epoch takes the group state certificate from it
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   host_trim
   host_certify
@@ -1151,7 +1200,8 @@ sat trace {
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, H, W. D != H & host(known(D), H) & has_l(D) & left(H, W) & hlow(H) = oepoch(H) & oepoch(D) = oepoch(H) & !bad(D) & !bad(H)
 }
 # a member takes an update unavailable packet and stops; it restarts, and holds the evidence of that from then on
@@ -1159,16 +1209,17 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   host_trim
   announce
@@ -1184,11 +1235,11 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   host_certify
   bootstrap
   owner_decide
-  learn_host
+  take_state
   assert exists D, H, E. bootstrapped(D, H, E) & D != H & host(known(D), D) & !bad(D) & !bad(H)
 }
 # the permission is one way: the host opens a transfer to a member that may not send to the host
@@ -1196,35 +1247,29 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   assert exists K, L. acc_setup(K, L) & host(k_gstate(K), k_from(K)) & !perm(k_gstate(K), k_to(K), k_from(K)) & !bad(k_from(K)) & !bad(k_to(K))
 }
-# the group owner approves a new group state without a member; the host takes it and tells the member that it was
-#   removed, and the member takes the removal notice
+# the group owner approves a new group state without a member; the member takes it with no step of the host, from
+#   nobody in particular, and stops as removed
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  learn
+  take_state
+  take_state
   owner_decide
-  learn_host
-  host_removed
-  take_removed
-  assert exists D, N, H, E, E2. hrm_sent(D, N, H, E, E2) & rm_by(D, E) & !bad(D) & !bad(H)
+  take_state
+  assert exists D, E, H. rm_by(D, E) & no_update(D) & host(known(D), H) & H != D & !bad(D) & !bad(H) & !(exists X, M, B. state_packet(D, X, M, B))
 }
 # evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that holds
 #   the group state and a session of that member, and the member takes it
@@ -1232,13 +1277,14 @@ sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   compromise
   adv_announce
   take_announce
@@ -1254,11 +1300,11 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   adv_steal
   adv_update
   owner_decide
-  learn_host
+  take_state
   assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(nkey(W1)) & !bad(D)
 }
 # the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
@@ -1266,10 +1312,10 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   adv_steal
   adv_close
-  take_closure
+  take_state
   assert exists D. ended(D) & !own_closed(known(D)) & !bad(D)
 }
 # the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner
@@ -1277,67 +1323,59 @@ sat trace {
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   adv_steal
   adv_close
-  take_closure
+  take_state
   assert exists D, W1, W2. next_e(W1, W2) & own_upd(W1) & stolen(ekey(W2)) & ended(D) & g_epoch(known(D)) = W1 & !own_closed(known(D))
 }
-# the group owner moves the group to the next epoch with a new group state that does not name a member; the host moves,
-#   and the member, after a restart, takes the removal notice across the epoch without moving
+# the group owner moves the group to the next epoch with a new group state that does not name a member; the member
+#   takes it across the epoch, without moving, and stops
 sat trace {
   owner_decide
   bind
   bind
-  learn_host
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  learn
+  take_state
+  take_state
   owner_update
   owner_decide
-  learn_host
-  restart
-  restart
-  announce
-  host_removed
-  take_removed
+  take_state
   assert exists D, E. rm_by(D, E) & g_epoch(E) != oepoch(D) & no_update(D) & !bad(D)
 }
-# the group owner names another host in a newer group state that still names the former host; the tool sends it to
-#   the former host, which is the host no more and holds that state as a member
+# the group owner names another host in a newer group state that still names the former host; the former host takes
+#   it, from nobody in particular, is the host no more and holds that state as a member
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
+  host_certify
   owner_decide
-  host_lost
-  assert exists H, E. lost(H, E) & known(H) = E & !host(E, H) & member(E, H) & !no_update(H) & !bad(H)
+  take_state
+  assert exists H, E, B. l_honest(B) & host(l_gstate(B), H) & known(H) = E & !host(E, H) & member(E, H) & !no_update(H) & !bad(H)
 }
 # the group owner names another host in a newer group state that does not name the former host; the former host stops
 #   as a removed device
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
+  host_certify
   owner_decide
-  host_lost
-  assert exists H, E. lost(H, E) & rm_by(H, E) & no_update(H) & !member(E, H) & !bad(H)
+  take_state
+  assert exists H, E, B. l_honest(B) & host(l_gstate(B), H) & rm_by(H, E) & no_update(H) & !member(E, H) & !bad(H)
 }
 # after a new group state that names another host the former host, as a member, opens a transfer under a number it
 #   used as the host in the old state
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   setup
   owner_decide
-  host_lost
+  take_state
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
@@ -1346,14 +1384,14 @@ sat trace {
   take_cstate
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) &
-    k_tid(K1) = k_tid(K2) & lost(k_from(K1), k_gstate(K2))
+    k_tid(K1) = k_tid(K2) & host(k_gstate(K1), k_from(K1)) & !host(k_gstate(K2), k_from(K1))
 }
 # the host forgets a transfer; after a new group state that names another host, the former host accepts a transfer
 #   from the new host under a number not above the forgotten one
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   take_announce
@@ -1362,9 +1400,67 @@ sat trace {
   forget_t
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
   owner_decide
-  host_lost
+  take_state
   adv_send_setup
   recv_setup
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) &
-    k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_to(K1)) & lost(k_to(K1), k_gstate(K2))
+    k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_to(K1)) & host(k_gstate(K1), k_to(K1)) & !host(k_gstate(K2), k_to(K1))
+}
+# a device takes a group state of the next epoch, with the owner key update record, from the group owner with no
+#   step of the host: what the group owner signs is taken whoever brings it
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  owner_update
+  owner_decide
+  take_state
+  assert exists D, W1, W2. moved(D, W1, W2) & !host(known(D), D) & !bad(D) & !(exists X, M, B. state_packet(D, X, M, B))
+}
+# after a restart a device takes again the group state certificate it held: the same one, under the same number
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_state
+  take_cstate
+  restart
+  announce
+  take_announce
+  host_send_state
+  take_cstate
+  assert exists D, X1, X2, M1, M2, B. acc_state(D, X1, M1, B) & acc_state(D, X2, M2, B) & X1 != X2 & !bad(D)
+}
+# the owner key changes and the group owner closes the next epoch; the host takes the group closure, does not stop,
+#   starts a new session, drops the owner key update record of the epoch it left and answers a member still in the
+#   earlier epoch with an update unavailable packet; the member takes it and stops
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_state
+  take_cstate
+  owner_update
+  owner_close
+  take_state
+  restart
+  host_trim
+  announce
+  take_announce
+  host_unavailable
+  take_unavailable
+  assert exists D, H, X, M. unav_taken(D, X, H, M) & closing(H) & closed_at(known(H)) & no_update(D) & host(known(D), H) & !bad(D) & !bad(H)
 }

@@ -19,8 +19,20 @@ its note says, a definition with nothing to prove, or open. Every property of th
 by at least one sentence, save the inductive invariants of the bus model and the runs the keys
 prover builds. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
-its sentence says is a judgment the check cannot make. 0 of the 217 sentences of the goals are
+its sentence says is a judgment the check cannot make. 0 of the 210 sentences of the goals are
 open; the check prints them on every run.
+
+## Names in the models
+
+The texts of the models use the terms of the specification. The names inside `bus.pyv` and
+`keys.spthy`, and the comments in those two files, keep shorter or older words, so that the proved
+files stay as they were checked:
+
+| Term | `bus.pyv` | `keys.spthy` |
+|---|---|---|
+| group state certificate | `cstate` (sort), `l`, `the_l`, `has_l`, `take_cstate`; "certified group state" in comments | `cstate`, `CStateSigned`, `CStateTaken`; "certified group state" in comments |
+| certificate packet | `state_packet`, `hstate_packet`, `acc_state`, `host_send_state`; "state packet" in comments | `SendStatePacket`, `ReceiveStatePacket`, `StatePacketSent`, `StatePacketTaken`; "state packet" in comments |
+| key revocation | `l_copied`; a device held back by it is `marked`, `mark_kept` | the same term |
 
 ## Tools, methods and references
 

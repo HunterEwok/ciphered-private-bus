@@ -156,11 +156,7 @@
           "value": 5
         },
         {
-          "name": "removal_notice",
-          "value": 6
-        },
-        {
-          "name": "certified_group_state",
+          "name": "group_state_certificate",
           "value": 7
         },
         {
@@ -214,10 +210,6 @@
         {
           "name": "host_response",
           "value": 20
-        },
-        {
-          "name": "group_closure_approval",
-          "value": 21
         },
         {
           "name": "owner_request_authorization",
@@ -1483,7 +1475,7 @@
       }
     },
     {
-      "name": "GroupClosureApproval",
+      "name": "GroupClosure",
       "kind": "struct",
       "section": "6.6",
       "fields": [
@@ -1551,61 +1543,7 @@
       }
     },
     {
-      "name": "GroupClosure",
-      "kind": "struct",
-      "section": "6.6",
-      "fields": [
-        {
-          "name": "header",
-          "type": "MessageHeader",
-          "kind": "struct"
-        },
-        {
-          "name": "approval",
-          "type": "GroupClosureApproval",
-          "kind": "struct"
-        },
-        {
-          "name": "owner_key_updates",
-          "type": "OwnerKeyUpdate",
-          "kind": "list",
-          "floor": 0,
-          "ceiling": 4294967295,
-          "length_width": 4,
-          "maximum": {
-            "elements": 65535
-          }
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 250,
-          "max": 17760235
-        },
-        "0x0002": {
-          "min": 16376,
-          "max": 1074593771
-        },
-        "0x0003": {
-          "min": 9867,
-          "max": 648019947
-        },
-        "0x0004": {
-          "min": 9883,
-          "max": 650117083
-        },
-        "0x0005": {
-          "min": 440,
-          "max": 30212075
-        },
-        "0x0006": {
-          "min": 250,
-          "max": 17760235
-        }
-      }
-    },
-    {
-      "name": "CertifiedGroupState",
+      "name": "GroupStateCertificate",
       "kind": "struct",
       "section": "6.7",
       "fields": [
@@ -1649,7 +1587,7 @@
           "kind": "struct"
         },
         {
-          "name": "copied",
+          "name": "revoked",
           "type": "LineSet",
           "kind": "struct"
         },
@@ -2118,32 +2056,48 @@
           "name": "host_line",
           "type": "ProvenLine",
           "kind": "struct"
+        },
+        {
+          "name": "own_line",
+          "type": "ProvenLine",
+          "kind": "list",
+          "floor": 0,
+          "ceiling": 65535,
+          "length_width": 2,
+          "maximum": {
+            "elements": 1
+          }
+        },
+        {
+          "name": "own_absence",
+          "type": "KeyAbsenceProof",
+          "kind": "struct"
         }
       ],
       "size": {
         "0x0001": {
-          "min": 398,
-          "max": 17769087
+          "min": 402,
+          "max": 17778998
         },
         "0x0002": {
-          "min": 17788,
-          "max": 1074603887
+          "min": 17792,
+          "max": 1074615045
         },
         "0x0003": {
-          "min": 9375,
-          "max": 648028159
+          "min": 9379,
+          "max": 648039957
         },
         "0x0004": {
-          "min": 10095,
-          "max": 650126255
+          "min": 10099,
+          "max": 650139509
         },
         "0x0005": {
-          "min": 524,
-          "max": 30220863
+          "min": 528,
+          "max": 30230773
         },
         "0x0006": {
-          "min": 398,
-          "max": 17769087
+          "min": 402,
+          "max": 17778998
         }
       }
     },
@@ -2301,91 +2255,6 @@
         "0x0006": {
           "min": 394,
           "max": null
-        }
-      }
-    },
-    {
-      "name": "RemovalNotice",
-      "kind": "struct",
-      "section": "7.6",
-      "fields": [
-        {
-          "name": "header",
-          "type": "MessageHeader",
-          "kind": "struct"
-        },
-        {
-          "name": "device",
-          "type": "KeyRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "session",
-          "type": "SessionRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "owner_key_updates",
-          "type": "OwnerKeyUpdate",
-          "kind": "list",
-          "floor": 0,
-          "ceiling": 4294967295,
-          "length_width": 4,
-          "maximum": {
-            "elements": 65535
-          }
-        },
-        {
-          "name": "group_state",
-          "type": "GroupState",
-          "kind": "struct"
-        },
-        {
-          "name": "absence",
-          "type": "KeyAbsenceProof",
-          "kind": "struct"
-        },
-        {
-          "name": "host_signature",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nsd",
-          "length_in_suite": {
-            "0x0001": 64,
-            "0x0002": 2420,
-            "0x0003": 3309,
-            "0x0004": 4627,
-            "0x0005": 64,
-            "0x0006": 64
-          }
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 421,
-          "max": 17761502
-        },
-        "0x0002": {
-          "min": 18920,
-          "max": 1074597411
-        },
-        "0x0003": {
-          "min": 10756,
-          "max": 648021932
-        },
-        "0x0004": {
-          "min": 12170,
-          "max": 650121010
-        },
-        "0x0005": {
-          "min": 548,
-          "max": 30213279
-        },
-        "0x0006": {
-          "min": 421,
-          "max": 17761502
         }
       }
     },
@@ -3812,7 +3681,7 @@
           "value": 2
         },
         {
-          "name": "certified_state",
+          "name": "certificate",
           "value": 3
         },
         {
@@ -4003,7 +3872,7 @@
       }
     },
     {
-      "name": "CertifiedStatePacketContent",
+      "name": "CertificatePacketContent",
       "kind": "struct",
       "section": "9.6",
       "fields": [
@@ -4014,8 +3883,8 @@
           "width": 1
         },
         {
-          "name": "certified_group_state",
-          "type": "CertifiedGroupState",
+          "name": "group_state_certificate",
+          "type": "GroupStateCertificate",
           "kind": "struct"
         }
       ],
@@ -4106,8 +3975,8 @@
           "kind": "struct"
         },
         {
-          "name": "certified_group_state",
-          "type": "CertifiedGroupState",
+          "name": "group_state_certificate",
+          "type": "GroupStateCertificate",
           "kind": "struct"
         }
       ],

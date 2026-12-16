@@ -871,9 +871,12 @@ def proof_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
 
 
 def host_line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
-    """The host's line has no permissions (Section 6.2)."""
+    """A HostLine with u owner key updates and the receiver's line; every inclusion proof has d hashes.
+    The host's line has no permissions (Section 6.2); the receiver's line has p permissions in r runs
+    out of N."""
     updates = {"HostLine.owner_key_updates": v.get("u", 0) * m.size("OwnerKeyUpdate", suite, {})}
-    return {**proof_fill(m, suite, v), **updates}
+    own = m.size("ProvenLine", suite, {**line_fill(m, suite, v), **proof_fill(m, suite, v)})
+    return {**proof_fill(m, suite, v), **updates, "HostLine.own_line": own}
 
 
 def named_line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
@@ -881,9 +884,10 @@ def named_line_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
 
 
 def removal_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
-    """A removal notice with u owner key updates and two neighbors whose paths have d hashes."""
+    """A HostLine that shows a removal: u owner key updates and two neighbors (Section 7.6); every
+    inclusion proof has d hashes."""
     neighbor = m.size("ProvenKey", suite, proof_fill(m, suite, v))
-    updates = {"RemovalNotice.owner_key_updates": v.get("u", 0) * m.size("OwnerKeyUpdate", suite, {})}
+    updates = {"HostLine.owner_key_updates": v.get("u", 0) * m.size("OwnerKeyUpdate", suite, {})}
     return {**proof_fill(m, suite, v), **updates, "KeyAbsenceProof.neighbors": TWO_NEIGHBORS * neighbor}
 
 
@@ -898,8 +902,10 @@ def evidence_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
 
 
 def largest_host_line(m: Model, suite: str) -> int:
-    """A HostLine with as many owner key updates as the host keeps by default (Section 7.4)."""
+    """A HostLine with as many owner key updates as the host keeps by default and the largest line of
+    its receiver (Section 7.4)."""
     largest = {
+        **SIZE_ROWS["GroupStateLine"].largest,
         "d": max(PATH_LENGTHS),
         "u": m.named["default_kept_owner_key_updates"],
     }
@@ -934,12 +940,7 @@ SIZE_ROWS: dict[str, Row] = {
     ),
     "InclusionProof": Row("InclusionProof", [{"d": d} for d in PATH_LENGTHS], proof_fill, {"d": 16}),
     "OwnerKeyUpdate": Row("OwnerKeyUpdate"),
-    "GroupClosureApproval": Row("GroupClosureApproval"),
-    "GroupClosure": Row(
-        "GroupClosure",
-        [{"u": u} for u in (0, 1, 2, 255, LARGEST_GROUP)],
-        lambda m, s, v: {"GroupClosure.owner_key_updates": v["u"] * m.size("OwnerKeyUpdate", s, {})},
-    ),
+    "GroupClosure": Row("GroupClosure"),
     "AnnouncementWithLine with a SessionAnnouncement": Row(
         "AnnouncementWithLine",
         [{**x, "d": d} for x in line_samples((2, 1000, LARGEST_GROUP)) for d in PATH_LENGTHS],
@@ -949,13 +950,18 @@ SIZE_ROWS: dict[str, Row] = {
             "AnnouncementWithLine.announcement": m.size("SessionAnnouncement", s, {}),
         },
     ),
-    "CertifiedGroupState with empty sets": Row("CertifiedGroupState"),
+    "GroupStateCertificate with empty sets": Row("GroupStateCertificate"),
     "SessionAnnouncement": Row("SessionAnnouncement"),
     "AddressedSessionAnnouncement": Row("AddressedSessionAnnouncement"),
     "CopiedKeyEvidence": Row("CopiedKeyEvidence"),
-    "HostLine": Row(
+    "HostLine with the receiver's line": Row(
         "HostLine",
-        [{"d": d, "u": u} for d in PATH_LENGTHS for u in (0, 1, 255)],
+        [
+            {**x, "d": d, "u": u}
+            for x in line_samples((2, 1000, LARGEST_GROUP))
+            for d in PATH_LENGTHS
+            for u in (0, 1, 255)
+        ],
         host_line_fill,
     ),
     "KeyNotInGroup": Row("KeyNotInGroup"),
@@ -968,8 +974,8 @@ SIZE_ROWS: dict[str, Row] = {
             "AnnouncementWithState.announcement": m.size("SessionAnnouncement", s, {}),
         },
     ),
-    "RemovalNotice with two neighbors": Row(
-        "RemovalNotice",
+    "HostLine with two neighbors": Row(
+        "HostLine",
         [{"d": d, "u": u} for d in PATH_LENGTHS for u in (0, 1, 255)],
         removal_fill,
     ),
@@ -1301,11 +1307,16 @@ def text_claims() -> list[Claim]:
                 *all_suites(lambda s: (m.named["max_epoch"] + 1) * m.size("Group", s, {})),
             ),
         ),
-        ("13.3", r"hold the whole group closure, up to ([\d ]+) bytes", lambda m: (largest_closure(m),)),
         (
             "15",
-            r"A group closure can be ([\d ]+) bytes and a full group state ([\d ]+) bytes",
-            lambda m: (largest_closure(m), full_mesh_state(m, "0x0004")),
+            (
+                r"A full group state can be ([\d ]+) bytes, and the owner key updates of a HostLine or a "
+                r"group state update packet up to ([\d ]+) bytes"
+            ),
+            lambda m: (
+                full_mesh_state(m, "0x0004"),
+                m.named["max_epoch"] * m.size("OwnerKeyUpdate", "0x0002", {}),
+            ),
         ),
     ]
 
@@ -1486,7 +1497,7 @@ def approx_claims() -> list[Approx]:
         (
             "13.1",
             r"certifying once a second lasts about (\d+) years",
-            lambda m: 2 ** number_bits(m, "CertifiedGroupState", "host_number") / YEAR,
+            lambda m: 2 ** number_bits(m, "GroupStateCertificate", "host_number") / YEAR,
         ),
         (
             "13.1",
@@ -1548,17 +1559,6 @@ def check_approx(model: Model, errors: list[str]) -> None:
         value = compute(model)
         if not approx_agrees(m.group(1), value):
             errors.append(f"Section {section}: says about {m.group(1)}, computed {value:.4g} (/{pattern}/)")
-
-
-def largest_closure(m: Model) -> int:
-    return max(
-        m.size(
-            "GroupClosure",
-            s,
-            {"GroupClosure.owner_key_updates": m.named["max_epoch"] * m.size("OwnerKeyUpdate", s, {})},
-        )
-        for s in SUITES
-    )
 
 
 def check_text_sizes(model: Model, errors: list[str]) -> None:

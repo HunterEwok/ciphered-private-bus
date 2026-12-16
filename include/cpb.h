@@ -263,7 +263,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_SUSPENDED = 11,
     /**
-     * The device holds no certified group state in this session yet and sends no transfer (goal 9).
+     * The device holds no group state certificate in this session yet and sends no transfer (goal
+     * 9).
      */
     CPB_STATUS_NOT_READY = 12,
     /**
@@ -288,9 +289,9 @@ typedef enum cpb_status {
      */
     CPB_STATUS_CAPACITY = 17,
     /**
-     * The device takes no further step in this group: its own key is copied, the host could not
-     * bring it to the current epoch, the group owner removed it, or the group is closed (goals 2, 8
-     * and 10).
+     * The device has stopped in this group: its own key is copied, the host could not bring it to
+     * the current epoch, the group owner removed it, or it took the group closure as a group
+     * member. It returns only by bootstrapping with a new device key (goals 2, 8 and 10).
      */
     CPB_STATUS_STOPPED = 18,
     /**
@@ -338,10 +339,10 @@ typedef enum cpb_status {
      */
     CPB_STATUS_RECORD_TOO_NEW = 28,
     /**
-     * The certified group state the core holds marks the other device as copied; the core deals
-     * with it again once a later certified group state lifts the mark (format 6.7).
+     * The group state certificate the core holds revokes the other device's key; the core deals
+     * with it again once a later group state certificate no longer revokes it (goal 8, format 6.7).
      */
-    CPB_STATUS_PEER_HELD_BACK = 29,
+    CPB_STATUS_PEER_KEY_REVOKED = 29,
     /**
      * The core has checked evidence that the other device's key is copied and deals with it no more
      * (goal 8).
@@ -358,6 +359,12 @@ typedef enum cpb_status {
      * gives the attacker the group members still in that epoch (format 11).
      */
     CPB_STATUS_KEY_NOT_ERASED = 32,
+    /**
+     * Host after the group closure: the core only brings group members that fell behind to the
+     * epoch of the group closure; it sends no transfer, bootstraps no device and issues no group
+     * state certificate (goal 10, format 6.6).
+     */
+    CPB_STATUS_GROUP_CLOSED = 33,
     /**
      * The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an
      * error of the transfer.
@@ -529,17 +536,17 @@ typedef enum cpb_check {
      */
     CPB_CHECK_SUSPENSION = 13,
     /**
-     * No certified group state yet in this session, and the sender is not the host (goal 9).
+     * No group state certificate yet in this session, and the sender is not the host (goal 9).
      */
-    CPB_CHECK_CERTIFIED_STATE_FIRST = 14,
+    CPB_CHECK_CERTIFICATE_FIRST = 14,
     /**
      * The packet is for another session of the receiver, or from a session of the sender older than
      * the one held (goal 7).
      */
     CPB_CHECK_SESSION = 15,
     /**
-     * The packet was made under another group state, or a group state or certified group state is
-     * older than the one held (goals 2, 9).
+     * The packet was made under another group state, or a group state or group state certificate is
+     * older than the one held (goals 2, 9; format 6.7).
      */
     CPB_CHECK_GROUP_STATE_NUMBER = 16,
     /**
@@ -567,7 +574,8 @@ typedef enum cpb_check {
      */
     CPB_CHECK_COPIED_KEY = 22,
     /**
-     * The core holds the group closure and takes nothing further (goal 10).
+     * The core holds the group closure: a group member takes nothing further, and the host takes no
+     * group state, HostLine or packet (goal 10, format 6.6).
      */
     CPB_CHECK_GROUP_CLOSED = 23,
     /**
@@ -599,16 +607,17 @@ typedef enum cpb_check {
      */
     CPB_CHECK_OWNER_REQUEST = 29,
     /**
-     * The certified group state marks the sender's line as copied (format 6.7).
+     * The group state certificate the core holds revokes the sender's key (goal 8, format 6.7).
      */
-    CPB_CHECK_COPIED_MARK = 31,
+    CPB_CHECK_KEY_REVOKED = 31,
     /**
      * A key confirmation of a short bootstrapping code did not verify, or its window is closed
      * (format 8.6).
      */
     CPB_CHECK_SHORT_CODE = 32,
     /**
-     * A proof of absence or a removal notice does not verify (format 6.8, 7.6).
+     * A proof of absence in a HostLine or a group state update packet does not verify (format 6.8,
+     * 7.4, 9.7).
      */
     CPB_CHECK_ABSENCE_PROOF = 33,
     /**
@@ -689,13 +698,9 @@ typedef enum cpb_message_kind {
      */
     CPB_MESSAGE_OWNER_KEY_UPDATE = 5,
     /**
-     * RemovalNotice (format 7.6).
+     * GroupStateCertificate (format 6.7).
      */
-    CPB_MESSAGE_REMOVAL_NOTICE = 6,
-    /**
-     * CertifiedGroupState (format 6.7).
-     */
-    CPB_MESSAGE_CERTIFIED_GROUP_STATE = 7,
+    CPB_MESSAGE_GROUP_STATE_CERTIFICATE = 7,
     /**
      * SessionAnnouncement (format 7.1).
      */
@@ -748,10 +753,6 @@ typedef enum cpb_message_kind {
      * HostResponse (format 11.4).
      */
     CPB_MESSAGE_HOST_RESPONSE = 20,
-    /**
-     * GroupClosureApproval (format 6.6).
-     */
-    CPB_MESSAGE_GROUP_CLOSURE_APPROVAL = 21,
     /**
      * OwnerRequestAuthorization (format 11.3).
      */
@@ -809,9 +810,9 @@ typedef enum cpb_packet_kind {
      */
     CPB_PACKET_DATA = 2,
     /**
-     * Certified state packet (format 9.6).
+     * Certificate packet (format 9.6).
      */
-    CPB_PACKET_CERTIFIED_STATE = 3,
+    CPB_PACKET_CERTIFICATE = 3,
     /**
      * Group state update packet (format 9.7).
      */
@@ -891,6 +892,11 @@ typedef enum cpb_role {
      */
     CPB_ROLE_HOST = 3,
     /**
+     * The host that took the group closure: it only brings group members that fell behind to the
+     * epoch of the group closure (goal 10, format 6.6).
+     */
+    CPB_ROLE_HOST_AFTER_CLOSURE = 5,
+    /**
      * Takes no further step in this group (goals 8 and 10).
      */
     CPB_ROLE_STOPPED = 4,
@@ -915,14 +921,15 @@ typedef enum cpb_stop_reason {
      */
     CPB_STOP_UPDATE_UNAVAILABLE = 2,
     /**
-     * The core holds the group closure (goal 10).
+     * The core took the group closure as a group member (goal 10). The host of the group state does
+     * not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6).
      */
     CPB_STOP_GROUP_CLOSED = 3,
     /**
-     * A group state the group owner approved, later than its own, does not name its key, with the
-     * proof that the key is absent: in a removal notice (format 7.6), in a group state update
-     * packet (format 9.7), or sent by the tool to the core as former host (format 11). It returns
-     * to the group only by bootstrapping (goal 2).
+     * A later group state the group owner approved does not name the device's key, with the proof
+     * that the key is absent: in a HostLine (format 7.4, 7.6), in a group state update packet
+     * (format 9.7), or sent by the tool to the core as former host (format 11). It returns to the
+     * group only by bootstrapping with a new device key (goal 2).
      */
     CPB_STOP_REMOVED = 5,
     /**
@@ -1037,9 +1044,9 @@ typedef enum cpb_transfer_end_reason {
      */
     CPB_TRANSFER_END_PEER_KEY_COPIED = 3,
     /**
-     * The certified group state the core took marks the other side as copied (format 6.7).
+     * The group state certificate the core took revokes the other side's key (goal 8, format 6.7).
      */
-    CPB_TRANSFER_END_PEER_MARKED_COPIED = 5,
+    CPB_TRANSFER_END_PEER_KEY_REVOKED = 5,
     /**
      * The receiver raised its threshold over the transfer (goal 4).
      */
@@ -1079,9 +1086,10 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_HOST_LINE = 6,
     /**
-     * The host number of the last certified group state accepted in that group state (goal 9).
+     * The host number and the hash of the last group state certificate accepted (assumption 5,
+     * format 6.7).
      */
-    CPB_RECORD_CERTIFIED_STATE_NUMBER = 7,
+    CPB_RECORD_CERTIFICATE_NUMBER = 7,
     /**
      * The number of the group state the device was shown in bootstrapping (goal 2).
      */
@@ -1101,7 +1109,7 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_UPDATE_UNAVAILABLE = 11,
     /**
-     * That the device took a removal notice (assumption 5, format 7.6).
+     * That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7).
      */
     CPB_RECORD_REMOVED = 26,
     /**
@@ -1120,7 +1128,8 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_NEXT_OWNER_KEY = 29,
     /**
-     * The group closure approval the device took (goal 10).
+     * The group closure the device took. A group member has stopped; the host brings group members
+     * that fell behind to its epoch and gives it to them (assumption 5, goal 10, format 6.6).
      */
     CPB_RECORD_GROUP_CLOSURE = 12,
     /**
@@ -1132,10 +1141,10 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_ALTERNATE_GROUP_STATE = 14,
     /**
-     * Host: its last certified group state with its suspensions, written before it is sent
-     * (assumption 5).
+     * Host: the last group state certificate it issued, with its suspensions and key revocations,
+     * written before it is sent (assumption 5).
      */
-    CPB_RECORD_CERTIFIED_GROUP_STATE = 15,
+    CPB_RECORD_GROUP_STATE_CERTIFICATE = 15,
     /**
      * Host: one owner key update it keeps; the index is the epoch it leaves (format 13.3).
      */
@@ -1168,7 +1177,8 @@ typedef enum cpb_record_kind {
     CPB_RECORD_TOOL_GROUP_STATE = 22,
     /**
      * Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from
-     * epoch 0 for the group closure, checked by its own hash.
+     * epoch 0, to send them to a former host and with the group closure, checked by its own hash
+     * (format 11).
      */
     CPB_RECORD_TOOL_OWNER_KEY_UPDATE = 23,
     /**
@@ -1179,7 +1189,7 @@ typedef enum cpb_record_kind {
      * Tool: the group closure of the current epoch, approved in advance with the next owner key
      * when that key was made (format 6.6).
      */
-    CPB_RECORD_TOOL_GROUP_CLOSURE_APPROVAL = 25,
+    CPB_RECORD_TOOL_GROUP_CLOSURE = 25,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_RECORD_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_record_kind;
@@ -1209,7 +1219,7 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SESSION_STARTED = 0,
     /**
-     * The core holds a certified group state in this session and may send transfers (goal 9).
+     * The core holds a group state certificate in this session and may send transfers (goal 9).
      */
     CPB_EVENT_READY = 1,
     /**
@@ -1245,7 +1255,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_TRANSFER_ENDED = 8,
     /**
-     * A certified group state suspended or released a group member, this device included (goal 9).
+     * A group state certificate suspended or released a group member, this device included (goal
+     * 9).
      */
     CPB_EVENT_SUSPENSION_CHANGED = 9,
     /**
@@ -1284,10 +1295,10 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_HOST_NEEDS_MEMORY = 16,
     /**
-     * A certified group state marked or lifted the mark of another device as copied: while marked,
-     * the core deals with it as with a suspended device (format 6.7).
+     * A group state certificate revoked the key of another device or no longer revokes it: while it
+     * is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7).
      */
-    CPB_EVENT_COPIED_MARK_CHANGED = 18,
+    CPB_EVENT_KEY_REVOCATION_CHANGED = 18,
     /**
      * New device: an attempt with its short bootstrapping code failed; the detail gives the counts
      * (format 8.6).
@@ -1301,11 +1312,19 @@ typedef enum cpb_event_kind {
     /**
      * Former host: the tool sent a newer group state that names another host, and the core stopped
      * being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device,
-     * certifies and sends no group state, and answers the tool with an empty list. If the group
+     * issues no group state certificate, and answers the tool with an empty list. If the group
      * state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows
      * with CPB_STOP_REMOVED (format 11).
      */
     CPB_EVENT_HOST_LOST = 21,
+    /**
+     * Host: the core took the group closure of the group state it hosts. It does not stop: from
+     * then on, also after a restart, it only brings group members that fell behind to the epoch of
+     * the group closure and gives them the group closure; it takes no group state, HostLine or
+     * packet, and every function that would send a transfer, bootstrap a device or issue a group
+     * state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6).
+     */
+    CPB_EVENT_GROUP_CLOSED = 22,
     /**
      * The core can take more data packets of an outgoing transfer: after it was opened, and after
      * CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC).
@@ -1336,9 +1355,15 @@ typedef enum cpb_tool_event_kind {
      */
     CPB_TOOL_EVENT_ADMISSION_REQUEST = 3,
     /**
-     * The group closure is built and queued for transmission to all devices.
+     * The group closure approved in advance is queued for the host and for all devices.
      */
     CPB_TOOL_EVENT_GROUP_CLOSURE_READY = 4,
+    /**
+     * The tool needs the owner key updates from the epoch in the event up to the current one, to
+     * send them to a former host or with the group closure: the application gives them back with
+     * cpb_tool_give_owner_key_update, in order (format 11).
+     */
+    CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED = 6,
     /**
      * The owner key of the epoch in the event, which has ended, could not be erased from its
      * external store (CPB_STATUS_KEY_NOT_ERASED). The application tells the group owner (format
@@ -1780,7 +1805,7 @@ typedef struct cpb_core_state {
      */
     uint32_t group_state_number;
     /**
-     * The host number of the certified group state it holds.
+     * The host number of the group state certificate it holds.
      */
     uint32_t host_number;
     /**
@@ -1788,7 +1813,7 @@ typedef struct cpb_core_state {
      */
     uint32_t boot_count;
     /**
-     * Holds a certified group state in this session (goal 9).
+     * Holds a group state certificate in this session (goal 9).
      */
     bool ready;
     /**
@@ -1836,13 +1861,14 @@ typedef struct cpb_peer_state {
      */
     bool may_receive_from;
     /**
-     * The certified group state the core holds suspends it.
+     * The group state certificate the core holds suspends it.
      */
     bool suspended;
     /**
-     * The certified group state the core holds marks it as copied: held back while the mark stands.
+     * The group state certificate the core holds revokes its key: held back while the host keeps
+     * the revocation.
      */
-    bool marked_copied;
+    bool key_revoked;
     /**
      * The core checked evidence that its key is copied and deals with it no more.
      */
@@ -1999,8 +2025,8 @@ typedef struct cpb_event_device {
      */
     cpb_bytes display_name;
     /**
-     * For CPB_EVENT_SUSPENSION_CHANGED and CPB_EVENT_COPIED_MARK_CHANGED: whether it is now
-     * suspended, or marked.
+     * For CPB_EVENT_SUSPENSION_CHANGED and CPB_EVENT_KEY_REVOCATION_CHANGED: whether it is now
+     * suspended, or its key revoked.
      */
     bool suspended;
 } cpb_event_device;
@@ -2480,9 +2506,9 @@ cpb_status cpb_core_set_session_lifetime(cpb_core *core, uint32_t seconds);
 
 /**
  * Gives the core one part of a bus message that the transport delivered whole (format 12). A
- * message the application holds whole is one part with offset 0. A long one, such as a group
- * closure, may come in parts in order; the core reads it as a stream (format 13.3). Not thread-
- * safe: call it for one object from one thread at a time.
+ * message the application holds whole is one part with offset 0. A long one, such as a full group
+ * state or a HostLine, may come in parts in order; the core reads it as a stream (format 13.3). Not
+ * thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2747,8 +2773,8 @@ cpb_status cpb_core_forget_packets(
     uint32_t threshold);
 
 /**
- * Host: suspends another group member's outgoing transfers, certifies the group state anew and
- * sends it (goal 9). Not thread-safe: call it for one object from one thread at a time.
+ * Host: suspends another group member's outgoing transfers, issues a new group state certificate
+ * and sends it (goal 9). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2757,8 +2783,8 @@ cpb_status cpb_core_forget_packets(
 cpb_status cpb_core_suspend_member(cpb_core *core, uint64_t now, const cpb_key_reference *member);
 
 /**
- * Host: cancels a suspension, certifies the group state anew and sends it (goal 9). Not thread-
- * safe: call it for one object from one thread at a time.
+ * Host: cancels a suspension, issues a new group state certificate and sends it (goal 9). Not
+ * thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2770,9 +2796,9 @@ cpb_status cpb_core_cancel_suspension(
     const cpb_key_reference *member);
 
 /**
- * Host: certifies the group state it holds again, with the suspensions in force, under the next
- * host number, and sends it to the sessions it holds (format 6.7, 9.6). Not thread-safe: call it
- * for one object from one thread at a time.
+ * Host: issues a group state certificate again for the group state it holds, with the suspensions
+ * and key revocations in force, under the next host number, and sends it to the sessions it holds
+ * (format 6.7, 9.6). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2970,8 +2996,9 @@ cpb_status cpb_tool_add_entropy(cpb_tool *tool, const uint8_t *bytes, size_t len
 
 /**
  * As cpb_core_load_record, for the tool. Owner key updates (CPB_RECORD_TOOL_OWNER_KEY_UPDATE) are
- * not loaded at start; the application gives them only to build a group closure. Not thread-safe:
- * call it for one object from one thread at a time.
+ * not loaded at start; the application gives them only when the tool asks
+ * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED). Not thread-safe: call it for one object from one
+ * thread at a time.
  *
  * @param tool The tool.
  * @param record_kind The kind of the record.
@@ -3222,8 +3249,9 @@ cpb_status cpb_tool_draft_set_group_name(
  * record, and once the record is confirmed seals it to the session of the host, or of the device it
  * names as host of an alternate group state. When the group state names a host other than the host
  * of the group state before it, the tool also seals it, with the owner key updates from the former
- * host's epoch on, to the session of the former host (format 11). Not thread-safe: call it for one
- * object from one thread at a time.
+ * host's epoch on, to the session of the former host; it asks the application for those updates
+ * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) (format 11). Not thread-safe: call it for one object
+ * from one thread at a time.
  *
  * @param tool The tool.
  */
@@ -3245,32 +3273,28 @@ cpb_status cpb_tool_approve_draft(cpb_tool *tool);
 cpb_status cpb_tool_update_owner_key(cpb_tool *tool);
 
 /**
- * Begins to build the group closure of the current epoch from the approval signed in advance with
- * the next owner key. The application then gives every owner key update from epoch 0 in order with
- * cpb_tool_add_closure_link. Not thread-safe: call it for one object from one thread at a time.
+ * Closes the group: queues the group closure of the current epoch, approved in advance with the
+ * next owner key, for the host and for all devices; anyone may deliver it (goal 10, format 6.6).
+ * The tool also asks for the owner key updates from epoch 0
+ * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) and queues them for all devices with it, so that group
+ * members of earlier epochs can pass the epochs they missed. Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param tool The tool.
  */
-cpb_status cpb_tool_begin_group_closure(cpb_tool *tool);
+cpb_status cpb_tool_close_group(cpb_tool *tool);
 
 /**
- * Gives the next owner key update for the group closure, as the record the tool asked to store. The
- * tool checks it against its own hash and its signatures. Not thread-safe: call it for one object
- * from one thread at a time.
+ * Gives back one owner key update the tool asked for, as the record it asked to store, in the order
+ * of the epochs. The tool checks it against its own hash of the list and queues it for the former
+ * host or with the group closure (format 11). Not thread-safe: call it for one object from one
+ * thread at a time.
  *
  * @param tool The tool.
  * @param bytes The record.
  * @param length Its length.
  */
-cpb_status cpb_tool_add_closure_link(cpb_tool *tool, const uint8_t *bytes, size_t length);
-
-/**
- * Ends the group closure and queues it for transmission to all devices; anyone may deliver it (goal
- * 10). Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
- */
-cpb_status cpb_tool_finish_group_closure(cpb_tool *tool);
+cpb_status cpb_tool_give_owner_key_update(cpb_tool *tool, const uint8_t *bytes, size_t length);
 
 /**
  * Asks the host for the admission requests it holds, with an owner request authorization bound to

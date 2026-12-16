@@ -10,30 +10,16 @@
 # The step with the condition turned round and X denied never fires in a state where the proved properties hold.
 owner_decide__u_host witness 1
 bind__u_bound witness 1
-learn__u_has_l witness 1
 take_cstate__u_has_l witness 4
+take_state__u_next_t witness 76
+take_state__u_threshold_t witness 77
+take_state__u_held_l witness 32
 restart__u_next_t witness 13
-learn_host__u_next_t witness 14
-learn__u_next_t witness 15
 take_announce__u_threshold_t witness 18
-learn_host__u_threshold_t witness 21
-host_lost__u_next_t witness 76
-host_lost__u_threshold_t witness 77
-learn__u_threshold_t witness 22
 host_trim__u_hlow witness 61
 forget_t__u_seen memory
 forget_q__u_seen memory
 restart__u_seen memory
 take_announce__u_seen memory
-learn__u_seen memory
-learn_host__u_seen memory
-host_lost__u_seen memory
-take_closure__u_seen memory
+take_state__u_seen memory
 restart__u_threshold_t memory
-take_closure__u_threshold_t memory
-take_closure__u_next_t memory
-take_closure__u_held_l memory
-learn_host__u_held_l memory
-host_lost__u_held_l memory
-take_closure__g1 again false
-take_removed__g2 again false

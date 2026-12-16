@@ -7,47 +7,40 @@
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   announce
   take_announce
   recv_setup
   assert exists K, L. acc_setup(K, L)
 }
-# a device that is not the host of a group state takes that state with no state packet of its host
+# a device that is not the host of a group state takes that state with no certificate packet of its host
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   take_announce
-  learn
+  take_state
+  take_cstate
   assert exists D. known(D) != zero & !host(known(D), D)
 }
-# a device learns of an owner key update with no state packet of a host: it has the record and a group state
-#   of the next epoch, both approved by the owner keys
+# a new device, bootstrapped before any group state names it, takes a group state that does not name it as its removal
 unsat trace {
   owner_decide
   bind
-  bind
-  learn_host
-  owner_update
+  take_state
+  bootstrap
   owner_decide
-  learn_host
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  learn
-  assert exists D, W1, W2. moved(D, W1, W2) & !host(known(D), D)
+  take_state
+  assert exists D, E. rm_by(D, E) & known(D) = zero
 }
 # the host suspends itself
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   host_suspend
   assert exists E, H. susp(E, H) & host(E, H)
 }
@@ -55,7 +48,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   host_suspend
   assert exists E, R. susp(E, R) & !member(E, R)
 }
@@ -63,7 +56,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   host_suspend
   assert exists E, R. susp(E, R) & ltop(E) = zero_l
 }
@@ -71,7 +64,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   host_suspend
   compromise
   adv_send_setup
@@ -80,18 +73,19 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & host(k_gstate(K), k_to(K)) & susp(k_gstate(K), k_from(K))
 }
-# a member holds a certified group state that suspends a sender and still accepts a setup packet of that sender
+# a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_suspend
   host_send_state
   take_cstate
@@ -102,36 +96,38 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_to(K)) & !host(k_gstate(K), k_to(K)) & has_l(k_to(K)) & l_susp(the_l(k_to(K)), k_from(K))
 }
-# a member that holds a certified group state that suspends it opens a transfer
+# a member that holds a group state certificate that suspends it opens a transfer
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_suspend
   host_send_state
   take_cstate
   setup
   assert exists K, L. sent_setup(K, L) & !host(k_gstate(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
 }
-# a member that holds a certified group state that suspends it sends data in a transfer it opened before
+# a member that holds a group state certificate that suspends it sends data in a transfer it opened before
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   host_suspend
   host_send_state
@@ -139,37 +135,39 @@ unsat trace {
   send
   assert exists K, Q. sent_d(K, Q) & !host(k_gstate(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
 }
-# a member holds a certified group state of the honest host that suspends the host or a device outside the
+# a member holds a group state certificate of the honest host that suspends the host or a device outside the
 #   group
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_suspend
   host_send_state
   take_cstate
   assert exists D, R. has_l(D) & !bad(D) & l_honest(the_l(D)) & l_susp(the_l(D), R) & (!member(known(D), R) | host(known(D), R))
 }
-# after a restart a member accepts a setup packet of a device that is not the host before it holds a certified
-#   state
+# after a restart a member accepts a setup packet of a device that is not the host before it holds a group state
+#   certificate
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   restart
   compromise
   adv_send_setup
@@ -178,18 +176,19 @@ unsat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & gone(k_to(K), S) & !has_l(k_to(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# after a restart a member opens a transfer before it holds a certified group state
+# after a restart a member opens a transfer before it holds a group state certificate
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   restart
   setup
   assert exists K, L, S. sent_setup(K, L) & gone(k_from(K), S) & k_ss(K) = boot(k_from(K)) & !host(k_gstate(K), k_from(K))
@@ -198,7 +197,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_send_setup
@@ -212,7 +211,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -226,7 +225,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -242,7 +241,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -259,13 +258,14 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   restart
@@ -278,7 +278,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   setup
   send
   send
@@ -289,13 +289,14 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   send
@@ -307,13 +308,14 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   recv_setup
   send
@@ -326,13 +328,14 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   restart
   announce
@@ -344,7 +347,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -360,19 +363,20 @@ unsat trace {
   owner_decide
   assert exists D, E. is_top(E) & (host(E, D) | member(E, D))
 }
-# a device took the announcement of a newer session of the host and still accepts a state packet made in the
+# a device took the announcement of a newer session of the host and still accepts a certificate packet made in the
 #   session the host ended
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   restart
   announce
   host_send_state
@@ -382,16 +386,17 @@ unsat trace {
   take_cstate
   assert exists D, H, S, X. has_l(D) & !bad(D) & gone(D, S) & host(known(D), H) & gone(H, X) & peer(D, H, boot(H))
 }
-# a device accepts a state packet of the host and holds no session of the host
+# a device accepts a certificate packet of the host and holds no session of the host
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D. has_l(D)
 }
 # a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the
@@ -400,13 +405,14 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   take_announce
   setup
   restart
@@ -419,7 +425,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   restart
   announce
   take_announce
@@ -432,21 +438,21 @@ unsat trace {
   take_announce
   assert exists D, S. peer(D, D, S)
 }
-# the host makes a state packet for itself
+# the host makes a certificate packet for itself
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   announce
   host_certify
   host_send_state
   assert exists H, N, M, B. host(l_gstate(B), H) & hstate_packet(H, N, M, B)
 }
-# an uncaptured host answers a session with a certified group state that is not its last
+# an uncaptured host answers a session with a group state certificate that is not its last
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   announce
   host_certify
   host_certify
@@ -457,23 +463,24 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   host_certify
   host_certify
   assert exists B1, B2. B1 != B2 & l_honest(B1) & l_honest(B2) & l_gstate(B1) = l_gstate(B2) & l_num(B1) = l_num(B2)
 }
-# after a restart a member takes a certified group state numbered below the last one it took in its group state
+# after a restart a member takes a group state certificate numbered below the last one it took in its group state
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_certify
   host_send_state
   take_cstate
@@ -485,20 +492,21 @@ unsat trace {
   take_cstate
   assert exists D, V. ever_l(D, V) & !le_l(V, held_l(D)) & !bad(D)
 }
-# a member holds a certified group state for a group state other than the one it holds
+# a member holds a group state certificate for a group state other than the one it holds
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_decide
-  learn_host
+  take_state
   host_certify
   host_send_state
   take_cstate
@@ -508,33 +516,33 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   owner_close
-  take_closure
+  take_state
   assert exists D, W. left(D, W) & closed_at(known(D)) & g_epoch(known(D)) = W
 }
 # a device that took the closure of its epoch takes a group state of a later epoch, also after a restart
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   restart
   owner_update
   owner_decide
-  learn_host
+  take_state
   assert exists D, W1, W2. moved(D, W1, W2) & ended(D)
 }
 # a device moves to a later epoch with no owner key update record
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   assert exists D, W1, W2. moved(D, W1, W2)
 }
 # a device moves by a record that names another suite than the group's
@@ -542,7 +550,7 @@ unsat trace {
   owner_update
   owner_decide
   bind
-  learn_host
+  take_state
   assert exists D, W1, W2. moved(D, W1, W2) & upd_suite(W1) != g_suite
 }
 # a device passes an epoch without the record of that epoch
@@ -550,7 +558,7 @@ unsat trace {
   owner_update
   owner_decide
   bind
-  learn_host
+  take_state
   assert exists D, W1, W2, W. moved(D, W1, W2) & le_e(W1, W) & W != W1 & W != W2 & le_e(W, W2)
 }
 # a device moves to an epoch that is not above its own
@@ -558,17 +566,17 @@ unsat trace {
   owner_update
   owner_decide
   bind
-  learn_host
+  take_state
   assert exists D, W. left(D, W) & le_e(oepoch(D), W)
 }
 # an uncaptured device opens a transfer for a group state of a later epoch in a session it drew in the earlier epoch
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   setup
   assert exists K, L. sent_setup(K, L) & s_epoch(k_from(K), k_ss(K)) != g_epoch(k_gstate(K))
@@ -577,10 +585,10 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   setup
   assert exists K, L. sent_setup(K, L) & pending(k_from(K))
 }
@@ -588,14 +596,14 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   take_announce
   adv_send_setup
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   take_announce
   recv_setup
@@ -607,61 +615,67 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_update
   owner_decide
-  learn_host
+  take_state
   compromise
   adv_send_setup
   recv_setup
   assert exists K, L. acc_setup(K, L) & !sent_setup(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K)) & !bad(k_to(K))
 }
-# a host moves and is captured before it starts a new session; a state packet it did not make in the session it
+# a host moves and is captured before it starts a new session; a certificate packet it did not make in the session it
 #   was in is taken
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_update
   owner_decide
-  learn_host
+  take_state
   compromise
   adv_certify
   adv_send_state
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & pending(H) & peer(D, H, boot(H)) & !hstate_packet(D, boot(D), boot(H), the_l(D))
 }
-# a device that took the group closure of its group announces its session, also after a restart
+# a device that took the group closure of its group, other than the host of the state it held, announces its session,
+#   also after a restart
 unsat trace {
   owner_decide
   bind
-  learn_host
+  bind
+  take_state
+  take_state
   owner_close
-  take_closure
+  take_state
+  take_state
   restart
   announce
-  assert exists D. closed_at(known(D)) & !bad(D) & announced(D, boot(D))
+  assert exists D. closed_at(known(D)) & !closing(D) & !bad(D) & announced(D, boot(D))
 }
 # a device that took the group closure of its group takes the announcement of a session of another device, also after a restart
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   restart
   announce
   take_announce
@@ -672,13 +686,14 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   bootstrap
   assert exists D, H, E. bootstrapped(D, H, E) & !host(E, H)
 }
@@ -686,9 +701,9 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   restart
   bootstrap
   assert exists D, H, E. bootstrapped(D, H, E) & closed_at(E)
@@ -697,10 +712,10 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_update
   owner_decide
-  learn_host
+  take_state
   restart
   bootstrap
   assert exists D, H, E, W. bootstrapped(D, H, E) & left(H, W) & oepoch(D) = W
@@ -710,9 +725,9 @@ unsat trace {
   owner_decide
   owner_decide
   bind
-  learn_host
+  take_state
   bootstrap
-  learn_host
+  take_state
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & !le_g(E, known(D))
 }
 # a device that holds evidence that the key of a device is copied takes an announcement of that device
@@ -731,7 +746,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   take_announce
@@ -745,7 +760,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -753,11 +768,11 @@ unsat trace {
   assert exists K, L. sent_setup(K, L) & copied(k_from(K), k_to(K))
 }
 # the host holds evidence that the key of a device is copied and answers a session of that device with a
-#   state packet
+#   certificate packet
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   adv_evidence
@@ -777,7 +792,8 @@ unsat trace {
   adv_evidence
   adv_certify
   adv_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D, F. copied(D, F) & !bad(F)
 }
 # the adversary holds a device; a setup packet that an uncaptured device never sent is accepted by another
@@ -785,7 +801,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -814,7 +830,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -825,7 +841,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   take_announce
@@ -835,11 +851,11 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & copied(k_to(K), k_to(K))
 }
-# the host holds evidence that its own key is copied and answers a session with a state packet
+# the host holds evidence that its own key is copied and answers a session with a certificate packet
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   adv_announce
   compromise
   adv_evidence
@@ -854,49 +870,53 @@ unsat trace {
   compromise
   adv_evidence
   take_evidence
-  learn_host
+  take_state
   assert exists D. copied(D, D) & known(D) != zero
 }
-# a device that took the group closure of its group takes evidence that a key is copied, also after a restart
+# a device that took the group closure of its group, other than the host of the state it held, takes evidence that a
+#   key is copied, also after a restart
 unsat trace {
   owner_decide
   bind
-  learn_host
+  bind
+  take_state
+  take_state
   owner_close
-  take_closure
+  take_state
+  take_state
   restart
   compromise
   adv_evidence
   take_evidence
-  assert exists D, F. copied(D, F) & closed_at(known(D))
+  assert exists D, F. copied(D, F) & closed_at(known(D)) & !closing(D)
 }
 # a device that took the closure of its epoch takes the group closure of a later epoch, also after a restart
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   restart
   owner_update
   owner_close
-  take_closure
+  take_state
   assert exists D, W1, W2. ended(D) & moved(D, W1, W2)
 }
 # a device takes the group closure of a later epoch with no owner key update record
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   assert exists D, W. closed_at(known(D)) & left(D, W)
 }
 # a device whose session ran out opens a transfer before it starts a new session
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   expire
   setup
   assert exists K, L. sent_setup(K, L) & pending(k_from(K))
@@ -907,13 +927,14 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   expire
   compromise
   adv_send_setup
@@ -924,7 +945,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   take_evidence
@@ -935,7 +956,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   announce
   take_announce
   compromise
@@ -952,11 +973,11 @@ unsat trace {
   bind
   assert exists D. copied(D, D) & bound(D)
 }
-# the adversary holds a device other than the host and signs a certified group state with the key of the host
+# the adversary holds a device other than the host and signs a group state certificate with the key of the host
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_certify
   assert exists B, H. l_legit(B) & host(l_gstate(B), H) & !bad(H)
@@ -965,42 +986,41 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_decide
-  take_removed
+  take_state
   restart
   host_certify
   assert exists H, E, B. rm_by(H, E) & l_honest(B) & host(l_gstate(B), H)
 }
-# a device takes from its host a newer group state that does not name it and goes on: it announces its session
+# a device takes a newer group state that does not name it and goes on: it announces its session after a restart
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_decide
-  learn_host
-  host_certify
-  host_send_state
-  learn
+  take_state
+  take_state
   restart
   announce
-  assert exists D, E, X. rm_learned(D, E) & gone(D, X) & X != boot(D) & announced(D, boot(D))
+  assert exists D, E, X. rm_by(D, E) & gone(D, X) & X != boot(D) & announced(D, boot(D))
 }
 # a new device, bootstrapped into a group state, takes a removal notice of an earlier one
 unsat trace {
   owner_decide
   owner_decide
   bind
-  learn_host
+  take_state
   bootstrap
-  take_removed
+  take_state
   assert exists D, E. rm_by(D, E) & !le_g(shown(D), E)
 }
 # a device takes the group closure as a removal notice
@@ -1008,35 +1028,36 @@ unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   owner_close
-  take_removed
+  take_state
   assert exists D, E. rm_by(D, E) & closed_at(E)
 }
 # a device that took the group closure of its epoch takes, after a restart, a removal notice of a later epoch
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_close
-  take_closure
+  take_state
   restart
   owner_update
   owner_decide
-  take_removed
+  take_state
   assert exists D, E. ended(D) & rm_by(D, E)
 }
 # the host takes evidence that the key of a device outside its group state is copied
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -1046,7 +1067,7 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -1056,19 +1077,26 @@ unsat trace {
   host_send_evidence
   assert exists D, H, E, F. hev_sent(D, H, E, F) & (D = H | copied(H, D))
 }
-# the host sends a removal notice to a device of whose key it holds evidence that it is copied
+# after a restart a device takes another group state certificate under the number it accepted in its group state
 unsat trace {
   owner_decide
   bind
-  learn_host
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_state
+  take_cstate
   compromise
-  adv_evidence
-  host_evidence
-  owner_decide
-  learn_host
-  adv_announce
-  host_removed
-  assert exists D, N, H, E, E2. hrm_sent(D, N, H, E, E2) & copied(H, D)
+  adv_certify
+  restart
+  take_announce
+  adv_send_state
+  take_cstate
+  assert exists D, X1, X2, M1, M2, B1, B2. acc_state(D, X1, M1, B1) & acc_state(D, X2, M2, B2) & B1 != B2 & l_gstate(B1) = l_gstate(B2) & l_num(B1) = l_num(B2)
 }
 # a device bound to the group keeps owner key update records from an epoch before its own
 unsat trace {
@@ -1076,12 +1104,12 @@ unsat trace {
   bind
   assert exists D. bound(D) & hlow(D) != oepoch(D)
 }
-# a member sends to a device that the certified group state it holds marks as copied
+# a member sends to a device whose key the group state certificate it holds revokes
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -1089,16 +1117,17 @@ unsat trace {
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   setup
   assert exists K, L. sent_setup(K, L) & has_l(k_from(K)) & l_copied(the_l(k_from(K)), k_to(K))
 }
-# a member takes the announcement of a device that the certified group state it holds marks as copied
+# a member takes the announcement of a device whose key the group state certificate it holds revokes
 unsat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   compromise
   adv_evidence
   host_evidence
@@ -1106,7 +1135,8 @@ unsat trace {
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   adv_announce
   take_announce
   assert exists D, F, S. has_l(D) & l_copied(the_l(D), F) & peer(D, F, S) & !copied(D, F)
@@ -1115,21 +1145,85 @@ unsat trace {
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_decide
-  host_lost
+  take_state
   restart
   host_certify
-  assert exists H, E, B. lost(H, E) & l_honest(B) & host(l_gstate(B), H)
+  assert exists H, B. l_honest(B) & host(l_gstate(B), H) & !host(known(H), H)
 }
 # the former host, removed by a newer group state that names another host, bootstraps a new device after a restart
 unsat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   owner_decide
-  host_lost
+  take_state
   restart
   bootstrap
   assert exists D, H, E, E2. bootstrapped(D, H, E) & rm_by(H, E2)
+}
+# the host sends a certificate packet to a device its group state does not name
+unsat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  host_send_state
+  assert exists D, X, M, B. hstate_packet(D, X, M, B) & !member(l_gstate(B), D)
+}
+# a member takes a newer group state and opens a transfer before it takes the group state certificate of its host
+unsat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_state
+  take_cstate
+  owner_decide
+  take_state
+  take_state
+  setup
+  assert exists K, L. sent_setup(K, L) & !host(k_gstate(K), k_from(K)) & !has_l(k_from(K)) & !bad(k_from(K))
+}
+# a device takes the group state certificate of a host of whose key it holds evidence that it is copied
+unsat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  take_state
+  compromise
+  adv_evidence
+  take_evidence
+  host_send_state
+  take_cstate
+  assert exists D, H. has_l(D) & host(known(D), H) & copied(D, H)
+}
+# the host that took the group closure of its group takes evidence that the key of another device is copied, also
+#   after a restart
+unsat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  take_state
+  owner_close
+  take_state
+  restart
+  compromise
+  adv_evidence
+  take_evidence
+  assert exists D, F. copied(D, F) & closing(D) & F != D
 }

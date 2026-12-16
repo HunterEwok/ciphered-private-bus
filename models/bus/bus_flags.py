@@ -2,20 +2,27 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 HunterEwok
 
-"""The four stop flags in every step of a device, written by this script and not by hand.
+"""The three stop flags in every step of a device, written by this script and not by hand, and the stop guards.
 
-Four properties say "this flag is never raised": `waits_for_session` (`acted`), `stops_on_own_copy` (`own_used`),
-`closed_is_silent` (`spoke`) and `no_update_is_silent` (`after_no_update`). Each says nothing about a step that does
-not raise its flag. So every step of a device raises all four, for every device that takes the step:
+Three properties say "this flag is never raised": `waits_for_session` (`acted`), `stopped_is_silent` (`stop_used`)
+and `closing_host_only_brings` (`close_used`). Each says nothing about a step that does not raise its flag. So every
+step of a device raises the first two, for every device that takes the step:
 
   (new(acted(D)) <-> acted(D) | D = x & pending(x))
-  (new(own_used(D)) <-> own_used(D) | D = x & copied(x, x))
-  (new(spoke(D)) <-> spoke(D) | D = x & closed_at(known(x)))
-  (new(after_no_update(D)) <-> after_no_update(D) | D = x & no_update(x))
+  (new(stop_used(D)) <-> stop_used(D) | D = x & stopped(x))
 
-A step that must stop on the condition holds the condition as a guard; where it holds none, the proof has to show that
-the condition never holds when the step is taken. Nothing is left out by a list of steps that "cannot" meet the
-condition: a step may be exempt from a flag only by a line of EXEMPT that names the proved property that allows it.
+and every step of a device that is not in the table BRINGING of bus_axioms.py raises the third:
+
+  (new(close_used(D)) <-> close_used(D) | D = x & closing(x))
+
+A device that has stopped (`stopped`: evidence that its own key is copied, removed, an update unavailable packet
+taken, or the group closure held) takes no step of the bus again, so every step of a device holds the guard
+`!stopped(x)` for every device that takes it; the script checks that it is there. The host that took the group
+closure of its group (`closing`) brings members that fell behind and does nothing else: every step of a device that
+is not in BRINGING holds the guard `!closing(x)` as well, and a step in BRINGING holds neither that guard nor the flag. Whether a step holds `!pending(x)`
+is the step's own: where it holds none, the proof has to show that the device never takes it while it has to start a
+session. Nothing is left out by a list of steps that "cannot" meet the condition: a step may be exempt from a flag
+only by a line of EXEMPT that names the proved property that allows it.
 
 Every parameter of sort `dev` of a step of a device is named either as a device that takes the step (ACTORS) or as
 a device the step only speaks of (PASSIVE), so a new step or a new parameter is an error until it is classified.
@@ -26,22 +33,23 @@ usage: python3 bus_flags.py [--write] [model]   (default bus.pyv; without --writ
 script would write it, byte for byte)"""
 import re, sys
 
-FLAGS = (('acted', 'pending({x})'), ('own_used', 'copied({x}, {x})'), ('spoke', 'closed_at(known({x}))'),
-         ('after_no_update', 'no_update({x})'))
-PROPERTY = {'acted': 'waits_for_session', 'own_used': 'stops_on_own_copy', 'spoke': 'closed_is_silent',
-            'after_no_update': 'no_update_is_silent'}
-ACTORS = {'bind': ['d'], 'bootstrap': ['h', 'd'], 'learn': ['d'], 'learn_host': ['h'], 'take_closure': ['d'],
+FLAGS = (('acted', 'pending({x})'), ('stop_used', 'stopped({x})'), ('close_used', 'closing({x})'))
+PROPERTY = {'acted': 'waits_for_session', 'stop_used': 'stopped_is_silent', 'close_used': 'closing_host_only_brings'}
+GUARD = '!stopped({x})'
+# the host that took the group closure of its group takes only the steps of the table BRINGING of bus_axioms.py:
+# every other step of a device holds this guard and raises close_used; those steps hold neither
+CLOSE_GUARD = '!closing({x})'
+ACTORS = {'bind': ['d'], 'bootstrap': ['h', 'd'], 'take_state': ['d'],
           'announce': ['d'], 'take_announce': ['d'], 'answer': ['m'], 'take_own': ['d'], 'take_evidence': ['d'],
           'host_evidence': ['h'], 'host_send_evidence': ['h'], 'host_suspend': ['h'], 'host_cancel': ['h'],
           'host_certify': ['h'], 'host_send_state': ['h'], 'take_cstate': ['d'], 'host_trim': ['h'],
-          'host_unavailable': ['h'], 'take_unavailable': ['d'], 'host_removed': ['h'], 'take_removed': ['d'],
-          'host_lost': ['h'], 'setup': ['k_from(k)'], 'send': ['k_from(k)'], 'recv_setup': ['k_to(k)'],
-          'recv_d': ['k_to(k)'], 'forget_t': ['d'], 'forget_q': ['k_to(k)']}
+          'host_unavailable': ['h'], 'take_unavailable': ['d'], 'setup': ['k_from(k)'], 'send': ['k_from(k)'],
+          'recv_setup': ['k_to(k)'], 'recv_d': ['k_to(k)'], 'forget_t': ['d'], 'forget_q': ['k_to(k)']}
 # devices a step of a device speaks of without taking the step: the sender of an announcement, the device whose key
-# is copied, the member a host suspends or answers, the device a removal notice or an update unavailable packet goes to
+# is copied, the member a host suspends or answers, the device an update unavailable packet goes to
 PASSIVE = {'take_announce': ['f'], 'answer': ['f'], 'take_evidence': ['f'], 'host_evidence': ['f'],
            'host_send_evidence': ['d', 'f'], 'host_suspend': ['r'], 'host_cancel': ['r'], 'host_send_state': ['d'],
-           'host_unavailable': ['d'], 'take_unavailable': ['h'], 'host_removed': ['d'], 'forget_t': ['f']}
+           'host_unavailable': ['d'], 'take_unavailable': ['h'], 'forget_t': ['f']}
 NO_ACTOR = ['owner_decide', 'owner_close', 'owner_update', 'adv_steal', 'adv_update', 'adv_close',
             'adv_update_current', 'adv_close_current', 'restart', 'expire', 'adv_announce', 'adv_evidence',
             'adv_certify', 'adv_send_state', 'adv_unavailable', 'adv_send_setup', 'adv_send_d', 'adv_send_dl',
@@ -62,8 +70,12 @@ def is_flag(c, cell):
 
 def rewrite(src):
     """The model with the flag lines of every step of a device as this script writes them, and a list of errors."""
+    import bus_axioms
+    bringing = set(bus_axioms.BRINGING)
     errors, out, last = [], [], 0
     steps = [m.group(1) for m in STEP.finditer(src)]
+    for s in sorted(bringing - set(ACTORS)):
+        errors.append('step %s of the host after the group closure is no step of a device' % s)
     for s in sorted(set(steps) ^ (set(ACTORS) | set(NO_ACTOR))):
         errors.append('step %s is %s' % (s, 'not classified in ACTORS or NO_ACTOR' if s in steps else 'not in the model'))
     for s in sorted(set(ACTORS) & set(NO_ACTOR)):
@@ -92,7 +104,18 @@ def rewrite(src):
         for x in sorted(set(named) - set(devs)):
             errors.append('step %s: %s is named but is no parameter of sort dev' % (name, x))
         ms = [x.strip() for x in mods.split(',')]
+        for x in ACTORS[name]:
+            if (name, 'stop_used') not in EXEMPT and GUARD.format(x=x) not in cs:
+                errors.append('step %s: no guard %s' % (name, GUARD.format(x=x)))
+            if name in bringing and CLOSE_GUARD.format(x=x) in cs:
+                errors.append('step %s is a step of the host after the group closure and holds %s' % (name, CLOSE_GUARD.format(x=x)))
+            if name not in bringing and CLOSE_GUARD.format(x=x) not in cs:
+                errors.append('step %s: no guard %s' % (name, CLOSE_GUARD.format(x=x)))
         for cell, cond in FLAGS:
+            if cell == 'close_used' and name in bringing:
+                if any(is_flag(c, cell) for c in cs):
+                    errors.append('step %s is a step of the host after the group closure and raises %s' % (name, cell))
+                continue
             if (name, cell) in EXEMPT:
                 if any(is_flag(c, cell) for c in cs):
                     errors.append('step %s is exempt from %s and raises it' % (name, cell))
@@ -133,7 +156,7 @@ def main(argv):
         sys.stdout.writelines(difflib.unified_diff(src.splitlines(True), new.splitlines(True), path, path + ' (as written)'))
         print('bus_flags: the flag lines of %s differ from what the script writes; run with --write' % path)
         return 1
-    print('bus_flags: every step of a device raises the four flags for every device that takes it')
+    print('bus_flags: every step of a device raises the stop flags and holds the stop guards for every device that takes it')
     return 0
 
 

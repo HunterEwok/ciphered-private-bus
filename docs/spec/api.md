@@ -84,7 +84,7 @@ here.
 ### 1.2. Terminology
 
 The terms of the bus are used as the Glossary [GLOSSARY] defines them, and the terms of the message
-format (key reference, group state line, certified group state, host number, copied key evidence,
+format (key reference, group state line, group state certificate, host number, copied key evidence,
 bootstrapping code, admission request) as the Message Format [FORMAT] defines them. This document
 adds the following terms.
 
@@ -247,8 +247,8 @@ application.
 A message or record longer than `max_message_part` is lent in parts, each with the offset of its
 first byte and the length of the whole; the parts come in order. In the other direction, the
 application may give a long message or record in parts in order. So neither side ever needs a
-large message whole in memory: a group closure that carries every owner key update of the group
-([FORMAT], Section 13.3) passes through a small device as a stream.
+large message whole in memory: a HostLine or a group state update packet that carries owner key
+updates ([FORMAT], Sections 7.4 and 13.3) passes through a small device as a stream.
 
 ### 2.7. Builds and Platforms
 
@@ -294,11 +294,15 @@ breaks the rule that a record is stored before what depends on it is sent (Secti
 ### 3.3. Stop
 
 A core stops taking steps in its group when it holds evidence that its own key is copied, when the
-host reports that it cannot bring the device to the current epoch, when it holds the group closure,
-or when its boot count can grow no more ([GOALS], goals 8 and 10; [FORMAT], Sections 9.8 and 13.2).
+host reports that it cannot bring the device to the current epoch, when the group owner has removed
+it (Section 7.4), when it takes the group closure as a group member, or when its boot count can grow
+no more ([GOALS], goals 2, 8 and 10; [FORMAT], Sections 9.8 and 13.2).
 It then reports `CPB_EVENT_STOPPED` with the reason, every command gives `CPB_STATUS_STOPPED`, and
 the role in the state snapshot is `CPB_ROLE_STOPPED`. To take part in a group again the device is
 bootstrapped as a new device with a new device key, in a new core.
+
+The host of the group state does not stop when it takes the group closure: from then on it only
+brings group members that fell behind (Section 7.1).
 
 ## 4. Inputs
 
@@ -334,7 +338,7 @@ test that gives the same times gets the same outputs.
 | Reading | `cpb_core_get_state`, `cpb_core_get_peer`, `cpb_core_get_peer_address` (Section 5.3) |
 
 A command that the group state does not permit gives `CPB_STATUS_NOT_PERMITTED`; one that the
-device may not make before it holds a certified group state in this session gives
+device may not make before it holds the group state certificate in this session gives
 `CPB_STATUS_NOT_READY`; one while the host suspends the device gives `CPB_STATUS_SUSPENDED`
 ([GOALS], goals 7 and 9).
 
@@ -360,8 +364,9 @@ record whole and atomically, replacing the record of the same kind and index, an
 
 The core sends nothing that depends on a record before the application confirms it ([GOALS],
 assumptions 4 to 6). The boot count is stored before the session is announced; a group state, a
-certified group state, the evidence of a copied key, the report that an update is unavailable and
-a removal notice are stored before the core acts on them or passes them on, and the count of failed
+group state certificate, the evidence of a copied key, the report that an update is unavailable,
+the removal of the device and the group closure are stored before the core acts on them or passes
+them on, and the count of failed
 attempts with a short bootstrapping code before each attempt (Section 7.3). After a failed write, or a restart before the
 confirmation, the application gives back the record it holds, old or new; both are whole, and the
 core continues from either without sending anything twice under one number. A failed write of the
@@ -411,13 +416,13 @@ and every event carries the `state_version` after it. An application that shows 
 the snapshot once, then applies the events; an event with a version above the one it holds plus one
 means it missed one, and it reads the snapshot again. The events are listed in Appendix A.2.
 
-Two things keep a group member away from another device ([GOALS], goal 8). The certified group
-state may mark the device as copied (`marked_copied` of `cpb_peer_state`): while it does, the core
-neither sends to that device nor takes from it, ends its transfers with
-`CPB_TRANSFER_END_PEER_MARKED_COPIED` and returns `CPB_STATUS_PEER_HELD_BACK`, and the hold lasts
-only as long as the host keeps the mark, as a suspension does; `CPB_EVENT_COPIED_MARK_CHANGED` reports
-each change. Evidence that the core has received and checked itself, about the key of a device whose
-line it holds, refuses that device for good (`key_copied`, `CPB_STATUS_PEER_KEY_COPIED`). The core
+Two things keep a group member away from another device ([GOALS], goal 8). The group state
+certificate may revoke the key of the device (`key_revoked` of `cpb_peer_state`): while it does, the
+core neither sends to that device nor takes from it, ends its transfers with
+`CPB_TRANSFER_END_PEER_KEY_REVOKED` and returns `CPB_STATUS_PEER_KEY_REVOKED`, and this lasts only
+as long as the host keeps the key revocation, as a suspension does;
+`CPB_EVENT_KEY_REVOCATION_CHANGED` reports each change. Evidence that the core has received and
+checked itself, about the key of a device whose line it holds, refuses that device for good (`key_copied`, `CPB_STATUS_PEER_KEY_COPIED`). The core
 takes evidence only about a key whose line it holds, from the device itself or in an evidence packet
 of the host, reports it with `CPB_EVENT_COPIED_KEY_EVIDENCE`, passes it to the host and from then on
 keeps only a reference to the key ([FORMAT], Sections 7.3 and 9.14).
@@ -516,22 +521,31 @@ of the interface.
 ### 7.1. The Host
 
 A core is the host when the group state it holds names its device as host; the same core then also
-certifies group states, suspends group members, serves owner key updates and holds admission
-requests ([FORMAT], Sections 6.7, 8.5, 9.6 and 13.3). The host functions are
+issues group state certificates, suspends group members, revokes copied keys, serves owner key
+updates and holds admission requests ([FORMAT], Sections 6.7, 8.5, 9.6 and 13.3). The host functions are
 `cpb_core_suspend_member`, `cpb_core_cancel_suspension` and `cpb_core_certify_group_state`; on
 another core they give `CPB_STATUS_NOT_HOST`. A core whose limits cannot hold the group it is named
-to host reports `CPB_EVENT_HOST_NEEDS_MEMORY` and does not certify that group state. A group member
-accepts a group state only if the host of that group state certified it ([GOALS], goal 2), so no
-group member takes it, and the group stays on the earlier group state, as while a host is
-unavailable ([GOALS], goal 5).
+to host reports `CPB_EVENT_HOST_NEEDS_MEMORY` and issues no group state certificate for that group
+state. A group member that takes that group state begins an exchange with devices other than the
+host only once it holds the group state certificate from the host ([GOALS], goal 9), so the group
+waits, as while a host is unavailable ([GOALS], goal 5).
 
 When the group owner names another host, the tool sends the new group state to the former host too
 ([FORMAT], Section 11). The core takes it as a group member takes a newer group state, and stops
 being the host at once, as D-Bus tells a connection with `NameLost` that it no longer owns a name: it
-reports `CPB_EVENT_HOST_LOST`, deletes its host records, bootstraps no device, certifies and sends no
-group state, and answers every later request of the tool with an empty list. If the group state
+reports `CPB_EVENT_HOST_LOST`, deletes its host records, bootstraps no device, issues no group state
+certificate, and answers every later request of the tool with an empty list. If the group state
 names the device, it goes on as a group member, in the epoch it reached; if not, it stops as a
 removed device (Section 7.4).
+
+When the host takes the group closure of the group state it hosts, it does not stop ([GOALS],
+goal 10; [FORMAT], Section 6.6). It stores `CPB_RECORD_GROUP_CLOSURE`, reports
+`CPB_EVENT_GROUP_CLOSED`, and its role in the state snapshot becomes `CPB_ROLE_HOST_AFTER_CLOSURE`.
+From then on, also after a restart, it only brings group members that fell behind to the epoch of
+the group closure and gives them the group closure. It takes no group state, HostLine or packet
+(`CPB_CHECK_GROUP_CLOSED`), and a function that would send a transfer, bootstrap a device or issue a
+group state certificate returns `CPB_STATUS_GROUP_CLOSED`. It stops only as any device does, when it
+holds evidence that its own key is copied (Section 3.3).
 
 The host answers an owner request only in the epoch it held when it opened the request: an
 authorization that does not verify with the owner key of that epoch is discarded with
@@ -582,16 +596,18 @@ The bootstrapping then goes on as with any code, with the same events (Section 7
 ### 7.4. Removal from the Group
 
 A device that the group owner has removed learns it from the host of the group: the host answers its
-session announcement, and the device shows its line of the group state it holds and takes a removal
-notice that proves its key absent from a later group state ([FORMAT], Section 7.6). The core makes
-and takes these messages itself, with `CPB_DESTINATION_REPLY` on the host's side, since the host
-holds no session of that device. A group member also learns its removal from a group state update
+session announcement, the device shows its line of the group state it holds, and the host gives it a
+HostLine whose later group state does not name its key, with the proof that its key is absent
+([FORMAT], Sections 7.4 and 7.6). The core makes and takes these messages itself, with
+`CPB_DESTINATION_REPLY` on the host's side, since the host holds no session of that device. The
+HostLine has no signature of its own, so the device takes it whoever delivers it. A group member also learns its removal from a group state update
 packet whose group state does not name it and that carries the proof that its key is absent
 ([FORMAT], Section 9.7), and a former host from the group state the tool sends it (Section 7.1).
 After a removal that it has checked in any of these ways, the core stores
 `CPB_RECORD_REMOVED`, reports `CPB_EVENT_STOPPED` with the reason `CPB_STOP_REMOVED`, and takes no
 further step in the group, also after a restart; every function that would act in the group returns
-`CPB_STATUS_STOPPED` ([GOALS], goal 2). The device comes back only by bootstrapping.
+`CPB_STATUS_STOPPED` ([GOALS], goal 2). The device comes back only by bootstrapping with a new
+device key.
 
 ## 8. The Group Owner's Tool
 
@@ -607,7 +623,8 @@ key held in the library or outside it (Section 5.4).
 | Hold the owner keys outside the library | `cpb_tool_set_external_owner_keys` before the group is created, `cpb_tool_set_external_next_owner_key` before each owner key update (Section 5.4) |
 | Change the owner key | `cpb_tool_update_owner_key` ([GOALS], goal 10) |
 | Erase the owner key of an epoch that has ended, when it is held outside the library | `cpb_tool_poll_key_erasure`, `cpb_tool_confirm_key_erasure` ([FORMAT], Section 11) |
-| Close the group | `cpb_tool_begin_group_closure`, `cpb_tool_add_closure_link`, `cpb_tool_finish_group_closure`, from the approval made in advance ([GOALS], goal 10) |
+| Close the group | `cpb_tool_close_group`, with the group closure approved in advance ([GOALS], goal 10) |
+| Give back the owner key updates the tool asks for | `cpb_tool_give_owner_key_update`, after `CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED` ([FORMAT], Section 11) |
 | Exchange with the host | `cpb_tool_request_admission_requests`, `cpb_tool_receive`, `cpb_tool_poll_transmit` ([FORMAT], Section 11) |
 
 Once an owner key update is confirmed, the tool erases the owner key of the epoch that has ended in
@@ -622,7 +639,8 @@ the store safe. Copies the group owner keeps outside the bus are not the bus's t
 
 Any group member can be made the host ([GOALS], goal 10). When the group state names a host other
 than the host before it, `cpb_tool_approve_draft` also seals it, with the owner key updates from the
-former host's epoch on, to the session of the former host (Section 7.1). When the application gives
+former host's epoch on, to the session of the former host (Section 7.1); it asks the application
+for those updates with `CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED`. When the application gives
 `cpb_tool_draft_set_host` the limit of the device and the draft has more group members, the draft is
 still changed and the function returns `CPB_STATUS_HOST_MAY_LACK_MEMORY`, whose class is "a person
 has to act", so that a person confirms or names another host (Section 7.1).
@@ -631,14 +649,18 @@ The owner key update follows pre-rotation: each Group names the hash of the next
 `cpb_tool_update_owner_key` makes a new next owner key, has the next owner key sign the update that
 reveals it and names the hash of the new one, and signs with the new next owner key the group
 closure of the new epoch in advance ([FORMAT], Sections 6.5 and 6.6). `cpb_tool_create_group` does
-the same for epoch 0. A group closure is therefore always approved in advance, and the tool builds it
+the same for epoch 0. A group closure is therefore always approved in advance, and the tool only sends it
 when the group owner closes the group; the owner key of an epoch signs neither an update nor a
 closure, so a stolen owner key of the current epoch cannot end the group or move it.
+`cpb_tool_close_group` queues the group closure for the host and for all devices, with the owner key
+updates from epoch 0, so that group members of earlier epochs pass the epochs they missed; anyone may
+deliver them ([FORMAT], Section 6.6).
 
 A draft sets permissions for a range of receiver lines at once; the tool writes each set of line
 numbers in the shortest of its forms. The tool keeps every owner key update from epoch 0 as a record
-and checks them, when the application gives them back to build a group closure, against a hash it
-keeps; it does not load them at start.
+and checks them, when the application gives them back (`cpb_tool_give_owner_key_update`) to send
+them to a former host or with the group closure, against a hash it keeps; it does not load them at
+start.
 
 The bootstrapping code is made by the host or the new device, not by the tool: its code secret is
 known only to those two ([FORMAT], Section 8.1).
@@ -848,7 +870,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_bind_group` | The CPB logical device | one | Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device that hosts the first group state (assumption 9). The core then waits for the full group state from the tool. |
 | `cpb_core_start_session` | The CPB logical device | one | Ends the current session, if any, and begins a new one: raises the boot count, queues it as a record, and announces the session once the application confirms the record. Called at every start, and when the application ends a session early. |
 | `cpb_core_set_session_lifetime` | The CPB logical device | one | Shortens the session lifetime below the maximum of the group state (goal 8). The lower of the two holds. |
-| `cpb_core_receive` | The CPB logical device | one | Gives the core one part of a bus message that the transport delivered whole (format 12). A message the application holds whole is one part with offset 0. A long one, such as a group closure, may come in parts in order; the core reads it as a stream (format 13.3). |
+| `cpb_core_receive` | The CPB logical device | one | Gives the core one part of a bus message that the transport delivered whole (format 12). A message the application holds whole is one part with offset 0. A long one, such as a full group state or a HostLine, may come in parts in order; the core reads it as a stream (format 13.3). |
 | `cpb_core_handle_timeout` | The CPB logical device | one | Tells the core the time, when the deadline it gave has come: a session lifetime ends, a bootstrapping code closes. |
 | `cpb_core_poll_deadline` | The CPB logical device | one | Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. |
 | `cpb_core_poll_transmit` | The CPB logical device | one | Gives the next part of a message to send, or CPB_STATUS_EMPTY. A message that waits for a record to be confirmed is not given before the confirmation. |
@@ -868,9 +890,9 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_set_receive_limit` | The CPB logical device | one | Sets how many data packets the core accepts in a transfer of one application protocol (goal 4). The limit of a transfer is fixed when its setup packet is accepted. |
 | `cpb_core_forget_transfers` | The CPB logical device | one | Raises the threshold of transfer numbers of one sender and drops its transfers at or below it (goal 4). |
 | `cpb_core_forget_packets` | The CPB logical device | one | Raises the threshold of packet numbers of one received transfer and drops what it remembers at or below it (goal 4). |
-| `cpb_core_suspend_member` | The CPB logical device | one | Host: suspends another group member's outgoing transfers, certifies the group state anew and sends it (goal 9). |
-| `cpb_core_cancel_suspension` | The CPB logical device | one | Host: cancels a suspension, certifies the group state anew and sends it (goal 9). |
-| `cpb_core_certify_group_state` | The CPB logical device | one | Host: certifies the group state it holds again, with the suspensions in force, under the next host number, and sends it to the sessions it holds (format 6.7, 9.6). |
+| `cpb_core_suspend_member` | The CPB logical device | one | Host: suspends another group member's outgoing transfers, issues a new group state certificate and sends it (goal 9). |
+| `cpb_core_cancel_suspension` | The CPB logical device | one | Host: cancels a suspension, issues a new group state certificate and sends it (goal 9). |
+| `cpb_core_certify_group_state` | The CPB logical device | one | Host: issues a group state certificate again for the group state it holds, with the suspensions and key revocations in force, under the next host number, and sends it to the sessions it holds (format 6.7, 9.6). |
 | `cpb_core_issue_bootstrapping_code` | The CPB logical device | one | Host: makes a bootstrapping code for one new device, optionally naming its key, valid for a limited time, and writes it for the application to carry to the new device outside the bus (format 8.1). |
 | `cpb_core_accept_bootstrapping_code` | The CPB logical device | one | Host: takes a bootstrapping code that a new device issued and that reached the host outside the bus, and keeps it open for a limited time (format 8.1). |
 | `cpb_core_issue_device_bootstrapping_code` | The CPB logical device | one | New device: makes a bootstrapping code that names this device, for the application to carry to the host outside the bus (format 8.1). |
@@ -882,7 +904,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_tool_init` | The group owner's tool | one | Makes a tool in the given memory. |
 | `cpb_tool_set_diagnostics_mode` | The group owner's tool | one | As cpb_core_set_diagnostics_mode, for the tool. |
 | `cpb_tool_add_entropy` | The group owner's tool | one | As cpb_core_add_entropy, for the tool. |
-| `cpb_tool_load_record` | The group owner's tool | one | As cpb_core_load_record, for the tool. Owner key updates (CPB_RECORD_TOOL_OWNER_KEY_UPDATE) are not loaded at start; the application gives them only to build a group closure. |
+| `cpb_tool_load_record` | The group owner's tool | one | As cpb_core_load_record, for the tool. Owner key updates (CPB_RECORD_TOOL_OWNER_KEY_UPDATE) are not loaded at start; the application gives them only when the tool asks (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED). |
 | `cpb_tool_set_external_owner_keys` | The group owner's tool | one | For owner keys held outside the library (CPB_KEY_EXTERNAL), before cpb_tool_create_group: gives the public owner key of epoch 0 and the public next owner key, which the application keeps apart from it (format 6.5). |
 | `cpb_tool_set_external_next_owner_key` | The group owner's tool | one | For owner keys held outside the library, before cpb_tool_update_owner_key: gives the public key of the new next owner key, the one after the key the update reveals (format 6.5). |
 | `cpb_tool_poll_signature_request` | The group owner's tool | one | As cpb_core_poll_signature_request, for an owner key held outside the library. |
@@ -900,11 +922,10 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_tool_draft_set_host` | The group owner's tool | one | Names the host of the draft (goal 10: any group member can be made the host). If the application gives the device's limit and the draft has more group members, the draft is still changed and the function returns CPB_STATUS_HOST_MAY_LACK_MEMORY, so that a person decides. |
 | `cpb_tool_draft_set_session_lifetime` | The group owner's tool | one | Sets the maximum session lifetime of the group (goal 8). |
 | `cpb_tool_draft_set_group_name` | The group owner's tool | one | Sets the display name of the group (goal 2). |
-| `cpb_tool_approve_draft` | The group owner's tool | one | Approves the draft: signs it under the next group state number of the epoch, queues it as a record, and once the record is confirmed seals it to the session of the host, or of the device it names as host of an alternate group state. When the group state names a host other than the host of the group state before it, the tool also seals it, with the owner key updates from the former host's epoch on, to the session of the former host (format 11). |
+| `cpb_tool_approve_draft` | The group owner's tool | one | Approves the draft: signs it under the next group state number of the epoch, queues it as a record, and once the record is confirmed seals it to the session of the host, or of the device it names as host of an alternate group state. When the group state names a host other than the host of the group state before it, the tool also seals it, with the owner key updates from the former host's epoch on, to the session of the former host; it asks the application for those updates (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) (format 11). |
 | `cpb_tool_update_owner_key` | The group owner's tool | one | Moves the group to the next owner key by pre-rotation: makes a new next owner key, or takes the external one, has the next owner key sign the owner key update that reveals it and names the hash of the new next owner key, signs with the new next owner key the group closure of the new epoch in advance, and sends the update to the host. The old owner key takes no part. Once the update is confirmed, the tool erases the owner key of the epoch that has ended: in the library at once, by rewriting CPB_RECORD_OWNER_KEY with the key the update revealed; held outside, by a key erasure request (cpb_tool_poll_key_erasure). The update changes neither the host, nor the group members, nor the permissions (goal 10, format 6.5, 6.6). |
-| `cpb_tool_begin_group_closure` | The group owner's tool | one | Begins to build the group closure of the current epoch from the approval signed in advance with the next owner key. The application then gives every owner key update from epoch 0 in order with cpb_tool_add_closure_link. |
-| `cpb_tool_add_closure_link` | The group owner's tool | one | Gives the next owner key update for the group closure, as the record the tool asked to store. The tool checks it against its own hash and its signatures. |
-| `cpb_tool_finish_group_closure` | The group owner's tool | one | Ends the group closure and queues it for transmission to all devices; anyone may deliver it (goal 10). |
+| `cpb_tool_close_group` | The group owner's tool | one | Closes the group: queues the group closure of the current epoch, approved in advance with the next owner key, for the host and for all devices; anyone may deliver it (goal 10, format 6.6). The tool also asks for the owner key updates from epoch 0 (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) and queues them for all devices with it, so that group members of earlier epochs can pass the epochs they missed. |
+| `cpb_tool_give_owner_key_update` | The group owner's tool | one | Gives back one owner key update the tool asked for, as the record it asked to store, in the order of the epochs. The tool checks it against its own hash of the list and queues it for the former host or with the group closure (format 11). |
 | `cpb_tool_request_admission_requests` | The group owner's tool | one | Asks the host for the admission requests it holds, with an owner request authorization bound to the request (format 11.3). |
 | `cpb_tool_receive` | The group owner's tool | one | Gives the tool a message: a session announcement of the host, to which it seals its requests (format 11.1), or a host response (format 11.4). |
 | `cpb_tool_poll_transmit` | The group owner's tool | one | As cpb_core_poll_transmit, for the tool. |
@@ -919,7 +940,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | Name | Value | Meaning |
 | --- | --- | --- |
 | `CPB_EVENT_SESSION_STARTED` | 0 | A new session began and was announced; transfers of the previous session ended. |
-| `CPB_EVENT_READY` | 1 | The core holds a certified group state in this session and may send transfers (goal 9). |
+| `CPB_EVENT_READY` | 1 | The core holds a group state certificate in this session and may send transfers (goal 9). |
 | `CPB_EVENT_GROUP_STATE_ACCEPTED` | 2 | The core accepted a newer group state: number, epoch, role, own display name and the group's display name. |
 | `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update (goal 10). |
 | `CPB_EVENT_PEER_SESSION_STARTED` | 4 | A session of a device linked by a permission, or of the host, is now held; transfers with it can begin. |
@@ -927,7 +948,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_TRANSFER_OPENED` | 6 | A setup packet was accepted: sender, transfer number, length and application protocol (goal 3). |
 | `CPB_EVENT_PACKET_ACCEPTED` | 7 | A data packet was accepted: packet number, end-of-transfer flag and payload (goal 3). |
 | `CPB_EVENT_TRANSFER_ENDED` | 8 | A transfer ended before its last packet; the application starts it again (goal 3). |
-| `CPB_EVENT_SUSPENSION_CHANGED` | 9 | A certified group state suspended or released a group member, this device included (goal 9). |
+| `CPB_EVENT_SUSPENSION_CHANGED` | 9 | A group state certificate suspended or released a group member, this device included (goal 9). |
 | `CPB_EVENT_COPIED_KEY_EVIDENCE` | 10 | The core took and checked evidence that the key of its host or of a device it exchanges packets with is copied, passed it to the host and keeps only a reference: it deals with that device no more (goal 8, format 7.3). |
 | `CPB_EVENT_STOPPED` | 11 | The core takes no further step in this group; the reason says why, among them that the group owner removed it (goals 2, 8 and 10). |
 | `CPB_EVENT_KEY_DROPPED` | 12 | A packet key reached its limit of failed packets and was dropped (format 9.10). |
@@ -935,10 +956,11 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_ADMISSION_REQUEST_HELD` | 14 | Host: a new device was bootstrapped and its admission request waits for the tool (format 8.5). |
 | `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code was used or its time limit passed (format 8.1). |
 | `CPB_EVENT_HOST_NEEDS_MEMORY` | 16 | A group state names this device as host, and its limits cannot hold the group. The core does not certify that group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5). |
-| `CPB_EVENT_COPIED_MARK_CHANGED` | 18 | A certified group state marked or lifted the mark of another device as copied: while marked, the core deals with it as with a suspended device (format 6.7). |
+| `CPB_EVENT_KEY_REVOCATION_CHANGED` | 18 | A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7). |
 | `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` | 19 | New device: an attempt with its short bootstrapping code failed; the detail gives the counts (format 8.6). |
 | `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` | 20 | New device: the window for its short bootstrapping code closed; the detail says why (format 8.6). |
-| `CPB_EVENT_HOST_LOST` | 21 | Former host: the tool sent a newer group state that names another host, and the core stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, certifies and sends no group state, and answers the tool with an empty list. If the group state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED (format 11). |
+| `CPB_EVENT_HOST_LOST` | 21 | Former host: the tool sent a newer group state that names another host, and the core stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, issues no group state certificate, and answers the tool with an empty list. If the group state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED (format 11). |
+| `CPB_EVENT_GROUP_CLOSED` | 22 | Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6). |
 | `CPB_EVENT_TRANSFER_WRITABLE` | 17 | The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC). |
 
 ### A.3. Events of the Tool
@@ -949,7 +971,8 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_TOOL_EVENT_EPOCH_STARTED` | 1 | An owner key update was approved and confirmed; a new epoch began. |
 | `CPB_TOOL_EVENT_REQUEST_ANSWERED` | 2 | The host answered an owner request (format 11.4). |
 | `CPB_TOOL_EVENT_ADMISSION_REQUEST` | 3 | The host gave the tool a device it bootstrapped (format 8.5). |
-| `CPB_TOOL_EVENT_GROUP_CLOSURE_READY` | 4 | The group closure is built and queued for transmission to all devices. |
+| `CPB_TOOL_EVENT_GROUP_CLOSURE_READY` | 4 | The group closure approved in advance is queued for the host and for all devices. |
+| `CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED` | 6 | The tool needs the owner key updates from the epoch in the event up to the current one, to send them to a former host or with the group closure: the application gives them back with cpb_tool_give_owner_key_update, in order (format 11). |
 | `CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED` | 5 | The owner key of the epoch in the event, which has ended, could not be erased from its external store (CPB_STATUS_KEY_NOT_ERASED). The application tells the group owner (format 11). |
 
 ### A.4. Records
@@ -962,19 +985,19 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_RECORD_GROUP_STATE` | 4 | The signed group state last accepted (assumptions 5 and 6). |
 | `CPB_RECORD_OWN_LINE` | 5 | The device's own line of that group state, with its display name and salt. |
 | `CPB_RECORD_HOST_LINE` | 6 | The line of the host of that group state. |
-| `CPB_RECORD_CERTIFIED_STATE_NUMBER` | 7 | The host number of the last certified group state accepted in that group state (goal 9). |
+| `CPB_RECORD_CERTIFICATE_NUMBER` | 7 | The host number and the hash of the last group state certificate accepted (assumption 5, format 6.7). |
 | `CPB_RECORD_SHOWN_GROUP_STATE` | 8 | The number of the group state the device was shown in bootstrapping (goal 2). |
 | `CPB_RECORD_COPIED_KEY_EVIDENCE` | 9 | Copied key evidence about one device, held until it is passed to the host; the host keeps it while the device is in the group (goal 8). The index is the slot. |
 | `CPB_RECORD_COPIED_KEY_REFERENCE` | 10 | The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The index is the slot. |
 | `CPB_RECORD_UPDATE_UNAVAILABLE` | 11 | That the device took an update unavailable packet (assumption 5, format 9.8). |
-| `CPB_RECORD_REMOVED` | 26 | That the device took a removal notice (assumption 5, format 7.6). |
+| `CPB_RECORD_REMOVED` | 26 | That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7). |
 | `CPB_RECORD_SHORT_CODE_REGISTRATION` | 27 | New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or Q_PW with SESPAKE; not the code (format 8.6). |
 | `CPB_RECORD_SHORT_CODE_FAILURES` | 28 | New device: its counts of failed attempts with the short bootstrapping code, written before each attempt (format 8.6). |
 | `CPB_RECORD_NEXT_OWNER_KEY` | 29 | Tool: the private next owner key, which the application keeps apart from the current one (format 6.5). |
-| `CPB_RECORD_GROUP_CLOSURE` | 12 | The group closure approval the device took (goal 10). |
+| `CPB_RECORD_GROUP_CLOSURE` | 12 | The group closure the device took. A group member has stopped; the host brings group members that fell behind to its epoch and gives it to them (assumption 5, goal 10, format 6.6). |
 | `CPB_RECORD_FULL_GROUP_STATE` | 13 | Host: the full group state it hosts (format 6.4). |
 | `CPB_RECORD_ALTERNATE_GROUP_STATE` | 14 | A device named as host of an alternate group state: that full group state (format 6.1). |
-| `CPB_RECORD_CERTIFIED_GROUP_STATE` | 15 | Host: its last certified group state with its suspensions, written before it is sent (assumption 5). |
+| `CPB_RECORD_GROUP_STATE_CERTIFICATE` | 15 | Host: the last group state certificate it issued, with its suspensions and key revocations, written before it is sent (assumption 5). |
 | `CPB_RECORD_OWNER_KEY_UPDATE` | 16 | Host: one owner key update it keeps; the index is the epoch it leaves (format 13.3). |
 | `CPB_RECORD_OLDEST_KEPT_EPOCH` | 17 | Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3). |
 | `CPB_RECORD_HOSTED_GROUP` | 18 | Host: the Group of an epoch in which it has been the host; the index is the epoch (format 13.3). |
@@ -982,9 +1005,9 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_RECORD_OWNER_KEY` | 20 | Tool: the private owner key of the current epoch (goals, System Components). |
 | `CPB_RECORD_TOOL_GROUP` | 21 | Tool: the cipher suite, the Group and the last group state number it approved (assumption 1). |
 | `CPB_RECORD_TOOL_GROUP_STATE` | 22 | Tool: the full group state it last approved, and the alternate one; the index is 0 for the current and 1 for the alternate group state. |
-| `CPB_RECORD_TOOL_OWNER_KEY_UPDATE` | 23 | Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from epoch 0 for the group closure, checked by its own hash. |
+| `CPB_RECORD_TOOL_OWNER_KEY_UPDATE` | 23 | Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from epoch 0, to send them to a former host and with the group closure, checked by its own hash (format 11). |
 | `CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH` | 24 | Tool: the hash with which it checks the owner key updates it gets back from the application. |
-| `CPB_RECORD_TOOL_GROUP_CLOSURE_APPROVAL` | 25 | Tool: the group closure of the current epoch, approved in advance with the next owner key when that key was made (format 6.6). |
+| `CPB_RECORD_TOOL_GROUP_CLOSURE` | 25 | Tool: the group closure of the current epoch, approved in advance with the next owner key when that key was made (format 6.6). |
 
 ### A.5. Status Codes
 
@@ -1002,13 +1025,13 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_WRONG_STATE` | 9 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call does not fit the state of the core, for example a record loaded after the session started. |
 | `CPB_STATUS_NOT_PERMITTED` | 10 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The group state the core holds gives no permission for this action (goal 7). |
 | `CPB_STATUS_SUSPENDED` | 11 | `CPB_ERROR_CLASS_RETRY_LATER` | The host has suspended the outgoing transfers of this device (goal 9). |
-| `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no certified group state in this session yet and sends no transfer (goal 9). |
+| `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no group state certificate in this session yet and sends no transfer (goal 9). |
 | `CPB_STATUS_NO_PEER_SESSION` | 13 | `CPB_ERROR_CLASS_RETRY_LATER` | The core holds no session of the named device. |
 | `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
 | `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, or the transfer ended (goal 3). |
 | `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
 | `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. |
-| `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device takes no further step in this group: its own key is copied, the host could not bring it to the current epoch, the group owner removed it, or the group is closed (goals 2, 8 and 10). |
+| `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device has stopped in this group: its own key is copied, the host could not bring it to the current epoch, the group owner removed it, or it took the group closure as a group member. It returns only by bootstrapping with a new device key (goals 2, 8 and 10). |
 | `CPB_STATUS_NOT_HOST` | 19 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call is for the host, and this device is not the host of the group state it holds. |
 | `CPB_STATUS_STORAGE_FAILED` | 20 | `CPB_ERROR_CLASS_RETRY_LATER` | The application reported that it could not write a record; the core sends nothing that depends on it. |
 | `CPB_STATUS_INVALID_RECORD` | 21 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A record given to load_record is malformed or does not agree with the records loaded before it. |
@@ -1018,10 +1041,11 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_HOST_MAY_LACK_MEMORY` | 26 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The draft names a host whose limits, as the application gave them, hold fewer group members than the draft has. The draft is changed; a person confirms or names another host. Such a host does not certify the group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5). |
 | `CPB_STATUS_NOT_IN_SUITE` | 27 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The cipher suite does not define what the call needs, such as a short bootstrapping code in suite 0x0006 (format 4.2, 8.6). |
 | `CPB_STATUS_RECORD_TOO_NEW` | 28 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A record given to load_record has a newer form than this library reads: a newer library is needed. The library never writes an older form back (api.md 5.2). |
-| `CPB_STATUS_PEER_HELD_BACK` | 29 | `CPB_ERROR_CLASS_RETRY_LATER` | The certified group state the core holds marks the other device as copied; the core deals with it again once a later certified group state lifts the mark (format 6.7). |
+| `CPB_STATUS_PEER_KEY_REVOKED` | 29 | `CPB_ERROR_CLASS_RETRY_LATER` | The group state certificate the core holds revokes the other device's key; the core deals with it again once a later group state certificate no longer revokes it (goal 8, format 6.7). |
 | `CPB_STATUS_PEER_KEY_COPIED` | 30 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core has checked evidence that the other device's key is copied and deals with it no more (goal 8). |
 | `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED` | 31 | `CPB_ERROR_CLASS_NEEDS_PERSON` | No window for the short bootstrapping code is open, or its code is spent; a person opens a window, or the device issues a new code (format 8.6). |
 | `CPB_STATUS_KEY_NOT_ERASED` | 32 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The external key store could not delete the owner key of an epoch that has ended. The group owner has to delete it there or keep that store safe: a stolen owner key of an ended epoch gives the attacker the group members still in that epoch (format 11). |
+| `CPB_STATUS_GROUP_CLOSED` | 33 | `CPB_ERROR_CLASS_UNRECOVERABLE` | Host after the group closure: the core only brings group members that fell behind to the epoch of the group closure; it sends no transfer, bootstraps no device and issues no group state certificate (goal 10, format 6.6). |
 | `CPB_STATUS_BLOCKED` | 25 | `CPB_ERROR_CLASS_RETRY_LATER` | The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer. |
 
 ### A.6. Checks
@@ -1042,25 +1066,25 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_CHECK_ADDRESSEE` | 11 | An addressed message names another session or device (format 7.2, 8.3). |
 | `CPB_CHECK_PERMISSION` | 12 | The group state gives the sender no permission (goal 7). |
 | `CPB_CHECK_SUSPENSION` | 13 | The sender is suspended (goal 9). |
-| `CPB_CHECK_CERTIFIED_STATE_FIRST` | 14 | No certified group state yet in this session, and the sender is not the host (goal 9). |
+| `CPB_CHECK_CERTIFICATE_FIRST` | 14 | No group state certificate yet in this session, and the sender is not the host (goal 9). |
 | `CPB_CHECK_SESSION` | 15 | The packet is for another session of the receiver, or from a session of the sender older than the one held (goal 7). |
-| `CPB_CHECK_GROUP_STATE_NUMBER` | 16 | The packet was made under another group state, or a group state or certified group state is older than the one held (goals 2, 9). |
+| `CPB_CHECK_GROUP_STATE_NUMBER` | 16 | The packet was made under another group state, or a group state or group state certificate is older than the one held (goals 2, 9; format 6.7). |
 | `CPB_CHECK_CONFLICTING_GROUP_STATE` | 17 | A group state differs from one accepted under the same number (goal 2). |
 | `CPB_CHECK_EPOCH` | 18 | A message of another epoch than the one the core can take (goal 10, format 6.5). |
 | `CPB_CHECK_THRESHOLD` | 19 | A transfer or packet number at or below a threshold of the receiver (goal 4). |
 | `CPB_CHECK_TRANSFER_LENGTH` | 20 | A packet beyond the transfer length or the receiver's limit (goal 4). |
 | `CPB_CHECK_ONCE` | 21 | A packet taken before (goal 7, format 9.12). |
 | `CPB_CHECK_COPIED_KEY` | 22 | The device holds evidence or a reference that the sender's key is copied (goal 8). |
-| `CPB_CHECK_GROUP_CLOSED` | 23 | The core holds the group closure and takes nothing further (goal 10). |
+| `CPB_CHECK_GROUP_CLOSED` | 23 | The core holds the group closure: a group member takes nothing further, and the host takes no group state, HostLine or packet (goal 10, format 6.6). |
 | `CPB_CHECK_STOPPED` | 24 | The core takes no step in its group (goals 8, 10; format 9.8). |
 | `CPB_CHECK_INCLUSION_PROOF` | 25 | A line does not lead to the signed root (format 6.2). |
 | `CPB_CHECK_LINE_NOT_HELD` | 26 | A message about a device whose line the core does not hold (format 7.1, 7.3). |
 | `CPB_CHECK_BOOTSTRAPPING_CODE` | 27 | A wrong binder, an unknown or closed bootstrapping code, or a key the code does not name (format 8.2, 8.3). |
 | `CPB_CHECK_HOST` | 28 | A message that only the host of the group state may make came from another device (format 9.6, 9.8). |
 | `CPB_CHECK_OWNER_REQUEST` | 29 | An owner request that fails to open, is malformed, or carries an authorization that does not verify with the owner key of the epoch the core held when it opened the request (format 11.3). A core that is no longer the host answers with an empty list (format 11.4). |
-| `CPB_CHECK_COPIED_MARK` | 31 | The certified group state marks the sender's line as copied (format 6.7). |
+| `CPB_CHECK_KEY_REVOKED` | 31 | The group state certificate the core holds revokes the sender's key (goal 8, format 6.7). |
 | `CPB_CHECK_SHORT_CODE` | 32 | A key confirmation of a short bootstrapping code did not verify, or its window is closed (format 8.6). |
-| `CPB_CHECK_ABSENCE_PROOF` | 33 | A proof of absence or a removal notice does not verify (format 6.8, 7.6). |
+| `CPB_CHECK_ABSENCE_PROOF` | 33 | A proof of absence in a HostLine or a group state update packet does not verify (format 6.8, 7.4, 9.7). |
 | `CPB_CHECK_NEXT_OWNER_KEY` | 34 | An owner key update or group closure reveals a key whose hash is not the next owner key hash of the Group (format 6.5, 6.6). |
 | `CPB_CHECK_CAPACITY` | 30 | A table of the core is full (outside the bus: goals, Outside the Bus). |
 
@@ -1105,16 +1129,16 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 
 | Rows | Count | Source |
 | --- | --- | --- |
-| `[[bus_step]]` | 34 | steps of the honest parties of models/bus/bus.pyv |
+| `[[bus_step]]` | 29 | steps of the honest parties of models/bus/bus.pyv |
 | `[[bus_step_outside]]` | 14 | steps of the attacker of models/bus/bus.pyv |
-| `[[keys_rule]]` | 49 | rules of the honest parties of models/keys/keys.spthy |
+| `[[keys_rule]]` | 43 | rules of the honest parties of models/keys/keys.spthy |
 | `[[keys_rule_outside]]` | 12 | rules of the attacker of models/keys/keys.spthy |
-| `[[message_kind]]` | 31 | message kinds, format 16.1 |
+| `[[message_kind]]` | 29 | message kinds, format 16.1 |
 | `[[packet_kind]]` | 10 | packet kinds, format 16.2 |
 | `[[message_route]]` | 15 | rows of the table of format 1.3 |
 | `[[packet_route]]` | 8 | rows of the table of format 9.4 |
 | `[[goal]]` | 36 | sentences of goals.md |
-| `[[format_rule]]` | 12 | rules of format.md |
+| `[[format_rule]]` | 13 | rules of format.md |
 | `[[interface_rule]]` | 10 | rules of the C interface, api.md |
 
 <!-- END REFERENCE -->

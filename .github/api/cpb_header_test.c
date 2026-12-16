@@ -318,14 +318,12 @@ int cpb_header_test(void)
     (void)cpb_tool_approve_draft_pointer;
     cpb_status (*cpb_tool_update_owner_key_pointer)(cpb_tool *) = cpb_tool_update_owner_key;
     (void)cpb_tool_update_owner_key_pointer;
-    cpb_status (*cpb_tool_begin_group_closure_pointer)(cpb_tool *) = cpb_tool_begin_group_closure;
-    (void)cpb_tool_begin_group_closure_pointer;
-    cpb_status (*cpb_tool_add_closure_link_pointer)(
+    cpb_status (*cpb_tool_close_group_pointer)(cpb_tool *) = cpb_tool_close_group;
+    (void)cpb_tool_close_group_pointer;
+    cpb_status (*cpb_tool_give_owner_key_update_pointer)(
         cpb_tool *, const uint8_t *, size_t) =
-        cpb_tool_add_closure_link;
-    (void)cpb_tool_add_closure_link_pointer;
-    cpb_status (*cpb_tool_finish_group_closure_pointer)(cpb_tool *) = cpb_tool_finish_group_closure;
-    (void)cpb_tool_finish_group_closure_pointer;
+        cpb_tool_give_owner_key_update;
+    (void)cpb_tool_give_owner_key_update_pointer;
     cpb_status (*cpb_tool_request_admission_requests_pointer)(
         cpb_tool *) =
         cpb_tool_request_admission_requests;

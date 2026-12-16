@@ -15,13 +15,14 @@ T = [
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   adv_unavailable
   take_unavailable
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & !bad(D) & !bad(H)
@@ -32,13 +33,14 @@ T = [
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_unavailable
   take_unavailable
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !bad(D) & !bad(H) & le_e(hlow(H), oepoch(D))
@@ -49,20 +51,39 @@ T = [
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   restart
   compromise
   adv_unavailable
   take_unavailable
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & gone(H, M) & !bad(D)
 }"""),
- # any captured device makes a state packet: an uncaptured device holds a certified group state the key of the host never signed
+ # any captured device makes a certificate packet: an uncaptured device holds a group state certificate the key of the host never signed
+ # the adversary holding the host makes a certificate packet in a session the host ended before it was captured: a member
+ #   that holds that session takes a group state certificate the host never sent it
+ ('old_session_state_packet', 'authentic_state', """sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  take_state
+  restart
+  compromise
+  adv_send_state
+  take_cstate
+  assert exists D, X, M, B, H. acc_state(D, X, M, B) & host(l_gstate(B), H) & !hstate_packet(D, X, M, B) & gone(H, M) & !bad(D)
+}"""),
  ('forge', 'state_by_host_key', """sat trace {
   owner_decide
   bind
@@ -70,21 +91,23 @@ T = [
   take_announce
   compromise
   adv_send_state
-  learn
+  take_state
+  take_cstate
   assert exists D. has_l(D) & !bad(D) & !l_legit(the_l(D))
 }"""),
- # the host answers with a certified group state that is not its last: after a restart a device holds a certified group state older than the last one the host had signed when the device drew its session
+ # the host answers with a group state certificate that is not its last: after a restart a device holds a group state certificate older than the last one the host had signed when the device drew its session
  ('any_cstate_sent', 'fresh_cstate', """sat trace {
   owner_decide
   bind
   bind
-  learn_host
+  take_state
   host_certify
   announce
   announce
   take_announce
   host_send_state
-  learn
+  take_state
+  take_cstate
   host_certify
   restart
   announce
@@ -97,7 +120,7 @@ T = [
  ('forge_packet', 'authentic_setup', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   adv_send_setup
   announce
   take_announce
@@ -108,7 +131,7 @@ T = [
  ('forge_packet', 'authentic_d', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   adv_send_setup
   announce
   take_announce
@@ -121,7 +144,7 @@ T = [
  ('forge_packet', 'authentic_end', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   adv_send_setup
   announce
   take_announce
@@ -134,7 +157,7 @@ T = [
  ('old_session_key', 'ended_session_setup', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   announce
   restart
   compromise
@@ -147,7 +170,7 @@ T = [
  ('old_session_key', 'ended_session_d', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   announce
   restart
   compromise
@@ -162,7 +185,7 @@ T = [
  ('old_session_key', 'ended_session_end', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   announce
   restart
   compromise
@@ -177,7 +200,7 @@ T = [
  ('restart_keeps_open', 'this_session', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -192,7 +215,7 @@ T = [
  ('session_reuse', 'at_most_once', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -207,7 +230,7 @@ T = [
  ('take_older_announcement', 'peer_session', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_announce
   take_announce
@@ -221,7 +244,7 @@ T = [
  ('to_older_session', 'receiver_session', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   adv_announce
   take_announce
   setup
@@ -231,7 +254,7 @@ T = [
  ('transfer_lost', 'at_most_once', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   adv_announce
@@ -245,7 +268,7 @@ T = [
  ('epoch_back', 'no_way_back', """sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   assert exists D, W. left(D, W) & !(le_e(W, oepoch(D)) & W != oepoch(D))
 }"""),
  # evidence that a key is copied is made of an uncaptured device: a device refuses an uncaptured one

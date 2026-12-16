@@ -9,3 +9,4 @@ The formal models of the bus are in [`models/`](../models/README.md).
 - [Goals](spec/goals.md)
 - [Glossary](spec/glossary.md)
 - [Message Format](spec/format.md)
+- [C Interface](spec/api.md)

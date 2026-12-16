@@ -10,6 +10,30 @@ The bus model takes the origin of messages as assumptions on the environment; th
 proves them as lemmas. Each check prints one `PASS` or `FAIL` line per check and ends with
 `ALL PASS`.
 
+## The goals and the properties
+
+[`goals-trace.toml`](goals-trace.toml) ties every sentence of the goals
+([`../docs/spec/goals.md`](../docs/spec/goals.md)) to the properties of the two models that bear on
+it: proven by the properties named, wider in a model as its note says, met outside the models where
+its note says, a definition with nothing to prove, or open. Every property of the models is named
+by at least one sentence, save the inductive invariants of the bus model and the runs the keys
+prover builds. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
+and a sentence that changes leaves its row stale and fails the check. That a property says what
+its sentence says is a judgment the check cannot make. 0 of the 210 sentences of the goals are
+open; the check prints them on every run.
+
+## Names in the models
+
+The texts of the models use the terms of the specification. The names inside `bus.pyv` and
+`keys.spthy`, and the comments in those two files, keep shorter or older words, so that the proved
+files stay as they were checked:
+
+| Term | `bus.pyv` | `keys.spthy` |
+|---|---|---|
+| group state certificate | `cstate` (sort), `l`, `the_l`, `has_l`, `take_cstate`; "certified group state" in comments | `cstate`, `CStateSigned`, `CStateTaken`; "certified group state" in comments |
+| certificate packet | `state_packet`, `hstate_packet`, `acc_state`, `host_send_state`; "state packet" in comments | `SendStatePacket`, `ReceiveStatePacket`, `StatePacketSent`, `StatePacketTaken`; "state packet" in comments |
+| key revocation | `l_copied`; a device held back by it is `marked`, `mark_kept` | the same term |
+
 ## Tools, methods and references
 
 ### Programs
@@ -17,7 +41,7 @@ proves them as lemmas. Each check prints one `PASS` or `FAIL` line per check and
 | Program | Version | What it does here |
 |---|---|---|
 | mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
-| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof and builds every run. |
+| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it first, and of CVC4 as well if Z3 has not answered in twenty seconds. |
 | CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
@@ -34,8 +58,9 @@ The bus model:
 - **Bounded model checking** [9]. A run given as a sequence of steps is unrolled from the initial
   state and the solver builds it or shows it impossible. It is used for the situations that must be
   reachable, for those that must not, and for the runs that break a property after a removal.
-- **Mutation analysis** [12]. Every condition and every memory change of every step is removed in
-  turn; the proof must fail, or the removal must be one of the listed harmless ones.
+- **Mutation analysis** [12]. Every condition and every memory change of every step of the bus is
+  removed in turn (steps of the adversary, ghost cells and the network are not varied); the proof
+  must fail, or the removal must be one of the listed harmless ones.
 - **A second solver.** The obligations of the proof are also given to CVC4, a solver written
   independently of Z3.
 - **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy
@@ -44,7 +69,8 @@ The bus model:
   remedy shown for randomized algorithms of this kind in [13]. The limit is doubled each time and not
   taken from the sequence of [13], because some questions are answered surely but slowly, and many
   short tries would only cut them off. A question about a run, or about a variant of the model, is
-  put to Z3 and to CVC4 side by side and the first answer is taken, a portfolio of two solvers [15].
+  put to Z3, and if Z3 has not answered in twenty seconds to CVC4 beside it, and the first answer is
+  taken, a portfolio of two solvers [15]; without CVC4 it is put to Z3 alone.
   The proof of the model itself is not shared so: each solver proves every obligation.
 
 The keys model:

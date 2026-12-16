@@ -28,9 +28,17 @@ one() {   # $1 = lemma or "wellformed", $2 = variant or "model", $3 = "keeps" fo
     return
   fi
   if [ "$l" = derivations ]; then
-    # the prover names every rule that takes a key out of a message by its form; the header of the model states them
-    r=$(tamarin-prover keys.spthy --derivcheck-timeout=${DERIV:-86400} 2> /dev/null | sed -n '/^Message Derivation Checks/,/^\*\//p' | grep '^Rule ' | sed 's/^Rule \([A-Za-z]*\).*/\1/' | sort | tr '\n' ' ')
-    if [ "$r" = "BootstrapAnswerHost BootstrapAnswerNew LearnState Move MoveHost PassEpoch " ]; then echo "PASS derivations: the rules that match a key by its form are the six stated in the model, $(($(date +%s) - t0)) s"; else echo "FAIL derivations: the rules named are: ${r:-none, or no answer}"; fi
+    # the prover names every rule that takes a key out of a message by its form; the header of the model states them.
+    # The answer is read from the output of the prover: it ends with exit code 0 also when the check runs out of
+    # time, so the line that says so is a failure of its own, and a list with no rule is one too
+    tamarin-prover keys.spthy --derivcheck-timeout=${DERIV:-86400} > $T/derivations.out 2>&1; rc=$?
+    sec=$(($(date +%s) - t0))
+    r=$(sed -n '/^Message Derivation Checks/,/^\*\//p' $T/derivations.out | grep '^Rule ' | sed 's/^Rule \([A-Za-z]*\).*/\1/' | sort | tr '\n' ' ')
+    if grep -q 'Derivation checks timed out' $T/derivations.out; then echo "FAIL derivations: no answer: time limit, after $sec s"
+    elif [ "$rc" -ne 0 ]; then echo "FAIL derivations: the prover ended with exit code $rc, after $sec s"
+    elif [ -z "$r" ]; then echo "FAIL derivations: no rules named, after $sec s"
+    elif [ "$r" = "BootstrapAnswerHost BootstrapAnswerNew LearnState PassEpoch TakeRemoved " ]; then echo "PASS derivations: the rules that match a key by its form are the five stated in the model, $sec s"
+    else echo "FAIL derivations: the rules named are: $r"; fi
     return
   fi
   tamarin-prover keys.spthy --derivcheck-timeout=0 --prove="$l" $d +RTS -N${CORES:-2} ${MEM:+-M$MEM} -RTS > $T/$v.$l.out 2>&1
@@ -55,32 +63,57 @@ echo "tool  $(tamarin-prover --version 2>/dev/null | grep -o 'tamarin-prover [0-
 
 # 1. the model and every variant pass the well-formedness checks of the prover; the check of what a rule can
 #    derive from its premises is made once, on the model, and names only the rules stated there
-grep -E '^ \*   [A-Z_]+ .*-> [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .*-> ([a-z_]+)$/\2 \1/' > $T/variants
+grep -E '^ \*   [A-Z_0-9]+ .*-> [a-z_0-9]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_0-9]+) .*-> ([a-z_0-9]+)$/\2 \1/' > $T/variants
 [ -s $T/variants ] || bad "no variants found"
-grep -E '^ \*   [A-Z_]+ .* keeps [a-z_]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_]+) .* keeps ([a-z_]+)$/\2 \1 keeps/' > $T/kept
+grep -E '^ \*   [A-Z_0-9]+ .* keeps [a-z_0-9]+$' keys.spthy | sed -E 's/^ \*   ([A-Z_0-9]+) .* keeps ([a-z_0-9]+)$/\2 \1 keeps/' > $T/kept
 [ -s $T/kept ] || bad "no variants that keep a lemma found"
+# every line of the header that begins with the name of a variant is one of the two lists: a line of another form
+# would be a variant left unchecked
+n=$(grep -cE '^ \*   [A-Z][A-Z_0-9]+ ' keys.spthy); m=$(cat $T/variants $T/kept | wc -l | tr -d ' ')
+[ "$n" = "$m" ] || bad "the header has $n lines that name a variant and $m of them are read as a variant and its lemma"
 { echo model; cat $T/variants $T/kept | cut -d' ' -f2 | sort -u; } | sed 's/^/wellformed /' > $T/wf
 echo "derivations model" >> $T/wf
+# the only directives of the preprocessor are `#ifdef`, `#else` and `#endif`, each at the start of a line: the
+# lists below read only those, so a directive of another form would build a variant they do not see
+grep -nE '^[[:space:]]*#[[:space:]]*(if|ifdef|ifndef|elif|else|endif|define|undef|include)([^a-z_]|$)' keys.spthy \
+  | grep -vE '^[0-9]+:(#ifdef |#else$|#endif$)' > $T/directives
+[ -s $T/directives ] && bad "a directive of the preprocessor other than #ifdef, #else or #endif at the start of a line: $(cut -d: -f1 $T/directives | tr '\n' ' ')"
 # every variant the model can be built with is listed in its header
 for v in $(grep '^#ifdef' keys.spthy | grep -oE '[A-Z][A-Z_0-9]+' | sort -u); do
   cat $T/variants $T/kept | cut -d' ' -f2 | grep -qx "$v" || bad "the variant $v is in the model and not in the list of its header"
 done
-# every step a host takes in a bootstrapping exchange carries the note `Hosts`: the restrictions on a host that holds the
-# group closure of its group, or has moved, speak of that note, so a step without it would be left to such a host. The
-# steps are the rules that write or read the record a host keeps of a bootstrapping code (`CodeHost`).
-awk 'function flush() { if (b ~ /CodeHost\(/) { n = b; sub(/^rule /, "", n); sub(/:.*/, "", n); print n, (b ~ /Hosts\(/ ? "noted" : "bare") } b = "" }
-     /^rule / { flush(); b = $0 "\n"; next }
-     /^[ \t]*$/ { flush(); next }
-     b != "" { b = b $0 "\n" }
-     END { flush() }' keys.spthy > $T/hosts
-[ -s $T/hosts ] || bad "no step of a host in a bootstrapping exchange found"
-for r in $(grep ' bare$' $T/hosts | cut -d' ' -f1); do bad "the rule $r is a step of a host in a bootstrapping exchange and carries no note Hosts"; done
+# and every variant of that list changes a rule, a macro or a restriction of the model itself, not only the small
+# world it is searched in: a misspelt name, or one left only there, would check the model itself
+sed '/^\/\/ A variant is searched for its counterexample in a small world/,/^\/\* -/d' keys.spthy | grep -v '^//' | grep -A 1 '^#ifdef' | grep -B 1 -E '^(rule |macros:|restriction )' | grep '^#ifdef' > $T/ifdefs
+for v in $(cat $T/variants $T/kept | cut -d' ' -f2 | sort -u); do
+  grep -qw "$v" $T/ifdefs || bad "the variant $v is in the list of the header and changes no rule, macro or restriction of the model"
+done
+# every step a device takes as a member or the host of a group names that group (`Acts`), as its premises say: the
+# restrictions on a device that holds the group closure, has moved or was removed speak of that note, so a step
+# without it would be left to such a device
+python3 keys_acts.py > $T/acts.out 2>&1 || { cat $T/acts.out; bad "the note Acts of a step does not follow its premises (keys_acts.py)"; }
+# a variant that keeps a lemma is checked with the lemma alone, and the prover takes every lemma marked `reuse`
+# above it as given: each of those must be one the variant is checked to keep as well
+for k in $(cut -d' ' -f1,2 $T/kept | tr ' ' ':'); do
+  l=${k%%:*}; v=${k#*:}
+  tamarin-prover keys.spthy --derivcheck-timeout=0 -D$v 2> /dev/null | grep -E '^lemma [a-z_0-9]+' > $T/order.$v
+  grep -qE "^lemma $l[ :]" $T/order.$v || { bad "the variant $v keeps $l, and the model built with it has no such lemma"; continue; }
+  for u in $(sed -n "/^lemma $l[ :]/q;p" $T/order.$v | grep -E '^lemma [a-z_0-9]+ \[[^]]*reuse' | cut -d' ' -f2); do
+    grep -qx "$u $v keeps" $T/kept || bad "the variant $v keeps $l, and the lemma $u above it is used as given (reuse) and not checked to be kept"
+  done
+done
+# the sources the prover computes for the model leave no message half taken apart: one left over makes every
+# search that meets it grow without end, so the checks do not start
+tamarin-prover keys.spthy --derivcheck-timeout=0 --precompute-only 2>&1 | grep -q '^Refined sources: .*deconstructions complete' \
+  || { bad "partial deconstructions are left in the sources of the model"; exit 1; }
 
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
 # 3. each variant with one defect falsifies its lemma,
 # 4. each variant that drops one of two lines keeps its lemma
-grep -o '^lemma [a-z_]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's/$/ model/' > $T/lemmas
+grep -o '^lemma [a-z_0-9]*' keys.spthy | cut -d' ' -f2 | awk '!seen[$0]++' | sed 's/$/ model/' > $T/lemmas
 [ -s $T/lemmas ] || bad "no lemmas found"
+# every lemma begins a line and its name is read: a lemma written in another way would be left unchecked
+[ "$(grep -cE '^[[:space:]]*lemma[[:space:]]' keys.spthy)" = "$(grep -cE '^lemma [a-z_0-9]+[ :]' keys.spthy)" ] || bad "a lemma of the model is not written as 'lemma name' at the start of a line"
 # the runs to be built go last: they are the longest checks and must not hold the places of the others
 { cat $T/wf; grep -v '^executable_' $T/lemmas; cat $T/variants $T/kept; grep '^executable_' $T/lemmas; } > $T/jobs
 if [ -n "$TIMES" ]; then
@@ -111,7 +144,7 @@ for l in $(cut -d' ' -f1 $T/lemmas); do
   case $l in executable_*|exception_*) continue;; esac
   grep -q "^$l " $T/variants || bad "no variant is named for the lemma $l"
 done
-want=$(wc -l < $T/jobs | tr -d ' '); got=$(grep -c '^\(PASS\|FAIL\) ' $T/all.out)
+want=$(wc -l < $T/jobs | tr -d ' '); got=$(grep -cE '^(PASS|FAIL) ' $T/all.out)
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
 echo "checks: $(wc -l < $T/lemmas | tr -d ' ') lemmas, $(wc -l < $T/variants | tr -d ' ') variants that break a lemma, $(wc -l < $T/kept | tr -d ' ') that keep one, the well-formedness of each, and the derivations of the model"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi

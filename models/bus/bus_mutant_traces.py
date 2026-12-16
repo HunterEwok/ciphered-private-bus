@@ -66,6 +66,24 @@ T = [
   assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & gone(H, M) & !bad(D)
 }"""),
  # any captured device makes a state packet: an uncaptured device holds a certified group state the key of the host never signed
+ # the adversary holding the host makes a state packet in a session the host ended before it was captured: a member
+ #   that holds that session takes a certified group state the host never sent it
+ ('old_session_state_packet', 'authentic_state', """sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  take_state
+  restart
+  compromise
+  adv_send_state
+  take_cstate
+  assert exists D, X, M, B, H. acc_state(D, X, M, B) & host(l_gstate(B), H) & !hstate_packet(D, X, M, B) & gone(H, M) & !bad(D)
+}"""),
  ('forge', 'state_by_host_key', """sat trace {
   owner_decide
   bind

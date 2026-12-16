@@ -823,7 +823,7 @@ restriction NoSessionCapture:
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | LINE_NAMES_GROUP
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -2653,7 +2653,12 @@ lemma name_authentic [heuristic={names}]:
 // owner put two lines of one key into a tree; for it the lemma is stated for one run, as name_authentic for its
 // variants, in which the device learns both lines of the host and takes two state packets. The two steps that
 // learn a line of the host are not stated to be the only ones: they look alike, and the prover would try each
-// for each.
+// for each. The variant ROOT_TWICE lets the group owner sign two roots under one number; for it the lemma is
+// stated for one run in which the host is captured and has no session of its own: the device learns the line of
+// the host under one root and its own line under the other, and takes from the adversary, who holds the key of
+// the host, a state packet about each line, with the name of the group under its root. The variant
+// LINE_NAMES_GROUP lets a line name 'group'; for it the lemma is stated for one run in which the device takes one
+// state packet about that line from the host. In both every other step is a case of the conclusion.
 #ifdef LINE_TWICE
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma name_unique:
@@ -2685,7 +2690,74 @@ lemma name_unique:
     | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
     | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
 
-#else
+#endif
+#ifdef ROOT_TWICE
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma name_unique:
+  "All A O N w1 e H n1 n2 ekA ekH l1 l2 what1 what2 ssA ssH t1 t2 nh1 nh2 #i #j #o #o2 #c #l1 #l2 #a1 #a2 #f1 #r1 #r2 #p1 #p2.
+      NameTaken(A, <O, w1, h(N)>, e, 'group', n1) @ i & NameTaken(A, <O, w1, h(N)>, e, 'group', n2) @ j
+    & Owner(O) @ o & Owner(N) @ o2 & Captured(H) @ c & not (A = H)
+    & CStateTaken(A, <O, w1, h(N)>, e, H, l1, H, what1) @ i & CStateTaken(A, <O, w1, h(N)>, e, H, l2, A, what2) @ j
+    & Included(t1, <'gname', e, h(n1)>) @ i & Included(t2, <'gname', e, h(n2)>) @ j
+    & Founded(A, <O, w1, h(N)>) @ f1 & Learned(A, <O, w1, h(N)>, e, H, H) @ l1 & Learned(A, <O, w1, h(N)>, e, H, A) @ l2
+    & Included(t1, <e, H, H, nh1>) @ l1 & Included(t2, <e, H, A, nh2>) @ l2
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Accepted(A, ekA, H, ekH, ssH) @ a2
+    & ApprovedRoot(<O, w1, h(N)>, e, H) @ r1 & ApprovedRoot(<O, w1, h(N)>, e, H) @ r2 & OwnerTree(t1) @ r1 & OwnerTree(t2) @ r2
+    & NamedByOwner(<O, w1, h(N)>, e, 'group', n1) @ r1 & NamedByOwner(<O, w1, h(N)>, e, 'group', n2) @ r2
+    & Approved(<O, w1, h(N)>, e, H, H) @ p1 & Approved(<O, w1, h(N)>, e, H, A) @ p2
+    & InTree(t1, <e, H, H, nh1>) @ p1 & InTree(t2, <e, H, A, nh2>) @ p2 ==>
+      n1 = n2 | (Ex #r. RevealOwner(O) @ r & (#r < #i | #r < #j))
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1) & not (#x = #l2))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #a1))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #a2))
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1) & not (#x = #r2))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1) & not (#x = #p2))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1))
+    | (Ex O3 #x. Owner(O3) @ x & not (#x = #o) & not (#x = #o2))
+    | (Ex ek2 #x. Start(H, ek2) @ x)
+    | (Ex D2 #x. Captured(D2) @ x & not (#x = #c)) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t3 D1 #x. KeyOut(t3, D1) @ x) | (Ex c4 #x. CodeGuessed(c4) @ x) | (Ex t3 #x. AdvTree(t3) @ x)"
+#endif
+#ifdef LINE_NAMES_GROUP
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma name_unique:
+  "All A O w e H n1 n2 ekA ekH l what ssA ssH #i #o #l1 #l2 #l3 #l4 #a1 #a2 #a3 #a4 #e1 #f1 #f2 #r1 #p1 #p2 #p3.
+      NameTaken(A, <O, w>, e, 'group', n1) @ i & NameTaken(A, <O, w>, e, 'group', n2) @ i & Owner(O) @ o
+    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, 'group', what>) @ i
+    & Listed(H, <O, w>, e, l, 'group', what) @ e1 & Founded(H, <O, w>) @ f1 & Founded(A, <O, w>) @ f2
+    & Learned(A, <O, w>, e, H, 'group') @ l1 & Learned(A, <O, w>, e, H, H) @ l2
+    & Learned(H, <O, w>, e, H, A) @ l4 & Learned(H, <O, w>, e, H, 'group') @ l3
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
+    & Accepted(A, ekA, H, ekH, ssH) @ a3 & Accepted(H, ekH, A, ekA, ssA) @ a4
+    & ApprovedRoot(<O, w>, e, H) @ r1 & NamedByOwner(<O, w>, e, 'group', n2) @ r1
+    & Approved(<O, w>, e, H, H) @ p1 & Approved(<O, w>, e, H, A) @ p2
+    & Approved(<O, w>, e, H, 'group') @ p3 & NamedByOwner(<O, w>, e, 'group', n1) @ p3 ==>
+      n1 = n2 | (Ex #r. RevealOwner(O) @ r & #r < #i)
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #a1) & not (#x = #a2))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #a3) & not (#x = #a4))
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x & not (#x = #e1))
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1) & not (#x = #l2) & not (#x = #l3) & not (#x = #l4))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1) & not (#x = #p2) & not (#x = #p3))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex O1 O3 #x #y. Owner(O1) @ x & Owner(O3) @ y & not (#x = #o) & not (#y = #o) & not (#x = #y))
+    | (Ex D2 ek1 ek2 #x #y. Start(D2, ek1) @ x & Start(D2, ek2) @ y & not (#x = #y))
+    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t3 D1 #x. KeyOut(t3, D1) @ x) | (Ex c4 #x. CodeGuessed(c4) @ x) | (Ex t3 #x. AdvTree(t3) @ x)"
+#endif
+#ifdef not LINE_TWICE & not ROOT_TWICE & not LINE_NAMES_GROUP
 lemma name_unique [heuristic={names}]:
   "All A1 A2 O w e D n1 n2 #i #j #o. NameTaken(A1, <O, w>, e, D, n1) @ i & NameTaken(A2, <O, w>, e, D, n2) @ j
       & Owner(O) @ o ==> n1 = n2 | (Ex #r. RevealOwner(O) @ r & (#r < #i | #r < #j))"
@@ -3902,10 +3974,12 @@ lemma exception_packet_secret_undrawn_session: exists-trace
 
 // The exceptions of state_packet_secret: the session of the host, or of the device, captured while it ran;
 // or the device captured and the session one it never drew.
+// In the first two the run is named: the two owner keys of the group, both devices founding it, its root
+// and its two lines.
 lemma exception_state_packet_secret_host_session: exists-trace
-  "Ex A ekA H ekH O e nm ssA ssH #i #k #d #l1 #l2 #a1 #a2 #a3.
+  "Ex A ekA H ekH P w1 N e nm ssA ssH #i #k #d #l1 #l2 #a1 #a2 #a3 #o1 #o2 #f1 #f2 #r1 #p1 #p2.
       NamesSent(H, ekH, A, ekA, nm) @ i & K(nm) @ k & Device(A) @ d & not (A = H)
-    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
+    & Learned(A, <P, w1, h(N)>, e, H, H) @ l1 & Learned(H, <P, w1, h(N)>, e, H, A) @ l2
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(H, ekH, A, ekA, ssA) @ a3
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
@@ -3918,7 +3992,11 @@ lemma exception_state_packet_secret_host_session: exists-trace
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
+    & Owner(P) @ o1 & Owner(N) @ o2 & (All P3 #x. Owner(P3) @ x ==> #x = #o1 | #x = #o2)
+    & Founded(A, <P, w1, h(N)>) @ f1 & Founded(H, <P, w1, h(N)>) @ f2 & (All D G #x. Founded(D, G) @ x ==> #x = #f1 | #x = #f2)
+    & ApprovedRoot(<P, w1, h(N)>, e, H) @ r1 & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r1)
+    & Approved(<P, w1, h(N)>, e, H, H) @ p1 & Approved(<P, w1, h(N)>, e, H, A) @ p2
+    & (All G e1 H1 D1 #x. Approved(G, e1, H1, D1) @ x ==> #x = #p1 | #x = #p2)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
@@ -3928,9 +4006,9 @@ lemma exception_state_packet_secret_host_session: exists-trace
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
 lemma exception_state_packet_secret_device_session: exists-trace
-  "Ex A ekA H ekH O e nm ssA ssH #i #k #d #l1 #l2 #a1 #a2 #a3.
+  "Ex A ekA H ekH P w1 N e nm ssA ssH #i #k #d #l1 #l2 #a1 #a2 #a3 #o1 #o2 #f1 #f2 #r1 #p1 #p2.
       NamesSent(H, ekH, A, ekA, nm) @ i & K(nm) @ k & Device(A) @ d & not (A = H)
-    & Learned(A, O, e, H, H) @ l1 & Learned(H, O, e, H, A) @ l2
+    & Learned(A, <P, w1, h(N)>, e, H, H) @ l1 & Learned(H, <P, w1, h(N)>, e, H, A) @ l2
     & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
     & Accepted(H, ekH, A, ekA, ssA) @ a3
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
@@ -3943,7 +4021,11 @@ lemma exception_state_packet_secret_device_session: exists-trace
     & not (Ex P #x. RevealOwner(P) @ x)
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
+    & Owner(P) @ o1 & Owner(N) @ o2 & (All P3 #x. Owner(P3) @ x ==> #x = #o1 | #x = #o2)
+    & Founded(A, <P, w1, h(N)>) @ f1 & Founded(H, <P, w1, h(N)>) @ f2 & (All D G #x. Founded(D, G) @ x ==> #x = #f1 | #x = #f2)
+    & ApprovedRoot(<P, w1, h(N)>, e, H) @ r1 & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r1)
+    & Approved(<P, w1, h(N)>, e, H, H) @ p1 & Approved(<P, w1, h(N)>, e, H, A) @ p2
+    & (All G e1 H1 D1 #x. Approved(G, e1, H1, D1) @ x ==> #x = #p1 | #x = #p2)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
     & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
@@ -4367,13 +4449,43 @@ lemma exception_key_holder_captured: exists-trace
 // Assumption 5: nobody announces a session of an uncaptured device before the device has drawn it,
 // or under a boot count other than the one the device drew it with. It speaks of the announcements of a
 // session in a group (`Learn`); the announcement of a new device in bootstrapping is not one of them.
-// The lemma below uses this one. A variant whose defect falsifies it states it without `reuse`.
-#ifdef ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER
+// The lemma below uses this one. A variant whose defect falsifies it states it without `reuse`;
+// ANNOUNCEMENT_OPEN_NUMBER states it for one run: a device answers one announcement of a member, every
+// other step a case of the conclusion.
+#ifdef ANNOUNCEMENT_OPEN_NUMBER
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma session_announced:
+  "All A B ekA ekB c ss O w e H #i #d #o #f1 #f2 #l1 #r1 #p1 #s1 #s2.
+      Learn(A, B, ekB, c) @ i & Device(B) @ d & Answered(A, ekA, B, ekB, ss) @ i & Owner(O) @ o
+    & Founded(A, <O, w>) @ f1 & Founded(B, <O, w>) @ f2 & Learned(A, <O, w>, e, H, B) @ l1
+    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, B) @ p1
+    & Start(A, ekA) @ s1 & Start(B, ekB) @ s2 ==>
+      (Ex #j. BootCount(B, ekB, c) @ j & #j < #i)
+    | (Ex #r. Captured(B) @ r & #r < #i)
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #i))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex O1 O3 #x #y. Owner(O1) @ x & Owner(O3) @ y & not (#x = #o) & not (#y = #o) & not (#x = #y))
+    | (Ex D2 ek2 #x. Start(D2, ek2) @ x & not (#x = #s1) & not (#x = #s2))
+    | (Ex D2 ek #x. CapturedSess(D2, ek) @ x) | (Ex P #x. RevealOwner(P) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t3 D1 #x. KeyOut(t3, D1) @ x) | (Ex c4 #x. CodeGuessed(c4) @ x) | (Ex t3 #x. AdvTree(t3) @ x)"
+#endif
+#ifdef ANNOUNCEMENT_UNSIGNED
 lemma session_announced:
   "All A B ekB c #i #d. Learn(A, B, ekB, c) @ i & Device(B) @ d ==>
       (Ex #j. BootCount(B, ekB, c) @ j & #j < #i)
     | (Ex #r. Captured(B) @ r & #r < #i)"
-#else
+#endif
+#ifdef not ANNOUNCEMENT_UNSIGNED & not ANNOUNCEMENT_OPEN_NUMBER
 lemma session_announced [reuse]:
   "All A B ekB c #i #d. Learn(A, B, ekB, c) @ i & Device(B) @ d ==>
       (Ex #j. BootCount(B, ekB, c) @ j & #j < #i)
@@ -4383,10 +4495,40 @@ lemma session_announced [reuse]:
 // Two announcements of one device with one boot count and two session key pairs show that the
 // persistent key of the device is in other hands: the two are evidence that the key is copied. Both are
 // announcements of a session in a group (`Learn`), as in session_announced.
+// The variant BOOT_COUNT_REUSE states it for one run: a device answers two announcements of a member that
+// starts twice, every other step a case of the conclusion.
+#ifdef BOOT_COUNT_REUSE
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma copied_key_evidence:
+  "All A B ekA ek1 ek2 c ss1 ss2 O w e H #i #j #d #o #f1 #f2 #l1 #r1 #p1 #s0 #s1 #s2.
+      Learn(A, B, ek1, c) @ i & Learn(A, B, ek2, c) @ j & Device(B) @ d & not (ek1 = ek2)
+    & Answered(A, ekA, B, ek1, ss1) @ i & Answered(A, ekA, B, ek2, ss2) @ j & Owner(O) @ o
+    & Founded(A, <O, w>) @ f1 & Founded(B, <O, w>) @ f2 & Learned(A, <O, w>, e, H, B) @ l1
+    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, B) @ p1
+    & Start(A, ekA) @ s0 & Start(B, ek1) @ s1 & Start(B, ek2) @ s2 ==>
+      (Ex #r. Captured(B) @ r & #r < #i) | (Ex #r. Captured(B) @ r & #r < #j)
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l1))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #i) & not (#x = #j))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex O1 O3 #x #y. Owner(O1) @ x & Owner(O3) @ y & not (#x = #o) & not (#y = #o) & not (#x = #y))
+    | (Ex D2 ek3 #x. Start(D2, ek3) @ x & not (#x = #s0) & not (#x = #s1) & not (#x = #s2))
+    | (Ex D2 ek #x. CapturedSess(D2, ek) @ x) | (Ex P #x. RevealOwner(P) @ x)
+    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t3 D1 #x. KeyOut(t3, D1) @ x) | (Ex c4 #x. CodeGuessed(c4) @ x) | (Ex t3 #x. AdvTree(t3) @ x)"
+#else
 lemma copied_key_evidence:
   "All A1 A2 B ek1 ek2 c #i #j #d. Learn(A1, B, ek1, c) @ i & Learn(A2, B, ek2, c) @ j & Device(B) @ d
       & not (ek1 = ek2) ==>
       (Ex #r. Captured(B) @ r & #r < #i) | (Ex #r. Captured(B) @ r & #r < #j)"
+#endif
 
 // Evidence that a key is copied is taken only of a captured device: a device that is not captured
 // signs no two announcements of a session in a group with one boot count and two session key pairs. So nobody, the host
@@ -4574,13 +4716,16 @@ lemma exception_admission_session: exists-trace
     & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 // With the owner key revealed, what the tool keeps of its requests is known, and the same happens.
+// The run is named: the two owner keys of the group, the device that founds it, its root and its line.
 lemma exception_admission_owner_key: exists-trace
-  "Ex P w H ekH z a #i #r. ToolAdmitted(<P, w>, H, ekH, z, a) @ i & RevealOwner(P) @ r & #r < #i
-    & not (Ex #j. HostResponded(H, ekH, <P, w>, a) @ j & RespondedTo(H, ekH, <P, w>, z) @ j)
+  "Ex P w1 N H ekH z a e #i #r #o1 #o2 #f #rt #p. ToolAdmitted(<P, w1, h(N)>, H, ekH, z, a) @ i & RevealOwner(P) @ r & #r < #i
+    & not (Ex #j. HostResponded(H, ekH, <P, w1, h(N)>, a) @ j & RespondedTo(H, ekH, <P, w1, h(N)>, z) @ j)
+    & Owner(P) @ o1 & Owner(N) @ o2 & (All P3 #x. Owner(P3) @ x ==> #x = #o1 | #x = #o2)
+    & Founded(H, <P, w1, h(N)>) @ f & (All D G #x. Founded(D, G) @ x ==> #x = #f)
+    & ApprovedRoot(<P, w1, h(N)>, e, H) @ rt & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #rt)
+    & Approved(<P, w1, h(N)>, e, H, H) @ p & (All G e1 H1 D1 #x. Approved(G, e1, H1, D1) @ x ==> #x = #p)
     & not (Ex D #x. Captured(D) @ x) & not (Ex D ek #x. CapturedSess(D, ek) @ x)
-    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
     & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & not (Ex t #x. AdvTree(t) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)

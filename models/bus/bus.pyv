@@ -1632,15 +1632,15 @@ invariant [aux_acc_plain] acc_plain(K, Q) -> bad(k_from(K)) & !gone(k_from(K), k
 invariant [aux_sent_issued] (sent_setup(K, L) | sent_d(K, Q)) -> issued(k_gstate(K))
 invariant [aux_sent_past] sent_setup(K, L) -> used_s(k_from(K), k_ss(K)) & le_g(k_gstate(K), known(k_from(K)))
 invariant [aux_sent_d_used] sent_d(K, Q) -> used_s(k_from(K), k_ss(K))
-invariant [aux_sent_now] sent_setup(K, L) & k_ss(K) = boot(k_from(K)) & k_gstate(K) = known(k_from(K)) ->
+invariant [aux_sent_now] sent_setup(K, L) & k_ss(K) = boot(k_from(K)) & k_gstate(K) = known(k_from(K)) & !no_update(k_from(K)) ->
   mine(K, L) & le_t(k_tid(K), next_t(k_from(K)))
 invariant [aux_mine] mine(K, L) -> sent_setup(K, L) & k_ss(K) = boot(k_from(K)) & k_gstate(K) = known(k_from(K))
 invariant [aux_open] open(K, L) -> current(K) & acc_setup(K, L) & !le_t(k_tid(K), threshold_t(k_to(K), k_from(K))) &
   peer(k_to(K), k_from(K), k_ss(K))
 invariant [aux_acc_past] (acc_setup(K, L) | acc_d(K, Q, C)) -> le_g(k_gstate(K), known(k_to(K))) & used_s(k_to(K), k_rs(K))
-invariant [aux_acc_peer] (acc_setup(K, L) | acc_d(K, Q, C)) & current(K) -> adopted(k_to(K), k_from(K), k_ss(K))
-invariant [aux_acc_setup_now] acc_setup(K, L) & current(K) -> open(K, L) | le_t(k_tid(K), threshold_t(k_to(K), k_from(K))) |
+invariant [aux_acc_peer] (acc_setup(K, L) | acc_d(K, Q, C)) & current(K) & !no_update(k_to(K)) -> adopted(k_to(K), k_from(K), k_ss(K))
+invariant [aux_acc_setup_now] acc_setup(K, L) & current(K) & !no_update(k_to(K)) -> open(K, L) | le_t(k_tid(K), threshold_t(k_to(K), k_from(K))) |
   !peer(k_to(K), k_from(K), k_ss(K))
-invariant [aux_acc_d_now] acc_d(K, Q, C) & current(K) -> seen(K, Q) | le_q(Q, threshold_q(K)) | le_t(k_tid(K), threshold_t(k_to(K), k_from(K))) |
+invariant [aux_acc_d_now] acc_d(K, Q, C) & current(K) & !no_update(k_to(K)) -> seen(K, Q) | le_q(Q, threshold_q(K)) | le_t(k_tid(K), threshold_t(k_to(K), k_from(K))) |
   !peer(k_to(K), k_from(K), k_ss(K))
 invariant [aux_acc_rank] acc_d(K, Q, C) -> le_c(C, last_c(K))

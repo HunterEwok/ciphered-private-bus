@@ -654,16 +654,20 @@ unsat trace {
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & pending(H) & peer(D, H, boot(H)) & !hstate_packet(D, boot(D), boot(H), the_l(D))
 }
-# a device that took the group closure of its group announces its session, also after a restart
+# a device that took the group closure of its group, other than the host of the state it held, announces its session,
+#   also after a restart
 unsat trace {
   owner_decide
   bind
+  bind
+  take_state
   take_state
   owner_close
   take_state
+  take_state
   restart
   announce
-  assert exists D. closed_at(known(D)) & !bad(D) & announced(D, boot(D))
+  assert exists D. closed_at(known(D)) & !closing(D) & !bad(D) & announced(D, boot(D))
 }
 # a device that took the group closure of its group takes the announcement of a session of another device, also after a restart
 unsat trace {
@@ -869,18 +873,22 @@ unsat trace {
   take_state
   assert exists D. copied(D, D) & known(D) != zero
 }
-# a device that took the group closure of its group takes evidence that a key is copied, also after a restart
+# a device that took the group closure of its group, other than the host of the state it held, takes evidence that a
+#   key is copied, also after a restart
 unsat trace {
   owner_decide
   bind
+  bind
+  take_state
   take_state
   owner_close
+  take_state
   take_state
   restart
   compromise
   adv_evidence
   take_evidence
-  assert exists D, F. copied(D, F) & closed_at(known(D))
+  assert exists D, F. copied(D, F) & closed_at(known(D)) & !closing(D)
 }
 # a device that took the closure of its epoch takes the group closure of a later epoch, also after a restart
 unsat trace {
@@ -1202,4 +1210,20 @@ unsat trace {
   host_send_state
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & copied(D, H)
+}
+# the host that took the group closure of its group takes evidence that the key of another device is copied, also
+#   after a restart
+unsat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  take_state
+  owner_close
+  take_state
+  restart
+  compromise
+  adv_evidence
+  take_evidence
+  assert exists D, F. copied(D, F) & closing(D) & F != D
 }

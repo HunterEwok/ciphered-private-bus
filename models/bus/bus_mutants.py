@@ -58,7 +58,8 @@ MUTS = {
   # the group closure, of a later epoch without the records, earlier than the one shown at the bootstrapping, by a
   # stopped device; it leaves the device its session, its old group state or its certified group state; a member keeps
   # the earliest record of its old epoch
-  'no_sig': ('only_owner removed_by_owner', ts((" & issued(e) &", " &"))),
+  # (a group state that names the device, or a group closure, is issued already: the signature check serves removal)
+  'no_sig': ('removed_by_owner', ts((" & issued(e) &", " &"))),
   'unbound': ('bind_first', ts((" & bound(d) &", " &"))),
   'state_rollback': ('no_rollback removed_by_owner', ts(("  !le_g(e, known(d)) & bound(d)", "  bound(d)"))),
   'epoch_unwritten': ('held_epoch', ts(mod('oepoch'), ("  (new(oepoch(D)) = if D = d & (closed_at(e) | member(e, d)) then g_epoch(e) else oepoch(D)) &\n", ""))),
@@ -74,7 +75,7 @@ MUTS = {
   'closing_any_taker': ('closing_only_host', ts(("  (new(closing(D)) <-> closing(D) | D = d & closed_at(e) & host(known(d), d)) &\n", "  (new(closing(D)) <-> closing(D) | D = d & closed_at(e)) &\n"))),
   'state_no_record': ('move_by_record', ts((" & chained(oepoch(d), g_epoch(e)) &", " &"))),
   'state_keeps_session': ('move_ends_session', ts(("  (new(gone(D, X)) <-> gone(D, X) | D = d & X = boot(d) & (!member(e, d) | g_epoch(e) != oepoch(d)) & !bad(d)) &\n", "  (new(gone(D, X)) <-> gone(D, X)) &\n"))),
-  'closure_current_key': ('closure_by_next_key', [(TS, TS.replace("issued(e)", "(issued(e) | cur_closed(e))").replace("closed_at(e)", "(closed_at(e) | cur_closed(e))"), 1)]),
+  'closure_current_key': ('closure_by_next_key only_owner', [(TS, TS.replace("issued(e)", "(issued(e) | cur_closed(e))").replace("closed_at(e)", "(closed_at(e) | cur_closed(e))"), 1)]),
   'shown_forgotten': ('shown_kept', ts(("  le_g(shown(d), e) &\n", ""))),
   'state_not_kept': ('no_rollback held_epoch', ts(mod('known'), ("  (new(known(D)) = if D = d & (closed_at(e) | member(e, d)) then e else known(D)) &\n", ""))),
   'state_keeps_cstate': ('state_by_host_key replaced_host_silent', ts(mod('has_l'), ("  (new(has_l(D)) <-> has_l(D) & D != d) &\n", ""))),

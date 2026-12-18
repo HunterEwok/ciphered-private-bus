@@ -22,7 +22,10 @@ Appendix A, and checks that:
   * the values of every enumeration agree with Appendix A, with the tables of Sections 9.4 and 16
     and with the counts of Section 13.1, and every message kind and packet kind is the kind of
     exactly one structure;
-  * every reference to a section or appendix of the document names one that exists.
+  * every reference to a section or appendix of the document names one that exists;
+  * Appendix C, Device States, has exactly one row for each pair of a state and an input and lists
+    every message kind and packet kind of Appendix A among its inputs; Appendix B.2 names every step
+    of the state model models/bus/bus.pyv once, with the rows of Appendix C it does, or none.
 
 Four things the document says in words and the sizes need (a LineSet has one non-empty field, the
 payload is at most 1024 bytes, the elements of an inclusion proof are hashes, an announced session
@@ -34,11 +37,14 @@ It then builds the schema and compares it byte for byte with docs/spec/format-sc
   check_format.py               check the document and the schema file
   check_format.py --write       check the document and write the schema file
   check_format.py --unchecked   also list the sizes in the text that no check covers
+  check_format.py --bus PATH    take the steps of the state model from PATH
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
+import itertools
 import json
 import math
 import re
@@ -50,6 +56,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "spec" / "format.md"
 SCHEMA = ROOT / "docs" / "spec" / "format-schema.json"
+BUS_MODEL = ROOT / "models" / "bus" / "bus.pyv"
 
 SUITES = ("0x0001", "0x0002", "0x0003", "0x0004", "0x0005", "0x0006")
 NUMBERS = {"uint8": 1, "uint16": 2, "uint24": 3, "uint32": 4, "uint64": 8}
@@ -1794,7 +1801,7 @@ def check_section_refs(model: Model, errors: list[str]) -> None:
                 errors.append(f"reference to {m.group(1).rstrip('s')} {number}, which does not exist: '{context}'")
 
 
-def check(text: str) -> tuple[Model | None, list[str]]:
+def check(text: str, bus: Path = BUS_MODEL) -> tuple[Model | None, list[str]]:
     errors: list[str] = []
     try:
         model = build_model(text)
@@ -1813,12 +1820,140 @@ def check(text: str) -> tuple[Model | None, list[str]]:
         check_section_refs,
         check_named_numbers,
         check_contents,
+        functools.partial(check_device_states, bus=bus),
     ):
         try:
             step(model, errors)
         except FormatError as exc:
             errors.append(str(exc))
     return model, list(dict.fromkeys(errors))
+
+
+# --------------------------------------------------------------------------- device states
+
+STATE_SECTION = "C.1"
+INPUT_SECTION = "C.2"
+TRANSITION_SECTION = "C.3"
+STEP_SECTION = "B.2"
+INPUT_KINDS = ("message", "packet", "carried", "event")
+NEEDS_ROWS = ("message", "packet", "event")
+SAME_STATE = "the same"
+NO_ROW = "none"
+TRANSITION_RE = re.compile(r"^transition ([a-z_0-9]+)\(", re.MULTILINE)
+CODE_NAME_RE = re.compile(r"`([a-z_0-9]+)`")
+
+
+def split_names(cell: str) -> list[str]:
+    """A cell that names one or more states, separated by commas."""
+    return [n.strip().strip("*") for n in cell.split(",") if n.strip()]
+
+
+def device_inputs(doc: Document, kinds: list[str], packets: list[str], errors: list[str]) -> dict[str, str]:
+    """The inputs of Appendix C.2 by name, with their kind; every message and packet kind is one."""
+    inputs: dict[str, str] = {}
+    for row in doc.tables(INPUT_SECTION)[0]:
+        names = CODE_NAME_RE.findall(row[0])
+        if len(names) != 1:
+            errors.append(f"Appendix {INPUT_SECTION}: the input cell {row[0]!r} does not name one input")
+            continue
+        if names[0] in inputs:
+            errors.append(f"Appendix {INPUT_SECTION}: input {names[0]} is listed twice")
+        if row[1] not in INPUT_KINDS:
+            errors.append(f"Appendix {INPUT_SECTION}: input {names[0]} has kind {row[1]!r}, not one of {INPUT_KINDS}")
+        inputs[names[0]] = row[1]
+    for name in kinds:
+        if inputs.get(name) not in ("message", "carried"):
+            errors.append(f"Appendix {INPUT_SECTION}: message kind {name} is not an input of kind message or carried")
+    for name in packets:
+        if inputs.get(name) != "packet":
+            errors.append(f"Appendix {INPUT_SECTION}: packet kind {name} is not an input of kind packet")
+    for name, kind in inputs.items():
+        if kind in ("message", "carried") and name not in kinds:
+            errors.append(f"Appendix {INPUT_SECTION}: {name} is not a message kind of Appendix A.1")
+        if kind == "packet" and name not in packets:
+            errors.append(f"Appendix {INPUT_SECTION}: {name} is not a packet kind of Appendix A.2")
+    return inputs
+
+
+Pair = tuple[str, str]
+
+
+def transition_rows(doc: Document, states: list[str], inputs: dict[str, str], errors: list[str]) -> set[Pair]:
+    """The pairs of state and input that Appendix C.3 gives a row, each of which must have exactly one."""
+    rows: dict[Pair, int] = {}
+    for row in doc.tables(TRANSITION_SECTION)[0]:
+        row_states = split_names(row[0])
+        row_inputs = CODE_NAME_RE.findall(row[1])
+        where = f"Appendix {TRANSITION_SECTION}: row {row[0]} / {row[1]}"
+        errors.extend(f"{where}: {s} is not a state of Appendix {STATE_SECTION}" for s in row_states if s not in states)
+        for i in row_inputs:
+            if inputs.get(i) not in NEEDS_ROWS:
+                errors.append(f"{where}: {i} is not an input of Appendix {INPUT_SECTION} that takes rows")
+        if not row_states or not row_inputs:
+            errors.append(f"{where}: names no state or no input")
+        for pair in itertools.product(row_states, row_inputs):
+            rows[pair] = rows.get(pair, 0) + 1
+        for nxt in split_names(row[3]):
+            if nxt != SAME_STATE and nxt not in states:
+                errors.append(f"{where}: next state {nxt} is not a state of Appendix {STATE_SECTION}")
+    for s in states:
+        for i, kind in inputs.items():
+            if kind in NEEDS_ROWS and rows.get((s, i), 0) != 1:
+                errors.append(
+                    f"Appendix {TRANSITION_SECTION}: state {s} and input {i} have {rows.get((s, i), 0)} rows, not one"
+                )
+    return set(rows)
+
+
+def model_step_errors(doc: Document, rows: set[Pair], bus: str) -> list[str]:
+    """Appendix B.2: one row for each step of the state model, naming the rows of Appendix C.3 it does,
+    or none, with a note on why."""
+    errors: list[str] = []
+    steps = TRANSITION_RE.findall(bus)
+    named: dict[str, int] = {}
+    for row in doc.tables(STEP_SECTION)[0]:
+        names = CODE_NAME_RE.findall(row[0])
+        where = f"Appendix {STEP_SECTION}: row {row[0]}"
+        if len(names) != 1 or names[0] not in steps:
+            errors.append(f"{where}: does not name one transition of the state model")
+            continue
+        named[names[0]] = named.get(names[0], 0) + 1
+        if row[1] == NO_ROW:
+            if not row[2].strip():
+                errors.append(f"{where}: names no row of Appendix {TRANSITION_SECTION} and has no note")
+            continue
+        for entry in row[1].split(";"):
+            row_states, _colon, row_inputs = entry.partition(":")
+            pairs = list(itertools.product(split_names(row_states), CODE_NAME_RE.findall(row_inputs)))
+            if not pairs:
+                errors.append(f"{where}: the entry {entry.strip()!r} names no state and input")
+            for s, i in pairs:
+                if (s, i) not in rows:
+                    errors.append(f"{where}: Appendix {TRANSITION_SECTION} has no row for {s} and {i}")
+    for step in steps:
+        count = named.get(step, 0)
+        if count != 1:
+            errors.append(f"Appendix {STEP_SECTION}: the state model step {step} has {count} rows, not one")
+    return errors
+
+
+def device_state_errors(doc: Document, kinds: list[str], packets: list[str], bus: str) -> list[str]:
+    """Appendix C: the states (C.1), the inputs (C.2) and one row for each pair of state and input
+    (C.3); Appendix B.2: the steps of the state model and the rows of C.3 they do."""
+    errors: list[str] = []
+    states = [row[0].strip("*") for row in doc.tables(STATE_SECTION)[0]]
+    for name in sorted({s for s in states if states.count(s) > 1}):
+        errors.append(f"Appendix {STATE_SECTION}: state {name} is listed twice")
+    inputs = device_inputs(doc, kinds, packets, errors)
+    rows = transition_rows(doc, states, inputs, errors)
+    errors.extend(model_step_errors(doc, rows, bus))
+    return errors
+
+
+def check_device_states(model: Model, errors: list[str], bus: Path = BUS_MODEL) -> None:
+    kinds = [n for n, _v in model.decl("MessageKind").values]
+    packets = [n for n, _v in model.decl("PacketKind").values]
+    errors.extend(device_state_errors(model.doc, kinds, packets, bus.read_text(encoding="utf-8")))
 
 
 # --------------------------------------------------------------------------- schema
@@ -1914,9 +2049,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--unchecked", action="store_true", help="list sizes in the text that no check covers")
     parser.add_argument("--doc", type=Path, default=DOC)
     parser.add_argument("--schema", type=Path, default=SCHEMA)
+    parser.add_argument("--bus", type=Path, default=BUS_MODEL, help="the state model whose steps Appendix B.2 names")
     args = parser.parse_args(argv)
 
-    model, errors = check(args.doc.read_text(encoding="utf-8"))
+    model, errors = check(args.doc.read_text(encoding="utf-8"), bus=args.bus)
     if model is not None and args.unchecked:
         for line in unchecked_sizes(model):
             print(f"unchecked: ...{line}")

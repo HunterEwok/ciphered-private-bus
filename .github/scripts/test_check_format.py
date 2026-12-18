@@ -371,8 +371,8 @@ class Document(unittest.TestCase):
         self.assertTrue(
             self.new_errors(
                 self.text.replace(
-                    "## Appendix B. Correspondence with the Symbolic Model (informative)",
-                    "## Appendix B. Correspondence with the Symbolic Model",
+                    "## Appendix B. Correspondence with the Models (informative)",
+                    "## Appendix B. Correspondence with the Models",
                     1,
                 )
             )
@@ -397,6 +397,100 @@ class Document(unittest.TestCase):
         changed = self.text.replace(f"| {nk} |", f"| {nk + 1} |", 1)
         self.assertNotEqual(changed, self.text)
         self.assertTrue(self.new_errors(changed))
+
+
+STATES_DOC = """\
+## Appendix B. Correspondence
+
+### B.2. Steps of the State Model
+
+| Model step | Rows of Appendix C | Note |
+| --- | --- | --- |
+| `take_hello` | Member: `hello` | |
+| `recv` | Member: `data` | |
+| `restart` | Idle, Member: `start` | |
+| `adv_send` | none | the adversary's |
+
+## Appendix C. Device States
+
+### C.1. States
+
+| State | What the device holds |
+| --- | --- |
+| **Idle** | its key |
+| **Member** | its line |
+
+### C.2. Inputs
+
+| Input | Kind | Section |
+| --- | --- | --- |
+| `hello` | message | 7.1 |
+| `inner` | carried | 6.1 |
+| `data` | packet | 9.5 |
+| `start` | event | 7.1 |
+
+### C.3. Transitions
+
+| State | Input | Outcome | Next state | Section |
+| --- | --- | --- | --- | --- |
+| Idle | `hello`, `data` | discards it | the same | 7.5 |
+| Member | `hello` | takes it | the same | 7.5 |
+| Member | `data` | takes it | the same | 9.5 |
+| Idle, Member | `start` | begins a session | Member | 7.1 |
+"""
+STATES_BUS = "".join(f"transition {step}(d: dev)\n" for step in ("take_hello", "recv", "restart", "adv_send"))
+
+
+class DeviceStates(unittest.TestCase):
+    def errors(self, text: str, bus: str = STATES_BUS, kinds=("hello", "inner"), packets=("data",)) -> list[str]:
+        return c.device_state_errors(c.parse_document(text), list(kinds), list(packets), bus)
+
+    def test_accepts(self):
+        self.assertEqual(self.errors(STATES_DOC), [])
+
+    def test_pair_twice(self):
+        changed = STATES_DOC.replace("| Idle, Member | `start` | begins", "| Idle, Member, Idle | `start` | begins")
+        self.assertTrue(any("2 rows" in e for e in self.errors(changed)))
+
+    def test_pair_missing(self):
+        changed = STATES_DOC.replace("| Idle, Member | `start` | begins", "| Member | `start` | begins")
+        self.assertTrue(any("0 rows" in e for e in self.errors(changed)))
+
+    def test_kind_not_an_input(self):
+        self.assertTrue(self.errors(STATES_DOC, kinds=("hello", "inner", "other")))
+        self.assertTrue(self.errors(STATES_DOC, packets=("data", "setup")))
+
+    def test_input_not_a_kind(self):
+        self.assertTrue(self.errors(STATES_DOC, kinds=("hello",)))
+
+    def test_carried_takes_no_rows(self):
+        changed = STATES_DOC.replace("| Member | `data` | takes", "| Member | `data`, `inner` | takes")
+        self.assertTrue(self.errors(changed))
+
+    def test_unknown_next_state(self):
+        changed = STATES_DOC.replace("| begins a session | Member |", "| begins a session | Busy |")
+        self.assertTrue(self.errors(changed))
+
+    def test_step_named_by_no_row(self):
+        errors = self.errors(STATES_DOC, bus=STATES_BUS + "transition forget(d: dev)\n")
+        self.assertIn("Appendix B.2: the state model step forget has 0 rows, not one", errors)
+
+    def test_step_not_in_model(self):
+        changed = STATES_DOC.replace("| `recv` |", "| `receive` |")
+        self.assertTrue(any("does not name one transition" in e for e in self.errors(changed)))
+
+    def test_step_twice(self):
+        changed = STATES_DOC.replace("| `adv_send` | none |", "| `recv` | none |")
+        self.assertTrue(any("step recv has 2 rows" in e for e in self.errors(changed)))
+
+    def test_step_names_a_pair_without_row(self):
+        changed = STATES_DOC.replace("| `take_hello` | Member: `hello` |", "| `take_hello` | Member: `inner` |")
+        want = "Appendix B.2: row `take_hello`: Appendix C.3 has no row for Member and inner"
+        self.assertIn(want, self.errors(changed))
+
+    def test_step_without_rows_needs_a_note(self):
+        changed = STATES_DOC.replace("| none | the adversary's |", "| none | |")
+        self.assertTrue(any("has no note" in e for e in self.errors(changed)))
 
 
 if __name__ == "__main__":

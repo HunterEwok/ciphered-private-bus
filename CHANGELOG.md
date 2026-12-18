@@ -24,7 +24,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Message format of the bus in `docs/spec/format.md`: the bytes of every message, packets included,
   six cipher suites (classical, post-quantum with ML-DSA keys that hardware key stores hold,
   CNSA 2.0, GOST and SM), key derivation, the exchange with the group owner's tool, limits,
-  registries, and the states of a device. The host issues a group state certificate for each
+  registries, and the states of a device as a normative state machine, each state with the outcome
+  of every input. The host issues a group state certificate for each
   group state, with the suspensions and the key revocations, and sends it in a certificate
   packet; a group member keeps the host number and the hash of the last one it accepted, so no
   other certificate replaces it under the same number, also after a restart. A group member
@@ -46,7 +47,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   erases its session private key whenever its session ends. A device keeps a random seed in
   nonvolatile memory and writes a new one at each startup before it makes any key or random
   value. A group state certificate that
-  revokes its own host is malformed.
+  revokes its own host is malformed. A host issues the first group state certificate of a group
+  state at once and keeps the full group state it hosts in nonvolatile memory; a device named as
+  host takes its group state only from the group owner's tool; any device but the host stops on
+  the group closure; a device that takes the first line packet of a group state from a session it
+  has already sent its own to sends its own once more.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with

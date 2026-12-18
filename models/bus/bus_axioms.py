@@ -13,8 +13,12 @@ mypyvy; bus_mutants.py removes the conditions one by one (the alarms of the pipe
     alone has two exceptions, the bootstrapping of a new device and the update unavailable packet to a device that has
     fallen behind. Every step that makes or takes a packet holds its condition of membership.
   - Subordination: a device takes the signature of its superior if and only if it is current, whoever delivers it.
-    `take_state` holds exactly the conditions of a current signature of the group owner and nothing about a sender;
-    the signature of the host is taken only from the host of the group state the device holds.
+    Each step that takes a signature of a superior holds exactly the conditions listed for it below and nothing else:
+    those of a current signature, those of the pipe and of the numbers (the other axioms) and the device's own (it has
+    not stopped and need not start a session first). `take_state` (a group state or the group closure) and
+    `pass_epoch` (an owner key update record) say nothing about a sender; `take_cstate` (a group state certificate)
+    and `take_unavailable` (an update unavailable packet) take the signature of the host only from the host of the
+    group state the device holds, in the session of it the device holds. No other step writes what these steps take.
   - Pipe: a device takes a packet only in its current pipe with the sender (its own current session, the
     session of the sender it holds, no session of the sender older than one it took in its own session), and at most
     once. Every step that takes a packet holds the four conditions and raises the flag of each, the negation of the
@@ -32,10 +36,38 @@ import bus_flags
 STEP = bus_flags.STEP
 
 # ---------- subordination ----------
-# the guard of take_state: a current signature of the group owner, and the device's own conditions; nothing else
-TAKE_STATE_GUARD = ['!le_g(e, known(d))', 'bound(d)', 'issued(e)', 'chained(oepoch(d), g_epoch(e))',
-                    'le_g(shown(d), e)', '(closed_at(e) | member(e, d) | member(known(d), d))',
-                    '!stopped(d)', '!closing(d)', '!pending(d)']
+# the device's own conditions, in every step of a device (bus_flags.py)
+OWN = ['!stopped(d)', '!closing(d)', '!pending(d)']
+# the guard of each step that takes a signature of a superior, whole: every condition that is not the change of a
+# cell. Each is a condition of a current signature, of the pipe, of the numbers, or the device's own; nothing else
+GUARD = {
+    # a group state or the group closure the group owner signed: a current signature of the group owner, a number above
+    # the one held, and nothing about a sender
+    'take_state': ['issued(e)', 'chained(oepoch(d), g_epoch(e))', 'bound(d)', 'le_g(shown(d), e)',
+                   '(closed_at(e) | member(e, d) | member(known(d), d))',
+                   '!le_g(e, known(d))'] + OWN,
+    # the owner key update record of the device's epoch: signed with the next owner key of that epoch; nothing about a
+    # sender
+    'pass_epoch': ['next_e(oepoch(d), w)', 'updated(oepoch(d))', 'upd_suite(oepoch(d)) = g_suite'] + OWN,
+    # a group state certificate: current = made by the host of the group state the device holds, for that state and in
+    # the session of the host the device holds, of the device's epoch, not revoking that host (a malformed certificate);
+    # pipe = in the device's own session, from no session of the host older than one it took in this session; numbers =
+    # not below the one held, not the one held again, no other certificate under a number taken
+    'take_cstate': ['state_packet(d, n, m, l)',
+                    '(exists H. host(known(d), H) & peer(d, H, m))', 'l_gstate(l) = known(d)',
+                    'g_epoch(known(d)) = oepoch(d)', '(forall H. host(known(d), H) -> !l_copied(l, H))',
+                    'n = boot(d)', '(forall H, X. host(known(d), H) & taken(d, n, H, X) -> le_s(X, m))',
+                    'le_l(held_l(d), l_num(l))', '!(has_l(d) & l_num(l) = held_l(d))',
+                    '(ever_l(d, l_num(l)) -> l = the_l(d))'] + OWN,
+    # an update unavailable packet: current = made by the host of the group state the device holds, in the session of
+    # it the device holds; pipe = in the device's own session, from no older session of the host than one it took
+    # in this session; at most once by the stop it brings
+    'take_unavailable': ['unavail(d, n, h, m)', 'host(known(d), h)', 'peer(d, h, m)',
+                         'n = boot(d)', '(forall X. taken(d, n, h, X) -> le_s(X, m))'] + OWN,
+}
+# what a device takes from its superior, by the cell that keeps it, and the only steps that write that cell
+TAKES = {'known': {'take_state'}, 'oepoch': {'take_state', 'pass_epoch'}, 'the_l': {'take_cstate'},
+         'unav_taken': {'take_unavailable'}}
 # the steps that take a signature of the host: only from the host of the group state the device holds
 SUPERIOR = {'take_cstate': '(exists H. host(known(d), H) & peer(d, H, m))', 'take_unavailable': 'host(known(d), h)'}
 
@@ -153,12 +185,22 @@ def check(src):
             errors.append('%s: step %s lacks %s' % (why, st, a))
 
     # subordination
-    if 'take_state' in steps:
-        guard = [a for a in steps['take_state'][1] if not a.startswith('(new(')]
-        for a in sorted(set(guard) - set(TAKE_STATE_GUARD)):
-            errors.append('subordination: take_state holds %s, which is no condition of a current signature' % a)
-        for a in sorted(set(TAKE_STATE_GUARD) - set(guard)):
-            errors.append('subordination: take_state lacks %s' % a)
+    for st, want in GUARD.items():
+        if st not in steps:
+            errors.append('subordination: no step %s' % st)
+            continue
+        guard = [a for a in steps[st][1] if not a.startswith('(new(')]
+        for a in sorted(set(guard) - set(want)):
+            errors.append('subordination: %s holds %s, which is no condition of a current signature, the pipe, '
+                          'the numbers or the device itself' % (st, a))
+        for a in sorted(set(want) - set(guard)):
+            errors.append('subordination: %s lacks %s' % (st, a))
+    for c, allowed in TAKES.items():
+        writers = {st for st in steps if c in mods[st]}
+        for st in sorted(writers - allowed):
+            errors.append('subordination: step %s writes %s, which only %s may write' % (st, c, ', '.join(sorted(allowed))))
+        for st in sorted(allowed - writers):
+            errors.append('subordination: step %s does not write %s' % (st, c))
     for st, a in SUPERIOR.items():
         need(st, a, 'subordination')
     # membership

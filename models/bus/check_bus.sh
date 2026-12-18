@@ -85,9 +85,10 @@ pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a questi
 put() {   # $@ = a question to `verify`, put to Z3. Whether Z3 answers at once or wanders for a long time depends on
           # its random seed, so the question is put with the seeds 0 and 1 at once and then 2 and 3 at once, twenty
           # seconds each, then with the same seeds two minutes each, and then with a new seed each time and twice the
-          # time of the time before, until there is an answer. The first answer is taken: a state found under any
-          # seed is a state, and a proof completed under any seed is a proof. A run in which Z3 ends with "unknown"
-          # is no answer either.
+          # time of the time before, until there is an answer or Z3 has ended with "unknown" under eight new seeds,
+          # which leaves the question without an answer. The first answer is taken: a state found under any seed is
+          # a state, and a proof completed under any seed is a proof. A run in which Z3 ends with "unknown" is no
+          # answer.
   if command -v timeout > /dev/null; then
     for lim in 20 120; do
       pair $lim 0 1 "$@" && return

@@ -66,11 +66,13 @@ The bus model:
 - **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy
   tail [14]: under one random seed it answers in a second, under another it gives no answer in
   minutes. A question about a proof is therefore put again with a new seed and a longer limit, the
-  remedy shown for randomized algorithms of this kind in [13]. The limit is doubled each time and not
-  taken from the sequence of [13], because some questions are answered surely but slowly, and many
-  short tries would only cut them off. A question about a run, or about a variant of the model, is
-  put to Z3, and if Z3 has not answered in twenty seconds to CVC4 beside it, and the first answer is
-  taken, a portfolio of two solvers [15]; without CVC4 it is put to Z3 alone.
+  remedy shown for randomized algorithms of this kind in [13]. The limits are twenty seconds for two
+  pairs of seeds, then two minutes for the same pairs, then four minutes for a new seed and twice the
+  time for each new seed after it; they are not taken from the sequence of [13], because some
+  questions are answered surely but slowly, and many short tries would only cut them off. A question
+  about a run, or about a variant of the model, is put to Z3, and if Z3 has not answered in twenty
+  seconds to CVC4 beside it, and the first answer is taken, a portfolio of two solvers [15]; without
+  CVC4 it is put to Z3 alone.
   The proof of the model itself is not shared so: each solver proves every obligation.
 
 The keys model:

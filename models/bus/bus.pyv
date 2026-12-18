@@ -15,8 +15,9 @@
 # An epoch is the time of one owner key. The group owner may move the group to a new owner key by pre-rotation (KERI:
 # draft-ssmith-keri, 'Pre-rotation'): every epoch holds the hash of its next owner key, which the group owner keeps apart;
 # the next owner key signs the owner key update record of the epoch, which names the new owner key and the hash of the
-# one after it and nothing else, and the group closure of the epoch. The owner key of an epoch signs only its group
-# states. The host, the members and the permissions do not change with the update: the new owner key approves group states of the next epoch as
+# one after it and nothing else, and the group closure of the epoch. The owner key of an epoch approves only its group
+# states; besides them it signs only the authorizations of the requests of the group owner's tool (format 11.3), which
+# the model of the keys holds and this model leaves out. The host, the members and the permissions do not change with the update: the new owner key approves group states of the next epoch as
 # the group owner of any epoch does. A device takes a group state of a later epoch as it takes any newer group state,
 # whoever brings it, with the record of every epoch from its own up to that one. It then holds the later epoch with its
 # owner key, starts a new session and takes nothing of an earlier epoch again. A member may also take the owner key
@@ -243,8 +244,8 @@
 # and comes back only by bootstrapping, as another device. A device that no group state named yet (a new device after
 # its bootstrapping, before the group owner approved its line) is not removed by a state without its line: it waits
 # for a state that names it.
-# A stop ends the session: a device that takes the group closure of the epoch it holds (other than the host of its
-# group state, which goes on bringing members that fell behind), an update unavailable
+# A stop ends the session: a device that takes the group closure of the epoch it holds (the host of its group state as
+# well, which then announces a new session to bring members that fell behind), an update unavailable
 # packet or a group state that removes it erases the key of its session in that step, as when the lifetime of the session runs out, so a device
 # captured after it stopped gives the adversary no session it had drawn. Evidence that the key of a device is copied
 # exists only when that key is copied, so a device that takes such evidence of its own key is captured already: its

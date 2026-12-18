@@ -45,10 +45,11 @@
   device takes a packet only from the session of the sender it holds, in its own current session, and at
   most once; in one session of its own it takes nothing of a session of a sender older than one whose
   announcement it took, also after a group state that does not name the sender dropped the session it
-  held (the keys of a pipe are erased when the pipe ends); a stop (group closure of the epoch a
-  device holds, an update unavailable packet, a removal, evidence that its own key is copied) ends the
-  session as well, and a device that has stopped takes no further step: it comes back only by
-  bootstrapping, with a new device key;
+  held (the keys of a pipe are erased when the pipe ends); a stop by the group closure of the epoch a
+  device holds, an update unavailable packet or a removal ends the session as well; evidence that its
+  own key is copied stops a device without a step that ends its session, since such evidence exists
+  only when the key is copied and the sessions of the device are the adversary's already; a device
+  that has stopped takes no further step: it comes back only by bootstrapping, with a new device key;
 - evidence that the key of a device is copied, which takes the place of that session for good in every
   device that holds it, and after which a device that holds it of its own key stops; the host names the
   devices whose key is copied in the group state it certifies and sends each member, in packets of their
@@ -129,13 +130,17 @@ run: the longest checks then start first. Neither changes any answer.
    such step holds the condition that the device has not stopped and, outside that table, that it is
    not that host; the check compares the text of the model with what it writes; no list of steps says
    where a flag is not needed. It also checks that every flag of the model starts down (`init !flag`). `bus_axioms.py` checks, from one table each, that every step that makes or
-   takes a packet holds its condition of membership, that a device takes what its superior signs
-   exactly when that signature is current, whoever delivers it, that every step that takes a packet
+   takes a packet holds its condition of membership, that each step that takes what a superior signs
+   (a group state, an owner key update record, a group state certificate, an update unavailable
+   packet) holds exactly the conditions of a current signature, of the pipe, of the numbers and of the
+   device itself, and nothing else, so that it takes a current signature of the group owner whoever
+   delivers it and one of the host from the session of the host it holds, and that no other step
+   writes what these steps take, that every step that takes a packet
    holds the conditions of its pipe, and the conditions of goal 8 on copied keys and key
    revocations; no other step may do what a table covers. The removals of the conditions of the
    pipe, and the properties each must break, come from its table. A step that does not hold the condition
    itself leaves the proof to show that the condition never holds when the step is taken. Every
-   parameter of a step of a device is named either as a device that takes the step or as one the step
+   parameter of sort `dev` of a step of a device is named either as a device that takes the step or as one the step
    only speaks of, so a new step or parameter fails the check until it is named.
 6. **Every single removal.** `bus_sweep.py` makes one variant for each condition of each step of the bus
    (the condition removed) and one for each memory cell a step changes (the cell left as it was),
@@ -189,8 +194,9 @@ about a proof is therefore left to one seed; the method and its sources are unde
 portfolio of solvers" in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step for a minute; the
 properties it has not answered by then are asked one at a time, each in a solver run of its own, with
 the seeds 0 and 1 at once and then 2 and 3 at once, a short time each, then a longer time each, then
-with a new seed and twice the time each time, until there is an answer: a run that answers stops the
-run beside it. A proof completed under any seed is a proof, and the check names
+with a new seed and twice the time each time, until there is an answer or Z3 has ended with
+"unknown" under eight new seeds, which leaves the question without an answer: a run that answers
+stops the run beside it. A proof completed under any seed is a proof, and the check names
 at its end the steps asked so. The proof of the model itself is thus taken from each solver apart. A
 question about a variant of the model (checks 4 to 6), whether its proof fails, is put to Z3 in the
 same way and, if Z3 has not answered in twenty seconds, to CVC4 beside it (`bus_race.py`); the first

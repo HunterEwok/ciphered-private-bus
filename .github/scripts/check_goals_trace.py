@@ -15,6 +15,12 @@ the properties of the models that bear on it. The program checks that:
   * every status is one of proven, wider, outside, text and open; a proven row names at least one
     property, and a wider or outside row says in its note what is wider or where the sentence is
     met;
+  * every run a row names in `runs` is reachable: a run that begins with `executable_` is a lemma
+    of models/keys/keys.spthy, which check_keys.sh proves to have a trace, and any other run is a
+    phrase of the comment of exactly one `sat trace` of models/bus/bus_traces.pyv.part, which
+    check_bus.sh shows to be satisfiable;
+  * a row marked `event = true`, whose sentence says that a device or the group owner does
+    something, is proven only if it names at least one run in which it does it;
   * every property a row names is a `safety` of models/bus/bus.pyv or a lemma of
     models/keys/keys.spthy, and no name is both: check_bus.sh proves every `safety` line and
     check_keys.sh every lemma, so a property named here is one a check proves;
@@ -46,11 +52,15 @@ GOALS = ROOT / "docs" / "spec" / "goals.md"
 TRACE = ROOT / "models" / "goals-trace.toml"
 BUS = ROOT / "models" / "bus" / "bus.pyv"
 KEYS = ROOT / "models" / "keys" / "keys.spthy"
+TRACES = ROOT / "models" / "bus" / "bus_traces.pyv.part"
 README = ROOT / "models" / "README.md"
 
 STATUSES = ("proven", "wider", "outside", "text", "open")
 NEEDS_NOTE = ("wider", "outside")
 README_COUNT = re.compile(r"(\d+) of the (\d+) sentences of the goals are open")
+KEYS_RUN = "executable_"
+FIELDS = ("section", "phrase", "status", "properties", "note", "runs", "event")
+TRACE_COMMENT = re.compile(r"((?:^#.*\n)+)sat trace \{", re.MULTILINE)
 
 
 def sections(goals: str) -> list[tuple[str, list[str]]]:
@@ -76,11 +86,35 @@ def keys_properties(keys: str) -> list[str]:
     return list(dict.fromkeys(re.findall(r"^lemma ([a-z_0-9]+)", keys, re.MULTILINE)))
 
 
+def bus_runs(traces: str) -> list[str]:
+    """The comment of each `sat trace` of the bus model, its lines joined into one."""
+    found = TRACE_COMMENT.findall(traces)
+    return [normalize_space(re.sub(r"^#", " ", comment, flags=re.MULTILINE)) for comment in found]
+
+
+def run_errors(where: str, runs: object, keys_names: list[str], comments: list[str]) -> list[str]:
+    """The errors of the runs one row names."""
+    if not isinstance(runs, list) or not all(isinstance(run, str) and run for run in runs):
+        return [f"{where}: runs is not a list of names"]
+    errors: list[str] = []
+    for run in runs:
+        if run.startswith(KEYS_RUN):
+            if run not in keys_names:
+                errors.append(f"{where}: the run {run} is no lemma of keys.spthy")
+            continue
+        hits = sum(normalize_space(run) in comment for comment in comments)
+        if hits != 1:
+            errors.append(f"{where}: {hits} sat traces of bus_traces.pyv.part have a comment that says: {run}")
+    return errors
+
+
 def needs_row(name: str) -> bool:
     return not name.startswith(("aux_", "executable_", "exception_"))
 
 
-def check(goals: str, trace: dict[str, Any], bus: str, keys: str, readme: str) -> tuple[list[str], list[str]]:
+def check(
+    goals: str, trace: dict[str, Any], bus: str, keys: str, traces: str, readme: str
+) -> tuple[list[str], list[str]]:
     """The errors of the table, and the open rows, each as a line to print."""
     errors: list[str] = []
     unknown = set(trace) - {"sentence"}
@@ -94,6 +128,7 @@ def check(goals: str, trace: dict[str, Any], bus: str, keys: str, readme: str) -
     both = sorted(set(bus_names) & set(keys_names))
     errors.extend(f"{name} is both a safety of bus.pyv and a lemma of keys.spthy" for name in both)
     known = set(bus_names) | set(keys_names)
+    comments = bus_runs(traces)
     rows: dict[tuple[str, int], int] = {}
     named: set[str] = set()
     open_rows: list[str] = []
@@ -104,7 +139,9 @@ def check(goals: str, trace: dict[str, Any], bus: str, keys: str, readme: str) -
         status = row.get("status", "")
         properties = row.get("properties", [])
         note = normalize_space(row.get("note", ""))
-        extra = set(row) - {"section", "phrase", "status", "properties", "note"}
+        runs = row.get("runs", [])
+        event = row.get("event", False)
+        extra = set(row) - set(FIELDS)
         errors.extend(f"{where}: unknown field {name}" for name in sorted(extra))
         if section not in by_section:
             errors.append(f"{where}: goals.md has no section with sentences named {section!r}")
@@ -126,6 +163,11 @@ def check(goals: str, trace: dict[str, Any], bus: str, keys: str, readme: str) -
         if status in NEEDS_NOTE and not note:
             what = "wider" if status == "wider" else "outside and where"
             errors.append(f"{where}: a {status} sentence says in no note what is {what}")
+        errors.extend(run_errors(where, runs, keys_names, comments))
+        if not isinstance(event, bool):
+            errors.append(f"{where}: event is not true or false")
+        elif event and status == "proven" and not runs:
+            errors.append(f"{where}: a proven event names no run in which it happens")
         for name in properties:
             if name not in known:
                 errors.append(f"{where}: {name} is no safety of bus.pyv and no lemma of keys.spthy")
@@ -154,6 +196,7 @@ def main() -> int:
         trace,
         BUS.read_text(encoding="utf-8"),
         KEYS.read_text(encoding="utf-8"),
+        TRACES.read_text(encoding="utf-8"),
         README.read_text(encoding="utf-8"),
     )
     for line in open_rows:

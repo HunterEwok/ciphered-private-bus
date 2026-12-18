@@ -51,7 +51,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   state at once and keeps the full group state it hosts in nonvolatile memory; a device named as
   host takes its group state only from the group owner's tool; any device but the host stops on
   the group closure; a device that takes the first line packet of a group state from a session it
-  has already sent its own to sends its own once more.
+  has already sent its own to sends its own once more. The number of an alternate group state goes
+  to no other group state, and a new group state or an owner key update makes the alternate group
+  state the tool keeps unusable.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with
@@ -72,6 +74,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   with GCC and Clang.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
+- Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals
+  names the properties that bear on it, and a sentence that says that a device or the group owner
+  does something also names a run of a model in which it does it; `check_goals_trace.py` checks
+  that every run named is reachable.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, bootstrapping of a new device with a bootstrapping code, and the sealed exchange of
   the group owner's tool with the host.

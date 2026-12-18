@@ -85,9 +85,10 @@ pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a questi
 put() {   # $@ = a question to `verify`, put to Z3. Whether Z3 answers at once or wanders for a long time depends on
           # its random seed, so the question is put with the seeds 0 and 1 at once and then 2 and 3 at once, twenty
           # seconds each, then with the same seeds two minutes each, and then with a new seed each time and twice the
-          # time of the time before, until there is an answer. The first answer is taken: a state found under any
-          # seed is a state, and a proof completed under any seed is a proof. A run in which Z3 ends with "unknown"
-          # is no answer either.
+          # time of the time before, until there is an answer or Z3 has ended with "unknown" under eight new seeds,
+          # which leaves the question without an answer. The first answer is taken: a state found under any seed is
+          # a state, and a proof completed under any seed is a proof. A run in which Z3 ends with "unknown" is no
+          # answer.
   if command -v timeout > /dev/null; then
     for lim in 20 120; do
       pair $lim 0 1 "$@" && return
@@ -180,12 +181,22 @@ one() {
       *"trace declared sat but was unsat"*) echo "FAIL not reachable $i: $what";;
       *) echo "FAIL no answer from the solver on reachable $i: $what";;
     esac;;
-  impossible)   # 3. the forbidden ones are not
+  impossible)   # 3. the forbidden ones are not, each by what its comment names (`unguarded`)
     i=$2; what=$(grep "^$i " $T/bus_impossible.list | cut -d' ' -f2-)
     case "$($X $T/bus_impossible_$i.pyv 2>&1)" in
       *"checked 1 traces and found 0 errors") echo "PASS impossible $i: $what";;
       *"trace declared unsat but was sat"*) echo "FAIL possible $i: $what";;
       *) echo "FAIL no answer from the solver on impossible $i: $what";;
+    esac;;
+  unguarded)   # 3, the other way round: each forbidden run is forbidden by what its comment names, a guard of a step
+               #    (`step__gN`, numbered as bus_sweep.py numbers the conditions of a step), the update of a cell in a
+               #    step (`free: step cell`) or a fact of the initial state (`init: ...`). With all of them taken out
+               #    of the model at once, the same run must be found
+    i=$2; what=$(grep "^$i " $T/bus_impossible.list | cut -d' ' -f2-); wo=$(cat $T/unguard_$i.txt)
+    case "$($X $T/unguard_$i.pyv 2>&1)" in
+      *"checked 1 traces and found 0 errors") echo "PASS impossible $i only by what it names: found without $wo";;
+      *"trace declared sat but was unsat"*) echo "FAIL impossible $i not by what it names: still impossible without $wo";;
+      *) echo "FAIL no answer from the solver on impossible $i without $wo";;
     esac;;
   control)   # control of the search itself: the first forbidden run, claimed to exist, must be reported as absent
     sed 's/^unsat trace/sat trace/' $T/bus_impossible_1.pyv > $T/control.pyv
@@ -312,6 +323,73 @@ for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace'))
             lst.write(f"{i} {c.splitlines()[0].lstrip('# ')}\n")
             if nm == 'bus_traces':
                 open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
+# what forbids each run of bus_impossible: the comment of the run names it in lines "#   guard: step__gN" (the N-th
+# condition of the step, counted as bus_sweep.py counts them: the conjuncts that set no cell), "#   free: step cell"
+# (the step sets the cell as it likes) and "#   init: fact" (a line `init fact` of the model). All of them are taken
+# out of the model at once, and the run, asked as a reachable one, must be found on what is left
+TOP_LEVEL = 0
+def split_top(body):
+    # the conjuncts of a step body that are not inside brackets, as bus_sweep.py splits them
+    parts, depth, current = [], TOP_LEVEL, ''
+    for char in body:
+        if char == '(': depth += 1
+        if char == ')': depth -= 1
+        if char == '&' and depth == TOP_LEVEL:
+            parts.append(current.strip()); current = ''
+        else: current += char
+    parts.append(current.strip()); return parts
+GUARD, FREE_CELL = 'guard', 'free'
+def unguarded(run):
+    title = run.splitlines()[0]
+    named = re.findall(r'^#   (?P<kind>guard|free|init): (?P<what>.+)$', run, re.M)
+    assert named, ('bus_impossible', title, 'names nothing that forbids it')
+    text, removed, per_step = base, [], {}
+    for kind, what in named:
+        what = what.strip()
+        if kind == 'init':
+            line = '\ninit ' + what + '\n'
+            assert text.count(line) == 1, ('bus_impossible', title, 'no line init', what)
+            text = text.replace(line, '\n', 1); removed.append('init ' + what)
+        elif kind == GUARD:
+            found = re.fullmatch(r'(?P<step>[a-z_0-9]+)__g(?P<number>[0-9]+)', what)
+            assert found, ('bus_impossible', title, 'not a guard', what)
+            per_step.setdefault(found['step'], []).append((GUARD, int(found['number'])))
+        else:
+            found = re.fullmatch(r'(?P<step>[a-z_0-9]+) (?P<cell>[a-z_0-9]+)', what)
+            assert found, ('bus_impossible', title, 'not a step and a cell', what)
+            per_step.setdefault(found['step'], []).append((FREE_CELL, found['cell']))
+    for step, wanted in per_step.items():
+        found = re.search(r'^transition %s\((?P<params>.*?)\)\n  modifies (?P<cells>.*?)\n(?P<body>(?:  .*\n)+)' % step,
+                          text, re.M)
+        assert found, ('bus_impossible', title, 'no step', step)
+        kept, guard_number = [], 0
+        for part in split_top(found['body']):
+            if 'new(' not in part:
+                guard_number += 1
+                if (GUARD, guard_number) in wanted:
+                    wanted.remove((GUARD, guard_number))
+                    removed.append('%s__g%d (%s)' % (step, guard_number, ' '.join(part.split()))); continue
+            else:
+                update = re.match(r'\(?new\((?P<cell>\w+)', part)
+                if update and (FREE_CELL, update['cell']) in wanted:
+                    # the cell is left free: mypyvy takes a cell the step names and does not set as a mistake, so it
+                    # is named in a formula that always holds
+                    wanted.remove((FREE_CELL, update['cell'])); removed.append('the update of %s in %s' % (update['cell'], step))
+                    cell = re.match(r'\(?new\((?P<term>\w+(?:\([^()]*\))?)\)\s*(<->|=)', part)['term']
+                    relation = part.lstrip('(').startswith('new(%s) <->' % cell)
+                    kept.append(('(new(%s) <-> new(%s))' if relation else 'new(%s) = new(%s)') % (cell, cell)); continue
+            kept.append(part)
+        assert not wanted, ('bus_impossible', title, 'not in the step', step, wanted)
+        text = (text[:found.start()] + 'transition %s(%s)\n  modifies %s\n  %s\n' % (step, found['params'], found['cells'],
+                ' &\n  '.join(kept)) + text[found.end():])
+    return text, '; '.join(removed)
+FIRST_RUN_NUMBER = 1
+with open(f"{sys.argv[1]}/unguard.list", 'w') as lst:
+    for number, run in enumerate(runs_of('bus_impossible', 'unsat trace'), FIRST_RUN_NUMBER):
+        text, removed = unguarded(run)
+        open(f"{sys.argv[1]}/unguard_{number}.pyv", 'w').write(text + '\n' + re.sub(r'^unsat trace', 'sat trace', run, flags=re.M) + '\n')
+        open(f"{sys.argv[1]}/unguard_{number}.txt", 'w').write(removed + '\n')
+        lst.write(f"{number}\n")
 with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
     for c in runs_of('bus_sweep_runs', 'sat trace'):
         n, p = c.splitlines()[0].lstrip('# ').split()
@@ -319,7 +397,7 @@ with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
         open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
         lst.write(f"{n} {p}\n")
 P
-[ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
+[ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list; made $T/unguard.list
 python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
 # the two stop flags and the stop guard in every step of a device, as bus_flags.py writes and checks them, and the
 # axioms in the steps their tables name
@@ -355,7 +433,7 @@ done < $T/swrun.list
 
 # checks 1 to 3 and the control; the proof is asked one step at a time
 grep -o '^transition [a-z_0-9]*' bus.pyv | cut -d' ' -f2 > $T/steps.list; made $T/steps.list
-{ sed 's/^/step z3 /' $T/steps.list; [ -z "$CVC4" ] || sed 's/^/step cvc4 /' $T/steps.list; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; echo control; } > $T/first
+{ sed 's/^/step z3 /' $T/steps.list; [ -z "$CVC4" ] || sed 's/^/step cvc4 /' $T/steps.list; cut -d' ' -f1 $T/bus_traces.list | sed 's/^/reachable /'; cut -d' ' -f1 $T/bus_impossible.list | sed 's/^/impossible /'; sed 's/^/unguarded /' $T/unguard.list; echo control; } > $T/first
 run $T/first
 sort -n $T/taken.list > $T/taken.sorted
 # the proof: every step passed; its obligations are those of the initial state, once, and of every step
@@ -394,6 +472,6 @@ want=$(cat $T/first $T/second $T/third | wc -l | tr -d ' '); got=$(grep '^\(PASS
 [ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
 [ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"
 [ ! -s $T/second.ask ] || echo "variants of the model answered by the second solver before the first: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"
-echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/mut.list $T/harm.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
+echo "checks: $(cat $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/unguard.list $T/mut.list $T/harm.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') and the proof and the control"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
 echo "ALL PASS"

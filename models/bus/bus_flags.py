@@ -29,6 +29,9 @@ a device the step only speaks of (PASSIVE), so a new step or a new parameter is 
 The steps of the group owner, of the adversary and of the environment, and the restart and the end of the lifetime
 of a session (NO_ACTOR), raise no flag.
 
+A flag property "this flag is never raised" holds in the initial state only if the model says the flag starts down:
+every relation without arguments (a flag) has its line `init !flag`; a flag without one is an error.
+
 usage: python3 bus_flags.py [--write] [model]   (default bus.pyv; without --write the model must already be as the
 script would write it, byte for byte)"""
 import re, sys
@@ -43,7 +46,7 @@ ACTORS = {'bind': ['d'], 'bootstrap': ['h', 'd'], 'take_state': ['d'],
           'announce': ['d'], 'take_announce': ['d'], 'answer': ['m'], 'take_own': ['d'], 'take_evidence': ['d'],
           'host_evidence': ['h'], 'host_send_evidence': ['h'], 'host_suspend': ['h'], 'host_cancel': ['h'],
           'host_certify': ['h'], 'host_send_state': ['h'], 'take_cstate': ['d'], 'host_trim': ['h'],
-          'host_unavailable': ['h'], 'take_unavailable': ['d'], 'setup': ['k_from(k)'], 'send': ['k_from(k)'],
+          'host_unavailable': ['h'], 'take_unavailable': ['d'], 'pass_epoch': ['d'], 'setup': ['k_from(k)'], 'send': ['k_from(k)'],
           'recv_setup': ['k_to(k)'], 'recv_d': ['k_to(k)'], 'forget_t': ['d'], 'forget_q': ['k_to(k)']}
 # devices a step of a device speaks of without taking the step: the sender of an announcement, the device whose key
 # is copied, the member a host suspends or answers, the device an update unavailable packet goes to
@@ -137,12 +140,19 @@ def rewrite(src):
     return ''.join(out), errors
 
 
+def flags_start_down(src):
+    # a relation without arguments is a flag: it must start down, or its property fails in the initial state
+    flags = re.findall(r'^mutable relation (\w+)\(\)', src, re.M)
+    return ['flag %s has no line init !%s' % (f, f) for f in flags if not re.search(r'^init !%s\s*$' % f, src, re.M)]
+
+
 def main(argv):
     write = '--write' in argv
     args = [a for a in argv if a != '--write']
     path = args[0] if args else 'bus.pyv'
     src = open(path).read()
     new, errors = rewrite(src)
+    errors += flags_start_down(src)
     for e in errors:
         print('bus_flags: ' + e)
     if errors:
@@ -156,7 +166,7 @@ def main(argv):
         sys.stdout.writelines(difflib.unified_diff(src.splitlines(True), new.splitlines(True), path, path + ' (as written)'))
         print('bus_flags: the flag lines of %s differ from what the script writes; run with --write' % path)
         return 1
-    print('bus_flags: every step of a device raises the stop flags and holds the stop guards for every device that takes it')
+    print('bus_flags: every step of a device raises the stop flags and holds the stop guards for every device that takes it; every flag starts down')
     return 0
 
 

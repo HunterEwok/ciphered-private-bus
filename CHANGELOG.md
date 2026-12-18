@@ -10,15 +10,22 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 - Goals and glossary of the bus in `docs/spec/`: six axioms (permitted actions, membership,
   hierarchy, subordination, no rollback and the pipe), what the bus guarantees, against whom,
-  and the terms the specification is written in. The glossary defines a packet as sent within a
-  pipe and sealed with its keys, a current signature, key revocation, and a device that stops as
-  one that takes no further part in the group, also after a restart. The assumptions list by
-  role what the host and a group member keep in nonvolatile memory, and say how the first host
-  of a group receives the owner key.
-- Message format of the bus in `docs/spec/format.md`: the bytes of every message and packet,
+  what an application receives from it, and the terms the specification is written in; the
+  specification consists of the goals, the glossary, the message format and the interface. The
+  glossary defines a message as a unit of bus exchange whose kind its header names, a packet as
+  a message sent within a pipe and sealed with its keys, the sender and the receiver of any
+  message, a session as the operation of a device between two of the five events that end one, a
+  current signature, key revocation, and a device that stops as one that
+  takes no further part in the group, also after a restart; a device that has stopped and the host
+  that has taken the group closure have no key in force. The assumptions list by
+  role what every device, the host and a group member keep in nonvolatile memory, and say how the
+  first host of a group receives the owner key and where the first random seed of a device comes
+  from.
+- Message format of the bus in `docs/spec/format.md`: the bytes of every message, packets included,
   six cipher suites (classical, post-quantum with ML-DSA keys that hardware key stores hold,
   CNSA 2.0, GOST and SM), key derivation, the exchange with the group owner's tool, limits,
-  registries, and the states of a device. The host issues a group state certificate for each
+  registries, and the states of a device as a normative state machine, each state with the outcome
+  of every input. The host issues a group state certificate for each
   group state, with the suspensions and the key revocations, and sends it in a certificate
   packet; a group member keeps the host number and the hash of the last one it accepted, so no
   other certificate replaces it under the same number, also after a restart. A group member
@@ -31,21 +38,47 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   the proof that its key is absent, so a removed device learns of its removal; a removed or
   stopped device returns only by bootstrapping with a new device key. A new device can also be
   bootstrapped with a short numeric code checked with SPAKE2+, or with SESPAKE in the GOST
-  suite; the host keeps a short code only in volatile memory. A group member receives the
+  suite, where the new device signs its key confirmation; the host keeps a short code only in
+  volatile memory. A group member receives the
   evidence of a copied key only about the devices it exchanges packets with, and the host
-  revokes the copied key in its certificates.
-- C interface of the bus in `docs/spec/api.md`: a core without input or output that the
+  revokes the copied key in its certificates. A device holds one session of each other device and
+  takes a later one only with a higher boot count. A pipe ends with either of its sessions or when
+  a later session or group state replaces it; a device then erases the keys of the pipe and the
+  secrets of both encapsulations, and answers a session announcement once for each pipe. A device
+  erases its session private key whenever its session ends. A device keeps a random seed in
+  nonvolatile memory and writes a new one at each startup before it makes any key or random
+  value. A group state certificate that
+  revokes its own host is malformed. A host issues the first group state certificate of a group
+  state at once and keeps the full group state it hosts in nonvolatile memory; a device named as
+  host takes its group state only from the group owner's tool; any device but the host stops on
+  the group closure; a device that takes the first line packet of a group state from a session it
+  has already sent its own to sends its own once more. The number of an alternate group state goes
+  to no other group state, and a new group state or an owner key update makes the alternate group
+  state the tool keeps unusable.
+- C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
+  glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with
   messages to send, records to keep with confirmation, events, signature requests and log
   records; and the group owner's tool, which holds the next owner key apart, approves the group
   closure in advance, erases the owner key of an epoch that has ended, and tells a former host
   that it is no longer the host. Records stay on the device and carry the version of their form.
+  The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
+  device can close the window of its short code before their time, and the application wipes a
+  core or a tool before it frees its memory. The tool keeps an alternate group state approved in
+  advance and sends it only when the group owner releases it, the host being lost. The core and
+  the tool keep a random seed, the core in one record with the boot count, write a new one at each
+  startup before they make any key or random value, and need bytes from a random source only for
+  their first one.
   `docs/spec/api.toml` describes it; `check_api.py`
   builds `include/cpb.h` and the reference tables from it, checks it against the message
   format and the traceability table `docs/spec/api-trace.toml`, and CI compiles the header
   with GCC and Clang.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
+- Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals
+  names the properties that bear on it, and a sentence that says that a device or the group owner
+  does something also names a run of a model in which it does it; `check_goals_trace.py` checks
+  that every run named is reachable.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, bootstrapping of a new device with a bootstrapping code, and the sealed exchange of
   the group owner's tool with the host.

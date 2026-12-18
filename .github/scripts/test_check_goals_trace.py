@@ -33,20 +33,38 @@ lemma executable_run: exists-trace
 lemma exception_run: exists-trace
 """
 
+TRACES = """# a member sends a packet; the host
+#   accepts it
+sat trace {
+  send
+}
+# a member sends a packet twice
+sat trace {
+  send
+}
+"""
+
 README = "The check prints them. 1 of the 4 sentences of the goals are\nopen; it says so."
 
 TRACE = {
     "sentence": [
         {"section": "Scope", "phrase": "The bus connects devices.", "status": "text"},
         {"section": "Scope", "phrase": "trusts no network", "status": "proven", "properties": ["packet_authentic"]},
-        {"section": "1. Integrity", "phrase": "at most once", "status": "proven", "properties": ["at_most_once"]},
+        {
+            "section": "1. Integrity",
+            "phrase": "at most once",
+            "status": "proven",
+            "properties": ["at_most_once"],
+            "runs": ["executable_run", "the host accepts it"],
+            "event": True,
+        },
         {"section": "1. Integrity", "phrase": "The host certifies", "status": "open", "note": "not yet"},
     ]
 }
 
 
-def run(trace=None, goals=GOALS, bus=BUS, keys=KEYS, readme=README):
-    return g.check(goals, TRACE if trace is None else trace, bus, keys, readme)
+def run(trace=None, goals=GOALS, bus=BUS, keys=KEYS, traces=TRACES, readme=README):
+    return g.check(goals, TRACE if trace is None else trace, bus, keys, traces, readme)
 
 
 def changed(index, **fields):
@@ -127,6 +145,37 @@ class GoalsTraceTest(unittest.TestCase):
         errors, _ = run(trace)
         self.assertIn("goals-trace.toml row 1: unknown field owner", errors)
         self.assertIn("goals-trace.toml: unknown kind of row [[property]]", errors)
+
+    def test_bus_runs_join_the_lines_of_a_comment(self):
+        joined = ["a member sends a packet; the host accepts it", "a member sends a packet twice"]
+        self.assertEqual(g.bus_runs(TRACES), joined)
+
+    def test_unknown_keys_run(self):
+        errors, _ = run(changed(2, runs=["executable_walk"]))
+        self.assertIn("goals-trace.toml row 3: the run executable_walk is no lemma of keys.spthy", errors)
+
+    def test_bus_run_in_no_comment_or_in_two(self):
+        for phrase, hits in (("the host drops it", 0), ("a member sends a packet", 2)):
+            errors, _ = run(changed(2, runs=[phrase]))
+            said = f"{hits} sat traces of bus_traces.pyv.part have a comment that says: {phrase}"
+            self.assertIn(f"goals-trace.toml row 3: {said}", errors)
+
+    def test_runs_must_be_a_list_of_names(self):
+        for runs in ("executable_run", [""], [1]):
+            errors, _ = run(changed(2, runs=runs))
+            self.assertIn("goals-trace.toml row 3: runs is not a list of names", errors, runs)
+
+    def test_proven_event_without_run(self):
+        errors, _ = run(changed(2, runs=[]))
+        self.assertIn("goals-trace.toml row 3: a proven event names no run in which it happens", errors)
+
+    def test_outside_event_without_run_passes(self):
+        errors, _ = run(changed(2, status="outside", runs=[], note="no run shows it"))
+        self.assertFalse(any("names no run" in e for e in errors))
+
+    def test_event_is_true_or_false(self):
+        errors, _ = run(changed(2, event="yes"))
+        self.assertIn("goals-trace.toml row 3: event is not true or false", errors)
 
     def test_real_table_passes(self):
         self.assertEqual(g.main(), 0)

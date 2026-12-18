@@ -707,8 +707,8 @@ sat trace {
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !host(known(D), D) & !bad(D) & !member(E, D)
 }
 # evidence that the key of a member is copied appears; the host takes it and certifies a state that names
-#   the member; a device that holds a session of that member takes that state as its first and holds the
-#   evidence too
+#   the member; a device that holds a session of that member takes that state as its first, and the evidence,
+#   which travels apart from it, and holds the evidence too
 sat trace {
   owner_decide
   bind
@@ -725,10 +725,12 @@ sat trace {
   host_send_state
   take_state
   take_cstate
+  take_evidence
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F)
 }
 # a member holds a group state certificate and a session of another member; evidence that the key of that member
-#   is copied appears, the host takes it, and the member takes the group state certificate that names it
+#   is copied appears, the host takes it, and the member takes the group state certificate that names it and
+#   the evidence, which travels apart from it
 sat trace {
   owner_decide
   bind
@@ -748,6 +750,7 @@ sat trace {
   host_evidence
   host_send_state
   take_cstate
+  take_evidence
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F) & ever_l(D, held_l(D)) & member(known(D), D)
 }
 # a device holds a session of another device; evidence that the key of that device is copied appears, and the
@@ -789,7 +792,8 @@ sat trace {
   take_evidence
   assert exists D. copied(D, D)
 }
-# the host takes evidence that its own key is copied and certifies a state that names itself
+# the host takes evidence that its own key is copied; the group state certificate it signs with it does not revoke
+#   its own key
 sat trace {
   owner_decide
   bind
@@ -797,7 +801,7 @@ sat trace {
   compromise
   adv_evidence
   host_evidence
-  assert exists H, B. copied(H, H) & host(known(H), H) & l_honest(B) & l_gstate(B) = known(H) & l_copied(B, H)
+  assert exists H, B. copied(H, H) & host(known(H), H) & l_honest(B) & l_gstate(B) = known(H) & l_num(B) = ltop(known(H)) & !l_copied(B, H)
 }
 # a device that holds evidence that its own key is copied restarts
 sat trace {
@@ -1039,7 +1043,7 @@ sat trace {
   assert exists D, F, K, L, K2, L2. copied(D, F) & acc_setup(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_gstate(K), k_from(K)) & !bad(D)
 }
 # the host takes evidence that the key of a member is copied and certifies a state that names it; the member
-#   takes that state in a certificate packet and with it the evidence about itself
+#   takes that state in a certificate packet and then the evidence about itself, which travels apart from it
 sat trace {
   owner_decide
   bind
@@ -1054,6 +1058,7 @@ sat trace {
   adv_send_state
   take_state
   take_cstate
+  take_evidence
   assert exists D. copied(D, D) & has_l(D) & l_copied(the_l(D), D) & l_honest(the_l(D))
 }
 # the group owner approves in advance a second group state with another host; the first host is lost, and a
@@ -1330,6 +1335,18 @@ sat trace {
   take_state
   assert exists D, W1, W2. next_e(W1, W2) & own_upd(W1) & stolen(ekey(W2)) & ended(D) & g_epoch(known(D)) = W1 & !own_closed(known(D))
 }
+# the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a
+#   group closure of that epoch, and the device takes neither: it holds that epoch and has not ended
+sat trace {
+  owner_decide
+  bind
+  take_state
+  adv_steal
+  adv_update_current
+  adv_close_current
+  assert exists D, W, E. cur_upd(W) & cur_closed(E) & g_epoch(E) = W & stolen(ekey(W)) & !updated(W) & !issued(E) &
+    known(D) != zero & oepoch(D) = W & !ended(D)
+}
 # the group owner moves the group to the next epoch with a new group state that does not name a member; the member
 #   takes it across the epoch, without moving, and stops
 sat trace {
@@ -1463,4 +1480,121 @@ sat trace {
   host_unavailable
   take_unavailable
   assert exists D, H, X, M. unav_taken(D, X, H, M) & closing(H) & closed_at(known(H)) & no_update(D) & host(known(D), H) & !bad(D) & !bad(H)
+}
+# a member takes the announcement of a later session of another device, then a group state that does not name that
+#   device, a later one that names it again, and the announcement of the earlier session: it holds the earlier
+#   session and keeps the later one it took in its own session
+sat trace {
+  owner_decide
+  owner_decide
+  bind
+  announce
+  restart
+  announce
+  take_announce
+  take_state
+  take_state
+  take_announce
+  assert exists D, F, X, Y. peer(D, F, X) & taken(D, boot(D), F, Y) & !le_s(Y, X) & !bad(D) & !bad(F)
+}
+# a member passes into the next epoch by the owner key update record alone, with the group state it holds, and starts
+#   a new session; its host passes later by a group state of the new epoch; the member takes that group state and then
+#   the group state certificate of its host
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  take_state
+  owner_update
+  pass_epoch
+  restart
+  owner_decide
+  take_state
+  restart
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_state
+  take_cstate
+  assert exists D, H, W. has_l(D) & host(known(D), H) & D != H & !bad(D) & !bad(H) & left(D, W) & moved(D, W, oepoch(D)) & g_epoch(known(D)) = oepoch(D)
+}
+# a member passes into the next epoch by the owner key update record alone; its host has not passed and sends it the
+#   group state certificate of the group state the member holds, which is not of the member's epoch
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  take_state
+  host_certify
+  owner_update
+  pass_epoch
+  restart
+  announce
+  announce
+  take_announce
+  host_send_state
+  assert exists D, M, B. state_packet(D, boot(D), M, B) & l_gstate(B) = known(D) & g_epoch(known(D)) != oepoch(D) & !has_l(D) & !bad(D)
+}
+# a member holds a group state certificate that revokes the key of another member and a session of that member; it
+#   takes an announcement of that member under a lower boot count and sends back the one it holds; the member takes it
+#   and makes the evidence that its key is copied
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  take_state
+  compromise
+  adv_announce
+  take_announce
+  adv_evidence
+  host_evidence
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_cstate
+  announce
+  answer
+  take_own
+  assert exists D, F, X, S. answered(D, F, X, S) & marked(D, F) & own_raised(F) & !copied(D, F) & !bad(D)
+}
+# the group state certificate a member holds revokes the key of another member, of which the member holds no
+#   evidence; a later group state drops that certificate, and the member takes the announcement of that member again
+sat trace {
+  owner_decide
+  owner_decide
+  bind
+  bind
+  take_state
+  take_state
+  compromise
+  adv_evidence
+  host_evidence
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_cstate
+  take_state
+  adv_announce
+  take_announce
+  assert exists D, F, S, N, M, B. acc_state(D, N, M, B) & N = boot(D) & l_copied(B, F) & peer(D, F, S) & !copied(D, F) & !bad(D)
+}
+# the host takes the group closure of its group and then evidence that its own key is copied: it stops
+sat trace {
+  owner_decide
+  bind
+  take_state
+  owner_close
+  take_state
+  restart
+  compromise
+  adv_evidence
+  take_evidence
+  assert exists H. closing(H) & copied(H, H) & stopped(H)
 }

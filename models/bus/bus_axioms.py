@@ -7,17 +7,22 @@
 A guard cannot be replaced by a property: a step is taken whenever its guard holds. What an axiom gives the model is
 one place: the conditions it demands are written here once, and this script checks that every step it covers holds
 them, and that no other step does what it covers. The properties that the conditions are there for are proved by
-mypyvy; bus_mutants.py removes the conditions one by one (the alarms of the channel come from the table below).
+mypyvy; bus_mutants.py removes the conditions one by one (the alarms of the pipe come from the table below).
 
   - Membership: packets pass only between members of the group, each side by the group state it holds; the host
     alone has two exceptions, the bootstrapping of a new device and the update unavailable packet to a device that has
     fallen behind. Every step that makes or takes a packet holds its condition of membership.
   - Subordination: a device takes the signature of its superior if and only if it is current, whoever delivers it.
-    `take_state` holds exactly the conditions of a current signature of the group owner and nothing about a sender;
-    the signature of the host is taken only from the host of the group state the device holds.
-  - Channel: a device takes a packet only in its current channel with the sender (its own current session, the
-    session of the sender it holds), and at most once. Every step that takes a packet holds the three conditions and
-    raises the flag of each.
+    Each step that takes a signature of a superior holds exactly the conditions listed for it below and nothing else:
+    those of a current signature, those of the pipe and of the numbers (the other axioms) and the device's own (it has
+    not stopped and need not start a session first). `take_state` (a group state or the group closure) and
+    `pass_epoch` (an owner key update record) say nothing about a sender; `take_cstate` (a group state certificate)
+    and `take_unavailable` (an update unavailable packet) take the signature of the host only from the host of the
+    group state the device holds, in the session of it the device holds. No other step writes what these steps take.
+  - Pipe: a device takes a packet only in its current pipe with the sender (its own current session, the
+    session of the sender it holds, no session of the sender older than one it took in its own session), and at most
+    once. Every step that takes a packet holds the four conditions and raises the flag of each, the negation of the
+    condition (for a data packet the open transfer holds the first three).
   - Goal 8: a device exchanges nothing with a device of whose key it holds evidence that it is copied; with a device
     other than its superior it also exchanges nothing while the group state certificate it holds revokes its key (a key
     revocation; `marked` in the model). A revocation never stops a device from taking what its superior signs.
@@ -31,10 +36,38 @@ import bus_flags
 STEP = bus_flags.STEP
 
 # ---------- subordination ----------
-# the guard of take_state: a current signature of the group owner, and the device's own conditions; nothing else
-TAKE_STATE_GUARD = ['!le_g(e, known(d))', 'bound(d)', 'issued(e)', 'chained(oepoch(d), g_epoch(e))',
-                    'le_g(shown(d), e)', '(closed_at(e) | member(e, d) | member(known(d), d))',
-                    '!stopped(d)', '!closing(d)', '!pending(d)']
+# the device's own conditions, in every step of a device (bus_flags.py)
+OWN = ['!stopped(d)', '!closing(d)', '!pending(d)']
+# the guard of each step that takes a signature of a superior, whole: every condition that is not the change of a
+# cell. Each is a condition of a current signature, of the pipe, of the numbers, or the device's own; nothing else
+GUARD = {
+    # a group state or the group closure the group owner signed: a current signature of the group owner, a number above
+    # the one held, and nothing about a sender
+    'take_state': ['issued(e)', 'chained(oepoch(d), g_epoch(e))', 'bound(d)', 'le_g(shown(d), e)',
+                   '(closed_at(e) | member(e, d) | member(known(d), d))',
+                   '!le_g(e, known(d))'] + OWN,
+    # the owner key update record of the device's epoch: signed with the next owner key of that epoch; nothing about a
+    # sender
+    'pass_epoch': ['next_e(oepoch(d), w)', 'updated(oepoch(d))', 'upd_suite(oepoch(d)) = g_suite'] + OWN,
+    # a group state certificate: current = made by the host of the group state the device holds, for that state and in
+    # the session of the host the device holds, of the device's epoch, not revoking that host (a malformed certificate);
+    # pipe = in the device's own session, from no session of the host older than one it took in this session; numbers =
+    # not below the one held, not the one held again, no other certificate under a number taken
+    'take_cstate': ['state_packet(d, n, m, l)',
+                    '(exists H. host(known(d), H) & peer(d, H, m))', 'l_gstate(l) = known(d)',
+                    'g_epoch(known(d)) = oepoch(d)', '(forall H. host(known(d), H) -> !l_copied(l, H))',
+                    'n = boot(d)', '(forall H, X. host(known(d), H) & taken(d, n, H, X) -> le_s(X, m))',
+                    'le_l(held_l(d), l_num(l))', '!(has_l(d) & l_num(l) = held_l(d))',
+                    '(ever_l(d, l_num(l)) -> l = the_l(d))'] + OWN,
+    # an update unavailable packet: current = made by the host of the group state the device holds, in the session of
+    # it the device holds; pipe = in the device's own session, from no older session of the host than one it took
+    # in this session; at most once by the stop it brings
+    'take_unavailable': ['unavail(d, n, h, m)', 'host(known(d), h)', 'peer(d, h, m)',
+                         'n = boot(d)', '(forall X. taken(d, n, h, X) -> le_s(X, m))'] + OWN,
+}
+# what a device takes from its superior, by the cell that keeps it, and the only steps that write that cell
+TAKES = {'known': {'take_state'}, 'oepoch': {'take_state', 'pass_epoch'}, 'the_l': {'take_cstate'},
+         'unav_taken': {'take_unavailable'}}
 # the steps that take a signature of the host: only from the host of the group state the device holds
 SUPERIOR = {'take_cstate': '(exists H. host(known(d), H) & peer(d, H, m))', 'take_unavailable': 'host(known(d), h)'}
 
@@ -64,32 +97,45 @@ BRINGING = {'announce': 'it announces a session, so that a member that fell behi
             'take_evidence': 'it takes evidence that its own key is copied, which stops it'}
 CLOSING_GUARD = {'host_unavailable': '(host(known(h), h) | closing(h))'}
 
-# ---------- channel ----------
-# step: (current session of the receiver, its flag), (session of the sender held, its flag), (at most once, its
-# flag), and the mutants that remove each condition (for the alarms of bus_mutants.py)
+# ---------- pipe ----------
+# step: (current session of the receiver, its flag), (session of the sender held, its flag), (no session of the
+# sender older than one the receiver took in its session, its flag), (at most once, its flag), and the mutants that
+# remove each condition (for the alarms of bus_mutants.py). The condition of the older session reads `taken`, which
+# the device keeps for its session in the place of the erased keys of a pipe that ended (assumption 11 of bus.pyv);
+# its flag reads the ghost `ann_taken`, written by the same steps (`aux_taken`), so a step that forgot to write
+# `taken` raises it.
 OLD_SESS = '(new(old_sess) <-> old_sess | %s)'
+NOT_HELD = '(new(not_held) <-> not_held | %s)'
 OLD_PEER = '(new(old_peer) <-> old_peer | %s)'
-CHANNEL = {
+PIPE = {
     'recv_setup': (('k_rs(k) = boot(k_to(k))', OLD_SESS % 'k_rs(k) != boot(k_to(k))'),
-                   ('peer(k_to(k), k_from(k), k_ss(k))',
-                    OLD_PEER % '(exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))'),
+                   ('peer(k_to(k), k_from(k), k_ss(k))', NOT_HELD % '!peer(k_to(k), k_from(k), k_ss(k))'),
+                   ('(forall X. taken(k_to(k), k_rs(k), k_from(k), X) -> le_s(X, k_ss(k)))',
+                    OLD_PEER % '(exists X. ann_taken(k_to(k), k_rs(k), k_from(k), X) & !le_s(X, k_ss(k)))'),
                    ('(forall L. !open(k, L))', '(new(dup) <-> dup | (exists L. acc_setup(k, L)))'),
-                   {'this_session': 'no_session', 'peer_session': 'any_peer_session', 'at_most_once': 'two_lengths'}),
+                   {'this_session': 'no_session', 'held_session': 'any_peer_session', 'peer_session': 'old_pipe',
+                    'at_most_once': 'two_lengths'}),
     'recv_d': (('open(k, len)', OLD_SESS % 'k_rs(k) != boot(k_to(k))'),
-               ('open(k, len)', OLD_PEER % '(exists X. adopted(k_to(k), k_from(k), X) & !le_s(X, k_ss(k)))'),
+               ('open(k, len)', NOT_HELD % '!peer(k_to(k), k_from(k), k_ss(k))'),
+               ('open(k, len)', OLD_PEER % '(exists X. ann_taken(k_to(k), k_rs(k), k_from(k), X) & !le_s(X, k_ss(k)))'),
                ('!seen(k, q)', '(new(dup) <-> dup | (exists C. acc_d(k, q, C)))'),
-               {'this_session': 'no_setup', 'peer_session': 'no_setup', 'at_most_once': 'no_once'}),
+               {'this_session': 'no_setup', 'held_session': 'no_setup', 'peer_session': 'no_setup',
+                'at_most_once': 'no_once'}),
     'take_cstate': (('n = boot(d)', OLD_SESS % 'n != boot(d)'),
-                    (SUPERIOR['take_cstate'],
-                     OLD_PEER % '(exists H, X. host(known(d), H) & adopted(d, H, X) & !le_s(X, m))'),
+                    (SUPERIOR['take_cstate'], NOT_HELD % '!(exists H. host(known(d), H) & peer(d, H, m))'),
+                    ('(forall H, X. host(known(d), H) & taken(d, n, H, X) -> le_s(X, m))',
+                     OLD_PEER % '(exists H, X. host(known(d), H) & ann_taken(d, n, H, X) & !le_s(X, m))'),
                     ('!(has_l(d) & l_num(l) = held_l(d))', '(new(dup) <-> dup | has_l(d) & l_num(l) = held_l(d))'),
-                    {'this_session': 'cstate_old_session', 'peer_session': 'state_packet_any_session',
-                     'at_most_once': 'cstate_again_taken'}),
+                    {'this_session': 'cstate_old_session', 'held_session': 'state_packet_any_session',
+                     'peer_session': 'cstate_old_pipe', 'at_most_once': 'cstate_again_taken'}),
     # at most once by the stop: the step stops the device for good
     'take_unavailable': (('n = boot(d)', OLD_SESS % 'n != boot(d)'),
-                         ('peer(d, h, m)', OLD_PEER % '(exists X. adopted(d, h, X) & !le_s(X, m))'),
+                         ('peer(d, h, m)', NOT_HELD % '!peer(d, h, m)'),
+                         ('(forall X. taken(d, n, h, X) -> le_s(X, m))',
+                          OLD_PEER % '(exists X. ann_taken(d, n, h, X) & !le_s(X, m))'),
                          ('stops', '(new(no_update(D)) <-> no_update(D) | D = d)'),
-                         {'this_session': 'unavailable_old_session', 'peer_session': 'unavailable_any_session'}),
+                         {'this_session': 'unavailable_old_session', 'held_session': 'unavailable_any_session',
+                          'peer_session': 'unavailable_old_pipe'}),
 }
 TAKEN_CELLS = {'acc_setup', 'acc_d', 'acc_state', 'unav_taken'}
 
@@ -101,7 +147,8 @@ FROM = {'take_announce': ('d', 'f', 'peer'), 'recv_setup': ('k_to(k)', 'k_from(k
         'take_unavailable': ('d', 'h', 'superior'), 'bootstrap': ('d', 'h', 'bootstrap')}
 FROM_FLAG = {'take_cstate': '(new(from_copied) <-> from_copied | (exists H. host(known(d), H) & copied(d, H)))'}
 # sender, receiver, kind: 'peer' (evidence and revocation), 'host' (its own evidence as a guard, no revocation), 'answer'
-# (an announcement sent back, no packet: the revocation only)
+# (an announcement sent back, no packet: neither; it goes back only to a session the sender holds, and a device holds
+# no session of a device of whose key it holds evidence that it is copied, format 7.3)
 TO = {'setup': ('k_from(k)', 'k_to(k)', 'peer'), 'send': ('k_from(k)', 'k_to(k)', 'peer'),
       'answer': ('m', 'f', 'answer'), 'host_send_state': ('h', 'd', 'host'), 'host_unavailable': ('h', 'd', 'host'),
       'host_send_evidence': ('h', 'd', 'host'), 'bootstrap': ('h', 'd', 'host')}
@@ -138,12 +185,22 @@ def check(src):
             errors.append('%s: step %s lacks %s' % (why, st, a))
 
     # subordination
-    if 'take_state' in steps:
-        guard = [a for a in steps['take_state'][1] if not a.startswith('(new(')]
-        for a in sorted(set(guard) - set(TAKE_STATE_GUARD)):
-            errors.append('subordination: take_state holds %s, which is no condition of a current signature' % a)
-        for a in sorted(set(TAKE_STATE_GUARD) - set(guard)):
-            errors.append('subordination: take_state lacks %s' % a)
+    for st, want in GUARD.items():
+        if st not in steps:
+            errors.append('subordination: no step %s' % st)
+            continue
+        guard = [a for a in steps[st][1] if not a.startswith('(new(')]
+        for a in sorted(set(guard) - set(want)):
+            errors.append('subordination: %s holds %s, which is no condition of a current signature, the pipe, '
+                          'the numbers or the device itself' % (st, a))
+        for a in sorted(set(want) - set(guard)):
+            errors.append('subordination: %s lacks %s' % (st, a))
+    for c, allowed in TAKES.items():
+        writers = {st for st in steps if c in mods[st]}
+        for st in sorted(writers - allowed):
+            errors.append('subordination: step %s writes %s, which only %s may write' % (st, c, ', '.join(sorted(allowed))))
+        for st in sorted(allowed - writers):
+            errors.append('subordination: step %s does not write %s' % (st, c))
     for st, a in SUPERIOR.items():
         need(st, a, 'subordination')
     # membership
@@ -164,15 +221,15 @@ def check(src):
             errors.append('membership: the step %s of the host after the group closure is no step' % st)
     for st, a in CLOSING_GUARD.items():
         need(st, a, 'membership')
-    # channel
-    for st, (rs, ss, once, _) in CHANNEL.items():
-        for g, f in (rs, ss, once):
+    # pipe
+    for st, (rs, ss, pipe, once, _) in PIPE.items():
+        for g, f in (rs, ss, pipe, once):
             if g != 'stops':
-                need(st, g, 'channel')
-            need(st, f, 'channel')
+                need(st, g, 'pipe')
+            need(st, f, 'pipe')
     for st in steps:
-        if mods[st] & TAKEN_CELLS and st not in CHANNEL:
-            errors.append('channel: step %s takes a packet and is not in the table' % st)
+        if mods[st] & TAKEN_CELLS and st not in PIPE:
+            errors.append('pipe: step %s takes a packet and is not in the table' % st)
     # goal 8
     for st, (r, x, kind) in FROM.items():
         need(st, FROM_FLAG.get(st, '(new(from_copied) <-> from_copied | copied(%s, %s))' % (r, x)), 'goal 8')
@@ -186,11 +243,14 @@ def check(src):
             errors.append('goal 8: step %s checks a key revocation on what its superior signs or on the host that bootstraps it'
                           % st)
     for st, (s, x, kind) in TO.items():
-        if kind in ('peer', 'answer'):
+        if kind == 'answer' and [a for a in steps.get(st, ('', []))[1] if 'marked(' in a]:
+            errors.append('goal 8: step %s checks a key revocation on an announcement it sends back' % st)
+        if kind == 'peer':
             need(st, '!marked(%s, %s)' % (s, x), 'goal 8')
             need(st, '(new(mark_used) <-> mark_used | marked(%s, %s))' % (s, x), 'goal 8')
-        if kind == 'peer':
             need(st, '(new(to_copied) <-> to_copied | copied(%s, %s))' % (s, x), 'goal 8')
+        if kind == 'answer':
+            need(st, 'peer(%s, %s, s)' % (s, x), 'goal 8')
         if kind == 'host':
             need(st, '!copied(%s, %s)' % (s, x), 'goal 8')
             need(st, '(new(to_copied) <-> to_copied | copied(%s, %s))' % (s, x), 'goal 8')
@@ -213,7 +273,7 @@ def main(argv):
         print('bus_axioms: ' + e)
     if errors:
         return 1
-    print('bus_axioms: subordination, membership (with the host after the group closure), channel and goal 8 hold '
+    print('bus_axioms: subordination, membership (with the host after the group closure), pipe and goal 8 hold '
           'in every step the tables name, and no other step does what they cover')
     return 0
 

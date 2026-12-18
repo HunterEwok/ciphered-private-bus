@@ -19,6 +19,10 @@ them to every device but that host, so the host that moved, or took the group cl
 answers a member of a group it left and can tell it so. The rules of the group owner and of the adversary carry no such action: the
 capture of a session is not a step of the device.
 
+A step of a device whose premises hold nothing of a group names no group: a device holds none for it. Each such
+step is listed here with the reason, and a step of a device that names no group and is not listed is an error,
+so a new rule is never left outside the restrictions by its premises alone.
+
 The script also checks:
  - that every rule of the model is read: a rule written in a form it does not read would be left unchecked;
  - the bodies of the two restrictions, and of each variant of StoppedActsNothing, against the parts named here,
@@ -42,7 +46,21 @@ FACTS = {'Bound': (0, 1), 'Peer': (0, 1), 'Line': (0, 1), 'Made': (0, 7), 'CodeH
 NOT_DEVICE = {'Owner', 'Device', 'Found', 'ApproveRoot', 'ApproveUpdate', 'Approve', 'ApproveAbsent', 'ApproveClosure',
               'ToolRequest', 'ToolTake', 'Capture', 'CaptureSession', 'CaptureSecret', 'CaptureAdmissions',
               'CaptureNames', 'RevealOwner', 'RevealToolRequest', 'LeakCodeSecret', 'GuessCode', 'OfflineTest',
-              'AdvTree', 'AdvAbsent'}
+              'OfflineNumber', 'AdvTree', 'AdvAbsent'}
+# steps of a device that name no group, and why
+NO_GROUP = {
+    'Start': 'a session is drawn by the device, not in a group; a stopped device may only restart',
+    'End': 'a session ends whatever group the device holds',
+    'EndPipe': 'the pipe of two sessions ends with the erasure of its keys whatever group the device holds',
+    'TakeEvidence': 'a device takes evidence about any device whatever group it holds',
+    'CloseWindow': 'the window of a short code closes by time or by failed attempts, not by a step in a group',
+    'BootstrapAnnounce': 'the first step of a new device, which holds no group yet',
+    'BootstrapAnnounceShort': 'the first step of a new device with a short code, which holds no group yet',
+    'BootstrapAnswerNew': 'the second step of a new device, which holds no group yet; the step that takes the '
+                          'group names it (BootstrapTake)',
+    'BootstrapAnswerNewShort': 'the second step of a new device with a short code, which holds no group yet; the step '
+                               'that takes the group names it (BootstrapTake)',
+}
 # rule -> (the action it carries instead, or None for none, and why)
 EXEMPT = {'LearnClosure': (None, 'taking the group closure is not a step in the group (stopped_acts_nothing)'),
           'SendUnavailable': ('ActsLeft', 'the host tells a member of a group it left that the update is unavailable '
@@ -55,14 +73,17 @@ FROM_ANYONE = ('LearnState', 'PassEpoch', 'TakeRemoved', 'LearnClosure')
 SESSION_FACTS = ('Sess', 'Made', 'Got')
 
 # MovedActsNothing, and the parts of StoppedActsNothing: (name, the variant that drops it, text)
-MOVED = ('(All X G G2 s #i #j. Moved(X, G, G2, s) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)'
-         ' & (All X G G2 s H #i #j. Moved(X, G, G2, s) @ i & Exchange(X, G, H) @ j & not (X = H) ==> #j < #i)')
+MOVED_ACTS = '(All X G G2 s #i #j. Moved(X, G, G2, s) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)'
+MOVED_EXCHANGE = '(All X G G2 s H #i #j. Moved(X, G, G2, s) @ i & Exchange(X, G, H) @ j & not (X = H) ==> #j < #i)'
+MOVED = MOVED_ACTS + ' & ' + MOVED_EXCHANGE
+# the variant that drops the second part of MovedActsNothing (MOVED_ACTS drops the whole restriction)
+MOVED_EXCHANGE_VARIANT = 'EXCHANGE_AFTER_MOVE'
 STOP_PARTS = (
     ('closure', 'CLOSED_ACTS', 'LearnedClosure(X, G, e)', 'X G e', 'X, G', False),
     ('removal', 'REMOVED_ACTS', 'Removed(X, G, e)', 'X G e', 'X, G', True),
-    ('unavailable', None, "StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>)", 'A ekA H ekH O e', 'A, O', True),
-    ('evidence', None, 'Evidence(X, X, ek1, ek2, c)', 'X ek1 ek2 c G', 'X, G', False),
-    ('raise', None, 'Raised(X, c)', 'X c G', 'X, G', True),
+    ('unavailable', 'UNAVAILABLE_ACTS', "StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>)", 'A ekA H ekH O e', 'A, O', True),
+    ('evidence', 'OWN_EVIDENCE_ACTS', 'Evidence(X, X, ek1, ek2, c)', 'X ek1 ek2 c G', 'X, G', False),
+    ('raise', 'RAISED_ACTS', 'Raised(X, c)', 'X c G', 'X, G', True),
 )
 
 
@@ -195,7 +216,8 @@ def flat(t):
 def check_formulas(s):
     errors = []
     got = formulas(s, 'restriction')
-    want = {('MovedActsNothing', '#ifdef not MOVED_ACTS'): MOVED,
+    want = {('MovedActsNothing', '#ifdef not MOVED_ACTS & not ' + MOVED_EXCHANGE_VARIANT): MOVED,
+            ('MovedActsNothing', '#ifdef ' + MOVED_EXCHANGE_VARIANT): MOVED_ACTS,
             ('StoppedActsNothing', '#ifdef not ' + ' & not '.join(v for _, v, *_ in STOP_PARTS if v)): stop_body()}
     for name, variant, *_ in STOP_PARTS:
         if variant:
@@ -254,6 +276,12 @@ def rewrite(s):
                 held.add(name)
         if kind != 'done':
             new = [] if kind is None else ['%s(%s, %s)' % (kind, x, g) for x, g in pairs]
+        if name in NO_GROUP:
+            if pairs:
+                errors.append('the rule %s is listed as a step that names no group and holds a group' % name)
+        elif name not in EXEMPT and kind != 'done' and not new:
+            errors.append('the rule %s is a step of a device that names no group and is not listed with a reason'
+                          % name)
         items = ', '.join(new)
         inner = '' if arrow == '-->' else strip_actions(arrow[3:-3])
         if items and inner.strip():
@@ -275,7 +303,7 @@ def rewrite(s):
     for n in FROM_ANYONE:
         if n not in names:
             errors.append('the rule %s named in this script is not in the model' % n)
-    for n in list(EXEMPT) + list(EXCHANGE) + sorted(NOT_DEVICE):
+    for n in list(EXEMPT) + list(EXCHANGE) + sorted(NOT_DEVICE) + sorted(NO_GROUP):
         if n not in names:
             errors.append('the rule %s named in this script is not in the model' % n)
     for n in EXEMPT:

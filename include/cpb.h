@@ -173,10 +173,11 @@ extern "C" {
 #define CPB_MAX_TRANSPORT_ADDRESS_LENGTH 64u
 
 /**
- * Bytes of entropy the core needs before it makes a key: the 256-bit security strength of HMAC_DRBG
- * with SHA-256 (NIST SP 800-90A Rev. 1, 10.1).
+ * Bytes from a random source the core or the tool needs to make its first random seed, when it
+ * holds none: 3s/2 for the security strength s of 256 bits of HMAC_DRBG with SHA-256 (NIST SP
+ * 800-90C, 2.6 item 11 and 4.3.1 item 7; NIST SP 800-90A Rev. 1, 8.6.7).
  */
-#define CPB_MIN_ENTROPY_LENGTH 32u
+#define CPB_MIN_ENTROPY_LENGTH 48u
 
 /**
  * Alignment in bytes of the memory the application gives to a core or a tool.
@@ -245,13 +246,13 @@ typedef enum cpb_status {
      */
     CPB_STATUS_UNSUPPORTED_CIPHER_SUITE = 7,
     /**
-     * The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random
-     * value.
+     * The core holds no random seed and has fewer than CPB_MIN_ENTROPY_LENGTH bytes from a random
+     * source, so it makes no key or random value (format 15).
      */
     CPB_STATUS_NEEDS_ENTROPY = 8,
     /**
-     * The call does not fit the state of the core, for example a record loaded after the session
-     * started.
+     * The call does not fit the state of the object, for example a record loaded after the session
+     * started, or any call after cpb_core_wipe or cpb_tool_wipe.
      */
     CPB_STATUS_WRONG_STATE = 9,
     /**
@@ -277,7 +278,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_TRANSFER_LIMIT = 14,
     /**
-     * The core holds no such transfer: it never opened it, or the transfer ended (goal 3).
+     * The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the
+     * application cancelled it (cpb_core_cancel_transfer).
      */
     CPB_STATUS_UNKNOWN_TRANSFER = 15,
     /**
@@ -365,6 +367,12 @@ typedef enum cpb_status {
      * state certificate (goal 10, format 6.6).
      */
     CPB_STATUS_GROUP_CLOSED = 33,
+    /**
+     * The core or the tool has queued the new random seed of this startup as a record and makes no
+     * key or random value until the application confirms it (format 15); call again after the
+     * confirmation.
+     */
+    CPB_STATUS_SEED_NOT_STORED = 34,
     /**
      * The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an
      * error of the transfer.
@@ -921,8 +929,9 @@ typedef enum cpb_stop_reason {
      */
     CPB_STOP_UPDATE_UNAVAILABLE = 2,
     /**
-     * The core took the group closure as a group member (goal 10). The host of the group state does
-     * not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6).
+     * The core took the group closure as a group member, as a device that has been bootstrapped, or
+     * as the host of the first group state before it took one (goal 10). The host of the group
+     * state it holds does not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6).
      */
     CPB_STOP_GROUP_CLOSED = 3,
     /**
@@ -981,6 +990,31 @@ typedef enum cpb_signing_key {
 } cpb_signing_key;
 
 /**
+ * Why the host closed a bootstrapping code (format 8.1, 8.6).
+ */
+typedef enum cpb_code_close_reason {
+    /**
+     * The bootstrapping with the code succeeded.
+     */
+    CPB_CODE_USED = 0,
+    /**
+     * The time the host gave the code passed.
+     */
+    CPB_CODE_TIME_PASSED = 1,
+    /**
+     * A short bootstrapping code failed the checks the format allows (format 8.6); a person may
+     * type it again.
+     */
+    CPB_CODE_FAILED_CHECKS = 2,
+    /**
+     * The application closed the code before its time (cpb_core_revoke_bootstrapping_code).
+     */
+    CPB_CODE_REVOKED = 3,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_CODE_CLOSE_REASON_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_code_close_reason;
+
+/**
  * Why a window for a short bootstrapping code closed (format 8.6).
  */
 typedef enum cpb_short_code_close_reason {
@@ -1003,6 +1037,11 @@ typedef enum cpb_short_code_close_reason {
      * code.
      */
     CPB_SHORT_CODE_SPENT = 3,
+    /**
+     * The application closed the window before its time (cpb_core_close_short_code_window); the
+     * counts of failed attempts stay as they are.
+     */
+    CPB_SHORT_CODE_CLOSED_EARLY = 4,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_SHORT_CODE_CLOSE_REASON_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_short_code_close_reason;
@@ -1066,9 +1105,12 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_DEVICE_KEY = 1,
     /**
-     * The boot count; written before the session is announced (assumption 4, format 7.3).
+     * The boot count and the random seed, the state of the generator from which each startup seeds
+     * its own (assumptions 4, 5 and 10, format 7.3 and 15). Secret. Written with the next boot
+     * count before the session is announced, and with the same boot count when the core needs a
+     * random value earlier in a startup.
      */
-    CPB_RECORD_BOOT_COUNT = 2,
+    CPB_RECORD_BOOT_COUNT_AND_SEED = 2,
     /**
      * The cipher suite and the Group (owner key and epoch) the device holds (format 13.3).
      */
@@ -1137,10 +1179,6 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_FULL_GROUP_STATE = 13,
     /**
-     * A device named as host of an alternate group state: that full group state (format 6.1).
-     */
-    CPB_RECORD_ALTERNATE_GROUP_STATE = 14,
-    /**
      * Host: the last group state certificate it issued, with its suspensions and key revocations,
      * written before it is sent (assumption 5).
      */
@@ -1171,8 +1209,8 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_TOOL_GROUP = 21,
     /**
-     * Tool: the full group state it last approved, and the alternate one; the index is 0 for the
-     * current and 1 for the alternate group state.
+     * Tool: with index 0, its current group state, the one it last approved or released; with index
+     * 1, the alternate group state it keeps until the group owner releases it (format 6.1).
      */
     CPB_RECORD_TOOL_GROUP_STATE = 22,
     /**
@@ -1185,6 +1223,11 @@ typedef enum cpb_record_kind {
      * Tool: the hash with which it checks the owner key updates it gets back from the application.
      */
     CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH = 24,
+    /**
+     * Tool: its random seed, written at each startup before the tool makes any key or random value
+     * (format 15). Secret.
+     */
+    CPB_RECORD_TOOL_RANDOM_SEED = 30,
     /**
      * Tool: the group closure of the current epoch, approved in advance with the next owner key
      * when that key was made (format 6.6).
@@ -1285,7 +1328,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_ADMISSION_REQUEST_HELD = 14,
     /**
-     * Host: a bootstrapping code was used or its time limit passed (format 8.1).
+     * Host: a bootstrapping code closed; the detail names the code and says why: used, its time
+     * passed, a short code failed its checks, or the application revoked it (format 8.1, 8.6).
      */
     CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED = 15,
     /**
@@ -1310,11 +1354,12 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SHORT_CODE_WINDOW_CLOSED = 20,
     /**
-     * Former host: the tool sent a newer group state that names another host, and the core stopped
-     * being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device,
-     * issues no group state certificate, and answers the tool with an empty list. If the group
-     * state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows
-     * with CPB_STOP_REMOVED (format 11).
+     * Former host: the tool sent a newer group state that names another host, or the core took a
+     * HostLine whose group state names another host (format 7.4), and the core stopped being the
+     * host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, issues no
+     * group state certificate, and answers the tool with an empty list. If the group state names
+     * the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with
+     * CPB_STOP_REMOVED (format 11).
      */
     CPB_EVENT_HOST_LOST = 21,
     /**
@@ -1339,7 +1384,8 @@ typedef enum cpb_event_kind {
  */
 typedef enum cpb_tool_event_kind {
     /**
-     * The draft was approved and signed; its owner request waits for the host's session.
+     * The draft was approved and signed; its owner request waits for the host's session, or, for an
+     * alternate group state, for its release.
      */
     CPB_TOOL_EVENT_GROUP_STATE_APPROVED = 0,
     /**
@@ -1383,7 +1429,9 @@ typedef enum cpb_draft_kind {
      */
     CPB_DRAFT_NEXT = 0,
     /**
-     * An alternate group state with another host, approved in advance (goal 10, format 6.1).
+     * An alternate group state with another host, approved in advance: the tool keeps it, and sends
+     * it only when the group owner releases it (cpb_tool_release_alternate_group_state) (goal 10,
+     * format 6.1).
      */
     CPB_DRAFT_ALTERNATE = 1,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -1551,8 +1599,8 @@ typedef struct cpb_store {
      */
     cpb_store_operation operation;
     /**
-     * The record holds a private key; the application seals it, for example with a key of the
-     * platform that never leaves it.
+     * The record holds a private key or a random seed; the application seals it, for example with a
+     * key of the platform that never leaves it.
      */
     bool secret;
     /**
@@ -2057,6 +2105,15 @@ typedef struct cpb_event_bootstrapping {
      * The name the new device proposed, for CPB_EVENT_ADMISSION_REQUEST_HELD.
      */
     cpb_bytes proposed_display_name;
+    /**
+     * For CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED: the number the host gave the code when it issued,
+     * accepted or took it.
+     */
+    uint32_t code_id;
+    /**
+     * For CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED: why.
+     */
+    cpb_code_close_reason close_reason;
 } cpb_event_bootstrapping;
 
 /**
@@ -2388,6 +2445,18 @@ cpb_status cpb_core_init(
     const cpb_core_config *config);
 
 /**
+ * Overwrites with zeros everything the core holds in the memory given to cpb_core_init: keys,
+ * secrets, sessions and the state of its random generator, with writes the compiler may not remove.
+ * It leaves only a mark, by which every later call on the core returns CPB_STATUS_WRONG_STATE; the
+ * application may then free or reuse the memory. The records in nonvolatile memory are the
+ * application's, which deletes them itself. Not thread-safe: call it for one object from one thread
+ * at a time.
+ *
+ * @param core The core.
+ */
+cpb_status cpb_core_wipe(cpb_core *core);
+
+/**
  * Chooses how much of the cause an error description shows. The default follows the build of the
  * library; this call is the one way to override it, at any time. Not thread-safe: call it for one
  * object from one thread at a time.
@@ -2398,10 +2467,11 @@ cpb_status cpb_core_init(
 cpb_status cpb_core_set_diagnostics_mode(cpb_core *core, cpb_diagnostics_mode mode);
 
 /**
- * Gives the core random bytes from the platform's source. The core mixes them into its
- * deterministic random bit generator (HMAC_DRBG, NIST SP 800-90A); it makes no key before it has
- * CPB_MIN_ENTROPY_LENGTH bytes. May be called again at any time to add more. Not thread-safe: call
- * it for one object from one thread at a time.
+ * Gives the core random bytes from the platform's random source. The core takes them as additional
+ * input to its generators (HMAC_DRBG, NIST SP 800-90A): they only add to its random seed, and a
+ * core that holds none makes its first one from CPB_MIN_ENTROPY_LENGTH of them. May be called at
+ * any time to add more (format 15). Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param bytes The random bytes.
@@ -2476,8 +2546,9 @@ cpb_status cpb_core_get_device_key(
 
 /**
  * Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device
- * that hosts the first group state (assumption 9). The core then waits for the full group state
- * from the tool. Not thread-safe: call it for one object from one thread at a time.
+ * that hosts the first group state (assumption 9). The core keeps them as CPB_RECORD_GROUP and
+ * waits for the full group state from the tool, also after a restart, when the tool seals it to the
+ * new session (format 11.1). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param group The cipher suite and the Group.
@@ -2485,10 +2556,11 @@ cpb_status cpb_core_get_device_key(
 cpb_status cpb_core_bind_group(cpb_core *core, const cpb_group_binding *group);
 
 /**
- * Ends the current session, if any, and begins a new one: raises the boot count, queues it as a
- * record, and announces the session once the application confirms the record. Called at every
- * start, and when the application ends a session early. Not thread-safe: call it for one object
- * from one thread at a time.
+ * Ends the current session, if any, and begins a new one: raises the boot count and, if this
+ * startup has not yet done so, makes a new random seed, queues both as one record, and announces
+ * the session once the application confirms the record (format 15). Called at every start, and when
+ * the application ends a session early. Not thread-safe: call it for one object from one thread at
+ * a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2687,7 +2759,10 @@ cpb_status cpb_core_get_peer_address(
 /**
  * Begins a transfer to a receiver with a setup packet that states its length and application
  * protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is
- * ready and not suspended. Not thread-safe: call it for one object from one thread at a time.
+ * ready and not suspended. The transfer takes a place among max_open_transfers until it ends, its
+ * last packet is sent, or the application cancels it (cpb_core_cancel_transfer); with no place free
+ * it returns CPB_STATUS_CAPACITY. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2729,6 +2804,24 @@ cpb_status cpb_core_send_data(
     bool end_of_transfer,
     const uint8_t *payload,
     size_t length);
+
+/**
+ * Sender: forgets a transfer it opened and has not ended, with its queued data packets, and frees
+ * its place among the open transfers. Nothing is sent: the receiver keeps the transfer until it
+ * forgets it (goal 4) or the transfer ends (goal 3). Later calls of cpb_core_send_data for it
+ * return CPB_STATUS_UNKNOWN_TRANSFER. Not thread-safe: call it for one object from one thread at a
+ * time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param receiver The receiver.
+ * @param transfer_number The transfer.
+ */
+cpb_status cpb_core_cancel_transfer(
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *receiver,
+    uint32_t transfer_number);
 
 /**
  * Sets how many data packets the core accepts in a transfer of one application protocol (goal 4).
@@ -2817,6 +2910,8 @@ cpb_status cpb_core_certify_group_state(cpb_core *core, uint64_t now);
  * @param code Receives the BootstrappingCode or BootstrappingCodeNamedDevice message.
  * @param capacity The size of code.
  * @param length Receives the length of the message.
+ * @param code_id Receives the number of the code, by which cpb_core_revoke_bootstrapping_code
+ *     closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL.
  */
 cpb_status cpb_core_issue_bootstrapping_code(
     cpb_core *core,
@@ -2825,7 +2920,8 @@ cpb_status cpb_core_issue_bootstrapping_code(
     const cpb_key_reference *new_device,
     uint8_t *code,
     size_t capacity,
-    size_t *length);
+    size_t *length,
+    uint32_t *code_id);
 
 /**
  * Host: takes a bootstrapping code that a new device issued and that reached the host outside the
@@ -2837,13 +2933,16 @@ cpb_status cpb_core_issue_bootstrapping_code(
  * @param valid_seconds How long the code stays open.
  * @param code The BootstrappingCodeFromDevice message.
  * @param length Its length.
+ * @param code_id Receives the number of the code, by which cpb_core_revoke_bootstrapping_code
+ *     closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL.
  */
 cpb_status cpb_core_accept_bootstrapping_code(
     cpb_core *core,
     uint64_t now,
     uint32_t valid_seconds,
     const uint8_t *code,
-    size_t length);
+    size_t length,
+    uint32_t *code_id);
 
 /**
  * New device: makes a bootstrapping code that names this device, for the application to carry to
@@ -2908,8 +3007,9 @@ cpb_status cpb_core_issue_short_code(
  * CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes
  * one attempt at a time. Before each attempt it raises its count of failed attempts in a record and
  * waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the
- * limits of failed attempts, or on success; opening it sets back the count the format lets a person
- * set back (format 8.6). Not thread-safe: call it for one object from one thread at a time.
+ * limits of failed attempts, on success, by cpb_core_close_short_code_window, or at a restart,
+ * after which the core starts with no window open; opening it sets back the count the format lets a
+ * person set back (format 8.6). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2925,6 +3025,17 @@ cpb_status cpb_core_open_short_code_window(
     size_t name_length);
 
 /**
+ * New device: closes the open window for the short bootstrapping code at once, as at its deadline;
+ * an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core
+ * reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). Not
+ * thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ */
+cpb_status cpb_core_close_short_code_window(cpb_core *core, uint64_t now);
+
+/**
  * Host: takes the digits of a short bootstrapping code that a person typed, for one bootstrapping
  * and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code
  * after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after
@@ -2936,13 +3047,28 @@ cpb_status cpb_core_open_short_code_window(
  * @param valid_seconds How long the code stays open.
  * @param digits The digits in ASCII.
  * @param length Their number.
+ * @param code_id Receives the number of the code, by which cpb_core_revoke_bootstrapping_code
+ *     closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL.
  */
 cpb_status cpb_core_enter_short_code(
     cpb_core *core,
     uint64_t now,
     uint32_t valid_seconds,
     const char *digits,
-    size_t length);
+    size_t length,
+    uint32_t *code_id);
+
+/**
+ * Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun
+ * with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
+ * with CPB_CODE_REVOKED (format 8.1, 8.6). Not thread-safe: call it for one object from one thread
+ * at a time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param code_id The number the issue, accept or enter function gave the code.
+ */
+cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint32_t code_id);
 
 /* ----------------------------------- The group owner's tool ----------------------------------- */
 
@@ -2974,6 +3100,15 @@ cpb_status cpb_tool_init(
     void *memory,
     size_t memory_size,
     const cpb_tool_config *config);
+
+/**
+ * As cpb_core_wipe, for the tool: overwrites the owner keys held in the library, its drafts and the
+ * state of its random generator, and leaves a mark by which every later call returns
+ * CPB_STATUS_WRONG_STATE. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param tool The tool.
+ */
+cpb_status cpb_tool_wipe(cpb_tool *tool);
 
 /**
  * As cpb_core_set_diagnostics_mode, for the tool. Not thread-safe: call it for one object from one
@@ -3245,11 +3380,16 @@ cpb_status cpb_tool_draft_set_group_name(
     size_t name_length);
 
 /**
- * Approves the draft: signs it under the next group state number of the epoch, queues it as a
- * record, and once the record is confirmed seals it to the session of the host, or of the device it
- * names as host of an alternate group state. When the group state names a host other than the host
- * of the group state before it, the tool also seals it, with the owner key updates from the former
- * host's epoch on, to the session of the former host; it asks the application for those updates
+ * Approves the draft and signs it: a next group state under the number two above the current one,
+ * and an alternate group state, which must name another host, under the number next above it
+ * (format 6.1). The tool queues it as a record. Once the record is confirmed it seals a next group
+ * state to the session of its host and deletes the alternate group state it kept, which no device
+ * would take any more; an alternate group state it only keeps, and sends when the group owner
+ * releases it (cpb_tool_release_alternate_group_state). An alternate group state while one is kept
+ * under the same number, or one that names the current host, gives CPB_STATUS_WRONG_STATE. When a
+ * group state the tool sends names a host other than the host of the group state before it, the
+ * tool also seals it, with the owner key updates from the former host's epoch on, to the session of
+ * the former host; it asks the application for those updates
  * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) (format 11). Not thread-safe: call it for one object
  * from one thread at a time.
  *
@@ -3283,6 +3423,21 @@ cpb_status cpb_tool_update_owner_key(cpb_tool *tool);
  * @param tool The tool.
  */
 cpb_status cpb_tool_close_group(cpb_tool *tool);
+
+/**
+ * Releases the alternate group state the tool keeps, when the host is lost (goal 10, format 6.1).
+ * It needs no signature: the group owner signed it when approving it. The tool makes it its current
+ * group state, by writing it as CPB_RECORD_TOOL_GROUP_STATE with index 0 and then deleting the
+ * record with index 1, and once the record is confirmed seals it to the session of the device it
+ * names as host and, with the owner key updates from the former host's epoch on, to the session of
+ * the former host, as for any group state that names another host (format 11). The next group state
+ * then takes the number two above it. Without an alternate group state kept, or after
+ * cpb_tool_close_group, it returns CPB_STATUS_WRONG_STATE. Not thread-safe: call it for one object
+ * from one thread at a time.
+ *
+ * @param tool The tool.
+ */
+cpb_status cpb_tool_release_alternate_group_state(cpb_tool *tool);
 
 /**
  * Gives back one owner key update the tool asked for, as the record it asked to store, in the order

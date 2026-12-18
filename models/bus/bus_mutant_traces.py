@@ -114,7 +114,7 @@ T = [
   take_announce
   host_send_state
   take_cstate
-  assert exists D, H, V. has_l(D) & !bad(D) & host(known(D), H) & !bad(H) & !early(D, boot(D)) & base_l(D, boot(D), known(D), V) & !le_l(V, held_l(D))
+  assert exists D, H, V. has_l(D) & !bad(D) & host(known(D), H) & !bad(H) & base_l(D, boot(D), known(D), V) & !le_l(V, held_l(D))
 }"""),
  # the adversary makes packets of an uncaptured device: a setup packet it never sent is accepted
  ('forge_packet', 'authentic_setup', """sat trace {
@@ -226,19 +226,18 @@ T = [
   recv_setup
   assert dup
 }"""),
- # a device takes the announcement of an older session than the one it holds: it accepts a setup packet of the older session
- ('take_older_announcement', 'peer_session', """sat trace {
+ # a device takes the announcement of an older session of a receiver than the one it holds: it opens a transfer to
+ #   the older session
+ ('take_older_announcement', 'receiver_session', """sat trace {
   owner_decide
   bind
   take_state
-  compromise
   adv_announce
   take_announce
   adv_announce
   take_announce
-  adv_send_setup
-  recv_setup
-  assert old_peer
+  setup
+  assert late_to
 }"""),
  # a sender names any session of a receiver: it opens a transfer to a session older than the one whose announcement it has taken
  ('to_older_session', 'receiver_session', """sat trace {

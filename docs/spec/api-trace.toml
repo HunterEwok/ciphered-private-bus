@@ -45,7 +45,11 @@ elements = ["cpb_core_issue_short_code", "cpb_core_open_short_code_window", "cpb
 
 [[bus_step]]
 step = "take_state"
-elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_EVENT_HOST_NEEDS_MEMORY", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_ALTERNATE_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_tool_approve_draft", "cpb_tool_poll_transmit", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
+elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_EVENT_HOST_NEEDS_MEMORY", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_tool_approve_draft", "cpb_tool_poll_transmit", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
+
+[[bus_step]]
+step = "pass_epoch"
+elements = ["cpb_core_receive", "CPB_EVENT_EPOCH_CHANGED", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_TRANSFER_ENDED"]
 
 [[bus_step]]
 step = "expire"
@@ -53,7 +57,7 @@ elements = ["cpb_core_poll_deadline", "cpb_core_handle_timeout", "cpb_core_set_s
 
 [[bus_step]]
 step = "restart"
-elements = ["cpb_core_init", "cpb_core_load_record", "cpb_core_start_session", "cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_BOOT_COUNT", "CPB_EVENT_SESSION_STARTED"]
+elements = ["cpb_core_init", "cpb_core_load_record", "cpb_core_start_session", "cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_EVENT_SESSION_STARTED"]
 
 [[bus_step]]
 step = "announce"
@@ -69,7 +73,7 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_DEVIC
 
 [[bus_step]]
 step = "take_own"
-elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT", "CPB_EVENT_SESSION_STARTED"]
+elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_EVENT_SESSION_STARTED"]
 
 [[bus_step]]
 step = "take_evidence"
@@ -240,7 +244,7 @@ elements = ["cpb_core_receive", "CPB_EVENT_STOPPED"]
 
 [[keys_rule]]
 rule = "Start"
-elements = ["cpb_core_start_session", "CPB_RECORD_BOOT_COUNT"]
+elements = ["cpb_core_start_session", "CPB_RECORD_BOOT_COUNT_AND_SEED"]
 
 [[keys_rule]]
 rule = "Announce"
@@ -249,6 +253,10 @@ elements = ["cpb_core_start_session", "cpb_core_poll_transmit"]
 [[keys_rule]]
 rule = "End"
 elements = ["cpb_core_start_session", "cpb_core_handle_timeout", "cpb_core_init"]
+
+[[keys_rule]]
+rule = "EndPipe"
+elements = ["cpb_core_receive", "cpb_core_start_session", "cpb_core_handle_timeout"]
 
 [[keys_rule]]
 rule = "Answer"
@@ -272,7 +280,7 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[keys_rule]]
 rule = "Raise"
-elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT"]
+elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT_AND_SEED"]
 
 [[keys_rule]]
 rule = "SendSetup"
@@ -307,19 +315,39 @@ rule = "IssueCode"
 elements = ["cpb_core_issue_bootstrapping_code", "cpb_core_accept_bootstrapping_code", "cpb_core_issue_device_bootstrapping_code"]
 
 [[keys_rule]]
+rule = "IssueShortCode"
+elements = ["cpb_core_issue_short_code", "cpb_core_enter_short_code", "CPB_RECORD_SHORT_CODE_REGISTRATION"]
+
+[[keys_rule]]
 rule = "BootstrapAnnounce"
 elements = ["cpb_core_start_bootstrapping", "CPB_DESTINATION_ALL_DEVICES"]
+
+[[keys_rule]]
+rule = "BootstrapAnnounceShort"
+elements = ["cpb_core_open_short_code_window", "cpb_core_poll_transmit", "CPB_RECORD_SHORT_CODE_FAILURES"]
 
 [[keys_rule]]
 rule = "BootstrapAnswerHost"
 elements = ["cpb_core_receive", "CPB_DESTINATION_REPLY"]
 
 [[keys_rule]]
+rule = "BootstrapAnswerHostShort"
+elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_REPLY"]
+
+[[keys_rule]]
 rule = "BootstrapAnswerNew"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[keys_rule]]
+rule = "BootstrapAnswerNewShort"
+elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
+
+[[keys_rule]]
 rule = "BootstrapAcceptHost"
+elements = ["cpb_core_receive"]
+
+[[keys_rule]]
+rule = "BootstrapAcceptHostShort"
 elements = ["cpb_core_receive"]
 
 [[keys_rule]]
@@ -408,7 +436,11 @@ reason = "The attacker guesses a short bootstrapping code; the core limits the a
 
 [[keys_rule_outside]]
 rule = "OfflineTest"
-reason = "A variant that shows what the format rules out: no message of a short code lets a guess be tested offline."
+reason = "The attacker tests guesses of a short code offline with a tag made from it; no message of a short code carries one (format 8.6)."
+
+[[keys_rule_outside]]
+rule = "OfflineNumber"
+reason = "The attacker tests guesses of a short code offline with a code number made from it; no message of a short code carries one (format 8.6)."
 
 [[keys_rule_outside]]
 rule = "CaptureNames"
@@ -426,7 +458,7 @@ elements = ["cpb_tool_approve_draft", "cpb_core_receive"]
 
 [[message_kind]]
 kind = "full_group_state"
-elements = ["cpb_tool_approve_draft", "cpb_core_receive", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_TOOL_GROUP_STATE"]
+elements = ["cpb_tool_approve_draft", "cpb_tool_release_alternate_group_state", "cpb_core_receive", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_TOOL_GROUP_STATE"]
 
 [[message_kind]]
 kind = "display_names"
@@ -583,7 +615,7 @@ elements = ["cpb_core_receive", "CPB_EVENT_COPIED_KEY_EVIDENCE", "CPB_RECORD_COP
 [[message_route]]
 from = "group owner's tool"
 to = "host; device named as host of an alternate group state; former host"
-elements = ["CPB_EVENT_HOST_LOST", "cpb_tool_approve_draft", "cpb_tool_update_owner_key", "cpb_tool_request_admission_requests", "cpb_tool_poll_transmit", "cpb_core_receive"]
+elements = ["CPB_EVENT_HOST_LOST", "cpb_tool_approve_draft", "cpb_tool_release_alternate_group_state", "cpb_tool_update_owner_key", "cpb_tool_request_admission_requests", "cpb_tool_poll_transmit", "cpb_core_receive"]
 
 [[message_route]]
 from = "host; device named as host of an alternate group state"
@@ -722,7 +754,7 @@ elements = ["cpb_core_init", "cpb_core_poll_event"]
 
 [[goal]]
 section = "System Components"
-phrase = "It starts transfers and receives both the packets the bus accepts and messages from the bus."
+phrase = "It starts transfers and receives the packets the bus accepts and what the bus reports to it."
 elements = ["cpb_core_open_transfer", "cpb_core_poll_event", "CPB_EVENT_PACKET_ACCEPTED"]
 
 [[goal]]
@@ -876,6 +908,21 @@ phrase = "by a group member: the last group state it accepted (at first, the one
 elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "cpb_core_load_record", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_RECORD_SHOWN_GROUP_STATE", "CPB_RECORD_COPIED_KEY_EVIDENCE", "CPB_RECORD_COPIED_KEY_REFERENCE", "CPB_RECORD_UPDATE_UNAVAILABLE", "CPB_RECORD_REMOVED", "CPB_STATUS_STORAGE_FAILED"]
 
 [[format_rule]]
+section = "6.1"
+phrase = "and sends it to the device it names as host only when the group owner releases it"
+elements = ["cpb_tool_release_alternate_group_state", "CPB_DRAFT_ALTERNATE", "CPB_RECORD_TOOL_GROUP_STATE"]
+
+[[format_rule]]
+section = "15"
+phrase = "it MUST NOT make any key or random value before the new random seed is written"
+elements = ["CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_RECORD_TOOL_RANDOM_SEED", "CPB_STATUS_SEED_NOT_STORED"]
+
+[[format_rule]]
+section = "15"
+phrase = "MUST NOT make any key or random value, so that no two devices start from the same random seed"
+elements = ["CPB_STATUS_NEEDS_ENTROPY", "CPB_MIN_ENTROPY_LENGTH", "cpb_core_add_entropy"]
+
+[[format_rule]]
 section = "8.6"
 phrase = "it raises its count of failed attempts in nonvolatile memory"
 elements = ["cpb_core_open_short_code_window", "cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_SHORT_CODE_FAILURES"]
@@ -883,7 +930,7 @@ elements = ["cpb_core_open_short_code_window", "cpb_core_poll_store", "cpb_core_
 [[goal]]
 section = "Attacker and Assumptions"
 phrase = "The device's boot count only increases."
-elements = ["CPB_RECORD_BOOT_COUNT", "cpb_core_start_session"]
+elements = ["CPB_RECORD_BOOT_COUNT_AND_SEED", "cpb_core_start_session"]
 
 [[goal]]
 section = "Attacker and Assumptions"
@@ -965,9 +1012,9 @@ section = "2.2. Memory"
 elements = ["cpb_core_memory_size", "cpb_core_init", "cpb_tool_memory_size", "cpb_tool_init"]
 
 [[interface_rule]]
-rule = "Randomness is an input: the application gives entropy, and the core makes no key without enough of it."
+rule = "The core and the tool keep a random seed as a record, write a new one at each startup before they make any key or random value, and make their first one only from enough bytes of a random source."
 section = "2.5. Randomness"
-elements = ["cpb_core_add_entropy", "cpb_tool_add_entropy", "CPB_STATUS_NEEDS_ENTROPY"]
+elements = ["cpb_core_add_entropy", "cpb_tool_add_entropy", "CPB_STATUS_NEEDS_ENTROPY", "CPB_STATUS_SEED_NOT_STORED", "CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_RECORD_TOOL_RANDOM_SEED", "cpb_core_confirm_store", "cpb_tool_confirm_store"]
 
 [[interface_rule]]
 rule = "Every error has a log record with its cause, and its description shows the cause in debug mode."
@@ -983,6 +1030,26 @@ elements = ["cpb_core_get_state", "cpb_core_get_peer", "cpb_core_get_peer_addres
 rule = "A key held outside the library signs on request; the application answers the request later or cancels it, and the core goes on meanwhile."
 section = "5.4. Signature Requests"
 elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb_core_cancel_signature_request", "cpb_tool_set_external_owner_keys", "cpb_tool_set_external_next_owner_key", "cpb_signature_request.signing_key", "cpb_tool_poll_signature_request", "cpb_tool_supply_signature", "cpb_tool_cancel_signature_request", "CPB_STATUS_SIGNATURE_CANCELLED"]
+
+[[interface_rule]]
+rule = "The sender cancels a transfer it opened: nothing is sent, the receiver keeps the transfer until it forgets it or the transfer ends, and the place of the transfer is free again."
+section = "6.1. Sending and Flow Control"
+elements = ["cpb_core_cancel_transfer", "CPB_STATUS_UNKNOWN_TRANSFER", "cpb_core_limits.max_open_transfers", "CPB_STATUS_CAPACITY"]
+
+[[interface_rule]]
+rule = "The host closes a bootstrapping code before its time; the event says which code closed and why."
+section = "7.2. Bootstrapping"
+elements = ["cpb_core_revoke_bootstrapping_code", "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", "cpb_event_bootstrapping.code_id", "cpb_event_bootstrapping.close_reason", "CPB_CODE_REVOKED"]
+
+[[interface_rule]]
+rule = "The new device closes the window of its short bootstrapping code before its time, and its counts of failed attempts stay."
+section = "7.3. Short Bootstrapping Code"
+elements = ["cpb_core_close_short_code_window", "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", "CPB_SHORT_CODE_CLOSED_EARLY", "CPB_RECORD_SHORT_CODE_FAILURES"]
+
+[[interface_rule]]
+rule = "The application wipes a core or a tool before it frees its memory; the records in nonvolatile memory are its own to delete."
+section = "3.4. End of a Core"
+elements = ["cpb_core_wipe", "cpb_tool_wipe", "CPB_STATUS_WRONG_STATE"]
 
 [[interface_rule]]
 rule = "The core takes data packets of a transfer only as fast as its queue empties, and says when it can take more."

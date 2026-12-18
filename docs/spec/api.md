@@ -226,18 +226,58 @@ the platform, such as a signature that waits for a person, never run inside a ca
 
 ### 2.5. Randomness
 
-Random bytes are an input, as the time is. The application gives the core bytes from the random
-source of the platform with `cpb_core_add_entropy`, before the first key is made and again at any
-time. The core mixes them into its own deterministic random bit generator, HMAC_DRBG of NIST SP
-800-90A [SP800-90A], and takes every key and random value from it. The core makes no key and no
-random value before it has received `CPB_MIN_ENTROPY_LENGTH` bytes; until then such a call gives
-`CPB_STATUS_NEEDS_ENTROPY`.
+The core keeps a random seed in nonvolatile memory, and random bytes from the platform are an
+input, as the time is ([FORMAT], Section 15; [GLOSSARY], Random seed). The core takes every key and
+random value from deterministic random bit generators, HMAC_DRBG with SHA-256 of NIST SP 800-90A
+[SP800-90A], and derives none from its device key.
 
-BearSSL takes its randomness the same way, with `br_ssl_engine_inject_entropy`, which injects
+The record `CPB_RECORD_BOOT_COUNT_AND_SEED` holds the boot count and the random seed, the state of a
+generator that lasts from one startup to the next. NIST SP 800-90C calls it the DRBG of an RBG1
+construction, which serves "a device that has no internal randomness source", with sub-DRBGs "for
+implementations that use flash memory for the internal state" ([SP800-90C], Section 4). The first
+time in a startup that the core needs a random value, and at the latest when the session starts,
+that generator gives `CPB_MIN_ENTROPY_LENGTH` bytes, with every byte the application has given as
+additional input. The core queues its new state as the record and seeds from those bytes the
+generator of this startup, from which it takes every key and random value; later bytes of the
+application go to that generator as additional input. As an RBG1 construction "shall verify that
+the internal state has been updated before the generated output is provided to the requesting
+entity" ([SP800-90C], Section 4.3.1, item 9), the core makes no key or random value before the
+application confirms the record (Section 5.2): until then such a call gives
+`CPB_STATUS_SEED_NOT_STORED`. If the power fails before the confirmation, nothing has left the core,
+so the next startup repeats no value that anyone has seen. The new random seed does not give back
+the one before it or the values made from it, since every HMAC_DRBG of SP 800-90A provides
+backtracking resistance: "The prior internal state values themselves ... cannot be recovered"
+([SP800-90A], Section 8.8). `cpb_core_start_session` writes the record once, with the next boot
+count and the new random seed, so a startup costs one write; a startup that needed a random value
+before its session, such as that of a new device that makes its device key, writes it twice. The
+record is secret: the application seals it and erases its earlier copy (Section 5.2).
+
+The application gives bytes from the random source of the platform, if it has one, with
+`cpb_core_add_entropy`, at any time. They only add: with bad bytes, the values are as good as those
+from the random seed alone. A core that holds no random seed makes its first one from those bytes
+and needs `CPB_MIN_ENTROPY_LENGTH` of them, 3s/2 for the security strength s of 256 bits: seeding
+such a generator "requires at least 3s/2 bits of min-entropy" ([SP800-90C], Section 2.6, item 11).
+Until then a call that needs a random value gives `CPB_STATUS_NEEDS_ENTROPY`. A device without a
+random number generator of its own is given its first random seed when it is made ([GOALS],
+assumption 10): its maker runs the core once with bytes from a random number generator fit for
+making keys, as it writes the registration of a printed short code (Section 7.3), and the device
+keeps the record. A device with a random number generator of its own uses the same construction,
+with the bytes of that generator as additional input; in a startup in which the application gives
+none of them, the device makes its values as a device without a random number generator of its own
+does (Section 12). SP 800-90A does not count such input toward
+the security strength (Section 8.6.3), so the construction is then not the RBG2 construction of
+[SP800-90C], Section 5, and a build that must claim that construction uses the certified generator
+of the platform in place of the core's own.
+
+The tool does the same with `cpb_tool_add_entropy` and its own record, `CPB_RECORD_TOOL_RANDOM_SEED`,
+which holds only the random seed, since the tool has no boot count; it writes the record once in a
+startup, the first time it needs a random value.
+
+BearSSL takes its randomness as an input too, with `br_ssl_engine_inject_entropy`, which injects
 "initial entropy" into the context [BEARSSL-API]. The interface has no callback for randomness for
-two reasons: a callback would be the only call from the library into the application, and with
-entropy as an input a test that gives the same bytes and the same time gets the same outputs, so a
-failed run can be repeated from its seed (Section 11.3).
+two reasons: a callback would be the only call from the library into the application, and with the
+random seed and the bytes as inputs a test that gives the same records, the same bytes and the same
+time gets the same outputs, so a failed run can be repeated from its seed (Section 11.3).
 
 ### 2.6. Lent Bytes
 
@@ -275,14 +315,16 @@ fails when a call exceeds it. A device whose stack is small chooses the build ac
 
 1. The application computes the size, allocates the memory and calls `cpb_core_init`
    (Section 2.2).
-2. It gives entropy with `cpb_core_add_entropy` and, optionally, chooses the diagnostics mode
-   (Section 9.3).
+2. It gives random bytes with `cpb_core_add_entropy` if the platform has a random source; a core
+   that holds no random seed needs them for its first one (Section 2.5). Optionally, it chooses the
+   diagnostics mode (Section 9.3).
 3. It gives back every record it holds with `cpb_core_load_record`, in any order of records and in
    order of the parts of each (Section 5.2). A device that holds no records is new: it makes its
    device key with `cpb_core_generate_device_key`, or names a key held outside with
    `cpb_core_set_external_device_key`.
-4. It calls `cpb_core_start_session`. The core raises the boot count and asks to store it; once the
-   application confirms the record, the core announces the session ([FORMAT], Section 7.1).
+4. It calls `cpb_core_start_session`. The core raises the boot count, makes a new random seed and
+   asks to store both in one record; once the application confirms the record, the core announces
+   the session ([FORMAT], Section 7.1).
 
 ### 3.2. The Loop
 
@@ -319,8 +361,10 @@ written over.
 The records in nonvolatile memory are the application's (Section 5.2); wiping the object does not
 touch them. The application deletes them itself, all of them together, once the device has stopped
 in its group (Section 3.3) or holds no group; a device without records is a new device with a new
-device key. Deleting only some records of a group member, such as the boot count, breaks the rule
-that a record is stored before what depends on it is sent (Section 5.2).
+device key, and one without a random number generator of its own also needs a new random seed
+from its maker (Section 2.5). Deleting only some records of a group member, such as the boot count
+and the random seed, breaks the rule that a record is stored before what depends on it is sent
+(Section 5.2).
 
 ## 4. Inputs
 
@@ -383,19 +427,21 @@ record whole and atomically, replacing the record of the same kind and index, an
 `CPB_STATUS_STORAGE_FAILED` and the code of the platform.
 
 The core sends nothing that depends on a record before the application confirms it ([GOALS],
-assumptions 4 to 6). The boot count is stored before the session is announced; a group state, a
+assumptions 4 to 6). The boot count and the random seed are stored before the session is
+announced, and the random seed before any key or random value is made (Section 2.5); a group state, a
 group state certificate, the evidence of a copied key, the report that an update is unavailable,
 the removal of the device and the group closure are stored before the core acts on them or passes
 them on, and the count of failed
 attempts with a short bootstrapping code before each attempt (Section 7.3). After a failed write, or a restart before the
 confirmation, the application gives back the record it holds, old or new; both are whole, and the
 core continues from either without sending anything twice under one number. A failed write of the
-boot count leaves the session unannounced.
+boot count and the random seed leaves the session unannounced and the core without random values.
 
-A record with `secret` set holds a private key. The application SHOULD seal it with a key of the
+A record with `secret` set holds a private key or a random seed. The application SHOULD seal it with a key of the
 platform that never leaves it, and MAY seal every record. The core does not encrypt records itself.
-Records are small and change only when the group state, the epoch, the boot count or a held piece
-of evidence changes, so a device writes few times; a device with flash memory can keep each record
+Records are small and change only at a startup, which writes the boot count and the random seed,
+or when the group state, the epoch or a held piece of evidence changes, so a device writes few
+times; a device with flash memory can keep each record
 in two slots and write them in turn. When a record with `secret` set is replaced or deleted, the
 application MUST erase the earlier copy, in every slot and cache that holds it, once the new one is
 confirmed: the tool replaces the owner key of an epoch that has ended in this way, and the format
@@ -837,11 +883,20 @@ for and does what the core says; this section lists where an application can bre
   the records it holds.
 - **Time.** The time controls session lifetimes and the life of bootstrapping codes. A clock that
   goes back lets a session live longer. An application MUST give a monotonic time.
-- **Randomness.** Every key comes from the generator of Section 2.5. An application MUST give bytes
-  from a random source suited for keys.
+- **Randomness.** Every key and random value comes from the random seed (Section 2.5), so the
+  application answers only for the first one: it MUST give the bytes for it from a random source
+  suited for keys, MUST NOT give two devices the same random seed, and MUST NOT keep a copy of one
+  outside the device ([GOALS], assumption 10). An application with a random source on the device
+  SHOULD give its bytes at each startup; in a startup in which it gives none, the device is, for
+  that startup, a device without a random number generator of its own. Such a device
+  pays the cost the goals state: "An attacker that has once copied the nonvolatile memory of a
+  device without a random number generator of its own computes every key and random value that
+  the device makes from its next startup on, and so reads the device's exchanges without sending
+  anything; the detection of copied keys does not see this" ([GOALS], Attacker and Assumptions).
 - **Lent bytes.** A pointer kept past the next call into the object reads bytes that the library
   has replaced (Section 2.6).
-- **Secret records.** A record with `secret` set holds a private key in the clear (Section 5.2).
+- **Secret records.** A record with `secret` set holds a private key or a random seed in the clear
+  (Section 5.2).
 - **Backups.** A record copied to another device or restored from a backup makes the device's key
   look copied, and the device stops (Section 5.2). An application MUST keep records on the device.
 - **Next owner key.** A stolen next owner key gives the attacker control of the whole group
@@ -884,6 +939,9 @@ of the interface is named by a row. Appendix A.8 gives the number of rows.
 - [SP800-90A] Barker, E. and J. Kelsey, "Recommendation for Random Number Generation Using
   Deterministic Random Bit Generators", NIST Special Publication 800-90A Revision 1,
   DOI 10.6028/NIST.SP.800-90Ar1, June 2015.
+- [SP800-90C] Barker, E., Kelsey, J., McKay, K., Roginsky, A., and M. S. Turan, "Recommendation for
+  Random Bit Generator (RBG) Constructions", NIST SP 800-90C, DOI 10.6028/NIST.SP.800-90C,
+  September 2025.
 
 ### 14.2. Informative References
 
@@ -928,13 +986,13 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_init` | The CPB logical device | one | Makes a core in the given memory. The core holds nothing of a group yet; the application loads its records and starts a session. |
 | `cpb_core_wipe` | The CPB logical device | one | Overwrites with zeros everything the core holds in the memory given to cpb_core_init: keys, secrets, sessions and the state of its random generator, with writes the compiler may not remove. It leaves only a mark, by which every later call on the core returns CPB_STATUS_WRONG_STATE; the application may then free or reuse the memory. The records in nonvolatile memory are the application's, which deletes them itself. |
 | `cpb_core_set_diagnostics_mode` | The CPB logical device | one | Chooses how much of the cause an error description shows. The default follows the build of the library; this call is the one way to override it, at any time. |
-| `cpb_core_add_entropy` | The CPB logical device | one | Gives the core random bytes from the platform's source. The core mixes them into its deterministic random bit generator (HMAC_DRBG, NIST SP 800-90A); it makes no key before it has CPB_MIN_ENTROPY_LENGTH bytes. May be called again at any time to add more. |
+| `cpb_core_add_entropy` | The CPB logical device | one | Gives the core random bytes from the platform's random source. The core takes them as additional input to its generators (HMAC_DRBG, NIST SP 800-90A): they only add to its random seed, and a core that holds none makes its first one from CPB_MIN_ENTROPY_LENGTH of them. May be called at any time to add more (format 15). |
 | `cpb_core_load_record` | The CPB logical device | one | Gives back one part of a record the core asked to store before. Called after init and before cpb_core_start_session, once for every record the application holds, parts in order. A record of an earlier form is read as it is; one of a later form than the library reads gives CPB_STATUS_RECORD_TOO_NEW (api.md 5.2). |
 | `cpb_core_generate_device_key` | The CPB logical device | one | Makes the key pair of the device for a cipher suite and queues it as a record. For a device whose key is in the core and that has none yet. |
 | `cpb_core_set_external_device_key` | The CPB logical device | one | Gives the public key of a device key held outside the core (CPB_KEY_EXTERNAL). |
 | `cpb_core_get_device_key` | The CPB logical device | one | Copies the public key of the device, for the group owner at the creation of a group (format 11.1). |
 | `cpb_core_bind_group` | The CPB logical device | one | Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device that hosts the first group state (assumption 9). The core keeps them as CPB_RECORD_GROUP and waits for the full group state from the tool, also after a restart, when the tool seals it to the new session (format 11.1). |
-| `cpb_core_start_session` | The CPB logical device | one | Ends the current session, if any, and begins a new one: raises the boot count, queues it as a record, and announces the session once the application confirms the record. Called at every start, and when the application ends a session early. |
+| `cpb_core_start_session` | The CPB logical device | one | Ends the current session, if any, and begins a new one: raises the boot count and, if this startup has not yet done so, makes a new random seed, queues both as one record, and announces the session once the application confirms the record (format 15). Called at every start, and when the application ends a session early. |
 | `cpb_core_set_session_lifetime` | The CPB logical device | one | Shortens the session lifetime below the maximum of the group state (goal 8). The lower of the two holds. |
 | `cpb_core_receive` | The CPB logical device | one | Gives the core one part of a bus message that the transport delivered whole (format 12). A message the application holds whole is one part with offset 0. A long one, such as a full group state or a HostLine, may come in parts in order; the core reads it as a stream (format 13.3). |
 | `cpb_core_handle_timeout` | The CPB logical device | one | Tells the core the time, when the deadline it gave has come: a session lifetime ends, a bootstrapping code closes. |
@@ -1051,7 +1109,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | Name | Value | Meaning |
 | --- | --- | --- |
 | `CPB_RECORD_DEVICE_KEY` | 1 | The private and public key of the device (assumption 3). |
-| `CPB_RECORD_BOOT_COUNT` | 2 | The boot count; written before the session is announced (assumption 4, format 7.3). |
+| `CPB_RECORD_BOOT_COUNT_AND_SEED` | 2 | The boot count and the random seed, the state of the generator from which each startup seeds its own (assumptions 4, 5 and 10, format 7.3 and 15). Secret. Written with the next boot count before the session is announced, and with the same boot count when the core needs a random value earlier in a startup. |
 | `CPB_RECORD_GROUP` | 3 | The cipher suite and the Group (owner key and epoch) the device holds (format 13.3). |
 | `CPB_RECORD_GROUP_STATE` | 4 | The signed group state last accepted (assumptions 5 and 6). |
 | `CPB_RECORD_OWN_LINE` | 5 | The device's own line of that group state, with its display name and salt. |
@@ -1077,6 +1135,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_RECORD_TOOL_GROUP_STATE` | 22 | Tool: with index 0, its current group state, the one it last approved or released; with index 1, the alternate group state it keeps until the group owner releases it (format 6.1). |
 | `CPB_RECORD_TOOL_OWNER_KEY_UPDATE` | 23 | Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from epoch 0, to send them to a former host and with the group closure, checked by its own hash (format 11). |
 | `CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH` | 24 | Tool: the hash with which it checks the owner key updates it gets back from the application. |
+| `CPB_RECORD_TOOL_RANDOM_SEED` | 30 | Tool: its random seed, written at each startup before the tool makes any key or random value (format 15). Secret. |
 | `CPB_RECORD_TOOL_GROUP_CLOSURE` | 25 | Tool: the group closure of the current epoch, approved in advance with the next owner key when that key was made (format 6.6). |
 
 ### A.5. Status Codes
@@ -1091,7 +1150,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_MEMORY_TOO_SMALL` | 5 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is smaller than the size the memory_size function returned for the same configuration. |
 | `CPB_STATUS_MISALIGNED_MEMORY` | 6 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |
 | `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` | 7 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The cipher suite is not one the library or the configuration supports (format 4.11). |
-| `CPB_STATUS_NEEDS_ENTROPY` | 8 | `CPB_ERROR_CLASS_RETRY_LATER` | The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value. |
+| `CPB_STATUS_NEEDS_ENTROPY` | 8 | `CPB_ERROR_CLASS_RETRY_LATER` | The core holds no random seed and has fewer than CPB_MIN_ENTROPY_LENGTH bytes from a random source, so it makes no key or random value (format 15). |
 | `CPB_STATUS_WRONG_STATE` | 9 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call does not fit the state of the object, for example a record loaded after the session started, or any call after cpb_core_wipe or cpb_tool_wipe. |
 | `CPB_STATUS_NOT_PERMITTED` | 10 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The group state the core holds gives no permission for this action (goal 7). |
 | `CPB_STATUS_SUSPENDED` | 11 | `CPB_ERROR_CLASS_RETRY_LATER` | The host has suspended the outgoing transfers of this device (goal 9). |
@@ -1116,6 +1175,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED` | 31 | `CPB_ERROR_CLASS_NEEDS_PERSON` | No window for the short bootstrapping code is open, or its code is spent; a person opens a window, or the device issues a new code (format 8.6). |
 | `CPB_STATUS_KEY_NOT_ERASED` | 32 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The external key store could not delete the owner key of an epoch that has ended. The group owner has to delete it there or keep that store safe: a stolen owner key of an ended epoch gives the attacker the group members still in that epoch (format 11). |
 | `CPB_STATUS_GROUP_CLOSED` | 33 | `CPB_ERROR_CLASS_UNRECOVERABLE` | Host after the group closure: the core only brings group members that fell behind to the epoch of the group closure; it sends no transfer, bootstraps no device and issues no group state certificate (goal 10, format 6.6). |
+| `CPB_STATUS_SEED_NOT_STORED` | 34 | `CPB_ERROR_CLASS_RETRY_LATER` | The core or the tool has queued the new random seed of this startup as a record and makes no key or random value until the application confirms it (format 15); call again after the confirmation. |
 | `CPB_STATUS_BLOCKED` | 25 | `CPB_ERROR_CLASS_RETRY_LATER` | The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer. |
 
 ### A.6. Checks
@@ -1190,7 +1250,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_MAX_SHORT_CODE_DIGITS` | 11 | interface | The longest short bootstrapping code of any cipher suite, in decimal digits: a ceiling of the interface for the buffer of the code. short_code_digits of cpb_get_suite_lengths gives the digits of a suite (format 8.6). |
 | `CPB_MAX_HASH_LENGTH` | 64 | `Nh <=` | The longest hash output the interface can carry, as long as that of SHA-512: the length of a key reference, a session reference and a code number. A ceiling of the interface, not a length of a suite: Nh of every cipher suite is at most this (format 4.2), and a new cipher suite does not change it. |
 | `CPB_MAX_TRANSPORT_ADDRESS_LENGTH` | 64 | interface | The longest transport address the core keeps, in bytes. The core does not read it; it hands it back with the messages it sends. |
-| `CPB_MIN_ENTROPY_LENGTH` | 32 | interface | Bytes of entropy the core needs before it makes a key: the 256-bit security strength of HMAC_DRBG with SHA-256 (NIST SP 800-90A Rev. 1, 10.1). |
+| `CPB_MIN_ENTROPY_LENGTH` | 48 | interface | Bytes from a random source the core or the tool needs to make its first random seed, when it holds none: 3s/2 for the security strength s of 256 bits of HMAC_DRBG with SHA-256 (NIST SP 800-90C, 2.6 item 11 and 4.3.1 item 7; NIST SP 800-90A Rev. 1, 8.6.7). |
 | `CPB_MEMORY_ALIGNMENT` | 16 | interface | Alignment in bytes of the memory the application gives to a core or a tool. |
 | `CPB_MILLISECONDS_PER_SECOND` | 1000 | interface | Milliseconds in one second, to compare a time of the interface with a lifetime of the format. |
 | `CPB_ENUM_MAX_VALUE` | 2147483647 | interface | The largest value of every enumeration, so that every enumeration is 32 bits wide in every C compiler. |
@@ -1208,7 +1268,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `[[message_route]]` | 15 | rows of the table of format 1.3 |
 | `[[packet_route]]` | 8 | rows of the table of format 9.4 |
 | `[[goal]]` | 36 | sentences of goals.md |
-| `[[format_rule]]` | 14 | rules of format.md |
+| `[[format_rule]]` | 16 | rules of format.md |
 | `[[interface_rule]]` | 14 | rules of the C interface, api.md |
 
 <!-- END REFERENCE -->

@@ -234,8 +234,8 @@ description = "The longest transport address the core keeps, in bytes. The core 
 [[constant]]
 name = "CPB_MIN_ENTROPY_LENGTH"
 group = "common"
-value = 32
-description = "Bytes of entropy the core needs before it makes a key: the 256-bit security strength of HMAC_DRBG with SHA-256 (NIST SP 800-90A Rev. 1, 10.1)."
+value = 48
+description = "Bytes from a random source the core or the tool needs to make its first random seed, when it holds none: 3s/2 for the security strength s of 256 bits of HMAC_DRBG with SHA-256 (NIST SP 800-90C, 2.6 item 11 and 4.3.1 item 7; NIST SP 800-90A Rev. 1, 8.6.7)."
 
 [[constant]]
 name = "CPB_MEMORY_ALIGNMENT"
@@ -271,7 +271,7 @@ values = [
   { name = "CPB_STATUS_MEMORY_TOO_SMALL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 5, description = "The memory given to init is smaller than the size the memory_size function returned for the same configuration." },
   { name = "CPB_STATUS_MISALIGNED_MEMORY", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 6, description = "The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT." },
   { name = "CPB_STATUS_UNSUPPORTED_CIPHER_SUITE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 7, description = "The cipher suite is not one the library or the configuration supports (format 4.11)." },
-  { name = "CPB_STATUS_NEEDS_ENTROPY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 8, description = "The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value." },
+  { name = "CPB_STATUS_NEEDS_ENTROPY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 8, description = "The core holds no random seed and has fewer than CPB_MIN_ENTROPY_LENGTH bytes from a random source, so it makes no key or random value (format 15)." },
   { name = "CPB_STATUS_WRONG_STATE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 9, description = "The call does not fit the state of the object, for example a record loaded after the session started, or any call after cpb_core_wipe or cpb_tool_wipe." },
   { name = "CPB_STATUS_NOT_PERMITTED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 10, description = "The group state the core holds gives no permission for this action (goal 7)." },
   { name = "CPB_STATUS_SUSPENDED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 11, description = "The host has suspended the outgoing transfers of this device (goal 9)." },
@@ -296,6 +296,7 @@ values = [
   { name = "CPB_STATUS_SHORT_CODE_WINDOW_CLOSED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 31, description = "No window for the short bootstrapping code is open, or its code is spent; a person opens a window, or the device issues a new code (format 8.6)." },
   { name = "CPB_STATUS_KEY_NOT_ERASED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 32, description = "The external key store could not delete the owner key of an epoch that has ended. The group owner has to delete it there or keep that store safe: a stolen owner key of an ended epoch gives the attacker the group members still in that epoch (format 11)." },
   { name = "CPB_STATUS_GROUP_CLOSED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 33, description = "Host after the group closure: the core only brings group members that fell behind to the epoch of the group closure; it sends no transfer, bootstraps no device and issues no group state certificate (goal 10, format 6.6)." },
+  { name = "CPB_STATUS_SEED_NOT_STORED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 34, description = "The core or the tool has queued the new random seed of this startup as a record and makes no key or random value until the application confirms it (format 15); call again after the confirmation." },
   { name = "CPB_STATUS_BLOCKED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 25, description = "The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an error of the transfer." },
 ]
 
@@ -563,7 +564,7 @@ traced = true
 description = "A record the core or the tool keeps in nonvolatile memory. The application stores the bytes as they are, on this device only and never in a backup, and gives them back with load_record at the next start. The bytes begin with the kind and the version of the form of the record."
 values = [
   { name = "CPB_RECORD_DEVICE_KEY", value = 1, description = "The private and public key of the device (assumption 3)." },
-  { name = "CPB_RECORD_BOOT_COUNT", value = 2, description = "The boot count; written before the session is announced (assumption 4, format 7.3)." },
+  { name = "CPB_RECORD_BOOT_COUNT_AND_SEED", value = 2, description = "The boot count and the random seed, the state of the generator from which each startup seeds its own (assumptions 4, 5 and 10, format 7.3 and 15). Secret. Written with the next boot count before the session is announced, and with the same boot count when the core needs a random value earlier in a startup." },
   { name = "CPB_RECORD_GROUP", value = 3, description = "The cipher suite and the Group (owner key and epoch) the device holds (format 13.3)." },
   { name = "CPB_RECORD_GROUP_STATE", value = 4, description = "The signed group state last accepted (assumptions 5 and 6)." },
   { name = "CPB_RECORD_OWN_LINE", value = 5, description = "The device's own line of that group state, with its display name and salt." },
@@ -589,6 +590,7 @@ values = [
   { name = "CPB_RECORD_TOOL_GROUP_STATE", value = 22, description = "Tool: with index 0, its current group state, the one it last approved or released; with index 1, the alternate group state it keeps until the group owner releases it (format 6.1)." },
   { name = "CPB_RECORD_TOOL_OWNER_KEY_UPDATE", value = 23, description = "Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from epoch 0, to send them to a former host and with the group closure, checked by its own hash (format 11)." },
   { name = "CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH", value = 24, description = "Tool: the hash with which it checks the owner key updates it gets back from the application." },
+  { name = "CPB_RECORD_TOOL_RANDOM_SEED", value = 30, description = "Tool: its random seed, written at each startup before the tool makes any key or random value (format 15). Secret." },
   { name = "CPB_RECORD_TOOL_GROUP_CLOSURE", value = 25, description = "Tool: the group closure of the current epoch, approved in advance with the next owner key when that key was made (format 6.6)." },
 ]
 
@@ -741,7 +743,7 @@ fields = [
   { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_store), set by the caller." },
   { name = "store_id", type = "uint32_t", description = "The number to confirm the record with." },
   { name = "operation", type = "cpb_store_operation", description = "Write or delete." },
-  { name = "secret", type = "bool", description = "The record holds a private key; the application seals it, for example with a key of the platform that never leaves it." },
+  { name = "secret", type = "bool", description = "The record holds a private key or a random seed; the application seals it, for example with a key of the platform that never leaves it." },
   { name = "record_version", type = "uint16_t", description = "The version of the form of the record, which its bytes also begin with; for the application's information only." },
   { name = "record_kind", type = "cpb_record_kind", description = "What the record is." },
   { name = "record_index", type = "uint32_t", description = "Which record of that kind: an epoch, a slot, or 0." },
@@ -1156,7 +1158,7 @@ parameters = [
 name = "cpb_core_add_entropy"
 group = "core"
 returns = "cpb_status"
-description = "Gives the core random bytes from the platform's source. The core mixes them into its deterministic random bit generator (HMAC_DRBG, NIST SP 800-90A); it makes no key before it has CPB_MIN_ENTROPY_LENGTH bytes. May be called again at any time to add more."
+description = "Gives the core random bytes from the platform's random source. The core takes them as additional input to its generators (HMAC_DRBG, NIST SP 800-90A): they only add to its random seed, and a core that holds none makes its first one from CPB_MIN_ENTROPY_LENGTH of them. May be called at any time to add more (format 15)."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "bytes", type = "const uint8_t *", description = "The random bytes." },
@@ -1226,7 +1228,7 @@ parameters = [
 name = "cpb_core_start_session"
 group = "core"
 returns = "cpb_status"
-description = "Ends the current session, if any, and begins a new one: raises the boot count, queues it as a record, and announces the session once the application confirms the record. Called at every start, and when the application ends a session early."
+description = "Ends the current session, if any, and begins a new one: raises the boot count and, if this startup has not yet done so, makes a new random seed, queues both as one record, and announces the session once the application confirms the record (format 15). Called at every start, and when the application ends a session early."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },

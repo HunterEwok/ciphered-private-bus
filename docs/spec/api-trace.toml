@@ -57,7 +57,7 @@ elements = ["cpb_core_poll_deadline", "cpb_core_handle_timeout", "cpb_core_set_s
 
 [[bus_step]]
 step = "restart"
-elements = ["cpb_core_init", "cpb_core_load_record", "cpb_core_start_session", "cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_BOOT_COUNT", "CPB_EVENT_SESSION_STARTED"]
+elements = ["cpb_core_init", "cpb_core_load_record", "cpb_core_start_session", "cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_EVENT_SESSION_STARTED"]
 
 [[bus_step]]
 step = "announce"
@@ -73,7 +73,7 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_DEVIC
 
 [[bus_step]]
 step = "take_own"
-elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT", "CPB_EVENT_SESSION_STARTED"]
+elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_EVENT_SESSION_STARTED"]
 
 [[bus_step]]
 step = "take_evidence"
@@ -244,7 +244,7 @@ elements = ["cpb_core_receive", "CPB_EVENT_STOPPED"]
 
 [[keys_rule]]
 rule = "Start"
-elements = ["cpb_core_start_session", "CPB_RECORD_BOOT_COUNT"]
+elements = ["cpb_core_start_session", "CPB_RECORD_BOOT_COUNT_AND_SEED"]
 
 [[keys_rule]]
 rule = "Announce"
@@ -276,7 +276,7 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[keys_rule]]
 rule = "Raise"
-elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT"]
+elements = ["cpb_core_receive", "CPB_RECORD_BOOT_COUNT_AND_SEED"]
 
 [[keys_rule]]
 rule = "SendSetup"
@@ -885,6 +885,16 @@ phrase = "and sends it to the device it names as host only when the group owner 
 elements = ["cpb_tool_release_alternate_group_state", "CPB_DRAFT_ALTERNATE", "CPB_RECORD_TOOL_GROUP_STATE"]
 
 [[format_rule]]
+section = "15"
+phrase = "it MUST NOT make any key or random value before the new random seed is written"
+elements = ["CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_RECORD_TOOL_RANDOM_SEED", "CPB_STATUS_SEED_NOT_STORED"]
+
+[[format_rule]]
+section = "15"
+phrase = "MUST NOT make any key or random value, so that no two devices start from the same random seed"
+elements = ["CPB_STATUS_NEEDS_ENTROPY", "CPB_MIN_ENTROPY_LENGTH", "cpb_core_add_entropy"]
+
+[[format_rule]]
 section = "8.6"
 phrase = "it raises its count of failed attempts in nonvolatile memory"
 elements = ["cpb_core_open_short_code_window", "cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_SHORT_CODE_FAILURES"]
@@ -892,7 +902,7 @@ elements = ["cpb_core_open_short_code_window", "cpb_core_poll_store", "cpb_core_
 [[goal]]
 section = "Attacker and Assumptions"
 phrase = "The device's boot count only increases."
-elements = ["CPB_RECORD_BOOT_COUNT", "cpb_core_start_session"]
+elements = ["CPB_RECORD_BOOT_COUNT_AND_SEED", "cpb_core_start_session"]
 
 [[goal]]
 section = "Attacker and Assumptions"
@@ -974,9 +984,9 @@ section = "2.2. Memory"
 elements = ["cpb_core_memory_size", "cpb_core_init", "cpb_tool_memory_size", "cpb_tool_init"]
 
 [[interface_rule]]
-rule = "Randomness is an input: the application gives entropy, and the core makes no key without enough of it."
+rule = "The core and the tool keep a random seed as a record, write a new one at each startup before they make any key or random value, and make their first one only from enough bytes of a random source."
 section = "2.5. Randomness"
-elements = ["cpb_core_add_entropy", "cpb_tool_add_entropy", "CPB_STATUS_NEEDS_ENTROPY"]
+elements = ["cpb_core_add_entropy", "cpb_tool_add_entropy", "CPB_STATUS_NEEDS_ENTROPY", "CPB_STATUS_SEED_NOT_STORED", "CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_RECORD_TOOL_RANDOM_SEED", "cpb_core_confirm_store", "cpb_tool_confirm_store"]
 
 [[interface_rule]]
 rule = "Every error has a log record with its cause, and its description shows the cause in debug mode."

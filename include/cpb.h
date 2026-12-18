@@ -173,10 +173,11 @@ extern "C" {
 #define CPB_MAX_TRANSPORT_ADDRESS_LENGTH 64u
 
 /**
- * Bytes of entropy the core needs before it makes a key: the 256-bit security strength of HMAC_DRBG
- * with SHA-256 (NIST SP 800-90A Rev. 1, 10.1).
+ * Bytes from a random source the core or the tool needs to make its first random seed, when it
+ * holds none: 3s/2 for the security strength s of 256 bits of HMAC_DRBG with SHA-256 (NIST SP
+ * 800-90C, 2.6 item 11 and 4.3.1 item 7; NIST SP 800-90A Rev. 1, 8.6.7).
  */
-#define CPB_MIN_ENTROPY_LENGTH 32u
+#define CPB_MIN_ENTROPY_LENGTH 48u
 
 /**
  * Alignment in bytes of the memory the application gives to a core or a tool.
@@ -245,8 +246,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_UNSUPPORTED_CIPHER_SUITE = 7,
     /**
-     * The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random
-     * value.
+     * The core holds no random seed and has fewer than CPB_MIN_ENTROPY_LENGTH bytes from a random
+     * source, so it makes no key or random value (format 15).
      */
     CPB_STATUS_NEEDS_ENTROPY = 8,
     /**
@@ -366,6 +367,12 @@ typedef enum cpb_status {
      * state certificate (goal 10, format 6.6).
      */
     CPB_STATUS_GROUP_CLOSED = 33,
+    /**
+     * The core or the tool has queued the new random seed of this startup as a record and makes no
+     * key or random value until the application confirms it (format 15); call again after the
+     * confirmation.
+     */
+    CPB_STATUS_SEED_NOT_STORED = 34,
     /**
      * The queue of outgoing packets is full; send again after CPB_EVENT_TRANSFER_WRITABLE. Not an
      * error of the transfer.
@@ -1098,9 +1105,12 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_DEVICE_KEY = 1,
     /**
-     * The boot count; written before the session is announced (assumption 4, format 7.3).
+     * The boot count and the random seed, the state of the generator from which each startup seeds
+     * its own (assumptions 4, 5 and 10, format 7.3 and 15). Secret. Written with the next boot
+     * count before the session is announced, and with the same boot count when the core needs a
+     * random value earlier in a startup.
      */
-    CPB_RECORD_BOOT_COUNT = 2,
+    CPB_RECORD_BOOT_COUNT_AND_SEED = 2,
     /**
      * The cipher suite and the Group (owner key and epoch) the device holds (format 13.3).
      */
@@ -1213,6 +1223,11 @@ typedef enum cpb_record_kind {
      * Tool: the hash with which it checks the owner key updates it gets back from the application.
      */
     CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH = 24,
+    /**
+     * Tool: its random seed, written at each startup before the tool makes any key or random value
+     * (format 15). Secret.
+     */
+    CPB_RECORD_TOOL_RANDOM_SEED = 30,
     /**
      * Tool: the group closure of the current epoch, approved in advance with the next owner key
      * when that key was made (format 6.6).
@@ -1584,8 +1599,8 @@ typedef struct cpb_store {
      */
     cpb_store_operation operation;
     /**
-     * The record holds a private key; the application seals it, for example with a key of the
-     * platform that never leaves it.
+     * The record holds a private key or a random seed; the application seals it, for example with a
+     * key of the platform that never leaves it.
      */
     bool secret;
     /**
@@ -2452,10 +2467,11 @@ cpb_status cpb_core_wipe(cpb_core *core);
 cpb_status cpb_core_set_diagnostics_mode(cpb_core *core, cpb_diagnostics_mode mode);
 
 /**
- * Gives the core random bytes from the platform's source. The core mixes them into its
- * deterministic random bit generator (HMAC_DRBG, NIST SP 800-90A); it makes no key before it has
- * CPB_MIN_ENTROPY_LENGTH bytes. May be called again at any time to add more. Not thread-safe: call
- * it for one object from one thread at a time.
+ * Gives the core random bytes from the platform's random source. The core takes them as additional
+ * input to its generators (HMAC_DRBG, NIST SP 800-90A): they only add to its random seed, and a
+ * core that holds none makes its first one from CPB_MIN_ENTROPY_LENGTH of them. May be called at
+ * any time to add more (format 15). Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param bytes The random bytes.
@@ -2540,10 +2556,11 @@ cpb_status cpb_core_get_device_key(
 cpb_status cpb_core_bind_group(cpb_core *core, const cpb_group_binding *group);
 
 /**
- * Ends the current session, if any, and begins a new one: raises the boot count, queues it as a
- * record, and announces the session once the application confirms the record. Called at every
- * start, and when the application ends a session early. Not thread-safe: call it for one object
- * from one thread at a time.
+ * Ends the current session, if any, and begins a new one: raises the boot count and, if this
+ * startup has not yet done so, makes a new random seed, queues both as one record, and announces
+ * the session once the application confirms the record (format 15). Called at every start, and when
+ * the application ends a session early. Not thread-safe: call it for one object from one thread at
+ * a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

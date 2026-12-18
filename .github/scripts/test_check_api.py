@@ -293,7 +293,7 @@ class FilesTest(unittest.TestCase):
         interface, _errors = interface_of(MINI)
         interface.raw["api"] = {"name": "Test", "specification_version": "1.0.0"}
         header = c.build_header(interface)
-        self.assertTrue(header.startswith("/* SPDX-License-Identifier: MPL-2.0 */"))
+        self.assertTrue(header.startswith(f"/* {c.LICENSE_LINES[0]} */"))
         self.assertIn("#ifndef CPB_H", header)
         self.assertIn(c.ONE_THREAD_TEXT.split(":")[0], header)
         self.assertIn("CPB_PACKET_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE", header)

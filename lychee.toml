@@ -12,6 +12,12 @@ max_cache_age = "1d"
 host_concurrency = 2
 host_request_interval = "1s"
 max_retries = 3
+# A host that answers 429 Too Many Requests is there and refuses only the pace of the shared
+# runners (sans-io.readthedocs.io does so behind its CDN). lychee retries such an answer and waits
+# as its Retry-After says; a link that still gets 429 is taken as valid but not kept in the cache,
+# so the next run asks again. A page that is gone answers 404 or 410, which stay errors.
+accept = ["100..=103", "200..=299", "429"]
+cache_exclude_status = "429"
 # Check the anchor of a link to a section, not only the page.
 include_fragments = "anchor-only"
 require_https = true

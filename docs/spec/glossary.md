@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
 # Ciphered Private Bus: Glossary
 
-The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `approx.` marks the closest term when there is no exact equivalent.
+The goals, the message format and the interface of the bus use the terms as defined here. The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `approx.` marks the closest term when there is no exact equivalent.
 
 - **Acceptance of a packet.** The CPB logical device gives the payload to the application and applies a group state from the host to the information it holds about the group. If the CPB logical device discards a packet, it does not accept it. (USB: approx. accept as opposed to discard; D-Bus: approx. delivered)
 - **Application.** A program on a group member that uses the bus through the CPB logical device. (USB: approx. client software; D-Bus: application)
@@ -13,7 +13,7 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Bus.** The CPB logical devices of the group members as described by the specification. The transport below them and the applications above them are outside the bus. (USB: bus; D-Bus: bus)
 - **Cipher suite.** A number that specifies all algorithms for the group.
 - **CPB logical device.** The part of the bus that is the same for all group members and that sends and receives transfers. (USB: approx. USB logical device; D-Bus: approx. one-to-one protocol)
-- **Current signature.** A signature with a key that is in force for the device: the owner key of its epoch (an owner key update and group closure are signed with the next owner key of that epoch), or the key of the host named in the last group state it accepted, in a packet of the device's current pipe with that host. A device that has stopped has no key in force. (D-Bus: approx. a message from the primary owner of a well-known name)
+- **Current signature.** A signature with a key that is in force for the device: the owner key of its epoch (an owner key update and group closure are signed with the next owner key of that epoch), or the key of the host named in the last group state it accepted, in a packet of the device's current pipe with that host. A device that has stopped has no key in force, and neither has the host that has taken the group closure. (D-Bus: approx. a message from the primary owner of a well-known name)
 - **Device.** The entity on which the CPB logical device operates. A device named in the group state is a group member. (USB: device; D-Bus: approx. connection)
 - **Display name.** A name for the group or a group member for people to use. The group owner supplies it with the group state. The bus does not use the display name to determine its behavior. (USB: approx. string descriptor)
 - **End-of-transfer flag.** A marker on the last packet of a transfer.
@@ -29,15 +29,16 @@ The parentheses give the terms that USB 2.0 and D-Bus use for the concept, and `
 - **Host.** The group member that the group owner designates as host in the group state. It bootstraps new devices into the group and passes them to the group owner's tool, suspends group members, revokes copied keys, informs group members of suspensions and key revocations, brings group members of earlier epochs to the current one with the owner key updates it keeps, and shows a device that the group owner has removed that it is no longer a group member. A group has one host. (USB: host; D-Bus: approx. message bus)
 - **Interface.** The input signals the CPB logical device accepts and the outputs it produces. Applications and transports interact with the bus only through the interface. All group members share the same interface. (USB: approx. USBDI; D-Bus: none)
 - **Key revocation.** The host's record, in the group state certificate, that the key of a group member is copied, made on copied key evidence that the host keeps. While the host keeps it, group members exchange no packets with that device. (RFC 5280: approx. revocation with reason keyCompromise; USB: none; D-Bus: none)
+- **Message.** A unit of bus exchange. Its kind is named in its header. (USB: approx. packet; D-Bus: message)
 - **Owner key.** The key with which the group owner approves group states. A device receives it when it enters the group: the host of the first group state receives it from the group owner when the group is created, any other device receives it during bootstrapping. The group also names, by its hash, the next owner key, which the group owner keeps apart and uses only for the owner key update and group closure.
 - **Owner key update.** The group's transition to the next owner key, which the group named by its hash in advance and which approves the transition itself. It begins a new epoch. (RFC 4210: approx. root CA key update; draft-ssmith-keri: rotation)
-- **Packet.** A unit sent within a pipe and sealed with its keys. It holds control information that the bus reads, the content, and data for verification. The content is the setup or the payload of a transfer, a group state, a request for one or the report that the host cannot give one, the sender's entry in the group state with its display name, evidence that a key is copied, or bootstrapping. A packet of a transfer is identified by the transfer and the packet's number within it. (USB: packet; D-Bus: approx. message)
+- **Packet.** A message sent within a pipe and sealed with its keys. It holds control information that the bus reads, the content, and data for verification. The content is the setup or the payload of a transfer, a group state, a request for one or the report that the host cannot give one, the sender's entry in the group state with its display name, evidence that a key is copied, or bootstrapping. A packet of a transfer is identified by the transfer and the packet's number within it. (USB: packet; D-Bus: approx. message)
 - **Payload.** Application data inside a packet. (USB: data payload; D-Bus: message body)
 - **Permission.** A grant from the group owner that allows a group member to send transfers to a specific receiver. A permission is one-way. The host has permission to send to every group member. (USB: none; D-Bus: approx. security policy)
-- **Pipe.** A pair of current sessions of two devices and their shared keys; it ends when either session ends. (USB: approx. pipe)
-- **Receiver.** The group member that the sender names in the transfer. (USB: approx. sink; D-Bus: approx. destination)
-- **Sender.** The group member that begins a transfer with a setup packet. (USB: approx. source; D-Bus: approx. sender)
-- **Session.** The operation of a device from one startup, owner key update, end of the session lifetime or raise of its boot count to the next.
+- **Pipe.** A pair of current sessions of two devices and their shared keys; it ends when either session ends or when the group state no longer lets the two devices exchange packets. (USB: approx. pipe)
+- **Receiver.** The device that a message is made for; in a transfer, the group member that the sender names. (USB: approx. sink; D-Bus: approx. destination)
+- **Sender.** The device that makes a message; in a transfer, the group member that begins it with a setup packet. (USB: approx. source; D-Bus: approx. sender)
+- **Session.** The operation of a device between two successive events of these kinds: a startup, an owner key update, the end of the session lifetime, a key of the session reaching its limit, a raise of its boot count.
 - **Session announcement.** A message from a device about its new session.
 - **Session key pair.** A key pair that a device generates for one session and keeps only in volatile memory.
 - **Session lifetime.** The maximum duration of operation within a single session.

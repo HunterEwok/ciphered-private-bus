@@ -7,7 +7,7 @@ The bus connects the devices of a single group owner in a private group over any
 
 The specification aims to let devices from different manufacturers and ecosystems work together in the same group when implemented from the specification alone.
 
-The specification describes how the bus handles the group and its permissions, sessions, transfers and their protection, and bootstrapping a new device for the group. Its scope excludes the transport below the bus and the applications above it.
+The specification describes how the bus handles the group and its permissions, sessions, transfers and their protection, and bootstrapping a new device for the group. Its scope excludes the transport below the bus and the applications above it. The specification consists of these goals, the glossary, which defines the terms they use, the message format and the interface of the bus.
 
 *USB 2.0: 1.1, 1.2, 1.3.*
 
@@ -27,7 +27,7 @@ The application builds everything else from transfers. For a command and respons
 - Host. The group owner designates a group member as the host. It performs bootstrapping with new devices for the group and passes them to the group owner's tool, suspends group members, informs group members of suspensions, brings group members of earlier epochs to the current one with the owner key updates it keeps, and shows a device that the group owner has removed that it is no longer a group member.
 - Group member. A group member is a device named in the group state. It trusts only the owner key it received when it entered the group and the owner keys that owner key updates revealed after it, each named in advance by the one before it.
 - Device outside the group. It has no permissions and can go through bootstrapping for the group with a bootstrapping code.
-- Application. An application runs above the bus on a group member. It starts transfers and receives both the packets the bus accepts and messages from the bus.
+- Application. An application runs above the bus on a group member. It starts transfers and receives the packets the bus accepts and what the bus reports to it.
 - Transport. The transport carries bus messages below the bus, which treats it as under the attacker's control.
 - Means of conveying outside the bus. It carries a bootstrapping code from one side of the bootstrapping to the other and, when the group is created, the cipher suite, the owner key and the hash of the next owner key to the host of the first group state and that device's key to the group owner. How they get there is outside the bus.
 
@@ -70,7 +70,7 @@ These five properties follow from the bus topology.
 
 ### 1. Interoperability
 
-The specification is open and self-contained, so an implementation based on it alone provides the same bus. Any two independent implementations of the same major specification version and the same cipher suite can exchange data, and the entire group uses one cipher suite.
+The specification is open and self-contained, so an implementation based on it alone provides the same bus. Any two independent implementations of the same major specification version and the same cipher suite can exchange data over a transport they share, and the entire group uses one cipher suite.
 
 *USB 2.0: 1.2, 3.1.*
 
@@ -194,7 +194,7 @@ The group owner can close the group and may approve group closure in advance. Gr
 
 **Assumptions.** The bus meets its goals as long as all nine conditions hold.
 
-1. No next owner key has been stolen before the owner key update that reveals it, and the owner key of the current epoch has not been stolen. If the owner key of an epoch is stolen, the bus meets its goals again from the next owner key update on for the group members that have taken it. The group owner does not approve two group states with the same number or forget the last group state number.
+1. No next owner key has been stolen before the owner key update that reveals it, and the owner key of the current epoch has not been stolen. If the owner key of an epoch is stolen, the bus meets its goals again from the next owner key update on for the group members that have taken it. The group owner does not approve two group states with the same number or two owner key updates with the same next owner key, and does not forget the last group state number.
 2. The cipher suite's algorithms are secure, so signatures cannot be forged and encrypted data cannot be read without the key.
 3. An uncompromised device keeps its keys secret. The session key pair is kept only in volatile memory and is erased on restart.
 4. The data in a device's nonvolatile memory keeps its integrity. The device's boot count only increases.

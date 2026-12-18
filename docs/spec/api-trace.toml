@@ -726,7 +726,7 @@ elements = ["cpb_core_init", "cpb_core_poll_event"]
 
 [[goal]]
 section = "System Components"
-phrase = "It starts transfers and receives both the packets the bus accepts and messages from the bus."
+phrase = "It starts transfers and receives the packets the bus accepts and what the bus reports to it."
 elements = ["cpb_core_open_transfer", "cpb_core_poll_event", "CPB_EVENT_PACKET_ACCEPTED"]
 
 [[goal]]

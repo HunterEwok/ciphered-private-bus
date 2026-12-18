@@ -12,7 +12,7 @@ The bus connects the devices of a single group owner in a private group over any
 
 The specification aims to let devices from different manufacturers and ecosystems work together in the same group when implemented from the specification alone.
 
-The specification describes how the bus handles the group and its permissions, sessions, transfers and their protection, and bootstrapping a new device for the group. Its scope excludes the transport below the bus and the applications above it.
+The specification describes how the bus handles the group and its permissions, sessions, transfers and their protection, and bootstrapping a new device for the group. Its scope excludes the transport below the bus and the applications above it. The specification consists of these goals, the glossary, which defines the terms they use, the message format and the interface of the bus.
 <!-- end -->
 
 <!-- from docs/spec/goals.md: Bus Properties -->

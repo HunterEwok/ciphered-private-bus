@@ -42,6 +42,11 @@ section = "Purpose and Scope"
 phrase = "Its scope excludes the transport below the bus and the applications above it."
 status = "text"
 
+[[sentence]]
+section = "Purpose and Scope"
+phrase = "The specification consists of these goals, the glossary,"
+status = "text"
+
 # ---------- Application Space
 
 [[sentence]]
@@ -165,7 +170,7 @@ status = "text"
 
 [[sentence]]
 section = "System Components"
-phrase = "It starts transfers and receives both the packets the bus accepts and"
+phrase = "It starts transfers and receives the packets the bus accepts and what"
 status = "outside"
 note = "the interface to the application: docs/spec/api.md"
 
@@ -953,6 +958,7 @@ status = "text"
 section = "Attacker and Assumptions"
 phrase = "The group owner does not approve two group states with the same number"
 status = "text"
+note = "an assumption on the group owner: the keys model takes it as restrictions (`Once` of a group state number and of an owner key update record), the bus model as its assumption 1; the tool signs with each next owner key at most one owner key update (docs/spec/format.md, Section 11)"
 
 [[sentence]]
 section = "Attacker and Assumptions"

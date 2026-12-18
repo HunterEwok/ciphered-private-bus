@@ -7,6 +7,10 @@
 # One PASS/FAIL line per check, printed as the check ends; the last line is ALL PASS or SOME FAILED.
 # JOBS is the number of checks run at the same time (default 1). Every check is a separate run of the
 # solver on its own file, so the order and the number of jobs do not change any answer.
+# PROPS (default 4) is the number of properties of one variant asked at the same time where its whole step has no
+# answer (check 6); it does not change any answer either.
+# TIMES_OUT=/path/to/file keeps the seconds of each check; TIMES=/path/to/file, such a file of an earlier run, starts
+# the longest checks first. Neither changes any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver
 # too, the same obligations, as a check of the answers of the first one. The proof is asked one step at a time, each
@@ -17,7 +21,7 @@
 # CVC4 are counted and named at the end. A question about a proof is put to Z3 again with a new seed (`put`). The
 # model's own proof is taken from each solver apart. A question about a variant of the model (checks 4 to 6) is
 # put to Z3 so and, after twenty seconds, to CVC4 beside it, and the first answer is taken (`ask`).
-M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}
+M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}; PJ=${PROPS:-4}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
 # The second solver is on PATH only for the commands that ask it. mypyvy asks `cvc4` by itself where Z3 ends with
 # "unknown" and takes its answer; with no `cvc4` to find, such a question has no answer from Z3 and is put again.
@@ -48,16 +52,46 @@ silent() {   # $1 = how a run of Z3 ended, $o = what it printed: stopped at its 
   case "$o" in *"Solver.check: encountered unknown"*) return 0;; esac
   return 1
 }
+answered() {   # $1 = how a run of Z3 ended, $o = what it printed: does it answer the question? For `put`, a run that
+               # stopped at its limit or ended with "unknown" does not; for the whole step of a variant ($WHOLE = the
+               # step), a run answers if it found a property not preserved or ended with all preserved
+  if [ -n "$WHOLE" ]; then
+    printf '%s\n' "$o" | grep -q "is not preserved by transition $WHOLE" || printf '%s\n' "$o" | tail -n 1 | grep -q "all ok!"
+  else ! silent "$1"; fi
+}
+pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a question to `verify`: Z3 is asked it under
+           # both seeds at once, each run within the limit. The first answer is printed and the other run stopped;
+           # the status is 1 if neither run answers.
+  _lim=$1; _s1=$2; _s2=$3; shift 3; _d=$(mktemp -d)
+  ( timeout $_lim $V --seed $_s1 "$@" > $_d/o1 2>&1 & echo $! > $_d/p1; wait $!; echo $? > $_d/r1 ) &
+  ( timeout $_lim $V --seed $_s2 "$@" > $_d/o2 2>&1 & echo $! > $_d/p2; wait $!; echo $? > $_d/r2 ) &
+  _got=
+  while [ -z "$_got" ] && { [ ! -f $_d/r1 ] || [ ! -f $_d/r2 ]; }; do
+    sleep 0.2
+    for _i in 1 2; do
+      if [ -z "$_got" ] && [ -f $_d/r$_i ] && [ ! -f $_d/seen$_i ]; then
+        : > $_d/seen$_i; o=$(cat $_d/o$_i); answered "$(cat $_d/r$_i)" && _got=$_i
+      fi
+    done
+  done
+  for _i in 1 2; do [ -f $_d/r$_i ] || kill $(cat $_d/p$_i 2> /dev/null) 2> /dev/null; done
+  wait
+  if [ -z "$_got" ]; then for _i in 1 2; do o=$(cat $_d/o$_i); answered "$(cat $_d/r$_i)" && _got=$_i; done; fi
+  [ -n "$_got" ] && o=$(cat $_d/o$_got)
+  rm -rf $_d
+  [ -n "$_got" ] && { printf '%s\n' "$o"; return 0; }
+  return 1
+}
 put() {   # $@ = a question to `verify`, put to Z3. Whether Z3 answers at once or wanders for a long time depends on
-          # its random seed, so the question is put with the seeds 0 to 3, twenty seconds each, then with the same
-          # seeds two minutes each, and then with a new seed each time and twice the time of the time before, until
-          # there is an answer. The first answer is taken: a state found under any seed is a state, and a proof
-          # completed under any seed is a proof. A run in which Z3 ends with "unknown" is no answer either.
+          # its random seed, so the question is put with the seeds 0 and 1 at once and then 2 and 3 at once, twenty
+          # seconds each, then with the same seeds two minutes each, and then with a new seed each time and twice the
+          # time of the time before, until there is an answer. The first answer is taken: a state found under any
+          # seed is a state, and a proof completed under any seed is a proof. A run in which Z3 ends with "unknown"
+          # is no answer either.
   if command -v timeout > /dev/null; then
     for lim in 20 120; do
-      for sd in 0 1 2 3; do
-        o=$(timeout $lim $V --seed $sd "$@" 2>&1); r=$?; silent $r || { printf '%s\n' "$o"; return; }
-      done
+      pair $lim 0 1 "$@" && return
+      pair $lim 2 3 "$@" && return
     done
     sd=4; lim=240; u=0
     while :; do
@@ -78,19 +112,20 @@ ask() {   # $@ = a question to `verify` about a variant of the model: the answer
   if [ $? = 3 ]; then for a; do :; done; echo "${a##*/}" >> $T/second.ask; fi
   printf '%s\n' "$o"
 }
-breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 to 3 of the
-             # solver, twenty seconds each. If none gives an answer, the properties are asked one at a time, each
-             # in a run of its own and put as `ask` puts a question (Z3 with a new seed under a growing limit
+breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 and 1 of the
+             # solver at once and then 2 and 3 at once, twenty seconds each. If none gives an answer, the properties are asked each in a run of its own,
+             # PROPS at a time, and put as `ask` puts a question (Z3 with a new seed under a growing limit
              # each time, and the second solver beside it), those that speak of the memory the variant keeps
-             # first: one property that fails is enough, whatever the solver says of the others. In one run over
+             # first: one property that fails is enough, whatever the solver says of the others; no new
+             # property is asked once one fails. In one run over
              # the whole step what the solver learns on one property changes its search on the next, so a
              # property it answers alone in a second can take minutes there. "No answer" is left only where
              # both solvers end without one.
   tr=${1%%__*}; x=-; case "$1" in *__u_*) x=${1##*__u_};; esac
   grep -E " $x( |\$)" $T/mentions | cut -d' ' -f1 > $T/sw/$1.slow; grep -vE " $x( |\$)" $T/mentions | cut -d' ' -f1 >> $T/sw/$1.slow
   if command -v timeout > /dev/null; then
-    for sd in 0 1 2 3; do
-      timeout 20 $V --seed $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1
+    for sd in "0 1" "2 3"; do
+      WHOLE=$tr; pair 20 $sd --check-transition $tr $T/sw/$1.pyv > $T/sw/$1.out 2>&1; WHOLE=
       if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
       if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
     done
@@ -98,11 +133,15 @@ breaks() {   # $1 = variant: does its proof fail? The whole step is asked first,
   : > $T/sw/$1.none
   # with no property to ask there is no answer: an empty list must not read as "the proof passes"
   [ -s $T/sw/$1.slow ] || { echo "no property listed" > $T/sw/$1.none; return 2; }
+  : > $T/sw/$1.brk; _np=0
   for p in $(cat $T/sw/$1.slow); do
-    r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv)
-    if echo "$r" | grep -q "is not preserved by transition $tr"; then return 0; fi
-    if ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi
+    ( r=$(ask --check-transition $tr --check-invariant $p $T/sw/$1.pyv 2>&1)
+      if echo "$r" | grep -q "is not preserved by transition $tr"; then echo $p >> $T/sw/$1.brk
+      elif ! echo "$r" | tail -n 1 | grep -q "all ok!"; then echo $p >> $T/sw/$1.none; fi ) &
+    _np=$((_np + 1)); [ $_np -lt $PJ ] && continue
+    wait; _np=0; [ -s $T/sw/$1.brk ] && return 0
   done
+  wait; [ -s $T/sw/$1.brk ] && return 0
   if [ ! -s $T/sw/$1.none ]; then return 1; fi
   return 2
 }
@@ -192,7 +231,11 @@ one() {
       if [ -z "$exp" ]; then echo "PASS single removal $n ($what): proof fails"; else echo "FAIL single removal $n ($what): listed as allowed, but the proof fails"; fi
     else
       case "$exp" in
-        memory) echo "PASS single removal $n ($what): allowed, only frees memory";;
+        # only the change of a cell that holds what a device may forget: the removal must name one of them
+        memory) case "$n" in
+            *__u_seen|*__u_threshold_t|*__u_next_t|*__u_held_l) echo "PASS single removal $n ($what): allowed, only frees memory";;
+            *) echo "FAIL single removal $n ($what): listed as memory, but it is not the change of seen, threshold_t, next_t or held_l";;
+          esac;;
         witness*) i=${exp#witness }; cat $T/sw/$n.pyv $T/bus_traces_$i.part > $T/sw/kill_$n.pyv
           if absent $T/sw/kill_$n.pyv; then echo "PASS single removal $n ($what): allowed, makes run $i impossible"; else echo "FAIL single removal $n ($what): run $i still exists"; fi;;
         again*) ag=${exp#again }
@@ -211,7 +254,7 @@ one() {
   *) echo "FAIL unknown check: $*";;
   esac
 }
-if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; one "$@"; exit 0; fi
+if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; _t0=$(date +%s); one "$@"; echo "$(( $(date +%s) - _t0 )) $*" >> $T/times.out; exit 0; fi
 if [ "$1" = put ]; then shift; put "$@"; exit 0; fi
 
 # ---------- the whole check ----------
@@ -222,9 +265,18 @@ T=$(mktemp -d); CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY CVC4
 bad() { echo "FAIL $1" | tee -a $T/all.out; }
 # a helper that fails, or a list that comes out empty, is a failure of the whole check
 made() { [ -s "$1" ] || bad "nothing to check in $1"; }
-# the checks of a list, JOBS at a time; each prints one line
-run() { xargs -P $J -L 1 sh "$0" one < "$1" | tee -a $T/all.out; }
-: > $T/all.out; : > $T/taken.list
+# the checks of a list, JOBS at a time; each prints one line. With TIMES, the longest checks of the earlier run
+# start first; a check that run did not have counts as the longest
+run() {
+  if [ -n "$TIMES" ]; then
+    awk 'NR == FNR { s = $1; sub(/^[0-9]+ /, ""); t[$0] = s; next } { print (($0 in t) ? t[$0] : 99999999), $0 }' \
+      "$TIMES" "$1" | sort -s -k1,1nr | cut -d' ' -f2- > "$1.by_time"
+    if [ "$(sort "$1.by_time" | cksum)" = "$(sort "$1" | cksum)" ]; then mv "$1.by_time" "$1"; else bad "ordering the checks by $TIMES"; fi
+  fi
+  xargs -P $J -L 1 sh "$0" one < "$1" | tee -a $T/all.out
+}
+: > $T/all.out; : > $T/taken.list; : > $T/times.out
+[ -z "$TIMES" ] || [ -s "$TIMES" ] || bad "no times in $TIMES"
 [ -z "$CVC4" ] || [ -x "$CVC4/cvc4" ] || bad "no cvc4 program in $CVC4"
 echo "file  $(sha256sum bus.pyv | cut -d' ' -f1)  bus.pyv"
 # the hash of the model itself: comments and blank lines do not count
@@ -239,11 +291,20 @@ base = open('bus.pyv').read()
 # a run of bus_traces is one `sat trace`, a run of bus_impossible one `unsat trace`: the solver's "0 errors"
 # reads the same for both kinds, so the kind is checked here
 def kinds(c): return re.findall(r'^((?:un)?sat trace)\b', c, re.M)
-for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
-    # a block that is only a comment goes with the run after it; every other block must be one run of its kind,
-    # so a run whose first line is misspelled stops the check
-    runs = [c for c in re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip()) if re.search(r'^[^#\s]', c, re.M)]
+# the runs of a file: a block begins at a line "# " followed by a letter, the first line of the comment of a run; a
+# comment goes on in lines "#   ". A block that is only a comment is the head of the file, before the first run;
+# one after it is a comment line that splits the name of a run, and stops the check. Every other block must be one
+# run of its kind, so a run whose first line is misspelled stops the check too
+def runs_of(nm, kind):
+    blocks = re.split(r'\n(?=# \S)', open(nm + '.pyv.part').read().strip())
+    runs = [c for c in blocks if re.search(r'^[^#\s]', c, re.M)]
+    if runs:
+        late = [c for c in blocks[blocks.index(runs[0]):] if c not in runs]
+        assert not late, (nm, 'a comment outside a run', late[0].splitlines()[0])
     for c in runs: assert kinds(c) == [kind], (nm, c.splitlines()[0], kinds(c))
+    return runs
+for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
+    runs = runs_of(nm, kind)
     with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
         for i, c in enumerate(runs, 1):
             open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + c + '\n')
@@ -252,16 +313,18 @@ for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace'))
             if nm == 'bus_traces':
                 open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
 with open(f"{sys.argv[1]}/swrun.list", 'w') as lst:
-    for c in re.split(r'\n(?=# \S)', open('bus_sweep_runs.pyv.part').read().strip()):
-        if kinds(c):
-            assert kinds(c) == ['sat trace'], ('bus_sweep_runs', c.splitlines()[0], kinds(c))
-            n, p = c.splitlines()[0].lstrip('# ').split()
-            open(f"{sys.argv[1]}/swrun_{n}.pyv", 'w').write(base + '\n' + c + '\n')
-            open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
-            lst.write(f"{n} {p}\n")
+    for c in runs_of('bus_sweep_runs', 'sat trace'):
+        n, p = c.splitlines()[0].lstrip('# ').split()
+        open(f"{sys.argv[1]}/swrun_{n}.pyv", 'w').write(base + '\n' + c + '\n')
+        open(f"{sys.argv[1]}/swrun_{n}.part", 'w').write('\n' + c + '\n')
+        lst.write(f"{n} {p}\n")
 P
 [ $? = 0 ] || bad "splitting the runs"; made $T/bus_traces.list; made $T/bus_impossible.list
 python3 bus_live.py $T > $T/live.list || bad "bus_live.py"; made $T/live.list
+# the two stop flags and the stop guard in every step of a device, as bus_flags.py writes and checks them, and the
+# axioms in the steps their tables name
+python3 bus_flags.py > $T/flags.out || bad "bus_flags.py: $(tail -n 1 $T/flags.out)"
+python3 bus_axioms.py > $T/axioms.out || bad "bus_axioms.py: $(tail -n 1 $T/axioms.out)"
 python3 bus_mutants.py $T > $T/mut.list || bad "bus_mutants.py"; made $T/mut.list; made $T/alarm.list
 python3 bus_mutant_traces.py $T > $T/harm.list || bad "bus_mutant_traces.py"; made $T/harm.list
 mkdir $T/sw; python3 bus_sweep.py $T/sw > $T/sw.list || bad "bus_sweep.py"; made $T/sw.list
@@ -327,6 +390,7 @@ grep -v '^#' bus_sweep_expected.txt | while read n rest; do grep -q "^$n\$" $T/s
 # (the two lines of the whole proof are not lines of a check and do not count)
 want=$(cat $T/first $T/second $T/third | wc -l | tr -d ' '); got=$(grep '^\(PASS\|FAIL\) ' $T/all.out | grep -vc '^PASS proof')
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
+[ -z "$TIMES_OUT" ] || cp $T/times.out "$TIMES_OUT"
 [ ! -s $T/second.list ] || echo "runs answered by the second solver before the first: $(sort -u $T/second.list | wc -l | tr -d ' '): $(sort -u $T/second.list | tr '\n' ' ')"
 [ ! -s $T/alone.list ] || echo "steps of the proof where the first solver was asked some properties one at a time: $(sort -u $T/alone.list | wc -l | tr -d ' '): $(sort -u $T/alone.list | tr '\n' ' ')"
 [ ! -s $T/second.ask ] || echo "variants of the model answered by the second solver before the first: $(sort -u $T/second.ask | wc -l | tr -d ' '): $(sort -u $T/second.ask | tr '\n' ' ')"

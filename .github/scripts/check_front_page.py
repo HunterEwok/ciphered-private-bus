@@ -49,6 +49,10 @@ OUTSIDE = {
     "HunterEwok/ciphered-private-bus",  # the repository's own name on GitHub
     ".git/info/exclude",  # inside each clone's Git directory, never tracked
     "include/mbedtls/mbedtls_config.h",  # a file of Mbed TLS, cited in the message format
+    # Files of the open-source implementation of Matter, cited in the message format.
+    "src/app/server/CommissioningWindowManager.cpp",
+    "src/setup_payload/SetupPayload.cpp",
+    "src/crypto/CHIPCryptoPAL.h",
 }
 QUOTE_RE = re.compile(r"<!-- from (\S+): (.+?) -->\n(.*?)\n<!-- end -->", re.DOTALL)
 

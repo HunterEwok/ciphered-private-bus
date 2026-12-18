@@ -10,7 +10,7 @@
 sat trace {
   owner_decide
   bind
-  learn_host
+  take_state
   compromise
   adv_send_setup
   take_announce

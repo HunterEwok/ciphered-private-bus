@@ -5,5 +5,8 @@
 python3 .github/scripts/check_hygiene.py --pre-commit || exit 1
 python3 .github/scripts/check_format.py || exit 1
 python3 .github/scripts/check_front_page.py || exit 1
+python3 .github/scripts/check_api.py || exit 1
+python3 .github/scripts/check_goals_trace.py >/dev/null || exit 1
+sh .github/scripts/compile_header.sh >/dev/null || exit 1
 # The linters of CI that need no network (.github/workflows/lint.yml and links.yml).
 exec sh .github/scripts/lint.sh local

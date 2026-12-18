@@ -214,7 +214,7 @@ of them (Section 9).
 | sender | receiver | setup and data packets (Section 9.5) | sealed with the key of their pipe |
 | device | one session of a device it exchanges packets with | line packet with its line and display name (Section 9.13) | sealed with the key of their pipe |
 | new device and host | each other | NewDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapDeviceAnnouncement, bootstrap and bootstrap_ack packets (Sections 8.2-8.4, 9.9) | device signatures and binder; packets sealed with a key derived with the code secret |
-| new device and host | each other | ShortCodeAnnouncement, ShortCodeHostAnnouncement, ShortCodeDeviceAnnouncement, ShortCodeConfirmation, in suite 0x0005 also ShortCodeDeviceConfirmation, bootstrap and bootstrap_ack packets (Sections 8.6, 9.9) | device signatures and the key confirmation of SPAKE2+ or SESPAKE; packets sealed with a key derived with its shared key |
+| new device and host | each other | ShortCodeAnnouncement, ShortCodeHostAnnouncement, ShortCodeDeviceAnnouncement, ShortCodeConfirmation, in suite 0x0005 also ShortCodeDeviceConfirmation, bootstrap and bootstrap_ack packets (Sections 8.6, 9.9) | device signatures, also over MAC_B of SESPAKE, and the key confirmation of SPAKE2+ or SESPAKE; packets sealed with a key derived with its shared key |
 | host or new device | the other side, outside the bus | bootstrapping code (Section 8.1) | none; the means of conveying outside the bus keeps it |
 | group owner and host of the first group state | each other, outside the bus, at creation | the cipher suite, the Group and the device's public key (Section 11.1) | none; integrity is an assumption of the goals |
 
@@ -412,8 +412,8 @@ struct {
 carries them, the same values again; for a session announcement and an addressed session
 announcement, which carry only the epoch, the cipher suite and the Group of that epoch, which the
 signer and the verifier both hold (Section 7.1); for a bootstrap device announcement, a short code
-device announcement and an owner request authorization, which carry neither, the values the signer
-and the verifier both hold. The exceptions are the new device announcement and the short code
+device announcement, a short code device confirmation and an owner request authorization, which
+carry neither, the values the signer and the verifier both hold. The exceptions are the new device announcement and the short code
 announcement, which sign another content (Sections 8.2 and 8.6). That content begins with the reserved cipher suite 0x0000, which no SignatureContent
 has, so the two are never read as one another. The rule has no further exception.
 
@@ -1654,6 +1654,7 @@ struct {
     KeyRef addressee;                   /* the host */
     SessionRef addressee_session;
     opaque confirm_b[Ndc];              /* MAC_B of SESPAKE */
+    opaque device_signature[Nsd];
 } ShortCodeDeviceConfirmation;
 
 struct {
@@ -1753,8 +1754,11 @@ replaced as follows:
   device makes `Q_PW = int(F(PW, salt, 2000))*Q_1` when it issues the code.
 - **Exchange.** u_1 travels as `share_p` in ShortCodeHostAnnouncement, u_2 as `share_v` in
   ShortCodeDeviceAnnouncement, whose `confirm_v` is empty, MAC_A as `confirm_p` in
-  ShortCodeConfirmation, and MAC_B as `confirm_b` in ShortCodeDeviceConfirmation, which has no
-  signature either. The new device sends ShortCodeDeviceConfirmation only after MAC_A has verified,
+  ShortCodeConfirmation, and MAC_B as `confirm_b` in ShortCodeDeviceConfirmation, whose signature
+  covers the `SignatureContent` of the Group of the host announcement, as that of
+  ShortCodeDeviceAnnouncement does (Section 15). The host takes ShortCodeDeviceConfirmation only if
+  its signature and MAC_B verify, and a signature that fails is a failed check of MAC_B. The new
+  device sends ShortCodeDeviceConfirmation only after MAC_A has verified,
   in the order of Steps 20 to 28 of [RFC8133], Section 4.3. A point is BYTES of [RFC8133],
   Section 3, the x and y coordinates each little-endian, uncompressed as its Note 7 recommends;
   each side quits on a point that is not on the curve and on the case z = 1 of the small-order point,
@@ -2717,7 +2721,7 @@ Section 2.1.3).
 | ShortCodeHostAnnouncement | 500 | 6292 | 10 365 | 13 203 | 559 | none |
 | ShortCodeDeviceAnnouncement | 398 | 4960 | 5849 | 8079 | 363 | none |
 | ShortCodeConfirmation | 103 | the same | the same | 167 | 103 | none |
-| ShortCodeDeviceConfirmation | none | none | none | none | 103 | none |
+| ShortCodeDeviceConfirmation | none | none | none | none | 167 | none |
 | AdmissionRequest | 302 + n | 3888 + n | 7961 + n | 9967 + n | 364 + n | 302 + n |
 | OwnerRequest | 156 + the messages it carries | 1211 + the messages it carries | the same | 1691 + the messages it carries | 155 + the messages it carries | 156 + the messages it carries |
 | OwnerRequestAuthorization | 167 | 16 327 | 4730 | 4778 | 231 | 167 |
@@ -2837,7 +2841,13 @@ The values each place assigns are kept in the registries of Section 16.
   ([RFC8133], Section 4); a code chosen at random from 99 999 999 988 is guessed with the
   `max_short_code_failures` attempts of each side with probability at most about 4.0 x 10^-10, whoever obtains
   `Q_PW` and `salt` of a new device can search the codes offline, slowed only by the 2000 iterations
-  of F, and the check rests on the discrete logarithm of the GOST curve of the suite. Suite 0x0006
+  of F, and the check rests on the discrete logarithm of the GOST curve of the suite. SESPAKE gives
+  the new device no tag in its announcement, and the signed ShortCodeDeviceAnnouncement binds neither
+  u_1 nor the code, so the new device signs ShortCodeDeviceConfirmation, which carries MAC_B: without
+  that signature an attacker that has captured the session of the host, alpha of [RFC8133],
+  Section 4.3, included, and knows another short code given to that host could send the signed u_2
+  of a new device again in an exchange under that code, compute K_A and MAC_B itself, and the host
+  would take an admission request for the key of that device by a code the device never used. Suite 0x0006
   has no short bootstrapping code in this version and uses the bootstrapping codes of Section 8.1.
 - **Forgery attempts.** A receiver discards a packet that fails authentication and goes on, so an
   attacker may try many forgeries under one key; the count of Section 9.10 bounds them by Nfail
@@ -3237,7 +3247,7 @@ is not carried and changes no byte (Section 3.2).
 | 0x1C | short_code_confirmation | (its key confirmation tag) | on its own | 8.6 |
 | 0x1D | key_not_in_group | none | on its own | 7.6 |
 | 0x1E | announcement_with_state | (its announcement; its line and group state by the owner signature) | on its own | 7.6 |
-| 0x1F | short_code_device_confirmation | (its key confirmation tag) | on its own | 8.6 |
+| 0x1F | short_code_device_confirmation | new device | on its own | 8.6 |
 | 0x20-0xFF | unassigned | | | |
 
 ### A.2. Packet Kinds
@@ -3344,7 +3354,7 @@ column. The state request packet is in neither model, as the table says; the sta
 | two announcements from anybody (`TakeEvidence`); state model `host_send_evidence` and `take_evidence`; a group state certificate brings no evidence (Section 6.7) | evidence packet (0x0A, Section 9.14) | the symbolic model has no evidence packet: a device takes the two announcements from anybody and checks them itself, so who brings them changes nothing it reads; in the state model the host sends evidence only to a group member other than itself that has a permission to or from that device (`allowed`), a device takes evidence from anybody, keeps it only of a key whose line it holds and refuses that device for good only by evidence it has checked itself; properties `evidence_about_held`, `evidence_sent_real`, `evidence_sent_to_peer` and `blocked_on_evidence` |
 | a removal: a later group state without the device's key, with the proof that the key is absent, from anybody (`TakeRemoved`; lemmas `removal_authentic`, `executable_removal_from_anyone` and `exception_removal_owner_key`), absence from a tree (`ApproveAbsent`, `AdvAbsent`, restrictions `PresentOrAbsent` and `Absent`) | KeyNotInGroup (0x1D), AnnouncementWithState (0x1E), `own_absence` of a HostLine (0x17) or of a group state update packet, KeyAbsenceProof (Sections 6.8, 7.4, 7.6 and 9.7) | the model proves a key absent from the tree of the group state by a step of the group owner; the format answers an unknown key first with KeyNotInGroup, takes the device's AnnouncementWithState, and proves absence by two neighbors in a tree of its own, `key_root`; in the state model step `take_state` and properties `removed_by_owner` and `removed_stops` |
 | a group state of the group owner that names another host, taken by the former host as by any group member (`LearnState`); state model `take_state`, property `replaced_host_silent` | the group state of a FullGroupState (0x02) with the owner key updates, sent by the group owner's tool to the former host (Section 11) | in the symbolic model any group member takes such a state from anybody, and the owner key updates come by `PassEpoch`; in the state model the former host is the host no more, stays a group member if the state names it, and otherwise stops as a removed device (`removed_stops`) |
-| short bootstrapping code `<fN, fH, fG>` of kind `'short'` (`IssueShortCode`, `GuessCode`, `CloseWindow`, `BootstrapAnnounceShort`, `BootstrapAnswerHostShort`, `BootstrapAnswerNewShort`, `BootstrapAcceptHostShort`, `OfflineTest`, `OfflineNumber`; restriction `WindowShut`; lemmas `short_code_guessed` and `guess_in_window`) | ShortCodeAnnouncement (0x19), ShortCodeHostAnnouncement (0x1A), ShortCodeDeviceAnnouncement (0x1B), ShortCodeConfirmation (0x1C), ShortCodeDeviceConfirmation (0x1F) (Section 8.6) | the model runs a short code through the exchange of a long one, with the key confirmation of the new device (`confirmv`), which its addressed announcement carries under its signature, as ShortCodeDeviceAnnouncement carries confirmV, and which the host checks; in suite 0x0005 that confirmation is MAC_B in ShortCodeDeviceConfirmation, which has no signature; the model has no code number and no tag, and lets the adversary learn it by one guess while its window is open, or by a value made from it that is sent (`OfflineTest`, `OfflineNumber`), which the format never sends; an attempt ends with the window (`WindowShut`, `guess_in_window`), where the model is wider in two ways: its host side goes on after the window closes, and a new device that has sent its last message before the window closed may take the bootstrap packet after it (`BootstrapTake`); the password-authenticated key exchange, the count of failed attempts and the length of the window are in the format only |
+| short bootstrapping code `<fN, fH, fG>` of kind `'short'` (`IssueShortCode`, `GuessCode`, `CloseWindow`, `BootstrapAnnounceShort`, `BootstrapAnswerHostShort`, `BootstrapAnswerNewShort`, `BootstrapAcceptHostShort`, `OfflineTest`, `OfflineNumber`; restriction `WindowShut`; lemmas `short_code_guessed` and `guess_in_window`) | ShortCodeAnnouncement (0x19), ShortCodeHostAnnouncement (0x1A), ShortCodeDeviceAnnouncement (0x1B), ShortCodeConfirmation (0x1C), ShortCodeDeviceConfirmation (0x1F) (Section 8.6) | the model runs a short code through the exchange of a long one, with the key confirmation of the new device (`confirmv`), which its addressed announcement carries under its signature, as ShortCodeDeviceAnnouncement carries confirmV, and which the host checks; in suite 0x0005 that confirmation is MAC_B in ShortCodeDeviceConfirmation, which the new device also signs; the model has no code number and no tag, and lets the adversary learn it by one guess while its window is open, or by a value made from it that is sent (`OfflineTest`, `OfflineNumber`), which the format never sends; an attempt ends with the window (`WindowShut`, `guess_in_window`), where the model is wider in two ways: its host side goes on after the window closes, and a new device that has sent its last message before the window closed may take the bootstrap packet after it (`BootstrapTake`); the password-authenticated key exchange, the count of failed attempts and the length of the window are in the format only |
 | bootstrapping code `<fN, fH, fG>` | BootstrappingCode (0x0B), BootstrappingCodeNamedDevice (0x0C), BootstrappingCodeFromDevice (0x0D) | three kinds for the forms that occur |
 | `'code_number'` (hash) | `code_number`, RefHash "CPB code number" | |
 | `'newdevice'` | NewDeviceAnnouncement (0x0E) | |
@@ -3550,12 +3560,12 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state certificate, Host | `bootstrap_device_announcement` | if it passes the checks of Section 8.4, it takes it, holds the keys of the bootstrapping exchange (Section 10.2) and sends the bootstrap packet with the group state it holds and its line (Section 9.9); otherwise it discards it | the same | 8.4, 9.9, 10.2 |
 | Host without a group state certificate, Host | `short_code_announcement` | if a person has typed a short bootstrapping code on it that is still open, it answers with a ShortCodeHostAnnouncement carrying shareP, unless it holds as many admission requests as its build allows (Section 8.5); otherwise it discards it | the same | 8.5, 8.6 |
 | Host without a group state certificate, Host | `short_code_device_announcement` | if it answers its ShortCodeHostAnnouncement, it checks confirmV and, if it verifies, answers with a ShortCodeConfirmation carrying confirmP; in suite 0x0005 it raises its counts first and answers with MAC_A; a failed check counts against the code, which it closes after `max_short_code_failures` failed checks, and in suite 0x0005 also after `max_short_code_failures_in_a_row` in a row; otherwise it discards it | the same | 8.6 |
-| Host without a group state certificate, Host | `short_code_device_confirmation` | in suite 0x0005, if MAC_B verifies, it lowers its counts and sends the bootstrap packet (Section 9.9); a failed check stays counted; in other suites, and if it awaits none, it discards it | the same | 8.6, 9.9 |
+| Host without a group state certificate, Host | `short_code_device_confirmation` | in suite 0x0005, if its device signature and MAC_B verify, it lowers its counts and sends the bootstrap packet (Section 9.9); a failed check, of the signature or of MAC_B, stays counted; in other suites, and if it awaits none, it discards it | the same | 8.6, 9.9 |
 | New device | `copied_key_evidence` | discards it without checking it: only a group member and the host take copied key evidence | the same | 7.3 |
 | New device | `bootstrap_host_announcement` | if it began bootstrapping with a code and the answer passes the checks of Section 8.3, it takes it and answers with a BootstrapDeviceAnnouncement (Section 8.4); otherwise it discards it | the same | 8.3, 8.4 |
 | First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure | `bootstrap_host_announcement`, `short_code_host_announcement`, `short_code_confirmation` | discards it: it holds no bootstrapping of its own as a new device in which to take it | the same | 8.3, 8.6 |
 | New device | `short_code_host_announcement` | if a window is open and the answer names its ShortCodeAnnouncement and passes the checks of Section 8.6, it raises its count of failed attempts in nonvolatile memory and answers with a ShortCodeDeviceAnnouncement carrying shareV and confirmV; after `max_short_code_failures` failed attempts it takes no further attempt in that window; otherwise it discards it | the same | 8.6 |
-| New device | `short_code_confirmation` | if it answers its ShortCodeDeviceAnnouncement and confirmP is valid, it lowers its count of failed attempts again, and in suite 0x0005 sends a ShortCodeDeviceConfirmation with MAC_B; if confirmP is not valid, the attempt fails and stays counted, and it reports `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`; otherwise it discards it | the same | 8.6 |
+| New device | `short_code_confirmation` | if it answers its ShortCodeDeviceAnnouncement and confirmP is valid, it lowers its count of failed attempts again, and in suite 0x0005 sends a ShortCodeDeviceConfirmation with MAC_B under its device signature; if confirmP is not valid, the attempt fails and stays counted, and it reports `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`; otherwise it discards it | the same | 8.6 |
 | New device | `owner_request` | discards it: it holds no session to which a request is sealed, so it fails to open | the same | 11.1, 11.4 |
 | First host without a group state | `owner_request` | opens it; if a FullGroupState in it passes the checks of Sections 6.4 and 6.5 against the Group it holds and names it as host, it takes it, keeps it in nonvolatile memory and issues the first group state certificate of it at once (Section 6.7); it answers with one HostResponse with an empty list; one that fails to open or is malformed it discards | Host, Host without a group state certificate, the same | 6.4, 6.7, 11.1, 11.3, 11.4 |
 | Bootstrapped | `owner_request` | answers one it opens with a HostResponse with an empty list, since it is not the host; one that fails to open or is malformed it discards | the same | 11.3, 11.4 |

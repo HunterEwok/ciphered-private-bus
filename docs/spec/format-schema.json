@@ -3491,12 +3491,26 @@
           "length_in_suite": {
             "0x0005": 32
           }
+        },
+        {
+          "name": "device_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nsd",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 2420,
+            "0x0003": 3309,
+            "0x0004": 4627,
+            "0x0005": 64,
+            "0x0006": 64
+          }
         }
       ],
       "size": {
         "0x0005": {
-          "min": 103,
-          "max": 103
+          "min": 167,
+          "max": 167
         }
       }
     },

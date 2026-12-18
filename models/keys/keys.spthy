@@ -661,8 +661,9 @@ macros: shorttag(code_secret, D, ek, c) = 'none'
 #endif
 
 // The key confirmation of a short code that the new device sends under its signature in its addressed
-// announcement (confirmV of SPAKE2+, format 8.6): it is made from the code secret and the exchange, here the
-// two sides, their sessions and the two encapsulated secrets. In SPAKE2+ a side of the exchange tests one guess
+// announcement (confirmV of SPAKE2+; with SESPAKE MAC_B, which the new device signs in a message of its own
+// after MAC_A, format 8.6): it is made from the code secret and the exchange, here the two sides, their
+// sessions and the two encapsulated secrets. In SPAKE2+ a side of the exchange tests one guess
 // of the code with it, as in any attempt (`GuessCode`); no rule here lets it test a guess offline.
 macros: confirmv(code_secret, H, ekH, N, ekN, ssH, ssN) = h(<'confirmv', code_secret, H, ekH, N, ekN, ssH, ssN>)
 

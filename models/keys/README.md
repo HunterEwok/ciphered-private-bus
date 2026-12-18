@@ -133,7 +133,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   session for the code; for a short code, that this device itself answered the host in that session
   with the code. With a short code the addressed announcement of the new device carries, under its
   signature, a key confirmation made from the code secret and the exchange, which the host checks
-  (confirmV of SPAKE2+, format 8.6): it binds the answer of the device to the code, and a variant whose
+  (confirmV of SPAKE2+; with SESPAKE MAC_B, which the new device signs in a message of its own after
+  MAC_A, format 8.6): it binds the answer of the device to the code, and a variant whose
   host does not check it breaks that lemma. The two exchange addressed announcements, and the code secret is added to the key. The host
   gives a line of a group state that names it as host; the new device takes the group only when the
   owner's signature on the root and the proof of that line are right, proposes its display name,

@@ -38,7 +38,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   the proof that its key is absent, so a removed device learns of its removal; a removed or
   stopped device returns only by bootstrapping with a new device key. A new device can also be
   bootstrapped with a short numeric code checked with SPAKE2+, or with SESPAKE in the GOST
-  suite; the host keeps a short code only in volatile memory. A group member receives the
+  suite, where the new device signs its key confirmation; the host keeps a short code only in
+  volatile memory. A group member receives the
   evidence of a copied key only about the devices it exchanges packets with, and the host
   revokes the copied key in its certificates. A device holds one session of each other device and
   takes a later one only with a higher boot count. A pipe ends with either of its sessions or when

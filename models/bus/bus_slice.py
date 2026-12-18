@@ -6,7 +6,7 @@
 the run reads is left out. A cell is read by a condition of a step, an axiom, a definition, an initial
 condition of a cell that is read, the change of a cell that is read, or a claim of the run. A cell is left out
 only if every change of it is a function of the cells before the step (`new(c(X, ..)) <-> e` or
-`new(c(X, ..)) = e`, with distinct variables X, no `new` in e and no variable in e that is neither one of X
+`new(c(X, ..)) = e`, or `new(c) <-> e` for a cell without arguments, with distinct variables X, no `new` in e and no variable in e that is neither one of X
 nor bound in e), no step changes it twice, and it has one initial condition, which only constrains the cell itself: such a cell has exactly one value after each step whatever the
 other cells hold, and nothing else depends on it, so the copy has a run exactly when the model has one. The
 properties (`safety`, `invariant`) are not part of a question about a run; those that name a left-out cell
@@ -62,12 +62,13 @@ def enclosed(c):   # the first parenthesis closes at the very end
 def functional(x, c):
     if c.startswith('init '):
         b = c[5:].strip()
-        return re.fullmatch(r'!%s\([A-Z0-9, ]*\)' % x, b) is not None or \
-               (re.match(r'%s\([^()]*(\([^()]*\))?[^()]*\) = ' % x, b) is not None and x not in ID.findall(b.split(' = ', 1)[1]))
+        return re.fullmatch(r'!%s(\([A-Z0-9, ]*\))?' % x, b) is not None or \
+               (re.match(r'%s(\([^()]*(\([^()]*\))?[^()]*\))? = ' % x, b) is not None and x not in ID.findall(b.split(' = ', 1)[1]))
     while c.startswith('(') and enclosed(c): c = c[1:-1].strip()
-    m = re.fullmatch(r'new\(%s\(([A-Z0-9, ]*)\)\) (<->|=) (.*)' % x, c, re.S)
+    # a cell without arguments (a flag) is written new(c), the others new(c(X, ..))
+    m = re.fullmatch(r'new\(%s(?:\(([A-Z0-9, ]*)\))?\) (<->|=) (.*)' % x, c, re.S)
     if not m: return False
-    args = [a.strip() for a in m.group(1).split(',')] if m.group(1).strip() else []
+    args = [a.strip() for a in m.group(1).split(',')] if (m.group(1) or '').strip() else []
     # a variable of e that is neither one of X nor bound inside e would make the change a condition on the step
     bound = set(v.strip() for q in re.findall(r'(?:forall|exists) ([A-Z0-9, ]+)\.', m.group(3)) for v in q.split(','))
     free = set(re.findall(r'\b[A-Z][A-Z0-9]*\b', m.group(3))) - bound - set(args)

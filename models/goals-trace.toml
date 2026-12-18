@@ -324,7 +324,7 @@ status = "text"
 section = "Axioms"
 phrase = "A device never replaces what it has accepted with anything new"
 status = "proven"
-properties = ["no_rollback", "cstate_no_rollback", "no_way_back", "one_cstate_per_number", "no_substitution"]
+properties = ["no_rollback", "cstate_no_rollback", "no_way_back", "no_state_of_left_epoch", "one_cstate_per_number", "no_substitution"]
 
 [[sentence]]
 section = "Axioms"
@@ -335,7 +335,7 @@ status = "text"
 section = "Axioms"
 phrase = "A device accepts a packet only if it belongs to its current pipe with the sender"
 status = "proven"
-properties = ["at_most_once", "this_session", "peer_session", "receiver_session", "announced_first", "ended_session_setup", "ended_session_d", "packet_authentic"]
+properties = ["at_most_once", "this_session", "held_session", "peer_session", "receiver_session", "announced_first", "ended_session_setup", "ended_session_d", "packet_authentic"]
 # ---------- 1. Interoperability
 
 [[sentence]]
@@ -475,7 +475,7 @@ status = "text"
 section = "3. Direct Exchange and Transfer Independence"
 phrase = "The outcome of a transfer depends only on the transfer itself, the"
 status = "proven"
-properties = ["this_state", "this_session", "peer_session", "receiver_session"]
+properties = ["this_state", "this_session", "held_session", "peer_session", "receiver_session"]
 
 [[sentence]]
 section = "3. Direct Exchange and Transfer Independence"
@@ -676,7 +676,7 @@ properties = ["cstate_names_copied", "cstate_copied_real", "evidence_sent_real",
 section = "8. Limiting Damage"
 phrase = "A key revocation by the current host closes the exchange of packets"
 status = "proven"
-properties = ["mark_kept", "nothing_from_copied", "nothing_to_copied"]
+properties = ["mark_kept", "nothing_from_copied", "nothing_to_copied", "revoked_host_refused", "host_never_marked"]
 
 [[sentence]]
 section = "8. Limiting Damage"
@@ -688,7 +688,7 @@ properties = ["copied_only_captured", "evidence_about_held", "evidence_of_captur
 section = "8. Limiting Damage"
 phrase = "A device that holds evidence that its own key is copied stops."
 status = "proven"
-properties = ["stopped_is_silent", "stopped_acts_nothing", "host_marked_only_captured"]
+properties = ["stopped_is_silent", "stopped_acts_nothing"]
 # ---------- 9. Suspension
 
 [[sentence]]
@@ -1183,7 +1183,7 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "A group member verifies the record of the update and passes into the new"
 status = "proven"
-properties = ["move_by_record", "epoch_by_epoch", "move_by_owner"]
+properties = ["move_by_record", "epoch_by_epoch", "move_by_owner", "own_epoch", "no_state_of_left_epoch"]
 
 [[sentence]]
 section = "Group Life Cycle"

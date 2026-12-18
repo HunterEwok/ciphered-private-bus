@@ -11,8 +11,8 @@
 owner_decide__u_host witness 1
 bind__u_bound witness 1
 take_cstate__u_has_l witness 4
-take_state__u_next_t witness 76
-take_state__u_threshold_t witness 77
+take_state__u_next_t witness 77
+take_state__u_threshold_t witness 78
 take_state__u_held_l witness 32
 restart__u_next_t witness 13
 take_announce__u_threshold_t witness 18

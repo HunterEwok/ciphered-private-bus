@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks that every requirement of the message format and the interface has its row in
+# tests/requirements.toml and a test that checks it, and that no change touches both the
+# implementation (crates/) and its conformance suite (tests/, tools/, vectors/).
+
+name: conformance
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  requirements:
+    name: requirements
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the checker of the requirement table
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_requirements.py'
+      - name: Check that every requirement has its row and a test
+        run: python3 .github/scripts/check_requirements.py
+
+  change-scope:
+    name: change scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test the change scope checker
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_change_scope.py'
+      - name: Check that no change touches both the implementation and its conformance suite
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/scripts/check_change_scope.py

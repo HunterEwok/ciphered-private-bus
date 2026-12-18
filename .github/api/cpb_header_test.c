@@ -337,6 +337,10 @@ int cpb_header_test(void)
     (void)cpb_tool_update_owner_key_pointer;
     cpb_status (*cpb_tool_close_group_pointer)(cpb_tool *) = cpb_tool_close_group;
     (void)cpb_tool_close_group_pointer;
+    cpb_status (*cpb_tool_release_alternate_group_state_pointer)(
+        cpb_tool *) =
+        cpb_tool_release_alternate_group_state;
+    (void)cpb_tool_release_alternate_group_state_pointer;
     cpb_status (*cpb_tool_give_owner_key_update_pointer)(
         cpb_tool *, const uint8_t *, size_t) =
         cpb_tool_give_owner_key_update;

@@ -922,8 +922,9 @@ typedef enum cpb_stop_reason {
      */
     CPB_STOP_UPDATE_UNAVAILABLE = 2,
     /**
-     * The core took the group closure as a group member (goal 10). The host of the group state does
-     * not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6).
+     * The core took the group closure as a group member, as a device that has been bootstrapped, or
+     * as the host of the first group state before it took one (goal 10). The host of the group
+     * state it holds does not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6).
      */
     CPB_STOP_GROUP_CLOSED = 3,
     /**
@@ -1168,10 +1169,6 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_FULL_GROUP_STATE = 13,
     /**
-     * A device named as host of an alternate group state: that full group state (format 6.1).
-     */
-    CPB_RECORD_ALTERNATE_GROUP_STATE = 14,
-    /**
      * Host: the last group state certificate it issued, with its suspensions and key revocations,
      * written before it is sent (assumption 5).
      */
@@ -1202,8 +1199,8 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_TOOL_GROUP = 21,
     /**
-     * Tool: the full group state it last approved, and the alternate one; the index is 0 for the
-     * current and 1 for the alternate group state.
+     * Tool: with index 0, its current group state, the one it last approved or released; with index
+     * 1, the alternate group state it keeps until the group owner releases it (format 6.1).
      */
     CPB_RECORD_TOOL_GROUP_STATE = 22,
     /**
@@ -1342,11 +1339,12 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SHORT_CODE_WINDOW_CLOSED = 20,
     /**
-     * Former host: the tool sent a newer group state that names another host, and the core stopped
-     * being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device,
-     * issues no group state certificate, and answers the tool with an empty list. If the group
-     * state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows
-     * with CPB_STOP_REMOVED (format 11).
+     * Former host: the tool sent a newer group state that names another host, or the core took a
+     * HostLine whose group state names another host (format 7.4), and the core stopped being the
+     * host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, issues no
+     * group state certificate, and answers the tool with an empty list. If the group state names
+     * the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with
+     * CPB_STOP_REMOVED (format 11).
      */
     CPB_EVENT_HOST_LOST = 21,
     /**
@@ -1371,7 +1369,8 @@ typedef enum cpb_event_kind {
  */
 typedef enum cpb_tool_event_kind {
     /**
-     * The draft was approved and signed; its owner request waits for the host's session.
+     * The draft was approved and signed; its owner request waits for the host's session, or, for an
+     * alternate group state, for its release.
      */
     CPB_TOOL_EVENT_GROUP_STATE_APPROVED = 0,
     /**
@@ -1415,7 +1414,9 @@ typedef enum cpb_draft_kind {
      */
     CPB_DRAFT_NEXT = 0,
     /**
-     * An alternate group state with another host, approved in advance (goal 10, format 6.1).
+     * An alternate group state with another host, approved in advance: the tool keeps it, and sends
+     * it only when the group owner releases it (cpb_tool_release_alternate_group_state) (goal 10,
+     * format 6.1).
      */
     CPB_DRAFT_ALTERNATE = 1,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -2529,8 +2530,9 @@ cpb_status cpb_core_get_device_key(
 
 /**
  * Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device
- * that hosts the first group state (assumption 9). The core then waits for the full group state
- * from the tool. Not thread-safe: call it for one object from one thread at a time.
+ * that hosts the first group state (assumption 9). The core keeps them as CPB_RECORD_GROUP and
+ * waits for the full group state from the tool, also after a restart, when the tool seals it to the
+ * new session (format 11.1). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param group The cipher suite and the Group.
@@ -2988,9 +2990,9 @@ cpb_status cpb_core_issue_short_code(
  * CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes
  * one attempt at a time. Before each attempt it raises its count of failed attempts in a record and
  * waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the
- * limits of failed attempts, on success, or by cpb_core_close_short_code_window; opening it sets
- * back the count the format lets a person set back (format 8.6). Not thread-safe: call it for one
- * object from one thread at a time.
+ * limits of failed attempts, on success, by cpb_core_close_short_code_window, or at a restart,
+ * after which the core starts with no window open; opening it sets back the count the format lets a
+ * person set back (format 8.6). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -3361,11 +3363,16 @@ cpb_status cpb_tool_draft_set_group_name(
     size_t name_length);
 
 /**
- * Approves the draft: signs it under the next group state number of the epoch, queues it as a
- * record, and once the record is confirmed seals it to the session of the host, or of the device it
- * names as host of an alternate group state. When the group state names a host other than the host
- * of the group state before it, the tool also seals it, with the owner key updates from the former
- * host's epoch on, to the session of the former host; it asks the application for those updates
+ * Approves the draft and signs it: a next group state under the number two above the current one,
+ * and an alternate group state, which must name another host, under the number next above it
+ * (format 6.1). The tool queues it as a record. Once the record is confirmed it seals a next group
+ * state to the session of its host and deletes the alternate group state it kept, which no device
+ * would take any more; an alternate group state it only keeps, and sends when the group owner
+ * releases it (cpb_tool_release_alternate_group_state). An alternate group state while one is kept
+ * under the same number, or one that names the current host, gives CPB_STATUS_WRONG_STATE. When a
+ * group state the tool sends names a host other than the host of the group state before it, the
+ * tool also seals it, with the owner key updates from the former host's epoch on, to the session of
+ * the former host; it asks the application for those updates
  * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) (format 11). Not thread-safe: call it for one object
  * from one thread at a time.
  *
@@ -3399,6 +3406,21 @@ cpb_status cpb_tool_update_owner_key(cpb_tool *tool);
  * @param tool The tool.
  */
 cpb_status cpb_tool_close_group(cpb_tool *tool);
+
+/**
+ * Releases the alternate group state the tool keeps, when the host is lost (goal 10, format 6.1).
+ * It needs no signature: the group owner signed it when approving it. The tool makes it its current
+ * group state, by writing it as CPB_RECORD_TOOL_GROUP_STATE with index 0 and then deleting the
+ * record with index 1, and once the record is confirmed seals it to the session of the device it
+ * names as host and, with the owner key updates from the former host's epoch on, to the session of
+ * the former host, as for any group state that names another host (format 11). The next group state
+ * then takes the number two above it. Without an alternate group state kept, or after
+ * cpb_tool_close_group, it returns CPB_STATUS_WRONG_STATE. Not thread-safe: call it for one object
+ * from one thread at a time.
+ *
+ * @param tool The tool.
+ */
+cpb_status cpb_tool_release_alternate_group_state(cpb_tool *tool);
 
 /**
  * Gives back one owner key update the tool asked for, as the record it asked to store, in the order

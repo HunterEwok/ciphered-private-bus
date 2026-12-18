@@ -45,7 +45,7 @@ elements = ["cpb_core_issue_short_code", "cpb_core_open_short_code_window", "cpb
 
 [[bus_step]]
 step = "take_state"
-elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_EVENT_HOST_NEEDS_MEMORY", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_ALTERNATE_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_tool_approve_draft", "cpb_tool_poll_transmit", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
+elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_EVENT_HOST_NEEDS_MEMORY", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_tool_approve_draft", "cpb_tool_poll_transmit", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
 
 [[bus_step]]
 step = "pass_epoch"
@@ -430,7 +430,7 @@ elements = ["cpb_tool_approve_draft", "cpb_core_receive"]
 
 [[message_kind]]
 kind = "full_group_state"
-elements = ["cpb_tool_approve_draft", "cpb_core_receive", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_TOOL_GROUP_STATE"]
+elements = ["cpb_tool_approve_draft", "cpb_tool_release_alternate_group_state", "cpb_core_receive", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_TOOL_GROUP_STATE"]
 
 [[message_kind]]
 kind = "display_names"
@@ -587,7 +587,7 @@ elements = ["cpb_core_receive", "CPB_EVENT_COPIED_KEY_EVIDENCE", "CPB_RECORD_COP
 [[message_route]]
 from = "group owner's tool"
 to = "host; device named as host of an alternate group state; former host"
-elements = ["CPB_EVENT_HOST_LOST", "cpb_tool_approve_draft", "cpb_tool_update_owner_key", "cpb_tool_request_admission_requests", "cpb_tool_poll_transmit", "cpb_core_receive"]
+elements = ["CPB_EVENT_HOST_LOST", "cpb_tool_approve_draft", "cpb_tool_release_alternate_group_state", "cpb_tool_update_owner_key", "cpb_tool_request_admission_requests", "cpb_tool_poll_transmit", "cpb_core_receive"]
 
 [[message_route]]
 from = "host; device named as host of an alternate group state"
@@ -878,6 +878,11 @@ elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_GROUP_S
 section = "Attacker and Assumptions"
 phrase = "by a group member: the last group state it accepted (at first, the one it was shown during bootstrapping); the host number and the hash of the last group state certificate it accepted; the evidence of a copied key until it has passed it to the host, and from then on a reference to the copied key; that it has stopped."
 elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "cpb_core_load_record", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_RECORD_SHOWN_GROUP_STATE", "CPB_RECORD_COPIED_KEY_EVIDENCE", "CPB_RECORD_COPIED_KEY_REFERENCE", "CPB_RECORD_UPDATE_UNAVAILABLE", "CPB_RECORD_REMOVED", "CPB_STATUS_STORAGE_FAILED"]
+
+[[format_rule]]
+section = "6.1"
+phrase = "and sends it to the device it names as host only when the group owner releases it"
+elements = ["cpb_tool_release_alternate_group_state", "CPB_DRAFT_ALTERNATE", "CPB_RECORD_TOOL_GROUP_STATE"]
 
 [[format_rule]]
 section = "8.6"

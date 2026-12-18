@@ -487,7 +487,7 @@ values = [
   { name = "CPB_STOP_NONE", value = 0, description = "Not stopped." },
   { name = "CPB_STOP_OWN_KEY_COPIED", value = 1, description = "The core holds evidence that its own device key is copied (goal 8)." },
   { name = "CPB_STOP_UPDATE_UNAVAILABLE", value = 2, description = "The host reported that it cannot bring the device to the current epoch (goal 10, format 9.8)." },
-  { name = "CPB_STOP_GROUP_CLOSED", value = 3, description = "The core took the group closure as a group member (goal 10). The host of the group state does not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6)." },
+  { name = "CPB_STOP_GROUP_CLOSED", value = 3, description = "The core took the group closure as a group member, as a device that has been bootstrapped, or as the host of the first group state before it took one (goal 10). The host of the group state it holds does not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6)." },
   { name = "CPB_STOP_REMOVED", value = 5, description = "A later group state the group owner approved does not name the device's key, with the proof that the key is absent: in a HostLine (format 7.4, 7.6), in a group state update packet (format 9.7), or sent by the tool to the core as former host (format 11). It returns to the group only by bootstrapping with a new device key (goal 2)." },
   { name = "CPB_STOP_BOOT_COUNT_EXHAUSTED", value = 4, description = "The boot count reached its largest value and the last session ended (format 13.2)." },
 ]
@@ -579,7 +579,6 @@ values = [
   { name = "CPB_RECORD_NEXT_OWNER_KEY", value = 29, description = "Tool: the private next owner key, which the application keeps apart from the current one (format 6.5)." },
   { name = "CPB_RECORD_GROUP_CLOSURE", value = 12, description = "The group closure the device took. A group member has stopped; the host brings group members that fell behind to its epoch and gives it to them (assumption 5, goal 10, format 6.6)." },
   { name = "CPB_RECORD_FULL_GROUP_STATE", value = 13, description = "Host: the full group state it hosts (format 6.4)." },
-  { name = "CPB_RECORD_ALTERNATE_GROUP_STATE", value = 14, description = "A device named as host of an alternate group state: that full group state (format 6.1)." },
   { name = "CPB_RECORD_GROUP_STATE_CERTIFICATE", value = 15, description = "Host: the last group state certificate it issued, with its suspensions and key revocations, written before it is sent (assumption 5)." },
   { name = "CPB_RECORD_OWNER_KEY_UPDATE", value = 16, description = "Host: one owner key update it keeps; the index is the epoch it leaves (format 13.3)." },
   { name = "CPB_RECORD_OLDEST_KEPT_EPOCH", value = 17, description = "Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3)." },
@@ -587,7 +586,7 @@ values = [
   { name = "CPB_RECORD_ADMISSION_REQUEST", value = 19, description = "Host: an admission request it holds for the tool; the index is the slot (format 8.5)." },
   { name = "CPB_RECORD_OWNER_KEY", value = 20, description = "Tool: the private owner key of the current epoch (goals, System Components)." },
   { name = "CPB_RECORD_TOOL_GROUP", value = 21, description = "Tool: the cipher suite, the Group and the last group state number it approved (assumption 1)." },
-  { name = "CPB_RECORD_TOOL_GROUP_STATE", value = 22, description = "Tool: the full group state it last approved, and the alternate one; the index is 0 for the current and 1 for the alternate group state." },
+  { name = "CPB_RECORD_TOOL_GROUP_STATE", value = 22, description = "Tool: with index 0, its current group state, the one it last approved or released; with index 1, the alternate group state it keeps until the group owner releases it (format 6.1)." },
   { name = "CPB_RECORD_TOOL_OWNER_KEY_UPDATE", value = 23, description = "Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from epoch 0, to send them to a former host and with the group closure, checked by its own hash (format 11)." },
   { name = "CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH", value = 24, description = "Tool: the hash with which it checks the owner key updates it gets back from the application." },
   { name = "CPB_RECORD_TOOL_GROUP_CLOSURE", value = 25, description = "Tool: the group closure of the current epoch, approved in advance with the next owner key when that key was made (format 6.6)." },
@@ -628,7 +627,7 @@ values = [
   { name = "CPB_EVENT_KEY_REVOCATION_CHANGED", value = 18, description = "A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7)." },
   { name = "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED", value = 19, description = "New device: an attempt with its short bootstrapping code failed; the detail gives the counts (format 8.6)." },
   { name = "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", value = 20, description = "New device: the window for its short bootstrapping code closed; the detail says why (format 8.6)." },
-  { name = "CPB_EVENT_HOST_LOST", value = 21, description = "Former host: the tool sent a newer group state that names another host, and the core stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, issues no group state certificate, and answers the tool with an empty list. If the group state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED (format 11)." },
+  { name = "CPB_EVENT_HOST_LOST", value = 21, description = "Former host: the tool sent a newer group state that names another host, or the core took a HostLine whose group state names another host (format 7.4), and the core stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, issues no group state certificate, and answers the tool with an empty list. If the group state names the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED (format 11)." },
   { name = "CPB_EVENT_GROUP_CLOSED", value = 22, description = "Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6)." },
   { name = "CPB_EVENT_TRANSFER_WRITABLE", value = 17, description = "The core can take more data packets of an outgoing transfer: after it was opened, and after CPB_STATUS_BLOCKED once the queue has room (flow control as in QUIC)." },
 ]
@@ -639,7 +638,7 @@ group = "tool"
 traced = true
 description = "What the tool reports to the application."
 values = [
-  { name = "CPB_TOOL_EVENT_GROUP_STATE_APPROVED", value = 0, description = "The draft was approved and signed; its owner request waits for the host's session." },
+  { name = "CPB_TOOL_EVENT_GROUP_STATE_APPROVED", value = 0, description = "The draft was approved and signed; its owner request waits for the host's session, or, for an alternate group state, for its release." },
   { name = "CPB_TOOL_EVENT_EPOCH_STARTED", value = 1, description = "An owner key update was approved and confirmed; a new epoch began." },
   { name = "CPB_TOOL_EVENT_REQUEST_ANSWERED", value = 2, description = "The host answered an owner request (format 11.4)." },
   { name = "CPB_TOOL_EVENT_ADMISSION_REQUEST", value = 3, description = "The host gave the tool a device it bootstrapped (format 8.5)." },
@@ -654,7 +653,7 @@ group = "tool"
 description = "What a draft of a group state becomes."
 values = [
   { name = "CPB_DRAFT_NEXT", value = 0, description = "The next group state." },
-  { name = "CPB_DRAFT_ALTERNATE", value = 1, description = "An alternate group state with another host, approved in advance (goal 10, format 6.1)." },
+  { name = "CPB_DRAFT_ALTERNATE", value = 1, description = "An alternate group state with another host, approved in advance: the tool keeps it, and sends it only when the group owner releases it (cpb_tool_release_alternate_group_state) (goal 10, format 6.1)." },
 ]
 
 # --------------------------------------------------------------------------- opaque objects
@@ -1217,7 +1216,7 @@ parameters = [
 name = "cpb_core_bind_group"
 group = "core"
 returns = "cpb_status"
-description = "Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device that hosts the first group state (assumption 9). The core then waits for the full group state from the tool."
+description = "Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device that hosts the first group state (assumption 9). The core keeps them as CPB_RECORD_GROUP and waits for the full group state from the tool, also after a restart, when the tool seals it to the new session (format 11.1)."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "group", type = "const cpb_group_binding *", description = "The cipher suite and the Group." },
@@ -1587,7 +1586,7 @@ parameters = [
 name = "cpb_core_open_short_code_window"
 group = "core"
 returns = "cpb_status"
-description = "New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, on success, or by cpb_core_close_short_code_window; opening it sets back the count the format lets a person set back (format 8.6)."
+description = "New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, on success, by cpb_core_close_short_code_window, or at a restart, after which the core starts with no window open; opening it sets back the count the format lets a person set back (format 8.6)."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
@@ -1893,7 +1892,7 @@ parameters = [
 name = "cpb_tool_approve_draft"
 group = "tool"
 returns = "cpb_status"
-description = "Approves the draft: signs it under the next group state number of the epoch, queues it as a record, and once the record is confirmed seals it to the session of the host, or of the device it names as host of an alternate group state. When the group state names a host other than the host of the group state before it, the tool also seals it, with the owner key updates from the former host's epoch on, to the session of the former host; it asks the application for those updates (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) (format 11)."
+description = "Approves the draft and signs it: a next group state under the number two above the current one, and an alternate group state, which must name another host, under the number next above it (format 6.1). The tool queues it as a record. Once the record is confirmed it seals a next group state to the session of its host and deletes the alternate group state it kept, which no device would take any more; an alternate group state it only keeps, and sends when the group owner releases it (cpb_tool_release_alternate_group_state). An alternate group state while one is kept under the same number, or one that names the current host, gives CPB_STATUS_WRONG_STATE. When a group state the tool sends names a host other than the host of the group state before it, the tool also seals it, with the owner key updates from the former host's epoch on, to the session of the former host; it asks the application for those updates (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) (format 11)."
 parameters = [
   { name = "tool", type = "cpb_tool *", description = "The tool." },
 ]
@@ -1912,6 +1911,15 @@ name = "cpb_tool_close_group"
 group = "tool"
 returns = "cpb_status"
 description = "Closes the group: queues the group closure of the current epoch, approved in advance with the next owner key, for the host and for all devices; anyone may deliver it (goal 10, format 6.6). The tool also asks for the owner key updates from epoch 0 (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) and queues them for all devices with it, so that group members of earlier epochs can pass the epochs they missed."
+parameters = [
+  { name = "tool", type = "cpb_tool *", description = "The tool." },
+]
+
+[[function]]
+name = "cpb_tool_release_alternate_group_state"
+group = "tool"
+returns = "cpb_status"
+description = "Releases the alternate group state the tool keeps, when the host is lost (goal 10, format 6.1). It needs no signature: the group owner signed it when approving it. The tool makes it its current group state, by writing it as CPB_RECORD_TOOL_GROUP_STATE with index 0 and then deleting the record with index 1, and once the record is confirmed seals it to the session of the device it names as host and, with the owner key updates from the former host's epoch on, to the session of the former host, as for any group state that names another host (format 11). The next group state then takes the number two above it. Without an alternate group state kept, or after cpb_tool_close_group, it returns CPB_STATUS_WRONG_STATE."
 parameters = [
   { name = "tool", type = "cpb_tool *", description = "The tool." },
 ]

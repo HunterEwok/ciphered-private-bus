@@ -61,7 +61,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   that it is no longer the host. Records stay on the device and carry the version of their form.
   The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
   device can close the window of its short code before their time, and the application wipes a
-  core or a tool before it frees its memory.
+  core or a tool before it frees its memory. The tool keeps an alternate group state approved in
+  advance and sends it only when the group owner releases it, the host being lost.
   `docs/spec/api.toml` describes it; `check_api.py`
   builds `include/cpb.h` and the reference tables from it, checks it against the message
   format and the traceability table `docs/spec/api-trace.toml`, and CI compiles the header

@@ -8,18 +8,32 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
-- Goals and glossary of the bus in `docs/spec/`: what the bus guarantees, against whom, and
-  the terms the specification is written in.
+- Goals and glossary of the bus in `docs/spec/`: six axioms (permitted actions, membership,
+  hierarchy, subordination, no rollback and the pipe), what the bus guarantees, against whom,
+  and the terms the specification is written in. The glossary defines a packet as sent within a
+  pipe and sealed with its keys, a current signature, key revocation, and a device that stops as
+  one that takes no further part in the group, also after a restart. The assumptions list by
+  role what the host and a group member keep in nonvolatile memory, and say how the first host
+  of a group receives the owner key.
 - Message format of the bus in `docs/spec/format.md`: the bytes of every message and packet,
   six cipher suites (classical, post-quantum with ML-DSA keys that hardware key stores hold,
   CNSA 2.0, GOST and SM), key derivation, the exchange with the group owner's tool, limits,
-  and registries. A group member keeps only its own line, the host's line and the group
-  state; each device brings its line with its session announcement. Each epoch names the next
-  owner key by its hash, and only that key moves the group to the next epoch or closes it. A new
-  device can also be bootstrapped with a short numeric code checked with SPAKE2+, or with SESPAKE in the GOST suite, a removed
-  device learns that it was removed, and a group member receives the evidence of a copied key
-  only about the devices it exchanges packets with. Goals and glossary now say how the first host of a group receives the
-  owner key, and the glossary defines a packet as the unit sealed between two sessions.
+  registries, and the states of a device. The host issues a group state certificate for each
+  group state, with the suspensions and the key revocations, and sends it in a certificate
+  packet; a group member keeps the host number and the hash of the last one it accepted, so no
+  other certificate replaces it under the same number, also after a restart. A group member
+  keeps only its own line, the host's line and the group state; each device brings its line
+  with its session announcement. Each epoch names the next owner key by its hash, and only that
+  key moves the group to the next epoch or closes it; a group member takes an owner key update
+  from anyone. Only the group owner closes the group: a group member that takes the group
+  closure stops, and the host from then on only brings group members that fell behind to the
+  epoch of the closure. A host line carries a later group state with the receiver's own line or
+  the proof that its key is absent, so a removed device learns of its removal; a removed or
+  stopped device returns only by bootstrapping with a new device key. A new device can also be
+  bootstrapped with a short numeric code checked with SPAKE2+, or with SESPAKE in the GOST
+  suite; the host keeps a short code only in volatile memory. A group member receives the
+  evidence of a copied key only about the devices it exchanges packets with, and the host
+  revokes the copied key in its certificates.
 - C interface of the bus in `docs/spec/api.md`: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with
   messages to send, records to keep with confirmation, events, signature requests and log

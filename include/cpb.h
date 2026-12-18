@@ -250,8 +250,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_NEEDS_ENTROPY = 8,
     /**
-     * The call does not fit the state of the core, for example a record loaded after the session
-     * started.
+     * The call does not fit the state of the object, for example a record loaded after the session
+     * started, or any call after cpb_core_wipe or cpb_tool_wipe.
      */
     CPB_STATUS_WRONG_STATE = 9,
     /**
@@ -277,7 +277,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_TRANSFER_LIMIT = 14,
     /**
-     * The core holds no such transfer: it never opened it, or the transfer ended (goal 3).
+     * The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the
+     * application cancelled it (cpb_core_cancel_transfer).
      */
     CPB_STATUS_UNKNOWN_TRANSFER = 15,
     /**
@@ -981,6 +982,31 @@ typedef enum cpb_signing_key {
 } cpb_signing_key;
 
 /**
+ * Why the host closed a bootstrapping code (format 8.1, 8.6).
+ */
+typedef enum cpb_code_close_reason {
+    /**
+     * The bootstrapping with the code succeeded.
+     */
+    CPB_CODE_USED = 0,
+    /**
+     * The time the host gave the code passed.
+     */
+    CPB_CODE_TIME_PASSED = 1,
+    /**
+     * A short bootstrapping code failed the checks the format allows (format 8.6); a person may
+     * type it again.
+     */
+    CPB_CODE_FAILED_CHECKS = 2,
+    /**
+     * The application closed the code before its time (cpb_core_revoke_bootstrapping_code).
+     */
+    CPB_CODE_REVOKED = 3,
+    /** Makes the enumeration 32 bits wide; never a value. */
+    CPB_CODE_CLOSE_REASON_MAX_ENUM = CPB_ENUM_MAX_VALUE
+} cpb_code_close_reason;
+
+/**
  * Why a window for a short bootstrapping code closed (format 8.6).
  */
 typedef enum cpb_short_code_close_reason {
@@ -1003,6 +1029,11 @@ typedef enum cpb_short_code_close_reason {
      * code.
      */
     CPB_SHORT_CODE_SPENT = 3,
+    /**
+     * The application closed the window before its time (cpb_core_close_short_code_window); the
+     * counts of failed attempts stay as they are.
+     */
+    CPB_SHORT_CODE_CLOSED_EARLY = 4,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_SHORT_CODE_CLOSE_REASON_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_short_code_close_reason;
@@ -1285,7 +1316,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_ADMISSION_REQUEST_HELD = 14,
     /**
-     * Host: a bootstrapping code was used or its time limit passed (format 8.1).
+     * Host: a bootstrapping code closed; the detail names the code and says why: used, its time
+     * passed, a short code failed its checks, or the application revoked it (format 8.1, 8.6).
      */
     CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED = 15,
     /**
@@ -2057,6 +2089,15 @@ typedef struct cpb_event_bootstrapping {
      * The name the new device proposed, for CPB_EVENT_ADMISSION_REQUEST_HELD.
      */
     cpb_bytes proposed_display_name;
+    /**
+     * For CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED: the number the host gave the code when it issued,
+     * accepted or took it.
+     */
+    uint32_t code_id;
+    /**
+     * For CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED: why.
+     */
+    cpb_code_close_reason close_reason;
 } cpb_event_bootstrapping;
 
 /**
@@ -2388,6 +2429,18 @@ cpb_status cpb_core_init(
     const cpb_core_config *config);
 
 /**
+ * Overwrites with zeros everything the core holds in the memory given to cpb_core_init: keys,
+ * secrets, sessions and the state of its random generator, with writes the compiler may not remove.
+ * It leaves only a mark, by which every later call on the core returns CPB_STATUS_WRONG_STATE; the
+ * application may then free or reuse the memory. The records in nonvolatile memory are the
+ * application's, which deletes them itself. Not thread-safe: call it for one object from one thread
+ * at a time.
+ *
+ * @param core The core.
+ */
+cpb_status cpb_core_wipe(cpb_core *core);
+
+/**
  * Chooses how much of the cause an error description shows. The default follows the build of the
  * library; this call is the one way to override it, at any time. Not thread-safe: call it for one
  * object from one thread at a time.
@@ -2687,7 +2740,10 @@ cpb_status cpb_core_get_peer_address(
 /**
  * Begins a transfer to a receiver with a setup packet that states its length and application
  * protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is
- * ready and not suspended. Not thread-safe: call it for one object from one thread at a time.
+ * ready and not suspended. The transfer takes a place among max_open_transfers until it ends, its
+ * last packet is sent, or the application cancels it (cpb_core_cancel_transfer); with no place free
+ * it returns CPB_STATUS_CAPACITY. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2729,6 +2785,24 @@ cpb_status cpb_core_send_data(
     bool end_of_transfer,
     const uint8_t *payload,
     size_t length);
+
+/**
+ * Sender: forgets a transfer it opened and has not ended, with its queued data packets, and frees
+ * its place among the open transfers. Nothing is sent: the receiver keeps the transfer until it
+ * forgets it (goal 4) or the transfer ends (goal 3). Later calls of cpb_core_send_data for it
+ * return CPB_STATUS_UNKNOWN_TRANSFER. Not thread-safe: call it for one object from one thread at a
+ * time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param receiver The receiver.
+ * @param transfer_number The transfer.
+ */
+cpb_status cpb_core_cancel_transfer(
+    cpb_core *core,
+    uint64_t now,
+    const cpb_key_reference *receiver,
+    uint32_t transfer_number);
 
 /**
  * Sets how many data packets the core accepts in a transfer of one application protocol (goal 4).
@@ -2817,6 +2891,8 @@ cpb_status cpb_core_certify_group_state(cpb_core *core, uint64_t now);
  * @param code Receives the BootstrappingCode or BootstrappingCodeNamedDevice message.
  * @param capacity The size of code.
  * @param length Receives the length of the message.
+ * @param code_id Receives the number of the code, by which cpb_core_revoke_bootstrapping_code
+ *     closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL.
  */
 cpb_status cpb_core_issue_bootstrapping_code(
     cpb_core *core,
@@ -2825,7 +2901,8 @@ cpb_status cpb_core_issue_bootstrapping_code(
     const cpb_key_reference *new_device,
     uint8_t *code,
     size_t capacity,
-    size_t *length);
+    size_t *length,
+    uint32_t *code_id);
 
 /**
  * Host: takes a bootstrapping code that a new device issued and that reached the host outside the
@@ -2837,13 +2914,16 @@ cpb_status cpb_core_issue_bootstrapping_code(
  * @param valid_seconds How long the code stays open.
  * @param code The BootstrappingCodeFromDevice message.
  * @param length Its length.
+ * @param code_id Receives the number of the code, by which cpb_core_revoke_bootstrapping_code
+ *     closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL.
  */
 cpb_status cpb_core_accept_bootstrapping_code(
     cpb_core *core,
     uint64_t now,
     uint32_t valid_seconds,
     const uint8_t *code,
-    size_t length);
+    size_t length,
+    uint32_t *code_id);
 
 /**
  * New device: makes a bootstrapping code that names this device, for the application to carry to
@@ -2908,8 +2988,9 @@ cpb_status cpb_core_issue_short_code(
  * CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes
  * one attempt at a time. Before each attempt it raises its count of failed attempts in a record and
  * waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the
- * limits of failed attempts, or on success; opening it sets back the count the format lets a person
- * set back (format 8.6). Not thread-safe: call it for one object from one thread at a time.
+ * limits of failed attempts, on success, or by cpb_core_close_short_code_window; opening it sets
+ * back the count the format lets a person set back (format 8.6). Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2925,6 +3006,17 @@ cpb_status cpb_core_open_short_code_window(
     size_t name_length);
 
 /**
+ * New device: closes the open window for the short bootstrapping code at once, as at its deadline;
+ * an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core
+ * reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). Not
+ * thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ */
+cpb_status cpb_core_close_short_code_window(cpb_core *core, uint64_t now);
+
+/**
  * Host: takes the digits of a short bootstrapping code that a person typed, for one bootstrapping
  * and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code
  * after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after
@@ -2936,13 +3028,28 @@ cpb_status cpb_core_open_short_code_window(
  * @param valid_seconds How long the code stays open.
  * @param digits The digits in ASCII.
  * @param length Their number.
+ * @param code_id Receives the number of the code, by which cpb_core_revoke_bootstrapping_code
+ *     closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL.
  */
 cpb_status cpb_core_enter_short_code(
     cpb_core *core,
     uint64_t now,
     uint32_t valid_seconds,
     const char *digits,
-    size_t length);
+    size_t length,
+    uint32_t *code_id);
+
+/**
+ * Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun
+ * with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
+ * with CPB_CODE_REVOKED (format 8.1, 8.6). Not thread-safe: call it for one object from one thread
+ * at a time.
+ *
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param code_id The number the issue, accept or enter function gave the code.
+ */
+cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint32_t code_id);
 
 /* ----------------------------------- The group owner's tool ----------------------------------- */
 
@@ -2974,6 +3081,15 @@ cpb_status cpb_tool_init(
     void *memory,
     size_t memory_size,
     const cpb_tool_config *config);
+
+/**
+ * As cpb_core_wipe, for the tool: overwrites the owner keys held in the library, its drafts and the
+ * state of its random generator, and leaves a mark by which every later call returns
+ * CPB_STATUS_WRONG_STATE. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param tool The tool.
+ */
+cpb_status cpb_tool_wipe(cpb_tool *tool);
 
 /**
  * As cpb_core_set_diagnostics_mode, for the tool. Not thread-safe: call it for one object from one

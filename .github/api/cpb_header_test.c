@@ -45,6 +45,7 @@ _Static_assert(sizeof(cpb_role) == sizeof(uint32_t), "cpb_role is 32 bits");
 _Static_assert(sizeof(cpb_stop_reason) == sizeof(uint32_t), "cpb_stop_reason is 32 bits");
 _Static_assert(sizeof(cpb_key_location) == sizeof(uint32_t), "cpb_key_location is 32 bits");
 _Static_assert(sizeof(cpb_signing_key) == sizeof(uint32_t), "cpb_signing_key is 32 bits");
+_Static_assert(sizeof(cpb_code_close_reason) == sizeof(uint32_t), "cpb_code_close_reason is 32 bits");
 _Static_assert(sizeof(cpb_short_code_close_reason) == sizeof(uint32_t), "cpb_short_code_close_reason is 32 bits");
 _Static_assert(sizeof(cpb_transfer_direction) == sizeof(uint32_t), "cpb_transfer_direction is 32 bits");
 _Static_assert(sizeof(cpb_transfer_end_reason) == sizeof(uint32_t), "cpb_transfer_end_reason is 32 bits");
@@ -82,6 +83,8 @@ int cpb_header_test(void)
         cpb_core **, void *, size_t, const cpb_core_config *) =
         cpb_core_init;
     (void)cpb_core_init_pointer;
+    cpb_status (*cpb_core_wipe_pointer)(cpb_core *) = cpb_core_wipe;
+    (void)cpb_core_wipe_pointer;
     cpb_status (*cpb_core_set_diagnostics_mode_pointer)(
         cpb_core *, cpb_diagnostics_mode) =
         cpb_core_set_diagnostics_mode;
@@ -176,6 +179,10 @@ int cpb_header_test(void)
         cpb_core *, uint64_t, const cpb_key_reference *, uint32_t, uint32_t, bool, const uint8_t *, size_t) =
         cpb_core_send_data;
     (void)cpb_core_send_data_pointer;
+    cpb_status (*cpb_core_cancel_transfer_pointer)(
+        cpb_core *, uint64_t, const cpb_key_reference *, uint32_t) =
+        cpb_core_cancel_transfer;
+    (void)cpb_core_cancel_transfer_pointer;
     cpb_status (*cpb_core_set_receive_limit_pointer)(
         cpb_core *, uint16_t, uint32_t) =
         cpb_core_set_receive_limit;
@@ -201,11 +208,11 @@ int cpb_header_test(void)
         cpb_core_certify_group_state;
     (void)cpb_core_certify_group_state_pointer;
     cpb_status (*cpb_core_issue_bootstrapping_code_pointer)(
-        cpb_core *, uint64_t, uint32_t, const cpb_key_reference *, uint8_t *, size_t, size_t *) =
+        cpb_core *, uint64_t, uint32_t, const cpb_key_reference *, uint8_t *, size_t, size_t *, uint32_t *) =
         cpb_core_issue_bootstrapping_code;
     (void)cpb_core_issue_bootstrapping_code_pointer;
     cpb_status (*cpb_core_accept_bootstrapping_code_pointer)(
-        cpb_core *, uint64_t, uint32_t, const uint8_t *, size_t) =
+        cpb_core *, uint64_t, uint32_t, const uint8_t *, size_t, uint32_t *) =
         cpb_core_accept_bootstrapping_code;
     (void)cpb_core_accept_bootstrapping_code_pointer;
     cpb_status (*cpb_core_issue_device_bootstrapping_code_pointer)(
@@ -224,10 +231,18 @@ int cpb_header_test(void)
         cpb_core *, uint64_t, uint32_t, const uint8_t *, size_t) =
         cpb_core_open_short_code_window;
     (void)cpb_core_open_short_code_window_pointer;
+    cpb_status (*cpb_core_close_short_code_window_pointer)(
+        cpb_core *, uint64_t) =
+        cpb_core_close_short_code_window;
+    (void)cpb_core_close_short_code_window_pointer;
     cpb_status (*cpb_core_enter_short_code_pointer)(
-        cpb_core *, uint64_t, uint32_t, const char *, size_t) =
+        cpb_core *, uint64_t, uint32_t, const char *, size_t, uint32_t *) =
         cpb_core_enter_short_code;
     (void)cpb_core_enter_short_code_pointer;
+    cpb_status (*cpb_core_revoke_bootstrapping_code_pointer)(
+        cpb_core *, uint64_t, uint32_t) =
+        cpb_core_revoke_bootstrapping_code;
+    (void)cpb_core_revoke_bootstrapping_code_pointer;
     cpb_status (*cpb_tool_memory_size_pointer)(
         const cpb_tool_config *, size_t *) =
         cpb_tool_memory_size;
@@ -236,6 +251,8 @@ int cpb_header_test(void)
         cpb_tool **, void *, size_t, const cpb_tool_config *) =
         cpb_tool_init;
     (void)cpb_tool_init_pointer;
+    cpb_status (*cpb_tool_wipe_pointer)(cpb_tool *) = cpb_tool_wipe;
+    (void)cpb_tool_wipe_pointer;
     cpb_status (*cpb_tool_set_diagnostics_mode_pointer)(
         cpb_tool *, cpb_diagnostics_mode) =
         cpb_tool_set_diagnostics_mode;

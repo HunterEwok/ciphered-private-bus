@@ -272,13 +272,13 @@ values = [
   { name = "CPB_STATUS_MISALIGNED_MEMORY", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 6, description = "The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT." },
   { name = "CPB_STATUS_UNSUPPORTED_CIPHER_SUITE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 7, description = "The cipher suite is not one the library or the configuration supports (format 4.11)." },
   { name = "CPB_STATUS_NEEDS_ENTROPY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 8, description = "The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value." },
-  { name = "CPB_STATUS_WRONG_STATE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 9, description = "The call does not fit the state of the core, for example a record loaded after the session started." },
+  { name = "CPB_STATUS_WRONG_STATE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 9, description = "The call does not fit the state of the object, for example a record loaded after the session started, or any call after cpb_core_wipe or cpb_tool_wipe." },
   { name = "CPB_STATUS_NOT_PERMITTED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 10, description = "The group state the core holds gives no permission for this action (goal 7)." },
   { name = "CPB_STATUS_SUSPENDED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 11, description = "The host has suspended the outgoing transfers of this device (goal 9)." },
   { name = "CPB_STATUS_NOT_READY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 12, description = "The device holds no group state certificate in this session yet and sends no transfer (goal 9)." },
   { name = "CPB_STATUS_NO_PEER_SESSION", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 13, description = "The core holds no session of the named device." },
   { name = "CPB_STATUS_TRANSFER_LIMIT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 14, description = "The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4)." },
-  { name = "CPB_STATUS_UNKNOWN_TRANSFER", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 15, description = "The core holds no such transfer: it never opened it, or the transfer ended (goal 3)." },
+  { name = "CPB_STATUS_UNKNOWN_TRANSFER", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 15, description = "The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer)." },
   { name = "CPB_STATUS_NUMBER_EXHAUSTED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 16, description = "A number reached its largest value and does not wrap (format 13.2)." },
   { name = "CPB_STATUS_CAPACITY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 17, description = "A table of the core is full: the limits given to memory_size are reached." },
   { name = "CPB_STATUS_STOPPED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 18, description = "The device has stopped in this group: its own key is copied, the host could not bring it to the current epoch, the group owner removed it, or it took the group closure as a group member. It returns only by bootstrapping with a new device key (goals 2, 8 and 10)." },
@@ -512,6 +512,17 @@ values = [
 ]
 
 [[enum]]
+name = "cpb_code_close_reason"
+group = "core"
+description = "Why the host closed a bootstrapping code (format 8.1, 8.6)."
+values = [
+  { name = "CPB_CODE_USED", value = 0, description = "The bootstrapping with the code succeeded." },
+  { name = "CPB_CODE_TIME_PASSED", value = 1, description = "The time the host gave the code passed." },
+  { name = "CPB_CODE_FAILED_CHECKS", value = 2, description = "A short bootstrapping code failed the checks the format allows (format 8.6); a person may type it again." },
+  { name = "CPB_CODE_REVOKED", value = 3, description = "The application closed the code before its time (cpb_core_revoke_bootstrapping_code)." },
+]
+
+[[enum]]
 name = "cpb_short_code_close_reason"
 group = "core"
 description = "Why a window for a short bootstrapping code closed (format 8.6)."
@@ -520,6 +531,7 @@ values = [
   { name = "CPB_SHORT_CODE_TIME_PASSED", value = 1, description = "The window's time passed." },
   { name = "CPB_SHORT_CODE_FAILURES_IN_A_ROW", value = 2, description = "CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW failed attempts in a row (suite 0x0005); a person may open a new window with the same code." },
   { name = "CPB_SHORT_CODE_SPENT", value = 3, description = "CPB_MAX_SHORT_CODE_FAILURES failed attempts: the code is spent. A device that shows its code issues a new one; a device whose code is printed is bootstrapped with a long bootstrapping code." },
+  { name = "CPB_SHORT_CODE_CLOSED_EARLY", value = 4, description = "The application closed the window before its time (cpb_core_close_short_code_window); the counts of failed attempts stay as they are." },
 ]
 
 [[enum]]
@@ -611,7 +623,7 @@ values = [
   { name = "CPB_EVENT_KEY_DROPPED", value = 12, description = "A packet key reached its limit of failed packets and was dropped (format 9.10)." },
   { name = "CPB_EVENT_BOOTSTRAPPED", value = 13, description = "New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2)." },
   { name = "CPB_EVENT_ADMISSION_REQUEST_HELD", value = 14, description = "Host: a new device was bootstrapped and its admission request waits for the tool (format 8.5)." },
-  { name = "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", value = 15, description = "Host: a bootstrapping code was used or its time limit passed (format 8.1)." },
+  { name = "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", value = 15, description = "Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, or the application revoked it (format 8.1, 8.6)." },
   { name = "CPB_EVENT_HOST_NEEDS_MEMORY", value = 16, description = "A group state names this device as host, and its limits cannot hold the group. The core does not certify that group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5)." },
   { name = "CPB_EVENT_KEY_REVOCATION_CHANGED", value = 18, description = "A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7)." },
   { name = "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED", value = 19, description = "New device: an attempt with its short bootstrapping code failed; the detail gives the counts (format 8.6)." },
@@ -934,6 +946,8 @@ fields = [
   { name = "device", type = "cpb_key_reference", description = "The other side: the host for a new device, the new device for a host." },
   { name = "code_number", type = "cpb_bytes", description = "The code number of the bootstrapping code (format 8.2)." },
   { name = "proposed_display_name", type = "cpb_bytes", description = "The name the new device proposed, for CPB_EVENT_ADMISSION_REQUEST_HELD." },
+  { name = "code_id", type = "uint32_t", description = "For CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED: the number the host gave the code when it issued, accepted or took it." },
+  { name = "close_reason", type = "cpb_code_close_reason", description = "For CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED: why." },
 ]
 
 [[struct]]
@@ -1118,6 +1132,15 @@ parameters = [
   { name = "memory", type = "void *", description = "The memory, at least the size cpb_core_memory_size returned." },
   { name = "memory_size", type = "size_t", description = "The size of memory in bytes." },
   { name = "config", type = "const cpb_core_config *", description = "The same configuration as given to cpb_core_memory_size." },
+]
+
+[[function]]
+name = "cpb_core_wipe"
+group = "core"
+returns = "cpb_status"
+description = "Overwrites with zeros everything the core holds in the memory given to cpb_core_init: keys, secrets, sessions and the state of its random generator, with writes the compiler may not remove. It leaves only a mark, by which every later call on the core returns CPB_STATUS_WRONG_STATE; the application may then free or reuse the memory. The records in nonvolatile memory are the application's, which deletes them itself."
+parameters = [
+  { name = "core", type = "cpb_core *", description = "The core." },
 ]
 
 [[function]]
@@ -1387,7 +1410,7 @@ parameters = [
 name = "cpb_core_open_transfer"
 group = "core"
 returns = "cpb_status"
-description = "Begins a transfer to a receiver with a setup packet that states its length and application protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is ready and not suspended."
+description = "Begins a transfer to a receiver with a setup packet that states its length and application protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is ready and not suspended. The transfer takes a place among max_open_transfers until it ends, its last packet is sent, or the application cancels it (cpb_core_cancel_transfer); with no place free it returns CPB_STATUS_CAPACITY."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
@@ -1411,6 +1434,18 @@ parameters = [
   { name = "end_of_transfer", type = "bool", description = "Marks the last packet; its number is above every number sent." },
   { name = "payload", type = "const uint8_t *", description = "The payload." },
   { name = "length", type = "size_t", description = "At most CPB_MAX_PAYLOAD_LENGTH." },
+]
+
+[[function]]
+name = "cpb_core_cancel_transfer"
+group = "core"
+returns = "cpb_status"
+description = "Sender: forgets a transfer it opened and has not ended, with its queued data packets, and frees its place among the open transfers. Nothing is sent: the receiver keeps the transfer until it forgets it (goal 4) or the transfer ends (goal 3). Later calls of cpb_core_send_data for it return CPB_STATUS_UNKNOWN_TRANSFER."
+parameters = [
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "receiver", type = "const cpb_key_reference *", description = "The receiver." },
+  { name = "transfer_number", type = "uint32_t", description = "The transfer." },
 ]
 
 [[function]]
@@ -1492,6 +1527,7 @@ parameters = [
   { name = "code", type = "uint8_t *", description = "Receives the BootstrappingCode or BootstrappingCodeNamedDevice message." },
   { name = "capacity", type = "size_t", description = "The size of code." },
   { name = "length", type = "size_t *", description = "Receives the length of the message." },
+  { name = "code_id", type = "uint32_t *", description = "Receives the number of the code, by which cpb_core_revoke_bootstrapping_code closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL." },
 ]
 
 [[function]]
@@ -1505,6 +1541,7 @@ parameters = [
   { name = "valid_seconds", type = "uint32_t", description = "How long the code stays open." },
   { name = "code", type = "const uint8_t *", description = "The BootstrappingCodeFromDevice message." },
   { name = "length", type = "size_t", description = "Its length." },
+  { name = "code_id", type = "uint32_t *", description = "Receives the number of the code, by which cpb_core_revoke_bootstrapping_code closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL." },
 ]
 
 [[function]]
@@ -1550,13 +1587,23 @@ parameters = [
 name = "cpb_core_open_short_code_window"
 group = "core"
 returns = "cpb_status"
-description = "New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, or on success; opening it sets back the count the format lets a person set back (format 8.6)."
+description = "New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, on success, or by cpb_core_close_short_code_window; opening it sets back the count the format lets a person set back (format 8.6)."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
   { name = "window_seconds", type = "uint32_t", description = "How long the window stays open, at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS." },
   { name = "proposed_display_name", type = "const uint8_t *", description = "UTF-8, 1 to CPB_MAX_DISPLAY_NAME_LENGTH bytes." },
   { name = "name_length", type = "size_t", description = "Its length." },
+]
+
+[[function]]
+name = "cpb_core_close_short_code_window"
+group = "core"
+returns = "cpb_status"
+description = "New device: closes the open window for the short bootstrapping code at once, as at its deadline; an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6)."
+parameters = [
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
 ]
 
 [[function]]
@@ -1570,6 +1617,18 @@ parameters = [
   { name = "valid_seconds", type = "uint32_t", description = "How long the code stays open." },
   { name = "digits", type = "const char *", description = "The digits in ASCII." },
   { name = "length", type = "size_t", description = "Their number." },
+  { name = "code_id", type = "uint32_t *", description = "Receives the number of the code, by which cpb_core_revoke_bootstrapping_code closes it and CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it; may be NULL." },
+]
+
+[[function]]
+name = "cpb_core_revoke_bootstrapping_code"
+group = "core"
+returns = "cpb_status"
+description = "Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_REVOKED (format 8.1, 8.6)."
+parameters = [
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "code_id", type = "uint32_t", description = "The number the issue, accept or enter function gave the code." },
 ]
 
 [[function]]
@@ -1592,6 +1651,15 @@ parameters = [
   { name = "memory", type = "void *", description = "The memory." },
   { name = "memory_size", type = "size_t", description = "Its size in bytes." },
   { name = "config", type = "const cpb_tool_config *", description = "The same configuration as given to cpb_tool_memory_size." },
+]
+
+[[function]]
+name = "cpb_tool_wipe"
+group = "tool"
+returns = "cpb_status"
+description = "As cpb_core_wipe, for the tool: overwrites the owner keys held in the library, its drafts and the state of its random generator, and leaves a mark by which every later call returns CPB_STATUS_WRONG_STATE."
+parameters = [
+  { name = "tool", type = "cpb_tool *", description = "The tool." },
 ]
 
 [[function]]

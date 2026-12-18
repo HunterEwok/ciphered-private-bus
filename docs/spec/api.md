@@ -35,6 +35,7 @@ is 1, a minor version may change the interface. Sections 1 to 13 and Appendix A 
   - 3.1. Start
   - 3.2. The Loop
   - 3.3. Stop
+  - 3.4. End of a Core
 - 4\. Inputs
   - 4.1. Messages from the Transport
   - 4.2. Time
@@ -165,8 +166,9 @@ cpb_core_init(&core, memory, size, &config);
 
 The size depends only on the configuration: the cipher suites and the limits of Section 10. The
 object holds everything the core needs, so its tables are fixed when it is made; a table that is
-full gives `CPB_STATUS_CAPACITY`. The application frees the memory when it no longer uses the
-object; there is no destroy function and no other memory to free. BearSSL works the same way: it
+full gives `CPB_STATUS_CAPACITY`. When the application no longer uses the object, it wipes it
+with `cpb_core_wipe` or `cpb_tool_wipe` and then frees the memory (Section 3.4); there is no other
+memory to free. BearSSL works the same way: it
 "does not perform any dynamic allocation; the calling application is supposed to perform necessary
 allocations" [BEARSSL].
 
@@ -304,6 +306,22 @@ bootstrapped as a new device with a new device key, in a new core.
 The host of the group state does not stop when it takes the group closure: from then on it only
 brings group members that fell behind (Section 7.1).
 
+### 3.4. End of a Core
+
+Before it frees the memory of a core or a tool, the application calls `cpb_core_wipe` or
+`cpb_tool_wipe`. The call overwrites with zeros everything the object holds in that memory: its
+keys, its secrets, its sessions and the state of its random generator, with writes the compiler may
+not remove, as the `zeroize` crate does [ZEROIZE]. It leaves only a mark, by which every later call
+on the object returns `CPB_STATUS_WRONG_STATE`; a new object is made with `cpb_core_init` or
+`cpb_tool_init`. Freed memory that was not wiped still holds the keys of the device until it is
+written over.
+
+The records in nonvolatile memory are the application's (Section 5.2); wiping the object does not
+touch them. The application deletes them itself, all of them together, once the device has stopped
+in its group (Section 3.3) or holds no group; a device without records is a new device with a new
+device key. Deleting only some records of a group member, such as the boot count, breaks the rule
+that a record is stored before what depends on it is sent (Section 5.2).
+
 ## 4. Inputs
 
 ### 4.1. Messages from the Transport
@@ -331,9 +349,11 @@ test that gives the same times gets the same outputs.
 | Command | Functions |
 | --- | --- |
 | Session | `cpb_core_start_session`, `cpb_core_set_session_lifetime` |
-| Transfers | `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets` (Section 6) |
+| Transfers | `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_cancel_transfer`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets` (Section 6) |
 | Host | `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state` (Section 7.1) |
-| Bootstrapping | `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping` (Section 7.2) |
+| Bootstrapping | `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_revoke_bootstrapping_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping` (Section 7.2) |
+| Short bootstrapping code | `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`, `cpb_core_close_short_code_window`, `cpb_core_enter_short_code` (Section 7.3) |
+| End | `cpb_core_wipe` (Section 3.4) |
 | Group creation | `cpb_core_get_device_key`, `cpb_core_bind_group` (Section 8) |
 | Reading | `cpb_core_get_state`, `cpb_core_get_peer`, `cpb_core_get_peer_address` (Section 5.3) |
 
@@ -480,7 +500,17 @@ limited by the flow control of its peer [RFC9000], and never holds more than the
 
 A transfer ends before its last packet when the group state changes or either side restarts; the
 core reports `CPB_EVENT_TRANSFER_ENDED` with the reason, and the application starts the transfer
-again ([GOALS], goal 3). The bus gives the sender no acknowledgement of delivery; an application
+again ([GOALS], goal 3).
+
+The sender may give up a transfer it opened with `cpb_core_cancel_transfer`: the core forgets the
+transfer and the data packets it still queues for it, and `cpb_core_send_data` for it then gives
+`CPB_STATUS_UNKNOWN_TRANSFER`, as for a transfer that has ended. Nothing is sent: the bus has no
+packet that cancels a transfer, so the receiver keeps it until it forgets it
+(`cpb_core_forget_transfers`, [GOALS], goal 4) or the transfer ends ([GOALS], goal 3). Every
+transfer the core has opened and not ended takes one of the `max_open_transfers` places of its
+configuration, which sent and received transfers share (Section 10); with no place free,
+`cpb_core_open_transfer` gives `CPB_STATUS_CAPACITY`. Without cancelling, a transfer that the
+application gives up holds its place until its last packet is sent or the transfer ends. The bus gives the sender no acknowledgement of delivery; an application
 that needs one sends an answer in a transfer of its own, and decides how long to wait for it
 ([GOALS], goal 3).
 
@@ -568,6 +598,14 @@ The new device reports `CPB_EVENT_BOOTSTRAPPED` and waits for a group state that
 reports `CPB_EVENT_ADMISSION_REQUEST_HELD` and `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`. The tool takes
 the admission requests (Section 8).
 
+The issue, accept and enter functions of the host give each code a number, `code_id`. The host
+closes a code when its time passes or its bootstrapping succeeds ([FORMAT], Section 8.1); the
+application can close it at once with `cpb_core_revoke_bootstrapping_code`, as when its time passes,
+and a bootstrapping begun with it and not yet ended ends as failed. The time a host gives a code is
+an upper bound: the code carries no expiry time, so closing it earlier changes nothing for the new
+device but the end of its attempt. `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` names the code and the
+reason: used, its time passed, a short code failed its checks, or revoked.
+
 ### 7.3. Short Bootstrapping Code
 
 A short bootstrapping code is a number that a person reads off a new device, or off its label, and
@@ -584,7 +622,9 @@ return `CPB_STATUS_NOT_IN_SUITE` there.
   restart gives no attempt back. Each failure gives `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` with the
   counts. The window closes at its deadline, which comes through the time input (Section 4.2), after
   `CPB_MAX_SHORT_CODE_FAILURES` failed attempts, after `CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW` in a row
-  where the suite counts them, or on success; `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` gives the reason.
+  where the suite counts them, on success, or at once with `cpb_core_close_short_code_window`, since
+  the window lasts at most its time ([FORMAT], Section 8.6); `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` gives
+  the reason. Closing the window early sets back no count of failed attempts.
   A code that the suite spends after its failed attempts (`CPB_SHORT_CODE_SPENT`) is not taken again:
   a device that shows its code issues a new one, and a device whose code is printed is bootstrapped
   with a code of Section 7.2.
@@ -715,8 +755,8 @@ obvious setting of its own, such as an environment variable or a hidden option.
 
 The limits of the message format are constants of the header, derived from the message format and
 checked against it ([FORMAT], Section 13; Appendix A.7). The limits of an object are fields of its
-configuration, `cpb_core_limits` and `cpb_tool_config`: how many devices' sessions, open transfers,
-queued outputs and log records it holds, how many packet numbers it remembers per transfer, and for
+configuration, `cpb_core_limits` and `cpb_tool_config`: how many devices' sessions, open transfers
+(sent and received together, Section 6.1), queued outputs and log records it holds, how many packet numbers it remembers per transfer, and for
 a host how many group members, earlier epochs, owner key updates and admission requests. The memory
 of the object follows from them (Section 2.2). `CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES` is the number of
 owner key updates a host keeps unless the build chooses otherwise ([FORMAT], Section 13.3).
@@ -841,6 +881,8 @@ of the interface is named by a row. Appendix A.8 gives the number of rows.
   <https://sans-io.readthedocs.io/how-to-sans-io.html>.
 - [VKREG] Khronos Group, Vulkan-Docs, README of the registry directory `xml`,
   <https://github.com/KhronosGroup/Vulkan-Docs/blob/main/xml/README.adoc>.
+- [ZEROIZE] RustCrypto, `zeroize` crate,
+  <https://docs.rs/zeroize/latest/zeroize/>.
 
 ## Appendix A. Reference (normative)
 
@@ -861,6 +903,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_describe_log_record` | Common definitions | any | Writes a description of a log record for people, NUL-terminated. In release mode it is the short message of the status; in debug mode the cause follows under it: status, check, section and underlying code. |
 | `cpb_core_memory_size` | The CPB logical device | one | Computes the memory a core with this configuration needs. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it for the life of the core. |
 | `cpb_core_init` | The CPB logical device | one | Makes a core in the given memory. The core holds nothing of a group yet; the application loads its records and starts a session. |
+| `cpb_core_wipe` | The CPB logical device | one | Overwrites with zeros everything the core holds in the memory given to cpb_core_init: keys, secrets, sessions and the state of its random generator, with writes the compiler may not remove. It leaves only a mark, by which every later call on the core returns CPB_STATUS_WRONG_STATE; the application may then free or reuse the memory. The records in nonvolatile memory are the application's, which deletes them itself. |
 | `cpb_core_set_diagnostics_mode` | The CPB logical device | one | Chooses how much of the cause an error description shows. The default follows the build of the library; this call is the one way to override it, at any time. |
 | `cpb_core_add_entropy` | The CPB logical device | one | Gives the core random bytes from the platform's source. The core mixes them into its deterministic random bit generator (HMAC_DRBG, NIST SP 800-90A); it makes no key before it has CPB_MIN_ENTROPY_LENGTH bytes. May be called again at any time to add more. |
 | `cpb_core_load_record` | The CPB logical device | one | Gives back one part of a record the core asked to store before. Called after init and before cpb_core_start_session, once for every record the application holds, parts in order. A record of an earlier form is read as it is; one of a later form than the library reads gives CPB_STATUS_RECORD_TOO_NEW (api.md 5.2). |
@@ -885,8 +928,9 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_get_state` | The CPB logical device | one | Copies the snapshot of what the core holds: role, epoch, numbers, readiness, and its state_version, the number of the last event it includes. |
 | `cpb_core_get_peer` | The CPB logical device | one | Copies what the core holds about one device whose session it holds, by position from 0 to peer_count - 1 of cpb_core_state. |
 | `cpb_core_get_peer_address` | The CPB logical device | one | Copies one transport address from which the core accepted a message of a device, most recent first, and when. A device keeps one session over every address; the application chooses which to send on. |
-| `cpb_core_open_transfer` | The CPB logical device | one | Begins a transfer to a receiver with a setup packet that states its length and application protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is ready and not suspended. |
+| `cpb_core_open_transfer` | The CPB logical device | one | Begins a transfer to a receiver with a setup packet that states its length and application protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is ready and not suspended. The transfer takes a place among max_open_transfers until it ends, its last packet is sent, or the application cancels it (cpb_core_cancel_transfer); with no place free it returns CPB_STATUS_CAPACITY. |
 | `cpb_core_send_data` | The CPB logical device | one | Sends one data packet of a transfer the core opened. The application chooses the packet number, so it can send a lost packet again; the core refuses a number beyond the declared length and anything after the packet marked last. When its queue is full it returns CPB_STATUS_BLOCKED and later reports CPB_EVENT_TRANSFER_WRITABLE. |
+| `cpb_core_cancel_transfer` | The CPB logical device | one | Sender: forgets a transfer it opened and has not ended, with its queued data packets, and frees its place among the open transfers. Nothing is sent: the receiver keeps the transfer until it forgets it (goal 4) or the transfer ends (goal 3). Later calls of cpb_core_send_data for it return CPB_STATUS_UNKNOWN_TRANSFER. |
 | `cpb_core_set_receive_limit` | The CPB logical device | one | Sets how many data packets the core accepts in a transfer of one application protocol (goal 4). The limit of a transfer is fixed when its setup packet is accepted. |
 | `cpb_core_forget_transfers` | The CPB logical device | one | Raises the threshold of transfer numbers of one sender and drops its transfers at or below it (goal 4). |
 | `cpb_core_forget_packets` | The CPB logical device | one | Raises the threshold of packet numbers of one received transfer and drops what it remembers at or below it (goal 4). |
@@ -898,10 +942,13 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_issue_device_bootstrapping_code` | The CPB logical device | one | New device: makes a bootstrapping code that names this device, for the application to carry to the host outside the bus (format 8.1). |
 | `cpb_core_start_bootstrapping` | The CPB logical device | one | New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). The proposed display name goes to the host in the bootstrap acknowledgement. |
 | `cpb_core_issue_short_code` | The CPB logical device | one | New device: makes a short bootstrapping code at random, keeps only its registration as a record, and writes the digits for the application to show once; the core does not keep them (format 8.6). A device whose code is printed instead gets its registration record at manufacture. CPB_STATUS_NOT_IN_SUITE in a suite without short codes. |
-| `cpb_core_open_short_code_window` | The CPB logical device | one | New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, or on success; opening it sets back the count the format lets a person set back (format 8.6). |
+| `cpb_core_open_short_code_window` | The CPB logical device | one | New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, on success, or by cpb_core_close_short_code_window; opening it sets back the count the format lets a person set back (format 8.6). |
+| `cpb_core_close_short_code_window` | The CPB logical device | one | New device: closes the open window for the short bootstrapping code at once, as at its deadline; an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). |
 | `cpb_core_enter_short_code` | The CPB logical device | one | Host: takes the digits of a short bootstrapping code that a person typed, for one bootstrapping and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a person types it again (format 8.6). |
+| `cpb_core_revoke_bootstrapping_code` | The CPB logical device | one | Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_REVOKED (format 8.1, 8.6). |
 | `cpb_tool_memory_size` | The group owner's tool | one | Computes the memory a tool with this configuration needs. |
 | `cpb_tool_init` | The group owner's tool | one | Makes a tool in the given memory. |
+| `cpb_tool_wipe` | The group owner's tool | one | As cpb_core_wipe, for the tool: overwrites the owner keys held in the library, its drafts and the state of its random generator, and leaves a mark by which every later call returns CPB_STATUS_WRONG_STATE. |
 | `cpb_tool_set_diagnostics_mode` | The group owner's tool | one | As cpb_core_set_diagnostics_mode, for the tool. |
 | `cpb_tool_add_entropy` | The group owner's tool | one | As cpb_core_add_entropy, for the tool. |
 | `cpb_tool_load_record` | The group owner's tool | one | As cpb_core_load_record, for the tool. Owner key updates (CPB_RECORD_TOOL_OWNER_KEY_UPDATE) are not loaded at start; the application gives them only when the tool asks (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED). |
@@ -954,7 +1001,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_KEY_DROPPED` | 12 | A packet key reached its limit of failed packets and was dropped (format 9.10). |
 | `CPB_EVENT_BOOTSTRAPPED` | 13 | New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2). |
 | `CPB_EVENT_ADMISSION_REQUEST_HELD` | 14 | Host: a new device was bootstrapped and its admission request waits for the tool (format 8.5). |
-| `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code was used or its time limit passed (format 8.1). |
+| `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, or the application revoked it (format 8.1, 8.6). |
 | `CPB_EVENT_HOST_NEEDS_MEMORY` | 16 | A group state names this device as host, and its limits cannot hold the group. The core does not certify that group state, so no group member accepts it (goal 2) and the group stays on the earlier one, as while a host is unavailable (goal 5). |
 | `CPB_EVENT_KEY_REVOCATION_CHANGED` | 18 | A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7). |
 | `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` | 19 | New device: an attempt with its short bootstrapping code failed; the detail gives the counts (format 8.6). |
@@ -1022,13 +1069,13 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_MISALIGNED_MEMORY` | 6 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT. |
 | `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` | 7 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The cipher suite is not one the library or the configuration supports (format 4.11). |
 | `CPB_STATUS_NEEDS_ENTROPY` | 8 | `CPB_ERROR_CLASS_RETRY_LATER` | The core has fewer than CPB_MIN_ENTROPY_LENGTH bytes of entropy and makes no key or random value. |
-| `CPB_STATUS_WRONG_STATE` | 9 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call does not fit the state of the core, for example a record loaded after the session started. |
+| `CPB_STATUS_WRONG_STATE` | 9 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call does not fit the state of the object, for example a record loaded after the session started, or any call after cpb_core_wipe or cpb_tool_wipe. |
 | `CPB_STATUS_NOT_PERMITTED` | 10 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The group state the core holds gives no permission for this action (goal 7). |
 | `CPB_STATUS_SUSPENDED` | 11 | `CPB_ERROR_CLASS_RETRY_LATER` | The host has suspended the outgoing transfers of this device (goal 9). |
 | `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no group state certificate in this session yet and sends no transfer (goal 9). |
 | `CPB_STATUS_NO_PEER_SESSION` | 13 | `CPB_ERROR_CLASS_RETRY_LATER` | The core holds no session of the named device. |
 | `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
-| `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, or the transfer ended (goal 3). |
+| `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer). |
 | `CPB_STATUS_NUMBER_EXHAUSTED` | 16 | `CPB_ERROR_CLASS_UNRECOVERABLE` | A number reached its largest value and does not wrap (format 13.2). |
 | `CPB_STATUS_CAPACITY` | 17 | `CPB_ERROR_CLASS_RETRY_LATER` | A table of the core is full: the limits given to memory_size are reached. |
 | `CPB_STATUS_STOPPED` | 18 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The device has stopped in this group: its own key is copied, the host could not bring it to the current epoch, the group owner removed it, or it took the group closure as a group member. It returns only by bootstrapping with a new device key (goals 2, 8 and 10). |
@@ -1139,6 +1186,6 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `[[packet_route]]` | 8 | rows of the table of format 9.4 |
 | `[[goal]]` | 36 | sentences of goals.md |
 | `[[format_rule]]` | 13 | rules of format.md |
-| `[[interface_rule]]` | 10 | rules of the C interface, api.md |
+| `[[interface_rule]]` | 14 | rules of the C interface, api.md |
 
 <!-- END REFERENCE -->

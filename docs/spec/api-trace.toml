@@ -989,6 +989,26 @@ section = "5.4. Signature Requests"
 elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb_core_cancel_signature_request", "cpb_tool_set_external_owner_keys", "cpb_tool_set_external_next_owner_key", "cpb_signature_request.signing_key", "cpb_tool_poll_signature_request", "cpb_tool_supply_signature", "cpb_tool_cancel_signature_request", "CPB_STATUS_SIGNATURE_CANCELLED"]
 
 [[interface_rule]]
+rule = "The sender cancels a transfer it opened: nothing is sent, the receiver keeps the transfer until it forgets it or the transfer ends, and the place of the transfer is free again."
+section = "6.1. Sending and Flow Control"
+elements = ["cpb_core_cancel_transfer", "CPB_STATUS_UNKNOWN_TRANSFER", "cpb_core_limits.max_open_transfers", "CPB_STATUS_CAPACITY"]
+
+[[interface_rule]]
+rule = "The host closes a bootstrapping code before its time; the event says which code closed and why."
+section = "7.2. Bootstrapping"
+elements = ["cpb_core_revoke_bootstrapping_code", "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", "cpb_event_bootstrapping.code_id", "cpb_event_bootstrapping.close_reason", "CPB_CODE_REVOKED"]
+
+[[interface_rule]]
+rule = "The new device closes the window of its short bootstrapping code before its time, and its counts of failed attempts stay."
+section = "7.3. Short Bootstrapping Code"
+elements = ["cpb_core_close_short_code_window", "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", "CPB_SHORT_CODE_CLOSED_EARLY", "CPB_RECORD_SHORT_CODE_FAILURES"]
+
+[[interface_rule]]
+rule = "The application wipes a core or a tool before it frees its memory; the records in nonvolatile memory are its own to delete."
+section = "3.4. End of a Core"
+elements = ["cpb_core_wipe", "cpb_tool_wipe", "CPB_STATUS_WRONG_STATE"]
+
+[[interface_rule]]
 rule = "The core takes data packets of a transfer only as fast as its queue empties, and says when it can take more."
 section = "6.1. Sending and Flow Control"
 elements = ["cpb_core_send_data", "CPB_STATUS_BLOCKED", "CPB_EVENT_TRANSFER_WRITABLE", "cpb_core_limits.max_queued_packets"]

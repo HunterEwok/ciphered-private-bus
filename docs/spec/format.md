@@ -126,11 +126,12 @@ the messages of bootstrapping and the packets. It defines the six cipher suites 
 inputs of every key, hash and signature, and the limits of every number.
 
 The document defines how a CPB logical device reads each message, and the rules that belong to a
-message: when a device sends it, whom it goes to, what a device checks before it takes it, and what a
-device does in answer. The goals of the bus [GOALS] say what the group achieves, and the interface of
-the bus [API] how an application drives a device and what the device reports to it. The document does
-not define how a transport carries a bus message (Section 12) or how an application reads the
-payload.
+message: when a device sends it, whom it goes to, what a device checks before it takes it, and what
+a device does in answer; Appendix C gathers these rules into the states of a device and the outcome
+of every input in each state. The goals of the bus [GOALS] say what the group achieves, and the
+interface of the bus [API] how an application drives a device and what the device reports to it. The
+document does not define how a transport carries a bus message (Section 12) or how an application
+reads the payload.
 
 On the wire this document is `major_version = 1`, `minor_version = 0`; the patch number is not
 carried (Section 3.2).
@@ -2942,6 +2943,10 @@ The values each place assigns are kept in the registries of Section 16.
   does; the hash hides the next owner key from everyone else. A device that stays in an epoch the
   group has left takes the closure approved in advance for that epoch, if someone delivers it, and
   stops; the group owner can keep such closures from being delivered only by keeping them to itself.
+  An alternate group state approved in advance is the same: whoever obtains the one the tool keeps can
+  deliver it to group members, which take it from anyone while they hold no later group state
+  (Section 6.1), while the device it names as host takes it only from the tool (Section 7.4); the
+  group then waits until the group owner releases it or approves the next group state.
 - **Non-extractable device keys.** An implementation SHOULD keep the device key in storage from
   which it cannot be extracted, such as a secure element or a TPM. The bus detects a copied device
   key only when the device can reach at least one group member ([GOALS], goal 8); a copied key together with
@@ -3433,7 +3438,7 @@ The state model of the bus ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) ta
 
 ## Appendix C. Device States (normative)
 
-This appendix gives the device as a Mealy machine ([GOALS], goal 6), as USB 2.0 gives its visible device states ([USB2], Section 9.1): C.1 lists the states, C.2 the inputs, and C.3, for each pair of a state and an input, the outcome and the next state. A row reads: in this state, on this input, the device does this and enters that state. Each row cites the sections it follows and adds no rule of its own.
+This appendix gives the device as a Mealy machine ([GOALS], goal 6), as USB 2.0 gives its visible device states ([USB2], Section 9.1): C.1 lists the states, C.2 the inputs, and C.3, for each pair of a state and an input, the outcome and the next state. A row reads: in this state, on this input, the device does this and enters that state. Each row cites the sections it follows and adds no rule of its own. Where a row and a section it cites differ, the section governs.
 
 ### C.1. States
 

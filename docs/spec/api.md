@@ -895,6 +895,8 @@ for and does what the core says; this section lists where an application can bre
   anything; the detection of copied keys does not see this" ([GOALS], Attacker and Assumptions).
 - **Lent bytes.** A pointer kept past the next call into the object reads bytes that the library
   has replaced (Section 2.6).
+- **End of a core.** Memory of a core or a tool that is freed without `cpb_core_wipe` or
+  `cpb_tool_wipe` still holds the keys of the device until it is written over (Section 3.4).
 - **Secret records.** A record with `secret` set holds a private key or a random seed in the clear
   (Section 5.2).
 - **Backups.** A record copied to another device or restored from a backup makes the device's key
@@ -906,6 +908,9 @@ for and does what the core says; this section lists where an application can bre
   attacker the group members still in that epoch ([GOALS], Attacker and Assumptions). The tool
   erases it in every copy the bus holds (Section 8). Copies the group owner keeps outside the bus
   carry this risk; the bus does not erase them.
+- **Alternate group state.** Whoever obtains the alternate group state the tool keeps (Section 8)
+  can deliver it to the group members before the group owner releases it; the group then waits
+  until the group owner releases it or approves the next group state ([FORMAT], Section 15).
 - **External keys.** A key store that signs any content without the application asking lets anyone
   who reaches it act as the device. The adapter MUST sign only content from a signature request.
 - **Log records.** Log records hold no keys or payloads, but they show which devices talk and when;

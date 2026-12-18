@@ -36,6 +36,7 @@ The goals, the message format and the interface of the bus use the terms as defi
 - **Payload.** Application data inside a packet. (USB: data payload; D-Bus: message body)
 - **Permission.** A grant from the group owner that allows a group member to send transfers to a specific receiver. A permission is one-way. The host has permission to send to every group member. (USB: none; D-Bus: approx. security policy)
 - **Pipe.** A pair of current sessions of two devices and their shared keys; it ends when either session ends or when the group state no longer lets the two devices exchange packets. (USB: approx. pipe)
+- **Random seed.** A secret value that a device keeps in nonvolatile memory and mixes, at each startup, with the random input it has, to make its keys and random values and a new random seed from which the earlier one cannot be recovered. (NIST SP 800-90A: approx. seed; Mbed TLS: NV seed; USB: none; D-Bus: none)
 - **Receiver.** The device that a message is made for; in a transfer, the group member that the sender names. (USB: approx. sink; D-Bus: approx. destination)
 - **Sender.** The device that makes a message; in a transfer, the group member that begins it with a setup packet. (USB: approx. source; D-Bus: approx. sender)
 - **Session.** The operation of a device between two successive events of these kinds: a startup, an owner key update, the end of the session lifetime, a key of the session reaching its limit, a raise of its boot count.

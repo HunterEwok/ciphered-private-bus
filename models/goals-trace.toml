@@ -941,7 +941,7 @@ status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "**Assumptions.** The bus meets its goals as long as all nine conditions hold."
+phrase = "**Assumptions.** The bus meets its goals as long as all ten conditions hold."
 status = "text"
 
 [[sentence]]
@@ -1012,6 +1012,12 @@ status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
+phrase = "The first random seed of a device comes from a random number generator"
+status = "text"
+note = "outside the models, which take every key and random value as new; the rule of the random seed is docs/spec/format.md, Section 15"
+
+[[sentence]]
+section = "Attacker and Assumptions"
 phrase = "**Residual risk.** A compromised host can suspend group members until"
 status = "text"
 
@@ -1035,6 +1041,18 @@ status = "text"
 section = "Attacker and Assumptions"
 phrase = "A device whose nonvolatile memory has been erased or overwritten from"
 status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "An attacker that has once copied the nonvolatile memory of a device"
+status = "text"
+note = "outside the models, which take every key and random value as new; the rule of the random seed is docs/spec/format.md, Section 15"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "From a device with a random number generator of its own, such a copy"
+status = "text"
+note = "outside the models, which take every key and random value as new; the rule of the random seed is docs/spec/format.md, Section 15"
 
 [[sentence]]
 section = "Attacker and Assumptions"

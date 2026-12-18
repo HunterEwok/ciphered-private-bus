@@ -2808,15 +2808,29 @@ The values each place assigns are kept in the registries of Section 16.
   (Section 10.2).
 - **Randomness and secrets.** Every key pair and every value this document calls random, the code
   secret, the salts of display names and of a short bootstrapping code and `response_nonce`, MUST
-  come from a cryptographically secure random number generator, as TLS requires "a
-  cryptographically secure pseudorandom number generator (CSPRNG)" ([RFC8446], Appendix C.1);
-  [RFC4086] gives the requirements for one. The values that stay secret are the private keys of
-  the device, of the group owner and of each session, the keys and IVs of the pipes
-  (Section 10.2), the code secret, the short bootstrapping code, what a new device keeps to check
-  it and the shared key derived from it (Section 8.6), and the context with which the tool opens a
-  response (Section 11.4); none of them is sent in the clear. RFC 3552 asks for this list: "Data
-  which should be held secret (keying material, random seeds, etc.) should be clearly labeled"
-  ([RFC3552], Section 5).
+  come from a cryptographically secure random number generator, as TLS requires "a cryptographically
+  secure pseudorandom number generator (CSPRNG)" ([RFC8446], Appendix C.1); [RFC4086] gives the
+  requirements for one. A device keeps a random seed in nonvolatile memory ([GLOSSARY], Random
+  seed), as systems "save the state of the pool on system shutdown and ... restore it on
+  re-starting" ([RFC4086], Section 6.3). A device with a random number generator of its own makes
+  its first random seed at its first startup; a device without one is given it when it is made, from
+  a random number generator outside it ([GOALS], Attacker and Assumptions, 10), as NIST seeds the
+  generator of "a device that has no internal randomness source" once from one "that resides outside
+  of the device" ([SP800-90C], Section 4). Two devices MUST NOT be given the same random seed. At
+  each startup a device MUST read its random seed, mix it with all the random input the application
+  gives, from the device's own random number generator if it has one, and write a new random seed
+  from which the one before cannot be recovered; it MUST NOT make any key or random value before the
+  new random seed is written, as such a generator "shall verify that the internal state has been
+  updated before the generated output is provided" ([SP800-90C], Section 4.3.1). A device that holds
+  no random seed and whose application gives no input from a random number generator MUST NOT make
+  any key or random value, so that no two devices start from the same random seed. A device MUST NOT
+  derive a key or random value from its device key. The values that stay secret are the private keys
+  of the device, of the group owner and of each session, the random seed of each device, the keys
+  and IVs of the pipes (Section 10.2), the code secret, the short bootstrapping code, what a new
+  device keeps to check it and the shared key derived from it (Section 8.6), and the context with
+  which the tool opens a response (Section 11.4); none of them is sent in the clear. RFC 3552 asks
+  for this list: "Data which should be held secret (keying material, random seeds, etc.) should be
+  clearly labeled" ([RFC3552], Section 5).
 - **Limits on key usage.** For ChaCha20-Poly1305 the confidentiality limit is "CA <= 0", that is,
   no limit beyond the security of the ChaCha20 block function, whatever the length of the packets
   ([AEAD-LIMITS], Section 6.3.1); the integrity limit is kept by the count of Section 9.10. Suites
@@ -2901,12 +2915,14 @@ The values each place assigns are kept in the registries of Section 16.
   way: "While it cannot forge messages, it can selectively delay or remove them" ([RFC9420],
   Section 16.9).
 - **Lost nonvolatile memory.** A device whose nonvolatile memory is erased or overwritten from
-  outside loses what it keeps there (Appendix C): its boot count, the group state it holds, the
-  host number it accepted, the keys it keeps as copied, that it has stopped, and the count of failed
-  attempts of a short code. It may then announce a boot count it has used, which other devices take
-  as evidence that its key is copied (Section 7.3), follow a group state or suspensions that have
-  been replaced, or act after a stop. The bus does not detect this; [GOALS], Outside the Bus and
-  Assumptions, 4, leave the integrity of that memory to the device.
+  outside loses what it keeps there (Appendix C): its boot count, its random seed, the group state
+  it holds, the host number it accepted, the keys it keeps as copied, that it has stopped, and the
+  count of failed attempts of a short code. It may then announce a boot count it has used, which
+  other devices take as evidence that its key is copied (Section 7.3), follow a group state or
+  suspensions that have been replaced, or act after a stop. A device without a random number
+  generator of its own that has lost its random seed makes no key or random value until it is given
+  a new one (Randomness and secrets, above). The bus does not detect this; [GOALS], Outside the Bus
+  and Assumptions, 4, leave the integrity of that memory to the device.
 - **Traffic analysis.** A network observer sees the session announcements with their epochs and lines, the copied key evidence
   and the group closure, the key pointer and sequence number of every packet, and the length of every
   message; the length of a data packet shows the length of its payload, which is not padded. The bus
@@ -3108,6 +3124,9 @@ is not carried and changes no byte (Section 3.2).
 - [ROARING-RUNS] Lemire, D., Ssi-Yan-Kai, G., and O. Kaser, "Consistently faster and smaller
   compressed bitmaps with Roaring", Software: Practice and Experience 46(11), 1547-1569,
   DOI 10.1002/spe.2402, 2016.
+- [SP800-90C] Barker, E., Kelsey, J., McKay, K., Roginsky, A., and M. S. Turan, "Recommendation for
+  Random Bit Generator (RBG) Constructions", NIST SP 800-90C, DOI 10.6028/NIST.SP.800-90C,
+  September 2025.
 - [USB2] USB Implementers Forum, "Universal Serial Bus Specification", Revision 2.0,
   27 April 2000.
 - [RFC791] Postel, J., "Internet Protocol", STD 5, RFC 791, DOI 10.17487/RFC0791, September 1981.
@@ -3317,7 +3336,7 @@ where it and a section differ, the section holds.
 
 | State | What the device holds | Enters it by | Leaves it by |
 | --- | --- | --- | --- |
-| New device | its device key and boot count; after it issues a short bootstrapping code, its count of failed attempts (Section 8.6) | starting outside the group | taking a bootstrap packet (Section 9.9) |
+| New device | its device key, boot count and random seed; after it issues a short bootstrapping code, its count of failed attempts (Section 8.6) | starting outside the group | taking a bootstrap packet (Section 9.9) |
 | Bootstrapped | the group state and the host's line of the bootstrap packet, and the Group of its epoch | taking a bootstrap packet (Section 9.9) | taking a group state that names it (Sections 7.4 and 9.7) |
 | Group member without a group state certificate | its own line, the host's line, the group state it holds, the Group of its epoch, and the host number and hash of the last group state certificate it accepted (Section 6.7) | taking a group state that names it; taking an owner key update on its own, with which it keeps the group state of the epoch before (Section 6.5); beginning a session (Section 7.1) | taking the group state certificate of the group state it holds in its current session (Section 9.6) |
 | Group member | in addition, that group state certificate, with its suspensions and key revocations | taking that group state certificate (Sections 9.6 and 9.7) | a new session or a new group state, back to the state above |

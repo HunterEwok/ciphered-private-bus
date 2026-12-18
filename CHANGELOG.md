@@ -18,8 +18,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   current signature, key revocation, and a device that stops as one that
   takes no further part in the group, also after a restart; a device that has stopped and the host
   that has taken the group closure have no key in force. The assumptions list by
-  role what the host and a group member keep in nonvolatile memory, and say how the first host
-  of a group receives the owner key.
+  role what every device, the host and a group member keep in nonvolatile memory, and say how the
+  first host of a group receives the owner key and where the first random seed of a device comes
+  from.
 - Message format of the bus in `docs/spec/format.md`: the bytes of every message, packets included,
   six cipher suites (classical, post-quantum with ML-DSA keys that hardware key stores hold,
   CNSA 2.0, GOST and SM), key derivation, the exchange with the group owner's tool, limits,
@@ -42,7 +43,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   takes a later one only with a higher boot count. A pipe ends with either of its sessions or when
   a later session or group state replaces it; a device then erases the keys of the pipe and the
   secrets of both encapsulations, and answers a session announcement once for each pipe. A device
-  erases its session private key whenever its session ends. A group state certificate that
+  erases its session private key whenever its session ends. A device keeps a random seed in
+  nonvolatile memory and writes a new one at each startup before it makes any key or random
+  value. A group state certificate that
   revokes its own host is malformed.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the

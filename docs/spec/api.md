@@ -1261,8 +1261,8 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | --- | --- | --- |
 | `[[bus_step]]` | 30 | steps of the honest parties of models/bus/bus.pyv |
 | `[[bus_step_outside]]` | 14 | steps of the attacker of models/bus/bus.pyv |
-| `[[keys_rule]]` | 43 | rules of the honest parties of models/keys/keys.spthy |
-| `[[keys_rule_outside]]` | 12 | rules of the attacker of models/keys/keys.spthy |
+| `[[keys_rule]]` | 49 | rules of the honest parties of models/keys/keys.spthy |
+| `[[keys_rule_outside]]` | 13 | rules of the attacker of models/keys/keys.spthy |
 | `[[message_kind]]` | 29 | message kinds, format 16.1 |
 | `[[packet_kind]]` | 10 | packet kinds, format 16.2 |
 | `[[message_route]]` | 15 | rows of the table of format 1.3 |

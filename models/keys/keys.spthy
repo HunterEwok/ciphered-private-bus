@@ -30,9 +30,12 @@
  *    and an addressee. The addressee is nobody, or one session of one device together with a
  *    secret encapsulated to that session's key.
  *  - A device that learns a session of a group member answers it once with an announcement
- *    addressed to that session, and takes one announcement addressed to its own session from it.
- *    Each counts once for each kind of exchange: an exchange of two members and a bootstrapping
- *    exchange between the same two sessions are two exchanges, each with its own key.
+ *    addressed to that session, and takes one announcement addressed to its own session from it, once
+ *    for each pipe of the two sessions. A pipe ends with the erasure of its keys and of both secrets
+ *    (`EndPipe`); a new pipe of the same two sessions is made with new secrets, and nothing is taken
+ *    under a key of an ended pipe (accepted_under_current_pipe). When a pipe ends is the state model's
+ *    (`../bus/bus.pyv`); here a pipe may end at any time (wider). An exchange of two members and a
+ *    bootstrapping exchange between the same two sessions are two exchanges, each with its own key.
  *    A device makes no exchange with itself: it answers and takes the announcements of other
  *    devices only (a party that accepts its own messages can be made to answer itself: RFC 9257,
  *    4.1). A device that answers an announcement addressed to its own session (`AnswerBack`) does not
@@ -72,7 +75,9 @@
  *    a removed device when that state proves its key absent (`TakeRemoved`); that it stops being host is the
  *    state model's (`take_state`).
  *  - A bootstrapping exchange. The new device announces its session with the code number and
- *    a tag made from the code secret; the host answers only a new device whose tag is right.
+ *    a tag made from the code secret; the host answers only a new device whose tag is right. A short
+ *    code is sent with neither (format 8.6): the host answers any new device that announces with one,
+ *    and the code secret in the key decides.
  *    The two then exchange addressed announcements that carry the code number, and
  *    the code secret is added to the derivation of the key. Each side shows the other one
  *    packet under the key: the host gives a line of a group state that names the host as the
@@ -81,8 +86,8 @@
  *    under it are right. The proposed name decides nothing: the display name of a member is the one the
  *    group owner approves in a group state.
  *  - A bootstrapping code may name the key of the new device, the key of the host and the group; a side
- *    takes only what its bootstrapping code names. A bootstrapping code issued by the host names both the
- *    host and the group.
+ *    takes only what its bootstrapping code names. In the format a bootstrapping code issued by the host
+ *    names both the host and the group; here any bootstrapping code may name nothing (wider).
  *  - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). A group holds,
  *    with its owner key and epoch, the hash of the next owner key, which the group owner keeps apart.
  *    The owner key update record names the group it leaves, the new owner key with its suite and the
@@ -101,7 +106,9 @@
  *    (exception_move_past_key). The owner's tool erases the copies of a past owner key that the bus holds;
  *    that is not modelled, so here the theft of a past owner key is possible at any time.
  *  - The group closure is signed with the next owner key of the group, not with its owner key, and
- *    carries nothing else; anybody may deliver it. A device takes it only in the epoch it closes: a device
+ *    carries nothing else; anybody may deliver it. A device takes it only in the epoch it closes, which is
+ *    a guard of the state model (`pass_epoch` in `../bus/bus.pyv`): here a device takes the group closure
+ *    of any group it was bound to or moved into, also after it passed to the next epoch (wider). A device
  *    that missed an owner key update first passes the epochs it missed by their records, which the host
  *    brings it and which it takes from anybody, each checked as in a move, and then takes the group closure
  *    signed by the next owner key of its group. A group closure approved ahead of time names its group, so
@@ -151,10 +158,17 @@
  *    and name the host of the group state the step reads (`Exchange`): a move forbids them to every device
  *    but that host, so the host that moved, or took the group closure of a later epoch, still answers a
  *    member of a group it left and can tell it so. It announces no session there itself (narrower: the
- *    member announces, the host answers). That a device which holds the group closure moves to no other group, and that a
+ *    member announces, the host answers). Some steps of a device name no group, since the device holds
+ *    none for them, and no move or stop reaches them: a start and the end of a session or of a pipe,
+ *    taking evidence, the window of a short code, and the first two steps of a new device, which holds no
+ *    group yet; a device that has stopped may still take these two, and the step that takes the group
+ *    (`BootstrapTake`) names it. `keys_acts.py` lists each such step with its reason. That a device which holds the group closure moves to no other group, and that a
  *    former host stops being host, are in the state model (`take_state`).
  *  - The group owner signs a root for every number and host the network asks for, one root under one
  *    number, and puts into its tree every line the network asks for, also after signing the root.
+ *    The group owner signs the group closure of any group whose next owner key it holds, under any
+ *    number and at any time, also after the owner key update (wider: in the format it approves the
+ *    closure ahead of time, when it makes the next owner key).
  *    This gives the adversary the choices of the group owner. An application of a new device and an
  *    approval of the group owner are not linked here.
  *  - The numbers in a packet header (group state, transfer, packet), the boot count and the
@@ -172,10 +186,10 @@
  *    that has one form in the real message: the number of a group state, a suite number and what a
  *    certified group state says of a member are public values, and the owner key that names a group is a
  *    public key, of any holder. The group owner's
- *    signature on the root of a line a device keeps is checked by its form. Five rules take a key
- *    out of a message by its form in this way: LearnState, PassEpoch, TakeRemoved, BootstrapAnswerHost and
- *    BootstrapAnswerNew; the prover's check of what a rule can derive from its premises names these five
- *    and no other. The two rules of a bootstrapping exchange
+ *    signature on the root of a line a device keeps is checked by its form. Seven rules take a key
+ *    out of a message by its form in this way: LearnState, PassEpoch, TakeRemoved, BootstrapAnswerHost,
+ *    BootstrapAnswerHostShort, BootstrapAnswerNew and BootstrapAnswerNewShort; the prover's check of what a
+ *    rule can derive from its premises names these seven and no other. The two rules of a bootstrapping exchange
  *    that take a group from the bootstrapping code match it as a public owner key, an epoch and the hash
  *    of a public key (`<pk(ok), $w, h(pk(nk))>`): a run in which an owner key, once revealed, names a
  *    group whose third part is no such hash is left out. Without these forms the prover does
@@ -186,7 +200,10 @@
  *    RFC 4034, 4); here a tree of the group owner either holds a line of a key or shows its absence, never
  *    both (`PresentOrAbsent`), and a tree the adversary builds under a revealed owner key may do both. The
  *    host of a group state is never absent from it. Which group state is later and the owner key update
- *    records that come with it are left to the state model.
+ *    records that come with it are left to the state model. So is the guard by which a group state that
+ *    names no state of the device removes nothing: here a device that no group state has named yet, a
+ *    new device or the founder, is removed by any group state of its group that proves its key absent
+ *    (wider; `take_state` in the state model).
  *  - Any device of a group may hold a bootstrapping code as the host. This is more than the rule of the
  *    bus, by which only the host does; what a new device can check of that rule is the lemma
  *    bootstrapping_host_in_state.
@@ -205,7 +222,8 @@
  *    it left (`Acts`, above). An epoch is a public value, and the group of a device created by the group owner
  *    may be of any epoch.
  *  - A start does not end the earlier session of the device: `End` is a step of its own, so two
- *    sessions of one device may run at once. A device that has learned a line of a group state or
+ *    sessions of one device may run at once. A session also outlives a move to the next epoch
+ *    (`PassEpoch`, wider); in the state model a move ends the session (`pass_epoch`). A device that has learned a line of a group state or
  *    an entry of a certified group state keeps using it after a newer one: which one is the latest, and the order of
  *    sessions, are left to the state model.
  *  - The new device may take the host's packet of a bootstrapping exchange again and answer it again; the
@@ -240,14 +258,19 @@
  *    public values here, from the network; the other names the group state holds only by its hash stand
  *    for a fresh secret, and their secrecy is a lemma. The salt of a name is left out: the names are
  *    public here, and a hash only binds its name.
- *  - `Found`: the device on which the group owner creates the group learns the owner key directly;
- *    that step is trusted. The tool holds the true device key of the host it seals to (`!Ltk`): for
- *    the first host of a group the key crosses outside the bus, later it comes in an admission request.
+ *  - `Found`: a device learns the owner key of its group directly; that step is trusted. It stands for
+ *    the device on which the group owner creates the group and for any device as well, also one that
+ *    came in by bootstrapping (wider), whose own steps have their lemmas. The tool seals to the device key
+ *    of any host line the group owner approved, of a device or not: the group owner may name any key as
+ *    host. A host line whose key is not a device's is the adversary's, which reads what is sealed to it
+ *    and answers with admission requests it signs itself, so request_secret, admission_authentic and
+ *    admission_signed speak of a host that is a device.
  *  - The messages of the group owner that a request carries are public here, as the group owner's
  *    signatures are; what the request hides stands for a fresh secret, the display names of the members.
- *    What an admission request says of the new device is a fresh secret as well. Every request
- *    carries an authorization; a request without one, which the host answers with no admission request,
- *    is left out. The host keeps the display names and the admission requests it holds in persistent
+ *    What an admission request says of the new device is a fresh secret as well. Every request of the
+ *    tool carries an authorization. The host opens a request without one as well (`HostOpen` checks no
+ *    signature, wider) and answers only a signed one (`HostRespond`); what it opens goes nowhere: no lemma
+ *    reads it, and a name a member shows is compared with its hash (name_authentic). The host keeps the display names and the admission requests it holds in persistent
  *    memory, so a capture of its device gives them at any time (`CaptureNames`, `CaptureAdmissions`);
  *    the capture gives every display name the tool sealed to the host, opened or not (wider):
  *    request_secret and response_secret name a capture of the host with no time. The host keeps as well
@@ -283,10 +306,12 @@
  *                              that it keeps the Group of every earlier epoch, and that a new device keeps
  *                              its count of failed attempts;
  *  8 (bootstrapping code)    - the code secret is known only by `LeakCodeSecret`, or a short code by
- *                              `GuessCode`, the exception of the lemmas of the bootstrapping; a short
- *                              code is assumed to give no offline test of a guess (SPAKE2+, or
- *                              SESPAKE in the suite that uses it);
- *  9 (keys at the creation)  - `Found`, and the true device key the tool holds (`ToolRequest`).
+ *                              `GuessCode`, the exception of the lemmas of the bootstrapping; a value
+ *                              sent with a short code would give an offline test of a guess
+ *                              (`OfflineTest`, `OfflineNumber`), and short_code_guessed shows that none
+ *                              is sent (SPAKE2+, or SESPAKE in the suite that uses it);
+ *  9 (keys at the creation)  - `Found`; the tool checks the session of the host with the key of the
+ *                              host line (`ToolRequest`).
  *
  * Bound twice. Two rules have a second line behind them, so a variant that drops that line alone
  * keeps the lemma. The group is named in the signed announcements and in the key of the packets:
@@ -305,14 +330,36 @@
  * the member that line names, and the host is named under the group owner's signature. The code
  * secret has two lines with a job each: the tag of the new device and the key of the packets.
  *
- * Some lemmas state a comparison that a device makes and that is a restriction here: moved_acts_nothing,
- * stopped_acts_nothing, guess_in_window, code_once, code_named, code_named_host,
- * code_named_group and no_self_exchange. The variant named for each drops the restriction, so the pair
+ * Fields and checks that no variant drops, and why: the suite in every signature and key (one group has
+ * one suite; the suite of a record has its lemma, move_suite); the number and the host of a group state
+ * under the signature, which a line names again under the root; the number of a group closure, which no
+ * device reads; the boot count and the code number in the first announcement of a new device, and every
+ * field but the addressee in an addressed announcement of a bootstrapping exchange, which the key of the
+ * packets names; the context of a request and of a response besides its secret, which is drawn for one
+ * request; the two devices, the two session key pairs and the two boot counts in the key of the packets, which
+ * the header of a packet names; `Neq` in `Found`, `ApproveUpdate`, `ApproveAbsent` and `IssueCode`, and the
+ * restrictions `PresentOrAbsent`, `OneGroup` and `Truthful`, which only leave runs out; `PipeOnce`, one
+ * answer and one taken answer for each pipe, which no lemma counts; `Once` of an owner key update record,
+ * which is assumption 1 of the state model (`../bus/bus.pyv`); the host line that `HostOpen`, `Certify` and
+ * `SendUnavailable` read, which the receiver compares (state_packet_from_host); and the two checks of
+ * `SendBack`, which sends what the adversary holds. The number of the group state shown in bootstrapping is
+ * not kept here: the state model keeps it (`shown_kept`).
+ *
+ * Some lemmas state a comparison that a device makes, or a fact of its memory, that is a restriction here:
+ * moved_acts_nothing, stopped_acts_nothing, guess_in_window, code_once, code_named, code_named_host,
+ * code_named_group, no_self_exchange, accepted_under_current_pipe and ended_session_not_captured. The variant named for each drops the restriction, so the pair
  * shows that the comparison is in the model, not that the property follows from other rules.
  *
- * Variants with one defect each, selected with -D; each must falsify the lemma named:
+ * The search for the counterexample of a variant, and for the run of an exists-trace lemma, goes without the
+ * end of a pipe unless the check is about the pipe: `NO_PIPE_END`, which check_keys.sh sets, leaves out the rule
+ * `EndPipe`, and with it `PipeErased`, which then binds nothing, and the cases of `PipeOnce` after an end. That
+ * is the model without its runs that end a pipe: a run found so is a run of the model, and a variant that needs
+ * the end of a pipe to falsify its lemma fails its check.
+ *
+ * Variants with one defect each, selected with -D; each must falsify the lemma named. A defect that
+ * changes more than one thing names each, and the lemma then needs at least one of them:
  *   STATE_UNSIGNED              a group state is taken without the group owner's signature           -> state_authentic
- *   EPOCH_UNSIGNED              the group owner's signature on a state leaves out the epoch          -> state_authentic
+ *   EPOCH_UNSIGNED              the signature on a state leaves out the epoch and the next key hash  -> state_authentic
  *   UPDATE_UNSIGNED             an owner key update record is taken without its signature            -> move_by_owner
  *   UPDATE_EPOCH_OPEN           the signature on a record leaves out the new epoch                   -> move_by_owner
  *   UPDATE_ANY_EARLIER          the group a record names is not compared                             -> move_by_owner
@@ -325,16 +372,16 @@
  *   LINE_NOT_INCLUDED           a line is taken without its proof under the root                     -> state_authentic
  *   TREE_EXTENDED               the adversary adds a line to a tree of the group owner               -> state_authentic
  *   CLOSURE_UNSIGNED            the group closure is taken without its signature                     -> closure_authentic
- *   CLOSURE_EPOCH_OPEN          the signature on a group closure leaves out the epoch                -> closure_authentic
+ *   CLOSURE_EPOCH_OPEN          the signature on a closure leaves out the epoch and the next key hash -> closure_authentic
  *   CLOSURE_CURRENT_KEY         the group closure is signed with the owner key of the group          -> closure_authentic
  *   CLOSURE_NEXT_UNCHECKED      the key that signs a group closure is not compared with the hash     -> closure_authentic
- *   CLOSURE_UNREACHED           the group closure of any group is taken, reached or not              -> closure_reached
+ *   CLOSURE_UNREACHED           the closure of any group is taken, held or not, under any suite      -> closure_reached
  *   REMOVAL_STATE_UNSIGNED      a group state without the device's key is taken unsigned            -> removal_authentic
  *   ABSENCE_UNCHECKED           a removal is taken without the proof that the key is absent          -> removal_authentic
  *   CSTATE_ANY_MEMBER           an entry signed by the member it names is taken                      -> cstate_authentic
  *   CSTATE_UNSIGNED             an entry is taken without a signature                                -> cstate_authentic
  *   CSTATE_NUMBER_OPEN          the signature on a certified group state does not cover its number   -> cstate_authentic
- *   NAME_UNCHECKED              a display name is taken without comparing it with the hash in a line -> name_authentic
+ *   NAME_UNCHECKED              a display name and the group name are taken without their hashes     -> name_authentic
  *   GROUP_NAME_UNCHECKED        the name of the group is taken without comparing it with its hash    -> name_authentic
  *   LINE_TWICE                  the group owner puts two lines of one key into a tree                -> name_unique
  *   ROOT_TWICE                  the group owner signs two roots under one number                     -> name_unique
@@ -355,22 +402,26 @@
  *   EVIDENCE_TWO_DEVICES        the second signature of the evidence is checked with any device key  -> evidence_of_captured
  *   RAISE_ANY                   a device raises its boot count on an announcement it has not checked -> raise_only_captured
  *   RAISE_SAME_KEY              a device raises its boot count on its own session key pair           -> raise_only_captured
- *   RAISE_USED_COUNT            a device raises its boot count to one it has used                     -> evidence_of_captured
+ *   RAISE_USED_COUNT            a raise draws its own session, under a used count, any key pair      -> evidence_of_captured
  *   ANNOUNCEMENT_OPEN_ADDRESSEE the signature does not cover the addressee                           -> announcement_agreement
  *   ONE_SECRET                  the packet key uses the sender's secret only                         -> packet_authentic
  *   HEADER_OPEN                 the packet authentication leaves out the header                      -> packet_authentic
  *   SAME_KIND                   a setup packet and a data packet carry one kind label                -> packet_authentic
- *   GROUP_UNBOUND               neither announcements nor the key name the group                     -> packet_authentic
+ *   GROUP_UNBOUND               neither announcements nor the key name the group and the suite       -> packet_authentic
  *   CLEAR_PACKET                the body of a packet is sent beside the packet                       -> packet_secret
  *   SELF_EXCHANGE               a device answers its own announcement                                -> no_self_exchange
  *   PACKET_ANY_EXCHANGE         a packet is taken under the key of a bootstrapping exchange          -> members_only
+ *   PEER_UNCHECKED              a device exchanges with a member whose line it has not learned       -> members_only
+ *   PIPE_KEPT                   the keys of an ended pipe are kept and used                          -> accepted_under_current_pipe
+ *   ENDED_CAPTURED              a session that has ended is captured                                 -> ended_session_not_captured
  *   BOOTSTRAP_NO_BINDER         the new device's announcement carries no tag                         -> code_binder
  *   BOOTSTRAP_TAG_ONLY          the code secret is in the tag, not in the key                        -> bootstrapping_device
  *   BOOTSTRAP_TAG_ONLY          the same defect, seen from the host                                  -> bootstrapping_host
  *   BOOTSTRAP_FIRST_UNSIGNED    the host takes a first announcement without signature                -> bootstrapping_key_holder
+ *   SHORT_CONFIRM_UNCHECKED     the host does not check the key confirmation of a short code         -> bootstrapping_key_holder
  *   BOOTSTRAP_NUMBER_SECRET     the code number is the secret itself                                 -> code_secret
  *   BOOTSTRAP_REUSE             a successful bootstrapping leaves the bootstrapping code open        -> code_once
- *   SHORT_CODE_TAGGED           a short code is sent with a value that tests a guess offline         -> short_code_guessed
+ *   SHORT_CODE_TAGGED           a short code is sent with its tag, which tests a guess offline       -> short_code_guessed
  *   WINDOW_IGNORED              attempts with a short code go on after its window closed             -> guess_in_window
  *   BOOTSTRAP_ANY_KEY           the host does not compare the device key named                       -> code_named
  *   BOOTSTRAP_ANY_HOST          the new device does not compare the host key named                   -> code_named_host
@@ -380,6 +431,10 @@
  *   CLOSED_ACTS                 a device that holds the group closure still acts in the group        -> stopped_acts_nothing
  *   MOVED_ACTS                  a device that moved still acts in the group it left                  -> moved_acts_nothing
  *   REMOVED_ACTS                a device that was removed still acts in the group                    -> stopped_acts_nothing
+ *   UNAVAILABLE_ACTS            a device told the update is unavailable still acts in the group      -> stopped_acts_nothing
+ *   OWN_EVIDENCE_ACTS           a device with evidence that its own key is copied still acts         -> stopped_acts_nothing
+ *   RAISED_ACTS                 a device that raised its boot count still acts                       -> stopped_acts_nothing
+ *   EXCHANGE_AFTER_MOVE         a device that moved still exchanges in the group it left             -> moved_acts_nothing
  *   TOOL_ANY_KEY                the tool takes the host's session key pair without its signature     -> request_secret
  *   REQUEST_OPEN                the key of a request leaves out the encapsulated secret              -> request_secret
  *   REQUEST_UNSIGNED            the host answers a request without the authorization                 -> response_to_tool
@@ -392,8 +447,8 @@
  *
  * Variants that drop one of two lines; each must keep the lemma named, in the small world of the
  * variant that falsifies it:
- *   GROUP_NOT_SIGNED            the announcements do not name the group                              keeps packet_authentic
- *   GROUP_NOT_IN_KEY            the key of the packets does not name the group                       keeps packet_authentic
+ *   GROUP_NOT_SIGNED            the announcements do not name the group and the suite                keeps packet_authentic
+ *   GROUP_NOT_IN_KEY            the key of the packets does not name the group and the suite         keeps packet_authentic
  *   BOOTSTRAP_SECOND_UNSIGNED   the host takes an addressed announcement unsigned                    keeps bootstrapping_key_holder
  * Five lemmas are used by the lemmas after them (`reuse`); the lemmas kept stand before three of them, and
  * the other two, the secret of a session and the code secret, are proved in these variants too, so that
@@ -593,11 +648,34 @@ macros: request(s, O, H, ek, enc) = <'owner_request_authorization', s, O, H, ek,
 // device, a secret here (its key and its proposed display name).
 macros: admission(s, O, H, a) = <'admission', s, O, H, a>
 
+// What a new device sends with a short code in the place of the tag: nothing (format 8.6). The variant
+// SHORT_CODE_TAGGED sends the tag of a long code with it, a value from which a guess is tested offline.
+#ifdef SHORT_CODE_TAGGED
+macros: shorttag(code_secret, D, ek, c) = h(<'binder', code_secret, D, ek, c>)
+#else
+macros: shorttag(code_secret, D, ek, c) = 'none'
+#endif
+
+// The key confirmation of a short code that the new device sends under its signature in its addressed
+// announcement (confirmV of SPAKE2+, format 8.6): it is made from the code secret and the exchange, here the
+// two sides, their sessions and the two encapsulated secrets. In SPAKE2+ a side of the exchange tests one guess
+// of the code with it, as in any attempt (`GuessCode`); no rule here lets it test a guess offline.
+macros: confirmv(code_secret, H, ekH, N, ekN, ssH, ssN) = h(<'confirmv', code_secret, H, ekH, N, ekN, ssH, ssN>)
+
 // The code number of a bootstrapping code.
 #ifdef BOOTSTRAP_NUMBER_SECRET
 macros: code_number(code_secret) = code_secret
 #else
 macros: code_number(code_secret) = h(<'code_number', code_secret>)
+#endif
+
+// The member whose announcement a device answers or takes: one whose line the device has learned. The
+// variant PEER_UNCHECKED answers and takes the announcement of any device that names the group, with a line
+// of any member learned.
+#ifdef PEER_UNCHECKED
+macros: peerof(B, D) = D
+#else
+macros: peerof(B, D) = B
 #endif
 
 /* ----------------------------------------------------------- restrictions */
@@ -625,14 +703,19 @@ restriction ClosureSigned:
 // unavailable; and in no group once it holds evidence that its own key is copied, or has raised its boot
 // count on an announcement of its own key. The step that takes the group closure is not a step in the group;
 // the host that cannot bring a member of a group it left to its epoch says so to that member (`ActsLeft`),
-// which a stop forbids and a move does not. The variant MOVED_ACTS drops the first restriction,
-// CLOSED_ACTS and REMOVED_ACTS one part of the second each.
-#ifdef not MOVED_ACTS
+// which a stop forbids and a move does not. The variant MOVED_ACTS drops the first restriction and
+// EXCHANGE_AFTER_MOVE its second part; CLOSED_ACTS, REMOVED_ACTS, UNAVAILABLE_ACTS, OWN_EVIDENCE_ACTS and
+// RAISED_ACTS drop one part of the second each.
+#ifdef not MOVED_ACTS & not EXCHANGE_AFTER_MOVE
 restriction MovedActsNothing:
   "(All X G G2 s #i #j. Moved(X, G, G2, s) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
  & (All X G G2 s H #i #j. Moved(X, G, G2, s) @ i & Exchange(X, G, H) @ j & not (X = H) ==> #j < #i)"
 #endif
-#ifdef not CLOSED_ACTS & not REMOVED_ACTS
+#ifdef EXCHANGE_AFTER_MOVE
+restriction MovedActsNothing:
+  "(All X G G2 s #i #j. Moved(X, G, G2, s) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)"
+#endif
+#ifdef not CLOSED_ACTS & not REMOVED_ACTS & not UNAVAILABLE_ACTS & not OWN_EVIDENCE_ACTS & not RAISED_ACTS
 restriction StoppedActsNothing:
   "(All X G e #i #j. LearnedClosure(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i)
  & (All X G e #i #j. LearnedClosure(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
@@ -666,6 +749,39 @@ restriction StoppedActsNothing:
  & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)
  & (All X c G #i #j. Raised(X, c) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
  & (All X c G #i #j. Raised(X, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)"
+#endif
+#ifdef UNAVAILABLE_ACTS
+restriction StoppedActsNothing:
+  "(All X G e #i #j. LearnedClosure(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i)
+ & (All X G e #i #j. LearnedClosure(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
+ & (All X G e #i #j. Removed(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
+ & (All X G e #i #j. Removed(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
+ & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & Acts(X, G) @ j ==> #j < #i)
+ & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)
+ & (All X c G #i #j. Raised(X, c) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
+ & (All X c G #i #j. Raised(X, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)"
+#endif
+#ifdef OWN_EVIDENCE_ACTS
+restriction StoppedActsNothing:
+  "(All X G e #i #j. LearnedClosure(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i)
+ & (All X G e #i #j. LearnedClosure(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
+ & (All X G e #i #j. Removed(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
+ & (All X G e #i #j. Removed(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
+ & (All A ekA H ekH O e #i #j. StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>) @ i & Acts(A, O) @ j ==> #j < #i | #j = #i)
+ & (All A ekA H ekH O e #i #j. StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>) @ i & ActsLeft(A, O) @ j ==> #j < #i)
+ & (All X c G #i #j. Raised(X, c) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
+ & (All X c G #i #j. Raised(X, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)"
+#endif
+#ifdef RAISED_ACTS
+restriction StoppedActsNothing:
+  "(All X G e #i #j. LearnedClosure(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i)
+ & (All X G e #i #j. LearnedClosure(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
+ & (All X G e #i #j. Removed(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
+ & (All X G e #i #j. Removed(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
+ & (All A ekA H ekH O e #i #j. StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>) @ i & Acts(A, O) @ j ==> #j < #i | #j = #i)
+ & (All A ekA H ekH O e #i #j. StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>) @ i & ActsLeft(A, O) @ j ==> #j < #i)
+ & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & Acts(X, G) @ j ==> #j < #i)
+ & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)"
 #endif
 #ifdef not ANNOUNCEMENT_UNSIGNED
 restriction AnnouncementSigned:
@@ -723,9 +839,37 @@ restriction TwoSessionKeys:
   "All x #i. Differ(x, x) @ i ==> F"
 #endif
 
-// A session that has ended does nothing more and cannot be captured.
+// A session that has ended does nothing more and cannot be captured. The variant ENDED_CAPTURED drops
+// it.
+#ifdef not ENDED_CAPTURED
 restriction EndedSession:
   "All sk #i #j. Ended(sk) @ i & Use(sk) @ j ==> #j < #i"
+#endif
+
+// A device answers a session once for each pipe, and takes its answer once: a second time only after the
+// pipe ended in between (format 7.2). After the end it uses no key of the pipe: a packet is sent and taken
+// only under a pipe whose answer and taken answer both come after the last end. The variant PIPE_KEPT keeps
+// the keys of an ended pipe.
+// Without the end of a pipe (`NO_PIPE_END`) a device answers a session and takes its answer once.
+#ifdef NO_PIPE_END
+restriction PipeOnce:
+  "(All A ekA B ekB m1 m2 #i #j. PipeAnswered(A, ekA, B, ekB, m1) @ i & PipeAnswered(A, ekA, B, ekB, m2) @ j ==>
+      #i = #j)
+ & (All A ekA B ekB t1 t2 #i #j. PipeAccepted(A, ekA, B, ekB, t1) @ i & PipeAccepted(A, ekA, B, ekB, t2) @ j ==>
+      #i = #j)"
+#else
+restriction PipeOnce:
+  "(All A ekA B ekB m1 m2 #i #j. PipeAnswered(A, ekA, B, ekB, m1) @ i & PipeAnswered(A, ekA, B, ekB, m2) @ j ==>
+      #i = #j | (Ex #e. PipeEnded(A, ekA, B, ekB) @ e & ((#i < #e & #e < #j) | (#j < #e & #e < #i))))
+ & (All A ekA B ekB t1 t2 #i #j. PipeAccepted(A, ekA, B, ekB, t1) @ i & PipeAccepted(A, ekA, B, ekB, t2) @ j ==>
+      #i = #j | (Ex #e. PipeEnded(A, ekA, B, ekB) @ e & ((#i < #e & #e < #j) | (#j < #e & #e < #i))))"
+#endif
+#ifdef not PIPE_KEPT & not NO_PIPE_END
+restriction PipeErased:
+  "All A ekA B ekB mine theirs #j #e. UsePipe(A, ekA, B, ekB, mine, theirs) @ j & PipeEnded(A, ekA, B, ekB) @ e & #e < #j ==>
+      (Ex #a. PipeAnswered(A, ekA, B, ekB, mine) @ a & #e < #a & #a < #j)
+    & (Ex #c. PipeAccepted(A, ekA, B, ekB, theirs) @ c & #e < #c & #c < #j)"
+#endif
 
 // A successful bootstrapping closes the bootstrapping code: the host does nothing more with it.
 #ifdef not BOOTSTRAP_REUSE
@@ -793,37 +937,37 @@ restriction NamedGroup:
 // persistent key or of a session, the leak of a bootstrapping code and a bootstrapping code that leaves a name
 // out only where its counterexample needs it. A variant whose defect has nothing to do with an owner key update
 // of the owner key is searched in one epoch: no device moves, and no owner key update is approved.
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction TwoDevices:
   "All D1 D2 D3 #x #y #z. Device(D1) @ x & Device(D2) @ y & Device(D3) @ z ==> #x = #y | #x = #z | #y = #z"
 #endif
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction OneSessionEach:
   "All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y"
 #endif
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | TREE_EXTENDED | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | LINE_NOT_INCLUDED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_NUMBER | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | CLOSURE_NEXT_UNCHECKED | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | TREE_EXTENDED | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction NoBootstrapping:
   "All code_secret H fN N fH fG O #i. CodeIssued(code_secret, H, fN, N, fH, fG, O) @ i ==> F"
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction TwoOwnerKeys:
   "All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction NoOwnerReveal:
   "All O #i. RevealOwner(O) @ i ==> F"
 #endif
-#ifdef STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | REMOVED_ACTS
+#ifdef STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | REMOVED_ACTS | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | RAISED_ACTS
 restriction NoSessionCapture:
   "All D ek #i. CapturedSess(D, ek) @ i ==> F"
 #endif
-#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | UNAVAILABLE_OPEN | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE
+#ifdef CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | UNAVAILABLE_OPEN | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | PEER_UNCHECKED | PIPE_KEPT | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | LINE_NAMES_GROUP
+#ifdef CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | BOOTSTRAP_REUSE | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_ANY_KEY | BOOTSTRAP_NO_STATE | BOOTSTRAP_ANY_HOST | BOOTSTRAP_ANY_GROUP | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | SUITE_ANY | CLOSED_ACTS | MOVED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | CHAIN_GAP | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | EXCHANGE_AFTER_MOVE | ENDED_CAPTURED
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -842,7 +986,7 @@ restriction NoGroupExchange:
   "All A B ek c #i. Learn(A, B, ek, c) @ i ==> F"
 #endif
 
-#ifdef REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | GROUP_UNBOUND | GROUP_NOT_SIGNED | GROUP_NOT_IN_KEY | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_FIRST_UNSIGNED | BOOTSTRAP_SECOND_UNSIGNED | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | CLOSURE_UNREACHED | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | RAISE_ANY | RAISE_USED_COUNT | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | PROPOSED_NAME_OPEN | UNAVAILABLE_OPEN | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RAISE_SAME_KEY | RESPONSE_ANY_REQUEST | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | UNAVAILABLE_ACTS | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction OneEpoch:
   "not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
@@ -850,7 +994,7 @@ restriction OneEpoch:
 
 // With the owner key not revealed, a tree the adversary builds holds no line a device takes, so the search
 // leaves such trees out.
-#ifdef STATE_PACKET_ANY_SENDER | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RESPONSE_ANY_REQUEST
+#ifdef STATE_PACKET_ANY_SENDER | TOOL_ANY_KEY | REQUEST_OPEN | REQUEST_UNSIGNED | RESPONSE_NOT_EXPORTED | ADMISSION_UNSIGNED | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | BOOT_COUNT_REUSE | UNAVAILABLE_ANY_SENDER | EVIDENCE_TWO_DEVICES | RESPONSE_ANY_REQUEST | UNAVAILABLE_ACTS | OWN_EVIDENCE_ACTS | RAISED_ACTS | ENDED_CAPTURED
 restriction NoAdvTree:
   "All t #x. AdvTree(t) @ x ==> F"
 #endif
@@ -861,7 +1005,7 @@ restriction NoAdvTree:
 // the adversary holds already. A variant
 // that drops one of two lines, and the variant that drops both, keep them, so that the lemma kept is
 // proved in the whole of their world.
-#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CHAIN_GAP | SUITE_ANY | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | LINE_NOT_INCLUDED | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | CLOSURE_UNREACHED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | MOVED_ACTS | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP
+#ifdef STATE_UNSIGNED | REMOVAL_STATE_UNSIGNED | ABSENCE_UNCHECKED | EPOCH_UNSIGNED | UPDATE_UNSIGNED | UPDATE_EPOCH_OPEN | CHAIN_GAP | SUITE_ANY | UPDATE_ANY_EARLIER | UPDATE_CURRENT_KEY | NEXT_UNCHECKED | NEXT_HASH_OPEN | LINE_NOT_INCLUDED | CLOSURE_UNSIGNED | CLOSURE_EPOCH_OPEN | CLOSURE_CURRENT_KEY | CLOSURE_UNREACHED | CSTATE_ANY_MEMBER | CSTATE_UNSIGNED | CSTATE_NUMBER_OPEN | STATE_PACKET_OPEN | STATE_PACKET_ANY_SENDER | ANNOUNCEMENT_UNSIGNED | ANNOUNCEMENT_OPEN_NUMBER | BOOT_COUNT_REUSE | EVIDENCE_ONE_SIGNED | EVIDENCE_ANY_NUMBER | EVIDENCE_SAME_KEY | ANNOUNCEMENT_OPEN_ADDRESSEE | ONE_SECRET | HEADER_OPEN | SAME_KIND | CLEAR_PACKET | SELF_EXCHANGE | PACKET_ANY_EXCHANGE | BOOTSTRAP_NO_BINDER | SHORT_CODE_TAGGED | WINDOW_IGNORED | BOOTSTRAP_TAG_ONLY | BOOTSTRAP_NUMBER_SECRET | BOOTSTRAP_REUSE | BOOTSTRAP_ANY_KEY | BOOTSTRAP_ANY_HOST | BOOTSTRAP_HOST_UNSIGNED | BOOTSTRAP_ANY_GROUP | BOOTSTRAP_NO_STATE | CLOSED_ACTS | MOVED_ACTS | PROPOSED_NAME_OPEN | CLOSURE_NEXT_UNCHECKED | EVIDENCE_TWO_DEVICES | TREE_EXTENDED | REMOVED_ACTS | NAME_UNCHECKED | GROUP_NAME_UNCHECKED | LINE_TWICE | ROOT_TWICE | LINE_NAMES_GROUP | PEER_UNCHECKED | PIPE_KEPT | EXCHANGE_AFTER_MOVE | OWN_EVIDENCE_ACTS | ENDED_CAPTURED
 restriction NoSendBack:
   "All A B c1 c2 #x. SentBack(A, B, c1, c2) @ x ==> F"
 restriction NoRaise:
@@ -947,7 +1091,8 @@ rule ApproveRoot:
 // names G1, the new owner key N with its suite and the new epoch, and the hash of the owner key N3 after
 // it, which the group owner holds too. The host, the members and the permissions do not change with it.
 // The group of the next epoch commits to N3. Each key is another than the key before it. The owner key of
-// G1 takes no part; the variant signs the record with it.
+// G1 takes no part; the variant signs the record with it. Once for the group is assumption 1 of the state
+// model (`../bus/bus.pyv`): without it the group owner itself could split its group into two branches.
 rule ApproveUpdate:
   let N  = pk(nk)
       G1 = <pk(ok1), w1, h(N)>
@@ -1154,16 +1299,31 @@ rule CaptureSecret:
   --[ Use(~sk), CapturedSess(D, pk(~sk)) ]->
     [ Out(~ss) ]
 
+// The pipe of a session with a session of another device ends: the device erases the keys of the pipe and
+// both encapsulated secrets, and takes no packet under them and sends none (`PipeErased`). The state model
+// says when: at a later session of that device, when that device falls out of the group state the device
+// holds, and at the end of its own session; here a device ends a pipe at any time (wider). The device may
+// then answer the same session again, with a new secret, and take its answer again (`PipeOnce`): a new pipe
+// with a new key. A secret erased is still given by a capture of the running session (`CaptureSecret`,
+// wider).
+#ifdef not NO_PIPE_END
+rule EndPipe:
+    [ !Sess(A, skA, cA), In(<B, ekB>) ]
+  --[ PipeEnded(A, pk(skA), B, ekB) ]->
+    [ ]
+#endif
+
 // A learns a session of a member B from an announcement of B addressed to nobody, or to A's own
-// session, and answers it once. An announcement addressed to another session is not taken.
+// session, and answers it once for each pipe (`PipeOnce`). An announcement addressed to another session is
+// not taken.
 rule Answer:
   let ekA = pk(skA)
       to  = <B, ekB, aenc(~ss, ekB)>
   in
-    [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, 'any', sigB>), Fr(~ss) ]
+    [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, peerof(B, D)), In(<B, ekB, cB, 'any', sigB>), Fr(~ss) ]
   --[ ActsLeft(A, O), Exchange(A, O, H), Use(skA),
       EqAnnouncement(verify(sigB, announcement(s, O, B, ekB, cB, 'any'), B), true),
-      Once(<'answer', 'pair', skA, B, ekB>), Other(A, B),
+      PipeAnswered(A, ekA, B, ekB, ~ss), Other(A, B),
       Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss) ]->
     [ !Made(A, skA, B, ekB, ~ss, 'pair', s, O),
@@ -1174,27 +1334,27 @@ rule AnswerBack:
       toB = <A, ekA, ct>
       to  = <B, ekB, aenc(~ss, ekB)>
   in
-    [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, B), In(<B, ekB, cB, toB, sigB>), Fr(~ss) ]
+    [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, peerof(B, D)), In(<B, ekB, cB, toB, sigB>), Fr(~ss) ]
   --[ ActsLeft(A, O), Exchange(A, O, H), Use(skA),
       EqAnnouncement(verify(sigB, announcement(s, O, B, ekB, cB, toB), B), true),
-      Once(<'answer', 'pair', skA, B, ekB>), Other(A, B),
+      PipeAnswered(A, ekA, B, ekB, ~ss), Other(A, B),
       Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss) ]->
     [ !Made(A, skA, B, ekB, ~ss, 'pair', s, O),
       Out(<A, ekA, cA, to, sign(announcement(s, O, A, ekA, cA, to), ltkA)>) ]
 
-// A takes one announcement of B addressed to its own session. It learns the session of B from it,
-// as from an announcement it answers.
+// A takes one announcement of B addressed to its own session for each pipe (`PipeOnce`). It learns the
+// session of B from it, as from an announcement it answers.
 // What A has learned of B is asked in the proof and not worked out before it (`no_precomp`): that
 // question leads back to an accepted announcement, through the bootstrapping of a device.
 rule Accept:
   let ekA = pk(skA)
       to  = <A, ekA, aenc(ss, ekA)>
   in
-    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, B)[no_precomp], In(<B, ekB, cB, to, sigB>) ]
+    [ !Sess(A, skA, cA), !Peer(A, O, s, e, H, peerof(B, D))[no_precomp], In(<B, ekB, cB, to, sigB>) ]
   --[ ActsLeft(A, O), Exchange(A, O, H), Use(skA),
       EqAnnouncement(verify(sigB, announcement(s, O, B, ekB, cB, to), B), true),
-      Once(<'accept', 'pair', skA, B, ekB>), Other(A, B),
+      PipeAccepted(A, ekA, B, ekB, ss), Other(A, B),
       Learn(A, B, ekB, cB),
       Accepted(A, ekA, B, ekB, ss) ]->
     [ !Got(A, skA, B, ekB, 'pair', ss, cB) ]
@@ -1241,10 +1401,10 @@ rule TakeEvidence:
 #endif
 
 // A device that holds a session of B and takes an announcement of B under another boot count sends
-// back to B the announcement it holds. Here it is wider than the specification in four ways: it needs
+// back to B the announcement it holds. Here it is wider than the specification in five ways: it needs
 // a line of B, not a session of B; the two boot counts are not compared, so they may be equal or the
-// lower one may be the one it holds; the addressee of either announcement is not compared; and a device
-// may send back to itself. The network is the adversary, so what is sent back is an announcement
+// lower one may be the one it holds; the addressee of either announcement is not compared; a device
+// may send back to itself; and the device needs no session of its own. The network is the adversary, so what is sent back is an announcement
 // the adversary holds already: the rule adds nothing it can learn, and is here so that every lemma
 // covers it.
 rule SendBack:
@@ -1293,7 +1453,7 @@ rule SendSetup:
       k   = key(exch(x), s, O, mine, theirs, A, ekA, cA, B, ekB, cB)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, exch(x), s, O), !Got(A, skA, B, ekB, exch(x), theirs, cB), Fr(~m) ]
-  --[ Acts(A, O), Use(skA), Sent(O, 'setup', hdr, ~m) ]->
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), B, ekB, mine, theirs), Sent(O, 'setup', hdr, ~m) ]->
     [ Out(packet('setup', hdr, ~m, k)) ]
 
 rule SendData:
@@ -1302,7 +1462,7 @@ rule SendData:
       k   = key(exch(x), s, O, mine, theirs, A, ekA, cA, B, ekB, cB)
   in
     [ !Sess(A, skA, cA), !Made(A, skA, B, ekB, mine, exch(x), s, O), !Got(A, skA, B, ekB, exch(x), theirs, cB), Fr(~m) ]
-  --[ Acts(A, O), Use(skA), Sent(O, 'data', hdr, ~m) ]->
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), B, ekB, mine, theirs), Sent(O, 'data', hdr, ~m) ]->
     [ Out(packet('data', hdr, ~m, k)), Out(beside(~m)) ]
 
 rule ReceiveSetup:
@@ -1312,7 +1472,7 @@ rule ReceiveSetup:
   in
     [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, exch(x), s, O), !Got(B, skB, A, ekA, exch(x), theirs, cA),
       In(packet('setup', hdr, m, k)) ]
-  --[ Acts(B, O), Use(skB), Received(O, 'setup', hdr, m) ]->
+  --[ Acts(B, O), Use(skB), UsePipe(B, pk(skB), A, ekA, mine, theirs), Received(O, 'setup', hdr, m) ]->
     [ ]
 
 rule ReceiveData:
@@ -1322,7 +1482,7 @@ rule ReceiveData:
   in
     [ !Sess(B, skB, cB), !Made(B, skB, A, ekA, mine, exch(x), s, O), !Got(B, skB, A, ekA, exch(x), theirs, cA),
       In(packet('data', hdr, m, k)) ]
-  --[ Acts(B, O), Use(skB), Received(O, 'data', hdr, m) ]->
+  --[ Acts(B, O), Use(skB), UsePipe(B, pk(skB), A, ekA, mine, theirs), Received(O, 'data', hdr, m) ]->
     [ ]
 
 /* --------------------------------------------------- certified group states and state packets */
@@ -1333,7 +1493,9 @@ rule ReceiveData:
 // state and one member whose line the host has learned, with what it says of that member, and
 // is signed with all of that. Which members a certified group state names, and which of two certified
 // states is the newer, are left to the state model. What an entry says of a member is a public value:
-// whether its outgoing transfers are suspended, and whether its key is revoked.
+// whether its outgoing transfers are suspended, and whether its key is revoked. An entry may name the host
+// itself, and this model does not read what an entry says: what it means, and what a device does with it,
+// are the state model's (`../bus/bus.pyv`).
 rule Certify:
   let sig = sign(entry(s, O, H, e, $l, D, $what), ltk)
   in
@@ -1353,7 +1515,7 @@ rule SendStatePacket:
   in
     [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, O), !Got(H, skH, A, ekA, exch(x), theirs, cA),
       !Entry(H, O, s, e, l, D, what, sig), In(<dn, gn>), Fr(~nm) ]
-  --[ Acts(H, O), Use(skH), StatePacketSent(H, ekH, A, ekA, O, e, <'cstate', l, D, what>), NamesSent(H, ekH, A, ekA, ~nm) ]->
+  --[ Acts(H, O), Use(skH), UsePipe(H, pk(skH), A, ekA, mine, theirs), StatePacketSent(H, ekH, A, ekA, O, e, <'cstate', l, D, what>), NamesSent(H, ekH, A, ekA, ~nm) ]->
     [ Out(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, ~nm>, k)), Out(beside(~nm)) ]
 
 // A device takes a state packet from a session of the host of a group state it holds, addressed to
@@ -1370,7 +1532,7 @@ rule ReceiveStatePacket:
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
       !Peer(A, O, s, e, H, D), !Line(A, O, e, H, D, <tl, sl, h(dn)>),
       In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
-  --[ Acts(A, O), Use(skA),
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), H, ekH, mine, theirs),
       EqCState(verify(sig, entry(s, O, D, e, l, D, what), D), true),
       CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn),
       Included(tl, <'gname', e, h(gn)>), NameTaken(A, O, e, 'group', gn),
@@ -1400,7 +1562,7 @@ rule ReceiveStatePacket:
     [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, O), !Got(A, skA, M, ekM, exch(x), theirs, cM),
       !Peer(A, O, s, e, H, D), !Line(A, O, e, H, D, <tl, sl, h(dn)>),
       In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
-  --[ Acts(A, O), Use(skA),
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), M, ekM, mine, theirs),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
       CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn),
       Included(tl, <'gname', e, h(gn)>), NameTaken(A, O, e, 'group', gn),
@@ -1415,7 +1577,7 @@ rule ReceiveStatePacket:
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
       !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
-  --[ Acts(A, O), Use(skA),
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), H, ekH, mine, theirs),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
       CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn), NameTaken(A, O, e, 'group', gn),
       StatePacketTaken(A, ekA, H, ekH, O, e, <'cstate', l, D, what>) ]->
@@ -1430,7 +1592,7 @@ rule ReceiveStatePacket:
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
       !Peer(A, O, s, e, H, D), !Line(A, O, e, H, D, <tl, sl, h(dn)>),
       In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
-  --[ Acts(A, O), Use(skA),
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), H, ekH, mine, theirs),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
       CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn), NameTaken(A, O, e, 'group', gn),
       StatePacketTaken(A, ekA, H, ekH, O, e, <'cstate', l, D, what>) ]->
@@ -1445,7 +1607,7 @@ rule ReceiveStatePacket:
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
       !Peer(A, O, s, e, H, D), !Line(A, O, e, H, D, <tl, sl, h(dn)>),
       In(packet('statepacket', hdr, <'cstate', l, D, what, sig, dn, gn, nm>, k)) ]
-  --[ Acts(A, O), Use(skA),
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), H, ekH, mine, theirs),
       EqCState(verify(sig, entry(s, O, H, e, l, D, what), H), true),
       CStateTaken(A, O, e, H, l, D, what), NameTaken(A, O, e, D, dn),
       Included(tl, <'gname', e, h(gn)>), NameTaken(A, O, e, 'group', gn),
@@ -1465,7 +1627,7 @@ rule SendUnavailable:
   in
     [ !Sess(H, skH, cH), !Made(H, skH, A, ekA, mine, exch(x), s, O), !Got(H, skH, A, ekA, exch(x), theirs, cA),
       !Peer(H, O, s, e, H, D) ]
-  --[ ActsLeft(H, O), Use(skH), StatePacketSent(H, ekH, A, ekA, O, e, <'unavailable'>) ]->
+  --[ ActsLeft(H, O), Use(skH), UsePipe(H, pk(skH), A, ekA, mine, theirs), StatePacketSent(H, ekH, A, ekA, O, e, <'unavailable'>) ]->
     [ Out(packet('statepacket', hdr, <'unavailable'>, k)) ]
 
 // A member takes it from a session of the host of a group state it holds, as any state packet, and then
@@ -1488,7 +1650,7 @@ rule ReceiveUnavailable:
   in
     [ !Sess(A, skA, cA), !Made(A, skA, M, ekM, mine, exch(x), s, O), !Got(A, skA, M, ekM, exch(x), theirs, cM),
       !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'unavailable'>, k)) ]
-  --[ Acts(A, O), Use(skA), StatePacketTaken(A, ekA, M, ekM, O, e, <'unavailable'>) ]->
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), M, ekM, mine, theirs), StatePacketTaken(A, ekA, M, ekM, O, e, <'unavailable'>) ]->
     [ ]
 #endif
 #ifdef not UNAVAILABLE_OPEN & not UNAVAILABLE_ANY_SENDER
@@ -1499,7 +1661,7 @@ rule ReceiveUnavailable:
   in
     [ !Sess(A, skA, cA), !Made(A, skA, H, ekH, mine, exch(x), s, O), !Got(A, skA, H, ekH, exch(x), theirs, cH),
       !Peer(A, O, s, e, H, D), In(packet('statepacket', hdr, <'unavailable'>, k)) ]
-  --[ Acts(A, O), Use(skA), StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>) ]->
+  --[ Acts(A, O), Use(skA), UsePipe(A, pk(skA), H, ekH, mine, theirs), StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>) ]->
     [ ]
 #endif
 
@@ -1508,13 +1670,24 @@ rule ReceiveUnavailable:
 // A bootstrapping code: a secret held by a device H of a group, the host, and by another device N, the
 // new one. Either side may have made it; the carrier is outside the bus. fN and fH are the keys
 // it names and fG the group, each with its suite number, or 'any'. The host keeps it in the
-// memory of its session. The code is long, a secret of at least 128 bits, or short, a few digits a person
-// types in (`kind`, 'long' or 'short').
+// memory of its session. The code is long, a secret of at least 128 bits with its code number, or short, a
+// few digits a person types in, with no code number (format 8.6): here the constant 'short' stands in its
+// place. Both sides keep the code number and the kind with the code.
 rule IssueCode:
-    [ Fr(~code_secret), !Bound(H, O, s)[-,no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG, kind>) ]
-  --[ Acts(H, O), Use(skH), CodeIssued(~code_secret, H, fN, N, fH, fG, O), CodeKind(~code_secret, kind),
+    [ Fr(~code_secret), !Bound(H, O, s)[-,no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
+  --[ Acts(H, O), Use(skH), CodeIssued(~code_secret, H, fN, N, fH, fG, O), CodeKind(~code_secret, 'long'),
       Truly(fN, N), Truly(fH, H), Truly(fG, <s, O>), Neq(H, N) ]->
-    [ !CodeHost(H, skH, ~code_secret, fN, fG, O, s), !CodeNew(N, ~code_secret, fH, fG), !CodeSecret(~code_secret, kind) ]
+    [ !CodeHost(H, skH, ~code_secret, fN, fG, O, s, code_number(~code_secret), 'long'),
+      !CodeNew(N, ~code_secret, fH, fG, code_number(~code_secret), 'long'), !CodeSecret(~code_secret, 'long') ]
+
+// A short code. In the format the new device issues it and it names neither the group nor the new device;
+// here it may name what a long code names (wider).
+rule IssueShortCode:
+    [ Fr(~code_secret), !Bound(H, O, s)[-,no_precomp], !Sess(H, skH, cH), !Ltk(N, ltkN), In(<fN, fH, fG>) ]
+  --[ Acts(H, O), Use(skH), CodeIssued(~code_secret, H, fN, N, fH, fG, O), CodeKind(~code_secret, 'short'),
+      Truly(fN, N), Truly(fH, H), Truly(fG, <s, O>), Neq(H, N) ]->
+    [ !CodeHost(H, skH, ~code_secret, fN, fG, O, s, 'short', 'short'),
+      !CodeNew(N, ~code_secret, fH, fG, 'short', 'short'), !CodeSecret(~code_secret, 'short') ]
 
 // The code secret read from its carrier or from the memory of a captured device.
 rule LeakCodeSecret:
@@ -1530,8 +1703,8 @@ rule LeakCodeSecret:
 // Password-Based Key Exchange, 2005, Figure 2). Here the adversary makes such a run with a side of the
 // code while its window is open, and every guess is right: what the guesses cost the adversary in number
 // is the text's, with the limit of failed attempts.
-// The model runs a short code through the same exchange as a long one; the variant sends with it a value
-// that tests a guess offline.
+// The model runs a short code through the same exchange as a long one, with no code number and no tag; the
+// code secret in the key stands for the key the password-authenticated exchange gives.
 rule GuessCode:
     [ !CodeSecret(code_secret, 'short') ]
   --[ Attempted(code_secret), CodeLeaked(code_secret), CodeGuessed(code_secret) ]->
@@ -1545,76 +1718,150 @@ rule CloseWindow:
   --[ WindowClosed(code_secret) ]->
     [ ]
 
-#ifdef SHORT_CODE_TAGGED
-// The variant: the tag of a short code tests a guess offline, so one recorded announcement gives the code.
+// A value made from a short code, a tag or a code number, lets the adversary test every guess offline: one
+// recorded announcement gives the code. A short code is sent with neither (format 8.6); the variant
+// SHORT_CODE_TAGGED sends the tag, and short_code_guessed then fails.
 rule OfflineTest:
-    [ !CodeSecret(code_secret, 'short'), In(binder(code_secret, N, ekN, cN)) ]
+    [ !CodeSecret(code_secret, 'short'), In(<N, ekN, cN, h(<'binder', code_secret, N, ekN, cN>)>) ]
   --[ CodeLeaked(code_secret) ]->
     [ Out(code_secret) ]
-#endif
 
-// The new device announces its session with the code number and the tag.
+rule OfflineNumber:
+    [ !CodeSecret(code_secret, 'short'), In(code_number(code_secret)) ]
+  --[ CodeLeaked(code_secret) ]->
+    [ Out(code_secret) ]
+
+// The new device announces its session with the code number and the tag; with a short code, with neither
+// ('short' and 'none' in their place).
 rule BootstrapAnnounce:
   let ekN = pk(skN)
-      n   = code_number(code_secret)
       b   = binder(code_secret, N, ekN, cN)
   in
-    [ !CodeNew(N, code_secret, fH, fG), !Ltk(N, ltkN), !Sess(N, skN, cN) ]
+    [ !CodeNew(N, code_secret, fH, fG, cnum, 'long'), !Ltk(N, ltkN), !Sess(N, skN, cN) ]
   --[ Use(skN), BootstrapAnnounce(N, ekN, code_secret), Attempted(code_secret) ]->
-    [ Out(<N, ekN, cN, n, b, sign(newdevice(fG, N, ekN, cN, n, b), ltkN)>) ]
+    [ Out(<N, ekN, cN, cnum, b, sign(newdevice(fG, N, ekN, cN, cnum, b), ltkN)>) ]
 
-// The host answers a new device whose tag is right; the bootstrapping code stays open. The answer carries
+rule BootstrapAnnounceShort:
+  let ekN = pk(skN)
+      b   = shorttag(code_secret, N, ekN, cN)
+  in
+    [ !CodeNew(N, code_secret, fH, fG, cnum, 'short'), !Ltk(N, ltkN), !Sess(N, skN, cN) ]
+  --[ Use(skN), BootstrapAnnounce(N, ekN, code_secret), Attempted(code_secret) ]->
+    [ Out(<N, ekN, cN, cnum, b, sign(newdevice(fG, N, ekN, cN, cnum, b), ltkN)>) ]
+
+// The host answers a new device whose tag is right; the bootstrapping code stays open. With a short code it
+// answers any new device that names no tag: the code secret in the key decides. The answer carries
 // the suite number and the group in the clear: a new device may not know them yet. A suite number is
 // a public value and a group is a public key with the number of its epoch and the hash of the next owner key.
 rule BootstrapAnswerHost:
   let ekH = pk(skH)
       O   = <pk(ok), $w, h(pk(nk))>
       s   = $s
-      n   = code_number(code_secret)
       b   = binder(code_secret, N, ekN, cN)
       to  = <N, ekN, aenc(~ss, ekN)>
   in
-    [ !CodeHost(H, skH, code_secret, fN, fG, O, s), !Ltk(H, ltkH), !Sess(H, skH, cH), In(<N, ekN, cN, n, b, sigN>), Fr(~ss) ]
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, 'long'), !Ltk(H, ltkH), !Sess(H, skH, cH), In(<N, ekN, cN, cnum, b, sigN>), Fr(~ss) ]
   --[ Acts(H, O), Use(skH), Open(code_secret),
-      EqNew(verify(sigN, newdevice(fG, N, ekN, cN, n, b), N), true),
+      EqNew(verify(sigN, newdevice(fG, N, ekN, cN, cnum, b), N), true),
       NameDevice(fN, N),
       Once(<'answer', 'bootstrap', skH, N, ekN, code_secret>), Other(H, N),
       Answered(H, ekH, N, ekN, ~ss),
       HostAnswered(H, N, ekN, code_secret) ]->
     [ !Made(H, skH, N, ekN, ~ss, bootstrap(code_secret), s, O),
-      Out(<H, ekH, cH, s, O, n, to, sign(bootstrapannouncement(s, O, H, ekH, cH, n, to), ltkH)>) ]
+      Out(<H, ekH, cH, s, O, cnum, to, sign(bootstrapannouncement(s, O, H, ekH, cH, cnum, to), ltkH)>) ]
+
+rule BootstrapAnswerHostShort:
+  let ekH = pk(skH)
+      O   = <pk(ok), $w, h(pk(nk))>
+      s   = $s
+      b   = shorttag(code_secret, N, ekN, cN)
+      to  = <N, ekN, aenc(~ss, ekN)>
+  in
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, 'short'), !Ltk(H, ltkH), !Sess(H, skH, cH), In(<N, ekN, cN, cnum, b, sigN>), Fr(~ss) ]
+  --[ Acts(H, O), Use(skH), Open(code_secret),
+      EqNew(verify(sigN, newdevice(fG, N, ekN, cN, cnum, b), N), true),
+      NameDevice(fN, N),
+      Once(<'answer', 'bootstrap', skH, N, ekN, code_secret>), Other(H, N),
+      Answered(H, ekH, N, ekN, ~ss),
+      HostAnswered(H, N, ekN, code_secret) ]->
+    [ !Made(H, skH, N, ekN, ~ss, bootstrap(code_secret), s, O),
+      Out(<H, ekH, cH, s, O, cnum, to, sign(bootstrapannouncement(s, O, H, ekH, cH, cnum, to), ltkH)>) ]
 
 // The new device takes the answer and answers it.
 rule BootstrapAnswerNew:
   let ekN  = pk(skN)
       O    = <pk(ok), $w, h(pk(nk))>
       s    = $s
-      n    = code_number(code_secret)
       toIn = <N, ekN, aenc(ssH, ekN)>
       to   = <H, ekH, aenc(~ss, ekH)>
   in
-    [ !CodeNew(N, code_secret, fH, fG), !Ltk(N, ltkN), !Sess(N, skN, cN), In(<H, ekH, cH, s, O, n, toIn, sigH>), Fr(~ss) ]
+    [ !CodeNew(N, code_secret, fH, fG, cnum, 'long'), !Ltk(N, ltkN), !Sess(N, skN, cN), In(<H, ekH, cH, s, O, cnum, toIn, sigH>), Fr(~ss) ]
   --[ Use(skN),
-      EqHost(verify(sigH, bootstrapannouncement(s, O, H, ekH, cH, n, toIn), H), true),
+      EqHost(verify(sigH, bootstrapannouncement(s, O, H, ekH, cH, cnum, toIn), H), true),
       NameHost(fH, H), NameGroup(fG, <s, O>),
       Once(<'answer', 'bootstrap', skN, H, ekH, code_secret>), Once(<'accept', 'bootstrap', skN, H, ekH, code_secret>), Other(N, H),
-      Answered(N, ekN, H, ekH, ~ss),
+      Answered(N, ekN, H, ekH, ~ss), BootstrapAnswered(N, ekN, H, ekH, code_secret),
       Accepted(N, ekN, H, ekH, ssH), Attempted(code_secret) ]->
     [ !Made(N, skN, H, ekH, ~ss, bootstrap(code_secret), s, O), !Got(N, skN, H, ekH, bootstrap(code_secret), ssH, cH),
-      Out(<N, ekN, cN, n, to, sign(bootstrapannouncement(s, O, N, ekN, cN, n, to), ltkN)>) ]
+      Out(<N, ekN, cN, cnum, to, sign(bootstrapannouncement(s, O, N, ekN, cN, cnum, to), ltkN)>) ]
+
+// With a short code the new device sends the key confirmation under its signature.
+rule BootstrapAnswerNewShort:
+  let ekN  = pk(skN)
+      O    = <pk(ok), $w, h(pk(nk))>
+      s    = $s
+      toIn = <N, ekN, aenc(ssH, ekN)>
+      to   = <H, ekH, aenc(~ss, ekH), confirmv(code_secret, H, ekH, N, ekN, ssH, ~ss)>
+  in
+    [ !CodeNew(N, code_secret, fH, fG, cnum, 'short'), !Ltk(N, ltkN), !Sess(N, skN, cN), In(<H, ekH, cH, s, O, cnum, toIn, sigH>), Fr(~ss) ]
+  --[ Use(skN),
+      EqHost(verify(sigH, bootstrapannouncement(s, O, H, ekH, cH, cnum, toIn), H), true),
+      NameHost(fH, H), NameGroup(fG, <s, O>),
+      Once(<'answer', 'bootstrap', skN, H, ekH, code_secret>), Once(<'accept', 'bootstrap', skN, H, ekH, code_secret>), Other(N, H),
+      Answered(N, ekN, H, ekH, ~ss), BootstrapAnswered(N, ekN, H, ekH, code_secret),
+      Accepted(N, ekN, H, ekH, ssH), Attempted(code_secret) ]->
+    [ !Made(N, skN, H, ekH, ~ss, bootstrap(code_secret), s, O), !Got(N, skN, H, ekH, bootstrap(code_secret), ssH, cH),
+      Out(<N, ekN, cN, cnum, to, sign(bootstrapannouncement(s, O, N, ekN, cN, cnum, to), ltkN)>) ]
 
 rule BootstrapAcceptHost:
   let ekH  = pk(skH)
-      n    = code_number(code_secret)
       toIn = <H, ekH, aenc(ssN, ekH)>
   in
-    [ !CodeHost(H, skH, code_secret, fN, fG, O, s), !Made(H, skH, N, ekN, mine, bootstrap(code_secret), s, O),
-      In(<N, ekN, cN, n, toIn, sigN>) ]
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, 'long'), !Made(H, skH, N, ekN, mine, bootstrap(code_secret), s, O),
+      In(<N, ekN, cN, cnum, toIn, sigN>) ]
   --[ Acts(H, O), Use(skH), Open(code_secret),
-      EqNewAgain(verify(sigN, bootstrapannouncement(s, O, N, ekN, cN, n, toIn), N), true),
+      EqNewAgain(verify(sigN, bootstrapannouncement(s, O, N, ekN, cN, cnum, toIn), N), true),
       Once(<'accept', 'bootstrap', skH, N, ekN, code_secret>), Other(H, N),
       Accepted(H, ekH, N, ekN, ssN) ]->
     [ !Got(H, skH, N, ekN, bootstrap(code_secret), ssN, cN) ]
+
+// With a short code the host takes the addressed announcement only with the right key confirmation. The variant
+// SHORT_CONFIRM_UNCHECKED takes any.
+#ifdef SHORT_CONFIRM_UNCHECKED
+rule BootstrapAcceptHostShort:
+  let ekH  = pk(skH)
+      toIn = <H, ekH, aenc(ssN, ekH), v>
+  in
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, 'short'), !Made(H, skH, N, ekN, mine, bootstrap(code_secret), s, O),
+      In(<N, ekN, cN, cnum, toIn, sigN>) ]
+  --[ Acts(H, O), Use(skH), Open(code_secret),
+      EqNewAgain(verify(sigN, bootstrapannouncement(s, O, N, ekN, cN, cnum, toIn), N), true),
+      Once(<'accept', 'bootstrap', skH, N, ekN, code_secret>), Other(H, N),
+      Accepted(H, ekH, N, ekN, ssN) ]->
+    [ !Got(H, skH, N, ekN, bootstrap(code_secret), ssN, cN) ]
+#else
+rule BootstrapAcceptHostShort:
+  let ekH  = pk(skH)
+      toIn = <H, ekH, aenc(ssN, ekH), confirmv(code_secret, H, ekH, N, ekN, mine, ssN)>
+  in
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, 'short'), !Made(H, skH, N, ekN, mine, bootstrap(code_secret), s, O),
+      In(<N, ekN, cN, cnum, toIn, sigN>) ]
+  --[ Acts(H, O), Use(skH), Open(code_secret),
+      EqNewAgain(verify(sigN, bootstrapannouncement(s, O, N, ekN, cN, cnum, toIn), N), true),
+      Once(<'accept', 'bootstrap', skH, N, ekN, code_secret>), Other(H, N),
+      Accepted(H, ekH, N, ekN, ssN) ]->
+    [ !Got(H, skH, N, ekN, bootstrap(code_secret), ssN, cN) ]
+#endif
 
 // The host shows it knows the secret and gives a line of a group state that names it as host.
 #ifdef BOOTSTRAP_NO_STATE
@@ -1623,7 +1870,7 @@ rule BootstrapGive:
       hdr = <H, ekH, N, ekN>
       k   = key(bootstrap(code_secret), s, O, mine, theirs, H, ekH, cH, N, ekN, cN)
   in
-    [ !CodeHost(H, skH, code_secret, fN, fG, O, s), !Sess(H, skH, cH),
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, kind), !Sess(H, skH, cH),
       !Made(H, skH, N, ekN, mine, bootstrap(code_secret), s, O), !Got(H, skH, N, ekN, bootstrap(code_secret), theirs, cN) ]
   --[ Acts(H, O), Use(skH), Open(code_secret), BootstrapGiven(H, ekH, N, ekN, code_secret, O) ]->
     [ Out(packet('bootstrap', hdr, 'nostate', k)) ]
@@ -1633,7 +1880,7 @@ rule BootstrapGive:
       hdr = <H, ekH, N, ekN>
       k   = key(bootstrap(code_secret), s, O, mine, theirs, H, ekH, cH, N, ekN, cN)
   in
-    [ !CodeHost(H, skH, code_secret, fN, fG, O, s), !Sess(H, skH, cH), !Line(H, O, e, H, D, <t, sig, nh>),
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, kind), !Sess(H, skH, cH), !Line(H, O, e, H, D, <t, sig, nh>),
       !Made(H, skH, N, ekN, mine, bootstrap(code_secret), s, O), !Got(H, skH, N, ekN, bootstrap(code_secret), theirs, cN) ]
   --[ Acts(H, O), Use(skH), Open(code_secret), BootstrapGiven(H, ekH, N, ekN, code_secret, O) ]->
     [ Out(packet('bootstrap', hdr, <e, D, nh, t, sig>, k)) ]
@@ -1649,7 +1896,7 @@ rule BootstrapTake:
       hdr2 = <N, ekN, H, ekH>
       kOut = key(bootstrap(code_secret), s, O, mine, theirs, N, ekN, cN, H, ekH, cH)
   in
-    [ !CodeNew(N, code_secret, fH, fG), !Sess(N, skN, cN),
+    [ !CodeNew(N, code_secret, fH, fG, cnum, kind), !Sess(N, skN, cN),
       !Made(N, skN, H, ekH, mine, bootstrap(code_secret), s, O), !Got(N, skN, H, ekH, bootstrap(code_secret), theirs, cH),
       In(packet('bootstrap', hdr, 'nostate', kIn)), Fr(~pname) ]
   --[ Acts(N, O), Use(skN), Binds(N, O), BootstrapTaken(N, ekN, H, ekH, code_secret, O),
@@ -1664,7 +1911,7 @@ rule BootstrapTake:
       hdr2 = <N, ekN, H, ekH>
       kOut = key(bootstrap(code_secret), s, O, mine, theirs, N, ekN, cN, H, ekH, cH)
   in
-    [ !CodeNew(N, code_secret, fH, fG), !Sess(N, skN, cN),
+    [ !CodeNew(N, code_secret, fH, fG, cnum, kind), !Sess(N, skN, cN),
       !Made(N, skN, H, ekH, mine, bootstrap(code_secret), s, O), !Got(N, skN, H, ekH, bootstrap(code_secret), theirs, cH),
       In(packet('bootstrap', hdr, <e, D, nh, t, sig>, kIn)), Fr(~pname) ]
   --[ Acts(N, O), Use(skN),
@@ -1680,7 +1927,7 @@ rule BootstrapDone:
       hdr2 = <N, ekN, H, ekH>
       kIn  = key(bootstrap(code_secret), s, O, theirs, mine, N, ekN, cN, H, ekH, cH)
   in
-    [ !CodeHost(H, skH, code_secret, fN, fG, O, s), !Sess(H, skH, cH),
+    [ !CodeHost(H, skH, code_secret, fN, fG, O, s, cnum, kind), !Sess(H, skH, cH),
       !Made(H, skH, N, ekN, mine, bootstrap(code_secret), s, O), !Got(H, skH, N, ekN, bootstrap(code_secret), theirs, cN),
       In(packet('bootstrapack', hdr2, proposedname, kIn)) ]
   --[ Acts(H, O), Use(skH), Open(code_secret), Closed(code_secret), Application(H, ekH, N, ekN, proposedname, code_secret, O) ]->
@@ -1691,15 +1938,17 @@ rule BootstrapDone:
 // The group owner's tool sends the host the messages of the group owner sealed to the host's session: here
 // they stand for a fresh secret, the display names of the members that the group states carry. The tool takes the
 // session key pair from the host's session announcement in the group and checks it with the device key of
-// the host line of a group state it approved. It holds that key as the device holds it: for the first host
-// of a group the key comes outside the bus, later from the admission request, and the key is true (`!Ltk`).
+// the host line of a group state it approved. The group owner may name any key as host (`ApproveRoot`), so
+// the tool seals to the key of any host line, of a device or not: a host that is not a device of the model
+// reads the request and answers it as it likes, as it does in the bus. So request_secret, admission_authentic
+// and admission_signed speak of a host that is a device.
 // Every request here also asks for admission requests and carries the group owner's signature over its
 // context. The tool keeps the context of the request for the response.
 rule ToolRequest:
   let O   = <pk(ok), w>
       enc = aenc(~z, ekH)
   in
-    [ !OwnerLtk(ok, s), !Tree(O, e, H, t), !Ltk(H, ltkH), In(<ekH, cH, sigH>), Fr(~z), Fr(~names) ]
+    [ !OwnerLtk(ok, s), !Tree(O, e, H, t), In(<ekH, cH, sigH>), Fr(~z), Fr(~names) ]
   --[ EqToolKey(verify(sigH, announcement(s, O, H, ekH, cH, 'any'), H), true),
       ToolSealed(O, H, ekH, ~names), ToolDrew(O, H, ekH, ~z) ]->
     [ !ToolWaits(O, s, H, ekH, ~z), !ToolNames(H, ~names),
@@ -2229,6 +2478,48 @@ lemma executable_setup: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
+// A member ends the pipe of its session with the session of another member and makes it again: it answers
+// again, the other answers, each takes the answer of the other, and a setup packet is sent and taken under the
+// new pipe. Every honest step of the run is named.
+lemma executable_pipe_again: exists-trace
+  "Ex O1 w1 e H ekH B ekB ssB ssB2 ssH e3 t q m #f1 #f2 #o1 #r1 #a #a2 #b #x #d #d2 #d3 #d4 #i #j.
+      Founded(B, <O1, w1>) @ f1 & Founded(H, <O1, w1>) @ f2 & not (B = H)
+    & Owner(O1) @ o1 & ApprovedRoot(<O1, w1>, e, H) @ r1
+    & Learned(B, <O1, w1>, e, H, H) @ a & Learned(H, <O1, w1>, e, H, B) @ a2
+    & Answered(B, ekB, H, ekH, ssB) @ b & PipeEnded(B, ekB, H, ekH) @ x & #b < #x
+    & Answered(B, ekB, H, ekH, ssB2) @ d & #x < #d
+    & Answered(H, ekH, B, ekB, ssH) @ d2
+    & Accepted(B, ekB, H, ekH, ssH) @ d3 & Accepted(H, ekH, B, ekB, ssB2) @ d4 & #x < #d3
+    & Sent(<O1, w1>, 'setup', <e3, H, ekH, B, ekB, t, q>, m) @ i
+    & Received(<O1, w1>, 'setup', <e3, H, ekH, B, ekB, t, q>, m) @ j
+    & UsePipe(H, ekH, B, ekB, ssH, ssB2) @ i & UsePipe(B, ekB, H, ekH, ssB2, ssH) @ j
+    & #d2 < #i & #d4 < #i & #d < #j & #d3 < #j
+    & (All v0 v1 v2 v3 v4 v5 #z. UsePipe(v0, v1, v2, v3, v4, v5) @ z ==> #z = #i | #z = #j)
+    & (All O3 k1 h1 m1 #z. Received(O3, k1, h1, m1) @ z ==> #z = #j)
+    & (All D G #z. Founded(D, G) @ z ==> #z = #f1 | #z = #f2)
+    & (All O1 O2 O3 #z #z2 #z3. Owner(O1) @ z & Owner(O2) @ z2 & Owner(O3) @ z3 ==> #z = #z2 | #z = #z3 | #z2 = #z3)
+    & (All G e1 H1 #z. ApprovedRoot(G, e1, H1) @ z ==> #z = #r1)
+    & (All v0 v1 v2 v3 v4 #z. Learned(v0, v1, v2, v3, v4) @ z ==> #z = #a | #z = #a2)
+    & (All v0 v1 v2 v3 v4 #z. Answered(v0, v1, v2, v3, v4) @ z ==> #z = #b | #z = #d | #z = #d2)
+    & (All v0 v1 v2 v3 v4 #z. Accepted(v0, v1, v2, v3, v4) @ z ==> #z = #d3 | #z = #d4)
+    & (All v0 v1 v2 v3 #z. PipeEnded(v0, v1, v2, v3) @ z ==> #z = #x)
+    & (All D ek #z. Start(D, ek) @ z ==> (D = B & ek = ekB) | (D = H & ek = ekH))
+    & (All D ek1 ek2 #z #z2. Start(D, ek1) @ z & Start(D, ek2) @ z2 ==> #z = #z2)
+    & not (Ex D #z. Captured(D) @ z)
+    & not (Ex D ek #z. CapturedSess(D, ek) @ z)
+    & not (Ex O #z. RevealOwner(O) @ z)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #z. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ z)
+    & (All O3 k1 h1 m1 #z. Sent(O3, k1, h1, m1) @ z ==> #z = #i)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #z. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ z)
+    & not (Ex t2 #z. AdvTree(t2) @ z)
+    & not (Ex z1 z2 z3 z4 #z. Moved(z1, z2, z3, z4) @ z)
+    & not (Ex z1 z2 z3 #z. ApprovedUpdate(z1, z2, z3) @ z)
+    & not (Ex A B c1 c2 #z. SentBack(A, B, c1, c2) @ z)
+    & not (Ex D c #z. Raised(D, c) @ z)
+    & not (Ex O H ekH n #z. ToolSealed(O, H, ekH, n) @ z)
+    & not (Ex H ekH O n #z. HostOpened(H, ekH, O, n) @ z)"
+
+
 // The host tells a session of a member that it cannot bring it to its epoch, and the member takes that. The
 // host has passed to the next epoch before it, the member has not. Every honest step of the run is named.
 lemma executable_unavailable: exists-trace
@@ -2481,17 +2772,19 @@ lemma closure_authentic [heuristic={signatures}]:
     | (Ex #r. RevealOwner(N) @ r & #r < #i)"
 #endif
 
-// A device takes the group closure only of a group it belongs to or reaches from its group through the
-// owner key update records: one it came into, or one it moved or passed to. Who
-// signed those records is move_by_owner and move_suite.
+// A device takes the group closure only of a group it was bound to or moved into, at some time: one it came
+// into, or one it moved or passed to by the owner key update records. Who signed those records is
+// move_by_owner and move_suite. That it takes the closure only of the epoch it holds now is a guard of the
+// state model (`pass_epoch` in `../bus/bus.pyv`).
 lemma closure_reached:
   "All A G e #i. LearnedClosure(A, G, e) @ i ==>
       (Ex #b. Binds(A, G) @ b & #b < #i)
     | (Ex G1 s #m. Moved(A, G1, G, s) @ m & #m < #i)"
 
-// A device holds itself removed only by a group state of its group that the group owner approved without
-// its key, unless the owner key is revealed. Whoever delivered it does not matter: a former host left out of
-// a group state that names another host is removed so too.
+// A device bound to the group holds itself removed only by a group state of its group that the group owner
+// approved without its key, unless the owner key is revealed. Whoever delivered it does not matter: a former
+// host left out of a group state that names another host is removed so too. That the device is a member and
+// that the group state is newer than the one it holds are the state model's (`take_state`).
 lemma removal_authentic:
   "All A O w e #i #o. Removed(A, <O, w>, e) @ i & Owner(O) @ o ==>
       (Ex #j. ApprovedAbsent(<O, w>, e, A) @ j & #j < #i)
@@ -2499,14 +2792,86 @@ lemma removal_authentic:
 
 // These two lemmas state the restrictions above, the comparison a device makes of the group a step names
 // with what it holds; each variant drops a restriction or a part of one, and the lemma then fails. A device
-// that moved to the next epoch takes no step in the group it left.
+// that moved to the next epoch takes no step in the group it left, and makes no exchange there with any device
+// but itself as host.
+#ifdef EXCHANGE_AFTER_MOVE
+// The variant states it for one run: a member passes to the next epoch and then answers the announcement of
+// the host of the group it left, every other step a case of the conclusion.
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma moved_acts_nothing:
+  "All A O1 w1 O2 w2 s e B ekA ekB ssA #f1 #f2 #o1 #o2 #u #r1 #p1 #l #i #j.
+      Moved(A, <O1, w1>, <O2, w2>, s) @ i & Exchange(A, <O1, w1>, B) @ j & not (A = B)
+    & Answered(A, ekA, B, ekB, ssA) @ j
+    & Founded(A, <O1, w1>) @ f1 & Founded(B, <O1, w1>) @ f2
+    & Owner(O1) @ o1 & Owner(O2) @ o2 & ApprovedUpdate(<O1, w1>, <O2, w2>, s) @ u
+    & ApprovedRoot(<O1, w1>, e, B) @ r1 & Approved(<O1, w1>, e, B, B) @ p1
+    & Learned(A, <O1, w1>, e, B, B) @ l ==>
+      #j < #i
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #l))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #j))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex O3 #x. Owner(O3) @ x & not (#x = #o1) & not (#x = #o2))
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1))
+    | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x & not (#x = #u))
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x & not (#x = #i))
+    | (Ex D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y & not (#x = #y))
+    | (Ex O3 k3 h3 m3 #x. Sent(O3, k3, h3, m3) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    | (Ex z1 z2 z3 #x. LearnedClosure(z1, z2, z3) @ x)
+    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex O3 #x. RevealOwner(O3) @ x)
+    | (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#else
 lemma moved_acts_nothing:
   "(All X G G2 s #i #j. Moved(X, G, G2, s) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
  & (All X G G2 s H #i #j. Moved(X, G, G2, s) @ i & Exchange(X, G, H) @ j & not (X = H) ==> #j < #i)"
+#endif
 
 // A device that has stopped takes no step after it: in the group whose closure it holds, from which the group
 // owner removed it, or for which the host told it that the update is unavailable; and in no group once it
 // holds evidence that its own key is copied, or has raised its boot count on an announcement of its own key.
+#ifdef UNAVAILABLE_ACTS
+// The variant states it for one run: a member takes the update unavailable packet from the host and then takes
+// a setup packet the host sent it, every other step a case of the conclusion.
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma stopped_acts_nothing:
+  "All O1 w1 e H ekH B ekB ssB ssH c e3 t q m #f1 #f2 #o1 #r1 #a #a2 #b #b2 #b3 #b4 #i #j #s #l.
+      StatePacketTaken(B, ekB, H, ekH, <O1, w1>, e, <'unavailable'>) @ j & Acts(B, <O1, w1>) @ l
+    & Sent(<O1, w1>, 'setup', <e3, H, ekH, B, ekB, t, q>, m) @ s
+    & Received(<O1, w1>, 'setup', <e3, H, ekH, B, ekB, t, q>, m) @ l
+    & Founded(B, <O1, w1>) @ f1 & Founded(H, <O1, w1>) @ f2 & Owner(O1) @ o1 & ApprovedRoot(<O1, w1>, e, H) @ r1
+    & Learned(B, <O1, w1>, e, H, H) @ a & Learned(H, <O1, w1>, e, H, B) @ a2
+    & Learn(B, H, ekH, c) @ b & Answered(B, ekB, H, ekH, ssB) @ b & Answered(H, ekH, B, ekB, ssH) @ b2
+    & Accepted(B, ekB, H, ekH, ssH) @ b3 & Accepted(H, ekH, B, ekB, ssB) @ b4
+    & StatePacketSent(H, ekH, B, ekB, <O1, w1>, e, <'unavailable'>) @ i ==>
+      #l < #j | #l = #j
+    | B = H
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #a) & not (#x = #a2))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #b) & not (#x = #b2))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #b3) & not (#x = #b4))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex O3 O4 #x #y. Owner(O3) @ x & Owner(O4) @ y & not (#x = #o1) & not (#y = #o1) & not (#x = #y))
+    | (Ex D ek #x. Start(D, ek) @ x & not (D = B & ek = ekB) & not (D = H & ek = ekH))
+    | (Ex D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y & not (#x = #y))
+    | (Ex O3 k3 h3 m3 #x. Sent(O3, k3, h3, m3) @ x & not (#x = #s))
+    | (Ex O3 k3 h3 m3 #x. Received(O3, k3, h3, m3) @ x & not (#x = #l))
+    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x & not (#x = #i))
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex O3 #x. RevealOwner(O3) @ x)
+    | (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#else
 lemma stopped_acts_nothing:
   "(All X G e #i #j. LearnedClosure(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i)
  & (All X G e #i #j. LearnedClosure(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)
@@ -2518,6 +2883,7 @@ lemma stopped_acts_nothing:
  & (All X ek1 ek2 c G #i #j. Evidence(X, X, ek1, ek2, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)
  & (All X c G #i #j. Raised(X, c) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)
  & (All X c G #i #j. Raised(X, c) @ i & ActsLeft(X, G) @ j ==> #j < #i)"
+#endif
 
 // Assumption 2, first part: an entry of a certified group state is taken under its number only as the
 // host of its group state signed it under that number, about the same member and saying the same. A
@@ -2787,8 +3153,10 @@ lemma no_self_exchange:
  & (All A ekA B ekB ss #i. Accepted(A, ekA, B, ekB, ss) @ i ==> not (A = B))"
 #endif
 
-// An announcement addressed to a session, with its secret, is the one its signer
-// made. This holds for the announcements of two members and for those of a bootstrapping exchange.
+// An announcement addressed to a session, with its secret, is the one its signer made: the two devices, the
+// two session key pairs and the secret agree. This holds for the announcements of two members and for those
+// of a bootstrapping exchange. The group is bound by the key of the packets (packet_authentic), and the boot
+// count of a session announced in a group by session_announced.
 // The variant ANNOUNCEMENT_OPEN_ADDRESSEE states it for one run: a device takes an announcement of a member
 // that answered it, every other step a case of the conclusion.
 #ifdef ANNOUNCEMENT_OPEN_ADDRESSEE
@@ -3154,15 +3522,104 @@ lemma state_packet_from_host:
       (Ex D #l. Learned(A, O, e, H, D) @ l & #l < #i)"
 #endif
 
-// A packet or a state packet is taken only under the exchange of two members: the receiver has learned the
-// session of the sender from an announcement in the group. A bootstrapping exchange teaches no session so
-// (`Learn` is only in `Answer`, `AnswerBack` and `Accept`), so under its key no packet and no state packet is taken;
-// the variant PACKET_ANY_EXCHANGE, whose packets are taken under the key of any exchange, breaks this lemma.
+// Axiom 2 of the goals: only members of a group exchange packets. A packet or a state packet is taken in a
+// group only from a device whose line in a group state of that group the receiver has learned: it answers
+// and takes the announcements of such a device only. A bootstrapping exchange teaches no line, so under its
+// key no packet and no state packet is taken. The variant PACKET_ANY_EXCHANGE takes packets under the key of
+// any exchange, PEER_UNCHECKED answers and takes the announcement of a device whose line it has not
+// learned; each breaks this lemma.
+#ifdef PEER_UNCHECKED
+// The variant states it for one run: a member that learned only its own line exchanges with another member,
+// every other step a case of the conclusion.
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma members_only:
+  "All O1 w1 e3 A ekA B ekB t q m e ssA ssB #i #o1 #f1 #f2 #r1 #a #a2 #b #b2 #b3 #b4 #s.
+      Received(<O1, w1>, 'setup', <e3, B, ekB, A, ekA, t, q>, m) @ i & Owner(O1) @ o1
+    & Founded(A, <O1, w1>) @ f1 & Founded(B, <O1, w1>) @ f2 & ApprovedRoot(<O1, w1>, e, A) @ r1
+    & Learned(A, <O1, w1>, e, A, A) @ a & Learned(B, <O1, w1>, e, A, A) @ a2
+    & Answered(B, ekB, A, ekA, ssB) @ b & Answered(A, ekA, B, ekB, ssA) @ b2
+    & Accepted(A, ekA, B, ekB, ssB) @ b3 & Accepted(B, ekB, A, ekA, ssA) @ b4
+    & Sent(<O1, w1>, 'setup', <e3, B, ekB, A, ekA, t, q>, m) @ s ==>
+      (Ex e2 H2 #l. Learned(A, <O1, w1>, e2, H2, B) @ l & #l < #i)
+    | A = B
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #a) & not (#x = #a2))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #b) & not (#x = #b2))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #b3) & not (#x = #b4))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex O3 O4 #x #y. Owner(O3) @ x & Owner(O4) @ y & not (#x = #o1) & not (#y = #o1) & not (#x = #y))
+    | (Ex O3 k3 h3 m3 #x. Sent(O3, k3, h3, m3) @ x & not (#x = #s))
+    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex D ek #x. Start(D, ek) @ x & not (D = A & ek = ekA) & not (D = B & ek = ekB))
+    | (Ex D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y & not (#x = #y))
+    | (Ex O3 #x. RevealOwner(O3) @ x)
+    | (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#else
 lemma members_only:
   "(All O kind e A ekA B ekB t q m #i. Received(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i ==>
-      (Ex c #j. Learn(B, A, ekA, c) @ j & #j < #i))
+      (Ex e2 H2 #l. Learned(B, O, e2, H2, A) @ l & #l < #i))
  & (All A ekA H ekH O e what #i. StatePacketTaken(A, ekA, H, ekH, O, e, what) @ i ==>
-      (Ex c #j. Learn(A, H, ekH, c) @ j & #j < #i))"
+      (Ex e2 H2 #l. Learned(A, O, e2, H2, H) @ l & #l < #i))"
+#endif
+
+// The pipe of two sessions ends with the erasure of its keys: a packet or a state packet taken after the
+// receiver ended its pipe with the session of the sender is taken under a pipe whose answer and taken answer
+// both come after that end, so under a new key and never under a key of the ended pipe. A pipe ends when the
+// state model says (`../bus/bus.pyv`, its assumption on the pipe end rests on this lemma). The lemma states the
+// restriction `PipeErased`; the variant PIPE_KEPT, which keeps the keys of an ended pipe, breaks it.
+#ifdef PIPE_KEPT
+// The variant states it for one run: two members exchange, the receiver ends its pipe and takes a packet,
+// every other step a case of the conclusion.
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma accepted_under_current_pipe:
+  "All O1 w1 e3 A ekA B ekB t q m e ssA ssB c #i #pe #o1 #f1 #f2 #r1 #a #a2 #b #b2 #b3 #b4 #s.
+      Received(<O1, w1>, 'setup', <e3, A, ekA, B, ekB, t, q>, m) @ i & PipeEnded(B, ekB, A, ekA) @ pe & #pe < #i
+    & Owner(O1) @ o1 & Founded(A, <O1, w1>) @ f1 & Founded(B, <O1, w1>) @ f2 & ApprovedRoot(<O1, w1>, e, A) @ r1
+    & Learned(B, <O1, w1>, e, A, A) @ a & Learned(A, <O1, w1>, e, A, B) @ a2
+    & Learn(B, A, ekA, c) @ b & Answered(B, ekB, A, ekA, ssB) @ b & Answered(A, ekA, B, ekB, ssA) @ b2
+    & Accepted(B, ekB, A, ekA, ssA) @ b3 & Accepted(A, ekA, B, ekB, ssB) @ b4
+    & Sent(<O1, w1>, 'setup', <e3, A, ekA, B, ekB, t, q>, m) @ s ==>
+      (Ex mine theirs #y #z. PipeAnswered(B, ekB, A, ekA, mine) @ y & PipeAccepted(B, ekB, A, ekA, theirs) @ z
+         & #pe < #y & #pe < #z & #y < #i & #z < #i)
+    | A = B
+    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #a) & not (#x = #a2))
+    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #b) & not (#x = #b2))
+    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #b3) & not (#x = #b4))
+    | (Ex D2 G2 #x. Founded(D2, G2) @ x & not (#x = #f1) & not (#x = #f2))
+    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
+    | (Ex O3 O4 #x #y. Owner(O3) @ x & Owner(O4) @ y & not (#x = #o1) & not (#y = #o1) & not (#x = #y))
+    | (Ex O3 k3 h3 m3 #x. Sent(O3, k3, h3, m3) @ x & not (#x = #s))
+    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
+    | (Ex D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y & not (#x = #y))
+    | (Ex O3 #x. RevealOwner(O3) @ x)
+    | (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
+    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
+    | (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x) | (Ex H2 ekH2 O2 n #x. HostOpened(H2, ekH2, O2, n) @ x)
+    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+#else
+lemma accepted_under_current_pipe:
+  "(All O kind e A ekA B ekB t q m #i #x. Received(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i
+      & PipeEnded(B, ekB, A, ekA) @ x & #x < #i ==>
+      (Ex mine theirs #y #z. PipeAnswered(B, ekB, A, ekA, mine) @ y & PipeAccepted(B, ekB, A, ekA, theirs) @ z
+         & #x < #y & #x < #z & #y < #i & #z < #i))
+ & (All A ekA H ekH O e what #i #x. StatePacketTaken(A, ekA, H, ekH, O, e, what) @ i
+      & PipeEnded(A, ekA, H, ekH) @ x & #x < #i ==>
+      (Ex mine theirs #y #z. PipeAnswered(A, ekA, H, ekH, mine) @ y & PipeAccepted(A, ekA, H, ekH, theirs) @ z
+         & #x < #y & #x < #z & #y < #i & #z < #i))"
+#endif
+
+// Goal 8: a capture gives no session that ended before it: a session ends with its volatile memory erased.
+// The lemma states the restriction `EndedSession`, which the exceptions of the lemmas on secrets rely on when
+// they name a captured session; the variant ENDED_CAPTURED, which drops it, breaks it.
+lemma ended_session_not_captured:
+  "All D sk #e #c. Ended(sk) @ e & CapturedSess(D, pk(sk)) @ c ==> #c < #e"
 
 // The code secret is not learned from the messages. The lemmas below use this one; the variant whose defect
 // falsifies it states it without `reuse`.
@@ -3176,19 +3633,41 @@ lemma code_secret [reuse]:
       (Ex #l. CodeLeaked(code_secret) @ l & #l < #k)"
 #endif
 
-// The host answers only a new device that made its announcement with the code secret.
+// The host answers only a new device that made its announcement with the code secret, for a long code: the tag
+// binds the announcement to the code. A short code sends no tag (format 8.6), so the host answers any new device
+// that announces with one, and the code secret in the key decides (bootstrapping_device, bootstrapping_host).
 lemma code_binder:
-  "All H N ekN code_secret #i. HostAnswered(H, N, ekN, code_secret) @ i ==>
+  "All H N ekN code_secret #i #c. HostAnswered(H, N, ekN, code_secret) @ i & CodeKind(code_secret, 'long') @ c ==>
       (Ex #j. BootstrapAnnounce(N, ekN, code_secret) @ j & #j < #i)
     | (Ex #l. CodeLeaked(code_secret) @ l & #l < #i)"
 
-// A short code is known to the adversary only as it is read or guessed in an attempt of the exchange. With
-// bootstrapping_device and bootstrapping_host, whose exception is a code known (CodeLeaked), it follows that the
-// new device takes no group with a short code, and the host files no application with it, from a side that does
-// not hold the code, unless the code was read or guessed: no lemma of its own states that.
-lemma short_code_guessed:
-  "All code_secret #c #l. CodeKind(code_secret, 'short') @ c & CodeLeaked(code_secret) @ l ==>
-      (Ex #g. CodeGuessed(code_secret) @ g & #g = #l) | (Ex #r. CodeRead(code_secret) @ r & #r = #l)"
+// A short code is known to the adversary only after it is read or guessed in an attempt of the exchange: no
+// value sent tests a guess offline (`OfflineTest`, `OfflineNumber`), and the key confirmation tests one guess in
+// an attempt only. With bootstrapping_device and
+// bootstrapping_host, whose exception is a code known (CodeLeaked), it follows that the new device takes no group
+// with a short code, and the host files no application with it, from a side that does not hold the code, unless
+// the code was read or guessed: no lemma of its own states that. The variant SHORT_CODE_TAGGED, which sends a
+// tag with a short code, breaks it.
+// The order of the search for the lemma after it: the step that gave the code out first, then the values an
+// offline test needs, then how a device came into its group.
+tactic: shortcode
+presort: S
+prio:
+  regex "last\("
+prio:
+  regex "CodeLeaked\("
+prio:
+  regex "!KU\( h\(<'binder'"
+prio:
+  regex "!KU\( code_number"
+prio:
+  regex "!KU\( ~code_secret"
+deprio:
+  regex "!Sess\(|!Ltk\(|!Bound\("
+
+lemma short_code_guessed [use_induction, heuristic={shortcode}]:
+  "All code_secret #c #k. CodeKind(code_secret, 'short') @ c & KU(code_secret) @ k ==>
+      (Ex #g. CodeGuessed(code_secret) @ g & #g < #k) | (Ex #r. CodeRead(code_secret) @ r & #r < #k)"
 
 // A guess is tested only while the window of the short code is open.
 lemma guess_in_window:
@@ -3277,12 +3756,14 @@ lemma bootstrapping_host_in_state [heuristic={states}]:
 
 // The host files an application only for a device that took the group of the host with the same
 // bootstrapping code and sent that proposed name.
-// The variant BOOTSTRAP_TAG_ONLY is searched in the default order of the prover.
+// The variant BOOTSTRAP_TAG_ONLY is searched in the default order of the prover, with a short code a case of
+// the conclusion: this form is weaker than the lemma.
 #ifdef BOOTSTRAP_TAG_ONLY
 lemma bootstrapping_host [hide_lemma=session_secret]:
   "All H ekH N ekN proposedname code_secret O #i. Application(H, ekH, N, ekN, proposedname, code_secret, O) @ i ==>
       (Ex #j. Applied(N, ekN, H, ekH, code_secret, O, proposedname) @ j & #j < #i)
-    | (Ex #l. CodeLeaked(code_secret) @ l & #l < #i)"
+    | (Ex #l. CodeLeaked(code_secret) @ l & #l < #i)
+    | (Ex c #x. CodeKind(c, 'short') @ x)"
 #else
 lemma bootstrapping_host [heuristic={bootstrapping}, hide_lemma=session_secret]:
   "All H ekH N ekN proposedname code_secret O #i. Application(H, ekH, N, ekN, proposedname, code_secret, O) @ i ==>
@@ -3291,11 +3772,54 @@ lemma bootstrapping_host [heuristic={bootstrapping}, hide_lemma=session_secret]:
 #endif
 
 // Even with the secret leaked, nobody is bootstrapped under the key of an uncaptured device unless
-// that device announced the session of the application for this bootstrapping code.
+// that device took part in the exchange of the application with this bootstrapping code: with a long code it
+// announced the session of the application for the code; a short code sends nothing of the code in the
+// announcement (format 8.6), so there the device itself answered the host in that session with the code, which
+// its key confirmation binds. The variant SHORT_CONFIRM_UNCHECKED is searched in the run that breaks the lemma:
+// the new device answers the host with one short code, the host runs another that the adversary has read, and
+// the session of the host is captured, so the adversary makes the key of the packets of that code.
+#ifdef SHORT_CONFIRM_UNCHECKED
+lemma bootstrapping_key_holder:
+  "All H ekH N ekN proposedname c1 c2 O #a #d #v1 #v2 #k1 #k2 #x #j1 #h2 #r2.
+      Application(H, ekH, N, ekN, proposedname, c2, O) @ a
+    & Device(N) @ d
+    & CodeIssued(c1, H, 'any', N, 'any', 'any', O) @ v1 & CodeKind(c1, 'short') @ k1
+    & CodeIssued(c2, H, 'any', N, 'any', 'any', O) @ v2 & CodeKind(c2, 'short') @ k2
+    & not (c1 = c2)
+    & CapturedSess(H, ekH) @ x
+    & (All D ek #y. CapturedSess(D, ek) @ y ==> D = H & ek = ekH)
+    & BootstrapAnswered(N, ekN, H, ekH, c1) @ j1
+    & HostAnswered(H, N, ekN, c2) @ h2
+    & CodeRead(c2) @ r2
+    & (All c #y. CodeLeaked(c) @ y ==> c = c2 & #y = #r2)
+    & (All c #y. CodeKind(c, 'long') @ y ==> F)
+    & not (Ex D #y. Captured(D) @ y)
+    & not (Ex G #f. Founded(N, G) @ f)
+    & (All D #y. Device(D) @ y ==> D = H | D = N)
+    & not (Ex t #y. AdvTree(t) @ y)
+    & not (Ex t D #y. KeyOut(t, D) @ y)
+    & not (Ex O2 #y. RevealOwner(O2) @ y)
+    & (All D ek1 ek2 #y #z. Start(D, ek1) @ y & Start(D, ek2) @ z ==> #y = #z)
+    & (All O1 O2 O3 #y #z #w. Owner(O1) @ y & Owner(O2) @ z & Owner(O3) @ w ==> #y = #z | #y = #w | #z = #w)
+    & (All i H1 f1 N1 g1 q1 P1 #y. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ y ==> #y = #v1 | #y = #v2)
+    & not (Ex A B ek c #y. Learn(A, B, ek, c) @ y)
+    & not (Ex z1 z2 z3 z4 #y. Moved(z1, z2, z3, z4) @ y)
+    & not (Ex z1 z2 z3 #y. ApprovedUpdate(z1, z2, z3) @ y)
+    & not (Ex A B e1 e2 #y. SentBack(A, B, e1, e2) @ y)
+    & not (Ex D c #y. Raised(D, c) @ y)
+    & not (Ex O3 H3 ekH3 n #y. ToolSealed(O3, H3, ekH3, n) @ y)
+    & not (Ex H3 ekH3 O3 n #y. HostOpened(H3, ekH3, O3, n) @ y)
+    ==>
+      (Ex #j. BootstrapAnnounce(N, ekN, c2) @ j & #j < #a)
+    | (Ex #j #k. CodeKind(c2, 'short') @ k & BootstrapAnswered(N, ekN, H, ekH, c2) @ j & #j < #a)
+    | (Ex #r. Captured(N) @ r & #r < #a)"
+#else
 lemma bootstrapping_key_holder:
   "All H ekH N ekN proposedname code_secret O #i #d. Application(H, ekH, N, ekN, proposedname, code_secret, O) @ i & Device(N) @ d ==>
       (Ex #j. BootstrapAnnounce(N, ekN, code_secret) @ j & #j < #i)
+    | (Ex #j #k. CodeKind(code_secret, 'short') @ k & BootstrapAnswered(N, ekN, H, ekH, code_secret) @ j & #j < #i)
     | (Ex #r. Captured(N) @ r & #r < #i)"
+#endif
 
 // The rule that closes a bootstrapping code: the host files one application for it. In the variant the
 // same application is filed twice.
@@ -3357,12 +3881,13 @@ lemma executable_tool_exchange: exists-trace
     & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
     & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
-// What the tool sends the host is hidden from the adversary unless the host's device key is captured, at
-// any time (the host keeps the display names), or that session of the host is captured or the owner key
-// revealed before the adversary knows it: the tool seals it to a session it checked with the host's device
-// key, and what the tool keeps of a request goes with the owner key.
+// What the tool sends a host that is a device is hidden from the adversary unless the host's device key is
+// captured, at any time (the host keeps the display names), or that session of the host is captured or the
+// owner key revealed before the adversary knows it: the tool seals it to a session it checked with the host's
+// device key, and what the tool keeps of a request goes with the owner key. A host line whose key is not a
+// device's is the adversary's, which reads what is sealed to it.
 lemma request_secret:
-  "All P w H ekH n #i #k. ToolSealed(<P, w>, H, ekH, n) @ i & KU(n) @ k ==>
+  "All P w H ekH n #i #k #d. ToolSealed(<P, w>, H, ekH, n) @ i & KU(n) @ k & Device(H) @ d ==>
       (Ex #c. Captured(H) @ c) | (Ex #c. CapturedSess(H, ekH) @ c & #c < #k) | (Ex #r. RevealOwner(P) @ r & #r < #k)"
 
 // The host answers only a request the group owner's tool made, unless the owner key is revealed: the
@@ -3395,31 +3920,31 @@ lemma response_secret [heuristic={response}]:
       (Ex #r. RevealOwner(O) @ r & #r < #k) | (Ex #c. CapturedSess(H, ekH) @ c & #c < #k) | (Ex #c. Captured(H) @ c)"
 #endif
 
-// The tool takes an admission request only as the host made it in its response to this very request: the same
+// The tool takes an admission request from a host that is a device only as the host made it in its response to this very request: the same
 // session of the host and the same encapsulated secret. A response cannot be moved to another request, since
 // it is sealed with a key exported from the context of its own (RFC 9458, 4.4). The exceptions: the host's
 // device key is captured and ekH is a session the host never drew; that session of the host is captured, which opens the requests sealed to it; or the
 // owner key is revealed, which the tool holds together with what it keeps of a request.
 lemma admission_authentic:
-  "All P w H ekH z a #i. ToolAdmitted(<P, w>, H, ekH, z, a) @ i ==>
+  "All P w H ekH z a #i #d. ToolAdmitted(<P, w>, H, ekH, z, a) @ i & Device(H) @ d ==>
       (Ex #j. HostResponded(H, ekH, <P, w>, a) @ j & RespondedTo(H, ekH, <P, w>, z) @ j & #j < #i)
     | ((Ex #c. Captured(H) @ c & #c < #i) & not (Ex #s. Start(H, ekH) @ s))
     | (Ex #c. CapturedSess(H, ekH) @ c & #c < #i)
     | (Ex #r. RevealOwner(P) @ r & #r < #i)"
 
-// An admission request the tool takes was made by the host in a response to the group owner, unless the host's
-// device key is captured: only the host signs an admission request.
+// An admission request the tool takes from a host that is a device was made by the host in a response to the
+// group owner, unless the host's device key is captured: only the host signs an admission request.
 lemma admission_signed:
-  "All O H ekH z a #i. ToolAdmitted(O, H, ekH, z, a) @ i ==>
+  "All O H ekH z a #i #d. ToolAdmitted(O, H, ekH, z, a) @ i & Device(H) @ d ==>
       (Ex ek #j. HostResponded(H, ek, O, a) @ j & #j < #i) | (Ex #c. Captured(H) @ c & #c < #i)"
 
 /* ------------------------------------------------------------------ exceptions */
 
 // Every exception a lemma above names can happen: a run for each, in a small world. A lemma with an
-// exception that no run reaches would say less than it seems to. One has no run: the capture of the host
-// in state_packet_secret. The host keeps the display names of its state packets in persistent memory, so
-// the lemma names its capture, at any time; no rule gives those names out on a capture (see the header),
-// so no step of the model reaches it. Each run is shown without a capture, of a device or of a session,
+// exception that no run reaches would say less than it seems to. Two have no run: the capture of the host,
+// at any time, in state_packet_secret and in proposed_name_secret. The host keeps the display names of its
+// state packets and the names new devices propose in persistent memory, so each lemma names its capture;
+// no rule gives those names out on a capture (see the header), so no step of the model reaches it. Each run is shown without a capture, of a device or of a session,
 // that its exception does not name, and with a capture before the step where the lemma says before.
 // A run with the two lines `not ... Moved`, `not ... ApprovedUpdate` is shown in one epoch: no device
 // moves, and no owner key update is approved. Its exception has nothing to do with an owner key update and is the same in every
@@ -3525,12 +4050,38 @@ lemma exception_closure_next_key: exists-trace
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
     & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
 
-// A member takes a group state of its group without its key, and the host that state names takes no step:
-// it holds itself removed, from whoever delivered the state.
+// A member that learned its line in a group state takes a later group state of its group without its key, and
+// the host that state names takes no step: it holds itself removed, from whoever delivered the state.
 lemma executable_removal_from_anyone: exists-trace
-  "Ex A O w e H #f #d #r #b #i.
+  "Ex A O w e e0 H H0 #f #d #r #r0 #p0 #l #b #i.
       Founded(A, <O, w>) @ f & Device(H) @ d & ApprovedRoot(<O, w>, e, H) @ r & ApprovedAbsent(<O, w>, e, A) @ b
+    & ApprovedRoot(<O, w>, e0, H0) @ r0 & Approved(<O, w>, e0, H0, A) @ p0
+    & Learned(A, <O, w>, e0, H0, A) @ l & #l < #i & not (e0 = e)
     & Removed(A, <O, w>, e) @ i & not (A = H)
+    & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r | #x = #r0)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l)
+    & not (Ex G #x. Acts(H, G) @ x) & not (Ex G #x. ActsLeft(H, G) @ x)
+    & not (Ex D #x. Captured(D) @ x)
+    & not (Ex O #x. RevealOwner(O) @ x)
+    & not (Ex t #x. AdvTree(t) @ x)
+    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
+    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
+    & not (Ex D1 ek #x. Start(D1, ek) @ x)
+    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
+    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
+    & not (Ex D c #x. Raised(D, c) @ x)
+    & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+
+// The host of a group state is removed by a later group state of its group that names another host and leaves
+// its key out, and that host takes no step: a former host holds itself removed as any member does.
+lemma executable_former_host_removed: exists-trace
+  "Ex A O w e e0 H #f #d #r #r0 #l #b #i.
+      Founded(A, <O, w>) @ f & Device(H) @ d & ApprovedRoot(<O, w>, e, H) @ r & ApprovedAbsent(<O, w>, e, A) @ b
+    & ApprovedRoot(<O, w>, e0, A) @ r0 & Learned(A, <O, w>, e0, A, A) @ l & #l < #i & not (e0 = e)
+    & Removed(A, <O, w>, e) @ i & not (A = H)
+    & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r | #x = #r0)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l)
     & not (Ex G #x. Acts(H, G) @ x) & not (Ex G #x. ActsLeft(H, G) @ x)
     & not (Ex D #x. Captured(D) @ x)
     & not (Ex O #x. RevealOwner(O) @ x)
@@ -3843,7 +4394,10 @@ lemma exception_packet_authentic_sender_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_packet_authentic_receiver_session: exists-trace
   "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
@@ -3868,7 +4422,10 @@ lemma exception_packet_authentic_receiver_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_packet_authentic_undrawn_session: exists-trace
   "Ex O kind e A ekA B ekB t q m e2 H ssA ssB c #i #d #l1 #a1 #a3.
@@ -3920,7 +4477,10 @@ lemma exception_packet_secret_sender_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_packet_secret_receiver_session: exists-trace
   "Ex O e A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
@@ -3945,7 +4505,10 @@ lemma exception_packet_secret_receiver_session: exists-trace
     & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
     & not (Ex D c #x. Raised(D, c) @ x)
     & not (Ex O H ekH n #x. ToolSealed(O, H, ekH, n) @ x)
-    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)"
+    & not (Ex H ekH O n #x. HostOpened(H, ekH, O, n) @ x)
+    & not (Ex t2 #x. AdvTree(t2) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
+    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
 
 lemma exception_packet_secret_undrawn_session: exists-trace
   "Ex O kind e A ekA B ekB t q m #i #k #d e2 H ssA ssB #l1 #a1 #a3.
@@ -4575,14 +5138,32 @@ lemma executable_raise: exists-trace
     & not (Ex O2 H2 ekH2 n #x. ToolSealed(O2, H2, ekH2, n) @ x)
     & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
-// The exceptions of the exchange with the group owner's tool, in one epoch, with no bootstrapping.
+// The exceptions of the exchange with the group owner's tool, in one epoch, with no bootstrapping. The host is a
+// device with a session the tool seals to; its device key is captured after the seal.
 lemma exception_request_device_key: exists-trace
-  "Ex O H ekH n #i #k #c. ToolSealed(O, H, ekH, n) @ i & K(n) @ k & Captured(H) @ c
+  "Ex O H ekH n #i #k #c #d. ToolSealed(O, H, ekH, n) @ i & K(n) @ k & Captured(H) @ c & #i < #c & Device(H) @ d
     & not (Ex P #x. RevealOwner(P) @ x)
     & (All D #x. Captured(D) @ x ==> D = H) & not (Ex D ek #x. CapturedSess(D, ek) @ x)
     & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)"
+    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
+    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
+    & (All D1 D2 #x #y. Device(D1) @ x & Device(D2) @ y ==> #x = #y)
+    & not (Ex t #x. AdvTree(t) @ x)
+    & (Ex e #f #r1 #s1. Founded(H, O) @ f & ApprovedRoot(O, e, H) @ r1 & Start(H, ekH) @ s1
+       & (All D2 G2 #x. Founded(D2, G2) @ x ==> #x = #f)
+       & (All G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x ==> #x = #r1)
+       & (All D2 ek2 #x. Start(D2, ek2) @ x ==> #x = #s1))
+    & not (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+    & (All O2 H2 ek2 n2 #x. ToolSealed(O2, H2, ek2, n2) @ x ==> #x = #i)
+    & not (Ex H2 ek2 O2 n2 #x. HostOpened(H2, ek2, O2, n2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)"
 
 lemma exception_request_session: exists-trace
   "Ex O H ekH n #i #k #c. ToolSealed(O, H, ekH, n) @ i & K(n) @ k & CapturedSess(H, ekH) @ c & #c < #k

@@ -255,6 +255,10 @@ rule = "End"
 elements = ["cpb_core_start_session", "cpb_core_handle_timeout", "cpb_core_init"]
 
 [[keys_rule]]
+rule = "EndPipe"
+elements = ["cpb_core_receive", "cpb_core_start_session", "cpb_core_handle_timeout"]
+
+[[keys_rule]]
 rule = "Answer"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_EVENT_PEER_SESSION_STARTED"]
 
@@ -311,19 +315,39 @@ rule = "IssueCode"
 elements = ["cpb_core_issue_bootstrapping_code", "cpb_core_accept_bootstrapping_code", "cpb_core_issue_device_bootstrapping_code"]
 
 [[keys_rule]]
+rule = "IssueShortCode"
+elements = ["cpb_core_issue_short_code", "cpb_core_enter_short_code", "CPB_RECORD_SHORT_CODE_REGISTRATION"]
+
+[[keys_rule]]
 rule = "BootstrapAnnounce"
 elements = ["cpb_core_start_bootstrapping", "CPB_DESTINATION_ALL_DEVICES"]
+
+[[keys_rule]]
+rule = "BootstrapAnnounceShort"
+elements = ["cpb_core_open_short_code_window", "cpb_core_poll_transmit", "CPB_RECORD_SHORT_CODE_FAILURES"]
 
 [[keys_rule]]
 rule = "BootstrapAnswerHost"
 elements = ["cpb_core_receive", "CPB_DESTINATION_REPLY"]
 
 [[keys_rule]]
+rule = "BootstrapAnswerHostShort"
+elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_REPLY"]
+
+[[keys_rule]]
 rule = "BootstrapAnswerNew"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[keys_rule]]
+rule = "BootstrapAnswerNewShort"
+elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
+
+[[keys_rule]]
 rule = "BootstrapAcceptHost"
+elements = ["cpb_core_receive"]
+
+[[keys_rule]]
+rule = "BootstrapAcceptHostShort"
 elements = ["cpb_core_receive"]
 
 [[keys_rule]]
@@ -412,7 +436,11 @@ reason = "The attacker guesses a short bootstrapping code; the core limits the a
 
 [[keys_rule_outside]]
 rule = "OfflineTest"
-reason = "A variant that shows what the format rules out: no message of a short code lets a guess be tested offline."
+reason = "The attacker tests guesses of a short code offline with a tag made from it; no message of a short code carries one (format 8.6)."
+
+[[keys_rule_outside]]
+rule = "OfflineNumber"
+reason = "The attacker tests guesses of a short code offline with a code number made from it; no message of a short code carries one (format 8.6)."
 
 [[keys_rule_outside]]
 rule = "CaptureNames"

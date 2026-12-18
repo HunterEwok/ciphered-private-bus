@@ -340,7 +340,7 @@ status = "text"
 section = "Axioms"
 phrase = "A device accepts a packet only if it belongs to its current pipe with the sender"
 status = "proven"
-properties = ["at_most_once", "this_session", "held_session", "peer_session", "receiver_session", "announced_first", "ended_session_setup", "ended_session_d", "packet_authentic"]
+properties = ["at_most_once", "this_session", "held_session", "peer_session", "receiver_session", "announced_first", "ended_session_setup", "ended_session_d", "packet_authentic", "accepted_under_current_pipe"]
 # ---------- 1. Interoperability
 
 [[sentence]]
@@ -613,7 +613,7 @@ properties = ["packet_secret", "session_secret"]
 section = "8. Limiting Damage"
 phrase = "Compromising a device does not expose sessions it ended before the"
 status = "proven"
-properties = ["ended_session_setup", "ended_session_d", "ended_session_state_packet", "ended_session_end", "ended_session_unused", "packet_secret"]
+properties = ["ended_session_setup", "ended_session_d", "ended_session_state_packet", "ended_session_end", "ended_session_unused", "packet_secret", "ended_session_not_captured"]
 
 [[sentence]]
 section = "8. Limiting Damage"

@@ -50,9 +50,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   one and announces a session under it, so it makes the evidence of its copied key itself; an old
   announcement of its own played again does nothing. In the model the session under the raised boot
   count is drawn as every session is, and the rule of the raise is the check that comes with it.
-- A device answers a session of a group member once, with an announcement addressed to it. It
-  answers an announcement addressed to nobody or to its own session; an announcement addressed to
-  another session is not taken. A device makes no exchange with itself. An exchange of two members
+- A device answers a session of a group member once for each pipe of the two sessions, with an
+  announcement addressed to it, and only a device whose line in a group state of the group it has
+  learned. It answers an announcement addressed to nobody or to its own session; an announcement
+  addressed to another session is not taken. A device makes no exchange with itself. A pipe ends with
+  the erasure of its keys and of both encapsulated secrets; a new pipe of the same two sessions has new
+  secrets, and nothing is taken under a key of an ended pipe. When a pipe ends is in `../bus/bus.pyv`. An exchange of two members
   and a bootstrapping exchange between the same two sessions are two exchanges, each with its own key.
 - The key of the packets from one session to another is derived from the two encapsulated secrets,
   a label of the exchange, the cipher suite, the group and what the two addressed announcements say:
@@ -113,15 +116,24 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   once it holds evidence that its own key is copied, or has raised its boot count on an announcement
   of its own key. Three steps are outside it: taking the closure, taking evidence, and the host that
   cannot bring a member of a group it left to its epoch saying so, which a stop forbids and a move
-  does not. The steps of a session exchange are forbidden by a move to every device but the host of
+  does not. Some steps name no group, since the device holds none for them: a start, the end of a
+  session or of a pipe, taking evidence, the window of a short code, and the first two steps of a new
+  device; `keys_acts.py` lists each with its reason and takes no other. The steps of a session exchange are forbidden by a move to every device but the host of
   the group state they read, so the host that moved, or took the group closure, still answers a
   member of a group it left; it announces no session there itself, which is narrower: the member
   announces and the host answers. A device that has stopped comes back to no group with the same key: it comes back only by
   bootstrapping, with a new device key. That a device which holds the closure moves to no other group,
   and that a former host stops being host, are in `../bus/bus.pyv`.
 - In a bootstrapping the new device announces its session with the code number and a
-  tag made from the code secret, and the host answers only a new device whose tag is right. The
-  two exchange addressed announcements, and the code secret is added to the key. The host
+  tag made from the code secret, and the host answers only a new device whose tag is right. A short
+  code is sent with neither: the host answers any new device, and the code secret in the key decides.
+  The announcement of a new device that runs a short code therefore does not say which code it runs.
+  For a long code the model shows that the device whose key the application names announced that
+  session for the code; for a short code, that this device itself answered the host in that session
+  with the code. With a short code the addressed announcement of the new device carries, under its
+  signature, a key confirmation made from the code secret and the exchange, which the host checks
+  (confirmV of SPAKE2+, format 8.6): it binds the answer of the device to the code, and a variant whose
+  host does not check it breaks that lemma. The two exchange addressed announcements, and the code secret is added to the key. The host
   gives a line of a group state that names it as host; the new device takes the group only when the
   owner's signature on the root and the proof of that line are right, proposes its display name,
   which only the host reads, and the bootstrapping code is closed. A bootstrapping code may name the key of the new device, the key of
@@ -132,9 +144,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   is mixed into the keys of the bootstrapping, so a recorded run tests no guess: the adversary tests
   one guess in each run it takes part in (the query TestPwd of password-based key exchange: Canetti,
   Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). Neither exchange itself is in the model: a short
-  code runs through the exchange of a long one, and one rule stands for the one guess of each attempt;
+  code runs through the exchange of a long one, with the key confirmation of the new device added, and
+  one rule stands for the one guess of each attempt;
   every such guess is right. An attempt is the answer of the new device, and none is made after the
-  window of the code closes.
+  window of the code closes. A value made from a short code and sent, a tag or a code number, would let
+  the adversary test every guess offline; the model gives the code to an adversary that holds one, and
+  a lemma shows that none is sent.
 - A removal. A device whose key a later group state of its group leaves out takes, from anybody, the
   state signed by the group owner and the proof that its key is absent from it; it then takes no step
   in that group. The host of that state is never absent from it. In the format the
@@ -150,8 +165,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 - The group owner's tool sends the host the messages of the group owner sealed to a session of the
   host (HPKE in base mode, RFC 9180, 5.1.1, in the manner of Oblivious HTTP, RFC 9458, 4.3 and 4.4).
   It takes the session key pair from the host's session announcement in the group and checks it
-  with the device key of the host line; the key of the first host of a group reaches the tool
-  outside the bus. A request carries an authorization, the group owner's signature over the group,
+  with the device key of the host line. The group owner may name any key as host, so the tool seals to
+  any host line. What it seals is secret, and the admission requests it takes are the host's, when
+  the host is a device: a host key that is not a device's is the adversary's. A request carries an authorization, the group owner's signature over the group,
   the host, its session and the encapsulation; the host opens a request only with its own line as
   host of a group state of that group, and answers only such a request with the
   admission requests it holds, each signed with its device key and sealed with a key exported from
@@ -166,7 +182,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 `ALL PASS`.
 
 1. **Well-formedness.** The model and every variant pass the checks of the prover. The check of
-   what a rule can derive from its premises is made on the model and names only the five rules that
+   what a rule can derive from its premises is made on the model and names only the seven rules that
    the header states: those that take a key out of a message by its form; a check that runs out of
    time is a failure. Every step of a device
    names the group it acts in, as its premises say (`keys_acts.py`): the rules on a device that holds
@@ -177,11 +193,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    `#else` and `#endif`. The sources the prover computes for the model take every message
    apart completely: a message left half taken apart makes every search that meets it grow without
    end, so the checks do not start then.
-2. **Lemmas.** Every lemma is verified. Seventeen of them are runs the prover must build: a
+2. **Lemmas.** Every lemma is verified. Nineteen of them are runs the prover must build: a
    bootstrapping that ends with the application of the new device, by a long code and by a short
    code that nobody guessed; two members that learn a group
    state, exchange announcements, pass a data packet and take a message of the host with an entry of
-   a group state certificate; a setup packet between two members; a host that moves to the next epoch
+   a group state certificate; a setup packet between two members, also after one of them ended
+   their pipe and made it again; a host that moves to the next epoch
    and then tells a member of the epoch it left that it cannot bring it to its epoch, once also
    after it took the group closure of the next epoch, over an exchange made after it; a host and a
    member that both move to the next epoch by the owner key update record, the member also taking its
@@ -193,9 +210,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    member of the next epoch learns; a session that ends; a request of the group owner's tool that
    the host answers with an admission request the tool takes; a device whose key is copied that
    takes the adversary's announcement sent back by a member, raises its boot count, and whose evidence
-   a device that is not captured takes; and a member that takes a group state of its group, once one
-   that leaves it out and once one that names another host, while that host takes no step at all: what
-   the group owner signs needs nobody to deliver it. Five are used by other lemmas: the secret
+   a device that is not captured takes; and a member that learned its line takes a later group state of
+   its group, once one that leaves it out and once one that names another host, while that host takes no
+   step at all: what the group owner signs needs nobody to deliver it; a former host is removed so too. Five are used by other lemmas: the secret
    encapsulated to a session stays with its two sessions, the code secret stays with its holders, a
    session of an uncaptured device is announced only by that device, the host answers only a request
    the group owner's tool made, and a device moves to the next epoch only by a record the next owner
@@ -203,9 +220,10 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    A lemma that states a property names its exceptions, such as a session captured while it ran.
    For every exception there is a run the prover must build (`exception_...`), in a small world
    stated in the lemma, with no capture the exception does not name: an exception no run reaches
-   would make the lemma say less than it seems to. One exception has no run: the capture of the host
-   in the lemma on the display names of a certificate packet. The host keeps those names in persistent
-   memory, so the lemma names its capture at any time, and no rule of the model gives them out.
+   would make the lemma say less than it seems to. Two exceptions have no run: the capture of the host
+   in the lemma on the display names of a certificate packet and in the lemma on the name a new device
+   proposes. The host keeps those names in persistent memory, so each lemma names its capture at any
+   time, and no rule of the model gives them out.
    A run whose exception has nothing to do with an owner key update may be shown in one epoch; the
    lemma then says so.
 3. **Variants.** The header of `keys.spthy` lists variants of the model with one defect each and
@@ -230,6 +248,15 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    announcement is the second line for that lemma, and is needed for another: without it the host
    and the new device do not agree on the announcements of the exchange, which a variant in the list
    of 3 shows.
+
+The search for a run, of a lemma that is a run to be built and of the counterexample of a variant,
+goes without the end of a pipe unless the check is about the pipe: `NO_PIPE_END` leaves out the rule
+`EndPipe`, the only rule that ends a pipe, with the restriction that then binds nothing and the cases
+of one answer per pipe that follow an end. That is the model without its runs that end a pipe: a run
+found so is a run of the model, and a variant that needs the end of a pipe for its counterexample
+fails its check. A lemma that holds in all runs, a variant that keeps a lemma and a lemma that names
+the end of a pipe are never checked so; `check_keys.sh` checks the three places of the flag and prints
+the hash of the model with the flag off, and each line of its output says when a check was searched so.
 
 `JOBS` sets how many checks run at the same time, `CORES` the cores of one prover and `MEM` its
 largest heap; none changes an answer. A check that ends with no answer under `MEM` is asked again

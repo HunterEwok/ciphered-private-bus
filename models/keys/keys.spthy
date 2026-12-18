@@ -21,7 +21,8 @@
  *    takes a boot count that it has never used before.
  * Messages.
  *  - Every signed message begins with a label, the suite number, the group and the key of the
- *    signer. The label stands for the label and the version of the format. The first announcement
+ *    signer; the group closure, signed with the next owner key, has only the hash of that key, as the
+ *    group holds it. The label stands for the label and the version of the format. The first announcement
  *    of a new device, which may not know the suite number and the group yet, has in their place
  *    what its bootstrapping code names of them; they are not sent, the host holds the same
  *    bootstrapping code
@@ -291,7 +292,9 @@
  *    `RevealOwner` gives the owner key; the tool of the group owner holds it, and what the tool keeps of
  *    a request is given with it. `LeakCodeSecret` gives a code secret, read from its
  *    carrier or from the memory of a captured device. `GuessCode` gives a short code, one guess in
- *    each attempt of the exchange, while its window is open (`CloseWindow`).
+ *    each attempt of the exchange, while its window is open (`CloseWindow`). After the window closes,
+ *    a new device that ended its exchange before it may still take the bootstrapping packet (wider:
+ *    the format does not allow it).
  *
  * The assumptions of the goals (docs/spec/goals.md, Attacker and Assumptions) and where each stands here:
  *  the attacker              - the network adversary of the prover, with `Capture`, `CaptureSession`,
@@ -301,10 +304,11 @@
  *  2 (cipher suite)          - perfect primitives;
  *  3 (keys kept secret)      - a key is known to the adversary only by a capture rule;
  *  4 (persistent memory)     - a boot count is never used twice (`Once`);
- *  5, 6, 7 (what is stored)  - in the state model (`../bus/bus.pyv`), except three parts of 5 that neither
+ *  5, 6, 7 (what is stored)  - in the state model (`../bus/bus.pyv`), except two parts of 5 that neither
  *                              model has: that the host keeps the admission requests across a restart,
- *                              that it keeps the Group of every earlier epoch, and that a new device keeps
- *                              its count of failed attempts;
+ *                              and that it keeps the Group of every earlier epoch; the count of failed
+ *                              attempts of a new device is a rule of the device in the format (8.6),
+ *                              and here one step closes the window of a short code (`CloseWindow`);
  *  8 (bootstrapping code)    - the code secret is known only by `LeakCodeSecret`, or a short code by
  *                              `GuessCode`, the exception of the lemmas of the bootstrapping; a value
  *                              sent with a short code would give an offline test of a guess
@@ -1712,7 +1716,8 @@ rule GuessCode:
 
 // The window of a short code closes: by its time or by the limit of failed attempts. After that the new
 // device makes no attempt with the code, nor does a guess (the variant goes on); the host side goes on
-// here (wider).
+// here, and a new device that ended its exchange before the window closed may still take the
+// bootstrapping packet after it, which the format does not allow (both wider).
 rule CloseWindow:
     [ !CodeSecret(code_secret, 'short') ]
   --[ WindowClosed(code_secret) ]->
@@ -3778,6 +3783,7 @@ lemma bootstrapping_host [heuristic={bootstrapping}, hide_lemma=session_secret]:
 // its key confirmation binds. The variant SHORT_CONFIRM_UNCHECKED is searched in the run that breaks the lemma:
 // the new device answers the host with one short code, the host runs another that the adversary has read, and
 // the session of the host is captured, so the adversary makes the key of the packets of that code.
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 #ifdef SHORT_CONFIRM_UNCHECKED
 lemma bootstrapping_key_holder:
   "All H ekH N ekN proposedname c1 c2 O #a #d #v1 #v2 #k1 #k2 #x #j1 #h2 #r2.

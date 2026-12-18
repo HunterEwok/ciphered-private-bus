@@ -30,7 +30,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   owner signs from anybody who brings it: a group state with its line, the owner key update record,
   the group closure, and a group state with the proof that its key is absent; no host signs any of
   it.
-- Every signed message begins with a label, the cipher suite, the group and the key of the signer.
+- Every signed message begins with a label, the cipher suite, the group and the key of the signer;
+  the group closure, signed with the next owner key, has only the hash of that key, as the group holds it.
   The first announcement of a new device has, in place of the cipher suite and the group, what its
   bootstrapping code names of them.
 - A session announcement is signed with the persistent key. It carries the public half of its session key pair, the
@@ -106,8 +107,8 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   update records from its own epoch, which anybody may deliver. It passes the epochs by the chain as
   above, each record checked against the hash the group before it holds, and takes the group
   state signed by the owner key of the last of them. A device that passes an epoch belongs to its
-  group also before it takes the closure or a group state there, which is more than the bus allows;
-  the order is left to `../bus/bus.pyv`.
+  group also before it takes the closure or a group state there, as the format allows; the order of
+  these steps is checked in `../bus/bus.pyv`.
 - Every step a device takes as a member or as the host of a group names that group, and which group
   it names follows from what the step reads; `keys_acts.py` checks every rule against that. A device
   that moved from a group to the next epoch takes no step in the group it left. A device that has
@@ -146,10 +147,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). Neither exchange itself is in the model: a short
   code runs through the exchange of a long one, with the key confirmation of the new device added, and
   one rule stands for the one guess of each attempt;
-  every such guess is right. An attempt is the answer of the new device, and none is made after the
-  window of the code closes. A value made from a short code and sent, a tag or a code number, would let
-  the adversary test every guess offline; the model gives the code to an adversary that holds one, and
-  a lemma shows that none is sent.
+  every such guess is right. An attempt is each announcement and each answer of the new device, and
+  each guess; none is made after the window of the code closes. The host is not stopped there, and a
+  new device that ended its exchange before the window closed may still take the bootstrapping packet
+  after it, which the format does not allow: both are wider than the format. A value made from a
+  short code and sent, a tag or a code number, would let the adversary test every guess offline;
+  the model gives the code to an adversary that holds one, and a lemma shows that none is sent.
 - A removal. A device whose key a later group state of its group leaves out takes, from anybody, the
   state signed by the group owner and the proof that its key is absent from it; it then takes no step
   in that group. The host of that state is never absent from it. In the format the
@@ -206,7 +209,7 @@ whether a suite of real algorithms meets that idealisation is outside the model.
    a device that missed an owner key update and takes the closure of the next epoch; a device of an
    earlier epoch that takes a group state of the next epoch with the owner key update record, brought
    by anybody; a host that
-   moves through three epochs with three owner keys; a session a host starts after a move and a
+   moves its group through three epochs with three owner keys; a session a host starts after a move and a
    member of the next epoch learns; a session that ends; a request of the group owner's tool that
    the host answers with an admission request the tool takes; a device whose key is copied that
    takes the adversary's announcement sent back by a member, raises its boot count, and whose evidence

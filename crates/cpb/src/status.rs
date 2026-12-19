@@ -238,6 +238,49 @@ impl Status {
         }
     }
 
+    /// The name of the status in the header, for the description of a log record in debug mode
+    /// (`api.md` 9.3).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ok => "CPB_STATUS_OK",
+            Self::Empty => "CPB_STATUS_EMPTY",
+            Self::Discarded => "CPB_STATUS_DISCARDED",
+            Self::InvalidArgument => "CPB_STATUS_INVALID_ARGUMENT",
+            Self::BufferTooSmall => "CPB_STATUS_BUFFER_TOO_SMALL",
+            Self::MemoryTooSmall => "CPB_STATUS_MEMORY_TOO_SMALL",
+            Self::MisalignedMemory => "CPB_STATUS_MISALIGNED_MEMORY",
+            Self::UnsupportedCipherSuite => "CPB_STATUS_UNSUPPORTED_CIPHER_SUITE",
+            Self::NeedsEntropy => "CPB_STATUS_NEEDS_ENTROPY",
+            Self::WrongState => "CPB_STATUS_WRONG_STATE",
+            Self::NotPermitted => "CPB_STATUS_NOT_PERMITTED",
+            Self::Suspended => "CPB_STATUS_SUSPENDED",
+            Self::NotReady => "CPB_STATUS_NOT_READY",
+            Self::NoPeerSession => "CPB_STATUS_NO_PEER_SESSION",
+            Self::TransferLimit => "CPB_STATUS_TRANSFER_LIMIT",
+            Self::UnknownTransfer => "CPB_STATUS_UNKNOWN_TRANSFER",
+            Self::NumberExhausted => "CPB_STATUS_NUMBER_EXHAUSTED",
+            Self::Capacity => "CPB_STATUS_CAPACITY",
+            Self::Stopped => "CPB_STATUS_STOPPED",
+            Self::NotHost => "CPB_STATUS_NOT_HOST",
+            Self::StorageFailed => "CPB_STATUS_STORAGE_FAILED",
+            Self::InvalidRecord => "CPB_STATUS_INVALID_RECORD",
+            Self::Internal => "CPB_STATUS_INTERNAL",
+            Self::NotBuilt => "CPB_STATUS_NOT_BUILT",
+            Self::SignatureCancelled => "CPB_STATUS_SIGNATURE_CANCELLED",
+            Self::HostMayLackMemory => "CPB_STATUS_HOST_MAY_LACK_MEMORY",
+            Self::NotInSuite => "CPB_STATUS_NOT_IN_SUITE",
+            Self::RecordTooNew => "CPB_STATUS_RECORD_TOO_NEW",
+            Self::PeerKeyRevoked => "CPB_STATUS_PEER_KEY_REVOKED",
+            Self::PeerKeyCopied => "CPB_STATUS_PEER_KEY_COPIED",
+            Self::ShortCodeWindowClosed => "CPB_STATUS_SHORT_CODE_WINDOW_CLOSED",
+            Self::KeyNotErased => "CPB_STATUS_KEY_NOT_ERASED",
+            Self::GroupClosed => "CPB_STATUS_GROUP_CLOSED",
+            Self::SeedNotStored => "CPB_STATUS_SEED_NOT_STORED",
+            Self::Blocked => "CPB_STATUS_BLOCKED",
+        }
+    }
+
     /// A short polite English message for people (`cpb_status_text`, `api.md` 9.1).
     #[must_use]
     pub const fn text(self) -> &'static core::ffi::CStr {

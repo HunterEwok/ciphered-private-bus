@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The records the core asks the application to write, and their confirmation (`api.md` 5.2).
+//!
+//! A record waits in the table until the application has polled all its parts and confirmed it.
+//! The core lends one record at a time, in the order it queued them; the bytes of a record are
+//! written from what the core holds when its first part is polled, and stay in the core until its
+//! last part.
+
+use crate::status::Status;
+
+/// What a queued record holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreContent {
+    /// `CPB_RECORD_DEVICE_KEY`, from the device key the core holds.
+    DeviceKey,
+    /// `CPB_RECORD_BOOT_COUNT_AND_SEED` with this boot count and the working state of the
+    /// persistent generator, after the seed of this startup numbered `seed_number`, the latest
+    /// made when the record was written.
+    BootCountAndSeed {
+        /// The boot count.
+        boot_count: u32,
+        /// The seed of this startup whose state the record holds; 0 until its first part is
+        /// polled.
+        seed_number: u32,
+    },
+}
+
+/// Where a record is in its life.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SlotState {
+    /// No record.
+    #[default]
+    Free,
+    /// Queued, no part polled yet.
+    Queued,
+    /// Its parts are being polled.
+    Lending,
+    /// Every part polled; it waits for the confirmation.
+    Written,
+}
+
+/// One entry of the table of records.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StoreSlot {
+    state: SlotState,
+    store_id: u32,
+    order: u64,
+    content: Option<StoreContent>,
+}
+
+/// The record being lent: its slot, its length, and the offset of its next part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lending {
+    /// The slot.
+    pub slot: usize,
+    /// The length of the whole record.
+    pub length: usize,
+    /// The offset of the next part.
+    pub offset: usize,
+}
+
+/// The queue of records over its table.
+#[derive(Debug, Default)]
+pub struct StoreQueue {
+    last_store_id: u32,
+    next_order: u64,
+    lending: Option<Lending>,
+}
+
+impl StoreQueue {
+    /// Whether the table has room for `count` more records.
+    #[must_use]
+    pub fn has_room(&self, table: &[StoreSlot], count: usize) -> bool {
+        table.iter().filter(|slot| slot.state == SlotState::Free).count() >= count
+    }
+
+    /// Queues a record and returns its `store_id`.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_CAPACITY` if the table is full; `CPB_STATUS_NUMBER_EXHAUSTED` once every
+    /// `store_id` has been given.
+    pub fn queue(&mut self, table: &mut [StoreSlot], content: StoreContent) -> Result<u32, Status> {
+        let slot = table.iter_mut().find(|slot| slot.state == SlotState::Free).ok_or(Status::Capacity)?;
+        let store_id = self.last_store_id.checked_add(1).ok_or(Status::NumberExhausted)?;
+        let order = self.next_order;
+        self.next_order = order.checked_add(1).ok_or(Status::NumberExhausted)?;
+        *slot = StoreSlot { state: SlotState::Queued, store_id, order, content: Some(content) };
+        self.last_store_id = store_id;
+        Ok(store_id)
+    }
+
+    /// The record being lent, if its parts are being polled.
+    #[must_use]
+    pub const fn lending(&self) -> Option<Lending> {
+        self.lending
+    }
+
+    /// The queued record to lend next, the oldest: its slot and what it holds.
+    #[must_use]
+    pub fn next_queued(&self, table: &[StoreSlot]) -> Option<(usize, StoreContent)> {
+        table
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.state == SlotState::Queued)
+            .min_by_key(|(_, slot)| slot.order)
+            .and_then(|(index, slot)| Some((index, slot.content?)))
+    }
+
+    /// Begins lending the record of `slot`, of `length` bytes, which now holds `content`.
+    pub fn begin(&mut self, table: &mut [StoreSlot], slot: usize, length: usize, content: StoreContent) {
+        if let Some(entry) = table.get_mut(slot) {
+            entry.state = SlotState::Lending;
+            entry.content = Some(content);
+            self.lending = Some(Lending { slot, length, offset: 0 });
+        }
+    }
+
+    /// The `store_id` and content of the record of `slot`.
+    #[must_use]
+    pub fn entry(&self, table: &[StoreSlot], slot: usize) -> Option<(u32, StoreContent)> {
+        let entry = table.get(slot)?;
+        Some((entry.store_id, entry.content?))
+    }
+
+    /// Moves the offset of the record being lent past a part of `length` bytes; after its last
+    /// part, the record waits for its confirmation.
+    pub fn advance(&mut self, table: &mut [StoreSlot], length: usize) {
+        let Some(mut lending) = self.lending else {
+            return;
+        };
+        lending.offset = lending.offset.saturating_add(length).min(lending.length);
+        if lending.offset == lending.length {
+            if let Some(entry) = table.get_mut(lending.slot) {
+                entry.state = SlotState::Written;
+            }
+            self.lending = None;
+        } else {
+            self.lending = Some(lending);
+        }
+    }
+
+    /// Takes the confirmation of the record `store_id`, which must have been polled whole, and
+    /// frees its slot.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` if no record with that `store_id` waits for a confirmation.
+    pub fn confirm(&mut self, table: &mut [StoreSlot], store_id: u32) -> Result<StoreContent, Status> {
+        let slot = table
+            .iter_mut()
+            .find(|slot| slot.state == SlotState::Written && slot.store_id == store_id)
+            .ok_or(Status::InvalidArgument)?;
+        let content = slot.content.ok_or(Status::InvalidArgument)?;
+        *slot = StoreSlot::default();
+        Ok(content)
+    }
+
+    /// Whether a record that holds the device key waits to be written or confirmed.
+    #[must_use]
+    pub fn holds(&self, table: &[StoreSlot], wanted: fn(&StoreContent) -> bool) -> bool {
+        table.iter().any(|slot| slot.state != SlotState::Free && slot.content.as_ref().is_some_and(wanted))
+    }
+}

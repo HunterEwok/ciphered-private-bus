@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The configuration of a core and the memory it needs (`api.md` 2.2 and 10).
+//!
+//! The memory depends only on the configuration: the cipher suites and the limits. It holds the
+//! object of the core, then its tables one after another, each at the alignment of its entries:
+//!
+//! | Table | Entries | Entry |
+//! | --- | --- | --- |
+//! | records to store | `max_queued_outputs` | [`StoreSlot`] |
+//! | events | `max_queued_outputs` | [`EventSlot`] |
+//! | log records | `max_log_records` | [`LogRecord`] |
+//! | bytes | the sum of the areas of [`ByteAreas`] | `u8` |
+//!
+//! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
+
+use super::events::EventSlot;
+use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
+use super::log::LogRecord;
+use super::names::KeyLocation;
+use super::records;
+use super::store::StoreSlot;
+use crate::codec::{CipherSuite, REGISTERED_SUITES};
+use crate::crypto::{Signer, suite_crypto};
+use crate::status::Status;
+
+/// `cpb_core_limits`: how much a core holds (`api.md` 10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Devices whose sessions the core holds at once: those a permission links it with, and the
+    /// host.
+    pub max_peers: u32,
+    /// Transfers open at once, sent and received together.
+    pub max_open_transfers: u32,
+    /// Outgoing data packets the core holds before the application polls them.
+    pub max_queued_packets: u32,
+    /// Packet numbers per received transfer the core remembers above its threshold.
+    pub receive_window: u32,
+    /// The most group members of a group the core can host; 0 if the device never hosts.
+    pub max_hosted_members: u32,
+    /// Host: owner key updates it keeps (format 13.3).
+    pub kept_owner_key_updates: u32,
+    /// Host: Groups of earlier epochs it keeps (format 13.3).
+    pub max_hosted_epochs: u32,
+    /// Host: admission requests it holds for the tool (format 8.5).
+    pub max_admission_requests: u32,
+    /// Bootstrapping codes open at once.
+    pub max_bootstrapping_codes: u32,
+    /// Copied key evidence or references the core holds.
+    pub max_copied_keys: u32,
+    /// The longest part of a message or record the core lends at once.
+    pub max_message_part: u32,
+    /// Messages, records and events waiting to be polled.
+    pub max_queued_outputs: u32,
+    /// Log records waiting to be polled; the oldest are dropped first.
+    pub max_log_records: u32,
+    /// Transport addresses the core remembers per device, most recent first; at least 1.
+    pub max_addresses_per_peer: u32,
+}
+
+/// The fewest transport addresses per device a configuration may give (`cpb_core_limits`:
+/// "at least 1").
+pub const MIN_ADDRESSES_PER_PEER: u32 = 1;
+
+/// The shortest part of a record the core lends: a part of no bytes carries nothing, so a record
+/// would never be lent whole.
+pub const MIN_MESSAGE_PART: u32 = 1;
+
+/// The most cipher suites a configuration names: each registered suite once.
+pub const MAX_CONFIGURED_SUITES: usize = REGISTERED_SUITES.len();
+
+/// The configuration a core is made with (`cpb_core_config`), checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Config {
+    suites: [Option<CipherSuite>; MAX_CONFIGURED_SUITES],
+    limits: Limits,
+    device_key_location: KeyLocation,
+    default_receive_limit: u32,
+}
+
+impl Config {
+    /// Checks a configuration: at least one cipher suite, each once and each built into this
+    /// library (format 4.11), and limits that a core can work with.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry;
+    /// `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, or a limit below its least
+    /// value.
+    pub fn new(
+        suites: &[CipherSuite],
+        limits: Limits,
+        device_key_location: KeyLocation,
+        default_receive_limit: u32,
+    ) -> Result<Self, Failure> {
+        let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SUITES, location);
+        if suites.is_empty() {
+            return Err(invalid(here!()));
+        }
+        let mut held = [None; MAX_CONFIGURED_SUITES];
+        for (position, suite) in suites.iter().enumerate() {
+            if suite_crypto(*suite).is_none() {
+                return Err(Failure::new(Status::UnsupportedCipherSuite, SECTION_SUITES, here!()));
+            }
+            let earlier = suites.get(..position).unwrap_or(&[]);
+            if earlier.contains(suite) {
+                return Err(invalid(here!()));
+            }
+            *held.get_mut(position).ok_or_else(|| invalid(here!()))? = Some(*suite);
+        }
+        if limits.max_addresses_per_peer < MIN_ADDRESSES_PER_PEER || limits.max_message_part < MIN_MESSAGE_PART {
+            return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
+        }
+        Ok(Self { suites: held, limits, device_key_location, default_receive_limit })
+    }
+
+    /// The cipher suites of the configuration, in the order given.
+    pub fn suites(&self) -> impl Iterator<Item = CipherSuite> + '_ {
+        self.suites.iter().flatten().copied()
+    }
+
+    /// Whether the configuration names `suite`.
+    #[must_use]
+    pub fn supports(&self, suite: CipherSuite) -> bool {
+        self.suites().any(|held| held == suite)
+    }
+
+    /// The limits.
+    #[must_use]
+    pub const fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// Where the private key of the device is.
+    #[must_use]
+    pub const fn device_key_location(&self) -> KeyLocation {
+        self.device_key_location
+    }
+
+    /// Data packets the core accepts in a transfer of an application protocol without its own
+    /// limit (goal 4).
+    #[must_use]
+    pub const fn default_receive_limit(&self) -> u32 {
+        self.default_receive_limit
+    }
+
+    /// The tables and areas of bytes this configuration needs.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` if a count does not fit the addresses of this platform.
+    pub fn plan(&self) -> Result<MemoryPlan, Failure> {
+        let count = |limit: u32| {
+            usize::try_from(limit).map_err(|_| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
+        };
+        let largest = |length: fn(CipherSuite) -> usize| self.suites().map(length).max().unwrap_or(0);
+        let areas = ByteAreas {
+            record_in: largest(records::largest_record),
+            record_out: largest(records::largest_record),
+            device_candidate: largest(device_candidate_length),
+            device_private: largest(device_private_length),
+            device_public: largest(|suite| suite.lengths().device_key),
+        };
+        Ok(MemoryPlan {
+            store_slots: count(self.limits.max_queued_outputs)?,
+            event_slots: count(self.limits.max_queued_outputs)?,
+            log_slots: count(self.limits.max_log_records)?,
+            areas,
+        })
+    }
+}
+
+/// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this
+/// build does not carry, which no configuration names.
+#[must_use]
+pub fn device_candidate_length(suite: CipherSuite) -> usize {
+    suite_crypto(suite).map_or(0, |crypto| crypto.private_lengths().signature(Signer::Device).candidate)
+}
+
+/// Bytes of the private device key of `suite` as the provider keeps it; 0 for a suite this build
+/// does not carry.
+#[must_use]
+pub fn device_private_length(suite: CipherSuite) -> usize {
+    suite_crypto(suite).map_or(0, |crypto| crypto.private_lengths().signature(Signer::Device).private_key)
+}
+
+/// The areas of bytes of a core, each as long as the longest value of the configured suites.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ByteAreas {
+    /// A record the application gives back in parts, held until its last part.
+    pub record_in: usize,
+    /// The record the core lends in parts.
+    pub record_out: usize,
+    /// The candidate bytes of the device key, from which its pair is made again at each load.
+    pub device_candidate: usize,
+    /// The private device key.
+    pub device_private: usize,
+    /// The public device key.
+    pub device_public: usize,
+}
+
+impl ByteAreas {
+    /// The bytes of every area together.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` if the sum does not fit the addresses of this platform.
+    pub fn total(&self) -> Result<usize, Failure> {
+        [self.record_out, self.device_candidate, self.device_private, self.device_public]
+            .into_iter()
+            .try_fold(self.record_in, usize::checked_add)
+            .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
+    }
+}
+
+/// The tables and areas of bytes of a configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryPlan {
+    /// Entries of the table of records to store.
+    pub store_slots: usize,
+    /// Entries of the table of events.
+    pub event_slots: usize,
+    /// Entries of the table of log records.
+    pub log_slots: usize,
+    /// The areas of bytes.
+    pub areas: ByteAreas,
+}
+
+/// Where a table lies in the memory of an object, from its first byte.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Placement {
+    /// The offset of its first entry, a multiple of the alignment of its entries.
+    pub offset: usize,
+    /// Its number of entries.
+    pub count: usize,
+}
+
+/// The place of every table in the memory of an object whose own structure comes first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Layout {
+    /// The records to store.
+    pub store: Placement,
+    /// The events.
+    pub events: Placement,
+    /// The log records.
+    pub log: Placement,
+    /// The bytes.
+    pub bytes: Placement,
+    /// The size of the whole memory.
+    pub size: usize,
+}
+
+impl MemoryPlan {
+    /// Places the tables after an object structure of `header` bytes.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` if the memory does not fit the addresses of this platform.
+    pub fn layout(&self, header: usize) -> Result<Layout, Failure> {
+        let too_large = || Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!());
+        let mut end = header;
+        let mut place = |count: usize, size: usize, align: usize| -> Result<Placement, Failure> {
+            let offset = end.checked_next_multiple_of(align).ok_or_else(too_large)?;
+            end = count.checked_mul(size).and_then(|bytes| offset.checked_add(bytes)).ok_or_else(too_large)?;
+            Ok(Placement { offset, count })
+        };
+        let store = place(self.store_slots, size_of::<StoreSlot>(), align_of::<StoreSlot>())?;
+        let events = place(self.event_slots, size_of::<EventSlot>(), align_of::<EventSlot>())?;
+        let log = place(self.log_slots, size_of::<LogRecord>(), align_of::<LogRecord>())?;
+        let bytes = place(self.areas.total()?, 1, 1)?;
+        Ok(Layout { store, events, log, bytes, size: end })
+    }
+}

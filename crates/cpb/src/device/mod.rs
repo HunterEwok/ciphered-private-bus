@@ -1,0 +1,1066 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The core of a device: its life from start to end (`api.md` 3), its records (5.2), its random
+//! seed (2.5) and its log (9).
+//!
+//! The core holds no memory of its own: its tables are slices of the memory the application gives
+//! ([`Tables`]), placed by [`config::MemoryPlan::layout`]. Every call checks the state of the core
+//! first, then its arguments, then whether the tables have room, and changes nothing when it
+//! fails. A call that returns anything other than `CPB_STATUS_OK` or `CPB_STATUS_EMPTY` queues a
+//! log record that names its cause and keeps it as the last error (`api.md` 9.2).
+//!
+//! # Start
+//!
+//! 1. [`Core::new`] makes a core that holds nothing of a group.
+//! 2. [`Core::add_entropy`] gives bytes of the platform's random source, at any time.
+//! 3. [`Core::load_record`] gives back each record, in parts, before the session starts. A device
+//!    without records makes its device key ([`Core::generate_device_key`]) or names one held
+//!    outside ([`Core::set_external_device_key`]).
+//! 4. [`Core::start_session`] raises the boot count and queues it with the random seed as one
+//!    record.
+//!
+//! The application polls the records to write with [`Core::poll_store`] and confirms each with
+//! [`Core::confirm_store`]. [`Core::wipe`] erases everything the core holds.
+
+pub mod config;
+pub mod events;
+pub mod failure;
+pub mod log;
+pub mod names;
+pub mod random;
+pub mod records;
+pub mod store;
+
+// The tests of the core need a cipher suite and are built only with one (each file says so);
+// `unit_no_suite` runs in every build.
+#[cfg(test)]
+mod unit_core;
+#[cfg(test)]
+mod unit_no_suite;
+#[cfg(test)]
+mod unit_records;
+#[cfg(test)]
+mod unit_support;
+
+use zeroize::Zeroize;
+
+use self::config::{Config, MemoryPlan};
+use self::events::{Event, EventQueue, EventSlot};
+use self::failure::{
+    Failure, SECTION_DIAGNOSTICS, SECTION_END, SECTION_NUMBERS, SECTION_PARTS, SECTION_RANDOMNESS, SECTION_RECORDS,
+    SECTION_START, SECTION_SUITES, here,
+};
+use self::log::{KeyReference, LogQueue, LogRecord};
+use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
+use self::random::{NotReady, RandomSource};
+use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
+use self::store::{StoreContent, StoreQueue, StoreSlot};
+use crate::codec::{CipherSuite, Label, RefHashInput, RefHashValue, label};
+use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
+use crate::status::Status;
+
+/// The tables of a core, in the memory the application gives (`api.md` 2.2).
+#[derive(Debug)]
+pub struct Tables<'m> {
+    /// The records to store, `max_queued_outputs` entries.
+    pub store: &'m mut [StoreSlot],
+    /// The events, `max_queued_outputs` entries.
+    pub events: &'m mut [EventSlot],
+    /// The log records, `max_log_records` entries.
+    pub log: &'m mut [LogRecord],
+    /// The areas of bytes, [`config::ByteAreas::total`] bytes.
+    pub bytes: &'m mut [u8],
+}
+
+/// The areas of bytes of a core.
+#[derive(Debug)]
+struct Areas<'m> {
+    record_in: &'m mut [u8],
+    record_out: &'m mut [u8],
+    device_candidate: &'m mut [u8],
+    device_private: &'m mut [u8],
+    device_public: &'m mut [u8],
+}
+
+impl<'m> Areas<'m> {
+    /// Splits `bytes` into the areas of `plan`.
+    fn split(bytes: &'m mut [u8], plan: &MemoryPlan) -> Option<Self> {
+        let areas = &plan.areas;
+        let (record_in, rest) = bytes.split_at_mut_checked(areas.record_in)?;
+        let (record_out, rest) = rest.split_at_mut_checked(areas.record_out)?;
+        let (device_candidate, rest) = rest.split_at_mut_checked(areas.device_candidate)?;
+        let (device_private, rest) = rest.split_at_mut_checked(areas.device_private)?;
+        let (device_public, rest) = rest.split_at_mut_checked(areas.device_public)?;
+        rest.is_empty().then_some(Self { record_in, record_out, device_candidate, device_private, device_public })
+    }
+
+    fn erase(&mut self) {
+        self.record_in.zeroize();
+        self.record_out.zeroize();
+        self.erase_device_key();
+    }
+
+    fn erase_device_key(&mut self) {
+        self.device_candidate.zeroize();
+        self.device_private.zeroize();
+        self.device_public.zeroize();
+    }
+}
+
+/// Where the core is in its life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// Made; records may be given back.
+    Loading,
+    /// A session has been started; records may no longer be given back.
+    Started,
+    /// Stopped in its group (`api.md` 3.3).
+    Stopped(StopReason),
+    /// A record given back was refused: the core cannot go on with this object (`api.md` A.5,
+    /// class of `CPB_STATUS_INVALID_RECORD` and `CPB_STATUS_RECORD_TOO_NEW`).
+    RecordRefused,
+    /// Wiped (`api.md` 3.4): every call gives `CPB_STATUS_WRONG_STATE`.
+    Wiped,
+}
+
+/// The device key the core holds: its suite, where its private key is, and whether its record is
+/// stored. Its bytes are in the areas of the core.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DeviceKey {
+    suite: CipherSuite,
+    location: KeyLocation,
+    stored: bool,
+}
+
+/// A session begun with [`Core::start_session`]: its boot count and the record that holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SessionStart {
+    boot_count: u32,
+    store_id: u32,
+    stored: bool,
+}
+
+/// A record being given back in parts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Loading {
+    kind: RecordKind,
+    index: u32,
+    length: usize,
+    received: usize,
+    header_checked: bool,
+}
+
+/// The most candidates the core draws for one key pair. A candidate is refused only when it is no
+/// private key of its algorithm, which for the curves of the suites happens for fewer than one in
+/// 2^31 candidates (FIPS 186-5, Appendix A.2.2): this bound is never reached by a working
+/// generator.
+const KEY_CANDIDATE_TRIES: usize = 16;
+
+/// A record to write, or a part of it (`cpb_store`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorePart<'a> {
+    /// The number to confirm the record with.
+    pub store_id: u32,
+    /// Write or delete.
+    pub operation: StoreOperation,
+    /// Whether the record holds a private key or a random seed.
+    pub secret: bool,
+    /// The version of the form of the record.
+    pub record_version: u16,
+    /// What the record is.
+    pub record_kind: RecordKind,
+    /// Which record of that kind.
+    pub record_index: u32,
+    /// The length of the whole record.
+    pub record_length: u64,
+    /// The position of this part in the record.
+    pub offset: u64,
+    /// The bytes of this part.
+    pub part: &'a [u8],
+}
+
+/// The snapshot of what the core holds (`cpb_core_state`), as far as this core keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoreState {
+    /// What the core is in its group.
+    pub role: Role,
+    /// Why it stopped, or [`StopReason::None`].
+    pub stop_reason: StopReason,
+    /// The cipher suite of its group; `None` without a group.
+    pub cipher_suite: Option<CipherSuite>,
+    /// The boot count of its session, or the last one stored before it.
+    pub boot_count: u32,
+    /// Whether it may send transfers.
+    pub ready: bool,
+    /// The key reference of the device key; none without a device key.
+    pub device: KeyReference,
+    /// The number of the last event the snapshot includes.
+    pub state_version: u64,
+}
+
+/// The core of one device (`cpb_core`).
+#[derive(Debug)]
+pub struct Core<'m> {
+    config: Config,
+    plan: MemoryPlan,
+    store_table: &'m mut [StoreSlot],
+    event_table: &'m mut [EventSlot],
+    log_table: &'m mut [LogRecord],
+    areas: Areas<'m>,
+    phase: Phase,
+    diagnostics: DiagnosticsMode,
+    time: u64,
+    random: RandomSource,
+    device_key: Option<DeviceKey>,
+    boot_count: u32,
+    boot_record_loaded: bool,
+    session: Option<SessionStart>,
+    loading: Option<Loading>,
+    store: StoreQueue,
+    events: EventQueue,
+    log: LogQueue,
+    last_error: Option<LogRecord>,
+    state_version: u64,
+}
+
+impl<'m> Core<'m> {
+    /// Makes a core with `config` in `tables` (`cpb_core_init`). The core holds nothing of a group
+    /// yet.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_MEMORY_TOO_SMALL` if a table is shorter than the plan of `config` needs, and
+    /// `CPB_STATUS_INVALID_ARGUMENT` if one is longer.
+    pub fn new(config: Config, tables: Tables<'m>) -> Result<Self, Failure> {
+        let Tables { store, events, log, bytes } = tables;
+        let plan = config.plan()?;
+        let too_small = |location| Failure::new(Status::MemoryTooSmall, failure::SECTION_MEMORY, location);
+        let sizes = [
+            (store.len(), plan.store_slots),
+            (events.len(), plan.event_slots),
+            (log.len(), plan.log_slots),
+            (bytes.len(), plan.areas.total()?),
+        ];
+        for (given, needed) in sizes {
+            if given < needed {
+                return Err(too_small(here!()));
+            }
+            if given > needed {
+                return Err(Failure::new(Status::InvalidArgument, failure::SECTION_MEMORY, here!()));
+            }
+        }
+        let areas = Areas::split(bytes, &plan)
+            .ok_or_else(|| Failure::new(Status::Internal, failure::SECTION_MEMORY, here!()))?;
+        let mut core = Self {
+            config,
+            plan,
+            store_table: store,
+            event_table: events,
+            log_table: log,
+            areas,
+            phase: Phase::Loading,
+            diagnostics: DiagnosticsMode::FollowBuild,
+            time: 0,
+            random: RandomSource::new(),
+            device_key: None,
+            boot_count: 0,
+            boot_record_loaded: false,
+            session: None,
+            loading: None,
+            store: StoreQueue::default(),
+            events: EventQueue::default(),
+            log: LogQueue::default(),
+            last_error: None,
+            state_version: 0,
+        };
+        core.clear_tables();
+        Ok(core)
+    }
+
+    /// The configuration.
+    #[must_use]
+    pub const fn config(&self) -> &Config {
+        &self.config
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Accounting: every failure is a log record and the last error (`api.md` 9.2).
+
+    /// The mode in force: debug in a debug build and release in a release build, unless
+    /// overridden (`api.md` 9.3).
+    #[must_use]
+    pub const fn effective_diagnostics(&self) -> DiagnosticsMode {
+        match self.diagnostics {
+            DiagnosticsMode::FollowBuild => {
+                if cfg!(debug_assertions) {
+                    DiagnosticsMode::Debug
+                } else {
+                    DiagnosticsMode::Release
+                }
+            }
+            mode => mode,
+        }
+    }
+
+    /// Returns the status of `result`, and queues the log record of a failure.
+    fn finish<T>(&mut self, result: Result<T, Failure>) -> Result<T, Status> {
+        result.map_err(|failure| {
+            if self.phase != Phase::Wiped {
+                let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
+                self.last_error = Some(record);
+                self.log.push(self.log_table, record);
+            }
+            failure.status
+        })
+    }
+
+    /// Queues a record of a step at `CPB_LOG_DEBUG`, in debug mode only (`api.md` 9.3).
+    fn step(&mut self, section: &'static core::ffi::CStr, source_location: &'static core::ffi::CStr) {
+        if self.effective_diagnostics() == DiagnosticsMode::Debug {
+            let step = Failure::new(Status::Ok, section, source_location);
+            let record = LogRecord::of_failure(&step, LogLevel::Debug, self.time, DiagnosticsMode::Debug);
+            self.log.push(self.log_table, record);
+        }
+    }
+
+    /// Refuses every call on a wiped core.
+    const fn check_not_wiped(&self) -> Result<(), Failure> {
+        if matches!(self.phase, Phase::Wiped) {
+            return Err(Failure::new(Status::WrongState, SECTION_END, here!()));
+        }
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Diagnostics and randomness.
+
+    /// Chooses how much of the cause an error description shows (`cpb_core_set_diagnostics_mode`).
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` for a value that names no mode; `CPB_STATUS_WRONG_STATE` after
+    /// [`Self::wipe`].
+    pub fn set_diagnostics_mode(&mut self, mode: u32) -> Result<(), Status> {
+        let result = self.check_not_wiped().and_then(|()| {
+            DiagnosticsMode::from_value(mode)
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_DIAGNOSTICS, here!()))
+        });
+        let mode = self.finish(result)?;
+        self.diagnostics = mode;
+        Ok(())
+    }
+
+    /// Takes random bytes of the platform's random source (`cpb_core_add_entropy`, `api.md` 2.5).
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`]; `CPB_STATUS_NUMBER_EXHAUSTED` if a generator
+    /// has served its last request.
+    pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), Status> {
+        let result = self.check_not_wiped().and_then(|()| {
+            self.random
+                .add_entropy(bytes)
+                .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))
+        });
+        self.finish(result)?;
+        self.step(SECTION_RANDOMNESS, here!());
+        Ok(())
+    }
+
+    /// Makes sure the generator of this startup gives values: makes the seed of this startup and
+    /// queues its record if it has none, which needs one free entry of the table of records.
+    fn ready_random(&mut self) -> Result<(), Failure> {
+        match self.random.fill(&mut []) {
+            Ok(()) => Ok(()),
+            Err(NotReady::SeedNotStored) => Err(Failure::new(Status::SeedNotStored, SECTION_RANDOMNESS, here!())),
+            Err(NotReady::NoStartupSeed) => {
+                self.make_startup_seed(self.boot_count)?;
+                Err(Failure::new(Status::SeedNotStored, SECTION_RANDOMNESS, here!()))
+            }
+            Err(NotReady::NeedsEntropy) => Err(Failure::new(Status::NeedsEntropy, SECTION_RANDOMNESS, here!())),
+            Err(NotReady::Exhausted) => Err(Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!())),
+        }
+    }
+
+    /// Makes the seed of this startup and queues the record of `boot_count` with it. Nothing
+    /// changes when it fails.
+    fn make_startup_seed(&mut self, boot_count: u32) -> Result<u32, Failure> {
+        if !self.store.has_room(self.store_table, 1) {
+            return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
+        }
+        self.random.make_startup_seed().map_err(|not_ready| match not_ready {
+            NotReady::NeedsEntropy => Failure::new(Status::NeedsEntropy, SECTION_RANDOMNESS, here!()),
+            _ => Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()),
+        })?;
+        let store_id = self.queue_record(StoreContent::BootCountAndSeed { boot_count, seed_number: 0 })?;
+        self.step(SECTION_RANDOMNESS, here!());
+        Ok(store_id)
+    }
+
+    /// Queues a record.
+    fn queue_record(&mut self, content: StoreContent) -> Result<u32, Failure> {
+        self.store.queue(self.store_table, content).map_err(|status| Failure::new(status, SECTION_RECORDS, here!()))
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Records given back (`api.md` 5.2).
+
+    /// Takes one part of a record the core asked to store before (`cpb_core_load_record`), after
+    /// [`Self::new`] and before [`Self::start_session`], parts in order.
+    ///
+    /// # Errors
+    ///
+    /// - `CPB_STATUS_WRONG_STATE` after the session started, after a refused record, after
+    ///   [`Self::wipe`], or for the record of the random seed once the seed of this startup is made.
+    /// - `CPB_STATUS_INVALID_ARGUMENT` for a kind that names no record, or a part out of order or
+    ///   past the length of the record.
+    /// - `CPB_STATUS_INVALID_RECORD`, `CPB_STATUS_RECORD_TOO_NEW` or
+    ///   `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a record that is refused (see [`records`]); the
+    ///   core then takes no further step.
+    pub fn load_record(
+        &mut self,
+        record_kind: u32,
+        record_index: u32,
+        record_length: u64,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), Status> {
+        let result = self.load_part(record_kind, record_index, record_length, offset, bytes);
+        if let Err(failure) = &result
+            && matches!(failure.status, Status::InvalidRecord | Status::RecordTooNew | Status::UnsupportedCipherSuite)
+        {
+            self.loading = None;
+            self.areas.record_in.zeroize();
+            self.phase = Phase::RecordRefused;
+        }
+        self.finish(result)
+    }
+
+    fn load_part(
+        &mut self,
+        record_kind: u32,
+        record_index: u32,
+        record_length: u64,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), Failure> {
+        self.check_not_wiped()?;
+        if self.phase != Phase::Loading {
+            return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+        }
+        let invalid_argument = |location| Failure::new(Status::InvalidArgument, SECTION_PARTS, location);
+        let refused = |location| Failure::new(Status::InvalidRecord, SECTION_RECORDS, location);
+        let kind = RecordKind::from_value(record_kind).ok_or_else(|| invalid_argument(here!()))?;
+        let offset = usize::try_from(offset).map_err(|_| invalid_argument(here!()))?;
+        let mut loading = match self.loading {
+            None => {
+                if offset != 0 {
+                    return Err(invalid_argument(here!()));
+                }
+                if kind == RecordKind::BootCountAndSeed && self.random.startup_seed_made() {
+                    return Err(Failure::new(Status::WrongState, SECTION_RANDOMNESS, here!()));
+                }
+                let length = usize::try_from(record_length).map_err(|_| refused(here!()))?;
+                if records::current_form(kind).is_none() || record_index != ONLY_INDEX {
+                    return Err(refused(here!()));
+                }
+                let loaded_before = match kind {
+                    RecordKind::DeviceKey => self.device_key.is_some(),
+                    _ => self.boot_record_loaded,
+                };
+                if loaded_before || length < RECORD_HEADER_LENGTH {
+                    return Err(refused(here!()));
+                }
+                Loading { kind, index: record_index, length, received: 0, header_checked: false }
+            }
+            Some(loading) => {
+                let same = loading.kind == kind
+                    && loading.index == record_index
+                    && u64::try_from(loading.length).ok() == Some(record_length);
+                if !same || offset != loading.received {
+                    return Err(invalid_argument(here!()));
+                }
+                loading
+            }
+        };
+        let end = offset.checked_add(bytes.len()).filter(|end| *end <= loading.length);
+        let end = end.ok_or_else(|| invalid_argument(here!()))?;
+        // Bytes past the area are not kept: a record that long is refused once its header is read.
+        let capacity = self.areas.record_in.len();
+        if let Some(kept) = bytes.get(..capacity.saturating_sub(offset).min(bytes.len())) {
+            let kept_end = offset.saturating_add(kept.len());
+            if let Some(target) = self.areas.record_in.get_mut(offset..kept_end) {
+                target.copy_from_slice(kept);
+            }
+        }
+        loading.received = end;
+        if !loading.header_checked && loading.received >= RECORD_HEADER_LENGTH {
+            let header = self.areas.record_in.get(..RECORD_HEADER_LENGTH).and_then(RecordHeader::read);
+            let header = header.ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
+            header.check(kind).map_err(|refusal| record_failure(refusal, here!()))?;
+            if loading.length > capacity {
+                return Err(refused(here!()));
+            }
+            loading.header_checked = true;
+        }
+        if loading.received < loading.length {
+            self.loading = Some(loading);
+            return Ok(());
+        }
+        self.loading = None;
+        let applied = self.apply_record(kind, loading.length);
+        self.areas.record_in.zeroize();
+        applied?;
+        self.step(SECTION_RECORDS, here!());
+        Ok(())
+    }
+
+    /// Takes a whole record of `length` bytes, at the start of the area of records given back.
+    fn apply_record(&mut self, kind: RecordKind, length: usize) -> Result<(), Failure> {
+        let bytes = self
+            .areas
+            .record_in
+            .get(..length)
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
+        match kind {
+            RecordKind::DeviceKey => {
+                let record = records::decode_device_key(bytes, &self.config)
+                    .map_err(|refusal| record_failure(refusal, here!()))?;
+                let key = take_device_key(
+                    &record,
+                    self.areas.device_candidate,
+                    self.areas.device_private,
+                    self.areas.device_public,
+                );
+                if let Err(refusal) = key {
+                    self.areas.erase_device_key();
+                    return Err(record_failure(refusal, here!()));
+                }
+                self.device_key = Some(DeviceKey { suite: record.suite, location: record.location, stored: true });
+                Ok(())
+            }
+            RecordKind::BootCountAndSeed => {
+                let (boot_count, persistent) =
+                    records::decode_boot_count_and_seed(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
+                self.random.load(persistent);
+                self.boot_count = boot_count;
+                self.boot_record_loaded = true;
+                Ok(())
+            }
+            _ => Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!())),
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The device key (`api.md` 3.1, 5.4).
+
+    /// The suite of `value` if the configuration names it.
+    fn configured_suite(&self, value: u32) -> Result<CipherSuite, Failure> {
+        u16::try_from(value)
+            .ok()
+            .and_then(CipherSuite::from_value)
+            .filter(|suite| self.config.supports(*suite))
+            .ok_or_else(|| Failure::new(Status::UnsupportedCipherSuite, SECTION_SUITES, here!()))
+    }
+
+    /// Checks that a device key may be made or named now: the core is not wiped, stopped or
+    /// refused, holds no device key, and keeps it at `location`.
+    fn check_new_device_key(&self, location: KeyLocation) -> Result<(), Failure> {
+        self.check_not_wiped()?;
+        match self.phase {
+            Phase::Stopped(_) => return Err(Failure::new(Status::Stopped, SECTION_START, here!())),
+            Phase::RecordRefused | Phase::Wiped => {
+                return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+            }
+            Phase::Loading | Phase::Started => {}
+        }
+        if self.config.device_key_location() != location || self.device_key.is_some() || self.loading.is_some() {
+            return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+        }
+        Ok(())
+    }
+
+    /// Makes the key pair of the device for `cipher_suite` and queues it as a record
+    /// (`cpb_core_generate_device_key`).
+    ///
+    /// # Errors
+    ///
+    /// - `CPB_STATUS_WRONG_STATE` if the configuration keeps the key outside, the core holds a
+    ///   device key, a record is being given back, a record was refused, or after [`Self::wipe`].
+    /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
+    /// - `CPB_STATUS_NEEDS_ENTROPY`, or `CPB_STATUS_SEED_NOT_STORED` until the record of the seed
+    ///   of this startup is confirmed: the call then queued that record, if it was not queued yet.
+    /// - `CPB_STATUS_CAPACITY` if the table of records is full.
+    pub fn generate_device_key(&mut self, cipher_suite: u32) -> Result<(), Status> {
+        let result = self.make_device_key(cipher_suite);
+        self.finish(result)
+    }
+
+    fn make_device_key(&mut self, cipher_suite: u32) -> Result<(), Failure> {
+        self.check_new_device_key(KeyLocation::InLibrary)?;
+        let suite = self.configured_suite(cipher_suite)?;
+        self.ready_random()?;
+        if !self.store.has_room(self.store_table, 1) {
+            return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
+        }
+        let crypto = suite_crypto(suite).ok_or_else(|| Failure::new(Status::Internal, SECTION_SUITES, here!()))?;
+        let lengths = crypto.private_lengths().signature(Signer::Device);
+        let internal = |location| Failure::new(Status::Internal, SECTION_START, location);
+        let candidate = self.areas.device_candidate.get_mut(..lengths.candidate).ok_or_else(|| internal(here!()))?;
+        let private = self.areas.device_private.get_mut(..lengths.private_key).ok_or_else(|| internal(here!()))?;
+        let public = self.areas.device_public.get_mut(..suite.lengths().device_key).ok_or_else(|| internal(here!()))?;
+        let mut made = Err(internal(here!()));
+        for _ in 0..KEY_CANDIDATE_TRIES {
+            self.random
+                .fill(candidate)
+                .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+            match crypto.signature_key_pair(Signer::Device, candidate, private, public) {
+                Ok(()) => {
+                    made = Ok(());
+                    break;
+                }
+                Err(CryptoError::NotAKey) => {}
+                Err(_) => break,
+            }
+        }
+        if let Err(failure) = made {
+            self.areas.erase_device_key();
+            return Err(failure);
+        }
+        self.device_key = Some(DeviceKey { suite, location: KeyLocation::InLibrary, stored: false });
+        self.queue_record(StoreContent::DeviceKey)?;
+        self.step(SECTION_START, here!());
+        Ok(())
+    }
+
+    /// Takes the public key of a device key held outside the core (`cpb_core_set_external_device_key`)
+    /// and queues it as a record.
+    ///
+    /// # Errors
+    ///
+    /// - `CPB_STATUS_WRONG_STATE` if the configuration keeps the key in the core, the core holds a
+    ///   device key, a record is being given back, a record was refused, or after [`Self::wipe`].
+    /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name.
+    /// - `CPB_STATUS_INVALID_ARGUMENT` if the key is not Nkd bytes; its bytes have no check of form
+    ///   (a key that is not one fails every signature check).
+    /// - `CPB_STATUS_CAPACITY` if the table of records is full.
+    pub fn set_external_device_key(&mut self, cipher_suite: u32, public_key: &[u8]) -> Result<(), Status> {
+        let result = self.name_external_key(cipher_suite, public_key);
+        self.finish(result)
+    }
+
+    fn name_external_key(&mut self, cipher_suite: u32, public_key: &[u8]) -> Result<(), Failure> {
+        self.check_new_device_key(KeyLocation::External)?;
+        let suite = self.configured_suite(cipher_suite)?;
+        if public_key.len() != suite.lengths().device_key {
+            return Err(Failure::new(Status::InvalidArgument, SECTION_START, here!()));
+        }
+        if !self.store.has_room(self.store_table, 1) {
+            return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
+        }
+        let target = self
+            .areas
+            .device_public
+            .get_mut(..public_key.len())
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_START, here!()))?;
+        target.copy_from_slice(public_key);
+        self.device_key = Some(DeviceKey { suite, location: KeyLocation::External, stored: false });
+        self.queue_record(StoreContent::DeviceKey)?;
+        self.step(SECTION_START, here!());
+        Ok(())
+    }
+
+    /// The public key of the device (`cpb_core_get_device_key`), or `None` if the core holds none.
+    #[must_use]
+    pub fn device_public_key(&self) -> Option<&[u8]> {
+        let key = self.device_key.filter(|_| !matches!(self.phase, Phase::Wiped))?;
+        self.areas.device_public.get(..key.suite.lengths().device_key)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Sessions (`api.md` 3.1, format 13.2).
+
+    /// Ends the current session, if any, and begins a new one: raises the boot count and, if this
+    /// startup has not yet done so, makes a new random seed, and queues both as one record
+    /// (`cpb_core_start_session`).
+    ///
+    /// # Errors
+    ///
+    /// - `CPB_STATUS_STOPPED` once the core has stopped, also when this call stops it because the
+    ///   boot count has reached its largest value (format 13.2).
+    /// - `CPB_STATUS_WRONG_STATE` without a device key, while a record is being given back, after
+    ///   a refused record, or after [`Self::wipe`].
+    /// - `CPB_STATUS_NEEDS_ENTROPY` without a random seed and enough bytes of the application.
+    /// - `CPB_STATUS_CAPACITY` if the table of records, or of events when it stops, is full.
+    pub fn start_session(&mut self, now: u64) -> Result<(), Status> {
+        if self.phase != Phase::Wiped {
+            self.time = now;
+        }
+        let result = self.begin_session();
+        self.finish(result)
+    }
+
+    fn begin_session(&mut self) -> Result<(), Failure> {
+        self.check_not_wiped()?;
+        match self.phase {
+            Phase::Stopped(_) => return Err(Failure::new(Status::Stopped, SECTION_START, here!())),
+            Phase::RecordRefused | Phase::Wiped => {
+                return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+            }
+            Phase::Loading | Phase::Started => {}
+        }
+        if self.device_key.is_none() || self.loading.is_some() {
+            return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+        }
+        let Some(boot_count) = self.boot_count.checked_add(1) else {
+            // The session with the largest boot count has ended: the device stops (format 13.2).
+            self.stop(StopReason::BootCountExhausted)?;
+            return Err(Failure::new(Status::Stopped, SECTION_NUMBERS, here!()));
+        };
+        let store_id = if self.random.startup_seed_made() {
+            self.queue_record(StoreContent::BootCountAndSeed { boot_count, seed_number: 0 })?
+        } else {
+            self.make_startup_seed(boot_count)?
+        };
+        self.boot_count = boot_count;
+        self.session = Some(SessionStart { boot_count, store_id, stored: false });
+        self.phase = Phase::Started;
+        self.step(SECTION_START, here!());
+        Ok(())
+    }
+
+    /// Stops the core in its group (`api.md` 3.3) and queues `CPB_EVENT_STOPPED`.
+    fn stop(&mut self, reason: StopReason) -> Result<(), Failure> {
+        if !self.events.has_room(self.event_table) {
+            return Err(Failure::new(Status::Capacity, failure::SECTION_LIMITS, here!()));
+        }
+        let state_version = self.state_version.saturating_add(1);
+        if !self.events.push(self.event_table, Event::Stopped { reason }, state_version) {
+            return Err(Failure::new(Status::Internal, failure::SECTION_LIMITS, here!()));
+        }
+        self.state_version = state_version;
+        self.phase = Phase::Stopped(reason);
+        self.session = None;
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Outputs (`api.md` 3.2, 5.2, 5.3, 5.5).
+
+    /// The next part of a record to write, or `None` (`cpb_core_poll_store`). The bytes stay
+    /// valid until the next call into the core.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`]; `CPB_STATUS_INTERNAL` if a record cannot be
+    /// written, a defect.
+    pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
+        let result = self.next_store_part();
+        match self.finish(result)? {
+            None => Ok(None),
+            Some((slot, start, end)) => {
+                let (store_id, content) = self.store.entry(self.store_table, slot).ok_or(Status::Internal)?;
+                let length = self.store.lending().map_or(end, |lending| lending.length);
+                let part = self.areas.record_out.get(start..end).ok_or(Status::Internal)?;
+                let (record_kind, record_version, secret) = match content {
+                    StoreContent::DeviceKey => (
+                        RecordKind::DeviceKey,
+                        records::DEVICE_KEY_FORM,
+                        self.device_key.is_some_and(|key| records::device_key_is_secret(key.location)),
+                    ),
+                    StoreContent::BootCountAndSeed { .. } => {
+                        (RecordKind::BootCountAndSeed, records::BOOT_COUNT_AND_SEED_FORM, true)
+                    }
+                };
+                let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
+                Ok(Some(StorePart {
+                    store_id,
+                    operation: StoreOperation::Write,
+                    secret,
+                    record_version,
+                    record_kind,
+                    record_index: ONLY_INDEX,
+                    record_length,
+                    offset: u64::try_from(start).map_err(|_| Status::Internal)?,
+                    part,
+                }))
+            }
+        }
+    }
+
+    /// Writes the next record into the area of records lent if none is being lent, and gives the
+    /// slot and the bounds of its next part.
+    fn next_store_part(&mut self) -> Result<Option<(usize, usize, usize)>, Failure> {
+        self.check_not_wiped()?;
+        let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
+        if self.store.lending().is_none() {
+            let Some((slot, content)) = self.store.next_queued(self.store_table) else {
+                return Ok(None);
+            };
+            let (content, length) = self.write_record(content).map_err(|_| internal(here!()))?;
+            self.store.begin(self.store_table, slot, length, content);
+        }
+        let lending = self.store.lending().ok_or_else(|| internal(here!()))?;
+        let most = usize::try_from(self.config.limits().max_message_part).map_err(|_| internal(here!()))?;
+        let end = lending.offset.saturating_add(most).min(lending.length);
+        let start = lending.offset;
+        self.store.advance(self.store_table, end.saturating_sub(start));
+        Ok(Some((lending.slot, start, end)))
+    }
+
+    /// Writes the record of `content` into the area of records lent, from what the core holds
+    /// now, and returns the content as written and the length.
+    fn write_record(&mut self, content: StoreContent) -> Result<(StoreContent, usize), Status> {
+        match content {
+            StoreContent::DeviceKey => {
+                let key = self.device_key.ok_or(Status::Internal)?;
+                let candidate_length = match key.location {
+                    KeyLocation::InLibrary => config::device_candidate_length(key.suite),
+                    KeyLocation::External => 0,
+                };
+                let record = DeviceKeyRecord {
+                    suite: key.suite,
+                    location: key.location,
+                    candidate: self.areas.device_candidate.get(..candidate_length).ok_or(Status::Internal)?,
+                    public_key: self
+                        .areas
+                        .device_public
+                        .get(..key.suite.lengths().device_key)
+                        .ok_or(Status::Internal)?,
+                };
+                let length = records::encode_device_key(&record, self.areas.record_out)?;
+                Ok((content, length))
+            }
+            StoreContent::BootCountAndSeed { boot_count, .. } => {
+                let persistent = self.random.persistent().ok_or(Status::Internal)?;
+                let length = records::encode_boot_count_and_seed(boot_count, persistent, self.areas.record_out)?;
+                Ok((StoreContent::BootCountAndSeed { boot_count, seed_number: self.random.latest_seed() }, length))
+            }
+        }
+    }
+
+    /// Takes the confirmation of a record (`cpb_core_confirm_store`): `CPB_STATUS_OK` once it is in
+    /// nonvolatile memory, or `CPB_STATUS_STORAGE_FAILED` with the platform's code if writing it
+    /// failed. A failed write is reported by a log record; the call itself succeeds. After it the
+    /// core holds nothing that depended on the record: a device key not yet stored is erased and
+    /// the call that made it is made again; a seed of this startup not yet stored is erased and
+    /// the next need makes another; a session whose boot count is not stored stays unannounced
+    /// until the next [`Self::start_session`] (`api.md` 5.2).
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` for a `store_id` of no record polled whole and not yet
+    /// confirmed, or a result other than the two; `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    pub fn confirm_store(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Status> {
+        let outcome = self.take_confirmation(store_id, result, underlying_code);
+        self.finish(outcome)
+    }
+
+    fn take_confirmation(&mut self, store_id: u32, result: u32, underlying_code: i32) -> Result<(), Failure> {
+        self.check_not_wiped()?;
+        let written = match Status::from_value(result) {
+            Some(Status::Ok) => true,
+            Some(Status::StorageFailed) => false,
+            _ => return Err(Failure::new(Status::InvalidArgument, SECTION_RECORDS, here!())),
+        };
+        let content = self
+            .store
+            .confirm(self.store_table, store_id)
+            .map_err(|status| Failure::new(status, SECTION_RECORDS, here!()))?;
+        match (content, written) {
+            (StoreContent::DeviceKey, true) => {
+                if let Some(key) = &mut self.device_key {
+                    key.stored = true;
+                }
+            }
+            (StoreContent::DeviceKey, false) => {
+                if self.device_key.is_some_and(|key| !key.stored) {
+                    self.device_key = None;
+                    self.areas.erase_device_key();
+                }
+            }
+            (StoreContent::BootCountAndSeed { seed_number, .. }, true) => {
+                self.random.seed_stored(seed_number);
+                if let Some(session) = self.session.as_mut().filter(|session| session.store_id == store_id) {
+                    session.stored = true;
+                }
+            }
+            (StoreContent::BootCountAndSeed { seed_number, .. }, false) => {
+                self.random.seed_not_stored(seed_number);
+                if self.session.is_some_and(|session| session.store_id == store_id) {
+                    self.session = None;
+                }
+            }
+        }
+        if written {
+            self.step(SECTION_RECORDS, here!());
+        } else {
+            let failure =
+                Failure::new(Status::StorageFailed, SECTION_RECORDS, here!()).with_underlying_code(underlying_code);
+            let record = LogRecord::of_failure(&failure, LogLevel::Warning, self.time, self.effective_diagnostics());
+            self.log.push(self.log_table, record);
+        }
+        Ok(())
+    }
+
+    /// The next event and the `state_version` after it (`cpb_core_poll_event`).
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    pub fn poll_event(&mut self) -> Result<Option<(Event, u64)>, Status> {
+        let result = self.check_not_wiped();
+        self.finish(result)?;
+        Ok(self.events.pop(self.event_table))
+    }
+
+    /// The next log record (`cpb_core_poll_log`).
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    pub fn poll_log(&mut self) -> Result<Option<LogRecord>, Status> {
+        let result = self.check_not_wiped();
+        self.finish(result)?;
+        Ok(self.log.pop(self.log_table))
+    }
+
+    /// The log record of the last call that failed (`cpb_core_last_error`).
+    #[must_use]
+    pub const fn last_error(&self) -> Option<&LogRecord> {
+        match self.phase {
+            Phase::Wiped => None,
+            _ => self.last_error.as_ref(),
+        }
+    }
+
+    /// Whether the core has been wiped.
+    #[must_use]
+    pub const fn is_wiped(&self) -> bool {
+        matches!(self.phase, Phase::Wiped)
+    }
+
+    /// The snapshot of what the core holds (`cpb_core_get_state`).
+    #[must_use]
+    pub fn state(&self) -> CoreState {
+        let stop_reason = match self.phase {
+            Phase::Stopped(reason) => reason,
+            _ => StopReason::None,
+        };
+        let role = if stop_reason == StopReason::None { Role::Outside } else { Role::Stopped };
+        CoreState {
+            role,
+            stop_reason,
+            cipher_suite: None,
+            boot_count: self.boot_count,
+            ready: false,
+            device: self.device_reference().unwrap_or(KeyReference::NONE),
+            state_version: self.state_version,
+        }
+    }
+
+    /// The key reference of the device key, `RefHash("CPB key reference", member_key)`
+    /// (format 10.4).
+    fn device_reference(&self) -> Option<KeyReference> {
+        let key = self.device_key?;
+        let crypto: &dyn SuiteCrypto = suite_crypto(key.suite)?;
+        let public = self.device_public_key()?;
+        let mut hash = [0; log::MAX_HASH_LENGTH];
+        let out = hash.get_mut(..key.suite.lengths().hash)?;
+        let input = RefHashInput { label: KEY_REFERENCE_LABEL, value: RefHashValue::Bytes(public) };
+        crate::crypto::schedule::ref_hash(crypto, &input, out).ok()?;
+        KeyReference::new(out)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The end of a core (`api.md` 3.4).
+
+    /// Overwrites with zeros everything the core holds (`cpb_core_wipe`): keys, the random seed
+    /// and the generators, the records being given back or lent, the tables. Every later call
+    /// returns `CPB_STATUS_WRONG_STATE`.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` if the core was wiped before.
+    pub fn wipe(&mut self) -> Result<(), Status> {
+        let result = self.check_not_wiped();
+        self.finish(result)?;
+        self.random.erase();
+        self.areas.erase();
+        self.clear_tables();
+        self.device_key = None;
+        self.boot_count = 0;
+        self.boot_record_loaded = false;
+        self.session = None;
+        self.loading = None;
+        self.store = StoreQueue::default();
+        self.events = EventQueue::default();
+        self.log = LogQueue::default();
+        self.last_error = None;
+        self.state_version = 0;
+        self.time = 0;
+        self.diagnostics = DiagnosticsMode::FollowBuild;
+        self.phase = Phase::Wiped;
+        Ok(())
+    }
+
+    /// Sets every entry of every table to its empty value.
+    fn clear_tables(&mut self) {
+        self.store_table.fill(StoreSlot::default());
+        self.event_table.fill(EventSlot::default());
+        self.log_table.fill(LogRecord::default());
+    }
+
+    /// The memory plan of the configuration.
+    #[must_use]
+    pub const fn plan(&self) -> &MemoryPlan {
+        &self.plan
+    }
+}
+
+impl Drop for Core<'_> {
+    /// Erases the keys and the records in the areas of the core, also when it is dropped without
+    /// [`Core::wipe`]; the generators erase themselves.
+    fn drop(&mut self) {
+        self.areas.erase();
+    }
+}
+
+/// The label of a key reference (format 10.4).
+const KEY_REFERENCE_LABEL: Label = label::KEY_REFERENCE;
+
+/// The failure of a refused record.
+const fn record_failure(refusal: RecordRefusal, source_location: &'static core::ffi::CStr) -> Failure {
+    Failure::new(refusal.status, SECTION_RECORDS, source_location)
+}
+
+/// Makes the key pair of a loaded device key record again and checks it against its public key;
+/// copies the candidate, the private key and the public key into their areas.
+fn take_device_key(
+    record: &DeviceKeyRecord<'_>,
+    candidate_area: &mut [u8],
+    private_area: &mut [u8],
+    public_area: &mut [u8],
+) -> Result<(), RecordRefusal> {
+    let invalid = |field| RecordRefusal { status: Status::InvalidRecord, field };
+    let public = public_area.get_mut(..record.public_key.len()).ok_or(invalid("public_key"))?;
+    match record.location {
+        KeyLocation::External => {
+            public.copy_from_slice(record.public_key);
+            Ok(())
+        }
+        KeyLocation::InLibrary => {
+            let crypto = suite_crypto(record.suite).ok_or(invalid("cipher_suite"))?;
+            let lengths = crypto.private_lengths().signature(Signer::Device);
+            let candidate = candidate_area.get_mut(..record.candidate.len()).ok_or(invalid("candidate"))?;
+            candidate.copy_from_slice(record.candidate);
+            let private = private_area.get_mut(..lengths.private_key).ok_or(invalid("candidate"))?;
+            crypto.signature_key_pair(Signer::Device, candidate, private, public).map_err(|_| invalid("candidate"))?;
+            if !crate::crypto::equal_in_constant_time(public, record.public_key) {
+                return Err(invalid("public_key"));
+            }
+            Ok(())
+        }
+    }
+}

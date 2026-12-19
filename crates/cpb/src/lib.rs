@@ -15,6 +15,8 @@
 //!   generator of every key and random value.
 //! - [`status`] holds the status codes of the interface and their classes.
 //! - [`limits`] counts toward the limits of the format and says what follows when one is reached.
+//! - [`device`] is the core of a device: its life from start to end, its records, its random
+//!   seed and its log (`api.md` 3, 5.2, 2.5 and 9).
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -28,5 +30,6 @@ const _: () = assert!(usize::BITS >= 32, "the crate needs a usize of at least 32
 
 pub mod codec;
 pub mod crypto;
+pub mod device;
 pub mod limits;
 pub mod status;

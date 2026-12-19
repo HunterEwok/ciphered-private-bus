@@ -236,11 +236,11 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 
 [[property]]
 name = "copied_only_captured"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
 name = "blocked_on_evidence"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
 name = "evidence_about_held"
@@ -248,7 +248,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 
 [[property]]
 name = "evidence_sent_real"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
 name = "evidence_sent_to_peer"
@@ -328,7 +328,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 
 [[property]]
 name = "cstate_copied_real"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
 name = "revoked_host_refused"
@@ -764,7 +764,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 file = "bus_traces.pyv.part"
 number = 56
 says = "a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops the transfer, and goes on accepting from the host"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1305,7 +1305,8 @@ refused_by = "the announcement is discarded: the device holds evidence that the 
 file = "bus_impossible.pyv.part"
 number = 53
 says = "a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts a setup packet from that device"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
+refused_by = "a device that holds evidence that the key of a device is copied discards its setup packet (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1471,7 +1472,8 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_impossible.pyv.part"
 number = 78
 says = "the host takes evidence that the key of a device outside its group state is copied"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
+refused_by = "the host discards evidence about a device that no line of its group state names (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1496,7 +1498,8 @@ outside = "the owner key update records a device keeps when it is bound are its 
 file = "bus_impossible.pyv.part"
 number = 82
 says = "a member sends to a device whose key the group state certificate it holds revokes"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
+refused_by = "a group member opens no transfer to a device whose key it holds as copied or its certificate revokes (format 7.3, 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1894,25 +1897,25 @@ tests = ["tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_
 name = "EVIDENCE_ONE_SIGNED"
 falsifies = "evidence_of_captured"
 says = "one of the two signatures of the evidence is not checked"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
 name = "EVIDENCE_ANY_NUMBER"
 falsifies = "evidence_of_captured"
 says = "the two boot counts of the evidence are not compared"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
 name = "EVIDENCE_SAME_KEY"
 falsifies = "evidence_of_captured"
 says = "the two session key pairs of the evidence are not compared"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
 name = "EVIDENCE_TWO_DEVICES"
 falsifies = "evidence_of_captured"
 says = "the second signature of the evidence is checked with any device key"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
 name = "RAISE_ANY"

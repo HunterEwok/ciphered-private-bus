@@ -24,9 +24,13 @@ from cpb_device.device import (
     ENDED,
     FLIP,
     HEADER_OPEN,
+    ONE_SIGNED,
     OTHER_GROUP,
+    SAME_SESSION_KEY,
+    SECOND_SIGNER,
     SENDER_ONLY,
     SIGNED_BY_SENDER,
+    TWO_BOOT_COUNTS,
     Device,
     split_messages,
 )
@@ -289,6 +293,50 @@ class OwnerKeyMessagesTest(unittest.TestCase):
             checks = closure_checks(owner.wire, owner.group, owner.closure(**arguments))
             self.assertEqual([name for name, passed in checks.items() if not passed], [failing], arguments)
         self.assertTrue(all(closure_checks(owner.wire, owner.group, owner.closure()).values()))
+
+
+class EvidenceTest(unittest.TestCase):
+    """Copied key evidence the captured device makes about itself passes every check of Section 7.3,
+    and each variant fails exactly the check it means to fail."""
+
+    def test_each_evidence_variant_fails_one_check(self) -> None:
+        group = Owner(1).group
+        device, other = Device(1, b"copied", b"copied"), Device(1, b"other", b"other")
+        for each in (device, other):
+            each.bind_group(group)
+            each.start_session()
+        self.assertTrue(all(evidence_checks(device.wire, device.evidence()).values()))
+        cases = (
+            (ONE_SIGNED, "signatures"),
+            (TWO_BOOT_COUNTS, "boot_counts"),
+            (SAME_SESSION_KEY, "session_keys"),
+            (SECOND_SIGNER, "signatures"),
+        )
+        for variant, failing in cases:
+            checks = evidence_checks(device.wire, device.evidence(variant, other.private_key))
+            self.assertEqual([name for name, passed in checks.items() if not passed], [failing], variant)
+        first = device.announcement(None, {})
+        device.start_session()
+        real = device.evidence_of(device.public_key, [first, device.announcement(None, {})])
+        checks = evidence_checks(device.wire, real)
+        self.assertEqual([name for name, passed in checks.items() if not passed], ["boot_counts"])
+
+
+def evidence_checks(wire: Wire, data: bytes) -> dict[str, bool]:
+    """The checks of Section 7.3 on copied key evidence."""
+    value = wire.read("CopiedKeyEvidence", data)
+    key = value["device_key"]
+    pairs = [(item["group"], item["announcement"]) for item in (value["first"], value["second"])]
+    announced = [wire.read("SessionAnnouncement", announcement) for _, announcement in pairs]
+    return {
+        "devices": all(item["device"] == wire.key_reference(key) for item in announced),
+        "epochs": all(item["epoch"] == group["epoch"] for item, (group, _) in zip(announced, pairs, strict=True)),
+        "boot_counts": announced[0]["boot_count"] == announced[1]["boot_count"],
+        "session_keys": announced[0]["session_key"] != announced[1]["session_key"],
+        "signatures": all(
+            wire.verifies("SessionAnnouncement", announcement, key, group) for group, announcement in pairs
+        ),
+    }
 
 
 def link_checks(wire: Wire, group: dict[str, Any], data: bytes) -> dict[str, bool]:

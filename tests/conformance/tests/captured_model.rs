@@ -5,7 +5,8 @@
 //! host or the network, played on the core through the interface: what the group owner's tool
 //! writes, read by a captured host; group state certificates its host did not sign; packets under
 //! the keys of a session its sender has ended; transfer numbers again after a new group state; an
-//! update unavailable packet of a captured host; packets of an uncaptured sender changed in flight.
+//! update unavailable packet of a captured host; packets of an uncaptured sender changed in flight;
+//! packets sealed otherwise than the format says; copied key evidence the attacker makes.
 //! `tests/model.toml` names the runs and properties each test checks.
 
 #![deny(
@@ -17,7 +18,7 @@
 
 use cpb_conformance::captured::{
     Captured, CapturedDevice, Content, HEADER_OPEN, OTHER_GROUP, SENDER_ONLY, bootstrap_with_captured_code, bytes_of,
-    captured_host_group, captured_host_with_members, flip, join, sealed, supported_suites,
+    captured_host_group, captured_host_with_members, flip, group_value, join, sealed, supported_suites,
 };
 use cpb_conformance::group::{
     GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members,
@@ -28,8 +29,8 @@ use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothi
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role};
+use cpb_simulator::{Participant, Start, World};
+use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x004d_4f44_454c_4341;
@@ -53,6 +54,14 @@ const PAYLOAD: &[u8] = b"model";
 const FIRST_DATA_PACKET: u32 = 1;
 /// The bit a test flips in a packet in flight.
 const LAST_BIT: u8 = 0x01;
+/// The variants of copied key evidence the captured device makes about itself
+/// (`tools/cpb_device/device.py`): the second signature broken, the two boot counts apart, one
+/// session public key twice, the second announcement signed by another device.
+const EVIDENCE_VARIANTS: [&str; 4] = ["one_signed", "two_boot_counts", "same_session_key", "second_signer"];
+/// The transport address copied key evidence comes from in the clear: anyone may deliver it.
+const ANYONE_ADDRESS: &[u8] = b"anyone";
+/// The variant whose second announcement another device signs.
+const SECOND_SIGNER: &str = "second_signer";
 /// The line index of the host of a group state the tool writes first (format 11.1).
 const FIRST_HOST_LINE: i128 = 0;
 
@@ -660,4 +669,177 @@ fn member_pair(
     let reference = world.key_reference_of(device)?;
     start_and_pair(world, test, captured, &sender, &reference)?;
     Ok((group, sender, device, reference))
+}
+
+/// Copied key evidence that the attacker who holds a group member makes about it counts only when
+/// both announcements verify with its key, under one boot count, with two session public keys
+/// (format 7.3): neither the core member that holds its session nor the host takes any other, and the
+/// member still takes its packets. The host takes no evidence about a device outside its group state,
+/// nor does the member take evidence made of two real announcements of an uncaptured host. Once the
+/// member takes the honest evidence, it reports it, drops the transfer of that device, refuses its
+/// packets, sends it nothing and goes on taking the certificates of the host.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn devices_take_only_evidence_the_captured_key_signed_twice() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, sender, device, _) = member_pair(&mut world, TEST, &captured, suite)?;
+        let other = captured.add(&mut world, "other", suite)?;
+        let expected = "a group member that holds the session of a device, and the host, discard copied key evidence \
+                        about that device whose second signature does not verify, whose boot counts differ, whose \
+                        session public keys are one, or whose second announcement another device signed: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.3", expected);
+        for variant in EVIDENCE_VARIANTS {
+            let mut fields = vec![("variant", Value::Text(variant.to_owned()))];
+            if variant == SECOND_SIGNER {
+                fields.push(("signer", Value::Text(other.name.clone())));
+            }
+            let evidence = bytes_of(&captured.command(&mut world, &sender, "evidence", fields)?, "bytes")?;
+            for receiver in [device, group.host.device] {
+                if !discards(&mut world, claim, receiver, ANYONE_ADDRESS, evidence.clone())? {
+                    failed.push(format!("{suite:?}: evidence of the variant {variant} was taken"));
+                }
+            }
+        }
+        outsider_evidence_refused(&mut world, TEST, &captured, &group, &other, &mut failed)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let taken = setup_taken(&mut world, &captured, &sender, &member)?;
+        step(
+            &world,
+            TEST,
+            "format 7.3, 9.5; api.md A.2",
+            "after the evidence it discarded the group member still takes a setup packet of the captured member: \
+             CPB_EVENT_TRANSFER_OPENED",
+            &event_kinds(&world, Participant::Device(device), 0),
+            taken,
+        )?;
+        let host_number = state_of(&mut world, device)?.host_number;
+        let evidence = bytes_of(&captured.command(&mut world, &sender, "evidence", [])?, "bytes")?;
+        let mark = world.mark();
+        world.inject(Participant::Device(device), ANYONE_ADDRESS, evidence)?;
+        settle_network(&mut world, TEST)?;
+        let participant = Participant::Device(device);
+        let reported_evidence = reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
+        let dropped = reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_TRANSFER_ENDED);
+        let later_number = state_of(&mut world, device)?.host_number;
+        step(
+            &world,
+            TEST,
+            "format 7.3, 6.7; api.md 5.3, A.2",
+            "the group member takes the honest evidence: CPB_EVENT_COPIED_KEY_EVIDENCE, the transfer of that device \
+             ends, and it takes the next group state certificate of its host",
+            &format!(
+                "host number {host_number} then {later_number}; events: {}",
+                event_kinds(&world, participant, mark)
+            ),
+            reported_evidence && dropped && later_number > host_number,
+        )?;
+        refused_after_evidence(&mut world, TEST, &captured, &sender, device, &mut failed)?;
+        uncaptured_evidence_refused(&mut world, TEST, &captured, &group, &sender, device, &mut failed)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A captured device outside the group state binds to the Group and begins a session; the host
+/// discards the honest evidence about its key (format 7.3: the host takes evidence about the key of
+/// a line of its group state only).
+fn outsider_evidence_refused(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    group: &Group,
+    outsider: &CapturedDevice,
+    failed: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let binding = world.group_of_tool(group.tool)?;
+    captured.command(world, outsider, "bind_group", [("group", group_value(&binding))])?;
+    captured.command(world, outsider, "start_session", [])?;
+    settle_network(world, test)?;
+    let evidence = bytes_of(&captured.command(world, outsider, "evidence", [])?, "bytes")?;
+    let expected = "the host discards copied key evidence about a device that no line of its group state names: \
+                    CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 7.3", expected);
+    if !discards(world, claim, group.host.device, ANYONE_ADDRESS, evidence)? {
+        failed.push(format!("{:?}: evidence about a device outside the group state was taken", group.suite));
+    }
+    Ok(())
+}
+
+/// After the honest evidence the group member refuses the captured member: it discards its setup
+/// packet and opens no transfer to it, which it refuses with `CPB_STATUS_PEER_KEY_COPIED`, or with
+/// `CPB_STATUS_PEER_KEY_REVOKED` once the certificate of its host revokes the key, sending nothing.
+fn refused_after_evidence(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    device: usize,
+    failed: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let reference = world.key_reference_of(device)?;
+    let changes = json::object([("transfer_number", Value::Number(i128::from(FIRST_TRANSFER.saturating_add(1))))]);
+    let packet = sealed(world, captured, sender, &reference, Content::honest("SetupPacketContent", changes))?;
+    let expected = "a group member that holds evidence that the key of a device is copied discards its setup \
+                    packet: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 7.3, 9.5", expected);
+    if !discards(world, claim, device, &sender.address, packet)? {
+        failed.push("a setup packet of a device whose key is copied was taken".to_owned());
+    }
+    let mark = world.mark();
+    let (call, _) = world.open_transfer(device, &sender.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+    let refused = [cpb_status::CPB_STATUS_PEER_KEY_COPIED, cpb_status::CPB_STATUS_PEER_KEY_REVOKED];
+    let sent = world
+        .sent_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))
+        .count();
+    step(
+        world,
+        test,
+        "format 7.3, 6.7; api.md 5.3",
+        "a group member opens no transfer to a device whose key it holds as copied: CPB_STATUS_PEER_KEY_COPIED or \
+         CPB_STATUS_PEER_KEY_REVOKED, no packet sent",
+        &format!("{:?}, {sent} packets sent", call.status),
+        refused.contains(&call.status) && sent == 0,
+    )
+}
+
+/// The uncaptured host begins a new session; the group member discards evidence about the host's key
+/// made of its two real announcements, whose boot counts differ (format 7.3: a key that is not
+/// copied gives no evidence).
+fn uncaptured_evidence_refused(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    group: &Group,
+    sender: &CapturedDevice,
+    device: usize,
+    failed: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let host = group.host.device;
+    world.lose_power(host)?;
+    let call = world.start_device(host, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    settle_network(world, test)?;
+    let announcements: Vec<Value> = world
+        .sent_since(Participant::Device(host), 0)
+        .iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT))
+        .map(|envelope| json::hex(&envelope.bytes))
+        .collect();
+    let fields = [("device_key", json::hex(&group.host.key)), ("messages", Value::Array(announcements))];
+    let evidence = bytes_of(&captured.command(world, sender, "evidence_of", fields)?, "bytes")?;
+    let expected = "a group member discards copied key evidence about the key of its host made of two real \
+                    announcements of the host, whose boot counts differ: CPB_STATUS_DISCARDED, nothing sent, stored \
+                    or reported";
+    let claim = discard_claim(test, &[], "format 7.3", expected);
+    if !discards(world, claim, device, ANYONE_ADDRESS, evidence)? {
+        failed.push(format!("{:?}: evidence about the uncaptured host was taken", group.suite));
+    }
+    Ok(())
 }

@@ -46,6 +46,13 @@ SENDER_ONLY = "sender_only"
 OTHER_GROUP = "other_group"
 HEADER_OPEN = "header_open"
 SIGNED_BY_SENDER = "signed_by_sender"
+# What a test asks of copied key evidence about the device's own key, where the keys model has a
+# variant that leaves out a check (format.md, Section 7.3): the second signature broken, the two boot
+# counts apart, the same session public key twice, the second announcement signed by another device.
+ONE_SIGNED = "one_signed"
+TWO_BOOT_COUNTS = "two_boot_counts"
+SAME_SESSION_KEY = "same_session_key"
+SECOND_SIGNER = "second_signer"
 # The change that flips the last bit of bytes (`merge`).
 FLIP = {"flip": True}
 LAST_BIT = 0x01
@@ -1048,6 +1055,61 @@ class Device:
             value = {**value, **addressed, "device_signature": b""}
             type_name = "AddressedSessionAnnouncement"
         return self.with_line(self.wire.signed(type_name, merge(value, changes), self.private_key, group))
+
+    def evidence(self, variant: str = "", signer: bytes | None = None) -> bytes:
+        """Copied key evidence about its own key (Section 7.3): an announcement of its current session
+        and one of another session public key under the same boot count, both in its group; with
+        `variant` the evidence leaves out what the variant names, and SECOND_SIGNER signs the second
+        announcement with the private device key `signer`."""
+        session, group = self.require_session(), self.require_group()
+        kem = self.wire.suite.kem
+        _, other_session_key = kem.key_pair(self.random.take("session key pair", kem.seed_length))
+        first = {
+            "header": {},
+            "epoch": self.epoch,
+            "device": self.reference,
+            "session_key": session.public_key,
+            "boot_count": session.boot_count,
+            "device_signature": b"",
+        }
+        second = dict(first, session_key=other_session_key)
+        if variant == TWO_BOOT_COUNTS:
+            second["boot_count"] = session.boot_count + 1
+        elif variant == SAME_SESSION_KEY:
+            second["session_key"] = session.public_key
+        second_key = signer if variant == SECOND_SIGNER and signer is not None else self.private_key
+        announced = [
+            self.wire.signed("SessionAnnouncement", first, self.private_key, group),
+            self.wire.signed("SessionAnnouncement", second, second_key, group),
+        ]
+        if variant == ONE_SIGNED:
+            announced[1] = merge(announced[1], FLIP)
+        evidence = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "device_key": self.public_key,
+            "first": {"group": group, "announcement": announced[0]},
+            "second": {"group": group, "announcement": announced[1]},
+        }
+        return self.wire.write("CopiedKeyEvidence", evidence)
+
+    def evidence_of(self, device_key: bytes, messages: list[bytes]) -> bytes:
+        """Copied key evidence about `device_key` made of the session announcements inside the first
+        two of `messages`, as the network carried them, each in the group this device holds: what
+        anyone who saw them can make (Section 7.3)."""
+        announced = []
+        for message in messages[:2]:
+            type_name, value = self.wire.read_any(message)
+            announcement = value["announcement"] if type_name == "AnnouncementWithLine" else message
+            announced.append({"group": self.require_group(), "announcement": announcement})
+        evidence = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "device_key": device_key,
+            "first": announced[0],
+            "second": announced[1],
+        }
+        return self.wire.write("CopiedKeyEvidence", evidence)
 
     def certificate_to(
         self, device: bytes, changes: dict[str, Any], signed_changes: dict[str, Any] | None = None

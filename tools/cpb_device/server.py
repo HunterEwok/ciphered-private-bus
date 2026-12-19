@@ -77,6 +77,17 @@ class Server:
                 raw(request, "code"), raw(request, "proposed_name")
             ),
             "issue_code": lambda device, _request: {"code": device.issue_code().hex()},
+            "evidence_of": lambda device, request: {
+                "bytes": device.evidence_of(
+                    raw(request, "device_key"), [bytes.fromhex(message) for message in request["messages"]]
+                ).hex()
+            },
+            "evidence": lambda device, request: {
+                "bytes": device.evidence(
+                    request.get("variant", ""),
+                    self.devices[request["signer"]].private_key if "signer" in request else None,
+                ).hex()
+            },
             "receive": lambda device, request: device.receive(raw(request, "from_address"), raw(request, "bytes")),
             "send_content": self.send_content,
             "answer_everyone": self.answer_everyone,

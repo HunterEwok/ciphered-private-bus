@@ -95,9 +95,10 @@ fn reported_step(
 
 /// A group member holds a group state certificate that revokes the key of another member, and the
 /// last session of that member. A copy of that member, started from its records before its last two
-/// restarts, announces a session under a lower boot count: the group member sends the copy the
-/// announcement it holds, as it is (format 7.3: only a key kept as copied stops it, and a revocation
-/// holds back packets, format 6.7), and the copy takes it and stops with its key copied.
+/// restarts, announces a session under a lower boot count: the group member takes no announcement of
+/// a device whose key is revoked (format 7.5) but sends the copy the announcement it holds, as it is
+/// (format 7.3: only a key kept as copied stops that, and a revocation holds back packets, format
+/// 6.7), and the copy takes it and stops with its key copied.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -> Result<(), Failure> {
@@ -137,22 +138,26 @@ fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -
             .sent_since(Participant::Device(holder.device), mark)
             .iter()
             .any(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT));
+        let taken =
+            reported(&world, Participant::Device(holder.device), mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED);
         let after = state_of(&mut world, copy)?;
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "format 7.3, 6.7",
-            expected: "a group member that holds a revocation of the key of a device, but no evidence about it, sends \
-                       that device the newer session announcement it holds when the device announces a lower boot \
-                       count; the copy that takes it stops with CPB_STOP_OWN_KEY_COPIED",
+            section: "format 7.3, 7.5, 6.7",
+            expected: "a group member that holds a revocation of the key of a device, but no evidence about it, takes \
+                       no announcement of that device and sends it the newer session announcement it holds when the \
+                       device announces a lower boot count; the copy that takes it stops with \
+                       CPB_STOP_OWN_KEY_COPIED",
             strength: Strength::Required,
         };
         let observed = format!(
-            "the group member sent a session announcement: {sent_back}; the copy: role {:?}, stop reason {:?}, boot \
-             count {} (the member's last {last_boot_count})",
+            "the group member took the copy's announcement: {taken}; sent a session announcement: {sent_back}; the \
+             copy: role {:?}, stop reason {:?}, boot count {} (the member's last {last_boot_count})",
             after.role, after.stop_reason, after.boot_count
         );
-        let held = sent_back
+        let held = !taken
+            && sent_back
             && after.role == cpb_role::CPB_ROLE_STOPPED
             && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED;
         if record(&world, claim, &observed, held)? == Outcome::Failed {

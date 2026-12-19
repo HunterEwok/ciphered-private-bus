@@ -139,6 +139,23 @@ class CheckTest(unittest.TestCase):
         errors = checker.check_table(rows, context()).errors
         self.assertTrue(any("refused_by" in error for error in errors))
 
+    def test_a_reachable_run_may_say_where_the_format_narrows_it(self) -> None:
+        rows = table()
+        rows["run"][0]["narrowed_by"] = "the format takes only the later session"
+        self.assertEqual(checker.check_table(rows, context()).errors, [])
+
+    def test_only_a_reachable_run_with_tests_says_where_it_is_narrowed(self) -> None:
+        rows = table()
+        rows["run"][1]["narrowed_by"] = "the format takes only the later session"
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("only a reachable run with tests" in error for error in errors))
+
+    def test_an_empty_narrowing_fails(self) -> None:
+        rows = table()
+        rows["run"][0]["narrowed_by"] = " "
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("in words" in error for error in errors))
+
     def test_a_changed_trace_leaves_its_row_behind(self) -> None:
         rows = table()
         rows["run"][0]["says"] = "something else"

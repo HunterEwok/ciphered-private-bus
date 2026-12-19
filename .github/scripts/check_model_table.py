@@ -23,7 +23,9 @@ that each row has exactly one status:
   * `awaits`: what the tests still lack to reach it; the program lists these rows;
   * `outside`: why the interface does not show it.
 
-An impossible run with tests also says in `refused_by` how the core refuses it.
+An impossible run with tests also says in `refused_by` how the core refuses it. A reachable run
+with tests whose steps the format allows only in part says in `narrowed_by` which part the core
+does not reach and why: the format is stricter there than the model.
 
   check_model_table.py             check the table
   check_model_table.py --coverage  also list the steps of the bus model, and the rows of
@@ -231,6 +233,11 @@ def check_table(table: dict[str, Any], context: Context) -> Result:
             result.errors.append(f"{where}: an impossible run with tests says in `refused_by` how the core refuses it")
         if key[0] == REACHABLE and refused is not None:
             result.errors.append(f"{where}: a reachable run has no `refused_by`")
+        narrowed = row.get("narrowed_by")
+        if narrowed is not None and (key[0] != REACHABLE or status != "tests"):
+            result.errors.append(f"{where}: only a reachable run with tests says `narrowed_by`")
+        elif narrowed is not None and not (isinstance(narrowed, str) and narrowed.strip()):
+            result.errors.append(f"{where}: `narrowed_by` says, in words, which part the core does not reach")
 
     keys_runs = table.get("keys_run", [])
     one_row_each("keys_run", (row.get("lemma") for row in keys_runs), context.executable, result)

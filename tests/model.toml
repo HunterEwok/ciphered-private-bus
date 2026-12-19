@@ -921,6 +921,7 @@ file = "bus_traces.pyv.part"
 number = 82
 says = "a member takes the announcement of a later session of another device, then a group state that does not name that device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session and keeps the later one it took in its own session"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again"]
+narrowed_by = "the member does not hold the earlier session: it keeps the later session it took in its own session, across group states that leave the device out, takes no announcement of an earlier one and sends the device the one it holds (format 7.3, 7.5)"
 
 [[run]]
 file = "bus_traces.pyv.part"

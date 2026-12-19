@@ -524,30 +524,48 @@ fn admit_again(world: &mut World, test: &str, group: &mut Group, member: &Member
     settle_network(world, test)
 }
 
-/// The session announcement inside the last announcement the captured device sent since `mark`.
+/// The session announcements, as bytes, inside every announcement with a line the captured device
+/// sent since `mark`, in the order it sent them: the one it sent to all, then the addressed ones.
+fn announcements_sent(
+    world: &mut World,
+    captured: &Captured,
+    device: &CapturedDevice,
+    mark: usize,
+) -> Result<Vec<Vec<u8>>, Failure> {
+    let sent: Vec<Vec<u8>> = world
+        .sent_since(Participant::Captured(device.position), mark)
+        .into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE))
+        .map(|envelope| envelope.bytes.clone())
+        .collect();
+    let mut announcements = Vec::new();
+    for bytes in sent {
+        let outer = captured.read(world, device, &bytes)?;
+        announcements.push(bytes_of(&outer.value, "announcement")?);
+    }
+    Ok(announcements)
+}
+
+/// The session announcement, as read, inside the last announcement with a line the captured device
+/// sent since `mark`.
 fn announcement_sent(
     world: &mut World,
     captured: &Captured,
     device: &CapturedDevice,
     mark: usize,
 ) -> Result<Value, Failure> {
-    let sent = world
-        .sent_since(Participant::Captured(device.position), mark)
-        .into_iter()
-        .rev()
-        .find(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE))
-        .map(|envelope| envelope.bytes.clone())
+    let last = announcements_sent(world, captured, device, mark)?
+        .pop()
         .ok_or("the captured member sent no announcement with its line")?;
-    let outer = captured.read(world, device, &sent)?;
-    let inner = bytes_of(&outer.value, "announcement")?;
-    Ok(captured.read(world, device, &inner)?.value)
+    Ok(captured.read(world, device, &last)?.value)
 }
 
 /// A group member takes the announcement of a captured member's session, then of a later one; the
 /// group owner leaves the captured member out of a group state and names it again in the next. Given
 /// the captured member's earlier session again under the group state it holds, the group member
-/// accepts no setup packet made in that earlier session (impossible run 90); whether it takes the
-/// announcement itself (run 82) the text does not settle.
+/// takes no announcement of it and sends the captured member, as it is, the announcement of the
+/// later session it took in its own session (run 82, where the format is stricter than the model:
+/// format 7.3, 7.5), and accepts no setup packet made in that earlier session (impossible run 90).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again() -> Result<(), Failure> {
@@ -572,8 +590,10 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
             &receiver.reference,
             Content::honest("SetupPacketContent", changes),
         )?;
+        let mark = world.mark();
         captured.command(&mut world, &sender, "start_session", [])?;
         settle_network(&mut world, TEST)?;
+        let later = announcements_sent(&mut world, &captured, &sender, mark)?;
         remove_member(&mut world, TEST, &mut group, &sender_member)?;
         admit_again(&mut world, TEST, &mut group, &sender_member)?;
         let participant = Participant::Device(receiver.device);
@@ -588,20 +608,26 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
         let mark = world.mark();
         world.inject(participant, &sender.address, again)?;
         settle_network(&mut world, TEST)?;
-        let answered = sent_to(&world, participant, mark, &sender.reference).len();
+        let answers = sent_to(&world, participant, mark, &sender.reference);
+        let sent_back = answers.iter().any(|envelope| later.contains(&envelope.bytes));
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "models/bus/bus_traces.pyv.part, run 82; format 7.5",
-            expected: "a group member that holds no session of a device named again takes the announcement of an \
-                       earlier session of it, under the group state it holds, and answers it; the text does not say \
-                       whether it keeps the later session it took in its own session across the group states that \
-                       left the device out",
-            strength: Strength::Unsettled,
+            section: "models/bus/bus_traces.pyv.part, run 82; format 7.3, 7.5",
+            expected: "a group member keeps the session of a device it took in its own session across group states \
+                       that left the device out and named it again: given the announcement of an earlier session \
+                       of that device it takes none and sends the device, as it is, the announcement it holds",
+            strength: Strength::Required,
         };
-        let observed =
-            format!("messages to the captured member {answered}; events: {}", event_kinds(&world, participant, mark));
-        record(&world, claim, &observed, answered > 0)?;
+        let observed = format!(
+            "sent back the announcement of the later session: {sent_back}; messages to the captured member {}; \
+             events: {}",
+            answers.len(),
+            event_kinds(&world, participant, mark)
+        );
+        if record(&world, claim, &observed, sent_back)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
         let expected = "a group member accepts no setup packet made in an earlier session of a device than one it \
                         took in its own session, after group states that left that device out and named it again: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";

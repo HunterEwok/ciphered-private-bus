@@ -243,3 +243,15 @@ fn lints_are_those_of_the_workspace_but_unsafe_code() {
     assert!(WORKSPACE_MANIFEST.contains("unsafe_code = \"forbid\""));
     assert!(OWN_MANIFEST.contains("unsafe_code = \"deny\""));
 }
+
+#[test]
+fn constants_of_the_core_are_those_of_the_header() {
+    assert_eq!(core_api::MEMORY_ALIGNMENT, usize::try_from(defined("CPB_MEMORY_ALIGNMENT")).unwrap());
+    assert_eq!(cpb::device::log::MAX_HASH_LENGTH, usize::try_from(defined("CPB_MAX_HASH_LENGTH")).unwrap());
+    assert_eq!(
+        core_api::MAX_TRANSPORT_ADDRESS_LENGTH,
+        usize::try_from(defined("CPB_MAX_TRANSPORT_ADDRESS_LENGTH")).unwrap()
+    );
+    assert_eq!(cpb::device::random::MIN_ENTROPY_LENGTH, usize::try_from(defined("CPB_MIN_ENTROPY_LENGTH")).unwrap());
+    assert_eq!(cpb::device::events::EVENT_KIND_STOPPED, enumerated("CPB_EVENT_STOPPED"));
+}

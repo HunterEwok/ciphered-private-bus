@@ -19,7 +19,8 @@ use core::ptr::{null, null_mut};
 
 use cpb::codec::{CipherSuite, REGISTERED_SUITES};
 use cpb::crypto::suite_crypto;
-use cpb::device::names::{KeyLocation, RecordKind, Rule};
+use cpb::device::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use cpb::device::records::RECORD_HEADER_LENGTH;
 use cpb::status::Status;
 
 use crate::core_api::*;
@@ -43,6 +44,10 @@ const START_TIME: u64 = 1_000;
 const NO_SUCH_STORE: u32 = 0xFFFF;
 /// A byte of a public key held outside the core: the core checks only its length.
 const EXTERNAL_KEY_BYTE: u8 = 0x04;
+/// Bytes of `boot_count` in the record of the boot count and the seed, after its header.
+const BOOT_COUNT_LENGTH: usize = 4;
+/// The longest part of a record the tests give back.
+const LOAD_PART: usize = 7;
 /// The capacity of the buffer for a description, enough for one in debug mode.
 const DESCRIPTION_CAPACITY: usize = 1024;
 
@@ -257,6 +262,31 @@ fn set_external_key(handle: *mut CoreHandle) -> Vec<u8> {
     key
 }
 
+/// Gives back `bytes` as the record `kind` with index 0, in parts.
+fn load(handle: *mut CoreHandle, kind: u32, bytes: &[u8]) -> u32 {
+    let length = u64::try_from(bytes.len()).unwrap();
+    let mut offset = 0_u64;
+    for part in bytes.chunks(LOAD_PART) {
+        // SAFETY: a live core and bytes of the test.
+        let status = unsafe { cpb_core_load_record(handle, kind, 0, length, offset, part.as_ptr(), part.len()) };
+        if status != Status::Ok.value() {
+            return status;
+        }
+        offset = offset.checked_add(u64::try_from(part.len()).unwrap()).unwrap();
+    }
+    Status::Ok.value()
+}
+
+/// An empty `cpb_event` of the first minor version.
+fn empty_event() -> EventFields {
+    EventFields {
+        struct_size: u32::try_from(size_of::<EventFields>()).unwrap(),
+        kind: u32::MAX,
+        state_version: 0,
+        detail: EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } },
+    }
+}
+
 /// The description of a log record, through the interface.
 fn describe(record: &LogRecordFields) -> String {
     let mut text = [c_char::default(); DESCRIPTION_CAPACITY];
@@ -456,6 +486,46 @@ fn structures_smaller_than_the_first_version_are_refused() {
     assert_eq!(unsafe { cpb_core_get_state(handle, &raw mut state) }, Status::InvalidArgument.value());
     // SAFETY: a live core; bytes that are null with a length are refused.
     assert_eq!(unsafe { cpb_core_add_entropy(handle, null(), ENTROPY_LENGTH) }, Status::InvalidArgument.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+#[test]
+fn at_the_largest_boot_count_the_core_stops_and_says_so_in_an_event() {
+    let suites = suite_values();
+    let config = config(&suites, KeyLocation::External);
+    let (first_memory, first) = make_core(&config);
+    add_entropy(first);
+    set_external_key(first);
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_start_session(first, START_TIME) }, Status::Ok.value());
+    let records = store_all(first);
+    let (key, mut seed) = (records[0].bytes.clone(), records[1].bytes.clone());
+    seed[RECORD_HEADER_LENGTH..RECORD_HEADER_LENGTH + BOOT_COUNT_LENGTH].copy_from_slice(&u32::MAX.to_be_bytes());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(first) }, Status::Ok.value());
+    drop(first_memory);
+
+    let (memory, handle) = make_core(&config);
+    assert_eq!(load(handle, RecordKind::DeviceKey.value(), &key), Status::Ok.value());
+    assert_eq!(load(handle, RecordKind::BootCountAndSeed.value(), &seed), Status::Ok.value());
+    let mut event = empty_event();
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_poll_event(handle, &raw mut event) }, Status::Empty.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::Stopped.value());
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_poll_event(handle, &raw mut event) }, Status::Ok.value());
+    assert_eq!((event.kind, event.state_version), (cpb::device::events::EVENT_KIND_STOPPED, 1));
+    // SAFETY: the kind of the event names the member `stopped`.
+    assert_eq!(unsafe { event.detail.stopped }.reason, StopReason::BootCountExhausted.value());
+    let mut state = empty_state();
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_get_state(handle, &raw mut state) }, Status::Ok.value());
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped.value(), StopReason::BootCountExhausted.value()));
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_poll_event(handle, &raw mut event) }, Status::Empty.value());
     // SAFETY: a live core.
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);

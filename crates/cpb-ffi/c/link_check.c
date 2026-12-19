@@ -147,6 +147,7 @@ static void check_life_with_external_key(void)
     cpb_core *core = NULL;
     cpb_core_state state;
     cpb_log_record record;
+    cpb_event event;
     cpb_record_kind kind = CPB_RECORD_DEVICE_KEY;
     bool secret = true;
     uint8_t key[CHECK_KEY_CAPACITY];
@@ -200,6 +201,10 @@ static void check_life_with_external_key(void)
     expect(cpb_core_get_state(core, &state) == CPB_STATUS_OK, "cpb_core_get_state answers");
     expect(state.boot_count == 1u && state.device.length == lengths.hash && state.cipher_suite == 0,
            "the state names the first session and the key reference of the device, and no group");
+
+    memset(&event, 0, sizeof event);
+    event.struct_size = (uint32_t)sizeof event;
+    expect(cpb_core_poll_event(core, &event) == CPB_STATUS_EMPTY, "a session that goes on has no event yet");
 
     expect(cpb_core_confirm_store(core, CHECK_NO_SUCH_STORE, CPB_STATUS_OK, 0) == CPB_STATUS_INVALID_ARGUMENT,
            "cpb_core_confirm_store refuses a store that names no record");

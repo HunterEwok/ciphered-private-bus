@@ -23,6 +23,7 @@ use core::mem::MaybeUninit;
 
 use cpb::codec::CipherSuite;
 use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES};
+use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, Rule};
@@ -230,6 +231,189 @@ pub struct CoreStateFields {
     pub state_version: u64,
     /// `peer_count`.
     pub peer_count: u32,
+}
+
+/// `cpb_transport_address`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct TransportAddressFields {
+    /// `length`.
+    pub length: u8,
+    /// `bytes`.
+    pub bytes: [u8; MAX_TRANSPORT_ADDRESS_LENGTH],
+}
+
+/// `CPB_MAX_TRANSPORT_ADDRESS_LENGTH`.
+pub const MAX_TRANSPORT_ADDRESS_LENGTH: usize = 64;
+
+/// `cpb_transfer`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct TransferFields {
+    /// `peer`.
+    pub peer: KeyReferenceFields,
+    /// `direction`.
+    pub direction: u32,
+    /// `transfer_number`.
+    pub transfer_number: u32,
+}
+
+/// `cpb_event_transfer_opened`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventTransferOpened {
+    /// `transfer`.
+    pub transfer: TransferFields,
+    /// `max_transfer_length`.
+    pub max_transfer_length: u32,
+    /// `receive_limit`.
+    pub receive_limit: u32,
+    /// `application_protocol`.
+    pub application_protocol: u16,
+}
+
+/// `cpb_event_packet_accepted`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventPacketAccepted {
+    /// `transfer`.
+    pub transfer: TransferFields,
+    /// `packet_number`.
+    pub packet_number: u32,
+    /// `end_of_transfer`.
+    pub end_of_transfer: bool,
+    /// `payload`.
+    pub payload: LentBytes,
+}
+
+/// `cpb_event_transfer_writable`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventTransferWritable {
+    /// `transfer`.
+    pub transfer: TransferFields,
+    /// `writable_packets`.
+    pub writable_packets: u32,
+    /// `next_packet_number`.
+    pub next_packet_number: u32,
+}
+
+/// `cpb_event_transfer_ended`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventTransferEnded {
+    /// `transfer`.
+    pub transfer: TransferFields,
+    /// `reason`.
+    pub reason: u32,
+}
+
+/// `cpb_event_group_state`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventGroupState {
+    /// `epoch`.
+    pub epoch: u16,
+    /// `group_state_number`.
+    pub group_state_number: u32,
+    /// `role`.
+    pub role: u32,
+    /// `own_display_name`.
+    pub own_display_name: LentBytes,
+    /// `group_display_name`.
+    pub group_display_name: LentBytes,
+}
+
+/// `cpb_event_device`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventDevice {
+    /// `device`.
+    pub device: KeyReferenceFields,
+    /// `display_name`.
+    pub display_name: LentBytes,
+    /// `suspended`.
+    pub suspended: bool,
+}
+
+/// `cpb_event_stopped`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventStopped {
+    /// `reason`.
+    pub reason: u32,
+}
+
+/// `cpb_event_bootstrapping`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventBootstrapping {
+    /// `device`.
+    pub device: KeyReferenceFields,
+    /// `code_number`.
+    pub code_number: LentBytes,
+    /// `proposed_display_name`.
+    pub proposed_display_name: LentBytes,
+    /// `code_id`.
+    pub code_id: u32,
+    /// `close_reason`.
+    pub close_reason: u32,
+}
+
+/// `cpb_event_short_code`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventShortCode {
+    /// `failures`.
+    pub failures: u32,
+    /// `failures_in_a_row`.
+    pub failures_in_a_row: u32,
+    /// `close_reason`.
+    pub close_reason: u32,
+}
+
+/// `cpb_event_detail`: the member the kind of the event names.
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub union EventDetail {
+    /// `transfer_opened`.
+    pub transfer_opened: EventTransferOpened,
+    /// `packet_accepted`.
+    pub packet_accepted: EventPacketAccepted,
+    /// `transfer_writable`.
+    pub transfer_writable: EventTransferWritable,
+    /// `transfer_ended`.
+    pub transfer_ended: EventTransferEnded,
+    /// `group_state`.
+    pub group_state: EventGroupState,
+    /// `device`.
+    pub device: EventDevice,
+    /// `stopped`.
+    pub stopped: EventStopped,
+    /// `bootstrapping`.
+    pub bootstrapping: EventBootstrapping,
+    /// `short_code`.
+    pub short_code: EventShortCode,
+}
+
+impl core::fmt::Debug for EventDetail {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("EventDetail")
+    }
+}
+
+/// `cpb_event` of the first minor version, field for field.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct EventFields {
+    /// `struct_size`.
+    pub struct_size: u32,
+    /// `kind`.
+    pub kind: u32,
+    /// `state_version`.
+    pub state_version: u64,
+    /// `detail`.
+    pub detail: EventDetail,
 }
 
 /// Where a failure at the boundary is found, for its log record.
@@ -718,6 +902,35 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe { with_core(core, |core| core.confirm_store(store_id, result, underlying_code)) }
+}
+
+/// The fields of an event, with the caller's `struct_size`: the member its kind names, and zeros
+/// in the bytes of the detail that member leaves.
+fn event_fields(event: Event, state_version: u64, struct_size: u32) -> EventFields {
+    let mut detail = EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } };
+    match event {
+        Event::Stopped { reason } => detail.stopped = EventStopped { reason: reason.value() },
+    }
+    EventFields { struct_size, kind: event.kind(), state_version, detail }
+}
+
+/// `cpb_core_poll_event`.
+///
+/// # Safety
+///
+/// As [`cpb_core_wipe`]; `event` is null or points to a `cpb_event` whose `struct_size` is set.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it writes caller memory")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut EventFields) -> u32 {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        with_core(core, |core| {
+            let struct_size = struct_size_of(event).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let (polled, state_version) = core.poll_event()?.ok_or(Status::Empty)?;
+            event.write(event_fields(polled, state_version, struct_size));
+            Ok(())
+        })
+    }
 }
 
 /// The fields of a log record, with the caller's `struct_size`.

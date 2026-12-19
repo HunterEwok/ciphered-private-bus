@@ -6,6 +6,9 @@
 
 use super::names::StopReason;
 
+/// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
+pub const EVENT_KIND_STOPPED: u32 = 11;
+
 /// What happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -14,6 +17,16 @@ pub enum Event {
         /// Why.
         reason: StopReason,
     },
+}
+
+impl Event {
+    /// Its value of `cpb_event_kind`.
+    #[must_use]
+    pub const fn kind(self) -> u32 {
+        match self {
+            Self::Stopped { .. } => EVENT_KIND_STOPPED,
+        }
+    }
 }
 
 /// One entry of the table of events: an event and the `state_version` after it, or nothing.

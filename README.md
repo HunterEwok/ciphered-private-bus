@@ -44,7 +44,10 @@ specification version 1.0.0:
 The [models](models/README.md) of the bus and of its keys and messages are checked by the
 commands listed there. Second, independent models of the bus in Ivy and of its keys and
 messages in ProVerif, written from the specification, are in development and prove nothing yet.
-The reference implementation in Rust has no code yet.
+The reference implementation in Rust is in development: it reads and writes every message and
+packet of the format and holds the cryptography of the six cipher suites. The core that drives a
+device on top of them runs the sessions, pipes and transfers of group members; hosting, updates of
+the group state and bootstrapping are being written.
 
 ## Repository layout
 
@@ -53,7 +56,7 @@ The reference implementation in Rust has no code yet.
 | `docs/spec/` | Goals, glossary, message format and C interface of the bus | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
 | `include/` | C header of the interface, built from `docs/spec/api.toml` | [MPL-2.0](LICENSE) |
 | `models/` | Formal models of the bus and of its keys and messages, and their checks | [MPL-2.0](LICENSE) |
-| `crates/` | Rust reference implementation (Cargo workspace), not yet written | [MPL-2.0](LICENSE) |
+| `crates/` | Rust reference implementation (Cargo workspace), in development | [MPL-2.0](LICENSE) |
 | `.github/` | Checks run in CI and in the Git hooks | [MPL-2.0](LICENSE) |
 
 ## Contributing

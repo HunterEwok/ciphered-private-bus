@@ -1,0 +1,261 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Events for the application (`api.md` 5.3 and Appendix A.2), in the order they happen. Each
+//! event carries the `state_version` of the state snapshot after it.
+
+use super::log::KeyReference;
+use super::names::StopReason;
+use super::transfers::{EndReason, TransferId};
+
+/// `CPB_EVENT_SESSION_STARTED`, the value of `cpb_event_kind` of [`Event::SessionStarted`].
+pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
+/// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
+pub const EVENT_KIND_STOPPED: u32 = 11;
+/// `CPB_EVENT_PEER_SESSION_STARTED`.
+pub const EVENT_KIND_PEER_SESSION_STARTED: u32 = 4;
+/// `CPB_EVENT_READY`.
+pub const EVENT_KIND_READY: u32 = 1;
+/// `CPB_EVENT_GROUP_STATE_ACCEPTED`.
+pub const EVENT_KIND_GROUP_STATE_ACCEPTED: u32 = 2;
+/// `CPB_EVENT_PEER_DISPLAY_NAME`.
+pub const EVENT_KIND_PEER_DISPLAY_NAME: u32 = 5;
+/// `CPB_EVENT_SUSPENSION_CHANGED`.
+pub const EVENT_KIND_SUSPENSION_CHANGED: u32 = 9;
+/// `CPB_EVENT_KEY_DROPPED`.
+pub const EVENT_KIND_KEY_DROPPED: u32 = 12;
+/// `CPB_EVENT_COPIED_KEY_EVIDENCE`.
+pub const EVENT_KIND_COPIED_KEY_EVIDENCE: u32 = 10;
+/// `CPB_EVENT_KEY_REVOCATION_CHANGED`.
+pub const EVENT_KIND_KEY_REVOCATION_CHANGED: u32 = 18;
+
+/// `CPB_EVENT_TRANSFER_OPENED`.
+pub const EVENT_KIND_TRANSFER_OPENED: u32 = 6;
+/// `CPB_EVENT_PACKET_ACCEPTED`.
+pub const EVENT_KIND_PACKET_ACCEPTED: u32 = 7;
+/// `CPB_EVENT_TRANSFER_ENDED`.
+pub const EVENT_KIND_TRANSFER_ENDED: u32 = 8;
+/// `CPB_EVENT_TRANSFER_WRITABLE`.
+pub const EVENT_KIND_TRANSFER_WRITABLE: u32 = 17;
+
+/// Where the payload of an accepted data packet lies until the next call into the core: at the
+/// place of its event in the table of events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PayloadPlace {
+    pub(super) event_slot: usize,
+    pub(super) length: usize,
+}
+
+impl PayloadPlace {
+    /// The payload of `length` bytes at the place of entry `event_slot` of the table of events.
+    #[must_use]
+    pub const fn new(event_slot: usize, length: usize) -> Self {
+        Self { event_slot, length }
+    }
+
+    /// Bytes of the payload.
+    #[must_use]
+    pub const fn length(&self) -> usize {
+        self.length
+    }
+}
+
+/// What happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// `CPB_EVENT_SESSION_STARTED`: a new session began and was announced (format 7.1).
+    SessionStarted,
+    /// `CPB_EVENT_PEER_SESSION_STARTED`: the keys of a pipe with a session of `device` are
+    /// derived; transfers with it can begin (format 7.2, 10.2).
+    PeerSessionStarted {
+        /// The device.
+        device: KeyReference,
+    },
+    /// `CPB_EVENT_READY`: the core took a group state certificate in this session (format 6.7,
+    /// 9.6).
+    Ready,
+    /// `CPB_EVENT_GROUP_STATE_ACCEPTED`: the core took a later group state (format 7.4, 9.7). The
+    /// display names come from the records the core holds (`Core::held_names`).
+    GroupStateAccepted {
+        /// The epoch.
+        epoch: u16,
+        /// The group state number.
+        group_state_number: u32,
+        /// What the core is in it.
+        role: super::names::Role,
+    },
+    /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its line packet and
+    /// matches the hash in its line (format 9.13).
+    PeerDisplayName {
+        /// The device.
+        device: KeyReference,
+    },
+    /// `CPB_EVENT_SUSPENSION_CHANGED`: a group state certificate suspended or released `device`,
+    /// this device included (format 6.7).
+    SuspensionChanged {
+        /// The device.
+        device: KeyReference,
+        /// Whether it is suspended now.
+        suspended: bool,
+    },
+    /// `CPB_EVENT_KEY_REVOCATION_CHANGED`: a group state certificate revoked the key of `device`
+    /// or no longer revokes it (format 6.7).
+    KeyRevocationChanged {
+        /// The device.
+        device: KeyReference,
+        /// Whether its key is revoked now.
+        revoked: bool,
+    },
+    /// `CPB_EVENT_COPIED_KEY_EVIDENCE`: the core took and checked evidence that the key of
+    /// `device` is copied, and deals with that device no more (format 7.3).
+    CopiedKeyEvidence {
+        /// The device.
+        device: KeyReference,
+    },
+    /// `CPB_EVENT_KEY_DROPPED`: the key of the pipe from `device` reached its limit of failed
+    /// packets and was dropped (format 9.10).
+    KeyDropped {
+        /// The device.
+        device: KeyReference,
+    },
+    /// `CPB_EVENT_TRANSFER_OPENED`: a setup packet was accepted (format 9.5; goal 3).
+    TransferOpened {
+        /// The transfer.
+        transfer: TransferId,
+        /// The most data packets the sender declared.
+        max_transfer_length: u32,
+        /// The most data packets the core accepts in it (goal 4).
+        receive_limit: u32,
+        /// The application protocol number.
+        application_protocol: u16,
+    },
+    /// `CPB_EVENT_PACKET_ACCEPTED`: a data packet was accepted (format 9.5; goal 3).
+    PacketAccepted {
+        /// The transfer.
+        transfer: TransferId,
+        /// The packet number.
+        packet_number: u32,
+        /// The sender marked it the last one.
+        end_of_transfer: bool,
+        /// Where its payload lies ([`super::Core::accepted_payload`]).
+        payload: PayloadPlace,
+    },
+    /// `CPB_EVENT_TRANSFER_WRITABLE`: the core takes more data packets of an outgoing transfer
+    /// (`api.md` 6.1).
+    TransferWritable {
+        /// The transfer.
+        transfer: TransferId,
+        /// Data packets the core takes now.
+        writable_packets: u32,
+        /// The lowest packet number not yet given.
+        next_packet_number: u32,
+    },
+    /// `CPB_EVENT_TRANSFER_ENDED`: a transfer ended before its last packet (goal 3).
+    TransferEnded {
+        /// The transfer.
+        transfer: TransferId,
+        /// Why.
+        reason: EndReason,
+    },
+    /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
+    Stopped {
+        /// Why.
+        reason: StopReason,
+    },
+}
+
+impl Event {
+    /// Its value of `cpb_event_kind`.
+    #[must_use]
+    pub const fn kind(self) -> u32 {
+        match self {
+            Self::SessionStarted => EVENT_KIND_SESSION_STARTED,
+            Self::PeerSessionStarted { .. } => EVENT_KIND_PEER_SESSION_STARTED,
+            Self::Ready => EVENT_KIND_READY,
+            Self::GroupStateAccepted { .. } => EVENT_KIND_GROUP_STATE_ACCEPTED,
+            Self::PeerDisplayName { .. } => EVENT_KIND_PEER_DISPLAY_NAME,
+            Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,
+            Self::KeyRevocationChanged { .. } => EVENT_KIND_KEY_REVOCATION_CHANGED,
+            Self::CopiedKeyEvidence { .. } => EVENT_KIND_COPIED_KEY_EVIDENCE,
+            Self::KeyDropped { .. } => EVENT_KIND_KEY_DROPPED,
+            Self::TransferOpened { .. } => EVENT_KIND_TRANSFER_OPENED,
+            Self::PacketAccepted { .. } => EVENT_KIND_PACKET_ACCEPTED,
+            Self::TransferWritable { .. } => EVENT_KIND_TRANSFER_WRITABLE,
+            Self::TransferEnded { .. } => EVENT_KIND_TRANSFER_ENDED,
+            Self::Stopped { .. } => EVENT_KIND_STOPPED,
+        }
+    }
+}
+
+/// One entry of the table of events: an event and the `state_version` after it, or nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventSlot {
+    entry: Option<(Event, u64)>,
+}
+
+/// The queue of events over its table, the oldest first.
+#[derive(Debug, Default)]
+pub struct EventQueue {
+    first: usize,
+    length: usize,
+}
+
+impl EventQueue {
+    /// Whether the table has room for one more event.
+    #[must_use]
+    pub const fn has_room(&self, table: &[EventSlot]) -> bool {
+        self.length < table.len()
+    }
+
+    /// The number of events the table has room for.
+    #[must_use]
+    pub const fn room(&self, table: &[EventSlot]) -> usize {
+        table.len().saturating_sub(self.length)
+    }
+
+    /// Queues `event` with `state_version`; `false` if the table is full.
+    pub fn push(&mut self, table: &mut [EventSlot], event: Event, state_version: u64) -> bool {
+        if !self.has_room(table) {
+            return false;
+        }
+        let slot = self.first.checked_add(self.length).and_then(|end| end.checked_rem(table.len()));
+        let Some(entry) = slot.and_then(|slot| table.get_mut(slot)) else {
+            return false;
+        };
+        entry.entry = Some((event, state_version));
+        self.length = self.length.saturating_add(1);
+        true
+    }
+
+    /// The entry of the table the next event goes into, if it has room.
+    #[must_use]
+    pub fn next_slot(&self, table: &[EventSlot]) -> Option<usize> {
+        if !self.has_room(table) {
+            return None;
+        }
+        self.first.checked_add(self.length).and_then(|end| end.checked_rem(table.len()))
+    }
+
+    /// The oldest event and its `state_version`.
+    pub fn pop(&mut self, table: &mut [EventSlot]) -> Option<(Event, u64)> {
+        if self.length == 0 {
+            return None;
+        }
+        let taken = table.get_mut(self.first)?.entry.take();
+        self.first = self.first.checked_add(1).and_then(|next| next.checked_rem(table.len())).unwrap_or(0);
+        self.length = self.length.saturating_sub(1);
+        taken
+    }
+
+    /// The events waiting.
+    #[must_use]
+    pub const fn len(&self) -> usize {
+        self.length
+    }
+
+    /// Whether no event waits.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+}

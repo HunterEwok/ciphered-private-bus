@@ -1,0 +1,3032 @@
+{
+ "$schema": "../schema.json",
+ "specification_version": "1.0.0",
+ "cipher_suite": "0x0006",
+ "signing_keys": {
+  "owner": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+  "next_owner": "043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2",
+  "device": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e"
+ },
+ "vectors": [
+  {
+   "id": "SignatureContent/well-formed",
+   "read_as": "structure",
+   "type": "SignatureContent",
+   "receiver_minor_version": 0,
+   "bytes": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026931ba1db4f016113147ed1ec0adc0c2f88",
+   "outcome": "accept",
+   "value": {
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "to_be_signed": "1ba1db4f016113147ed1ec0adc0c2f88"
+   },
+   "section": "3.4",
+   "requirements": [],
+   "description": "a well-formed SignatureContent"
+  },
+  {
+   "id": "Group/well-formed",
+   "read_as": "structure",
+   "type": "Group",
+   "receiver_minor_version": 0,
+   "bytes": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693",
+   "outcome": "accept",
+   "value": {
+    "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+    "epoch": 1,
+    "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+   },
+   "section": "5",
+   "requirements": [],
+   "description": "a well-formed Group"
+  },
+  {
+   "id": "LineRun/well-formed",
+   "read_as": "structure",
+   "type": "LineRun",
+   "receiver_minor_version": 0,
+   "bytes": "00000001",
+   "outcome": "accept",
+   "value": {
+    "first": 0,
+    "count": 1
+   },
+   "section": "5",
+   "requirements": [],
+   "description": "a well-formed LineRun"
+  },
+  {
+   "id": "LineSet/well-formed",
+   "read_as": "structure",
+   "type": "LineSet",
+   "receiver_minor_version": 0,
+   "bytes": "000000000000",
+   "outcome": "accept",
+   "value": {
+    "list": [],
+    "runs": [],
+    "bitmap": ""
+   },
+   "section": "5",
+   "requirements": [],
+   "description": "a well-formed LineSet"
+  },
+  {
+   "id": "SaltedName/well-formed",
+   "read_as": "structure",
+   "type": "SaltedName",
+   "receiver_minor_version": 0,
+   "bytes": "668274167f312a7d2e667aa6a78a767f12dce1c92d4836fa5feab71d50c7e38e0e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "salt": "668274167f312a7d2e667aa6a78a767f12dce1c92d4836fa5feab71d50c7e38e",
+    "name": "4b69746368656e2073656e736f72"
+   },
+   "section": "5",
+   "requirements": [],
+   "description": "a well-formed SaltedName"
+  },
+  {
+   "id": "GroupState/well-formed",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "group_state",
+     "length": 273
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "group_state_number": 1,
+    "host": 0,
+    "max_session_lifetime": 1,
+    "group_name_hash": "3866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef1",
+    "line_count": 1,
+    "root": "b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765",
+    "key_root": "427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fad",
+    "owner_signature": "d1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c"
+   },
+   "signer": "owner",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269301000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fad",
+   "section": "6.1",
+   "requirements": [],
+   "description": "a well-formed GroupState"
+  },
+  {
+   "id": "GroupStateLine/well-formed",
+   "read_as": "structure",
+   "type": "GroupStateLine",
+   "receiver_minor_version": 0,
+   "bytes": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000eb35997f66f891712de7aafb44efa5589899e586b96315519edea534c84db1bc",
+   "outcome": "accept",
+   "value": {
+    "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+    "permissions": {
+     "list": [],
+     "runs": [],
+     "bitmap": ""
+    },
+    "display_name_hash": "eb35997f66f891712de7aafb44efa5589899e586b96315519edea534c84db1bc"
+   },
+   "section": "6.2",
+   "requirements": [],
+   "description": "a well-formed GroupStateLine"
+  },
+  {
+   "id": "InclusionProof/well-formed",
+   "read_as": "structure",
+   "type": "InclusionProof",
+   "receiver_minor_version": 0,
+   "bytes": "000000202ad65fbe7545143c6a4bce825adc2fada14a0ce51fa0dff8f8dbdf7e8ef76b7a",
+   "outcome": "accept",
+   "value": {
+    "line_index": 0,
+    "path": [
+     "2ad65fbe7545143c6a4bce825adc2fada14a0ce51fa0dff8f8dbdf7e8ef76b7a"
+    ]
+   },
+   "section": "6.2",
+   "requirements": [],
+   "description": "a well-formed InclusionProof"
+  },
+  {
+   "id": "ProvenLine/well-formed",
+   "read_as": "structure",
+   "type": "ProvenLine",
+   "receiver_minor_version": 0,
+   "bytes": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e0000000000003c0c700c2ffdca169b56e504e822ab00d2c3b7844095ddfe3dfaee2a2176b060000000208e4168dccebc0167d5e001d5410b30d6e556297e52f1ac14bb24fef393f229e1",
+   "outcome": "accept",
+   "value": {
+    "line": {
+     "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+     "permissions": {
+      "list": [],
+      "runs": [],
+      "bitmap": ""
+     },
+     "display_name_hash": "3c0c700c2ffdca169b56e504e822ab00d2c3b7844095ddfe3dfaee2a2176b060"
+    },
+    "proof": {
+     "line_index": 0,
+     "path": [
+      "8e4168dccebc0167d5e001d5410b30d6e556297e52f1ac14bb24fef393f229e1"
+     ]
+    }
+   },
+   "section": "6.2",
+   "requirements": [],
+   "description": "a well-formed ProvenLine"
+  },
+  {
+   "id": "DisplayNames/well-formed",
+   "read_as": "message",
+   "type": "DisplayNames",
+   "receiver_minor_version": 0,
+   "bytes": "01000300000062ca0e3c1f4a6a1a5a6d15a59999973afe6ac8acff4b12b65c025ac29935907ea10e4b69746368656e2073656e736f720000002fb0124bb94ac2b6eb322cbed0890a129557811a643040fc7cb615801390a4dc410e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "display_names",
+     "length": 98
+    },
+    "group_name": {
+     "salt": "ca0e3c1f4a6a1a5a6d15a59999973afe6ac8acff4b12b65c025ac29935907ea1",
+     "name": "4b69746368656e2073656e736f72"
+    },
+    "member_names": [
+     {
+      "salt": "b0124bb94ac2b6eb322cbed0890a129557811a643040fc7cb615801390a4dc41",
+      "name": "4b69746368656e2073656e736f72"
+     }
+    ]
+   },
+   "section": "6.3",
+   "requirements": [],
+   "description": "a well-formed DisplayNames"
+  },
+  {
+   "id": "FullGroupState/well-formed",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269300000001000000000001d62735e4cbf054583836343b17c577c6f8d464bd2a07948a7fcc308ff2c13d8000013fca5cb4d88a5f0b21d88624c8d3969d7463a9efe43853590e105b0e82fc42b4500af9b231a9eba734cdefff9aa1e37e9c5e7dfd24814e868da66b4bd9796a246f4bf7c7ce8acfc207ec4c0736686fb0d9b72daf25cd415898593f0ab4d45728db587b3d1b75108fa932a5dfee9e4b61833f40329c96d9357dd6edd17f0a09860000006704f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e0000000000000a53017d0beea7389c356fd1ea3cf1160a180ae5aac8f18e23cf334c0a3ebf1d010003000000629e8f068cd027f6d7a65e1fbc20a46d1a6e548831bdccc8cbeea25c9e9c6dcf580e4b69746368656e2073656e736f720000002fe613685e626c049ba956bdde5338960c5e734553290f321ad8709fa42958f9da0e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "full_group_state",
+     "length": 492
+    },
+    "group_state": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "group_state",
+      "length": 273
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "group_state_number": 1,
+     "host": 0,
+     "max_session_lifetime": 1,
+     "group_name_hash": "d62735e4cbf054583836343b17c577c6f8d464bd2a07948a7fcc308ff2c13d80",
+     "line_count": 1,
+     "root": "3fca5cb4d88a5f0b21d88624c8d3969d7463a9efe43853590e105b0e82fc42b4",
+     "key_root": "500af9b231a9eba734cdefff9aa1e37e9c5e7dfd24814e868da66b4bd9796a24",
+     "owner_signature": "6f4bf7c7ce8acfc207ec4c0736686fb0d9b72daf25cd415898593f0ab4d45728db587b3d1b75108fa932a5dfee9e4b61833f40329c96d9357dd6edd17f0a0986"
+    },
+    "lines": [
+     {
+      "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
+      },
+      "display_name_hash": "0a53017d0beea7389c356fd1ea3cf1160a180ae5aac8f18e23cf334c0a3ebf1d"
+     }
+    ],
+    "display_names": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "display_names",
+      "length": 98
+     },
+     "group_name": {
+      "salt": "9e8f068cd027f6d7a65e1fbc20a46d1a6e548831bdccc8cbeea25c9e9c6dcf58",
+      "name": "4b69746368656e2073656e736f72"
+     },
+     "member_names": [
+      {
+       "salt": "e613685e626c049ba956bdde5338960c5e734553290f321ad8709fa42958f9da",
+       "name": "4b69746368656e2073656e736f72"
+      }
+     ]
+    }
+   },
+   "section": "6.4",
+   "requirements": [],
+   "description": "a well-formed FullGroupState"
+  },
+  {
+   "id": "NextOwnerKey/well-formed",
+   "read_as": "structure",
+   "type": "NextOwnerKey",
+   "receiver_minor_version": 0,
+   "bytes": "0006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2",
+   "outcome": "accept",
+   "value": {
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "owner_key": "043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2"
+   },
+   "section": "6.5",
+   "requirements": [],
+   "description": "a well-formed NextOwnerKey"
+  },
+  {
+   "id": "OwnerKeyUpdate/well-formed",
+   "read_as": "message",
+   "type": "OwnerKeyUpdate",
+   "receiver_minor_version": 0,
+   "bytes": "01000500000108000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2d655d3125fa39570ce4981b2e813c0ae4036d37796fe46449a16f8e9cbd869e7bd577f61e5cdc53a16066d892c54d1277795a51deb9d66c2a892626ce1e6c6895b407990048d24d9d3ce6d1693a356e743d76a02346ac53b3f9a07a2b3bf7920",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "owner_key_update",
+     "length": 264
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "new_owner_key": {
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "owner_key": "043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2"
+    },
+    "next_owner_key_hash": "d655d3125fa39570ce4981b2e813c0ae4036d37796fe46449a16f8e9cbd869e7",
+    "owner_signature": "bd577f61e5cdc53a16066d892c54d1277795a51deb9d66c2a892626ce1e6c6895b407990048d24d9d3ce6d1693a356e743d76a02346ac53b3f9a07a2b3bf7920"
+   },
+   "signer": "next_owner",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269301000500000108000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2d655d3125fa39570ce4981b2e813c0ae4036d37796fe46449a16f8e9cbd869e7",
+   "section": "6.5",
+   "requirements": [],
+   "description": "a well-formed OwnerKeyUpdate"
+  },
+  {
+   "id": "GroupClosure/well-formed",
+   "read_as": "message",
+   "type": "GroupClosure",
+   "receiver_minor_version": 0,
+   "bytes": "010004000000e8000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee23bb8f553d9cfac1f6be9c6f08311287b6a18de0e1c66015f7f1822d6adcf97e1793725244c6e90ec46f63162f1ca48fe3346a98ac810f4efbe1fa34023d6faad",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "group_closure",
+     "length": 232
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "closing_key": {
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "owner_key": "043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2"
+    },
+    "owner_signature": "3bb8f553d9cfac1f6be9c6f08311287b6a18de0e1c66015f7f1822d6adcf97e1793725244c6e90ec46f63162f1ca48fe3346a98ac810f4efbe1fa34023d6faad"
+   },
+   "signer": "next_owner",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010004000000e8000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2",
+   "section": "6.6",
+   "requirements": [],
+   "description": "a well-formed GroupClosure"
+  },
+  {
+   "id": "GroupStateCertificate/well-formed",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "group_state_certificate",
+     "length": 187
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "group_state_number": 1,
+    "host": 0,
+    "host_number": 1,
+    "suspended": {
+     "list": [],
+     "runs": [],
+     "bitmap": ""
+    },
+    "revoked": {
+     "list": [],
+     "runs": [],
+     "bitmap": ""
+    },
+    "host_signature": "2a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269300000001000000000001000000000000000000000000",
+   "section": "6.7",
+   "requirements": [],
+   "description": "a well-formed GroupStateCertificate"
+  },
+  {
+   "id": "ProvenKey/well-formed",
+   "read_as": "structure",
+   "type": "ProvenKey",
+   "receiver_minor_version": 0,
+   "bytes": "1fc1b0af4fc245b5408059062a190d6f65ce1be02620cb30176de7521c773ddb000000208e80f0d9759236a388b990b290a49dc87be6462af0ca1dbf776e365e46a4065d",
+   "outcome": "accept",
+   "value": {
+    "key": "1fc1b0af4fc245b5408059062a190d6f65ce1be02620cb30176de7521c773ddb",
+    "proof": {
+     "line_index": 0,
+     "path": [
+      "8e80f0d9759236a388b990b290a49dc87be6462af0ca1dbf776e365e46a4065d"
+     ]
+    }
+   },
+   "section": "6.8",
+   "requirements": [],
+   "description": "a well-formed ProvenKey"
+  },
+  {
+   "id": "KeyAbsenceProof/well-formed",
+   "read_as": "structure",
+   "type": "KeyAbsenceProof",
+   "receiver_minor_version": 0,
+   "bytes": "0000",
+   "outcome": "accept",
+   "value": {
+    "neighbors": []
+   },
+   "section": "6.8",
+   "requirements": [],
+   "description": "a well-formed KeyAbsenceProof"
+  },
+  {
+   "id": "SessionAnnouncement/well-formed",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "session_announcement",
+     "length": 167
+    },
+    "epoch": 1,
+    "device": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+    "session_key": "8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed488",
+    "boot_count": 1,
+    "device_signature": "662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001",
+   "section": "7.1",
+   "requirements": [],
+   "description": "a well-formed SessionAnnouncement"
+  },
+  {
+   "id": "AddressedSessionAnnouncement/well-formed",
+   "read_as": "message",
+   "type": "AddressedSessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "010009000001280001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf3456c3e6abe84e7c18d17825fec1f1d6c2c237b53d1fbd769ef426d1108b04cc45500f355e151c80e8238d99eae32413ce760963caaafb524b6568439960377a760000000116e55f760d90532f40c86073409841375c0aad5245446b1d1d107239687e579fc8f154f230f1452a2186e74af2441a579a26552e7ce38a8cdc8cebab1648030b820fd7dbf27af25cc9aa13d8056705397e941dbace3011dd7909dd2b99f70f2b3e66911d01f318db91a674f8111e84c4926a33afae6fe53183851991f04a8aedc036845e45ff9bc68080674094ea2d3a7bdb7c55ba9c8b80cab6401041c1e22dcfce16e3126442b0fce0e405363ec2277d530837e93e0192dcb1a1186c78ee24e9",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "addressed_session_announcement",
+     "length": 296
+    },
+    "epoch": 1,
+    "device": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+    "session_key": "3456c3e6abe84e7c18d17825fec1f1d6c2c237b53d1fbd769ef426d1108b04cc45500f355e151c80e8238d99eae32413ce760963caaafb524b6568439960377a76",
+    "boot_count": 1,
+    "addressee": "16e55f760d90532f40c86073409841375c0aad5245446b1d1d107239687e579f",
+    "addressee_session": "c8f154f230f1452a2186e74af2441a579a26552e7ce38a8cdc8cebab1648030b",
+    "encapsulation": "820fd7dbf27af25cc9aa13d8056705397e941dbace3011dd7909dd2b99f70f2b3e66911d01f318db91a674f8111e84c4926a33afae6fe53183851991f04a8aedc0",
+    "device_signature": "36845e45ff9bc68080674094ea2d3a7bdb7c55ba9c8b80cab6401041c1e22dcfce16e3126442b0fce0e405363ec2277d530837e93e0192dcb1a1186c78ee24e9"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010009000001280001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf3456c3e6abe84e7c18d17825fec1f1d6c2c237b53d1fbd769ef426d1108b04cc45500f355e151c80e8238d99eae32413ce760963caaafb524b6568439960377a760000000116e55f760d90532f40c86073409841375c0aad5245446b1d1d107239687e579fc8f154f230f1452a2186e74af2441a579a26552e7ce38a8cdc8cebab1648030b820fd7dbf27af25cc9aa13d8056705397e941dbace3011dd7909dd2b99f70f2b3e66911d01f318db91a674f8111e84c4926a33afae6fe53183851991f04a8aedc0",
+   "section": "7.2",
+   "requirements": [],
+   "description": "a well-formed AddressedSessionAnnouncement"
+  },
+  {
+   "id": "AnnouncedSession/well-formed",
+   "read_as": "structure",
+   "type": "AnnouncedSession",
+   "receiver_minor_version": 0,
+   "bytes": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccff48b57dd1f398265fc6771b5168776a0083453f3a7529b95c73297134a52f3e58244b6ed8e211639fa7645c66a931250e9f4a41b5f514bc148f291342aab0b32f00000000181bf47633117cd90e72ca3582c4e72b2b56789563416e1eae2d1d825baf6b70990a6d95fe6bc2ae0852707e056328f17ba284959308c62d5a56ecb6c18e940af",
+   "outcome": "accept",
+   "value": {
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "announcement": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccff48b57dd1f398265fc6771b5168776a0083453f3a7529b95c73297134a52f3e58244b6ed8e211639fa7645c66a931250e9f4a41b5f514bc148f291342aab0b32f00000000181bf47633117cd90e72ca3582c4e72b2b56789563416e1eae2d1d825baf6b70990a6d95fe6bc2ae0852707e056328f17ba284959308c62d5a56ecb6c18e940af"
+   },
+   "section": "7.3",
+   "requirements": [],
+   "description": "a well-formed AnnouncedSession"
+  },
+  {
+   "id": "CopiedKeyEvidence/well-formed",
+   "read_as": "message",
+   "type": "CopiedKeyEvidence",
+   "receiver_minor_version": 0,
+   "bytes": "01000a00000265000604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccffbf26743c514cfe6d092dec2c6856cea4770668cbf2895a58ddec31a02cb5d14429edbce33d6e61fdb0ba90e252dfc4f994e6a5d99c3f5d090233420abd36e240300000001d7d1764f12d4306be39e82b866172bdbb74c1bd46f7c4b7550525027e5a1910bdfe8ca5b09a87c506f1a64f8387245bb10ada45f50b9fa9f50dc71bcc8fba3e204b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfcbf0a1430474b6d63a5ba35772634d8acc7e3ccde4eb6f4756e58bb00de5fccdeb407f5134ab2c1f5c5752aacfdae0306ffa1c9ac880ba71c78b6902f9b52dc0e5000000016a69c8a97f68b8e7ba4ca83e35cd683fcbbc72411a5b46e80c4a028b3f50d4b12875da088c6019621c36f44f636da2042f51cb104ebac2ed6dc5fae8c8407101",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "copied_key_evidence",
+     "length": 613
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "device_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+    "first": {
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "announcement": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccffbf26743c514cfe6d092dec2c6856cea4770668cbf2895a58ddec31a02cb5d14429edbce33d6e61fdb0ba90e252dfc4f994e6a5d99c3f5d090233420abd36e240300000001d7d1764f12d4306be39e82b866172bdbb74c1bd46f7c4b7550525027e5a1910bdfe8ca5b09a87c506f1a64f8387245bb10ada45f50b9fa9f50dc71bcc8fba3e2"
+    },
+    "second": {
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "announcement": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfcbf0a1430474b6d63a5ba35772634d8acc7e3ccde4eb6f4756e58bb00de5fccdeb407f5134ab2c1f5c5752aacfdae0306ffa1c9ac880ba71c78b6902f9b52dc0e5000000016a69c8a97f68b8e7ba4ca83e35cd683fcbbc72411a5b46e80c4a028b3f50d4b12875da088c6019621c36f44f636da2042f51cb104ebac2ed6dc5fae8c8407101"
+    }
+   },
+   "section": "7.3",
+   "requirements": [],
+   "description": "a well-formed CopiedKeyEvidence"
+  },
+  {
+   "id": "HostLine/well-formed",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2ab3ccd5fa8cfd59f49fda8a3f41070c87bbaf6afdcd2c83ae05fdb60e929aace6e96520fe0c49db715a03adb6161c67a2fd62f911fe0deb2be991f404905e297472d5049ddc394620bc4f457b65726f5e5b622f6c344c77ef2cbb7507dbbeea701000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000016f1d131667a35ccb26b00be6acea47d33945d17bd2e30bb3d772a810dbc721a70001b0cf41163a90152d332f8c1632bd9c8d6aa2937802e9080888f60d5743fcd121e7e07112f612b8a621d54c1679e3faf31e717d07d499512c0d09ac56a1b7a74eb6ac747849092053f0ce889f6f721cb7509e503064d968a814f72c9e8a8ab000a657dead38265e7a8323988da7a6b70eb0ecf4af913828f9cb229ac8f80fce37ccc196565da0029edfb1c1d9ff91d147fd1abd56e1f39d70917542912ac5db4e5e4c9f31ce4e682fcd6e8c40ff1046f4d3fd1de27b93796601ba3736512beff93a0000000000009aab88483a88d71163f210a4f2526b5fcec14fc809663cf0e7707c91b6d91f470000002007700c66680225ccfffc00e3f7f6bb75454f4be2867c05728716bd39e9a4cd39008b04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000cfa9659d34c79a3a84cfb47d3743a055870dd01eb785de4d3fdca5c546facae2000000208428d5886a5f4fc1f10e6962391bdcd003b78d93d83a5ec7e8738ab282f1993c0000",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "host_line",
+     "length": 837
+    },
+    "owner_key_updates": [
+     {
+      "header": {
+       "major_version": 1,
+       "minor_version": 0,
+       "kind": "owner_key_update",
+       "length": 264
+      },
+      "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+      "group": {
+       "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+       "epoch": 1,
+       "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+      },
+      "new_owner_key": {
+       "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+       "owner_key": "043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2"
+      },
+      "next_owner_key_hash": "ab3ccd5fa8cfd59f49fda8a3f41070c87bbaf6afdcd2c83ae05fdb60e929aace",
+      "owner_signature": "6e96520fe0c49db715a03adb6161c67a2fd62f911fe0deb2be991f404905e297472d5049ddc394620bc4f457b65726f5e5b622f6c344c77ef2cbb7507dbbeea7"
+     }
+    ],
+    "group_state": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "group_state",
+      "length": 273
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "group_state_number": 1,
+     "host": 0,
+     "max_session_lifetime": 1,
+     "group_name_hash": "6f1d131667a35ccb26b00be6acea47d33945d17bd2e30bb3d772a810dbc721a7",
+     "line_count": 1,
+     "root": "b0cf41163a90152d332f8c1632bd9c8d6aa2937802e9080888f60d5743fcd121",
+     "key_root": "e7e07112f612b8a621d54c1679e3faf31e717d07d499512c0d09ac56a1b7a74e",
+     "owner_signature": "b6ac747849092053f0ce889f6f721cb7509e503064d968a814f72c9e8a8ab000a657dead38265e7a8323988da7a6b70eb0ecf4af913828f9cb229ac8f80fce37"
+    },
+    "host_line": {
+     "line": {
+      "member_key": "ccc196565da0029edfb1c1d9ff91d147fd1abd56e1f39d70917542912ac5db4e5e4c9f31ce4e682fcd6e8c40ff1046f4d3fd1de27b93796601ba3736512beff93a",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
+      },
+      "display_name_hash": "9aab88483a88d71163f210a4f2526b5fcec14fc809663cf0e7707c91b6d91f47"
+     },
+     "proof": {
+      "line_index": 0,
+      "path": [
+       "07700c66680225ccfffc00e3f7f6bb75454f4be2867c05728716bd39e9a4cd39"
+      ]
+     }
+    },
+    "own_line": [
+     {
+      "line": {
+       "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+       "permissions": {
+        "list": [],
+        "runs": [],
+        "bitmap": ""
+       },
+       "display_name_hash": "cfa9659d34c79a3a84cfb47d3743a055870dd01eb785de4d3fdca5c546facae2"
+      },
+      "proof": {
+       "line_index": 0,
+       "path": [
+        "8428d5886a5f4fc1f10e6962391bdcd003b78d93d83a5ec7e8738ab282f1993c"
+       ]
+      }
+     }
+    ],
+    "own_absence": {
+     "neighbors": []
+    }
+   },
+   "section": "7.4",
+   "requirements": [],
+   "description": "a well-formed HostLine"
+  },
+  {
+   "id": "AnnouncementWithLine/well-formed",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e0000000000007d237f6369dfb6302337f63d155ff2c9f4ffe3fa4609eaa04018d3454991ff0e00000020896439b2601bd540a4ea116431183ef7c01c44575601d92af954ec36fa2d684e010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf5ca446157ae30b13eec6644b118bad14d54f0cb8c2e845ad8d694821011bdb1c5579cc66cdd74ad712c812300a76c2684b438a1a8c4be36825c8ed2cb4b02ff46900000001013f88d96cac54eca22775f33a90902d862b6a56ca72beb40cccb15f9806685d1b6ec06a3d26a75a51ab3b2418307313ed8f0fbc859c324f7f3d700e97377511",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "announcement_with_line",
+     "length": 317
+    },
+    "group_state_number": 1,
+    "line": {
+     "line": {
+      "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
+      },
+      "display_name_hash": "7d237f6369dfb6302337f63d155ff2c9f4ffe3fa4609eaa04018d3454991ff0e"
+     },
+     "proof": {
+      "line_index": 0,
+      "path": [
+       "896439b2601bd540a4ea116431183ef7c01c44575601d92af954ec36fa2d684e"
+      ]
+     }
+    },
+    "announcement": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf5ca446157ae30b13eec6644b118bad14d54f0cb8c2e845ad8d694821011bdb1c5579cc66cdd74ad712c812300a76c2684b438a1a8c4be36825c8ed2cb4b02ff46900000001013f88d96cac54eca22775f33a90902d862b6a56ca72beb40cccb15f9806685d1b6ec06a3d26a75a51ab3b2418307313ed8f0fbc859c324f7f3d700e97377511"
+   },
+   "section": "7.5",
+   "requirements": [],
+   "description": "a well-formed AnnouncementWithLine"
+  },
+  {
+   "id": "KeyNotInGroup/well-formed",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "01001d00000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "key_not_in_group",
+     "length": 64
+    },
+    "device": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+    "session": "eb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b"
+   },
+   "section": "7.6",
+   "requirements": [],
+   "description": "a well-formed KeyNotInGroup"
+  },
+  {
+   "id": "AnnouncementWithState/well-formed",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269300000001000000000001aebd534376af53929138a5d36de1734deb0fc5dbe6c66efb493e18fb9b13639a00013fdb5e5161c973104fbb0235be592b4bedbd07fc8b5ca4f3cf8aa92745d879bcea149a47c1bf8459fcc52826d6e6a346bc674b428129e1303ce3d72dc4ae8dbbd1000211aec80c0b6a1526b6c6ac8a17ec1d612ae266a377262f2f0499fb7e09520a3227c30ee0362c4fbf3b2ca30b45f7b1be073beebf27a7d75281b5149ef604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000c1ca5078a98285e45ee36bfc1e4ce2167a79287a699e38280060dd9a9948356500000020ac68397dd29a04b5982daee7c0776c4993718b938d60e46cb4f02f87ff705f3b010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfae469f7853fbd4b2a6de042cb8048dbb2a3e8e05f546090a47b9461dfe6f926fd7064307bdb1bcca8fa5f0b652e489001965c514b6995eb1b550a7dad36af37a730000000171402706c41f7090ba2afdede8778e4f63696714ee15b25aaf48888c2bdff683bda21d1eba8b0ce4799f95fec9f06319d7b909cb973195e0b23867f6046efa88",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "announcement_with_state",
+     "length": 593
+    },
+    "group_state": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "group_state",
+      "length": 273
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "group_state_number": 1,
+     "host": 0,
+     "max_session_lifetime": 1,
+     "group_name_hash": "aebd534376af53929138a5d36de1734deb0fc5dbe6c66efb493e18fb9b13639a",
+     "line_count": 1,
+     "root": "3fdb5e5161c973104fbb0235be592b4bedbd07fc8b5ca4f3cf8aa92745d879bc",
+     "key_root": "ea149a47c1bf8459fcc52826d6e6a346bc674b428129e1303ce3d72dc4ae8dbb",
+     "owner_signature": "d1000211aec80c0b6a1526b6c6ac8a17ec1d612ae266a377262f2f0499fb7e09520a3227c30ee0362c4fbf3b2ca30b45f7b1be073beebf27a7d75281b5149ef6"
+    },
+    "line": {
+     "line": {
+      "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
+      },
+      "display_name_hash": "c1ca5078a98285e45ee36bfc1e4ce2167a79287a699e38280060dd9a99483565"
+     },
+     "proof": {
+      "line_index": 0,
+      "path": [
+       "ac68397dd29a04b5982daee7c0776c4993718b938d60e46cb4f02f87ff705f3b"
+      ]
+     }
+    },
+    "announcement": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfae469f7853fbd4b2a6de042cb8048dbb2a3e8e05f546090a47b9461dfe6f926fd7064307bdb1bcca8fa5f0b652e489001965c514b6995eb1b550a7dad36af37a730000000171402706c41f7090ba2afdede8778e4f63696714ee15b25aaf48888c2bdff683bda21d1eba8b0ce4799f95fec9f06319d7b909cb973195e0b23867f6046efa88"
+   },
+   "section": "7.6",
+   "requirements": [],
+   "description": "a well-formed AnnouncementWithState"
+  },
+  {
+   "id": "BootstrappingCode/well-formed",
+   "read_as": "message",
+   "type": "BootstrappingCode",
+   "receiver_minor_version": 0,
+   "bytes": "01000b000000a59a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf60000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026938b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "bootstrapping_code",
+     "length": 165
+    },
+    "code_secret": "9a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf60",
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "host": "8b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd"
+   },
+   "section": "8.1",
+   "requirements": [],
+   "description": "a well-formed BootstrappingCode"
+  },
+  {
+   "id": "BootstrappingCodeNamedDevice/well-formed",
+   "read_as": "message",
+   "type": "BootstrappingCodeNamedDevice",
+   "receiver_minor_version": 0,
+   "bytes": "01000c000000c5fc33ee89fcbf87e26c16159e942800e8873385c1e7694d5221563d92d41cf6e1000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269393bca91f086ac4b62e59e3710499565fdab14ec1a29cdc1e9d79e6dda15e5e09b87ce9047a7b63caae25f66b51fc4e55955859e8d708e6d8a767e9d39ab31606",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "bootstrapping_code_named_device",
+     "length": 197
+    },
+    "code_secret": "fc33ee89fcbf87e26c16159e942800e8873385c1e7694d5221563d92d41cf6e1",
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "host": "93bca91f086ac4b62e59e3710499565fdab14ec1a29cdc1e9d79e6dda15e5e09",
+    "new_device": "b87ce9047a7b63caae25f66b51fc4e55955859e8d708e6d8a767e9d39ab31606"
+   },
+   "section": "8.1",
+   "requirements": [],
+   "description": "a well-formed BootstrappingCodeNamedDevice"
+  },
+  {
+   "id": "BootstrappingCodeFromDevice/well-formed",
+   "read_as": "message",
+   "type": "BootstrappingCodeFromDevice",
+   "receiver_minor_version": 0,
+   "bytes": "01000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "bootstrapping_code_from_device",
+     "length": 64
+    },
+    "code_secret": "cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01",
+    "new_device": "057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637"
+   },
+   "section": "8.1",
+   "requirements": [],
+   "description": "a well-formed BootstrappingCodeFromDevice"
+  },
+  {
+   "id": "NewDeviceAnnouncement/well-formed",
+   "read_as": "message",
+   "type": "NewDeviceAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "01000e0000010604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e95901fbd74e5ba8c7e4c2991124160271c0e2f7dea9204c34f01fca5d74c2846d2c76a018f4179c3d7174b0c19534afd0ccb88efbf9761de726edda8deddfb3e3300000001b32e6101ae0a71ddc1a9fa7ca1323263950af706149f56d5f1068d295ddc983161db791d5c8fc8021ae56c25b9a76f71fbf6ce4332807e309fc81b53a96922d8a0cfbdf2e0b9f7da2ac43e59260cd1a55678e11ef3f2c5119d794f5499fca0fa68e783f3636dbd73bff59e4d310fa23596026ce37784fe9f78c0fb37e7d6115e",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "new_device_announcement",
+     "length": 262
+    },
+    "device_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+    "session_key": "95901fbd74e5ba8c7e4c2991124160271c0e2f7dea9204c34f01fca5d74c2846d2c76a018f4179c3d7174b0c19534afd0ccb88efbf9761de726edda8deddfb3e33",
+    "boot_count": 1,
+    "code_number": "b32e6101ae0a71ddc1a9fa7ca1323263950af706149f56d5f1068d295ddc9831",
+    "binder": "61db791d5c8fc8021ae56c25b9a76f71fbf6ce4332807e309fc81b53a96922d8",
+    "device_signature": "a0cfbdf2e0b9f7da2ac43e59260cd1a55678e11ef3f2c5119d794f5499fca0fa68e783f3636dbd73bff59e4d310fa23596026ce37784fe9f78c0fb37e7d6115e"
+   },
+   "signer": "device",
+   "signature_content": "00000d01000e0000010604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e95901fbd74e5ba8c7e4c2991124160271c0e2f7dea9204c34f01fca5d74c2846d2c76a018f4179c3d7174b0c19534afd0ccb88efbf9761de726edda8deddfb3e3300000001b32e6101ae0a71ddc1a9fa7ca1323263950af706149f56d5f1068d295ddc983161db791d5c8fc8021ae56c25b9a76f71fbf6ce4332807e309fc81b53a96922d8",
+   "section": "8.2",
+   "requirements": [],
+   "description": "a well-formed NewDeviceAnnouncement"
+  },
+  {
+   "id": "NewDeviceContentNamed/well-formed",
+   "read_as": "structure",
+   "type": "NewDeviceContentNamed",
+   "receiver_minor_version": 0,
+   "bytes": "00000c000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693c11d3b74e4144a46386c8d45fd4b4039",
+   "outcome": "accept",
+   "value": {
+    "no_suite": "reserved",
+    "code_kind": "bootstrapping_code_named_device",
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "to_be_signed": "c11d3b74e4144a46386c8d45fd4b4039"
+   },
+   "section": "8.2",
+   "requirements": [],
+   "description": "a well-formed NewDeviceContentNamed"
+  },
+  {
+   "id": "NewDeviceContentUnnamed/well-formed",
+   "read_as": "structure",
+   "type": "NewDeviceContentUnnamed",
+   "receiver_minor_version": 0,
+   "bytes": "00000dc2c7cafeb93bd451e9c0f886d026eed6",
+   "outcome": "accept",
+   "value": {
+    "no_suite": "reserved",
+    "code_kind": "bootstrapping_code_from_device",
+    "to_be_signed": "c2c7cafeb93bd451e9c0f886d026eed6"
+   },
+   "section": "8.2",
+   "requirements": [],
+   "description": "a well-formed NewDeviceContentUnnamed"
+  },
+  {
+   "id": "BootstrapHostAnnouncement/well-formed",
+   "read_as": "message",
+   "type": "BootstrapHostAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "01000f000001cc000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269304f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e39ee69821d179a287662b6b362ead71b0355134c08036b818cd950522f137cc65b65939c535be5b82f88311cda5b4de9c85ab11f2ce3ec7c0fbba00c3bde5177d80000000126351ae1eabe643d96e7a466ead47f45dd5cb65fe1183aac9c24758a6a2b15b684969c6366b779e2e5fd20d33f478080be12a5fd4c396197c93926c033e7d499e0e2e8f9c0b2847e19683b29807caef6c2975e9c13ae59228095bf2632ab7c2bed5e3ea53513d447062928187975aa76de8f1ca3903c31c0f54623c56115ce2ea903888a09a5cfdd12092825be8da366a5ab8844964b613602c1d5cf841dd21f047ff62c42c56ca6a024e33244135fefc70db945fe1bb76ff37cce669e38bf5001e88f5bff39973f5cbe6e255958f640c21e076ee87d1e798f2ee38440ef334030",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "bootstrap_host_announcement",
+     "length": 460
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "device_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+    "session_key": "39ee69821d179a287662b6b362ead71b0355134c08036b818cd950522f137cc65b65939c535be5b82f88311cda5b4de9c85ab11f2ce3ec7c0fbba00c3bde5177d8",
+    "boot_count": 1,
+    "code_number": "26351ae1eabe643d96e7a466ead47f45dd5cb65fe1183aac9c24758a6a2b15b6",
+    "addressee": "84969c6366b779e2e5fd20d33f478080be12a5fd4c396197c93926c033e7d499",
+    "addressee_session": "e0e2e8f9c0b2847e19683b29807caef6c2975e9c13ae59228095bf2632ab7c2b",
+    "encapsulation": "ed5e3ea53513d447062928187975aa76de8f1ca3903c31c0f54623c56115ce2ea903888a09a5cfdd12092825be8da366a5ab8844964b613602c1d5cf841dd21f04",
+    "device_signature": "7ff62c42c56ca6a024e33244135fefc70db945fe1bb76ff37cce669e38bf5001e88f5bff39973f5cbe6e255958f640c21e076ee87d1e798f2ee38440ef334030"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269301000f000001cc000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269304f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e39ee69821d179a287662b6b362ead71b0355134c08036b818cd950522f137cc65b65939c535be5b82f88311cda5b4de9c85ab11f2ce3ec7c0fbba00c3bde5177d80000000126351ae1eabe643d96e7a466ead47f45dd5cb65fe1183aac9c24758a6a2b15b684969c6366b779e2e5fd20d33f478080be12a5fd4c396197c93926c033e7d499e0e2e8f9c0b2847e19683b29807caef6c2975e9c13ae59228095bf2632ab7c2bed5e3ea53513d447062928187975aa76de8f1ca3903c31c0f54623c56115ce2ea903888a09a5cfdd12092825be8da366a5ab8844964b613602c1d5cf841dd21f04",
+   "section": "8.3",
+   "requirements": [],
+   "description": "a well-formed BootstrapHostAnnouncement"
+  },
+  {
+   "id": "BootstrapDeviceAnnouncement/well-formed",
+   "read_as": "message",
+   "type": "BootstrapDeviceAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "01001000000146259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf7c7c52a4784e9a7100105cac86d3091e7fb643bda55f47489ccda8c17d6b8805433c925cf52ac1e612605769603c21a7ea74107a57968930ad0edfed3a1b4fa1c50000000142a3afcd3440d3f3552089d428a8e80f1bb77da6602c319adfba916a17a7770c9dd0ac1b47d34c2d0856267784eb7ad48b33b6acc49fde9fdfb75dd985b576e900e33c4089a237ad473bee8d228e9825236f0cc27c979fc471355d320a9e24a78689fcaf4c0425f355509fa6fefa9d052ae1c6ba4b91d6b8ec188ef3ff0e975f4fac819f98fcf7831b320fe75e93ae8c30093269f3aeddd2d2928f4f8ca46631e281bbcdbbe701435d9a42134f45e45c259aa0fe3786fd0880bfc5075311d6be3fe7b5a22564e1dcef591d68016885b55964fde93dcf00c1ad4966801db8782d95",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "bootstrap_device_announcement",
+     "length": 326
+    },
+    "device": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+    "session_key": "7c7c52a4784e9a7100105cac86d3091e7fb643bda55f47489ccda8c17d6b8805433c925cf52ac1e612605769603c21a7ea74107a57968930ad0edfed3a1b4fa1c5",
+    "boot_count": 1,
+    "code_number": "42a3afcd3440d3f3552089d428a8e80f1bb77da6602c319adfba916a17a7770c",
+    "addressee": "9dd0ac1b47d34c2d0856267784eb7ad48b33b6acc49fde9fdfb75dd985b576e9",
+    "addressee_session": "00e33c4089a237ad473bee8d228e9825236f0cc27c979fc471355d320a9e24a7",
+    "encapsulation": "8689fcaf4c0425f355509fa6fefa9d052ae1c6ba4b91d6b8ec188ef3ff0e975f4fac819f98fcf7831b320fe75e93ae8c30093269f3aeddd2d2928f4f8ca46631e2",
+    "device_signature": "81bbcdbbe701435d9a42134f45e45c259aa0fe3786fd0880bfc5075311d6be3fe7b5a22564e1dcef591d68016885b55964fde93dcf00c1ad4966801db8782d95"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269301001000000146259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf7c7c52a4784e9a7100105cac86d3091e7fb643bda55f47489ccda8c17d6b8805433c925cf52ac1e612605769603c21a7ea74107a57968930ad0edfed3a1b4fa1c50000000142a3afcd3440d3f3552089d428a8e80f1bb77da6602c319adfba916a17a7770c9dd0ac1b47d34c2d0856267784eb7ad48b33b6acc49fde9fdfb75dd985b576e900e33c4089a237ad473bee8d228e9825236f0cc27c979fc471355d320a9e24a78689fcaf4c0425f355509fa6fefa9d052ae1c6ba4b91d6b8ec188ef3ff0e975f4fac819f98fcf7831b320fe75e93ae8c30093269f3aeddd2d2928f4f8ca46631e2",
+   "section": "8.4",
+   "requirements": [],
+   "description": "a well-formed BootstrapDeviceAnnouncement"
+  },
+  {
+   "id": "AdmissionRequest/well-formed",
+   "read_as": "message",
+   "type": "AdmissionRequest",
+   "receiver_minor_version": 0,
+   "bytes": "01001100000135000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfc72a054b8f41e99f4476f437af4517e55c7a41d5c7e2addfe5b0f8522b22ca2a5518caa9d151a1d454164a4b72bba05ce27a89b1a2b4aa2a81878d6f888061670be81fd8c06f1785d595efd7500bc07e8ae8bc3ec806589b153f9285792049098c0e4b69746368656e2073656e736f72de332110b1e98acf44305ff30af5132c13b5c555dc25e59582cc705a9ca43f84d4263700adbc01e965ddd454b61f78bd8ef6e6774996cbd073d87194c9ccea4f",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "admission_request",
+     "length": 309
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "host": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+    "code_number": "c72a054b8f41e99f4476f437af4517e55c7a41d5c7e2addfe5b0f8522b22ca2a",
+    "new_device_key": "5518caa9d151a1d454164a4b72bba05ce27a89b1a2b4aa2a81878d6f888061670be81fd8c06f1785d595efd7500bc07e8ae8bc3ec806589b153f9285792049098c",
+    "proposed_display_name": "4b69746368656e2073656e736f72",
+    "host_signature": "de332110b1e98acf44305ff30af5132c13b5c555dc25e59582cc705a9ca43f84d4263700adbc01e965ddd454b61f78bd8ef6e6774996cbd073d87194c9ccea4f"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269301001100000135000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfc72a054b8f41e99f4476f437af4517e55c7a41d5c7e2addfe5b0f8522b22ca2a5518caa9d151a1d454164a4b72bba05ce27a89b1a2b4aa2a81878d6f888061670be81fd8c06f1785d595efd7500bc07e8ae8bc3ec806589b153f9285792049098c0e4b69746368656e2073656e736f72",
+   "section": "8.5",
+   "requirements": [],
+   "description": "a well-formed AdmissionRequest"
+  },
+  {
+   "id": "Packet/well-formed",
+   "read_as": "message",
+   "type": "Packet",
+   "receiver_minor_version": 0,
+   "bytes": "010012e06ffedc6c1cff1400000000000000013e567ea059cb55d2484d61921c6e9907",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "packet",
+     "key_pointer": "e06ffedc6c1cff14",
+     "sequence_number": 1
+    },
+    "sealed": "3e567ea059cb55d2484d61921c6e9907"
+   },
+   "section": "9.1",
+   "requirements": [],
+   "description": "a well-formed Packet"
+  },
+  {
+   "id": "SetupPacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "SetupPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "01000000010000000100000001f000",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "setup",
+    "group_state_number": 1,
+    "transfer_number": 1,
+    "max_transfer_length": 1,
+    "application_protocol": 61440
+   },
+   "section": "9.5",
+   "requirements": [],
+   "description": "a well-formed SetupPacketContent"
+  },
+  {
+   "id": "DataPacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "DataPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "020000000100000001000000010149d9ffe50bdae902ca3828c234569549",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "data",
+    "group_state_number": 1,
+    "transfer_number": 1,
+    "packet_number": 1,
+    "end_of_transfer": 1,
+    "payload": "49d9ffe50bdae902ca3828c234569549"
+   },
+   "section": "9.5",
+   "requirements": [],
+   "description": "a well-formed DataPacketContent"
+  },
+  {
+   "id": "CertificatePacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "CertificatePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "03010007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "certificate",
+    "group_state_certificate": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "group_state_certificate",
+      "length": 187
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "group_state_number": 1,
+     "host": 0,
+     "host_number": 1,
+     "suspended": {
+      "list": [],
+      "runs": [],
+      "bitmap": ""
+     },
+     "revoked": {
+      "list": [],
+      "runs": [],
+      "bitmap": ""
+     },
+     "host_signature": "2a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db"
+    }
+   },
+   "section": "9.6",
+   "requirements": [],
+   "description": "a well-formed CertificatePacketContent"
+  },
+  {
+   "id": "GroupStateUpdatePacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "GroupStateUpdatePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "04000000010000010f01000500000108000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee241a1ed83023b7e97a97862f0dea5b53469cb8c4eba35dc248fc5a856464b173eb01b1e0e25fa6a24842bce3264b59288eeade4f5f7a37c5f3e4ee3f57c61b467b9dbe42a3ccf7fbedd0ff422c64ee282e7139c8250deac3d07f40b720292f05601000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000015097245b2537e79147d536589eacfc64c6a3da7d9569ca4038a8e66c4ab58d06000143c41d28aec9037268b9d8af211faa42648c7b687383d2a15df9cb079851aeee2dafbfe46f4b7ed73618f322f2cb047cfe16089084280e4641f17362d44a1897a995097b9b4d202d433cc510c6789dc5ef17beada758c12fe82558b2b4bbaf83f83969978f240f8ca78b0776694bbd6181ff5790da91dc6de552b211714eb6df5baee619a9ff62cba02a6ac1edb67e0e1c3519194593dc62c5c5edd4609adfdd0e4b69746368656e2073656e736f720eae2293f2a29df4727661f3ed70dcb14af4b4d7b5d7edde82664db02b15e9fb9191c0762525977a2b48913c4ca925c73c055ec7587e5294a3966140fc825e5f3d000000000000ea97ee4b0391bcb5696bda6ad039cbe57a9cb5f2fb0f21e08dd5bda394003bac0000002054ac83b9ac0b53aae6fa3d17ab04eae8df02857f5cd399423d3cd697851f686300ba04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000ed15abc451523bd427b1f605ebe44821219850f2e164b38a0f8448bc25b636930000002037dc19d6d93607009816706acd78518b7bc598d30d91ab64dc90d4061943dc235d5ba5b2556a9b79029de064a560fc1c6e69eb9c7c816560650aef94ddfd7aef0e4b69746368656e2073656e736f720000010007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "group_state_update",
+    "group_state_number": 1,
+    "owner_key_updates": [
+     {
+      "header": {
+       "major_version": 1,
+       "minor_version": 0,
+       "kind": "owner_key_update",
+       "length": 264
+      },
+      "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+      "group": {
+       "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+       "epoch": 1,
+       "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+      },
+      "new_owner_key": {
+       "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+       "owner_key": "043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2"
+      },
+      "next_owner_key_hash": "41a1ed83023b7e97a97862f0dea5b53469cb8c4eba35dc248fc5a856464b173e",
+      "owner_signature": "b01b1e0e25fa6a24842bce3264b59288eeade4f5f7a37c5f3e4ee3f57c61b467b9dbe42a3ccf7fbedd0ff422c64ee282e7139c8250deac3d07f40b720292f056"
+     }
+    ],
+    "group_state": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "group_state",
+      "length": 273
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "group_state_number": 1,
+     "host": 0,
+     "max_session_lifetime": 1,
+     "group_name_hash": "5097245b2537e79147d536589eacfc64c6a3da7d9569ca4038a8e66c4ab58d06",
+     "line_count": 1,
+     "root": "43c41d28aec9037268b9d8af211faa42648c7b687383d2a15df9cb079851aeee",
+     "key_root": "2dafbfe46f4b7ed73618f322f2cb047cfe16089084280e4641f17362d44a1897",
+     "owner_signature": "a995097b9b4d202d433cc510c6789dc5ef17beada758c12fe82558b2b4bbaf83f83969978f240f8ca78b0776694bbd6181ff5790da91dc6de552b211714eb6df"
+    },
+    "group_name": {
+     "salt": "5baee619a9ff62cba02a6ac1edb67e0e1c3519194593dc62c5c5edd4609adfdd",
+     "name": "4b69746368656e2073656e736f72"
+    },
+    "host_line": {
+     "line": {
+      "member_key": "0eae2293f2a29df4727661f3ed70dcb14af4b4d7b5d7edde82664db02b15e9fb9191c0762525977a2b48913c4ca925c73c055ec7587e5294a3966140fc825e5f3d",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
+      },
+      "display_name_hash": "ea97ee4b0391bcb5696bda6ad039cbe57a9cb5f2fb0f21e08dd5bda394003bac"
+     },
+     "proof": {
+      "line_index": 0,
+      "path": [
+       "54ac83b9ac0b53aae6fa3d17ab04eae8df02857f5cd399423d3cd697851f6863"
+      ]
+     }
+    },
+    "own_line": [
+     {
+      "line": {
+       "line": {
+        "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+        "permissions": {
+         "list": [],
+         "runs": [],
+         "bitmap": ""
+        },
+        "display_name_hash": "ed15abc451523bd427b1f605ebe44821219850f2e164b38a0f8448bc25b63693"
+       },
+       "proof": {
+        "line_index": 0,
+        "path": [
+         "37dc19d6d93607009816706acd78518b7bc598d30d91ab64dc90d4061943dc23"
+        ]
+       }
+      },
+      "name": {
+       "salt": "5d5ba5b2556a9b79029de064a560fc1c6e69eb9c7c816560650aef94ddfd7aef",
+       "name": "4b69746368656e2073656e736f72"
+      }
+     }
+    ],
+    "own_absence": {
+     "neighbors": []
+    },
+    "group_state_certificate": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "group_state_certificate",
+      "length": 187
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "group_state_number": 1,
+     "host": 0,
+     "host_number": 1,
+     "suspended": {
+      "list": [],
+      "runs": [],
+      "bitmap": ""
+     },
+     "revoked": {
+      "list": [],
+      "runs": [],
+      "bitmap": ""
+     },
+     "host_signature": "2a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db"
+    }
+   },
+   "section": "9.7",
+   "requirements": [],
+   "description": "a well-formed GroupStateUpdatePacketContent"
+  },
+  {
+   "id": "NamedLine/well-formed",
+   "read_as": "structure",
+   "type": "NamedLine",
+   "receiver_minor_version": 0,
+   "bytes": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e00000000000066fbdf0b823aa9d884d34e6b760a82523a3560d3818207940fdb005c84a5649d00000020ac7812fefaee213c08d4c1063b476a6603c3ec971b2b180ce0547e05ff29768db447532417f74537939c834e1386c9d2306d325206676216384f445bed8c5d960e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "line": {
+     "line": {
+      "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+      "permissions": {
+       "list": [],
+       "runs": [],
+       "bitmap": ""
+      },
+      "display_name_hash": "66fbdf0b823aa9d884d34e6b760a82523a3560d3818207940fdb005c84a5649d"
+     },
+     "proof": {
+      "line_index": 0,
+      "path": [
+       "ac7812fefaee213c08d4c1063b476a6603c3ec971b2b180ce0547e05ff29768d"
+      ]
+     }
+    },
+    "name": {
+     "salt": "b447532417f74537939c834e1386c9d2306d325206676216384f445bed8c5d96",
+     "name": "4b69746368656e2073656e736f72"
+    }
+   },
+   "section": "9.7",
+   "requirements": [],
+   "description": "a well-formed NamedLine"
+  },
+  {
+   "id": "UpdateUnavailablePacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "UpdateUnavailablePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "07",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "update_unavailable"
+   },
+   "section": "9.8",
+   "requirements": [],
+   "description": "a well-formed UpdateUnavailablePacketContent"
+  },
+  {
+   "id": "BootstrapPacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "BootstrapPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0501000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269300000001000000000001e6c947e7744cb71e16a901cf1a275dcda24da68d47216f2dee268b24f1cdf72d000141ea948e376676af788b3c9126a4e22674f67df6b30905dbd131a68baca3f8c29c2c3dd989d35cc6efd08a169183dfb0c5f8152362c510ac92754bb326f4ded0a3896926772d6463662d1332184efbca2fb9131ed5f4b4a64339d54d3a092f1313a618d01eaed367ebc2777c7a8554006fee8c0e6391ef253c19ebe5d019a55004f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000be92896f9c20b2daac81ab2db44b949b900b4f7a8d8abab7bf8cb3019a8fc4ab00000020d65af33f91ef95f5f96ba16b1dd366260797acdcbf1a5dde7e21d8267d09fd2b",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "bootstrap",
+    "group_state": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "group_state",
+      "length": 273
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "group": {
+      "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+      "epoch": 1,
+      "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+     },
+     "group_state_number": 1,
+     "host": 0,
+     "max_session_lifetime": 1,
+     "group_name_hash": "e6c947e7744cb71e16a901cf1a275dcda24da68d47216f2dee268b24f1cdf72d",
+     "line_count": 1,
+     "root": "41ea948e376676af788b3c9126a4e22674f67df6b30905dbd131a68baca3f8c2",
+     "key_root": "9c2c3dd989d35cc6efd08a169183dfb0c5f8152362c510ac92754bb326f4ded0",
+     "owner_signature": "a3896926772d6463662d1332184efbca2fb9131ed5f4b4a64339d54d3a092f1313a618d01eaed367ebc2777c7a8554006fee8c0e6391ef253c19ebe5d019a550"
+    },
+    "host_line": {
+     "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+     "permissions": {
+      "list": [],
+      "runs": [],
+      "bitmap": ""
+     },
+     "display_name_hash": "be92896f9c20b2daac81ab2db44b949b900b4f7a8d8abab7bf8cb3019a8fc4ab"
+    },
+    "host_line_proof": {
+     "line_index": 0,
+     "path": [
+      "d65af33f91ef95f5f96ba16b1dd366260797acdcbf1a5dde7e21d8267d09fd2b"
+     ]
+    }
+   },
+   "section": "9.9",
+   "requirements": [],
+   "description": "a well-formed BootstrapPacketContent"
+  },
+  {
+   "id": "BootstrapAckPacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "BootstrapAckPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "060e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "bootstrap_ack",
+    "proposed_display_name": "4b69746368656e2073656e736f72"
+   },
+   "section": "9.9",
+   "requirements": [],
+   "description": "a well-formed BootstrapAckPacketContent"
+  },
+  {
+   "id": "StateRequestPacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "StateRequestPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0800000001",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "state_request",
+    "group_state_number": 1
+   },
+   "section": "9.11",
+   "requirements": [],
+   "description": "a well-formed StateRequestPacketContent"
+  },
+  {
+   "id": "LinePacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "LinePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "090000000104f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e0000000000008adba5875b6a7cff0b2de180093fce11c1e72ab4b8ac35d27393a08c69e06197000000205526d3ee623888af76b34bcd4d62ab62029a65822d6b891c78a09428d9038a8446a14c7b64b41ced658584036bda4ac699d6952e27c4f21411160a220c263dee0e4b69746368656e2073656e736f72",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "line",
+    "group_state_number": 1,
+    "named_line": {
+     "line": {
+      "line": {
+       "member_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+       "permissions": {
+        "list": [],
+        "runs": [],
+        "bitmap": ""
+       },
+       "display_name_hash": "8adba5875b6a7cff0b2de180093fce11c1e72ab4b8ac35d27393a08c69e06197"
+      },
+      "proof": {
+       "line_index": 0,
+       "path": [
+        "5526d3ee623888af76b34bcd4d62ab62029a65822d6b891c78a09428d9038a84"
+       ]
+      }
+     },
+     "name": {
+      "salt": "46a14c7b64b41ced658584036bda4ac699d6952e27c4f21411160a220c263dee",
+      "name": "4b69746368656e2073656e736f72"
+     }
+    }
+   },
+   "section": "9.13",
+   "requirements": [],
+   "description": "a well-formed LinePacketContent"
+  },
+  {
+   "id": "EvidencePacketContent/well-formed",
+   "read_as": "packet_content",
+   "type": "EvidencePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0a01000a00000265000604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfe68c3441d579f7ded4a2fe6daee03af1b308ef059386cde39e062cfd0f23e71b8816de9ce27a6690df16ab93020c519173cc2ecc49af0c7c8dafc7010a48a9914200000001c760c4305ccfb14dc74e397d5de109a45262114051b5aade0d52385d8e551e38bb13ea336742cdb58e968c458797aba25eab0014362c8c9f760f5498d3b9c65504b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf25a5635392ba7a987d7119defce788ab7bead54910a1b8b607970379039eac6364fd0bd328e4974ed0d4a62db74a43e428d57fa2d348ed9cc8d724a7fb38f699a200000001962014ed56e4d19f60b50cfcec9607cf9d630c6174ce191876be3270186d648c20eb68cf951d66c233cd32cc57cd54b3893015b39f536e1f71c3eaa17ab8b5d2",
+   "outcome": "accept",
+   "value": {
+    "packet_kind": "evidence",
+    "evidence": {
+     "header": {
+      "major_version": 1,
+      "minor_version": 0,
+      "kind": "copied_key_evidence",
+      "length": 613
+     },
+     "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+     "device_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+     "first": {
+      "group": {
+       "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+       "epoch": 1,
+       "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+      },
+      "announcement": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfe68c3441d579f7ded4a2fe6daee03af1b308ef059386cde39e062cfd0f23e71b8816de9ce27a6690df16ab93020c519173cc2ecc49af0c7c8dafc7010a48a9914200000001c760c4305ccfb14dc74e397d5de109a45262114051b5aade0d52385d8e551e38bb13ea336742cdb58e968c458797aba25eab0014362c8c9f760f5498d3b9c655"
+     },
+     "second": {
+      "group": {
+       "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+       "epoch": 1,
+       "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+      },
+      "announcement": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf25a5635392ba7a987d7119defce788ab7bead54910a1b8b607970379039eac6364fd0bd328e4974ed0d4a62db74a43e428d57fa2d348ed9cc8d724a7fb38f699a200000001962014ed56e4d19f60b50cfcec9607cf9d630c6174ce191876be3270186d648c20eb68cf951d66c233cd32cc57cd54b3893015b39f536e1f71c3eaa17ab8b5d2"
+     }
+    }
+   },
+   "section": "9.14",
+   "requirements": [],
+   "description": "a well-formed EvidencePacketContent"
+  },
+  {
+   "id": "KDFLabel/well-formed",
+   "read_as": "structure",
+   "type": "KDFLabel",
+   "receiver_minor_version": 0,
+   "bytes": "000110512a09b153fd188c1c7f72c9167ec7dd001003385c83dc2520d6f54c2fed711181d9",
+   "outcome": "accept",
+   "value": {
+    "length": 1,
+    "label": "512a09b153fd188c1c7f72c9167ec7dd",
+    "context": "03385c83dc2520d6f54c2fed711181d9"
+   },
+   "section": "10.1",
+   "requirements": [],
+   "description": "a well-formed KDFLabel"
+  },
+  {
+   "id": "KeyContext/well-formed",
+   "read_as": "structure",
+   "type": "KeyContext",
+   "receiver_minor_version": 0,
+   "bytes": "01000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693045cbd4ba567c8b8931e2ff9345a7d4490b35b443670d9fd1a7a2530b1dfaf7b2c1fc89582205bda7b98d469680b170972e7556d6b5bdd58232623dda2e3aa9900000001db3f20d5b7b8e3469e3d9346830b436e2fa6324c1f6acfb28a3a803ab0c53bae362f2736f16fae95dad5a33d9ae90154a81cd3d9473898d706dcf3abe860d9aaf2495b7401eb18c0c4798498e5b6e1dcd17b4e063da7934821f905c0cf8249da0000000110922fe30e37ad69e2f02ed4d0ca987e8d2237b2def402c9983e2773662e6732",
+   "outcome": "accept",
+   "value": {
+    "exchange": "pair",
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "sender": "045cbd4ba567c8b8931e2ff9345a7d4490b35b443670d9fd1a7a2530b1dfaf7b",
+    "sender_session": "2c1fc89582205bda7b98d469680b170972e7556d6b5bdd58232623dda2e3aa99",
+    "sender_boot_count": 1,
+    "sender_encapsulation": "db3f20d5b7b8e3469e3d9346830b436e2fa6324c1f6acfb28a3a803ab0c53bae",
+    "receiver": "362f2736f16fae95dad5a33d9ae90154a81cd3d9473898d706dcf3abe860d9aa",
+    "receiver_session": "f2495b7401eb18c0c4798498e5b6e1dcd17b4e063da7934821f905c0cf8249da",
+    "receiver_boot_count": 1,
+    "receiver_encapsulation": "10922fe30e37ad69e2f02ed4d0ca987e8d2237b2def402c9983e2773662e6732"
+   },
+   "section": "10.2",
+   "requirements": [],
+   "description": "a well-formed KeyContext"
+  },
+  {
+   "id": "BinderInput/well-formed",
+   "read_as": "structure",
+   "type": "BinderInput",
+   "receiver_minor_version": 0,
+   "bytes": "105081ac5f238bbeb62341f00c7ceed7ac04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e3544b9e9dc7997e47c1d31858a573bd05797605c1db84254e4ab426a894b5a3ee1f54b45d7511504200b332ec28cf92b5acf25d6cb8c11075f12e3add8a3d2928300000001",
+   "outcome": "accept",
+   "value": {
+    "label": "5081ac5f238bbeb62341f00c7ceed7ac",
+    "device_key": "04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e",
+    "session_key": "3544b9e9dc7997e47c1d31858a573bd05797605c1db84254e4ab426a894b5a3ee1f54b45d7511504200b332ec28cf92b5acf25d6cb8c11075f12e3add8a3d29283",
+    "boot_count": 1
+   },
+   "section": "10.3",
+   "requirements": [],
+   "description": "a well-formed BinderInput"
+  },
+  {
+   "id": "RefHashInput/well-formed",
+   "read_as": "structure",
+   "type": "RefHashInput",
+   "receiver_minor_version": 0,
+   "bytes": "10c5568f9062db307f617ed2993610818500000010b0ec747d18a7b30247ffb6d3a8ef2e81",
+   "outcome": "accept",
+   "value": {
+    "label": "c5568f9062db307f617ed29936108185",
+    "value": "b0ec747d18a7b30247ffb6d3a8ef2e81"
+   },
+   "section": "10.4",
+   "requirements": [],
+   "description": "a well-formed RefHashInput"
+  },
+  {
+   "id": "OwnerRequest/well-formed",
+   "read_as": "message",
+   "type": "OwnerRequest",
+   "receiver_minor_version": 0,
+   "bytes": "01001300000091f4b4c4d849235f1d040740bbe6c6cf2c9d56d0234777a72b4d710c47b0db26c07c03317589d4396a81e975351b76ff2ba8f0bf0959079b1e8834b0673e50311ec288f8d1056a7d592e9e77241c12a55b40eec8f5b91c613bf46f44c1f905b559debec939e8b24a0d5c0ea455bba2b7f92631e49acf4b81cafd6c42bf735c5cf204500fad63444a2e677cded04717df99bc",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "owner_request",
+     "length": 145
+    },
+    "recipient": "f4b4c4d849235f1d040740bbe6c6cf2c9d56d0234777a72b4d710c47b0db26c0",
+    "recipient_session": "7c03317589d4396a81e975351b76ff2ba8f0bf0959079b1e8834b0673e50311e",
+    "enc": "c288f8d1056a7d592e9e77241c12a55b40eec8f5b91c613bf46f44c1f905b559debec939e8b24a0d5c0ea455bba2b7f92631e49acf4b81cafd6c42bf735c5cf204",
+    "ciphertext": "500fad63444a2e677cded04717df99bc"
+   },
+   "section": "11.3",
+   "requirements": [],
+   "description": "a well-formed OwnerRequest"
+  },
+  {
+   "id": "OwnerRequestInfo/well-formed",
+   "read_as": "structure",
+   "type": "OwnerRequestInfo",
+   "receiver_minor_version": 0,
+   "bytes": "10d670ef237eb29c331baf8be592e45730000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693d31d1b754b0a6047b181334dc9a474f947670104c8b72169c7cbcd1f2a91949c7dc855dc3269afe358e1d7074f5e63b5a6023268c388c7c3d33f5397c25bd40a",
+   "outcome": "accept",
+   "value": {
+    "label": "d670ef237eb29c331baf8be592e45730",
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "recipient": "d31d1b754b0a6047b181334dc9a474f947670104c8b72169c7cbcd1f2a91949c",
+    "recipient_session": "7dc855dc3269afe358e1d7074f5e63b5a6023268c388c7c3d33f5397c25bd40a"
+   },
+   "section": "11.3",
+   "requirements": [],
+   "description": "a well-formed OwnerRequestInfo"
+  },
+  {
+   "id": "OwnerRequestContent/well-formed",
+   "read_as": "structure",
+   "type": "OwnerRequestContent",
+   "receiver_minor_version": 0,
+   "bytes": "000000a7010016000000a0c603d45922d0e7132e99feb9e048c66e1d777f84a770543cc4d46921bd259df8255ffb028cd7bfb23507308a190827e954a47b3ef381fb3b9570a32fe1d7dac5b5b019a0e8d4edea1312445183a1b6247669c2695bbf19dbd2bee4fb01e257c8e8c5f06be912095561e58a6c8b7ee00d1438df20973f074ac1bdcef91c9f9251c8730aa4d5b027292136af427a6eff1a1d918c3525c3956d5e738ab811974725",
+   "outcome": "accept",
+   "value": {
+    "messages": "010016000000a0c603d45922d0e7132e99feb9e048c66e1d777f84a770543cc4d46921bd259df8255ffb028cd7bfb23507308a190827e954a47b3ef381fb3b9570a32fe1d7dac5b5b019a0e8d4edea1312445183a1b6247669c2695bbf19dbd2bee4fb01e257c8e8c5f06be912095561e58a6c8b7ee00d1438df20973f074ac1bdcef91c9f9251c8730aa4d5b027292136af427a6eff1a1d918c3525c3956d5e738ab811974725"
+   },
+   "section": "11.3",
+   "requirements": [],
+   "description": "a well-formed OwnerRequestContent"
+  },
+  {
+   "id": "OwnerRequestAuthorization/well-formed",
+   "read_as": "message",
+   "type": "OwnerRequestAuthorization",
+   "receiver_minor_version": 0,
+   "bytes": "010016000000a055f506c3c7f26f4847b9e9e9bbd2cdf22580db398f037d13dd9f8e5242f161e7127dddab6f2f2924d77e141a06460b278c02e166589f2e2ed8f4541f0657b1d68a50f118d9bee5a5293147fe4ae974289d9a37dd58fd2ff68df193d83459e31c3add20457cf31f0000e0be8395c6c6f9a5d704fa3f5fb98ee742d473e8d7d8b840a329b63150d73deffc650a6eea03014214c54475de60ecb3c8b1a7299e224d",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "owner_request_authorization",
+     "length": 160
+    },
+    "recipient": "55f506c3c7f26f4847b9e9e9bbd2cdf22580db398f037d13dd9f8e5242f161e7",
+    "recipient_session": "127dddab6f2f2924d77e141a06460b278c02e166589f2e2ed8f4541f0657b1d6",
+    "request_ref": "8a50f118d9bee5a5293147fe4ae974289d9a37dd58fd2ff68df193d83459e31c",
+    "owner_signature": "3add20457cf31f0000e0be8395c6c6f9a5d704fa3f5fb98ee742d473e8d7d8b840a329b63150d73deffc650a6eea03014214c54475de60ecb3c8b1a7299e224d"
+   },
+   "signer": "owner",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010016000000a055f506c3c7f26f4847b9e9e9bbd2cdf22580db398f037d13dd9f8e5242f161e7127dddab6f2f2924d77e141a06460b278c02e166589f2e2ed8f4541f0657b1d68a50f118d9bee5a5293147fe4ae974289d9a37dd58fd2ff68df193d83459e31c",
+   "section": "11.3",
+   "requirements": [],
+   "description": "a well-formed OwnerRequestAuthorization"
+  },
+  {
+   "id": "HostResponse/well-formed",
+   "read_as": "message",
+   "type": "HostResponse",
+   "receiver_minor_version": 0,
+   "bytes": "010014000000407715b8060191ba66f1e12107074a4edcfb5480947bc7bfe38e9c28f3f483206ea13b91776ea551aabcde0e84cdfe86faeba6b7f8c2e9de7a1bdb9348a4eb19b4",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 0,
+     "kind": "host_response",
+     "length": 64
+    },
+    "request_ref": "7715b8060191ba66f1e12107074a4edcfb5480947bc7bfe38e9c28f3f483206e",
+    "response_nonce": "a13b91776ea551aabcde0e84cdfe86fa",
+    "ciphertext": "eba6b7f8c2e9de7a1bdb9348a4eb19b4"
+   },
+   "section": "11.4",
+   "requirements": [],
+   "description": "a well-formed HostResponse"
+  },
+  {
+   "id": "HostResponseContent/well-formed",
+   "read_as": "structure",
+   "type": "HostResponseContent",
+   "receiver_minor_version": 0,
+   "bytes": "0000013c01001100000135000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf3562ee4da0e7e8d6aa75bdbfcc2ed4dc0cca33945c48129d220dd91cd35b95f7eef0a7ff9e5a12b1d22d5ebc5460d96781e9d1d764706a64cd686fab31b1f3485a7e246bf8b021a6eec4742918391835e6fdbdba4766cd51f3e7bcc2ec0837c1230e4b69746368656e2073656e736f72f8cf845be729a2866d075de2cd75f7b79d2b18bcea66f2027115718aa2c91ce681de6207e5928eea6958ad5d38a0cbd0a5a9e138581b44e210335e459f3c3fcb",
+   "outcome": "accept",
+   "value": {
+    "admission_requests": [
+     {
+      "header": {
+       "major_version": 1,
+       "minor_version": 0,
+       "kind": "admission_request",
+       "length": 309
+      },
+      "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+      "group": {
+       "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+       "epoch": 1,
+       "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+      },
+      "host": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+      "code_number": "3562ee4da0e7e8d6aa75bdbfcc2ed4dc0cca33945c48129d220dd91cd35b95f7",
+      "new_device_key": "eef0a7ff9e5a12b1d22d5ebc5460d96781e9d1d764706a64cd686fab31b1f3485a7e246bf8b021a6eec4742918391835e6fdbdba4766cd51f3e7bcc2ec0837c123",
+      "proposed_display_name": "4b69746368656e2073656e736f72",
+      "host_signature": "f8cf845be729a2866d075de2cd75f7b79d2b18bcea66f2027115718aa2c91ce681de6207e5928eea6958ad5d38a0cbd0a5a9e138581b44e210335e459f3c3fcb"
+     }
+    ]
+   },
+   "section": "11.4",
+   "requirements": [],
+   "description": "a well-formed HostResponseContent"
+  },
+  {
+   "id": "GroupState/major-version-0",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "00000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 0, not the receiver's 1"
+  },
+  {
+   "id": "GroupState/major-version-2",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "02000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "GroupState/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "02002000000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
+   "id": "GroupState/kind-0x00",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01000000000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x00, which no message has"
+  },
+  {
+   "id": "GroupState/kind-0x06",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01000600000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x06, which no message has"
+  },
+  {
+   "id": "GroupState/kind-0x15",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001500000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x15, which no message has"
+  },
+  {
+   "id": "GroupState/kind-0x20",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01002000000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x20, which no message has"
+  },
+  {
+   "id": "GroupState/kind-0xff",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "0100ff00000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0xff, which no message has"
+  },
+  {
+   "id": "GroupState/length-one-more",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000112000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one more than the bytes after it"
+  },
+  {
+   "id": "GroupState/length-one-less",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000110000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one less than the bytes after it"
+  },
+  {
+   "id": "GroupState/last-byte-missing",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d654",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "the last byte not delivered"
+  },
+  {
+   "id": "GroupState/bytes-beyond-last-field",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000114000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c000102",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002",
+    "R-006"
+   ],
+   "description": "bytes after the last field in the receiver's own minor version"
+  },
+  {
+   "id": "GroupState/tail-of-later-minor-version",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01010100000114000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fad000102c5def388b0899b32056602813af724d72769082f372d1f726209ea2052527f7424659e9533b50cea1f4dd45a6f6c780c076fd80e85031f99a8850dbc84594626",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 1,
+     "kind": "group_state",
+     "length": 276
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "group_state_number": 1,
+    "host": 0,
+    "max_session_lifetime": 1,
+    "group_name_hash": "3866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef1",
+    "line_count": 1,
+    "root": "b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765",
+    "key_root": "427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fad",
+    "owner_signature": "c5def388b0899b32056602813af724d72769082f372d1f726209ea2052527f7424659e9533b50cea1f4dd45a6f6c780c076fd80e85031f99a8850dbc84594626"
+   },
+   "signer": "owner",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269301010100000114000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fad000102",
+   "section": "3.3",
+   "requirements": [],
+   "description": "a tail of a later minor version, which the receiver skips"
+  },
+  {
+   "id": "GroupStateCertificate/major-version-0",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "000007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 0, not the receiver's 1"
+  },
+  {
+   "id": "GroupStateCertificate/major-version-2",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "020007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "GroupStateCertificate/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "020020000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
+   "id": "GroupStateCertificate/kind-0x00",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010000000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x00, which no message has"
+  },
+  {
+   "id": "GroupStateCertificate/kind-0x06",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010006000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x06, which no message has"
+  },
+  {
+   "id": "GroupStateCertificate/kind-0x15",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010015000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x15, which no message has"
+  },
+  {
+   "id": "GroupStateCertificate/kind-0x20",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010020000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x20, which no message has"
+  },
+  {
+   "id": "GroupStateCertificate/kind-0xff",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "0100ff000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0xff, which no message has"
+  },
+  {
+   "id": "GroupStateCertificate/length-one-more",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bc000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one more than the bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-one-less",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000ba000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one less than the bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/last-byte-missing",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "the last byte not delivered"
+  },
+  {
+   "id": "GroupStateCertificate/bytes-beyond-last-field",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000be000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db000102",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002",
+    "R-006"
+   ],
+   "description": "bytes after the last field in the receiver's own minor version"
+  },
+  {
+   "id": "GroupStateCertificate/tail-of-later-minor-version",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010107000000be000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930000000100000000000100000000000000000000000000010204b494aa70c67ff7a8e8c6d80eda37152bb15dbdd696fc55895e4445878757d728b37691558677390e431148bdc48828d37604538c4440a399593b3b9bec8b71",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 1,
+     "kind": "group_state_certificate",
+     "length": 190
+    },
+    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
+    "group": {
+     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
+     "epoch": 1,
+     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
+    },
+    "group_state_number": 1,
+    "host": 0,
+    "host_number": 1,
+    "suspended": {
+     "list": [],
+     "runs": [],
+     "bitmap": ""
+    },
+    "revoked": {
+     "list": [],
+     "runs": [],
+     "bitmap": ""
+    },
+    "host_signature": "04b494aa70c67ff7a8e8c6d80eda37152bb15dbdd696fc55895e4445878757d728b37691558677390e431148bdc48828d37604538c4440a399593b3b9bec8b71"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010107000000be000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269300000001000000000001000000000000000000000000000102",
+   "section": "3.3",
+   "requirements": [],
+   "description": "a tail of a later minor version, which the receiver skips"
+  },
+  {
+   "id": "SessionAnnouncement/major-version-0",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "000008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 0, not the receiver's 1"
+  },
+  {
+   "id": "SessionAnnouncement/major-version-2",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "020008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "SessionAnnouncement/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "020020000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
+   "id": "SessionAnnouncement/kind-0x00",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010000000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x00, which no message has"
+  },
+  {
+   "id": "SessionAnnouncement/kind-0x06",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010006000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x06, which no message has"
+  },
+  {
+   "id": "SessionAnnouncement/kind-0x15",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010015000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x15, which no message has"
+  },
+  {
+   "id": "SessionAnnouncement/kind-0x20",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010020000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x20, which no message has"
+  },
+  {
+   "id": "SessionAnnouncement/kind-0xff",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "0100ff000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0xff, which no message has"
+  },
+  {
+   "id": "SessionAnnouncement/length-one-more",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "010008000000a80001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one more than the bytes after it"
+  },
+  {
+   "id": "SessionAnnouncement/length-one-less",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "010008000000a60001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one less than the bytes after it"
+  },
+  {
+   "id": "SessionAnnouncement/last-byte-missing",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "the last byte not delivered"
+  },
+  {
+   "id": "SessionAnnouncement/bytes-beyond-last-field",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "010008000000aa0001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001662022c668919488ee82179f5a3cb0e19dd225bf27f323c0b94712d84329f2c119eb3d3ccbda5371dd82e6cb8cef578b8410ae4b4d26fe4f0fffe4c6cf5a96f1000102",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002",
+    "R-006"
+   ],
+   "description": "bytes after the last field in the receiver's own minor version"
+  },
+  {
+   "id": "SessionAnnouncement/tail-of-later-minor-version",
+   "read_as": "message",
+   "type": "SessionAnnouncement",
+   "receiver_minor_version": 0,
+   "bytes": "010108000000aa0001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed4880000000100010203d5b24079b5420802fe0e3fc8750313852b3278c4f88be17e463689052a26b624cd6742d3fadc8d91035e30fdfd1050c5ca6622168de65f2adca51da7366088",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 1,
+     "kind": "session_announcement",
+     "length": 170
+    },
+    "epoch": 1,
+    "device": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+    "session_key": "8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed488",
+    "boot_count": 1,
+    "device_signature": "03d5b24079b5420802fe0e3fc8750313852b3278c4f88be17e463689052a26b624cd6742d3fadc8d91035e30fdfd1050c5ca6622168de65f2adca51da7366088"
+   },
+   "signer": "device",
+   "signature_content": "000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010108000000aa0001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001000102",
+   "section": "3.3",
+   "requirements": [],
+   "description": "a tail of a later minor version, which the receiver skips"
+  },
+  {
+   "id": "KeyNotInGroup/major-version-0",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "00001d00000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 0, not the receiver's 1"
+  },
+  {
+   "id": "KeyNotInGroup/major-version-2",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "02001d00000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "KeyNotInGroup/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "02002000000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
+   "id": "KeyNotInGroup/kind-0x00",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01000000000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x00, which no message has"
+  },
+  {
+   "id": "KeyNotInGroup/kind-0x06",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01000600000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x06, which no message has"
+  },
+  {
+   "id": "KeyNotInGroup/kind-0x15",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001500000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x15, which no message has"
+  },
+  {
+   "id": "KeyNotInGroup/kind-0x20",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01002000000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0x20, which no message has"
+  },
+  {
+   "id": "KeyNotInGroup/kind-0xff",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "0100ff00000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-003"
+   ],
+   "description": "kind 0xff, which no message has"
+  },
+  {
+   "id": "KeyNotInGroup/length-one-more",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "01001d00000041259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one more than the bytes after it"
+  },
+  {
+   "id": "KeyNotInGroup/length-one-less",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "01001d0000003f259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "a length one less than the bytes after it"
+  },
+  {
+   "id": "KeyNotInGroup/last-byte-missing",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "01001d00000040259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a5684",
+   "outcome": "discard",
+   "check": "CPB_CHECK_LENGTH",
+   "section": "3.5",
+   "requirements": [
+    "R-005",
+    "R-068"
+   ],
+   "description": "the last byte not delivered"
+  },
+  {
+   "id": "KeyNotInGroup/bytes-beyond-last-field",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "01001d00000043259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b000102",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002",
+    "R-006"
+   ],
+   "description": "bytes after the last field in the receiver's own minor version"
+  },
+  {
+   "id": "KeyNotInGroup/tail-of-later-minor-version",
+   "read_as": "message",
+   "type": "KeyNotInGroup",
+   "receiver_minor_version": 0,
+   "bytes": "01011d00000043259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfeb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b000102",
+   "outcome": "accept",
+   "value": {
+    "header": {
+     "major_version": 1,
+     "minor_version": 1,
+     "kind": "key_not_in_group",
+     "length": 67
+    },
+    "device": "259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf",
+    "session": "eb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b"
+   },
+   "section": "3.3",
+   "requirements": [],
+   "description": "a tail of a later minor version, which the receiver skips"
+  },
+  {
+   "id": "Packet/major-version-2",
+   "read_as": "message",
+   "type": "Packet",
+   "receiver_minor_version": 0,
+   "bytes": "020012e06ffedc6c1cff1400000000000000013e567ea059cb55d2484d61921c6e9907",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "a packet of another major version"
+  },
+  {
+   "id": "UpdateUnavailablePacketContent/bytes-beyond-last-field",
+   "read_as": "packet_content",
+   "type": "UpdateUnavailablePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "07000102",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.5",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "packet content has no tail: bytes after its last field"
+  },
+  {
+   "id": "PacketContent/packet-kind-0x00",
+   "read_as": "packet_content",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "00",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "9.4",
+   "requirements": [],
+   "description": "packet_kind 0x00, which no packet content has"
+  },
+  {
+   "id": "PacketContent/packet-kind-0x0b",
+   "read_as": "packet_content",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "0b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "section": "9.4",
+   "requirements": [],
+   "description": "packet_kind 0x0b, which no packet content has"
+  },
+  {
+   "id": "GroupState/cipher-suite-0xf000",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000111f00004b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0xf000, which the receiver does not implement"
+  },
+  {
+   "id": "GroupState/cipher-suite-0x0007",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000111000704b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0x0007, which the receiver does not implement"
+  },
+  {
+   "id": "GroupState/cipher-suite-0x0007-and-length",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000112000704b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0x0007 and a length one above the bytes delivered: the cipher suite comes first in the order of Section 3.5"
+  },
+  {
+   "id": "GroupStateCertificate/cipher-suite-0xf000",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bbf00004b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0xf000, which the receiver does not implement"
+  },
+  {
+   "id": "GroupStateCertificate/cipher-suite-0x0007",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000704b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0x0007, which the receiver does not implement"
+  },
+  {
+   "id": "GroupStateCertificate/cipher-suite-0x0007-and-length",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bc000704b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0x0007 and a length one above the bytes delivered: the cipher suite comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeAnnouncement/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010019000000d8805a56743dfdbe5a1421800a4f9f0f0e4c4cf62911207a5270f62f8811189c884f5f63f5020b27d91015fc6a41518b111865fcb6a6c5c822a75ae2d4437c45505c0f0a28f6dd2b6c471f661f1ea9233277af77581368f07d60e23c09fc06d2523bb73fb90a40c8119e27afaf4582c91c1c527bfd2f0920e4b123e797ac090d3400000001f5d68a431bd97b73db015e2e01eade7b000007d002123a512efa7921dd1b7c32863eb31925dbcd577d84d4f983207cd9ed9e2496c2855130759724e68f706ba6b4c90aa3b5163471a6bcf21251a265121dacd455",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeAnnouncement/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010019000000d9805a56743dfdbe5a1421800a4f9f0f0e4c4cf62911207a5270f62f8811189c884f5f63f5020b27d91015fc6a41518b111865fcb6a6c5c822a75ae2d4437c45505c0f0a28f6dd2b6c471f661f1ea9233277af77581368f07d60e23c09fc06d2523bb73fb90a40c8119e27afaf4582c91c1c527bfd2f0920e4b123e797ac090d3400000001f5d68a431bd97b73db015e2e01eade7b000007d002123a512efa7921dd1b7c32863eb31925dbcd577d84d4f983207cd9ed9e2496c2855130759724e68f706ba6b4c90aa3b5163471a6bcf21251a265121dacd455",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeAnnouncement with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeHostAnnouncement/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001a00000228000503428f85160c140f3d9c79a55ec73398b9112ab6998298ba06b82ce6e1a264c1b3746836f794a5b40c3dacaa0983963e90d7578f510634d8e7a21479b51519fc9fc982ac8449a53234fafa97b476338089df1b7ecbe46c133008f575be469437cf111c9c5ce13d47b2fb9fdd8e0886f0b76ef1414e86ff64df878d6c4b37e0060001a95f18bc89e7150281178174b95fdd1e3358a9708b4f16583f0d9f967a2fb249353625c85d1f21c3cc2717b7751f2c6e983763b8581bfdb820e8fa49643b32cc0567450360bea929a0e0eeea5ebc46479245fef8c4ce41f613058c4f93b3d51bec251d1f241471ca291aa98fadbd705001e6d12d9d89d26a0fba663f094355a89b2e8eb5e691c28e5187b1664c6b78d56c4b9bc312f0b354eb56be5db174cef60000000168535f1eafea206a4cd3088cc52293c67dd74c6bff31c60c4ecb9e997130e7ff94cb9f5f3e67261fe993a7d66e2b5a49fa6dd6c62a14a7afbdd8b0cef9c20512c66b804c6b205ebc96efe1444f5d92d2a118127bda3d3507993b6ad93371b19fa0fc918af03783645d5c6237d6ca78842726de5bb0377d692121073507ec490e189533a389c461abfcaf03f386c76e09bb9ea26f21aeecffe1a53a91ca5e19979c013ef7de241bc9e529b930df45001632668deacbace82ebd86a6be2ee4165b4ed9b45385e53d1a142825039c946f4db6024a4e1c1f02aaae0fd34d1d6adddf6a1f56cf3bc52d8d4d6ca1e1b0e63105a1492883c841f7f624e0936e2e9c673d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeHostAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeHostAnnouncement/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001a00000229000503428f85160c140f3d9c79a55ec73398b9112ab6998298ba06b82ce6e1a264c1b3746836f794a5b40c3dacaa0983963e90d7578f510634d8e7a21479b51519fc9fc982ac8449a53234fafa97b476338089df1b7ecbe46c133008f575be469437cf111c9c5ce13d47b2fb9fdd8e0886f0b76ef1414e86ff64df878d6c4b37e0060001a95f18bc89e7150281178174b95fdd1e3358a9708b4f16583f0d9f967a2fb249353625c85d1f21c3cc2717b7751f2c6e983763b8581bfdb820e8fa49643b32cc0567450360bea929a0e0eeea5ebc46479245fef8c4ce41f613058c4f93b3d51bec251d1f241471ca291aa98fadbd705001e6d12d9d89d26a0fba663f094355a89b2e8eb5e691c28e5187b1664c6b78d56c4b9bc312f0b354eb56be5db174cef60000000168535f1eafea206a4cd3088cc52293c67dd74c6bff31c60c4ecb9e997130e7ff94cb9f5f3e67261fe993a7d66e2b5a49fa6dd6c62a14a7afbdd8b0cef9c20512c66b804c6b205ebc96efe1444f5d92d2a118127bda3d3507993b6ad93371b19fa0fc918af03783645d5c6237d6ca78842726de5bb0377d692121073507ec490e189533a389c461abfcaf03f386c76e09bb9ea26f21aeecffe1a53a91ca5e19979c013ef7de241bc9e529b930df45001632668deacbace82ebd86a6be2ee4165b4ed9b45385e53d1a142825039c946f4db6024a4e1c1f02aaae0fd34d1d6adddf6a1f56cf3bc52d8d4d6ca1e1b0e63105a1492883c841f7f624e0936e2e9c673d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeHostAnnouncement with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeDeviceAnnouncement/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001b00000164b8a24d6dfde1c3a282b43065185df54f0387068d603f0479ac88e6df9f073ac5c34b09497705ec077da428599415824dfe82a9f9cbce0e6b3546785ff0675aa83b89432d20b4d300027afb73c38c0e38d4b1aa48f9ecd64ea06443ddcd7bd37a00000001df043417673e829fa5828785aea0fe94e6438f81dab05d740ac0facf2bb18d75d5477ace04eb8f7c1115d9bbdfe1ffea535ede599e36d8d42d38a00ab2ab10e832078578518470d786890c8bdeb2d4dbd5de6acfa366501eb8bbfa3afa3faf78949358472914432fbbe9d518054a681ad00183e692173ecf1344f6930f0c43e9b3d2af2cc3721f853ee2cf31288518e192f4e92ab7774432c3ee8104da7d2a853a5aad4ce1583dd066eb60077e4c03dd202778ee42f9282f44de48ecc5a6405791d6934891d2e5c0bfe10086991c1e73fd24c7405c4fe5c5aec2094d021f511226b57e3f9221ab084403f2a5b1c2dc5516f696d6a81bf58f00aa592ab009681a",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeDeviceAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeDeviceAnnouncement/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001b00000165b8a24d6dfde1c3a282b43065185df54f0387068d603f0479ac88e6df9f073ac5c34b09497705ec077da428599415824dfe82a9f9cbce0e6b3546785ff0675aa83b89432d20b4d300027afb73c38c0e38d4b1aa48f9ecd64ea06443ddcd7bd37a00000001df043417673e829fa5828785aea0fe94e6438f81dab05d740ac0facf2bb18d75d5477ace04eb8f7c1115d9bbdfe1ffea535ede599e36d8d42d38a00ab2ab10e832078578518470d786890c8bdeb2d4dbd5de6acfa366501eb8bbfa3afa3faf78949358472914432fbbe9d518054a681ad00183e692173ecf1344f6930f0c43e9b3d2af2cc3721f853ee2cf31288518e192f4e92ab7774432c3ee8104da7d2a853a5aad4ce1583dd066eb60077e4c03dd202778ee42f9282f44de48ecc5a6405791d6934891d2e5c0bfe10086991c1e73fd24c7405c4fe5c5aec2094d021f511226b57e3f9221ab084403f2a5b1c2dc5516f696d6a81bf58f00aa592ab009681a",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeDeviceAnnouncement with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeConfirmation/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001c00000060b41efc1e72c4436a7b3cbd84a928401af49a0f0e15dcbb1169d21a5f04ea69c13efd1248dd99689254b65cbc5844c71c1547ff5d8ff08eadca65710b6074580c30cd0052f74515dac1397927656b06596e1efab8f594dd503e8d6f85f8d6494b",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeConfirmation as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeConfirmation/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001c00000061b41efc1e72c4436a7b3cbd84a928401af49a0f0e15dcbb1169d21a5f04ea69c13efd1248dd99689254b65cbc5844c71c1547ff5d8ff08eadca65710b6074580c30cd0052f74515dac1397927656b06596e1efab8f594dd503e8d6f85f8d6494b",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeConfirmation with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeDeviceConfirmation/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001f000000a0b603fda620595d18e7417d05dc64a08c1d838b6b06614599cdaed0b915d1e470c6578538ea0a6ea64c2e9f328469cced9b6c65abb3c6842b3b62c7d5edd01d09996edcf28c14ed22534e21a567154f04249bd3f43333662b97092812a7d039f7d1f695e59677ad84e4b287a4ee7fe539f2446d3485e053cb54416b784a6a968d222423b157da20ddb729d4b73245f4b21a70dbf35269d64ecb3cecfd6354365d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeDeviceConfirmation as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeDeviceConfirmation/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001f000000a1b603fda620595d18e7417d05dc64a08c1d838b6b06614599cdaed0b915d1e470c6578538ea0a6ea64c2e9f328469cced9b6c65abb3c6842b3b62c7d5edd01d09996edcf28c14ed22534e21a567154f04249bd3f43333662b97092812a7d039f7d1f695e59677ad84e4b287a4ee7fe539f2446d3485e053cb54416b784a6a968d222423b157da20ddb729d4b73245f4b21a70dbf35269d64ecb3cecfd6354365d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeDeviceConfirmation with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "FullGroupState/group-state-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ed01000100000112000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c000000006704f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e0000000000000a53017d0beea7389c356fd1ea3cf1160a180ae5aac8f18e23cf334c0a3ebf1d010003000000629e8f068cd027f6d7a65e1fbc20a46d1a6e548831bdccc8cbeea25c9e9c6dcf580e4b69746368656e2073656e736f720000002fe613685e626c049ba956bdde5338960c5e734553290f321ad8709fa42958f9da0e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupState in group_state has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "FullGroupState/display-names-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ed01000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269300000001000000000001d62735e4cbf054583836343b17c577c6f8d464bd2a07948a7fcc308ff2c13d8000013fca5cb4d88a5f0b21d88624c8d3969d7463a9efe43853590e105b0e82fc42b4500af9b231a9eba734cdefff9aa1e37e9c5e7dfd24814e868da66b4bd9796a246f4bf7c7ce8acfc207ec4c0736686fb0d9b72daf25cd415898593f0ab4d45728db587b3d1b75108fa932a5dfee9e4b61833f40329c96d9357dd6edd17f0a09860000006704f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e0000000000000a53017d0beea7389c356fd1ea3cf1160a180ae5aac8f18e23cf334c0a3ebf1d01000300000063ca0e3c1f4a6a1a5a6d15a59999973afe6ac8acff4b12b65c025ac29935907ea10e4b69746368656e2073656e736f720000002fb0124bb94ac2b6eb322cbed0890a129557811a643040fc7cb615801390a4dc410e4b69746368656e2073656e736f7200",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the DisplayNames in display_names has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "HostLine/owner-key-updates-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003460000011001000500000109000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2d655d3125fa39570ce4981b2e813c0ae4036d37796fe46449a16f8e9cbd869e7bd577f61e5cdc53a16066d892c54d1277795a51deb9d66c2a892626ce1e6c6895b407990048d24d9d3ce6d1693a356e743d76a02346ac53b3f9a07a2b3bf79200001000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000016f1d131667a35ccb26b00be6acea47d33945d17bd2e30bb3d772a810dbc721a70001b0cf41163a90152d332f8c1632bd9c8d6aa2937802e9080888f60d5743fcd121e7e07112f612b8a621d54c1679e3faf31e717d07d499512c0d09ac56a1b7a74eb6ac747849092053f0ce889f6f721cb7509e503064d968a814f72c9e8a8ab000a657dead38265e7a8323988da7a6b70eb0ecf4af913828f9cb229ac8f80fce37ccc196565da0029edfb1c1d9ff91d147fd1abd56e1f39d70917542912ac5db4e5e4c9f31ce4e682fcd6e8c40ff1046f4d3fd1de27b93796601ba3736512beff93a0000000000009aab88483a88d71163f210a4f2526b5fcec14fc809663cf0e7707c91b6d91f470000002007700c66680225ccfffc00e3f7f6bb75454f4be2867c05728716bd39e9a4cd39008b04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000cfa9659d34c79a3a84cfb47d3743a055870dd01eb785de4d3fdca5c546facae2000000208428d5886a5f4fc1f10e6962391bdcd003b78d93d83a5ec7e8738ab282f1993c0000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the OwnerKeyUpdate in owner_key_updates has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "HostLine/group-state-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003460000010f01000500000108000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2ab3ccd5fa8cfd59f49fda8a3f41070c87bbaf6afdcd2c83ae05fdb60e929aace6e96520fe0c49db715a03adb6161c67a2fd62f911fe0deb2be991f404905e297472d5049ddc394620bc4f457b65726f5e5b622f6c344c77ef2cbb7507dbbeea701000100000112000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c00ccc196565da0029edfb1c1d9ff91d147fd1abd56e1f39d70917542912ac5db4e5e4c9f31ce4e682fcd6e8c40ff1046f4d3fd1de27b93796601ba3736512beff93a0000000000009aab88483a88d71163f210a4f2526b5fcec14fc809663cf0e7707c91b6d91f470000002007700c66680225ccfffc00e3f7f6bb75454f4be2867c05728716bd39e9a4cd39008b04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000cfa9659d34c79a3a84cfb47d3743a055870dd01eb785de4d3fdca5c546facae2000000208428d5886a5f4fc1f10e6962391bdcd003b78d93d83a5ec7e8738ab282f1993c0000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupState in group_state has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "AnnouncementWithState/group-state-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025201000100000112000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c0004f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000c1ca5078a98285e45ee36bfc1e4ce2167a79287a699e38280060dd9a9948356500000020ac68397dd29a04b5982daee7c0776c4993718b938d60e46cb4f02f87ff705f3b010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfae469f7853fbd4b2a6de042cb8048dbb2a3e8e05f546090a47b9461dfe6f926fd7064307bdb1bcca8fa5f0b652e489001965c514b6995eb1b550a7dad36af37a730000000171402706c41f7090ba2afdede8778e4f63696714ee15b25aaf48888c2bdff683bda21d1eba8b0ce4799f95fec9f06319d7b909cb973195e0b23867f6046efa88",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupState in group_state has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "AnnouncementWithState/announcement-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025201000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb890269300000001000000000001aebd534376af53929138a5d36de1734deb0fc5dbe6c66efb493e18fb9b13639a00013fdb5e5161c973104fbb0235be592b4bedbd07fc8b5ca4f3cf8aa92745d879bcea149a47c1bf8459fcc52826d6e6a346bc674b428129e1303ce3d72dc4ae8dbbd1000211aec80c0b6a1526b6c6ac8a17ec1d612ae266a377262f2f0499fb7e09520a3227c30ee0362c4fbf3b2ca30b45f7b1be073beebf27a7d75281b5149ef604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000c1ca5078a98285e45ee36bfc1e4ce2167a79287a699e38280060dd9a9948356500000020ac68397dd29a04b5982daee7c0776c4993718b938d60e46cb4f02f87ff705f3b010008000000a80001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfae469f7853fbd4b2a6de042cb8048dbb2a3e8e05f546090a47b9461dfe6f926fd7064307bdb1bcca8fa5f0b652e489001965c514b6995eb1b550a7dad36af37a730000000171402706c41f7090ba2afdede8778e4f63696714ee15b25aaf48888c2bdff683bda21d1eba8b0ce4799f95fec9f06319d7b909cb973195e0b23867f6046efa8800",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the SessionAnnouncement in announcement has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013e0000000104f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e0000000000007d237f6369dfb6302337f63d155ff2c9f4ffe3fa4609eaa04018d3454991ff0e00000020896439b2601bd540a4ea116431183ef7c01c44575601d92af954ec36fa2d684e010008000000a80001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccf5ca446157ae30b13eec6644b118bad14d54f0cb8c2e845ad8d694821011bdb1c5579cc66cdd74ad712c812300a76c2684b438a1a8c4be36825c8ed2cb4b02ff46900000001013f88d96cac54eca22775f33a90902d862b6a56ca72beb40cccb15f9806685d1b6ec06a3d26a75a51ab3b2418307313ed8f0fbc859c324f7f3d700e9737751100",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the SessionAnnouncement in announcement has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "CopiedKeyEvidence/first-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "CopiedKeyEvidence",
+   "receiver_minor_version": 0,
+   "bytes": "01000a00000266000604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a80001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccffbf26743c514cfe6d092dec2c6856cea4770668cbf2895a58ddec31a02cb5d14429edbce33d6e61fdb0ba90e252dfc4f994e6a5d99c3f5d090233420abd36e240300000001d7d1764f12d4306be39e82b866172bdbb74c1bd46f7c4b7550525027e5a1910bdfe8ca5b09a87c506f1a64f8387245bb10ada45f50b9fa9f50dc71bcc8fba3e20004b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfcbf0a1430474b6d63a5ba35772634d8acc7e3ccde4eb6f4756e58bb00de5fccdeb407f5134ab2c1f5c5752aacfdae0306ffa1c9ac880ba71c78b6902f9b52dc0e5000000016a69c8a97f68b8e7ba4ca83e35cd683fcbbc72411a5b46e80c4a028b3f50d4b12875da088c6019621c36f44f636da2042f51cb104ebac2ed6dc5fae8c8407101",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the SessionAnnouncement in first has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "CopiedKeyEvidence/second-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "CopiedKeyEvidence",
+   "receiver_minor_version": 0,
+   "bytes": "01000a00000266000604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccffbf26743c514cfe6d092dec2c6856cea4770668cbf2895a58ddec31a02cb5d14429edbce33d6e61fdb0ba90e252dfc4f994e6a5d99c3f5d090233420abd36e240300000001d7d1764f12d4306be39e82b866172bdbb74c1bd46f7c4b7550525027e5a1910bdfe8ca5b09a87c506f1a64f8387245bb10ada45f50b9fa9f50dc71bcc8fba3e204b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a80001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfcbf0a1430474b6d63a5ba35772634d8acc7e3ccde4eb6f4756e58bb00de5fccdeb407f5134ab2c1f5c5752aacfdae0306ffa1c9ac880ba71c78b6902f9b52dc0e5000000016a69c8a97f68b8e7ba4ca83e35cd683fcbbc72411a5b46e80c4a028b3f50d4b12875da088c6019621c36f44f636da2042f51cb104ebac2ed6dc5fae8c840710100",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the SessionAnnouncement in second has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "OwnerRequestContent/messages-has-a-byte-beyond-its-last-field",
+   "read_as": "structure",
+   "type": "OwnerRequestContent",
+   "receiver_minor_version": 0,
+   "bytes": "000000f0010004000000e9000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee23bb8f553d9cfac1f6be9c6f08311287b6a18de0e1c66015f7f1822d6adcf97e1793725244c6e90ec46f63162f1ca48fe3346a98ac810f4efbe1fa34023d6faad00",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupClosure in messages has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "CertificatePacketContent/group-state-certificate-has-a-byte-beyond-its-last-field",
+   "read_as": "packet_content",
+   "type": "CertificatePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "03010007000000bc000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db00",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupStateCertificate in group_state_certificate has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "GroupStateUpdatePacketContent/owner-key-updates-has-a-byte-beyond-its-last-field",
+   "read_as": "packet_content",
+   "type": "GroupStateUpdatePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "04000000010000011001000500000109000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee2d655d3125fa39570ce4981b2e813c0ae4036d37796fe46449a16f8e9cbd869e7bd577f61e5cdc53a16066d892c54d1277795a51deb9d66c2a892626ce1e6c6895b407990048d24d9d3ce6d1693a356e743d76a02346ac53b3f9a07a2b3bf79200001000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000015097245b2537e79147d536589eacfc64c6a3da7d9569ca4038a8e66c4ab58d06000143c41d28aec9037268b9d8af211faa42648c7b687383d2a15df9cb079851aeee2dafbfe46f4b7ed73618f322f2cb047cfe16089084280e4641f17362d44a1897a995097b9b4d202d433cc510c6789dc5ef17beada758c12fe82558b2b4bbaf83f83969978f240f8ca78b0776694bbd6181ff5790da91dc6de552b211714eb6df5baee619a9ff62cba02a6ac1edb67e0e1c3519194593dc62c5c5edd4609adfdd0e4b69746368656e2073656e736f720eae2293f2a29df4727661f3ed70dcb14af4b4d7b5d7edde82664db02b15e9fb9191c0762525977a2b48913c4ca925c73c055ec7587e5294a3966140fc825e5f3d000000000000ea97ee4b0391bcb5696bda6ad039cbe57a9cb5f2fb0f21e08dd5bda394003bac0000002054ac83b9ac0b53aae6fa3d17ab04eae8df02857f5cd399423d3cd697851f686300ba04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000ed15abc451523bd427b1f605ebe44821219850f2e164b38a0f8448bc25b636930000002037dc19d6d93607009816706acd78518b7bc598d30d91ab64dc90d4061943dc235d5ba5b2556a9b79029de064a560fc1c6e69eb9c7c816560650aef94ddfd7aef0e4b69746368656e2073656e736f720000010007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the OwnerKeyUpdate in owner_key_updates has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "GroupStateUpdatePacketContent/group-state-has-a-byte-beyond-its-last-field",
+   "read_as": "packet_content",
+   "type": "GroupStateUpdatePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "04000000010000010f01000500000108000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee241a1ed83023b7e97a97862f0dea5b53469cb8c4eba35dc248fc5a856464b173eb01b1e0e25fa6a24842bce3264b59288eeade4f5f7a37c5f3e4ee3f57c61b467b9dbe42a3ccf7fbedd0ff422c64ee282e7139c8250deac3d07f40b720292f05601000100000112000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c005baee619a9ff62cba02a6ac1edb67e0e1c3519194593dc62c5c5edd4609adfdd0e4b69746368656e2073656e736f720eae2293f2a29df4727661f3ed70dcb14af4b4d7b5d7edde82664db02b15e9fb9191c0762525977a2b48913c4ca925c73c055ec7587e5294a3966140fc825e5f3d000000000000ea97ee4b0391bcb5696bda6ad039cbe57a9cb5f2fb0f21e08dd5bda394003bac0000002054ac83b9ac0b53aae6fa3d17ab04eae8df02857f5cd399423d3cd697851f686300ba04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000ed15abc451523bd427b1f605ebe44821219850f2e164b38a0f8448bc25b636930000002037dc19d6d93607009816706acd78518b7bc598d30d91ab64dc90d4061943dc235d5ba5b2556a9b79029de064a560fc1c6e69eb9c7c816560650aef94ddfd7aef0e4b69746368656e2073656e736f720000010007000000bb000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupState in group_state has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "GroupStateUpdatePacketContent/group-state-certificate-has-a-byte-beyond-its-last-field",
+   "read_as": "packet_content",
+   "type": "GroupStateUpdatePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "04000000010000010f01000500000108000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb89026930006043e8227a5c7adbd0b6b7bf3fbb53c194d2ce4183b4311cfc79ab746f684543a0f5c39bf118cc8a31d71dde6254739460f59d1e47bee3f00d38354064e3f6ccee241a1ed83023b7e97a97862f0dea5b53469cb8c4eba35dc248fc5a856464b173eb01b1e0e25fa6a24842bce3264b59288eeade4f5f7a37c5f3e4ee3f57c61b467b9dbe42a3ccf7fbedd0ff422c64ee282e7139c8250deac3d07f40b720292f05601000100000111000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000015097245b2537e79147d536589eacfc64c6a3da7d9569ca4038a8e66c4ab58d06000143c41d28aec9037268b9d8af211faa42648c7b687383d2a15df9cb079851aeee2dafbfe46f4b7ed73618f322f2cb047cfe16089084280e4641f17362d44a1897a995097b9b4d202d433cc510c6789dc5ef17beada758c12fe82558b2b4bbaf83f83969978f240f8ca78b0776694bbd6181ff5790da91dc6de552b211714eb6df5baee619a9ff62cba02a6ac1edb67e0e1c3519194593dc62c5c5edd4609adfdd0e4b69746368656e2073656e736f720eae2293f2a29df4727661f3ed70dcb14af4b4d7b5d7edde82664db02b15e9fb9191c0762525977a2b48913c4ca925c73c055ec7587e5294a3966140fc825e5f3d000000000000ea97ee4b0391bcb5696bda6ad039cbe57a9cb5f2fb0f21e08dd5bda394003bac0000002054ac83b9ac0b53aae6fa3d17ab04eae8df02857f5cd399423d3cd697851f686300ba04f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000ed15abc451523bd427b1f605ebe44821219850f2e164b38a0f8448bc25b636930000002037dc19d6d93607009816706acd78518b7bc598d30d91ab64dc90d4061943dc235d5ba5b2556a9b79029de064a560fc1c6e69eb9c7c816560650aef94ddfd7aef0e4b69746368656e2073656e736f720000010007000000bc000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000010000000000000000000000002a8d207571061235b6498be1de13b6393652e09beb1cf8dae578fcc3daf541bf7920954c86cf192a4ed420f364be6b2539f225a796527362d3935a02b794b2db00",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupStateCertificate in group_state_certificate has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "BootstrapPacketContent/group-state-has-a-byte-beyond-its-last-field",
+   "read_as": "packet_content",
+   "type": "BootstrapPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0501000100000112000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadd1825ca3a8de7fa18f35faa793604abd674dd4fcbeb6e118c65bdfd592c2c2111b44f68c9fcb729b8bc86390769dabb82a738a0deb956450b62ff4d365d6541c0004f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e000000000000be92896f9c20b2daac81ab2db44b949b900b4f7a8d8abab7bf8cb3019a8fc4ab00000020d65af33f91ef95f5f96ba16b1dd366260797acdcbf1a5dde7e21d8267d09fd2b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the GroupState in group_state has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "EvidencePacketContent/evidence-has-a-byte-beyond-its-last-field",
+   "read_as": "packet_content",
+   "type": "EvidencePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0a01000a00000266000604f2a4202192a8b39ec4af110e8d895997fd84de287817e1d136948c8849f4f17e274fa5a35363082241fd92ed035463c8f43249102e712257374898769e04505e04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccffbf26743c514cfe6d092dec2c6856cea4770668cbf2895a58ddec31a02cb5d14429edbce33d6e61fdb0ba90e252dfc4f994e6a5d99c3f5d090233420abd36e240300000001d7d1764f12d4306be39e82b866172bdbb74c1bd46f7c4b7550525027e5a1910bdfe8ca5b09a87c506f1a64f8387245bb10ada45f50b9fa9f50dc71bcc8fba3e204b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693010008000000a70001259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfcbf0a1430474b6d63a5ba35772634d8acc7e3ccde4eb6f4756e58bb00de5fccdeb407f5134ab2c1f5c5752aacfdae0306ffa1c9ac880ba71c78b6902f9b52dc0e5000000016a69c8a97f68b8e7ba4ca83e35cd683fcbbc72411a5b46e80c4a028b3f50d4b12875da088c6019621c36f44f636da2042f51cb104ebac2ed6dc5fae8c840710100",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the CopiedKeyEvidence in evidence has one byte beyond its last field, inside its own length"
+  },
+  {
+   "id": "HostResponseContent/admission-requests-has-a-byte-beyond-its-last-field",
+   "read_as": "structure",
+   "type": "HostResponseContent",
+   "receiver_minor_version": 0,
+   "bytes": "0000013d01001100000136000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693259dd5d70ff28f78499f954d52de0181534b5b88433dac1a3ded68d06d80bccfc72a054b8f41e99f4476f437af4517e55c7a41d5c7e2addfe5b0f8522b22ca2a5518caa9d151a1d454164a4b72bba05ce27a89b1a2b4aa2a81878d6f888061670be81fd8c06f1785d595efd7500bc07e8ae8bc3ec806589b153f9285792049098c0e4b69746368656e2073656e736f72de332110b1e98acf44305ff30af5132c13b5c555dc25e59582cc705a9ca43f84d4263700adbc01e965ddd454b61f78bd8ef6e6774996cbd073d87194c9ccea4f00",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the AdmissionRequest in admission_requests has one byte beyond its last field, inside its own length"
+  }
+ ]
+}

@@ -1,0 +1,504 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Unit tests of the group state certificates the host issues (format 6.7, 9.6, 13.2; `api.md`
+//! 7.1; C.3, the host functions): the first one at once, written before it is sent, sent to each
+//! session whose pipe has its keys, the host functions, their refusals, and the signature asked of
+//! the application.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::Core;
+use super::config::Limits;
+use super::events::Event;
+use super::host::{self, FIRST_HOST_NUMBER};
+use super::log::KeyReference;
+use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::unit_group_support::*;
+use super::unit_packets_support::{CertificateFields, device_private, issued_record};
+use super::unit_pipes_support::*;
+use super::unit_session_support::{
+    SESSION_ENTROPY_BYTE, SESSION_LOAD_PART, START, confirm_records, external_core, join, keyed_core,
+};
+use super::unit_support::*;
+use crate::codec::{
+    CipherSuite, GroupStateCertificate, LineSet, MAX_MEMBERS, MessageKind, OWN_MINOR_VERSION, Reader, bitmap_length,
+    encode_line_set, split_signature,
+};
+use crate::crypto::{Signer, suite_crypto};
+use crate::signed::verify_signed;
+use crate::status::Status;
+
+/// The host number after the first certificate and one more.
+const SECOND_HOST_NUMBER: u32 = FIRST_HOST_NUMBER + 1;
+/// The host number after two more certificates.
+const THIRD_HOST_NUMBER: u32 = SECOND_HOST_NUMBER + 1;
+/// A time after the start of the sessions.
+const LATER: u64 = MESSAGE_TIME + 1;
+/// The line of the first group member in the groups of these tests.
+const FIRST_LINE: u16 = 0;
+
+/// The certificate of a record of a certificate issued: its host number, its sets, and whether
+/// it verifies with `public` over the group of `group`.
+fn read_issued(group: &TestGroup, record: &[u8], public: &[u8]) -> (u32, Vec<u16>, Vec<u16>, bool) {
+    let config = host_config();
+    let (suite, message, certificate) = host::decode_issued_certificate(record, &config).unwrap();
+    assert_eq!(suite, group.suite);
+    assert_eq!(certificate.group_state_number, group.group_state_number);
+    assert_eq!(certificate.host, group.host);
+    let (to_be_signed, signature) = split_signature(message, suite.lengths().device_signature).unwrap();
+    let crypto = suite_crypto(suite).unwrap();
+    let verifies = verify_signed(crypto, Signer::Device, public, &group.group(), to_be_signed, signature).is_ok();
+    (
+        certificate.host_number,
+        certificate.suspended.indexes().collect(),
+        certificate.revoked.indexes().collect(),
+        verifies,
+    )
+}
+
+/// The records waiting in `core`, polled, and confirmed with `result`.
+fn records_with(core: &mut Core<'_>, result: Status) -> Vec<Polled> {
+    core::iter::from_fn(|| {
+        let polled = poll_record(core)?;
+        core.confirm_store(polled.store_id, result.value(), 0).unwrap();
+        Some(polled)
+    })
+    .collect()
+}
+
+/// The host of `group` starts from its records; the record of its boot count is confirmed, any
+/// other left waiting.
+fn host_starts(core: &mut Core<'_>, group: &TestGroup) {
+    for (kind, bytes) in group.host_records() {
+        load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    let boot = poll_record(core).unwrap();
+    assert_eq!(boot.kind, RecordKind::BootCountAndSeed);
+    core.confirm_store(boot.store_id, Status::Ok.value(), 0).unwrap();
+}
+
+/// Two group members and the host, whose record of its first certificate waits; the members'
+/// sessions started.
+fn host_with_record_waiting(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes = nodes_in(memories, host_config());
+    let group = group_of(&nodes, HOST_LINE);
+    for (index, node) in nodes.iter_mut().enumerate() {
+        if index == HOST {
+            host_starts(&mut node.core, &group);
+        } else {
+            join(&mut node.core, &group, u16::try_from(index).unwrap());
+        }
+    }
+    (nodes, group)
+}
+
+/// Whether each member is ready, with the certificate of `host_number`.
+fn members_ready(nodes: &[Node<'_>], host_number: u32) -> bool {
+    [FIRST, SECOND].iter().all(|member| {
+        let state = nodes[*member].core.state();
+        state.ready && state.host_number == host_number
+    })
+}
+
+#[test]
+fn the_host_issues_its_first_certificate_at_once_and_sends_it_once_written() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = host_with_record_waiting(&mut memories);
+    let host_public = nodes[HOST].public.clone();
+    // The host is ready from its start; it sends no certificate before its record is confirmed.
+    let state = nodes[HOST].core.state();
+    assert_eq!((state.role, state.ready, state.host_number), (Role::Host, true, FIRST_HOST_NUMBER));
+    let issued = poll_record(&mut nodes[HOST].core).unwrap();
+    assert_eq!(issued.kind, RecordKind::GroupStateCertificate);
+    assert_eq!(issued.version, host::ISSUED_CERTIFICATE_FORM);
+    assert!(!issued.secret);
+    assert_eq!(read_issued(&group, &issued.bytes, &host_public), (FIRST_HOST_NUMBER, vec![], vec![], true));
+    assert_eq!(settle(&mut nodes), []);
+    assert!(!members_ready(&nodes, FIRST_HOST_NUMBER), "nothing is sent before the record is written");
+
+    nodes[HOST].core.confirm_store(issued.store_id, Status::Ok.value(), 0).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
+    for member in [FIRST, SECOND] {
+        assert!(nodes[member].event_kinds().contains(&super::events::EVENT_KIND_READY));
+    }
+}
+
+#[test]
+fn a_certificate_whose_record_is_not_written_is_not_sent_and_the_next_one_is() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = host_with_record_waiting(&mut memories);
+    let failed = records_with(&mut nodes[HOST].core, Status::StorageFailed);
+    assert_eq!(failed.len(), 1);
+    assert_eq!(settle(&mut nodes), []);
+    assert!(!members_ready(&nodes, FIRST_HOST_NUMBER));
+
+    nodes[HOST].core.certify_group_state(LATER).unwrap();
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(written.len(), 1);
+    let host_public = nodes[HOST].public.clone();
+    assert_eq!(read_issued(&group, &written[0].bytes, &host_public).0, SECOND_HOST_NUMBER);
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, SECOND_HOST_NUMBER));
+}
+
+#[test]
+fn the_host_suspends_a_member_and_lifts_the_suspension_in_new_certificates() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
+    for node in &mut nodes {
+        node.event_kinds();
+    }
+    let first = nodes[FIRST].device();
+    let host_public = nodes[HOST].public.clone();
+
+    nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
+    nodes[HOST].take_events();
+    assert_eq!(nodes[HOST].events, [Event::SuspensionChanged { device: first, suspended: true }]);
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(
+        read_issued(&group, &written[0].bytes, &host_public),
+        (SECOND_HOST_NUMBER, vec![FIRST_LINE], vec![], true)
+    );
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, SECOND_HOST_NUMBER));
+    assert!(nodes[FIRST].core.state().suspended);
+    let second = nodes[SECOND].device();
+    assert_eq!(
+        nodes[FIRST].core.open_transfer(LATER, second.as_bytes(), TEST_TRANSFER_LENGTH, TEST_PROTOCOL),
+        Err(Status::Suspended)
+    );
+    for node in [SECOND, HOST] {
+        let slot = slot_of(&nodes[node].core, &first);
+        assert!(nodes[node].core.peer_table[slot].peer.as_ref().unwrap().marks.suspended, "node {node}");
+    }
+
+    nodes[HOST].core.cancel_suspension(LATER, first.as_bytes()).unwrap();
+    nodes[HOST].events.clear();
+    nodes[HOST].take_events();
+    assert_eq!(nodes[HOST].events, [Event::SuspensionChanged { device: first, suspended: false }]);
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(read_issued(&group, &written[0].bytes, &host_public), (THIRD_HOST_NUMBER, vec![], vec![], true));
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, THIRD_HOST_NUMBER));
+    assert!(!nodes[FIRST].core.state().suspended);
+}
+
+#[test]
+fn a_suspension_that_changes_nothing_still_certifies_again() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
+    let first = nodes[FIRST].device();
+    nodes[HOST].event_kinds();
+    nodes[HOST].core.cancel_suspension(LATER, first.as_bytes()).unwrap();
+    assert!(nodes[HOST].event_kinds().is_empty(), "no suspension changed");
+    let host_public = nodes[HOST].public.clone();
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(read_issued(&group, &written[0].bytes, &host_public), (SECOND_HOST_NUMBER, vec![], vec![], true));
+}
+
+#[test]
+fn one_record_waiting_holds_the_latest_certificate_and_only_its_confirmation_sends_it() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    let first = nodes[FIRST].device();
+    let host_public = nodes[HOST].public.clone();
+    // Two certificates before the record is polled: one record, of the later.
+    nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
+    nodes[HOST].core.cancel_suspension(LATER, first.as_bytes()).unwrap();
+    let lent = poll_record(&mut nodes[HOST].core).unwrap();
+    assert_eq!(read_issued(&group, &lent.bytes, &host_public), (THIRD_HOST_NUMBER, vec![], vec![], true));
+    assert!(poll_record(&mut nodes[HOST].core).is_none());
+    // A certificate issued while that record waits for its confirmation is not sent when that
+    // record is confirmed: only its own record sends it.
+    nodes[HOST].core.certify_group_state(LATER).unwrap();
+    nodes[HOST].core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, FIRST_HOST_NUMBER), "the members hold the first certificate still");
+    let fourth = THIRD_HOST_NUMBER.checked_add(1).unwrap();
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(read_issued(&group, &written[0].bytes, &host_public).0, fourth);
+    assert_eq!(settle(&mut nodes), []);
+    assert!(members_ready(&nodes, fourth));
+}
+
+#[test]
+fn a_certificate_signed_while_the_table_of_records_is_full_is_written_once_it_has_room() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
+    let core = &mut nodes[HOST].core;
+    // New sessions fill the table with records of their boot counts.
+    while core.store.has_room(core.store_table, 1) {
+        core.start_session(LATER).unwrap();
+    }
+    core.certify_group_state(LATER).unwrap();
+    let written = records_with(core, Status::Ok);
+    let issued: Vec<&Polled> =
+        written.iter().filter(|polled| polled.kind == RecordKind::GroupStateCertificate).collect();
+    assert_eq!(issued.len(), 1);
+    let host_public = nodes[HOST].public.clone();
+    assert_eq!(read_issued(&group, &issued[0].bytes, &host_public).0, SECOND_HOST_NUMBER);
+}
+
+#[test]
+fn host_functions_refuse_what_is_not_theirs() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    let host = nodes[HOST].device();
+    let stranger = KeyReference::new(&vec![u8::MAX; first_suite().lengths().hash]).unwrap();
+    let short = &host.as_bytes()[1..];
+    nodes[HOST].event_kinds();
+    for member in [host.as_bytes(), stranger.as_bytes(), short] {
+        assert_eq!(nodes[HOST].core.suspend_member(LATER, member), Err(Status::InvalidArgument));
+        assert_eq!(nodes[HOST].core.cancel_suspension(LATER, member), Err(Status::InvalidArgument));
+    }
+    assert!(nodes[HOST].event_kinds().is_empty());
+    // A group member is not the host.
+    let first = nodes[FIRST].device();
+    assert_eq!(nodes[SECOND].core.suspend_member(LATER, first.as_bytes()), Err(Status::NotHost));
+    assert_eq!(nodes[SECOND].core.cancel_suspension(LATER, first.as_bytes()), Err(Status::NotHost));
+    assert_eq!(nodes[SECOND].core.certify_group_state(LATER), Err(Status::NotHost));
+
+    // Before its first session, a core takes no host function; after wiping, none.
+    let mut memory = Memory::new(&host_config(), 0);
+    let (mut core, _) = keyed_core(&mut memory, host_config());
+    assert_eq!(core.certify_group_state(LATER), Err(Status::WrongState));
+    core.wipe().unwrap();
+    assert_eq!(core.certify_group_state(LATER), Err(Status::WrongState));
+}
+
+#[test]
+fn a_host_without_the_whole_group_state_issues_no_certificate() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, test_config());
+    assert_eq!(nodes[HOST].core.state().role, Role::Host);
+    assert_eq!(nodes[HOST].core.certify_group_state(LATER), Err(Status::Capacity));
+    assert!(poll_record(&mut nodes[HOST].core).is_none());
+}
+
+#[test]
+fn the_largest_host_number_certifies_nothing_more() {
+    let mut memory = Memory::new(&host_config(), 0);
+    let (mut core, public) = keyed_core(&mut memory, host_config());
+    let group = group_with_host(&public);
+    let mut records = group.host_records();
+    let private = device_private(&core);
+    records.push((
+        RecordKind::GroupStateCertificate,
+        issued_record(&group, &CertificateFields::of(&group, u32::MAX), &private),
+    ));
+    for (kind, bytes) in records {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    confirm_records(&mut core);
+    assert_eq!(core.state().host_number, u32::MAX);
+    event_kinds_of(&mut core);
+    assert_eq!(core.certify_group_state(LATER), Err(Status::NumberExhausted));
+    let member = group.key_reference(&group.lines[usize::from(FIRST_LINE)].member_key);
+    assert_eq!(core.suspend_member(LATER, &member), Err(Status::NumberExhausted));
+    assert!(event_kinds_of(&mut core).is_empty());
+    assert!(poll_record(&mut core).is_none());
+    assert_eq!(core.state().host_number, u32::MAX);
+}
+
+#[test]
+fn after_a_restart_the_host_certifies_above_the_number_it_wrote() {
+    let config = host_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut core = memory.core(config);
+    let suite = u32::from(first_suite().value());
+    core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
+    assert!(core.generate_device_key(suite).is_err(), "the seed of the startup is stored first");
+    store_next(&mut core);
+    core.generate_device_key(suite).unwrap();
+    let key = store_next(&mut core);
+    let public = core.device_public_key().unwrap().to_vec();
+    let group = group_with_host(&public);
+    for (kind, bytes) in group.host_records() {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    let written = records_with(&mut core, Status::Ok);
+    let of_kind = |kind| written.iter().find(|polled: &&Polled| polled.kind == kind).unwrap().bytes.clone();
+    let (seed, issued) = (of_kind(RecordKind::BootCountAndSeed), of_kind(RecordKind::GroupStateCertificate));
+    core.certify_group_state(LATER).unwrap();
+    let second = records_with(&mut core, Status::Ok);
+    assert_eq!(read_issued(&group, &second[0].bytes, &public).0, SECOND_HOST_NUMBER);
+
+    // A restart that finds the record of the first certificate, as if the second was lost on the
+    // way: the next one is above the first, and never the second again with other sets.
+    let config = host_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut core = memory.core(config);
+    load(&mut core, RecordKind::BootCountAndSeed, &seed, SESSION_LOAD_PART).unwrap();
+    load(&mut core, RecordKind::DeviceKey, &key.bytes, SESSION_LOAD_PART).unwrap();
+    for (kind, bytes) in group.host_records() {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    load(&mut core, RecordKind::GroupStateCertificate, &issued, SESSION_LOAD_PART).unwrap();
+    core.start_session(START).unwrap();
+    assert_eq!(core.state().host_number, FIRST_HOST_NUMBER);
+    confirm_records(&mut core);
+    core.certify_group_state(LATER).unwrap();
+    let after = records_with(&mut core, Status::Ok);
+    assert_eq!(read_issued(&group, &after[0].bytes, &public).0, SECOND_HOST_NUMBER);
+}
+
+#[test]
+fn an_external_device_key_is_asked_to_sign_the_certificate() {
+    let config =
+        config_with(Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() }, KeyLocation::External);
+    let mut memory = Memory::new(&config, 0);
+    let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
+    let mut core = external_core(&mut memory, config, &public);
+    let group = group_with_host(&public);
+    for (kind, bytes) in group.host_records() {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    confirm_records(&mut core);
+    // The own announcement is asked first, then the certificate.
+    let announcement = core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(announcement.message_kind, MessageKind::SessionAnnouncement);
+    let (id, content) = (announcement.request_id, announcement.signed_content.to_vec());
+    core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+    let request = core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::GroupStateCertificate);
+    assert_eq!(request.purpose, super::certify::PURPOSE_CERTIFICATE);
+    let (id, content) = (request.request_id, request.signed_content.to_vec());
+    assert!(poll_record(&mut core).is_none(), "nothing is written before it is signed");
+    let other = sign(group.suite, &private, b"other content");
+    assert_eq!(core.supply_signature(id, &other), Err(Status::InvalidArgument));
+    assert_eq!(core.last_error().unwrap().rule, Rule::Signature);
+    assert_eq!(core.cancel_signature_request(id.wrapping_add(1)), Err(Status::InvalidArgument));
+    core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+    let written = records_with(&mut core, Status::Ok);
+    assert_eq!(read_issued(&group, &written[0].bytes, &public), (FIRST_HOST_NUMBER, vec![], vec![], true));
+
+    // A request superseded by another certificate is closed; a cancelled one issues nothing.
+    core.certify_group_state(LATER).unwrap();
+    let first_request = core.poll_signature_request().unwrap().unwrap().request_id;
+    core.certify_group_state(LATER).unwrap();
+    let second_request = core.poll_signature_request().unwrap().unwrap();
+    let (second_id, second_content) = (second_request.request_id, second_request.signed_content.to_vec());
+    assert_ne!(first_request, second_id);
+    let signature = sign(group.suite, &private, &second_content);
+    assert_eq!(core.supply_signature(first_request, &signature), Err(Status::InvalidArgument));
+    assert_eq!(core.cancel_signature_request(second_id), Ok(()));
+    assert!(poll_record(&mut core).is_none());
+    assert_eq!(core.state().host_number, FIRST_HOST_NUMBER, "the certificate issued before stays");
+    assert_eq!(core.supply_signature(second_id, &signature), Err(Status::InvalidArgument));
+}
+
+#[test]
+fn a_certificate_written_from_bitmaps_is_the_one_written_from_its_sets() {
+    let line_count = MAX_MEMBERS;
+    let bitmap_bytes = bitmap_length(line_count);
+    let host = line_count.checked_sub(1).unwrap();
+    // Sets that take each form: a few lines apart, one run, every other line.
+    let few: Vec<u16> = vec![FIRST_LINE, LINES_APART, LINES_APART.checked_mul(LINES_APART).unwrap()];
+    let run: Vec<u16> = (LINES_APART..LINES_APART.checked_mul(LINES_APART).unwrap()).collect();
+    let every_other: Vec<u16> = (0..host).step_by(usize::from(LINES_APART)).collect();
+    let group = TestGroup::new(first_suite(), &[vec![0; first_suite().lengths().device_key]], 0);
+    for (suspended, revoked) in [(&few, &run), (&run, &every_other), (&every_other, &few)] {
+        let bitmap = |indexes: &[u16]| {
+            let mut bitmap = vec![0; bitmap_bytes];
+            for index in indexes {
+                host::set_bit(&mut bitmap, *index, true).unwrap();
+            }
+            bitmap
+        };
+        let (suspended_set, revoked_set) = (line_set_bytes(suspended, line_count), line_set_bytes(revoked, line_count));
+        let certificate = GroupStateCertificate {
+            minor_version: OWN_MINOR_VERSION,
+            cipher_suite: group.suite,
+            group: group.group(),
+            group_state_number: group.group_state_number,
+            host,
+            host_number: FIRST_HOST_NUMBER,
+            suspended: LineSet::read(&mut Reader::new(&suspended_set)).unwrap(),
+            revoked: LineSet::read(&mut Reader::new(&revoked_set)).unwrap(),
+            tail: &[],
+            host_signature: &[],
+        };
+        let mut expected = Bytes::default();
+        certificate.write_to_be_signed(&mut expected).unwrap();
+        let mut written = Bytes::default();
+        certificate
+            .write_to_be_signed_with_bitmaps(&mut written, &bitmap(suspended), &bitmap(revoked), line_count)
+            .unwrap();
+        assert_eq!(written.0, expected.0);
+        // The host is in neither set.
+        let mut with_host = bitmap(suspended);
+        host::set_bit(&mut with_host, host, true).unwrap();
+        assert!(
+            certificate
+                .write_to_be_signed_with_bitmaps(&mut Bytes::default(), &with_host, &bitmap(revoked), line_count)
+                .is_err()
+        );
+        assert!(
+            certificate
+                .write_to_be_signed_with_bitmaps(&mut Bytes::default(), &bitmap(suspended), &with_host, line_count)
+                .is_err()
+        );
+    }
+}
+
+/// The bytes of the line set of `indexes` in a group state of `line_count` lines.
+fn line_set_bytes(indexes: &[u16], line_count: u16) -> Vec<u8> {
+    let mut bytes = Bytes::default();
+    encode_line_set(&mut bytes, indexes, line_count).unwrap();
+    bytes.0
+}
+
+/// Lines apart enough that a list of them forms no run.
+const LINES_APART: u16 = 3;
+
+// ---------------------------------------------------------------------------------------------
+// Helpers.
+
+/// A transfer length and protocol of these tests.
+const TEST_TRANSFER_LENGTH: u32 = 4;
+const TEST_PROTOCOL: u16 = 1;
+
+/// The test group of three lines with `public` on the host's line.
+fn group_with_host(public: &[u8]) -> TestGroup {
+    let suite = first_suite();
+    let members: Vec<Vec<u8>> = (0..DEVICES)
+        .map(|line| {
+            if line == usize::from(HOST_LINE) {
+                public.to_vec()
+            } else {
+                vec![u8::try_from(line).unwrap().wrapping_add(1); suite.lengths().device_key]
+            }
+        })
+        .collect();
+    TestGroup::new(suite, &members, HOST_LINE)
+}
+
+/// Signs `content` with the device key `private`.
+fn sign(suite: CipherSuite, private: &[u8], content: &[u8]) -> Vec<u8> {
+    let crypto = suite_crypto(suite).unwrap();
+    let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
+    let mut signature = vec![0; suite.lengths().device_signature];
+    crypto.sign(Signer::Device, private, &[content], &randomness, &mut signature).unwrap();
+    signature
+}
+
+/// The kinds of the events `core` reported.
+fn event_kinds_of(core: &mut Core<'_>) -> Vec<u32> {
+    super::unit_session_support::event_kinds(core)
+}

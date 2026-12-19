@@ -1,0 +1,27 @@
+{
+ "source": "RFC 6979, Deterministic Usage of DSA and ECDSA",
+ "url": "https://www.rfc-editor.org/rfc/rfc6979.txt",
+ "sha256": "456e8f17558fdbd206f968b96fc6f1b4a71ea331ab30ad17f711ab3adaa7d701",
+ "cases": [
+  {
+   "section": "A.2.5",
+   "curve": "P-256",
+   "hash": "SHA-256",
+   "private_key": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+   "public_key": "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+   "message": "73616d706c65",
+   "k": "a6e3c57dd01abe90086538398355dd4c3b17aa873382b0f24d6129493d8aad60",
+   "signature": "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"
+  },
+  {
+   "section": "A.2.5",
+   "curve": "P-256",
+   "hash": "SHA-256",
+   "private_key": "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721",
+   "public_key": "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299",
+   "message": "74657374",
+   "k": "d16b6ae827f17175e040871a1c7ec3500192c4c92677336ec2537acaee0008e0",
+   "signature": "f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083"
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "source": "SM2 Digital Signature Algorithm, draft-shen-sm2-ecdsa-02 (the examples of GB/T 32918.2-2016)",
+ "url": "https://www.ietf.org/archive/id/draft-shen-sm2-ecdsa-02.txt",
+ "sha256": "f46cbfd74c572e33d3aa73a23777c05ccc2c32f93cc47e8a5875c8e67b2854a7",
+ "cases": [
+  {
+   "section": "A.2",
+   "identifier": "414c494345313233405941484f4f2e434f4d",
+   "message": "6d65737361676520646967657374",
+   "p": "8542d69e4c044f18e8b92435bf6ff7de457283915c45517d722edb8b08f1dfc3",
+   "a": "787968b4fa32c3fd2417842e73bbfeff2f3c848b6831d7e0ec65228b3937e498",
+   "b": "63e4c6d3b23b0c849cf84241484bfe48f61d59a5b16ba06e6e12d1da27c5249a",
+   "generator_x": "421debd61b62eab6746434ebc3cc315e32220b3badd50bdc4c4e6c147fedd43d",
+   "generator_y": "0680512bcbb42c07d47349d2153b70c4e5d7fdfcbfa36ea1a85841b9e46e09a2",
+   "order": "8542d69e4c044f18e8b92435bf6ff7dd297720630485628d5ae74ee7c32e79b7",
+   "private_key": "128b2fa8bd433c6c068c8d803dff79792a519a55171b1b650c23661d15897263",
+   "public_x": "0ae4c7798aa0f119471bee11825be46202bb79e2a5844495e97c04ff4df2548a",
+   "public_y": "7c0240f88f1cd4e16352a73c17b7f16f07353e53a176d684a9fe0c6bb798e857",
+   "z": "f4a38489e32b45b6f876e3ac2168ca392362dc8f23459c1d1146fc3dbfb7bc9a",
+   "digest": "b524f552cd82b8b028476e005c377fb19a87e6fc682d48bb5d42e3d9b9effe76",
+   "nonce": "6cb28d99385c175c94f94e934817663fc176d925dd72b727260dbaae1fb2f96f",
+   "r": "40f1ec59f793d9f49e09dcef49130d4194f79fb1eed2caa55bacdb49c4e755d1",
+   "s": "6fc6dac32c5d5cf10c77dfb20f7c2eb667a457872fb09ec56327a67ec7deebe7"
+  }
+ ]
+}

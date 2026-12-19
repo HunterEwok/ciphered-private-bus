@@ -1,0 +1,224 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Tests for check_test_layout.py: a layout it accepts, and one it rejects for each rule and for
+each form of the CodeQL configuration it refuses.
+
+Run: python3 -m unittest discover -s .github/scripts -p 'test_check_test_layout.py'
+"""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import check_test_layout as t
+
+CONFIG = """# A comment.
+
+name: test
+
+paths-ignore:
+  - crates/**/tests.rs
+  - "crates/**/unit_*.rs"
+  - crates/**/*_tests.rs
+"""
+
+LIB = """//! A crate.
+//!
+//! In a doc comment, `#[cfg(test)] mod inline { }` is text, not code.
+
+mod codec;
+pub(crate) mod device;
+
+/// A string that looks like a declaration.
+const TEXT: &str = "#[cfg(test)] mod inline { }";
+const RAW: &str = r#"mod hidden_unit; include!("unit_codec.rs")"#;
+const QUOTE: char = '"';
+
+#[cfg(kani)]
+mod proofs {
+    fn proof() {}
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(all(test, feature = "host"))]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod core_tests;
+"""
+
+CODEC = """pub fn read() {}
+
+#[cfg(test)] mod unit_limits;
+#[cfg(test)]
+mod tests;
+"""
+
+DEVICE = """pub fn run() {}
+
+#[cfg(test)]
+mod unit_device;
+"""
+
+TEST_FILE = """use super::*;
+
+#[cfg(feature = "published")]
+mod published {
+    #[test]
+    fn reads() {}
+}
+"""
+
+
+def clean_tree(root: Path) -> None:
+    """A repository that keeps every rule."""
+    write(root / t.CONFIG, CONFIG)
+    src = root / "crates" / "core" / "src"
+    write(src / "lib.rs", LIB)
+    write(src / "codec.rs", CODEC)
+    write(src / "codec" / "unit_limits.rs", TEST_FILE)
+    write(src / "codec" / "tests.rs", TEST_FILE)
+    write(src / "device" / "mod.rs", DEVICE)
+    write(src / "device" / "unit_device.rs", TEST_FILE)
+    write(src / "tests.rs", TEST_FILE)
+    write(src / "core_tests.rs", TEST_FILE)
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class LayoutTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        clean_tree(self.root)
+        self.src = self.root / "crates" / "core" / "src"
+
+    def tearDown(self) -> None:
+        self.folder.cleanup()
+
+    def errors(self) -> list[str]:
+        return t.check(self.root)
+
+    def assert_one_error(self, *parts: str) -> None:
+        errors = self.errors()
+        self.assertEqual(len(errors), 1, errors)
+        for part in parts:
+            self.assertIn(part, errors[0])
+
+    def test_a_clean_layout_passes(self) -> None:
+        self.assertEqual(self.errors(), [])
+        self.assertEqual(t.main([str(self.root)]), 0)
+
+    def test_a_repository_without_crates_passes(self) -> None:
+        for path in sorted(self.src.rglob("*.rs"), reverse=True):
+            path.unlink()
+        self.assertEqual(self.errors(), [])
+
+    def test_a_test_module_with_a_body_fails(self) -> None:
+        write(self.src / "codec.rs", CODEC + "\n#[cfg(test)]\nmod checks {\n    #[test]\n    fn reads() {}\n}\n")
+        self.assert_one_error("crates/core/src/codec.rs:", "inline:", "checks")
+        self.assertEqual(t.main([str(self.root)]), 1)
+
+    def test_a_test_module_with_a_body_after_other_attributes_fails(self) -> None:
+        declaration = '#[cfg(test)] #[allow(dead_code, reason = "x")] mod checks { }\n'
+        write(self.src / "device" / "mod.rs", DEVICE + declaration)
+        self.assert_one_error("crates/core/src/device/mod.rs:", "inline:", "checks")
+
+    def test_a_test_module_with_a_body_under_all_test_fails(self) -> None:
+        write(self.src / "device" / "mod.rs", DEVICE + '#[cfg(all(feature = "x", test))]\nmod checks {}\n')
+        self.assert_one_error("inline:", "checks")
+
+    def test_a_test_file_included_without_cfg_test_fails(self) -> None:
+        write(self.src / "codec.rs", CODEC.replace("#[cfg(test)] mod unit_limits;", "mod unit_limits;"))
+        self.assert_one_error("crates/core/src/codec.rs:", "hidden:", "crates/core/src/codec/unit_limits.rs")
+
+    def test_a_test_file_included_under_another_cfg_fails(self) -> None:
+        declaration = "#[cfg(any(test, kani))] mod unit_limits;"
+        write(self.src / "codec.rs", CODEC.replace("#[cfg(test)] mod unit_limits;", declaration))
+        self.assert_one_error("hidden:", "unit_limits")
+
+    def test_a_test_file_named_by_a_path_attribute_fails(self) -> None:
+        write(self.src / "device" / "mod.rs", DEVICE + '#[path = "unit_device.rs"]\nmod device_code;\n')
+        self.assert_one_error("hidden:", "crates/core/src/device/unit_device.rs")
+
+    def test_a_test_file_read_with_include_fails(self) -> None:
+        write(self.src / "device" / "mod.rs", DEVICE + 'include!("unit_device.rs");\n')
+        self.assert_one_error("hidden:", "include!")
+
+    def test_a_test_module_in_a_file_no_pattern_matches_fails(self) -> None:
+        write(self.src / "codec.rs", CODEC + "#[cfg(test)]\nmod checks;\n")
+        write(self.src / "codec" / "checks.rs", TEST_FILE)
+        self.assert_one_error("crates/core/src/codec.rs:", "unmatched:", "crates/core/src/codec/checks.rs")
+
+    def test_a_test_module_in_a_folder_of_its_own_fails(self) -> None:
+        write(self.src / "codec.rs", CODEC + "#[cfg(test)]\nmod checks;\n")
+        write(self.src / "codec" / "checks" / "mod.rs", TEST_FILE)
+        self.assert_one_error("unmatched:", "crates/core/src/codec/checks/mod.rs")
+
+    def test_a_test_module_without_a_file_fails(self) -> None:
+        write(self.src / "codec.rs", CODEC + "#[cfg(test)]\nmod checks;\n")
+        self.assert_one_error("unmatched:", "no file", "checks")
+
+    def test_a_missing_configuration_fails(self) -> None:
+        (self.root / t.CONFIG).unlink()
+        self.assert_one_error(str(t.CONFIG))
+
+
+class ConfigTest(unittest.TestCase):
+    def test_the_patterns_are_read_without_quotes(self) -> None:
+        self.assertEqual(
+            t.read_patterns(CONFIG),
+            ["crates/**/tests.rs", "crates/**/unit_*.rs", "crates/**/*_tests.rs"],
+        )
+
+    def test_a_setting_that_leaves_out_other_code_is_refused(self) -> None:
+        for extra in ("query-filters:\n  - exclude:\n      id: rust/x\n", "paths:\n  - crates\n", "packs:\n  - a/b\n"):
+            with self.subTest(extra=extra), self.assertRaises(t.ConfigError):
+                t.read_patterns(CONFIG + extra)
+
+    def test_a_pattern_not_of_rust_files_in_the_crates_is_refused(self) -> None:
+        for pattern in ("docs/**/tests.rs", "crates/**", "crates/../docs/a.rs", "**/tests.rs"):
+            with self.subTest(pattern=pattern), self.assertRaises(t.ConfigError):
+                t.read_patterns(f"paths-ignore:\n  - {pattern}\n")
+
+    def test_a_configuration_without_a_block_list_is_refused(self) -> None:
+        for text in ("name: test\n", "paths-ignore: [crates/**/tests.rs]\n", "paths-ignore:\nname: x\n"):
+            with self.subTest(text=text), self.assertRaises(t.ConfigError):
+                t.read_patterns(text)
+
+    def test_the_repository_configuration_is_read(self) -> None:
+        patterns = t.read_patterns((t.REPO_ROOT / t.CONFIG).read_text(encoding="utf-8"))
+        self.assertTrue(patterns)
+
+
+class PatternTest(unittest.TestCase):
+    def test_two_stars_match_folders_and_one_star_part_of_a_name(self) -> None:
+        tests = t.pattern_regex("crates/**/tests.rs")
+        units = t.pattern_regex("crates/**/unit_*.rs")
+        for path in ("crates/tests.rs", "crates/a/tests.rs", "crates/a/b/c/tests.rs"):
+            with self.subTest(path=path):
+                self.assertTrue(tests.match(path))
+        for path in ("crates/a/mytests.rs", "crates/a/tests.rs.bak", "docs/a/tests.rs"):
+            with self.subTest(path=path):
+                self.assertFalse(tests.match(path))
+        self.assertTrue(units.match("crates/a/src/unit_sources_0x0002.rs"))
+        self.assertFalse(units.match("crates/a/src/unit_dir/lib.rs"))
+
+    def test_only_cfg_test_and_all_with_test_count_as_test_only(self) -> None:
+        for attribute in ("cfg(test)", "cfg( test )", 'cfg(all(test, feature = "a"))', "cfg(all(not(kani), test))"):
+            with self.subTest(attribute=attribute):
+                self.assertTrue(t.is_test_only(attribute))
+        for attribute in ("cfg(any(test, kani))", "cfg(not(test))", "cfg(testing)", "cfg(all(not(test)))", "test"):
+            with self.subTest(attribute=attribute):
+                self.assertFalse(t.is_test_only(attribute))
+
+
+if __name__ == "__main__":
+    unittest.main()

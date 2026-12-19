@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Checks that the unit tests of the Rust crates live in their own files, the files that code
+scanning leaves out, and that no other code lives there.
+
+The file name patterns are those of paths-ignore in .github/codeql/codeql-config.yml; each one
+lies under crates/ and names .rs files, and the configuration has no other setting that leaves
+code out. Every .rs file under crates/ then keeps three rules:
+
+- inline: a module under cfg(test) has no body; it is declared as `#[cfg(test)] mod name;`.
+- hidden: a file that matches a pattern is a module only under cfg(test), and no file includes
+  it with include!, so that code that is built into the library cannot leave the scanning by
+  its file name.
+- unmatched: a module declared under cfg(test) is a file that matches a pattern.
+
+A module counts as being under cfg(test) when one of its attributes is cfg(test) or
+cfg(all(test, ...)). The modules that a test file declares are test code too: the rules inline
+and unmatched do not apply inside a test file, the rule hidden does.
+
+Run: python3 .github/scripts/check_test_layout.py [ROOT]
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CONFIG = Path(".github") / "codeql" / "codeql-config.yml"
+CRATES = "crates"
+PATTERN_KEY = "paths-ignore"
+# The settings the configuration may hold: its name and the file patterns left out. Any other
+# setting (query filters, paths, packs) needs its own decision and a change of this check.
+ALLOWED_KEYS = {"name", PATTERN_KEY}
+# Files whose modules lie beside them rather than in a folder of their own name.
+DIRECTORY_OWNERS = {"lib.rs", "main.rs", "mod.rs", "build.rs"}
+CRATE_ROOT_FOLDERS = {"bin", "tests", "benches", "examples"}
+SKIPPED_FOLDERS = {"target"}
+
+TOP_KEY_RE = re.compile(r"^(?P<key>[A-Za-z][A-Za-z0-9_-]*):\s*(?P<value>.*)$")
+LIST_ITEM_RE = re.compile(r"^\s+-\s+(?P<item>\S.*)$")
+
+# Comments and literals, removed before the code is read, so that text inside them is not
+# taken for a declaration. Order matters: a comment opener inside a string is part of it.
+LEXEME_RE = re.compile(
+    r"""
+      (?P<block>/\*.*?\*/)
+    | (?P<line>//[^\n]*)
+    | (?P<raw>b?r(?P<hashes>\#*)".*?"(?P=hashes))
+    | (?P<string>b?"(?:\\.|[^"\\])*")
+    | (?P<char>b?'(?:\\.|[^'\\\n])')
+    """,
+    re.DOTALL | re.VERBOSE,
+)
+MOD_RE = re.compile(r"(?<![\w#])(?P<visibility>pub(?:\s*\([^)]*\))?\s+)?mod\s+(?:r\#)?(?P<name>\w+)\s*(?P<end>[;{])")
+INCLUDE_RE = re.compile(r"(?<![\w#])include\s*!\s*\(")
+STRING_VALUE_RE = re.compile(r'"((?:\\.|[^"\\])*)"')
+PATH_ATTRIBUTE_RE = re.compile(r'^path\s*=\s*"((?:\\.|[^"\\])*)"$')
+
+
+class ConfigError(Exception):
+    """The CodeQL configuration is not in the form this check reads."""
+
+
+@dataclass
+class Module:
+    """A `mod` declaration in a source file."""
+
+    name: str
+    line: int
+    start: int
+    has_body: bool
+    test_only: bool
+    path_attribute: str | None
+    body_end: int
+
+
+def read_patterns(text: str) -> list[str]:
+    """The patterns of paths-ignore in the CodeQL configuration, checked for their form."""
+    patterns: list[str] = []
+    key = None
+    for number, raw in enumerate(text.splitlines(), start=1):
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        top = TOP_KEY_RE.match(raw)
+        if top:
+            key = top["key"]
+            if key not in ALLOWED_KEYS:
+                raise ConfigError(f"line {number}: the setting {key} is not one this check allows")
+            if key == PATTERN_KEY and top["value"].strip():
+                raise ConfigError(f"line {number}: {PATTERN_KEY} is not written as a block list")
+            continue
+        item = LIST_ITEM_RE.match(raw)
+        if not item or key != PATTERN_KEY:
+            raise ConfigError(f"line {number}: not a pattern of {PATTERN_KEY}")
+        pattern = item["item"].strip().strip("\"'")
+        if not pattern.startswith(CRATES + "/") or not pattern.endswith(".rs") or ".." in pattern:
+            raise ConfigError(f"line {number}: the pattern {pattern} does not name .rs files under {CRATES}/")
+        patterns.append(pattern)
+    if not patterns:
+        raise ConfigError(f"no pattern in {PATTERN_KEY}")
+    return patterns
+
+
+def pattern_regex(pattern: str) -> re.Pattern[str]:
+    """A pattern of paths-ignore as a regular expression: `**` is any number of folders, `*` any
+    text inside one name."""
+    parts = []
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            parts.append("(?:[^/]+/)*")
+            index += len("**/")
+        elif pattern.startswith("**", index):
+            parts.append(".*")
+            index += len("**")
+        elif pattern[index] == "*":
+            parts.append("[^/]*")
+            index += 1
+        else:
+            parts.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile("".join(parts) + r"\Z")
+
+
+def blank_out(text: str) -> str:
+    """The text with comments and literals turned into spaces, keeping every offset and line."""
+
+    def spaces(match: re.Match[str]) -> str:
+        return re.sub(r"[^\n]", " ", match.group(0))
+
+    return LEXEME_RE.sub(spaces, text)
+
+
+def closing(code: str, start: int, opening: str, close: str) -> int:
+    """The offset just after the bracket that closes the one at `start`, or -1."""
+    depth = 0
+    for index in range(start, len(code)):
+        if code[index] == opening:
+            depth += 1
+        elif code[index] == close:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return -1
+
+
+def attributes_before(code: str, text: str, start: int) -> list[str]:
+    """The outer attributes written before the item that starts at `start`, as their text
+    between `#[` and `]`, nearest last."""
+    found = []
+    index = start
+    while True:
+        index -= 1
+        while index >= 0 and code[index].isspace():
+            index -= 1
+        if index < 0 or code[index] != "]":
+            break
+        depth = 0
+        while index >= 0:
+            if code[index] == "]":
+                depth += 1
+            elif code[index] == "[":
+                depth -= 1
+                if depth == 0:
+                    break
+            index -= 1
+        if index < 1 or code[index - 1] != "#":
+            break
+        found.append(text[index + 1 : closing(code, index, "[", "]") - 1])
+        index -= 1
+    found.reverse()
+    return found
+
+
+def top_level_arguments(text: str) -> list[str]:
+    """The comma-separated arguments of a cfg predicate list, split at depth zero."""
+    arguments, depth, current = [], 0, []
+    for char in text:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "," and depth == 0:
+            arguments.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    arguments.append("".join(current))
+    return [argument.strip() for argument in arguments if argument.strip()]
+
+
+def is_test_only(attribute: str) -> bool:
+    """Whether the attribute is cfg(test) or cfg(all(test, ...))."""
+    compact = re.sub(r"\s+", "", attribute)
+    if not (compact.startswith("cfg(") and compact.endswith(")")):
+        return False
+    predicate = compact[len("cfg(") : -1]
+    if predicate == "test":
+        return True
+    if predicate.startswith("all(") and predicate.endswith(")"):
+        return "test" in top_level_arguments(predicate[len("all(") : -1])
+    return False
+
+
+def path_attribute(attributes: list[str]) -> str | None:
+    for attribute in attributes:
+        match = PATH_ATTRIBUTE_RE.match(attribute.strip())
+        if match:
+            return match.group(1)
+    return None
+
+
+def modules_of(text: str) -> list[Module]:
+    """Every `mod` declaration of a source file."""
+    code = blank_out(text)
+    modules = []
+    for match in MOD_RE.finditer(code):
+        start = match.start()
+        attributes = attributes_before(code, text, start)
+        has_body = match["end"] == "{"
+        body_end = closing(code, match.end() - 1, "{", "}") if has_body else match.end()
+        modules.append(
+            Module(
+                name=match["name"],
+                line=code.count("\n", 0, start) + 1,
+                start=start,
+                has_body=has_body,
+                test_only=any(is_test_only(attribute) for attribute in attributes),
+                path_attribute=path_attribute(attributes),
+                body_end=body_end,
+            )
+        )
+    return modules
+
+
+def includes_of(text: str) -> list[tuple[int, str]]:
+    """The literal file names that include! reads, with their lines."""
+    code = blank_out(text)
+    found = []
+    for match in INCLUDE_RE.finditer(code):
+        end = closing(code, match.end() - 1, "(", ")")
+        value = STRING_VALUE_RE.search(text, match.end(), end if end > 0 else len(text))
+        if value:
+            found.append((code.count("\n", 0, match.start()) + 1, value.group(1)))
+    return found
+
+
+def module_folder(source: Path) -> Path:
+    """The folder that holds the files of the modules that `source` declares."""
+    if source.name in DIRECTORY_OWNERS or source.parent.name in CRATE_ROOT_FOLDERS:
+        return source.parent
+    return source.parent / source.stem
+
+
+def resolve(source: Path, module: Module, enclosing: list[str]) -> Path | None:
+    """The file of a module declared without a body, if it exists."""
+    if module.path_attribute is not None:
+        base = source.parent if not enclosing else module_folder(source).joinpath(*enclosing)
+        candidate = base / module.path_attribute
+        return candidate if candidate.is_file() else None
+    folder = module_folder(source).joinpath(*enclosing)
+    for candidate in (folder / f"{module.name}.rs", folder / module.name / "mod.rs"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def source_files(root: Path) -> list[Path]:
+    crates = root / CRATES
+    if not crates.is_dir():
+        return []
+    return sorted(
+        path
+        for path in crates.rglob("*.rs")
+        if path.is_file() and not SKIPPED_FOLDERS.intersection(path.relative_to(crates).parts)
+    )
+
+
+def check(root: Path) -> list[str]:
+    """Every breach of the three rules under `root`, as messages."""
+    try:
+        patterns = [pattern_regex(p) for p in read_patterns((root / CONFIG).read_text(encoding="utf-8"))]
+    except (OSError, ConfigError) as error:
+        return [f"{CONFIG}: {error}"]
+
+    def is_test_file(path: Path) -> bool:
+        relative = path.resolve().relative_to(root.resolve()).as_posix()
+        return any(p.match(relative) for p in patterns)
+
+    errors = []
+    for source in source_files(root):
+        relative = source.relative_to(root).as_posix()
+        text = source.read_text(encoding="utf-8")
+        in_test_file = is_test_file(source)
+        modules = modules_of(text)
+        for module in modules:
+            enclosing = [
+                outer.name for outer in modules if outer.has_body and outer.start < module.start < outer.body_end
+            ]
+            if module.has_body:
+                if module.test_only and not in_test_file:
+                    errors.append(
+                        f"{relative}:{module.line}: inline: the test module {module.name} has a body; "
+                        f"move it into a test file and declare it as `#[cfg(test)] mod {module.name};`"
+                    )
+                continue
+            target = resolve(source, module, enclosing)
+            if target is None:
+                if module.test_only and not in_test_file:
+                    errors.append(f"{relative}:{module.line}: unmatched: no file for the test module {module.name}")
+                continue
+            target_relative = target.resolve().relative_to(root.resolve()).as_posix()
+            if is_test_file(target) and not module.test_only:
+                errors.append(
+                    f"{relative}:{module.line}: hidden: {target_relative} is left out of code scanning "
+                    f"but the module {module.name} is not under cfg(test)"
+                )
+            if module.test_only and not in_test_file and not is_test_file(target):
+                errors.append(
+                    f"{relative}:{module.line}: unmatched: the test module {module.name} is in "
+                    f"{target_relative}, which no pattern of {CONFIG} matches"
+                )
+        for line, name in includes_of(text):
+            target = source.parent / name
+            if target.is_file() and is_test_file(target):
+                errors.append(
+                    f"{relative}:{line}: hidden: include! reads "
+                    f"{target.resolve().relative_to(root.resolve()).as_posix()}, which is left out of code scanning"
+                )
+    return errors
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("root", nargs="?", type=Path, default=REPO_ROOT, help="the repository to check")
+    args = parser.parse_args(argv)
+    errors = check(args.root)
+    if errors:
+        print("Test layout check failed:")
+        for e in errors:
+            print(f"  - {e}")
+        return 1
+    print("Test layout check passed.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

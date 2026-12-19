@@ -67,7 +67,10 @@ pub fn build_features() -> u32 {
 /// it returned.
 #[must_use]
 pub fn supports(suite: cpb_sys::cpb_cipher_suite) -> (bool, cpb_sys::cpb_status) {
-    let mut lengths = cpb_sys::cpb_suite_lengths::default();
+    let mut lengths = cpb_sys::cpb_suite_lengths {
+        struct_size: u32::try_from(size_of::<cpb_sys::cpb_suite_lengths>()).unwrap_or(u32::MAX),
+        ..Default::default()
+    };
     // SAFETY: the structure is valid for writing during the call; the function keeps nothing.
     let status = unsafe { cpb_sys::cpb_get_suite_lengths(suite, &raw mut lengths) };
     (status == cpb_sys::cpb_status::CPB_STATUS_OK, status)

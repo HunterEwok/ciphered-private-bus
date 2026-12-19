@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_tool_event_kind};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_status, cpb_tool_event_kind};
 
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
@@ -393,10 +393,28 @@ impl World {
             return Ok(call);
         }
         if let (true, Some(suite)) = (empty, start.generate_key) {
-            let call = self.device(position)?.generate_device_key(suite)?;
+            return self.make_device_key(position, suite);
+        }
+        Ok(call)
+    }
+
+    /// Makes the device key with `cpb_core_generate_device_key` and answers the outputs. The first
+    /// random value of a startup waits for the record of the random seed (api.md 2.5): a call that
+    /// gives `CPB_STATUS_SEED_NOT_STORED` is made once more after the record is answered. Returns the
+    /// last call made.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn make_device_key(&mut self, position: usize, suite: cpb_cipher_suite) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let mut call = self.device(position)?.generate_device_key(suite)?;
+        self.called(participant, call);
+        self.settle(participant)?;
+        if call.status == cpb_status::CPB_STATUS_SEED_NOT_STORED {
+            call = self.device(position)?.generate_device_key(suite)?;
             self.called(participant, call);
             self.settle(participant)?;
-            return Ok(call);
         }
         Ok(call)
     }
@@ -840,12 +858,12 @@ impl World {
                 self.device(position)?.receive(now, &envelope.from_address, &envelope.bytes, WHOLE)?
             }
             Participant::Tool(position) => self.tool(position)?.receive(&envelope.from_address, &envelope.bytes)?,
-            Participant::Attacker => return Ok(Call { function: "none", status: cpb_sys::cpb_status::CPB_STATUS_OK }),
+            Participant::Attacker => return Ok(Call { function: "none", status: cpb_status::CPB_STATUS_OK }),
             Participant::Captured(position) => {
                 let mut driver = self.captured_devices.take().ok_or("no driver runs the captured devices")?;
                 let outputs = driver.receive(position, &envelope.from_address, &envelope.bytes);
                 self.captured_devices = Some(driver);
-                let call = Call { function: "captured device", status: cpb_sys::cpb_status::CPB_STATUS_OK };
+                let call = Call { function: "captured device", status: cpb_status::CPB_STATUS_OK };
                 self.log(recipient, Happening::Delivered { id: envelope.id, call });
                 self.take_captured_outputs(position, outputs?);
                 return Ok(call);

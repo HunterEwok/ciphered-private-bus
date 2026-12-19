@@ -35,7 +35,6 @@ fn a_device_without_a_random_seed_makes_no_key() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/seed.rs::a_device_without_a_random_seed_makes_no_key";
     let mut world = World::new(SEED);
     let device = world.add_device("device without a generator", DeviceConfig::new(LIFE_CYCLE_SUITE));
-    let participant = Participant::Device(device);
     let refused = world.prepare_device(
         device,
         Start { entropy: NO_RANDOM_INPUT, generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() },
@@ -65,14 +64,14 @@ fn a_device_without_a_random_seed_makes_no_key() -> Result<(), Failure> {
     let bytes = world.random().bytes(CPB_MIN_ENTROPY_LENGTH as usize);
     let core = world.devices.get_mut(device).ok_or("the device was not added")?;
     let given = core.add_entropy(&bytes)?;
-    let made = core.generate_device_key(LIFE_CYCLE_SUITE)?;
-    world.settle(participant)?;
+    let made = world.make_device_key(device, LIFE_CYCLE_SUITE)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 2.5",
-        expected: "after CPB_MIN_ENTROPY_LENGTH random bytes, cpb_core_add_entropy and \
-                   cpb_core_generate_device_key return CPB_STATUS_OK",
+        expected: "after CPB_MIN_ENTROPY_LENGTH random bytes, cpb_core_add_entropy returns CPB_STATUS_OK and \
+                   cpb_core_generate_device_key, made again once the record of the random seed is confirmed, \
+                   returns CPB_STATUS_OK",
         strength: Strength::Required,
     };
     let observed =

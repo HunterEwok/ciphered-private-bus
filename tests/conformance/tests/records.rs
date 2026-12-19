@@ -125,9 +125,25 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
     let participant = Participant::Device(device);
     let code = world.store_policy.underlying_code;
+    let prepared = world.prepare_device(device, Start::default())?;
+    cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", prepared)?;
+    let first = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(LIFE_CYCLE_SUITE)?;
+    world.settle(participant)?;
+    let seeded = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 2.5",
+        expected: "the first cpb_core_generate_device_key of a startup returns CPB_STATUS_SEED_NOT_STORED until \
+                   the record of the random seed is confirmed",
+        strength: Strength::Required,
+    };
+    let observed = format!("{} returned {:?}", first.function, first.status);
+    check(&world, seeded, &observed, first.status == cpb_status::CPB_STATUS_SEED_NOT_STORED)?;
+    let before = last_error(&mut world, device)?;
     world.store_policy.failure_one_in = 1;
     let mark = world.mark();
-    world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let made = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(LIFE_CYCLE_SUITE)?;
+    world.settle(participant)?;
     let confirmations: Vec<cpb_status> =
         calls_of(&world, participant, mark, "cpb_core_confirm_store").iter().map(|call| call.status).collect();
     let confirmed =
@@ -137,21 +153,25 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
             && record.status == cpb_status::CPB_STATUS_STORAGE_FAILED
             && record.underlying_code == code
     });
-    let (last, _) = last_error(&mut world, device)?;
+    let after = last_error(&mut world, device)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 5.2, 9.2",
-        expected: "cpb_core_confirm_store with CPB_STATUS_STORAGE_FAILED returns CPB_STATUS_OK; the core logs a \
-                   CPB_LOG_WARNING record with CPB_STATUS_STORAGE_FAILED and the code of the platform; \
-                   cpb_core_last_error still gives CPB_STATUS_EMPTY",
+        expected: "with the random seed stored, cpb_core_generate_device_key returns CPB_STATUS_OK; \
+                   cpb_core_confirm_store with CPB_STATUS_STORAGE_FAILED for the record of the device key returns \
+                   CPB_STATUS_OK; the core logs a CPB_LOG_WARNING record with CPB_STATUS_STORAGE_FAILED and the \
+                   code of the platform; cpb_core_last_error gives what it gave before the write",
         strength: Strength::Required,
     };
-    let observed = format!("confirmations {confirmations:?}; warning logged: {warned}; last error {last:?}");
-    check(&world, claim, &observed, confirmed && warned && last == cpb_status::CPB_STATUS_EMPTY)?;
+    let observed = format!(
+        "{} returned {:?}; confirmations {confirmations:?}; warning logged: {warned}; last error before {before:?}, \
+         after {after:?}",
+        made.function, made.status
+    );
+    check(&world, claim, &observed, made.is_ok() && confirmed && warned && after == before)?;
     world.store_policy.failure_one_in = 0;
-    let again = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(LIFE_CYCLE_SUITE)?;
-    world.settle(participant)?;
+    let again = world.make_device_key(device, LIFE_CYCLE_SUITE)?;
     let claim = Claim {
         expected: "the device key whose record failed is dropped: cpb_core_generate_device_key returns \
                    CPB_STATUS_OK again",

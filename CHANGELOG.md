@@ -11,9 +11,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Reference implementation of the core in development: `crates/cpb` reads and writes every
   message and packet of the format, counts toward its limits, and provides the six cipher suites
   (0x0001 to 0x0004 by default, 0x0005 and 0x0006 by Cargo feature) with the key derivation of the
-  format, checked against the vectors of the format and of the sources of each algorithm;
-  `crates/cpb-ffi` exports the first functions of `include/cpb.h`. The crate README states the
-  known timing limitation of the table-based Kuznyechik, SM4 and GOST R 34.11-2012.
+  format, checked against the vectors of the format and of the sources of each algorithm, and
+  runs the life of a core: its memory, the records it stores and reads back with their forms,
+  the boot count and random seed, the device key, the start of a session, events, log records
+  and the wipe. `crates/cpb-ffi` exports the functions of `include/cpb.h` for that life. CI
+  builds both crates for a microcontroller without an operating system, links the library into
+  a C program that walks the life of a core, and runs Miri on the C boundary. The crate README
+  states the known timing limitation of the table-based Kuznyechik, SM4 and
+  GOST R 34.11-2012.
 - Skeletons of two second, independent models in `models/`, in development and proving nothing
   yet: `models/bus-ivy/`, the rules of the bus in Ivy, and `models/keys-proverif/`, the keys and
   messages of the bus in ProVerif, each to be written from the specification. The table of models gains a status
@@ -92,13 +97,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, bootstrapping of a new device with a bootstrapping code, and the sealed exchange of
   the group owner's tool with the host.
-- Reference implementation of the core in `crates/cpb`: reading and writing of every message,
-  packet content and derived input of the message format, with strict parsing that never
-  panics; the counters at the limits of the format; the status codes of the interface. The
-  static library of `include/cpb.h` in `crates/cpb-ffi` with its first functions:
-  `cpb_api_version`, `cpb_build_features`, `cpb_status_class`, `cpb_status_text` and
-  `cpb_get_suite_lengths`. CI builds both crates for a microcontroller without an operating
-  system, links the library into a C program, and runs Miri on the C boundary.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare

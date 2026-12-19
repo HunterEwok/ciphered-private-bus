@@ -195,7 +195,7 @@ document = "format"
 section = "9.2"
 phrase = "`sequence_number` is 0 for the first packet sealed with a key and grows by 1 with each packet sealed with that key; a sender MUST NOT seal two packets with the same key and sequence number."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key", "tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number"]
 
 [[keyword]]
 id = "F-023"

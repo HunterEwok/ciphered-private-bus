@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Sequence numbers and power loss (format 9.2, 15; api.md 5.2): under each key the packets a
+//! device sends are numbered from 0 up by 1; with the power lost at writes the core asked for and
+//! did not see confirmed, after each restart the device sends nothing until its random seed and
+//! boot count are written, and no two different packets go out under one key and number, nor two
+//! sessions under one boot count.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use std::collections::BTreeMap;
+
+use cpb_conformance::group::{Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members};
+use cpb_conformance::observe::{asks_to_store, require_suites, required, suite_lengths, supported_suites};
+use cpb_conformance::states::message_kind;
+use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_simulator::{Envelope, Participant, Start, World};
+use cpb_sys::{cpb_message_kind, cpb_record_kind};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x504F_5745_524C_4F53;
+
+const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
+const SESSION_ANNOUNCEMENT: u8 = 0x08;
+const ANNOUNCEMENT_WITH_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE;
+
+/// Where the key pointer begins in a packet header (format 9.1).
+const KEY_POINTER_OFFSET: usize = 3;
+/// Where the sequence number begins in a packet header.
+const SEQUENCE_NUMBER_OFFSET: usize = 11;
+/// The bytes of a packet header.
+const PACKET_HEADER_LENGTH: usize = 19;
+/// The bytes of a message header (format 3.1).
+const MESSAGE_HEADER_LENGTH: usize = 7;
+/// Where the message kind is in a message header.
+const KIND_OFFSET: usize = 2;
+/// Where `length` is in a message header.
+const LENGTH_OFFSET: usize = 3;
+/// The bytes of `epoch` in a session announcement (format 7.1).
+const EPOCH_LENGTH: usize = 2;
+/// The bytes of `boot_count`.
+const BOOT_COUNT_LENGTH: usize = 4;
+
+/// Rounds of work in the power loss run, each followed by the writes it asked for.
+const POWER_LOSS_ROUNDS: usize = 24;
+/// Data packets in each transfer of the work.
+const TRANSFER_LENGTH: u32 = 2;
+/// The application protocol of the transfers, without a limit of its own.
+const TRANSFER_PROTOCOL: u16 = 13;
+/// The payload of each data packet.
+const PAYLOAD: &[u8] = b"work";
+/// The kinds of work a round does, in turn.
+const KINDS_OF_WORK: usize = 4;
+
+/// Every packet sent in the run, with its key pointer and sequence number, oldest first.
+fn packets(world: &World) -> Vec<(Vec<u8>, u64, Envelope)> {
+    let mut sent: Vec<&Envelope> =
+        world.seen.iter().filter(|envelope| message_kind(&envelope.bytes) == Some(PACKET)).collect();
+    sent.sort_by_key(|envelope| envelope.id);
+    sent.dedup_by_key(|envelope| envelope.id);
+    sent.into_iter()
+        .filter_map(|envelope| {
+            let pointer = envelope.bytes.get(KEY_POINTER_OFFSET..SEQUENCE_NUMBER_OFFSET)?.to_vec();
+            let number = envelope.bytes.get(SEQUENCE_NUMBER_OFFSET..PACKET_HEADER_LENGTH)?;
+            let number = u64::from_be_bytes(number.try_into().ok()?);
+            Some((pointer, number, envelope.clone()))
+        })
+        .collect()
+}
+
+/// The session announcement inside `bytes`: the message itself, or the one an announcement with
+/// line ends with (format 7.5); none for other messages.
+fn session_announcement(bytes: &[u8]) -> Option<&[u8]> {
+    match bytes.get(KIND_OFFSET).copied() {
+        Some(SESSION_ANNOUNCEMENT) => Some(bytes),
+        Some(kind) if kind == u8::try_from(ANNOUNCEMENT_WITH_LINE.0).ok()? => (MESSAGE_HEADER_LENGTH..bytes.len())
+            .find_map(|start| {
+                let inner = bytes.get(start..)?;
+                let length = u32::from_be_bytes(inner.get(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH)?.try_into().ok()?);
+                let whole = usize::try_from(length).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
+                (inner.get(KIND_OFFSET) == Some(&SESSION_ANNOUNCEMENT) && whole == inner.len()).then_some(inner)
+            }),
+        _ => None,
+    }
+}
+
+/// The device, boot count and session public key of every session announced in the run.
+fn announced_sessions(world: &World, hash: usize, signature: usize) -> Vec<(Vec<u8>, u32, Vec<u8>)> {
+    world
+        .seen
+        .iter()
+        .filter_map(|envelope| {
+            let announcement = session_announcement(&envelope.bytes)?;
+            let device_start = MESSAGE_HEADER_LENGTH + EPOCH_LENGTH;
+            let key_start = device_start + hash;
+            let boot_end = announcement.len().checked_sub(signature)?;
+            let boot_start = boot_end.checked_sub(BOOT_COUNT_LENGTH)?;
+            let device = announcement.get(device_start..key_start)?.to_vec();
+            let session_key = announcement.get(key_start..boot_start)?.to_vec();
+            let boot_count = u32::from_be_bytes(announcement.get(boot_start..boot_end)?.try_into().ok()?);
+            Some((device, boot_count, session_key))
+        })
+        .collect()
+}
+
+/// Key pointers under which the sequence numbers, in the order the packets were sent, are not
+/// 0, 1, 2 and so on.
+fn misnumbered_keys(world: &World) -> Vec<String> {
+    let mut next: BTreeMap<Vec<u8>, u64> = BTreeMap::new();
+    let mut wrong = Vec::new();
+    for (pointer, number, _) in packets(world) {
+        let expected = next.entry(pointer.clone()).or_insert(0);
+        if number != *expected {
+            wrong.push(format!("key pointer {pointer:02x?}: packet {number} where {expected} was due"));
+        }
+        *expected = number.saturating_add(1);
+    }
+    wrong
+}
+
+/// `sender` sends `receiver` a transfer; statuses are those of work, not checked here.
+fn transfer(world: &mut World, sender: &Member, receiver: &Member) -> Result<(), Failure> {
+    let (call, number) = world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+    if call.status == cpb_sys::cpb_status::CPB_STATUS_OK {
+        for packet in 1..=TRANSFER_LENGTH {
+            let _ = world.send_data(
+                sender.device,
+                &receiver.reference,
+                number,
+                packet,
+                packet == TRANSFER_LENGTH,
+                PAYLOAD,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// A host and two group members in their sessions send transfers both ways and begin new
+/// sessions: under every key, the sequence numbers of the packets sent are 0, 1, 2 and so on.
+///
+/// Requirement: F-022
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn packets_are_numbered_from_zero_by_one_under_each_key() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        for round in 0..KINDS_OF_WORK {
+            work(&mut world, &group, round)?;
+            let _ = world.run_messages(SETTLE_STEPS)?;
+        }
+        let wrong = misnumbered_keys(&world);
+        check(
+            &world,
+            required(
+                TEST,
+                &["F-022"],
+                "format 9.2",
+                "the packets sent under each key carry the sequence numbers 0, 1, 2 and so on, in the order they \
+                 are sent",
+            ),
+            &format!("{} packets; misnumbered: {wrong:?}", packets(&world).len()),
+            wrong.is_empty(),
+        )?;
+    }
+    Ok(())
+}
+
+/// One round of work: a transfer each way, a new session of a group member, a certificate of the
+/// host, in turn.
+fn work(world: &mut World, group: &Group, round: usize) -> Result<(), Failure> {
+    let (Some(first), Some(second)) = (group.members.first(), group.members.get(1)) else {
+        return Err(Failure::from("the group has fewer than two group members"));
+    };
+    match round % KINDS_OF_WORK {
+        0 => transfer(world, first, second)?,
+        1 => {
+            let _ = world.start_session(second.device)?;
+        }
+        2 => transfer(world, second, first)?,
+        _ => {
+            let _ = world.certify_group_state(group.host.device)?;
+        }
+    }
+    Ok(())
+}
+
+/// A host and two group members do rounds of work with every write held; after each round, each
+/// device with writes unconfirmed either has them confirmed or loses its power, each record taking
+/// the old or the new value at random, and starts again. After a restart the device sends nothing
+/// until it has written its random seed and boot count; in the whole run no two different packets
+/// share a key pointer and sequence number, and no device announces two sessions under one boot
+/// count.
+///
+/// Requirement: F-022
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn power_lost_at_writes_reuses_no_number() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let lengths = suite_lengths(suite).ok_or("the library gives no lengths for a suite it supports")?;
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        world.store_policy.hold = true;
+        let devices: Vec<usize> =
+            std::iter::once(group.host.device).chain(group.members.iter().map(|member| member.device)).collect();
+        let mut silent_starts = Vec::new();
+        for round in 0..POWER_LOSS_ROUNDS {
+            work(&mut world, &group, round)?;
+            let _ = world.run_messages(SETTLE_STEPS)?;
+            for device in &devices {
+                if world.devices.get(*device).is_none_or(|holder| holder.store.pending().is_empty()) {
+                    continue;
+                }
+                if world.random().chance(1, 2) {
+                    world.answer_held_stores(*device)?;
+                    continue;
+                }
+                world.lose_power(*device)?;
+                let mark = world.mark();
+                let _ = world.start_device(*device, Start::default())?;
+                let waits = asks_to_store(&world, *device, cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED);
+                let sent = world.sent_since(Participant::Device(*device), mark).len();
+                silent_starts.push((round, *device, waits, sent));
+                world.answer_held_stores(*device)?;
+            }
+            let _ = world.run_messages(SETTLE_STEPS)?;
+        }
+        let loud: Vec<&(usize, usize, bool, usize)> =
+            silent_starts.iter().filter(|(_, _, waits, sent)| !*waits || *sent > 0).collect();
+        let claim = required(
+            TEST,
+            &["F-022"],
+            "format 15, C.3 startup; api.md 2.5",
+            "after each restart the device asks to write CPB_RECORD_BOOT_COUNT_AND_SEED and sends nothing until it is \
+             written",
+        );
+        let held = loud.is_empty();
+        record(
+            &world,
+            claim,
+            &format!("{} restarts; (round, device, asked, sent) not so: {loud:?}", silent_starts.len()),
+            held,
+        )?;
+        if !held {
+            failed.push(format!("{suite:?} restart"));
+        }
+        let reused = reused_numbers(&world, &lengths);
+        let claim = required(
+            TEST,
+            &["F-022"],
+            "format 9.2, 13.2; api.md 5.2",
+            "with the power lost at writes, no two different packets carry one key pointer and sequence number, and \
+             no device announces two session key pairs under one boot count",
+        );
+        let held = reused.is_empty();
+        record(&world, claim, &format!("{} packets; reused: {reused:?}", packets(&world).len()), held)?;
+        if !held {
+            failed.push(format!("{suite:?} numbers"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The key pointers and sequence numbers under which two different packets went out, and the
+/// devices and boot counts under which two session key pairs were announced.
+fn reused_numbers(world: &World, lengths: &cpb_sys::cpb_suite_lengths) -> Vec<String> {
+    let mut reused = Vec::new();
+    let mut by_number: BTreeMap<(Vec<u8>, u64), Vec<u8>> = BTreeMap::new();
+    for (pointer, number, envelope) in packets(world) {
+        let first = by_number.entry((pointer.clone(), number)).or_insert_with(|| envelope.bytes.clone());
+        if *first != envelope.bytes {
+            reused.push(format!("key pointer {pointer:02x?}, sequence number {number}"));
+        }
+    }
+    let hash = usize::try_from(lengths.hash).unwrap_or(0);
+    let signature = usize::try_from(lengths.device_signature).unwrap_or(0);
+    let mut by_boot: BTreeMap<(Vec<u8>, u32), Vec<u8>> = BTreeMap::new();
+    for (device, boot_count, session_key) in announced_sessions(world, hash, signature) {
+        let first = by_boot.entry((device.clone(), boot_count)).or_insert_with(|| session_key.clone());
+        if *first != session_key {
+            reused.push(format!("device {device:02x?}, boot count {boot_count}"));
+        }
+    }
+    reused
+}

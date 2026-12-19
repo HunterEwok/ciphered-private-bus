@@ -286,7 +286,6 @@ section = "13.2"
 phrase = "**Boot count** at 2^32 - 1: a device that reaches it by its own start MUST announce its session with that count and MUST NOT start another session; when that session ends, the device stops, as when it holds evidence of a copy of its own key, and returns only by bootstrapping with a new device key."
 party = "core"
 tests = []
-outside = "the largest boot count, 2^32 - 1, takes as many starts to reach, and records are opaque to the tests, so no run reaches it through the interface"
 
 [[keyword]]
 id = "F-034"

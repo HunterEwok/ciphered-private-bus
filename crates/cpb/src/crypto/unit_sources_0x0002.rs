@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0002 against the vectors of its primary sources
-//! (`crates/cpb/testdata/sources/`, `crates/cpb/testdata/vectors-3109c2f/sources/xwing.json`):
+//! (`crates/cpb/testdata/sources/`, `crates/cpb/testdata/vectors-7b1905d/sources/xwing.json`):
 //! ACVP of NIST for ML-DSA-44 and SLH-DSA-SHA2-192s, Project Wycheproof for ML-DSA-44 and for the
 //! check of the ML-KEM-768 encapsulation key inside X-Wing, and Appendix C of the X-Wing draft.
 
@@ -137,7 +137,7 @@ fn slhdsa_sha2_192s_verification_of_acvp() {
 
 #[test]
 fn xwing_of_the_draft() {
-    let cases = source(include_str!("../../testdata/vectors-3109c2f/sources/xwing.json"));
+    let cases = source(include_str!("../../testdata/vectors-7b1905d/sources/xwing.json"));
     let cases = cases["cases"].as_array().unwrap();
     assert_eq!(cases.len(), XWING_CASES);
     let crypto = crypto();

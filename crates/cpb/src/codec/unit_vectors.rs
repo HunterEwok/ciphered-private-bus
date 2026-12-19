@@ -20,7 +20,20 @@ use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
 /// The released set of vectors this module reads.
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-3109c2f/format");
+const RELEASE: &str = "vectors-7b1905d";
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-7b1905d/format");
+
+/// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out: the release,
+/// the file and the id. Each must still be in its file, so that the list is emptied when they go.
+const WITHDRAWN: &[(&str, &str, &str)] = &[
+    // Format 4.2: suite 0x0006 has no short bootstrapping code, nor anything that uses one.
+    ("vectors-7b1905d", "0x0006", "ShortCodeContext/well-formed"),
+];
+
+/// Whether the vector `id` of `file` is withdrawn from [`RELEASE`].
+fn withdrawn(file: &str, id: &str) -> bool {
+    WITHDRAWN.iter().any(|&(release, name, withdrawn_id)| release == RELEASE && name == file && withdrawn_id == id)
+}
 
 /// The names of the cipher suites (format 16.3).
 fn suite_name(suite: CipherSuite) -> &'static str {
@@ -67,6 +80,19 @@ fn unhex(text: &str) -> &'static [u8] {
         .step_by(2)
         .map(|at| u8::from_str_radix(&text[at..add(at, 2)], 16).unwrap())
         .collect::<Vec<u8>>();
+    keep(bytes)
+}
+
+/// The bytes of a vector: `bytes`, then `count` copies of `byte` where `then_repeated` is given.
+fn bytes_with_repeats(vector: &Value) -> &'static [u8] {
+    let written = unhex(vector["bytes"].as_str().unwrap());
+    let Some(repeated) = vector.get("then_repeated") else {
+        return written;
+    };
+    let byte = *unhex(repeated["byte"].as_str().unwrap()).first().unwrap();
+    let count = usize::try_from(repeated["count"].as_u64().unwrap()).unwrap();
+    let mut bytes = written.to_vec();
+    bytes.resize(add(written.len(), count), byte);
     keep(bytes)
 }
 
@@ -413,7 +439,7 @@ impl<'v> Vector<'v> {
             id: text("id"),
             read_as: text("read_as"),
             structure: vector["type"].as_str(),
-            bytes: unhex(text("bytes")),
+            bytes: bytes_with_repeats(vector),
             accept: match text("outcome") {
                 "accept" => true,
                 "discard" => false,
@@ -650,6 +676,7 @@ struct Outcome {
     disagreements: Vec<String>,
     named_where_the_text_names_none: BTreeMap<String, usize>,
     vectors: usize,
+    withdrawn: usize,
 }
 
 fn run_vector(vector: &Vector<'_>, suite: CipherSuite, outcome: &mut Outcome) -> Result<(), String> {
@@ -700,6 +727,10 @@ fn run_file(name: &str) -> Outcome {
     let suite = CipherSuite::from_value(suite_value).unwrap();
     let mut outcome = Outcome::default();
     for raw in file["vectors"].as_array().unwrap() {
+        if withdrawn(name, raw["id"].as_str().unwrap()) {
+            outcome.withdrawn = add(outcome.withdrawn, 1);
+            continue;
+        }
         let vector = Vector::new(raw);
         outcome.vectors = add(outcome.vectors, 1);
         if let Err(problem) = run_vector(&vector, suite, &mut outcome) {
@@ -714,8 +745,8 @@ fn check_file(name: &str) {
     let outcome = run_file(name);
     assert!(outcome.vectors > 0);
     println!(
-        "{name}: {} vectors; checks named where the text names none: {:?}",
-        outcome.vectors, outcome.named_where_the_text_names_none
+        "{name}: {} vectors, {} withdrawn; checks named where the text names none: {:?}",
+        outcome.vectors, outcome.withdrawn, outcome.named_where_the_text_names_none
     );
     assert!(
         outcome.disagreements.is_empty(),
@@ -754,4 +785,15 @@ fn vectors_of_suite_0x0005() {
 #[test]
 fn vectors_of_suite_0x0006() {
     check_file("0x0006");
+}
+
+#[test]
+fn every_withdrawn_vector_is_in_its_release() {
+    for &(release, name, id) in WITHDRAWN {
+        assert_eq!(release, RELEASE, "the withdrawn vector {name} {id} is of another release");
+        let path = format!("{VECTOR_DIRECTORY}/{name}.json");
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let present = file["vectors"].as_array().unwrap().iter().any(|vector| vector["id"].as_str() == Some(id));
+        assert!(present, "{name} {id} is no longer in {release}: take it off the list of withdrawn vectors");
+    }
 }

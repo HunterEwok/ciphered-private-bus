@@ -2842,6 +2842,22 @@
     "R-006"
    ],
    "description": "pbkdf_iterations 1000"
+  },
+  {
+   "id": "Packet/one-block-heavier-than-the-longest",
+   "read_as": "message",
+   "type": "Packet",
+   "receiver_minor_version": 0,
+   "bytes": "010012180627a627f277570000000000000001",
+   "then_repeated": {
+    "byte": "00",
+    "count": 30238721
+   },
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "9.1",
+   "requirements": [],
+   "description": "a packet whose sealed part holds 30238705 bytes before its tag, all zero: weight 1889922, above P = 1889921"
   }
  ]
 }

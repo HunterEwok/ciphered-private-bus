@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0004 against the vectors of its primary sources
-//! (`crates/cpb/testdata/sources/`, `crates/cpb/testdata/vectors-3109c2f/sources/hpke_pq.json`):
+//! (`crates/cpb/testdata/sources/`, `crates/cpb/testdata/vectors-7b1905d/sources/hpke_pq.json`):
 //! ACVP of NIST and Project Wycheproof for ML-DSA-87, Project Wycheproof for ML-KEM-1024,
 //! AES-256-GCM, HMAC-SHA384 and HKDF-SHA384, and Appendix A.3 of the HPKE-PQ draft for ML-KEM-1024
 //! in HPKE with HKDF-SHA384 and AES-256-GCM.
@@ -189,7 +189,7 @@ fn hmac_sha384_of_wycheproof() {
 /// key schedule, every encryption in order and every export.
 #[test]
 fn hpke_of_the_pq_draft() {
-    let file = source(include_str!("../../testdata/vectors-3109c2f/sources/hpke_pq.json"));
+    let file = source(include_str!("../../testdata/vectors-7b1905d/sources/hpke_pq.json"));
     let cases: Vec<_> = file["cases"]
         .as_array()
         .unwrap()

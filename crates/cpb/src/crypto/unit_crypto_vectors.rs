@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The cryptographic vectors of each built cipher suite
-//! (`crates/cpb/testdata/vectors-3109c2f/crypto/`): key derivation, references, binders,
+//! (`crates/cpb/testdata/vectors-7b1905d/crypto/`): key derivation, references, binders,
 //! signatures, key encapsulation, packets and the owner exchange, through the provider and
 //! [`super::schedule`]. The short code is a later part of the core and is not read here.
 
@@ -383,7 +383,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
 fn crypto_vectors_of_suite_0x0001() {
     check_suite(
         CipherSuite::P256ChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-3109c2f/crypto/0x0001.json"),
+        include_str!("../../testdata/vectors-7b1905d/crypto/0x0001.json"),
     );
 }
 
@@ -392,7 +392,7 @@ fn crypto_vectors_of_suite_0x0001() {
 fn crypto_vectors_of_suite_0x0002() {
     check_suite(
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-3109c2f/crypto/0x0002.json"),
+        include_str!("../../testdata/vectors-7b1905d/crypto/0x0002.json"),
     );
 }
 
@@ -401,7 +401,7 @@ fn crypto_vectors_of_suite_0x0002() {
 fn crypto_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-3109c2f/crypto/0x0003.json"),
+        include_str!("../../testdata/vectors-7b1905d/crypto/0x0003.json"),
     );
 }
 
@@ -410,7 +410,7 @@ fn crypto_vectors_of_suite_0x0003() {
 fn crypto_vectors_of_suite_0x0004() {
     check_suite(
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
-        include_str!("../../testdata/vectors-3109c2f/crypto/0x0004.json"),
+        include_str!("../../testdata/vectors-7b1905d/crypto/0x0004.json"),
     );
 }
 

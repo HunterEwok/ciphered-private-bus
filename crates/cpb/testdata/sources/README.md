@@ -46,6 +46,6 @@ The ACVP files hold the vectors of every parameter set; only the test groups nam
 in their order, each whole, written on 19 December 2026 as a JSON array with an indent of one space
 and a final newline. That selection and that layout are the only changes to the work of NIST, which
 is the source of these vectors. The vectors of X-Wing are those of Appendix C of
-draft-connolly-cfrg-xwing-kem-11, in `../vectors-3109c2f/sources/xwing.json`, and those of HPKE with
+draft-connolly-cfrg-xwing-kem-11, in `../vectors-7b1905d/sources/xwing.json`, and those of HPKE with
 ML-KEM-1024 are those of Appendix A.3 of draft-ietf-hpke-pq-05, in
-`../vectors-3109c2f/sources/hpke_pq.json`.
+`../vectors-7b1905d/sources/hpke_pq.json`.

@@ -68,11 +68,11 @@ oracle = true
 
 [[property]]
 name = "no_state_of_left_epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
 
 [[property]]
 name = "own_epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
 
 [[property]]
 name = "epoch_by_epoch"
@@ -296,7 +296,7 @@ tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_for
 
 [[property]]
 name = "unavailable_by_host"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_tells_a_member_it_cannot_bring_forward", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[property]]
 name = "unavailable_authentic"
@@ -590,7 +590,7 @@ outside = "the run needs a setup packet made for a session of the receiver that 
 file = "bus_traces.pyv.part"
 number = 27
 says = "the group closure is made public; the group owner approves one more group state and a device that has not learned the group closure learns that state, then the group closure"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_made_public_early_ends_the_group_after_the_later_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -626,13 +626,13 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::members_are_ready_again
 file = "bus_traces.pyv.part"
 number = 33
 says = "a device passes two owner key updates at once: the group state it takes is two epochs above its own and comes with both records"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_passes_two_epochs_by_one_group_state_update"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 34
 says = "after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that has not learned of the owner key update takes it, and the one that moved does not"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -704,7 +704,7 @@ tests = ["tests/conformance/tests/captured_sender.rs::device_raised_to_the_large
 file = "bus_traces.pyv.part"
 number = 46
 says = "the owner key changes and the group owner closes the group under the new key: a device that has not learned of the change takes the group closure, which carries the owner key update record, and holds the later epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -872,7 +872,7 @@ awaits = "a second group owner's tool holding a stolen owner key, started from a
 file = "bus_traces.pyv.part"
 number = 74
 says = "the group owner moves the group to the next epoch with a new group state that does not name a member; the member takes it across the epoch, without moving, and stops"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -914,7 +914,7 @@ tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes
 file = "bus_traces.pyv.part"
 number = 81
 says = "the owner key changes and the group owner closes the next epoch; the host takes the group closure, does not stop, starts a new session, drops the owner key update record of the epoch it left and answers a member still in the earlier epoch with an update unavailable packet; the member takes it and stops"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_tells_a_member_it_cannot_bring_forward"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -926,13 +926,13 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_traces.pyv.part"
 number = 83
 says = "a member passes into the next epoch by the owner key update record alone, with the group state it holds, and starts a new session; its host passes later by a group state of the new epoch; the member takes that group state and then the group state certificate of its host"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 84
 says = "a member passes into the next epoch by the owner key update record alone; its host has not passed and sends it the group state certificate of the group state the member holds, which is not of the member's epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+outside = "the run needs the host of an earlier epoch to answer the session of a group member in a later epoch: the model lets it, while in the core a device checks a session announcement only over the Group of its epoch and discards it when it keeps no Group of that epoch (format 7.1), so the host of the earlier epoch makes no pipe with that session and sends it nothing; that such a member takes no group state certificate of the host still in the epoch it left is checked by tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1200,7 +1200,8 @@ refused_by = "a device that moved discards the group closure of the epoch it lef
 file = "bus_impossible.pyv.part"
 number = 36
 says = "a device that took the closure of its epoch takes a group state of a later epoch, also after a restart"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_made_public_early_ends_the_group_after_the_later_group_state"]
+refused_by = "a device that took the group closure of its epoch takes no further step of the bus in that group, also after a restart, and the host after the closure takes no group state (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1234,13 +1235,15 @@ refused_by = "a device takes an owner key update only when its Group is the one 
 file = "bus_impossible.pyv.part"
 number = 41
 says = "an uncaptured device opens a transfer for a group state of a later epoch in a session it drew in the earlier epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
+refused_by = "a device that moves to the next epoch ends its session and begins a new one in that epoch, and sends only in that session (format 6.5, 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 42
 says = "a device that moved to a later epoch opens a transfer before it starts a new session"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
+refused_by = "a device that moves to the next epoch ends its session and begins a new one in that epoch, and sends only in that session (format 6.5, 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1294,7 +1297,8 @@ refused_by = "the command is refused by the row of the device's state (format C.
 file = "bus_impossible.pyv.part"
 number = 50
 says = "a device that moved to a later epoch bootstraps a new device into the epoch it left"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
+refused_by = "a host that moved holds only the Group of its new epoch for bootstrapping and bootstraps a new device into it (format 6.5, 8.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1476,7 +1480,8 @@ refused_by = "the device stops with the reason of the group closure, not of a re
 file = "bus_impossible.pyv.part"
 number = 77
 says = "a device that took the group closure of its epoch, other than the host of the state it held, takes, after a restart, a removal notice of a later epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
+refused_by = "a device that took the group closure of its epoch takes no further step of the bus in that group, also after a restart (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1557,7 +1562,8 @@ refused_by = "a group member that keeps the key of its host as copied accepts no
 file = "bus_impossible.pyv.part"
 number = 89
 says = "the host that took the group closure of its group takes evidence that the key of another device is copied, also after a restart"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_made_public_early_ends_the_group_after_the_later_group_state"]
+refused_by = "the host after the group closure only brings group members that fell behind to the epoch of the closure; it takes nothing else, copied key evidence included, also after a restart (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1569,31 +1575,36 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_impossible.pyv.part"
 number = 91
 says = "a member that passed into the next epoch by the owner key update record alone takes the group state certificate of the group state it holds, of the epoch it left"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
+refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left and erased the keys of its pipes, so it takes nothing its host still in that epoch sends there, its certificate packets included (format 6.5, 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 92
 says = "a member that passed into the next epoch by the owner key update record alone opens a transfer before it holds a group state of its epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
+refused_by = "a group member without a group state certificate in its session opens no transfer (format C.3, 9.5; api.md 4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 93
 says = "a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host before it holds a group state of its epoch"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
+refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left, and its host still there holds no session of it in the new epoch, so the member takes no setup packet of that host (format 6.5, 7.1, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 94
 says = "a member that passed into the next epoch by the owner key update record alone takes a later group state of the epoch it left"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
+refused_by = "a device that moved holds only the Group of the epoch it reached and takes a group state only if its owner signature verifies over that Group (format 6.5, 11)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 95
 says = "a member that passed into the next epoch by the owner key update record alone takes the group closure of the epoch it left, approved before it passed"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+refused_by = "a device takes the group closure only in the epoch of its group: once it has moved it discards the closure of the epoch it left (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1628,7 +1639,7 @@ tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_for
 
 [[keys_run]]
 lemma = "executable_unavailable_after_closure"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_tells_a_member_it_cannot_bring_forward"]
 
 [[keys_run]]
 lemma = "executable_pass_epoch"
@@ -1648,7 +1659,7 @@ tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_g
 
 [[keys_run]]
 lemma = "executable_two_moves"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_passes_two_epochs_by_one_group_state_update", "tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
 
 [[keys_run]]
 lemma = "executable_session_after_move"

@@ -17,12 +17,13 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, Content, HEADER_OPEN, OTHER_GROUP, SENDER_ONLY, bootstrap_with_captured_code, bytes_of,
-    captured_host_group, captured_host_with_members, flip, group_value, join, sealed, supported_suites,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, HEADER_OPEN, OTHER_GROUP, SENDER_ONLY,
+    bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip,
+    group_value, join, sealed, supported_suites, took_step,
 };
 use cpb_conformance::group::{
-    GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members,
-    hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
+    GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, begin_member_sessions, epochs_changed_to, event_kinds,
+    group_with_members, hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
@@ -74,7 +75,8 @@ const FIRST_HOST_LINE: i128 = 0;
 /// one before it and below the group closure, which the tool writes last and which has no lines,
 /// and names no line by the value that stands for the group, though a device is named as the group
 /// (format 6.1, 6.2, 6.4, 6.6): the captured host reads each one as the second reader of the format
-/// reads it.
+/// reads it, having opened every owner request of the tool with the key its encapsulated secret
+/// gives (format 11.3).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
@@ -102,6 +104,7 @@ fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
             if type_name == "FullGroupState" {
                 full_group_states = full_group_states.saturating_add(1);
                 findings.extend(unlike_the_format(value));
+                findings.extend(names_unlike_their_hashes(&mut world, &captured, &host, value)?);
                 let number = value
                     .get("group_state")
                     .and_then(|state| state.get("group_state_number"))
@@ -112,6 +115,13 @@ fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
                 last_number = number;
             }
         }
+        if took_step(&world, &host, 0, "owner_request_not_opened") {
+            findings.push(
+                "an owner request of the tool the host could not open with the key of its HPKE context, \
+                           which the encapsulated secret enters"
+                    .to_owned(),
+            );
+        }
         let last = messages.last().and_then(|message| message.get("type")).and_then(Value::as_text);
         if last != Some("GroupClosure") {
             findings.push(format!("the last message of the tool is {last:?}, not the group closure"));
@@ -119,11 +129,14 @@ fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "format 6.1, 6.2, 6.4, 6.6",
-            expected: "every full group state the tool writes is numbered above the one before and below 2^32 - 1, \
+            section: "format 6.1, 6.2, 6.4, 6.6, 11.3",
+            expected: "the host opens every owner request of the tool with the key of its HPKE context; every full \
+                       group state the tool writes is numbered above the one before and below 2^32 - 1, \
                        names as host a line it has and gives that line no permissions, and no line's display name \
-                       hash is the group name hash, though a device is named as the group; the group closure comes \
-                       last",
+                       hash is the group name hash, though a device is named as the group; its group name hash is \
+                       the hash of the salted group name under the group name label, and the display name hash of \
+                       each line the hash of that member's salted name under the display name label; the group \
+                       closure comes last",
             strength: Strength::Required,
         };
         let observed = format!("{full_group_states} full group states; {}", findings.join("; "));
@@ -164,6 +177,39 @@ fn unlike_the_format(full: &Value) -> Vec<String> {
         findings.push("a line's display name hash is the group name hash".to_owned());
     }
     findings
+}
+
+/// Where the name hashes of a full group state, as the second reader reads it, are not those its
+/// display names give: the group name hash over the salted group name with the group name label, and
+/// the display name hash of each line over the salted name of the same index with the display name
+/// label (format 6.1, 6.2). The captured host computes the hashes.
+fn names_unlike_their_hashes(
+    world: &mut World,
+    captured: &Captured,
+    host: &CapturedDevice,
+    full: &Value,
+) -> Result<Vec<String>, Failure> {
+    let names = full.get("display_names").ok_or("a full group state without display names")?;
+    let group_name = names.get("group_name").cloned().ok_or("display names without the group name")?;
+    let member_names = names.get("member_names").cloned().ok_or("display names without member names")?;
+    let hashes =
+        captured.command(world, host, "name_hashes", [("group_name", group_name), ("member_names", member_names)])?;
+    let mut findings = Vec::new();
+    let written = full.get("group_state").and_then(|state| state.get("group_name_hash"));
+    if written != hashes.get("group_name_hash") {
+        findings.push("the group name hash is not the hash of the salted group name".to_owned());
+    }
+    let lines = full.get("lines").and_then(Value::as_array).unwrap_or_default();
+    let computed = hashes.get("member_name_hashes").and_then(Value::as_array).unwrap_or_default();
+    if lines.len() != computed.len() {
+        findings.push(format!("{} lines and {} member names", lines.len(), computed.len()));
+    }
+    for (index, (line, hash)) in lines.iter().zip(computed).enumerate() {
+        if line.get("display_name_hash") != Some(hash) {
+            findings.push(format!("the display name hash of line {index} is not the hash of its salted name"));
+        }
+    }
+    Ok(findings)
 }
 
 /// A group member takes a group state certificate only under the signature of its host, and none
@@ -634,6 +680,284 @@ fn opened_from(world: &World, device: usize, mark: usize, sender: &[u8]) -> bool
         event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_OPENED
             && matches!(&event.detail, EventDetail::Transfer { peer, .. } if peer.as_slice() == sender)
     })
+}
+
+/// A group state in which two sessions may no longer send to each other ends their pipe, and its
+/// keys open nothing after it (format 7.2, 9.4): a data packet of a transfer the captured member
+/// opened, sealed under the keys of that pipe before the change, the core member discards. A later
+/// group state that links two core members again, with neither session ended, makes their pipe
+/// again: a transfer from one to the other opens.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again";
+    const TWO_CORE_MEMBERS: usize = 2;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = group_with_members(&mut world, TEST, suite, TWO_CORE_MEMBERS)?;
+        let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let (Some(first), Some(second)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two core members"));
+        };
+        let sender_line = group.captured.first().ok_or("the captured member has no line")?.line;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        start_and_pair(&mut world, TEST, &captured, &sender, &first.reference)?;
+        let opened = setup_taken(&mut world, &captured, &sender, &first)?;
+        step(
+            &world,
+            TEST,
+            "format 9.5; api.md A.2",
+            "a group member takes the captured member's setup packet",
+            "",
+            opened,
+        )?;
+        let changes = json::object([("transfer_number", Value::Number(i128::from(FIRST_TRANSFER)))]);
+        let held =
+            sealed(&mut world, &captured, &sender, &first.reference, Content::honest("DataPacketContent", changes))?;
+        let unlinked = [(sender_line, first.line), (first.line, second.line)];
+        link(&mut world, TEST, &group, &unlinked, false)?;
+        let expected = "a group member whose group state no longer lets it and another session send to each other \
+                        discards a packet under the keys of their ended pipe: CPB_STATUS_DISCARDED, nothing sent, \
+                        stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.2, 9.4", expected);
+        if !discards(&mut world, claim, first.device, &sender.address, held)? {
+            failed.push(format!("{suite:?}: a packet under the keys of an ended pipe was taken"));
+        }
+        link(&mut world, TEST, &group, &unlinked[1..], true)?;
+        let mark = world.mark();
+        let (call, _) = world.open_transfer(first.device, &second.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+        settle_network(&mut world, TEST)?;
+        let receiver = Participant::Device(second.device);
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 7.2, 9.5",
+            expected: "a later group state that links two group members again, with neither session ended, makes \
+                       their pipe again: cpb_core_open_transfer returns CPB_STATUS_OK and the receiver reports \
+                       CPB_EVENT_TRANSFER_OPENED",
+            strength: Strength::Required,
+        };
+        let observed = format!("open transfer {:?}; receiver: {}", call.status, event_kinds(&world, receiver, mark));
+        let again = call.is_ok() && reported(&world, receiver, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+        if record(&world, claim, &observed, again)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The tool approves the next group state with each pair of `lines` allowed, or not, to send to each
+/// other both ways, and the network settles.
+fn link(world: &mut World, test: &str, group: &Group, lines: &[(u16, u16)], allowed: bool) -> Result<(), Failure> {
+    const ONE_RECEIVER: u16 = 1;
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(world, test, "api.md 8", call)?;
+    for (one, other) in lines {
+        for (sender, receiver) in [(*one, *other), (*other, *one)] {
+            let call = world.draft_set_permissions(group.tool, sender, receiver, ONE_RECEIVER, allowed)?;
+            step_ok(world, test, "api.md 8", call)?;
+        }
+    }
+    let call = world.approve_draft(group.tool)?;
+    step_ok(world, test, "api.md 8, format 6.1", call)?;
+    settle_network(world, test)
+}
+
+/// A group member takes a certificate packet of its host only under the keys of their pair pipe:
+/// under the keys of the bootstrapping exchange that made it a member, the same packet with the next
+/// group state certificate it discards. Under the pair pipe it then takes it: its host number moves
+/// on (format 9.4, 9.6, 9.9).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_takes_host_packets_only_under_the_pair_pipe() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_model.rs::member_takes_host_packets_only_under_the_pair_pipe";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, GROUP_NAME)?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let reference = world.key_reference_of(device)?;
+        let before = state_of(&mut world, device)?.host_number;
+        let (_, under_the_pair_pipe) = captured.quietly(&mut world, &host, "certify", [])?;
+        let content = Content::under("CertificatePacketContent", BOOTSTRAPPING, json::object([]));
+        let packet = sealed(&mut world, &captured, &host, &reference, content)?;
+        let expected = "a group member discards a certificate packet of its host sealed under the keys of the \
+                        bootstrapping exchange that made it a member: CPB_STATUS_DISCARDED, nothing sent, stored or \
+                        reported";
+        let claim = discard_claim(TEST, &[], "format 9.4, 9.6, 9.9", expected);
+        if !discards(&mut world, claim, device, &host.address, packet)? {
+            failed.push(format!(
+                "{suite:?}: a certificate packet under the keys of the bootstrapping exchange was taken"
+            ));
+        }
+        let mark = world.mark();
+        for bytes in under_the_pair_pipe {
+            world.inject(Participant::Device(device), &host.address, bytes)?;
+        }
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, device)?.host_number;
+        step(
+            &world,
+            TEST,
+            "format 9.6, 6.7",
+            "the group member takes the same certificate sealed under the pair pipe: its host number moves on",
+            &format!(
+                "host number {before} then {after}; events: {}",
+                event_kinds(&world, Participant::Device(device), mark)
+            ),
+            after > before,
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member cut off while the group owner names a captured member as host and then moves to
+/// the next owner key takes the group state of the new epoch from a bare `HostLine` that anyone
+/// brings: the new host makes it with the owner key update from the member's epoch on, and the test
+/// gives it from another address, the new host taking no step towards the member. The member moves
+/// to the next epoch, takes the group state that names the new host and stays a group member
+/// (format 6.5, 7.4, 11).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings";
+    const ONE_CORE_MEMBER: usize = 1;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = group_with_members(&mut world, TEST, suite, ONE_CORE_MEMBER)?;
+        let new_host = join(&mut world, TEST, &captured, &mut group, "new host")?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let before = state_of(&mut world, member.device)?;
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        let line = group.captured.first().ok_or("the captured member has no line")?.line;
+        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.draft_set_host(group.tool, line, NEW_HOST_MAX_MEMBERS)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.approve_draft(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let call = world.update_owner_key(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
+        settle_network(&mut world, TEST)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let former_host = state_of(&mut world, group.host.device)?;
+        let request = [
+            ("peer", json::hex(&member.reference)),
+            ("changes", json::object([])),
+            ("carry_updates", Value::Bool(true)),
+        ];
+        let host_line = bytes_of(&captured.command(&mut world, &new_host, "host_line", request)?, "bytes")?;
+        let mark = world.mark();
+        world.inject(participant, ANYONE_ADDRESS, host_line)?;
+        let after = state_of(&mut world, member.device)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 6.5, 7.4, 11",
+            expected: "a group member of the earlier epoch takes a bare HostLine from anyone that carries the owner \
+                       key update and the group state naming the new host: CPB_EVENT_EPOCH_CHANGED naming the next \
+                       epoch and CPB_EVENT_GROUP_STATE_ACCEPTED; it holds the epoch and group state number the \
+                       former host, now a member, holds, and stays a group member",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "epoch {} then {}, group state {} then {} (former host: epoch {}, group state {}); role {:?}; events: {}",
+            before.epoch,
+            after.epoch,
+            before.group_state_number,
+            after.group_state_number,
+            former_host.epoch,
+            former_host.group_state_number,
+            after.role,
+            event_kinds(&world, participant, mark)
+        );
+        let held = epochs_changed_to(&world, participant, mark) == [before.epoch.saturating_add(1)]
+            && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+            && after.epoch == former_host.epoch
+            && after.group_state_number == former_host.group_state_number
+            && after.role == cpb_role::CPB_ROLE_MEMBER;
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A receiver reads the kind of a packet from its label alone: a data packet of an open transfer
+/// that its sender sealed with the label of a setup packet, one byte of payload making it as long as
+/// a setup packet, is not taken as a data packet; a setup packet sealed with the label of a data
+/// packet does not open a transfer. The honest data packet after them it takes (format 9.4, 9.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_packet_is_taken_only_as_the_kind_its_label_names() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_model.rs::a_packet_is_taken_only_as_the_kind_its_label_names";
+    /// One byte of payload: a data packet then has the length of a setup packet.
+    const ONE_BYTE_PAYLOAD: &[u8] = b"m";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, sender, device, _) = member_pair(&mut world, TEST, &captured, suite)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let opened = setup_taken(&mut world, &captured, &sender, &member)?;
+        step(&world, TEST, "format 9.5; api.md A.2", "a group member takes the honest setup packet", "", opened)?;
+        let participant = Participant::Device(device);
+        let open_transfer = Value::Number(i128::from(FIRST_TRANSFER));
+        let data = json::object([
+            ("transfer_number", open_transfer.clone()),
+            ("payload", bytes_change(ONE_BYTE_PAYLOAD)),
+            ("packet_kind", Value::Text("setup".to_owned())),
+        ]);
+        let next_transfer = Value::Number(i128::from(FIRST_TRANSFER.saturating_add(1)));
+        let setup = json::object([("transfer_number", next_transfer), ("packet_kind", Value::Text("data".to_owned()))]);
+        for (type_name, changes, taken_as) in [
+            ("DataPacketContent", data, cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED),
+            ("SetupPacketContent", setup, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED),
+        ] {
+            let packet =
+                sealed(&mut world, &captured, &sender, &member.reference, Content::honest(type_name, changes))?;
+            let mark = world.mark();
+            world.inject(participant, &sender.address, packet)?;
+            let claim = Claim {
+                test: TEST,
+                requirements: &[],
+                section: "format 9.4, 9.5",
+                expected: "a group member takes a packet only as the kind its label names: a data packet sealed with \
+                           the label of a setup packet gives no CPB_EVENT_PACKET_ACCEPTED, a setup packet sealed with \
+                           the label of a data packet no CPB_EVENT_TRANSFER_OPENED",
+                strength: Strength::Required,
+            };
+            let observed = format!("{type_name} relabelled; events: {}", event_kinds(&world, participant, mark));
+            let held = !reported(&world, participant, mark, taken_as);
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(format!("{suite:?}: {observed}"));
+            }
+        }
+        let honest = json::object([("transfer_number", Value::Number(i128::from(FIRST_TRANSFER)))]);
+        let packet =
+            sealed(&mut world, &captured, &sender, &member.reference, Content::honest("DataPacketContent", honest))?;
+        let mark = world.mark();
+        world.inject(participant, &sender.address, packet)?;
+        step(
+            &world,
+            TEST,
+            "format 9.5; api.md A.2",
+            "a group member takes the honest data packet of the open transfer: CPB_EVENT_PACKET_ACCEPTED",
+            &event_kinds(&world, participant, mark),
+            reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED),
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The captured device begins a new session, which the network carries to every device; gives the

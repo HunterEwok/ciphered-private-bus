@@ -369,8 +369,9 @@ fn member_takes_no_certificate_that_swaps_another_under_its_host_number() -> Res
 }
 
 /// A group member discards a host line whose host line is not at the host's index, or whose
-/// inclusion proof does not lead to the root of its group state; the honest host line after them
-/// it takes (format 7.4).
+/// inclusion proof does not lead to the root of its group state; one whose group state the group
+/// owner did not sign; and one that gives, in place of its own line, a proof that another key is
+/// absent. The honest host line after them it takes (format 7.4).
 /// Requirement: R-026
 /// Requirement: R-030
 #[test]
@@ -401,6 +402,31 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
             if !discards(&mut world, claim, device, &host.address, message)? {
                 failed.push(format!("R-030 {suite:?}: a host line with a failing host line proof was not discarded"));
             }
+        }
+        let unsigned = json::object([("group_state", json::object([("owner_signature", flip())]))]);
+        let message = host_line(&mut world, &captured, &host, &reference, unsigned)?;
+        let expected = "a group member discards a host line whose group state the group owner did not sign: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.4, 6.2", expected);
+        if !discards(&mut world, claim, device, &host.address, message)? {
+            failed.push(format!("{suite:?}: a host line whose group state the owner did not sign was not discarded"));
+        }
+        let mut outsider = reference.clone();
+        if let Some(first) = outsider.first_mut() {
+            *first ^= u8::MAX;
+        }
+        let result = captured.command(
+            &mut world,
+            &host,
+            "host_line",
+            [("peer", json::hex(&reference)), ("changes", json::object([])), ("absent", json::hex(&outsider))],
+        )?;
+        let expected = "a group member that holds a line in the group state discards a host line that gives no own \
+                        line and, in its place, a proof that another key is absent, which does not prove its own key \
+                        absent: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.4, 6.2", expected);
+        if !discards(&mut world, claim, device, &host.address, bytes_of(&result, "bytes")?)? {
+            failed.push(format!("{suite:?}: a host line with a proof of absence of another key was not discarded"));
         }
         let message = host_line(&mut world, &captured, &host, &reference, json::object([]))?;
         let mark = world.mark();
@@ -560,7 +586,7 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
 /// A group member takes an update unavailable packet only from the host of the group state it
 /// holds: from another group member, under the key of their pipe, it discards it (format 9.8); so
 /// too a certificate packet or a group state update packet of another group member, a group state
-/// certificate signed by a group member, and a state packet's content in the clear.
+/// certificate signed by a group member, and a state packet's content in the clear from it.
 /// Requirement: R-057
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -602,6 +628,57 @@ fn member_discards_update_unavailable_packets_of_another_member() -> Result<(), 
                 failed.push(format!("{suite:?}: {what} of a group member was not discarded"));
             }
         }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member discards the content of a state packet of its host in the clear, from the host's
+/// address, with nothing else changed: a certificate packet with the next group state certificate
+/// the host issued and an update unavailable packet (format 9.4, 9.6, 9.8). The same certificate
+/// packet, sealed under the key of their pipe, it then takes: its host number moves on.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_discards_state_packets_of_its_host_in_the_clear() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_of_its_host_in_the_clear";
+    const ONE_MEMBER: usize = 1;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, ONE_MEMBER)?;
+        let member = group.members.first().ok_or("the group has no member")?;
+        let (device, reference) = (member.device, member.reference.clone());
+        let before = state_of(&mut world, device)?.host_number;
+        let (_, sealed_certificates) = captured.quietly(&mut world, &host, "certify", [])?;
+        let expected = "a group member discards the content of a state packet of its host's session in the clear: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 9.4, 9.6, 9.8", expected);
+        for type_name in ["CertificatePacketContent", "UpdateUnavailablePacketContent"] {
+            let content = Content::honest(type_name, json::object([])).with_variant(CLEAR);
+            let bytes = sealed(&mut world, &captured, &host, &reference, content)?;
+            if !discards(&mut world, claim, device, &host.address, bytes)? {
+                failed.push(format!("{suite:?}: {type_name} of its host in the clear was not discarded"));
+            }
+        }
+        let mark = world.mark();
+        for bytes in sealed_certificates {
+            world.inject(Participant::Device(device), &host.address, bytes)?;
+        }
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, device)?.host_number;
+        step(
+            &world,
+            TEST,
+            "format 9.6, 6.7",
+            "the group member takes the next group state certificate sealed under the key of the pipe with its host: \
+             its host number moves on",
+            &format!(
+                "host number {before} then {after}; events: {}",
+                event_kinds(&world, Participant::Device(device), mark)
+            ),
+            after > before,
+        )?;
     }
     fail_if_any(TEST, SEED, &failed)
 }

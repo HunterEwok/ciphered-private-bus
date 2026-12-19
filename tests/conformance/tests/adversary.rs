@@ -21,6 +21,7 @@ use cpb_conformance::group::{Member, begin_member_sessions, event_kinds, group_w
 use cpb_conformance::observe::{require_suites, required, sent_by_device, supported_suites};
 use cpb_conformance::states::{Snapshot, discard_claim, discards, message_kind, snapshot};
 use cpb_conformance::{Failure, check};
+use cpb_simulator::interface::Destination;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_event_kind, cpb_message_kind};
 
@@ -65,7 +66,9 @@ fn shuffled<T>(world: &mut World, mut items: Vec<T>) -> Vec<T> {
     items
 }
 
-/// Every message of the run is given again to every device of the group, in a chosen order.
+/// Every message of the run is given again to every device of the group, in a chosen order: each
+/// device is also given its own announcements, which it does not answer (format 7.2: a device
+/// exchanges packets with another device).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn messages_given_again_change_nothing() -> Result<(), Failure> {
@@ -100,6 +103,17 @@ fn messages_given_again_change_nothing() -> Result<(), Failure> {
         settle_network(&mut world, TEST)?;
         let mut changed = Vec::new();
         for (device, earlier) in devices.iter().zip(&before) {
+            let own = world.key_reference_of(*device)?;
+            let to_itself = world
+                .sent_since(Participant::Device(*device), mark)
+                .iter()
+                .filter(|envelope| {
+                    matches!(&envelope.destination, Destination::Device { key_reference, .. } if *key_reference == own)
+                })
+                .count();
+            if to_itself > 0 {
+                changed.push(format!("device {device}: {to_itself} messages addressed to its own key"));
+            }
             let now = snapshot(&mut world, *device)?;
             let took = world
                 .events_since(Participant::Device(*device), mark)
@@ -121,7 +135,8 @@ fn messages_given_again_change_nothing() -> Result<(), Failure> {
                 "goals, Attacker and Assumptions; format 9.2, 9.12",
                 "every message the network carried, given again to every device of the group in another order, \
                  changes nothing: no packet accepted, no transfer opened, no group state, epoch or session taken, \
-                 no stop, and the state and records of each device as they were",
+                 no stop, no message addressed to the device's own key (a device given its own announcement does \
+                 not answer it), and the state and records of each device as they were",
             ),
             &format!("{given} messages given again; devices that changed: {changed:?}"),
             changed.is_empty(),

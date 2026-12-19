@@ -38,7 +38,7 @@ from cpb_device.device import (
     split_messages,
 )
 from cpb_device.owner import CURRENT_KEY, FRESH_KEY, Owner
-from cpb_device.server import serve
+from cpb_device.server import Server, serve, to_json
 from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
 from cpb_format.errors import FormatError
 
@@ -50,6 +50,8 @@ FIRST_STATE = 1
 NEXT_STATE_STEP = 2
 MOST_DELIVERIES = 200
 LARGEST_TREE_TRIED = 11
+# Changes every bit of the first byte of a key reference: a key the group does not hold.
+FIRST_BYTE_FLIP = 0xFF
 SHA256_LENGTH = 32
 
 
@@ -262,6 +264,35 @@ class GroupLifeTest(unittest.TestCase):
         network.run()
         self.assertEqual(member.group_state["group_state_number"], held + NEXT_STATE_STEP)
         self.assertTrue(host.earlier_update_to(member.reference, held))
+        self.check_test_commands(owner, host, member, honest)
+
+    def check_test_commands(self, owner: Owner, host: Device, member: Device, full_group_state: bytes) -> None:
+        """The commands that make messages for one check each give what they mean to: a HostLine
+        with another key's absence in place of the receiver's line, the name hashes a full group state
+        signs, a device message changed and signed again, a code shared with another device."""
+        outsider = bytes((member.reference[0] ^ FIRST_BYTE_FLIP,)) + member.reference[1:]
+        absent = member.wire.read("HostLine", host.host_line_message(member.reference, {}, outsider))
+        self.assertEqual(absent["own_line"], [])
+        self.assertTrue(absent["own_absence"]["neighbors"])
+        carried = member.wire.read("HostLine", host.host_line_message(member.reference, {}, carry_updates=True))
+        self.assertEqual(carried["owner_key_updates"], [])
+        full = member.wire.read("FullGroupState", full_group_state)
+        names = full["display_names"]
+        hashes = Server.name_hashes(
+            member, {"group_name": to_json(names["group_name"]), "member_names": to_json(names["member_names"])}
+        )
+        self.assertEqual(hashes["group_name_hash"], full["group_state"]["group_name_hash"])
+        self.assertEqual(hashes["member_name_hashes"], [line["display_name_hash"] for line in full["lines"]])
+        announcement = host.session_announcement()
+        raised = host.wire.read("SessionAnnouncement", announcement)["boot_count"] + NEXT_STATE_STEP
+        request = {"bytes": announcement.hex(), "changes": {"boot_count": raised}, "group": to_json(owner.group)}
+        resigned = bytes.fromhex(Server.resign(host, request)["bytes"])
+        self.assertTrue(host.wire.verifies("SessionAnnouncement", resigned, host.public_key, owner.group))
+        self.assertEqual(host.wire.read("SessionAnnouncement", resigned)["boot_count"], raised)
+        server = Server()
+        server.devices = {"host": host, "member": member}
+        server.answer({"command": "share_issued", "device": "member", "from": "host"})
+        self.assertEqual(member.issued, host.issued)
 
     def test_the_server_answers_line_by_line(self) -> None:
         requests = [

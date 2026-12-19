@@ -21,8 +21,8 @@ use cpb_conformance::captured::{
 };
 use cpb_conformance::catalog::{remove_member, rename_group, update_owner_key};
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group_with,
-    new_device, reported, settle_network, state_of, step, step_ok,
+    Group, Member, admit_held_devices, bootstrap_with_host_code, epochs_changed_to, event_kinds, group_with_members,
+    hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::{holds_record, required, sent_by_device};
@@ -143,18 +143,19 @@ fn a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch
         &world,
         TEST,
         "models/bus/bus_traces.pyv.part, run 83; format 6.5, 7.1",
-        "the group member takes the owner key update alone: CPB_EVENT_EPOCH_CHANGED, the next epoch, a new session, \
-         and no group state certificate in it",
+        "the group member takes the owner key update alone: CPB_EVENT_EPOCH_CHANGED naming the next epoch, the next \
+         epoch, a new session, and no group state certificate in it",
         &format!(
-            "epoch {} then {}; boot count {} then {}; ready {}; events: {}",
+            "epoch {} then {}; epochs changed to {:?}; boot count {} then {}; ready {}; events: {}",
             before.epoch,
             passed.epoch,
+            epochs_changed_to(&world, participant, mark),
             before.boot_count,
             passed.boot_count,
             passed.ready,
             event_kinds(&world, participant, mark)
         ),
-        reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+        epochs_changed_to(&world, participant, mark) == [before.epoch.saturating_add(1)]
             && passed.epoch == before.epoch.saturating_add(1)
             && passed.boot_count > before.boot_count
             && !passed.ready,

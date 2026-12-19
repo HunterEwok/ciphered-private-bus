@@ -19,8 +19,9 @@ from collections.abc import Callable
 from typing import Any, TextIO
 
 from cpb_device import invalid
-from cpb_device.device import PAIR, Device
+from cpb_device.device import PAIR, Device, merge
 from cpb_device.owner import NEXT_KEY, Owner
+from cpb_device.wire import DISPLAY_NAME, GROUP_NAME
 
 HEX_FIELD = "hex"
 # The commands of a group owner's key store, by the name the test gives it.
@@ -123,7 +124,12 @@ class Server:
                 "packet": device.earlier_update_to(raw(request, "peer"), request["number"]).hex()
             },
             "host_line": lambda device, request: {
-                "bytes": device.host_line_message(raw(request, "peer"), from_changes(request.get("changes", {}))).hex()
+                "bytes": device.host_line_message(
+                    raw(request, "peer"),
+                    from_changes(request.get("changes", {})),
+                    raw(request, "absent") if "absent" in request else None,
+                    carry_updates=bool(request.get("carry_updates", False)),
+                ).hex()
             },
             "announcement": lambda device, request: {
                 "bytes": device.announcement(
@@ -140,6 +146,9 @@ class Server:
                 "messages": [{"type": type_name, "value": to_json(value)} for type_name, value in device.owner_messages]
             },
             "certify": lambda device, request: to_json(device.certify_with(from_changes(request.get("changes", {})))),
+            "name_hashes": self.name_hashes,
+            "share_issued": lambda device, request: device.issued.update(self.devices[request["from"]].issued),
+            "resign": self.resign,
         }
 
     def answer(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -273,6 +282,36 @@ class Server:
         """A message as the second reader of the format reads it: its type and its fields."""
         type_name, value = device.wire.read_any(data)
         return {"type": type_name, "value": to_json(value)}
+
+    @staticmethod
+    def resign(device: Device, request: dict[str, Any]) -> dict[str, Any]:
+        """The message `bytes` with `changes` laid over it, signed again with the device key over the
+        SignatureContent of `group` (Section 3.4): a message whose fields differ from what was sent
+        and whose signature verifies."""
+        type_name, value = device.wire.read_any(raw(request, "bytes"))
+        group = request["group"]
+        bound = {
+            "owner_key": bytes.fromhex(group["owner_key"]),
+            "epoch": group["epoch"],
+            "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
+        }
+        changed = merge(value, from_changes(request.get("changes", {})))
+        return {"bytes": device.wire.signed(type_name, changed, device.private_key, bound).hex()}
+
+    @staticmethod
+    def name_hashes(device: Device, request: dict[str, Any]) -> dict[str, Any]:
+        """The group name hash of `group_name` and the display name hash of each of `member_names`,
+        salted names as the second reader reads them, each over its own salted name with its own
+        label (format 6.1, 6.2)."""
+
+        def hash_of(label: bytes, salted: dict[str, str]) -> bytes:
+            value = {"salt": bytes.fromhex(salted["salt"]), "name": bytes.fromhex(salted["name"])}
+            return device.wire.ref(label, device.wire.write("SaltedName", value))
+
+        return {
+            "group_name_hash": hash_of(GROUP_NAME, request["group_name"]),
+            "member_name_hashes": [hash_of(DISPLAY_NAME, salted) for salted in request["member_names"]],
+        }
 
     @staticmethod
     def answer_everyone(device: Device, request: dict[str, Any]) -> None:

@@ -1640,7 +1640,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[keys_run]]
 lemma = "executable_pipe_again"
-tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[keys_run]]
 lemma = "executable_unavailable"
@@ -1664,7 +1664,7 @@ tests = ["tests/conformance/tests/announcements.rs::host_after_the_closure_bring
 
 [[keys_run]]
 lemma = "executable_state_by_chain"
-tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
 
 [[keys_run]]
 lemma = "executable_two_moves"
@@ -1676,11 +1676,11 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_
 
 [[keys_run]]
 lemma = "executable_end"
-tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[keys_run]]
 lemma = "executable_tool_exchange"
-tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it"]
+tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it", "tests/conformance/tests/life_cycle.rs::host_response_holds_the_admission_request_it_keeps"]
 
 [[keys_run]]
 lemma = "executable_removal_from_anyone"
@@ -1692,7 +1692,7 @@ tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of
 
 [[keys_run]]
 lemma = "executable_state_from_anyone"
-tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
 
 [[keys_run]]
 lemma = "executable_raise"
@@ -1702,7 +1702,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 name = "STATE_UNSIGNED"
 falsifies = "state_authentic"
 says = "a group state is taken without the group owner's signature"
-tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
 name = "EPOCH_UNSIGNED"
@@ -1816,7 +1816,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_its_rem
 name = "ABSENCE_UNCHECKED"
 falsifies = "removal_authentic"
 says = "a removal is taken without the proof that the key is absent"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[keys_variant]]
 name = "CSTATE_ANY_MEMBER"
@@ -1852,7 +1852,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_g
 name = "LINE_TWICE"
 falsifies = "name_unique"
 says = "the group owner puts two lines of one key into a tree"
-tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match"]
+tests = ["tests/conformance/tests/life_cycle.rs::tool_approves_no_group_state_with_two_lines_of_one_key", "tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match"]
 
 [[keys_variant]]
 name = "ROOT_TWICE"
@@ -1870,7 +1870,7 @@ tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_stat
 name = "STATE_PACKET_OPEN"
 falsifies = "state_packet_authentic"
 says = "a state packet is taken in the clear, with no exchange"
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_of_its_host_in_the_clear"]
 
 [[keys_variant]]
 name = "STATE_PACKET_ANY_SENDER"
@@ -1882,7 +1882,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_upda
 name = "UNAVAILABLE_OPEN"
 falsifies = "state_packet_authentic"
 says = "an update unavailable packet is taken in the clear, with no exchange"
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_of_its_host_in_the_clear"]
 
 [[keys_variant]]
 name = "UNAVAILABLE_ANY_SENDER"
@@ -1912,7 +1912,7 @@ tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discar
 name = "ANNOUNCEMENT_OPEN_NUMBER"
 falsifies = "session_announced"
 says = "the signature does not cover the boot count"
-tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
+tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature"]
 
 [[keys_variant]]
 name = "BOOT_COUNT_REUSE"
@@ -1972,7 +1972,7 @@ tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_noth
 name = "ANNOUNCEMENT_OPEN_ADDRESSEE"
 falsifies = "announcement_agreement"
 says = "the signature does not cover the addressee"
-tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
+tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature"]
 
 [[keys_variant]]
 name = "ONE_SECRET"
@@ -1990,7 +1990,7 @@ tests = ["tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_th
 name = "SAME_KIND"
 falsifies = "packet_authentic"
 says = "a setup packet and a data packet carry one kind label"
-tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
+tests = ["tests/conformance/tests/captured_model.rs::a_packet_is_taken_only_as_the_kind_its_label_names"]
 
 [[keys_variant]]
 name = "GROUP_UNBOUND"
@@ -2014,7 +2014,7 @@ tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_noth
 name = "PACKET_ANY_EXCHANGE"
 falsifies = "members_only"
 says = "a packet is taken under the key of a bootstrapping exchange"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update"]
+tests = ["tests/conformance/tests/captured_model.rs::member_takes_host_packets_only_under_the_pair_pipe", "tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update"]
 
 [[keys_variant]]
 name = "PEER_UNCHECKED"
@@ -2026,13 +2026,13 @@ tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permissi
 name = "PIPE_KEPT"
 falsifies = "accepted_under_current_pipe"
 says = "the keys of an ended pipe are kept and used"
-tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
+tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[keys_variant]]
 name = "ENDED_CAPTURED"
 falsifies = "ended_session_not_captured"
 says = "a session that has ended is captured"
-tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
+outside = "the variant is the capture of a core after its session ended: the session private key and the keys of its pipes never leave the core, so no test can capture a core and show what it would still hold; that a receiver which holds the newer session discards packets under the keys of the session before it is checked by tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"
 
 [[keys_variant]]
 name = "BOOTSTRAP_NO_BINDER"
@@ -2062,7 +2062,7 @@ tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_onl
 name = "SHORT_CONFIRM_UNCHECKED"
 falsifies = "bootstrapping_key_holder"
 says = "the host does not check the key confirmation of a short code"
-tests = ["tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code", "tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt"]
+tests = ["tests/conformance/tests/short_codes.rs::host_takes_a_device_confirmation_only_with_its_mac", "tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code", "tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_NUMBER_SECRET"
@@ -2074,7 +2074,7 @@ tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_onl
 name = "BOOTSTRAP_REUSE"
 falsifies = "code_once"
 says = "a successful bootstrapping leaves the bootstrapping code open"
-tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
+tests = ["tests/conformance/tests/codes.rs::a_used_code_bootstraps_no_second_device", "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
 
 [[keys_variant]]
 name = "SHORT_CODE_TAGGED"
@@ -2098,7 +2098,7 @@ tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_
 name = "BOOTSTRAP_ANY_HOST"
 falsifies = "code_named_host"
 says = "the new device does not compare the host key named"
-tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_only_its_addressee"]
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_takes_an_answer_only_from_the_host_its_code_names", "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_only_its_addressee"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_HOST_UNSIGNED"
@@ -2170,7 +2170,7 @@ tests = ["tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_wh
 name = "REQUEST_OPEN"
 falsifies = "request_secret"
 says = "the key of a request leaves out the encapsulated secret"
-tests = ["tests/conformance/tests/captured_owner_requests.rs::host_answers_admission_requests_only_to_the_owner_key"]
+tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows", "tests/conformance/tests/captured_owner_requests.rs::host_answers_admission_requests_only_to_the_owner_key"]
 
 [[keys_variant]]
 name = "REQUEST_UNSIGNED"

@@ -23,6 +23,7 @@ use cpb_conformance::group::{
 use cpb_conformance::observe::{reported_kind, require_suites, required, sent_kinds, suite_lengths, supported_suites};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
 use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
 
@@ -335,6 +336,51 @@ fn bootstrap_messages_reach_only_their_addressee() -> Result<(), Failure> {
         )?;
     }
     Ok(())
+}
+
+/// A bootstrapping code ends with the bootstrapping it gave: a second new device that starts
+/// bootstrapping with the code the first used gets no bootstrap host announcement, the host holds no
+/// second admission request and the second device is not bootstrapped; a new exchange on the closed
+/// code, not a repeat of the first one's messages (format 8.1, 8.5, 9.9).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_used_code_bootstraps_no_second_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::a_used_code_bootstraps_no_second_device";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let first = new_device(&mut world, TEST, "first new device", suite)?;
+        let code = bootstrap_with_host_code(&mut world, TEST, &group, first, b"first new device")?;
+        let second = new_device(&mut world, TEST, "second new device", suite)?;
+        let mark = world.mark();
+        let call = world.start_bootstrapping(second, &code.code, b"second new device")?;
+        step_ok(&world, TEST, "api.md 7.2, format 8.2", call)?;
+        settle_network(&mut world, TEST)?;
+        let host = Participant::Device(group.host.device);
+        let answered = sent_kinds(&world, group.host.device, mark).contains(&BOOTSTRAP_HOST_ANNOUNCEMENT);
+        let held = reported(&world, host, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let bootstrapped = reported(&world, Participant::Device(second), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+        let observed = format!(
+            "host answered with a bootstrap host announcement: {answered}; host: {}; second device: {}",
+            event_kinds(&world, host, mark),
+            event_kinds(&world, Participant::Device(second), mark)
+        );
+        let claim = required(
+            TEST,
+            &[],
+            "format 8.1, 8.5, 9.9",
+            "a host answers no new device announcement made with a code it closed when it bootstrapped another \
+             device: no BootstrapHostAnnouncement, no CPB_EVENT_ADMISSION_REQUEST_HELD, and the second device \
+             reports no CPB_EVENT_BOOTSTRAPPED",
+        );
+        if record(&world, claim, &observed, !answered && !held && !bootstrapped)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The last message of `kind` that `participant` sent since `mark`.

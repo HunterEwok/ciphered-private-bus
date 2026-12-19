@@ -18,13 +18,18 @@
 use cpb_conformance::captured::{
     Captured, CapturedDevice, Content, OwnerKeys, flip, join, owner_held_group, sealed, supported_suites,
 };
-use cpb_conformance::group::{Group, event_kinds, reported, settle_network, step};
+use cpb_conformance::group::{Group, epochs_changed_to, event_kinds, reported, settle_network, state_of, step};
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::required;
 use cpb_conformance::states::{discard_claim, discards};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind};
+
+/// One owner key update: the host moves one epoch on.
+const ONE_EPOCH: u16 = 1;
+/// Two links of the chain: the host moves two epochs on.
+const TWO_EPOCHS: u16 = 2;
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x004f_574e_4552_4b45;
@@ -102,14 +107,15 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
         let closure_of_the_first_epoch = closure(&captured, &owner, [])?;
         refused_updates(&mut world, TEST, &captured, &owner, &group, suite, &mut failed)?;
         let honest = key_update(&captured, &owner, [("advance", Value::Bool(true))])?;
-        let moved = moves(&mut world, TEST, &group, [honest.clone()])?;
+        let (moved, observed) = moves(&mut world, TEST, &group, [honest.clone()], ONE_EPOCH)?;
         step(
             &world,
             TEST,
             "format 6.5; api.md A.2",
-            "the host takes the owner key update the next owner key signs: CPB_EVENT_EPOCH_CHANGED",
-            &moved.1,
-            moved.0 == 1,
+            "the host takes the owner key update the next owner key signs: CPB_EVENT_EPOCH_CHANGED, naming the epoch \
+             after the one it held",
+            &observed,
+            moved,
         )?;
         let expected = "a host that moved to the next epoch discards the owner key update it took again, the group \
                         closure of the epoch it left and a setup packet of a group member still in that epoch: \
@@ -205,14 +211,15 @@ fn refused_chain(
                     before it would lead there: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 6.5", expected);
     let gap = discards(world, claim, group.host.device, OWNER_ADDRESS, second.clone())?;
-    let (moved, events) = moves(world, test, group, [first, second])?;
+    let (moved, observed) = moves(world, test, group, [first, second], TWO_EPOCHS)?;
     step(
         world,
         test,
         "format 6.5; api.md A.2",
-        "the host takes the two links in order: CPB_EVENT_EPOCH_CHANGED twice",
-        &format!("second link alone discarded: {gap}; epochs changed: {moved}; events: {events}"),
-        gap && moved == 2,
+        "the host takes the two links in order: CPB_EVENT_EPOCH_CHANGED twice, naming the next epoch and the one \
+         after it",
+        &format!("second link alone discarded: {gap}; {observed}"),
+        gap && moved,
     )?;
     Ok(())
 }
@@ -227,23 +234,34 @@ fn refused_closures(
     group: &Group,
     failed: &mut Vec<String>,
 ) -> Result<(), Failure> {
-    let cases = [
-        ("an owner signature that does not verify", ("signed_changes", json::object([("owner_signature", flip())]))),
+    let epoch = i128::from(state_of(world, group.host.device)?.epoch);
+    let signed_epoch = json::object([("group", json::object([("epoch", Value::Number(epoch.saturating_add(1)))]))]);
+    let held_epoch = json::object([("group", json::object([("epoch", Value::Number(epoch))]))]);
+    let cases: [(&str, Vec<(&str, Value)>); 5] = [
+        (
+            "an owner signature that does not verify",
+            vec![("signed_changes", json::object([("owner_signature", flip())]))],
+        ),
         (
             "the Group and the closing key of the current epoch put after the signature into the closure of the \
              epoch before",
-            ("of_previous_epoch", Value::Bool(true)),
+            vec![("of_previous_epoch", Value::Bool(true))],
         ),
-        ("the owner key of the Group as the closing key", (CLOSING, Value::Text(CURRENT_KEY.to_owned()))),
-        ("a closing key the Group does not name", (CLOSING, Value::Text(FRESH_KEY.to_owned()))),
+        (
+            "the next owner key of its Group signing another epoch, the epoch of its Group put back after the \
+             signature",
+            vec![("changes", signed_epoch), ("signed_changes", held_epoch)],
+        ),
+        ("the owner key of the Group as the closing key", vec![(CLOSING, Value::Text(CURRENT_KEY.to_owned()))]),
+        ("a closing key the Group does not name", vec![(CLOSING, Value::Text(FRESH_KEY.to_owned()))]),
     ];
     let expected = "a host discards a group closure that is not signed with the next owner key of its Group over \
-                    all of it, or whose closing key its Group does not name: CPB_STATUS_DISCARDED, nothing sent, \
-                    stored or reported";
-    let claim = discard_claim(test, &[], "format 6.6", expected);
-    for (what, field) in cases {
-        let names_another_key = field.0 == CLOSING;
-        let message = closure(captured, owner, [field])?;
+                    all of it, the epoch of the Group included, or whose closing key its Group does not name: \
+                    CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 6.6, 3.4", expected);
+    for (what, fields) in cases {
+        let names_another_key = fields.iter().any(|(name, _)| *name == CLOSING);
+        let message = closure(captured, owner, fields)?;
         let mark = world.mark();
         if !discards(world, claim, group.host.device, OWNER_ADDRESS, message)? {
             failed.push(format!("{:?}: a group closure with {what} was taken", group.suite));
@@ -255,26 +273,28 @@ fn refused_closures(
     Ok(())
 }
 
-/// Gives the host `updates` one after another and gives how many times it reported
-/// `CPB_EVENT_EPOCH_CHANGED`, with the events it reported.
+/// Gives the host `updates` one after another; gives whether the `CPB_EVENT_EPOCH_CHANGED` events
+/// it reported name, in order, the `steps` epochs after the one it held before, with the epochs they
+/// name and the events it reported, for a result line.
 fn moves(
     world: &mut World,
     test: &str,
     group: &Group,
     updates: impl IntoIterator<Item = Vec<u8>>,
-) -> Result<(usize, String), Failure> {
+    steps: u16,
+) -> Result<(bool, String), Failure> {
     let host = Participant::Device(group.host.device);
+    let before = state_of(world, group.host.device)?.epoch;
     let mark = world.mark();
     for update in updates {
         world.inject(host, OWNER_ADDRESS, update)?;
         settle_network(world, test)?;
     }
-    let moved = world
-        .events_since(host, mark)
-        .iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
-        .count();
-    Ok((moved, event_kinds(world, host, mark)))
+    let epochs = epochs_changed_to(world, host, mark);
+    let expected: Vec<u16> = (1..=steps).map(|step| before.saturating_add(step)).collect();
+    let observed =
+        format!("epoch before {before}; epochs changed to {epochs:?}; events: {}", event_kinds(world, host, mark));
+    Ok((epochs == expected, observed))
 }
 
 /// The captured member seals to the host a setup packet under `transfer` and gives it; gives

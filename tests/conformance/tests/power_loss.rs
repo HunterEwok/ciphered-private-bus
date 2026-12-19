@@ -20,11 +20,14 @@ use cpb_conformance::catalog::rename_group;
 use cpb_conformance::group::{
     Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members, settle_network, state_of, step,
 };
-use cpb_conformance::observe::{asks_to_store, require_suites, required, suite_lengths, supported_suites};
+use cpb_conformance::observe::{
+    AnnouncedSession, announced_session, asks_to_store, require_suites, required, suite_lengths, supported_suites,
+};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::storage::{AfterPowerLoss, Pending, Record, RecordName};
+use cpb_simulator::world::Happening;
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{cpb_message_kind, cpb_record_kind};
 
@@ -32,8 +35,6 @@ use cpb_sys::{cpb_message_kind, cpb_record_kind};
 const SEED: u64 = 0x504F_5745_524C_4F53;
 
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
-const SESSION_ANNOUNCEMENT: u8 = 0x08;
-const ANNOUNCEMENT_WITH_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE;
 
 /// Where the key pointer begins in a packet header (format 9.1).
 const KEY_POINTER_OFFSET: usize = 3;
@@ -41,17 +42,6 @@ const KEY_POINTER_OFFSET: usize = 3;
 const SEQUENCE_NUMBER_OFFSET: usize = 11;
 /// The bytes of a packet header.
 const PACKET_HEADER_LENGTH: usize = 19;
-/// The bytes of a message header (format 3.1).
-const MESSAGE_HEADER_LENGTH: usize = 7;
-/// Where the message kind is in a message header.
-const KIND_OFFSET: usize = 2;
-/// Where `length` is in a message header.
-const LENGTH_OFFSET: usize = 3;
-/// The bytes of `epoch` in a session announcement (format 7.1).
-const EPOCH_LENGTH: usize = 2;
-/// The bytes of `boot_count`.
-const BOOT_COUNT_LENGTH: usize = 4;
-
 /// Rounds of work in the power loss run, each followed by the writes it asked for.
 const POWER_LOSS_ROUNDS: usize = 24;
 /// Data packets in each transfer of the work.
@@ -85,39 +75,36 @@ fn packets(world: &World) -> Vec<(Vec<u8>, u64, Envelope)> {
         .collect()
 }
 
-/// The session announcement inside `bytes`: the message itself, or the one an announcement with
-/// line ends with (format 7.5); none for other messages.
-fn session_announcement(bytes: &[u8]) -> Option<&[u8]> {
-    match bytes.get(KIND_OFFSET).copied() {
-        Some(SESSION_ANNOUNCEMENT) => Some(bytes),
-        Some(kind) if kind == u8::try_from(ANNOUNCEMENT_WITH_LINE.0).ok()? => (MESSAGE_HEADER_LENGTH..bytes.len())
-            .find_map(|start| {
-                let inner = bytes.get(start..)?;
-                let length = u32::from_be_bytes(inner.get(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH)?.try_into().ok()?);
-                let whole = usize::try_from(length).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
-                (inner.get(KIND_OFFSET) == Some(&SESSION_ANNOUNCEMENT) && whole == inner.len()).then_some(inner)
-            }),
-        _ => None,
-    }
-}
+/// The function a device's life begins with: a call of it is a start after power came on.
+const START_FUNCTION: &str = "cpb_core_init";
 
-/// The device, boot count and session public key of every session announced in the run.
-fn announced_sessions(world: &World, hash: usize, signature: usize) -> Vec<(Vec<u8>, u32, Vec<u8>)> {
-    world
-        .seen
-        .iter()
-        .filter_map(|envelope| {
-            let announcement = session_announcement(&envelope.bytes)?;
-            let device_start = MESSAGE_HEADER_LENGTH + EPOCH_LENGTH;
-            let key_start = device_start + hash;
-            let boot_end = announcement.len().checked_sub(signature)?;
-            let boot_start = boot_end.checked_sub(BOOT_COUNT_LENGTH)?;
-            let device = announcement.get(device_start..key_start)?.to_vec();
-            let session_key = announcement.get(key_start..boot_start)?.to_vec();
-            let boot_count = u32::from_be_bytes(announcement.get(boot_start..boot_end)?.try_into().ok()?);
-            Some((device, boot_count, session_key))
-        })
-        .collect()
+/// Every session announced in the run by a device of `references`, whoever sent the message; with,
+/// where the device sent it itself, the life of the device it was sent in: how many times the
+/// device had been started when the message went out.
+fn announced_sessions(
+    world: &World,
+    lengths: &cpb_sys::cpb_suite_lengths,
+    references: &BTreeMap<Vec<u8>, usize>,
+) -> Vec<(AnnouncedSession, Option<usize>)> {
+    let mut starts: BTreeMap<Participant, usize> = BTreeMap::new();
+    let mut announced = Vec::new();
+    for entry in &world.history {
+        match &entry.happening {
+            Happening::Call(call) if call.function == START_FUNCTION => {
+                *starts.entry(entry.participant).or_insert(0) += 1;
+            }
+            Happening::Sent { id, .. } => {
+                let Some(envelope) = world.seen.iter().find(|envelope| envelope.id == *id) else { continue };
+                let Some(session) = announced_session(&envelope.bytes, lengths) else { continue };
+                let Some(device) = references.get(&session.device) else { continue };
+                let own = entry.participant == Participant::Device(*device);
+                let life = own.then(|| starts.get(&entry.participant).copied().unwrap_or(0));
+                announced.push((session, life));
+            }
+            _ => {}
+        }
+    }
+    announced
 }
 
 /// Key pointers under which the sequence numbers, in the order the packets were sent, are not
@@ -271,13 +258,14 @@ fn power_lost_at_writes_reuses_no_number() -> Result<(), Failure> {
         if !held {
             failed.push(format!("{suite:?} restart"));
         }
-        let reused = reused_numbers(&world, &lengths);
+        let reused = reused_numbers(&world, &lengths, &group);
         let claim = required(
             TEST,
             &["F-022"],
             "format 9.2, 13.2; api.md 5.2",
             "with the power lost at writes, no two different packets carry one key pointer and sequence number, and \
-             no device announces two session key pairs under one boot count",
+             no device announces two session key pairs under one boot count, nor one boot count and session public key \
+             pair again after it was started again",
         );
         let held = reused.is_empty();
         record(&world, claim, &format!("{} packets; reused: {reused:?}", packets(&world).len()), held)?;
@@ -288,9 +276,10 @@ fn power_lost_at_writes_reuses_no_number() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The key pointers and sequence numbers under which two different packets went out, and the
-/// devices and boot counts under which two session key pairs were announced.
-fn reused_numbers(world: &World, lengths: &cpb_sys::cpb_suite_lengths) -> Vec<String> {
+/// The key pointers and sequence numbers under which two different packets went out; the devices
+/// and boot counts under which two session key pairs were announced; and those under which one
+/// session was announced again in a later life of the device, after it was started again.
+fn reused_numbers(world: &World, lengths: &cpb_sys::cpb_suite_lengths, group: &Group) -> Vec<String> {
     let mut reused = Vec::new();
     let mut by_number: BTreeMap<(Vec<u8>, u64), Vec<u8>> = BTreeMap::new();
     for (pointer, number, envelope) in packets(world) {
@@ -299,13 +288,29 @@ fn reused_numbers(world: &World, lengths: &cpb_sys::cpb_suite_lengths) -> Vec<St
             reused.push(format!("key pointer {pointer:02x?}, sequence number {number}"));
         }
     }
-    let hash = usize::try_from(lengths.hash).unwrap_or(0);
-    let signature = usize::try_from(lengths.device_signature).unwrap_or(0);
+    let references: BTreeMap<Vec<u8>, usize> = std::iter::once(&group.host)
+        .chain(&group.members)
+        .map(|member| (member.reference.clone(), member.device))
+        .collect();
     let mut by_boot: BTreeMap<(Vec<u8>, u32), Vec<u8>> = BTreeMap::new();
-    for (device, boot_count, session_key) in announced_sessions(world, hash, signature) {
-        let first = by_boot.entry((device.clone(), boot_count)).or_insert_with(|| session_key.clone());
-        if *first != session_key {
-            reused.push(format!("device {device:02x?}, boot count {boot_count}"));
+    let mut first_life: BTreeMap<(Vec<u8>, u32), usize> = BTreeMap::new();
+    for (session, life) in announced_sessions(world, lengths, &references) {
+        let key = (session.device.clone(), session.boot_count);
+        let first_key = by_boot.entry(key.clone()).or_insert_with(|| session.session_key.clone());
+        if *first_key != session.session_key {
+            reused.push(format!(
+                "device {:02x?}, boot count {}: two session public keys",
+                session.device, session.boot_count
+            ));
+            continue;
+        }
+        let Some(life) = life else { continue };
+        let first = *first_life.entry(key).or_insert(life);
+        if first != life {
+            reused.push(format!(
+                "device {:02x?}, boot count {}: one session announced in start {first} and again in start {life}",
+                session.device, session.boot_count
+            ));
         }
     }
     reused

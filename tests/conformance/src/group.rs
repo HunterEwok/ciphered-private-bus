@@ -7,6 +7,7 @@
 //! the test with a result line that names the step.
 
 use cpb_simulator::device::Call;
+use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{DeviceConfig, GroupBinding, IssuedCode, Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_draft_kind, cpb_event_kind, cpb_role, cpb_tool_event_kind};
 
@@ -103,6 +104,21 @@ pub fn state_of(world: &mut World, device: usize) -> Result<cpb_core_state, Fail
 #[must_use]
 pub fn reported(world: &World, participant: Participant, mark: usize, kind: cpb_event_kind) -> bool {
     world.events_since(participant, mark).iter().any(|event| event.kind == kind)
+}
+
+/// The epochs that the `CPB_EVENT_EPOCH_CHANGED` events a participant reported since `mark` name,
+/// in the order it reported them; an event without the group state member gives none.
+#[must_use]
+pub fn epochs_changed_to(world: &World, participant: Participant, mark: usize) -> Vec<u16> {
+    world
+        .events_since(participant, mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+        .filter_map(|event| match event.detail {
+            EventDetail::GroupState { epoch, .. } => Some(epoch),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The kinds of the events a participant reported since `mark`, for a result line.

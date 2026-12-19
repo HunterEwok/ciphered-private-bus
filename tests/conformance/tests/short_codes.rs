@@ -15,15 +15,18 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, flip, group_value};
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step_ok,
 };
-use cpb_conformance::observe::{asks_to_store, reported_kind, required, sent_by_device, sent_kinds};
+use cpb_conformance::json;
+use cpb_conformance::observe::{asks_to_store, reported_kind, required, sent_by_device, sent_kinds, supported_suites};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
-use cpb_conformance::{Failure, check};
+use cpb_conformance::{Failure, check, fail_if_any, record, skip};
 use cpb_simulator::interface::EventDetail;
+use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
@@ -290,6 +293,85 @@ fn a_forged_confirmation_fails_the_attempt() -> Result<(), Failure> {
     Ok(())
 }
 
+/// In suite 0x0005 the host takes a `ShortCodeDeviceConfirmation` only if its `MAC_B` verifies:
+/// one whose `confirm_b` is changed and which the device key signs again over the Group of the host
+/// announcement, so that only `MAC_B` fails, gives no admission request and sends the device nothing
+/// under the keys of the exchange. The same exchange with the confirmation as the device sent it
+/// gives the admission request (format 8.6).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_takes_a_device_confirmation_only_with_its_mac() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/short_codes.rs::host_takes_a_device_confirmation_only_with_its_mac";
+    if !supported_suites().contains(&SESPAKE_SUITE) {
+        return skip(
+            SEED,
+            TEST,
+            "format 4.11, 8.6",
+            "cipher suite 0x0005, the one suite whose new device confirms a short code with MAC_B",
+            "the build of the library does not support cipher suite 0x0005",
+        );
+    }
+    let mut failed = Vec::new();
+    for forged in [true, false] {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let group = hosted_group(&mut world, TEST, SESPAKE_SUITE)?;
+        let host = group.host.device;
+        let (device, holder) = device_with_held_key(&mut world, TEST, &captured, "new device", SESPAKE_SUITE)?;
+        let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+        step_ok(&world, TEST, "api.md 7.3", call)?;
+        let (call, _) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
+        step_ok(&world, TEST, "api.md 7.3", call)?;
+        let call = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+        step_ok(&world, TEST, "api.md 7.3", call)?;
+        let _ = relay(&mut world, device, host)?;
+        let _ = relay(&mut world, host, device)?;
+        let _ = relay(&mut world, device, host)?;
+        let _ = relay(&mut world, host, device)?;
+        let confirmation = world
+            .take_in_flight()
+            .into_iter()
+            .find(|envelope| message_kind(&envelope.bytes) == Some(DEVICE_CONFIRMATION))
+            .ok_or("the device sent no ShortCodeDeviceConfirmation")?;
+        let bytes = if forged {
+            let binding = world.group_of_tool(group.tool)?;
+            let request = [
+                ("bytes", json::hex(&confirmation.bytes)),
+                ("changes", json::object([("confirm_b", flip())])),
+                ("group", group_value(&binding)),
+            ];
+            bytes_of(&captured.command(&mut world, &holder, "resign", request)?, "bytes")?
+        } else {
+            confirmation.bytes.clone()
+        };
+        let mark = world.mark();
+        let _ = world.inject(Participant::Device(host), &confirmation.from_address, bytes)?;
+        let held = reported_kind(&world, host, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let sent = sent_kinds(&world, host, mark);
+        let observed = format!(
+            "confirm_b changed: {forged}; host sent {sent:?}; host: {}",
+            event_kinds(&world, Participant::Device(host), mark)
+        );
+        let (expected, holds) = if forged {
+            (
+                "the host takes no ShortCodeDeviceConfirmation whose MAC_B does not verify, though its signature \
+                 does: no CPB_EVENT_ADMISSION_REQUEST_HELD, and it sends nothing under the keys of the exchange",
+                !held && sent.is_empty(),
+            )
+        } else {
+            (
+                "the host takes the ShortCodeDeviceConfirmation as the device sent it: \
+                 CPB_EVENT_ADMISSION_REQUEST_HELD",
+                held,
+            )
+        };
+        if record(&world, required(TEST, &[], "format 8.6", expected), &observed, holds)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// After a whole exchange, its messages given again: the host, whose code is used, discards the
 /// device's announcement and, in suite 0x0005, a device confirmation it awaits no more; a new device
 /// with no window open discards the host's answer.
@@ -531,7 +613,7 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
     const TEST: &str =
         "tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_failed_signature_counts_against_the_code";
     if !short_code_suites().contains(&SESPAKE_SUITE) {
-        return cpb_conformance::skip(
+        return skip(
             SEED,
             TEST,
             "format 8.6",

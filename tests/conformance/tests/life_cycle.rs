@@ -19,10 +19,13 @@ use cpb_conformance::group::{
     Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
     hosted_group, new_device, reported, settle_network, state_of, step_ok,
 };
+use cpb_conformance::observe::sent_kinds;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_tool_event_kind};
+use cpb_sys::{
+    cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_tool_event_kind,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4C49_4645;
@@ -101,6 +104,96 @@ fn new_device_bootstraps_with_a_code_of_the_host() -> Result<(), Failure> {
         event_kinds(&world, host, mark)
     );
     check(&world, claim, &observed, closed && request_kept && role == cpb_role::CPB_ROLE_NEW_DEVICE)
+}
+
+/// The tool asks the host for the admission requests it holds: the host answers with one host
+/// response, and that response holds the admission request of the device it bootstrapped, with the
+/// display name the device proposed; the tool reports it and the answer.
+///
+/// Requirement: T-048
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_response_holds_the_admission_request_it_keeps() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/life_cycle.rs::host_response_holds_the_admission_request_it_keeps";
+    const PROPOSED_NAME: &[u8] = b"new device";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let device = new_device(&mut world, TEST, "new device", life_cycle_suite())?;
+    bootstrap_with_host_code(&mut world, TEST, &group, device, PROPOSED_NAME)?;
+    let mark = world.mark();
+    let call = world.request_admission_requests(group.tool)?;
+    step_ok(&world, TEST, "api.md 8, format 11.3", call)?;
+    settle_network(&mut world, TEST)?;
+    let responses = sent_kinds(&world, group.host.device, mark)
+        .into_iter()
+        .filter(|kind| *kind == cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)
+        .count();
+    let tool_events = world.tool_events_since(Participant::Tool(group.tool), mark);
+    let names: Vec<String> = tool_events
+        .iter()
+        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
+        .map(|event| String::from_utf8_lossy(&event.admission_display_name).into_owned())
+        .collect();
+    let answered = tool_events.iter().any(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED.0);
+    let claim = Claim {
+        test: TEST,
+        requirements: &["T-048"],
+        section: "format 11.3, 11.4, 8.5; api.md A.4",
+        expected: "the host answers the tool's owner request with one HostResponse that holds the one admission \
+                   request it keeps: the tool reports CPB_TOOL_EVENT_ADMISSION_REQUEST once, with the display name \
+                   the device proposed, and CPB_TOOL_EVENT_REQUEST_ANSWERED",
+        strength: Strength::Required,
+    };
+    let observed =
+        format!("host responses sent: {responses}; admission requests given: {names:?}; tool answered: {answered}");
+    let proposed = String::from_utf8_lossy(PROPOSED_NAME).into_owned();
+    check(&world, claim, &observed, responses == 1 && names == [proposed] && answered)
+}
+
+/// The tool does not approve a group state in which two lines hold one device key: a draft that
+/// adds a group member's key a second time is refused, when the line is added or when the draft is
+/// approved; the tool sends nothing and reports no approval, and the host keeps its group state.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn tool_approves_no_group_state_with_two_lines_of_one_key() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/life_cycle.rs::tool_approves_no_group_state_with_two_lines_of_one_key";
+    const ONE_MEMBER: usize = 1;
+    const SECOND_NAME: &[u8] = b"same key again";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
+    let member = group.members.first().ok_or("the group has no member")?.clone();
+    let before = state_of(&mut world, group.host.device)?.group_state_number;
+    let mark = world.mark();
+    let begun = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(&world, TEST, "api.md 8", begun)?;
+    let (added, _) = world.draft_add_member(group.tool, &member.key, SECOND_NAME)?;
+    let approved = if added.is_ok() { Some(world.approve_draft(group.tool)?) } else { None };
+    settle_network(&mut world, TEST)?;
+    let after = state_of(&mut world, group.host.device)?.group_state_number;
+    let tool = Participant::Tool(group.tool);
+    let sent = world.sent_since(tool, mark).len();
+    let reported_approval = world
+        .tool_events_since(tool, mark)
+        .iter()
+        .any(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_GROUP_STATE_APPROVED.0);
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 6.2",
+        expected: "the tool does not approve a group state with two lines of one device key: \
+                   cpb_tool_draft_add_member or cpb_tool_approve_draft does not return CPB_STATUS_OK, the tool \
+                   sends nothing and reports no CPB_TOOL_EVENT_GROUP_STATE_APPROVED, and the host's group state \
+                   number stays",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "line added {:?}; approval {:?}; tool sent {sent} messages; approval reported: {reported_approval}; host's \
+         group state number {before} then {after}",
+        added.status,
+        approved.map(|call| call.status)
+    );
+    let refused = !added.is_ok() || approved.is_some_and(|call| !call.is_ok());
+    check(&world, claim, &observed, refused && sent == 0 && !reported_approval && after == before)
 }
 
 /// The tool takes the admission request from the host and approves a group state that names the

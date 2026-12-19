@@ -17,11 +17,16 @@
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::{require_suites, required, sent_by_device, sent_kinds, supported_suites};
-use cpb_conformance::states::{DeviceState, discard_claim, discards, reach};
+use cpb_conformance::observe::{
+    AnnouncedSession, announced_session, require_suites, required, sent_by_device, sent_kinds, suite_lengths,
+    supported_suites,
+};
+use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach};
 use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_simulator::interface::EventDetail;
+use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_role, cpb_stop_reason};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_stop_reason};
 
 use DeviceState::{
     Bootstrapped, FirstHostWithoutGroupState, Host, HostAfterClosure, HostWithoutCertificate, Member,
@@ -86,7 +91,7 @@ fn copy_in_state(
     let subject = reach(&mut world, test, state, suite)?;
     let device = subject.device;
     let mark = world.mark();
-    let (_copy, copied_boot_count) = start_copy(&mut world, test, device)?;
+    let (copy, copied_boot_count) = start_copy(&mut world, test, device)?;
     settle_network(&mut world, test)?;
     let after = state_of(&mut world, device)?;
     let announced = !sent_kinds(&world, device, mark).is_empty();
@@ -111,7 +116,61 @@ fn copy_in_state(
     if !held {
         failed.push(format!("{row} {}: {observed}", state.name()));
     }
+    if let Some(observed) = raised_session_is_evidence(&world, test, suite, &subject, copy, mark)? {
+        failed.push(format!("{row} {}: {observed}", state.name()));
+    }
     Ok(())
+}
+
+/// The session the device announced after it raised its boot count, read on the wire: it carries
+/// the boot count of the copy and another session public key. Where the device is a group member, its host
+/// holds both and takes them as evidence that the device's key is copied
+/// (`CPB_EVENT_COPIED_KEY_EVIDENCE` naming it). Gives the observation if not so.
+fn raised_session_is_evidence(
+    world: &World,
+    test: &str,
+    suite: cpb_cipher_suite,
+    subject: &Subject,
+    copy: usize,
+    mark: usize,
+) -> Result<Option<String>, Failure> {
+    let lengths = suite_lengths(suite).ok_or("the library gives no lengths for a suite it supports")?;
+    let sessions_of = |participant: usize| -> Vec<AnnouncedSession> {
+        world
+            .sent_since(Participant::Device(participant), mark)
+            .iter()
+            .filter_map(|envelope| announced_session(&envelope.bytes, &lengths))
+            .collect()
+    };
+    let copied = sessions_of(copy).into_iter().next().ok_or("the copy announced no session")?;
+    let raised = sessions_of(subject.device).into_iter().any(|session| {
+        session.device == copied.device
+            && session.boot_count == copied.boot_count
+            && session.session_key != copied.session_key
+    });
+    let member = matches!(subject.state, Member | MemberWithoutCertificate);
+    let evidence = world.events_since(Participant::Device(subject.group.host.device), mark).iter().any(|event| {
+        event.kind == cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE
+            && matches!(&event.detail, EventDetail::Device { device, .. } if *device == copied.device)
+    });
+    let expected = format!(
+        "in the state {} the device announces, after it raised its boot count, a session with the boot count of \
+         the copy and another session public key{}",
+        subject.state.name(),
+        if member {
+            "; its host takes the two as evidence: CPB_EVENT_COPIED_KEY_EVIDENCE naming the device"
+        } else {
+            ""
+        }
+    );
+    let observed = format!(
+        "raised session on the wire: {raised}; host reported the evidence: {evidence}; host events: {}",
+        event_kinds(world, Participant::Device(subject.group.host.device), mark)
+    );
+    let row = announcement_row(subject.state);
+    let held = raised && (evidence || !member);
+    Ok((record(world, required(test, &[row], "format 7.3, 9.8", &expected), &observed, held)? == Outcome::Failed)
+        .then_some(observed))
 }
 
 /// A copy of the device, started from its records, announces a higher boot count with the same

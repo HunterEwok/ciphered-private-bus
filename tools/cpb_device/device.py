@@ -1238,18 +1238,28 @@ class Device:
             self.host, self.group_state = current, current_state
         return self.seal_content(self.pipe_with(device), content)
 
-    def host_line_message(self, device: bytes, changes: dict[str, Any]) -> bytes:
+    def host_line_message(
+        self,
+        device: bytes,
+        changes: dict[str, Any],
+        absent: bytes | None = None,
+        *,
+        carry_updates: bool = False,
+    ) -> bytes:
         """A HostLine for `device` with `changes` (Section 7.4): the group state it hosts, its line
-        and the device's own line, or the proof that its key is absent."""
+        and the device's own line, or the proof that its key is absent. With `absent`, no own line and
+        the proof that the key reference `absent` is absent in its place, whatever `device` is. With
+        `carry_updates`, it carries the owner key updates the group owner's tool sent it, in order."""
+        updates = [value for type_name, value in self.owner_messages if type_name == "OwnerKeyUpdate"]
         value = self.group_state_update_value(device, 0)
         own = value["own_line"][0]["line"] if value["own_line"] else None
         message = {
             "header": {},
-            "owner_key_updates": [],
+            "owner_key_updates": updates if carry_updates else [],
             "group_state": value["group_state"],
             "host_line": value["host_line"],
-            "own_line": [own] if own else [],
-            "own_absence": value["own_absence"],
+            "own_line": [own] if own and absent is None else [],
+            "own_absence": value["own_absence"] if absent is None else self.absence_proof(absent),
         }
         return self.wire.write("HostLine", merge(message, changes))
 

@@ -28,8 +28,8 @@ use cpb_conformance::captured::{
     sealed, supported_suites,
 };
 use cpb_conformance::group::{
-    admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
-    hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
+    Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
+    hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards};
@@ -40,6 +40,9 @@ use cpb_sys::{cpb_event_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4150_5455_5245;
+/// Two group members in the core besides the host: the one an announcement is signed for and the
+/// one it is then readdressed to.
+const TWO_CORE_MEMBERS: usize = 2;
 
 /// The packet contents a bootstrapped device discards under any key (format C.3, T-053).
 const NOT_FOR_A_BOOTSTRAPPED_DEVICE: [&str; 8] = [
@@ -393,4 +396,111 @@ fn announced_boot_counts(
         }
     }
     Ok(counts)
+}
+
+/// A group member discards a session announcement whose fields differ from what the device signed
+/// in one field only: the boot count, raised after the signature, and the addressee of an addressed
+/// session announcement, made after the signature the group member it now names, with that member's
+/// session and an encapsulation to it (format 7.1, 7.2, 3.4: the signature covers both). An honest
+/// addressed announcement to the same member after them it takes, and a setup packet under the keys
+/// of that pipe; a second addressed announcement of the same session, with a new encapsulation, it
+/// does not take into that pipe: a setup packet under the keys of the second encapsulation it does not
+/// take (format 7.2: one addressed announcement for each pipe).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_discards_announcements_changed_after_their_signature() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = group_with_members(&mut world, TEST, suite, TWO_CORE_MEMBERS)?;
+        let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let (Some(first), Some(second)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        captured.set(&mut world, &sender, "answer_announcements", Value::Bool(false))?;
+        for member in [&first, &second] {
+            let call = world.start_session(member.device)?;
+            step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
+        }
+        settle_network(&mut world, TEST)?;
+        let state = captured.command(&mut world, &sender, "state", [])?;
+        let boot_count = state.get("boot_count").and_then(Value::as_number).ok_or("no boot count")?;
+        let raised = json::object([("boot_count", Value::Number(boot_count.saturating_add(1)))]);
+        let announcement = captured.command(&mut world, &sender, "announcement", [("signed_changes", raised)])?;
+        let expected = "a group member discards a session announcement whose boot count was raised after the device \
+                        signed it: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.1, 3.4", expected);
+        if !discards(&mut world, claim, first.device, &sender.address, bytes_of(&announcement, "bytes")?)? {
+            failed.push(format!("{suite:?}: an announcement with a boot count it was not signed with was taken"));
+        }
+        let members = [
+            ("peer", json::hex(&second.reference)),
+            ("changes", json::object([("addressee", json::hex(&first.reference))])),
+            ("signed_changes", json::object([("addressee", json::hex(&second.reference))])),
+        ];
+        let announcement = captured.command(&mut world, &sender, "announcement", members)?;
+        let expected = "a group member discards an addressed session announcement that names it as addressee, with \
+                        its session and an encapsulation to it, where the device signed another addressee: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.2, 3.4", expected);
+        if !discards(&mut world, claim, second.device, &sender.address, bytes_of(&announcement, "bytes")?)? {
+            failed.push(format!("{suite:?}: an announcement readdressed after its signature was taken"));
+        }
+        if let Some(observed) = one_addressed_announcement_for_each_pipe(&mut world, TEST, &captured, &sender, &second)?
+        {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The captured member gives `member` an honest addressed announcement, then a setup packet under
+/// the keys of that pipe, then a second addressed announcement of the same session with a new
+/// encapsulation, then a setup packet under the keys the second one would give. Gives the
+/// observation if the member did not take the first setup packet or took the second.
+fn one_addressed_announcement_for_each_pipe(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    member: &Member,
+) -> Result<Option<String>, Failure> {
+    let participant = Participant::Device(member.device);
+    let addressed = [("peer", json::hex(&member.reference)), ("changes", json::object([]))];
+    let announcement = captured.command(world, sender, "announcement", addressed.clone())?;
+    let call = world.inject(participant, &sender.address, bytes_of(&announcement, "bytes")?)?;
+    step_ok(world, test, "format 7.2, 10.2", call)?;
+    settle_network(world, test)?;
+    let mark = world.mark();
+    let setup =
+        sealed(world, captured, sender, &member.reference, Content::honest("SetupPacketContent", json::object([])))?;
+    world.inject(participant, &sender.address, setup)?;
+    let first_taken = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+    let again = captured.command(world, sender, "announcement", addressed)?;
+    let again_call = world.inject(participant, &sender.address, bytes_of(&again, "bytes")?)?;
+    settle_network(world, test)?;
+    let mark = world.mark();
+    let setup =
+        sealed(world, captured, sender, &member.reference, Content::honest("SetupPacketContent", json::object([])))?;
+    world.inject(participant, &sender.address, setup)?;
+    let second_taken = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "format 7.2, 10.2",
+        expected: "a group member takes one addressed session announcement for each pipe: after an honest one it \
+                   takes a setup packet under the keys of that pipe; a second one of the same session, with a new \
+                   encapsulation, does not change the keys: a setup packet under the keys it would give is not taken",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "setup packet under the first pipe's keys taken: {first_taken}; second addressed announcement {:?}; setup \
+         packet under its keys taken: {second_taken}",
+        again_call.status
+    );
+    let held = first_taken && !second_taken;
+    Ok((record(world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
 }

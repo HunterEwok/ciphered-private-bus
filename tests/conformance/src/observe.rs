@@ -175,3 +175,61 @@ pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengt
     let status = unsafe { cpb_sys::cpb_get_suite_lengths(suite, &raw mut lengths) };
     (status == cpb_sys::cpb_status::CPB_STATUS_OK).then_some(lengths)
 }
+
+/// The bytes of a message header (format 3.1).
+const MESSAGE_HEADER_LENGTH: usize = 7;
+/// Where the message kind is in a message header.
+const KIND_OFFSET: usize = 2;
+/// Where `length` is in a message header.
+const LENGTH_OFFSET: usize = 3;
+/// The bytes of `epoch` in a session announcement (format 7.1).
+const EPOCH_LENGTH: usize = 2;
+/// The bytes of `boot_count` in a session announcement.
+const BOOT_COUNT_LENGTH: usize = 4;
+
+/// A session announced on the wire (format 7.1), as the bytes of the message read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnnouncedSession {
+    /// The key reference of the device that announces it.
+    pub device: Vec<u8>,
+    /// The session public key.
+    pub session_key: Vec<u8>,
+    /// The boot count it was signed with.
+    pub boot_count: u32,
+}
+
+/// The session announcement inside `bytes`: the message itself, or the one an announcement with
+/// line ends with (format 7.5); none for other messages.
+#[must_use]
+pub fn session_announcement(bytes: &[u8]) -> Option<&[u8]> {
+    let alone = u8::try_from(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT.0).ok()?;
+    let with_line = u8::try_from(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE.0).ok()?;
+    match bytes.get(KIND_OFFSET).copied() {
+        Some(kind) if kind == alone => Some(bytes),
+        Some(kind) if kind == with_line => (MESSAGE_HEADER_LENGTH..bytes.len()).find_map(|start| {
+            let inner = bytes.get(start..)?;
+            let length = u32::from_be_bytes(inner.get(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH)?.try_into().ok()?);
+            let whole = usize::try_from(length).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
+            (inner.get(KIND_OFFSET) == Some(&alone) && whole == inner.len()).then_some(inner)
+        }),
+        _ => None,
+    }
+}
+
+/// The session a message announces, alone or with a line around it, read with the lengths of its
+/// suite; none for other messages.
+#[must_use]
+pub fn announced_session(bytes: &[u8], lengths: &cpb_sys::cpb_suite_lengths) -> Option<AnnouncedSession> {
+    let announcement = session_announcement(bytes)?;
+    let hash = usize::try_from(lengths.hash).ok()?;
+    let signature = usize::try_from(lengths.device_signature).ok()?;
+    let device_start = MESSAGE_HEADER_LENGTH.checked_add(EPOCH_LENGTH)?;
+    let key_start = device_start.checked_add(hash)?;
+    let boot_end = announcement.len().checked_sub(signature)?;
+    let boot_start = boot_end.checked_sub(BOOT_COUNT_LENGTH)?;
+    Some(AnnouncedSession {
+        device: announcement.get(device_start..key_start)?.to_vec(),
+        session_key: announcement.get(key_start..boot_start)?.to_vec(),
+        boot_count: u32::from_be_bytes(announcement.get(boot_start..boot_end)?.try_into().ok()?),
+    })
+}

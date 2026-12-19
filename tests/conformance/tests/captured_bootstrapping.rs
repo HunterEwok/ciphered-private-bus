@@ -16,8 +16,8 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, bytes_of, captured_host_group, flip, sealed, steps_since,
-    supported_suites, took_step,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, bytes_of, captured_host_group, flip, group_value, sealed,
+    steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits, skip_without_short_code};
 use cpb_conformance::group::{
@@ -147,6 +147,75 @@ fn new_device_bootstraps_only_with_the_host_the_code_names() -> Result<(), Failu
         )?;
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// A new device takes the answer to its new device announcement only from the host its code names:
+/// another device bound to the same Group that holds the same code, and answers with the right
+/// addressee, session and code number, signed with its own key, is discarded. The answer of the host
+/// the code names it then takes, and goes on with its bootstrap device announcement (format 8.1, 8.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn new_device_takes_an_answer_only_from_the_host_its_code_names() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_bootstrapping.rs::new_device_takes_an_answer_only_from_the_host_its_code_names";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let other = captured.add(&mut world, "another host", suite)?;
+        let binding = world.group_of_tool(group.tool)?;
+        captured.command(&mut world, &other, "bind_group", [("group", group_value(&binding))])?;
+        captured.command(&mut world, &other, "start_session", [])?;
+        settle_network(&mut world, TEST)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let issued = captured.command(&mut world, &host, "issue_code", [])?;
+        captured.command(&mut world, &other, "share_issued", [("from", Value::Text(host.name.clone()))])?;
+        let call = world.start_bootstrapping(device, &bytes_of(&issued, "code")?, PROPOSED_NAME)?;
+        step_ok(&world, TEST, "api.md 7.2, format 8.2", call)?;
+        let held = world.take_in_flight();
+        let announcement = held
+            .iter()
+            .find(|envelope| {
+                message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT)
+            })
+            .ok_or("the new device sent no new device announcement")?;
+        let given =
+            [("from_address", json::hex(&announcement.from_address)), ("bytes", json::hex(&announcement.bytes))];
+        let answer = answer_of(&mut world, &captured, &other, given.clone())?;
+        let expected = "a new device discards a bootstrap host announcement for its session and code from a device \
+                        that is not the host its code names: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 8.1, 8.3", expected);
+        if !discards(&mut world, claim, device, &other.address, answer)? {
+            failed.push(format!("{suite:?}: an answer of a host the code does not name was taken"));
+        }
+        let answer = answer_of(&mut world, &captured, &host, given)?;
+        let mark = world.mark();
+        world.inject(Participant::Device(device), &host.address, answer)?;
+        settle_network(&mut world, TEST)?;
+        step(
+            &world,
+            TEST,
+            "format 8.3, 8.4",
+            "the new device takes the answer of the host its code names: it sends its bootstrap device announcement",
+            &event_kinds(&world, Participant::Device(device), mark),
+            sent_kind(&world, device, mark, cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT),
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The bootstrap host announcement a captured device sends when it is given `given`, a new device
+/// announcement, without putting it in flight.
+fn answer_of<'a>(
+    world: &mut World,
+    captured: &Captured,
+    device: &CapturedDevice,
+    given: impl IntoIterator<Item = (&'a str, Value)>,
+) -> Result<Vec<u8>, Failure> {
+    let (_, sent) = captured.quietly(world, device, "receive", given)?;
+    sent.into_iter()
+        .find(|bytes| message_kind(bytes) == Some(cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT))
+        .ok_or_else(|| Failure::from(format!("{} gave no bootstrap host announcement", device.name)))
 }
 
 /// The captured host issues a bootstrapping code and the core new device starts with it.

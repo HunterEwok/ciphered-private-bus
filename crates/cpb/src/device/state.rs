@@ -440,6 +440,8 @@ impl Core<'_> {
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         let group_state_number = peer.update_owed.take().ok_or_else(|| internal(here!()))?;
+        // The evidence about the keys its certificate revokes follows (format 9.14).
+        peer.evidence_from = Some(0);
         let device = peer.device;
         let keys = peer.pipe.keys.as_mut().ok_or_else(|| internal(here!()))?;
         // The group state, its lines and the certificate are read from their areas while the

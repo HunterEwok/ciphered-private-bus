@@ -30,6 +30,13 @@
 //!
 //! A record that fails to be written frees its slot, and the evidence may come again.
 //!
+//! The host takes evidence about the key of any line of the group state it hosts, made or taken
+//! from a device, and keeps its record: once it is stored, the host reports
+//! `CPB_EVENT_COPIED_KEY_EVIDENCE`, ends the pipe and the transfers with that device, revokes its
+//! line in the certificates it issues from then on, and after each certificate packet or group
+//! state update packet sends the evidence to the receiver if it exchanges packets with that device
+//! (format 9.14). After a restart the record given back revokes the line again.
+//!
 //! | Kind | Index | Form | Fields after `kind` (u16) and `form` (u16) | Length | Secret |
 //! | --- | --- | --- | --- | --- | --- |
 //! | `CPB_RECORD_COPIED_KEY_EVIDENCE` (9) | the slot | 1 | `cipher_suite` (u16) of the group; the `CopiedKeyEvidence` (format 7.3) as the core took or made it, its tail included | 6 + the evidence | no |
@@ -50,8 +57,9 @@ use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::Destination;
 use crate::codec::{
-    AnnouncedSession, Announcement, AnyMessage, CipherSuite, CopiedKeyEvidence, Element, MESSAGE_HEADER_LENGTH,
-    MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, Place, SessionAnnouncement, Sink, SliceWriter, label,
+    AnnouncedSession, Announcement, AnyMessage, CipherSuite, CopiedKeyEvidence, Element, EvidencePacketContent,
+    MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PacketContent, Place,
+    SessionAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::verify_signed;
@@ -151,6 +159,11 @@ enum CopiedState {
         /// The length of the record of the evidence.
         length: usize,
     },
+    /// Host: kept, with the line of the copied key revoked.
+    HostKept {
+        /// The length of the record.
+        length: usize,
+    },
     /// Both records were given back: the record of the evidence is to be deleted.
     StaleEvidence,
     /// The record of the evidence is being deleted.
@@ -196,14 +209,16 @@ impl Core<'_> {
         // The reader refused evidence of another suite than the group's (format 3.5).
         let device = self.reference(label::KEY_REFERENCE, evidence.device_key)?;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_EVIDENCE, location).of(device));
-        if self.hosted.is_some() {
-            // The host keeps evidence about the key of any line of its group state; this version
-            // of the library takes none yet.
-            return Err(discard(Rule::None, here!()));
-        }
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
+        let hosting = self.hosted.is_some();
         let about = if device == own {
             About::Own
+        } else if hosting {
+            // The host takes evidence about the key of any line of its group state.
+            if self.hosted_line_of(device.as_bytes()).is_none() {
+                return Err(discard(Rule::LineNotHeld, here!()));
+            }
+            About::Held
         } else if self.held_host_reference()? == device || self.peer_slot(device.as_bytes()).is_some() {
             About::Held
         } else {
@@ -619,6 +634,10 @@ impl Core<'_> {
                         entry.state = state;
                     }
                 }
+                // The host keeps the evidence it takes or is given back, and revokes the line.
+                CopiedState::ToHost { length } if self.hosted.is_some() => {
+                    self.host_keeps(slot, entry.device, length)?;
+                }
                 CopiedState::StaleEvidence
                     if self.queue_record(StoreContent::DeleteCopiedEvidence { slot }).is_ok() =>
                 {
@@ -630,6 +649,98 @@ impl Core<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Host: keeps the evidence of slot `slot` about `device`, `length` bytes: ends the pipe and the
+    /// transfers with that device and revokes its line; the record of a device the group state no
+    /// longer names is deleted.
+    fn host_keeps(&mut self, slot: usize, device: KeyReference, length: usize) -> Result<(), Failure> {
+        self.drop_copied_session(device);
+        // The host keeps the evidence while the device is in the group (`api.md` A.4).
+        let state = if let Some(line) = self.hosted_line_of(device.as_bytes()) {
+            self.revoke_copied_line(line)?;
+            CopiedState::HostKept { length }
+        } else {
+            CopiedState::StaleEvidence
+        };
+        if let Some(entry) = self.copied_table.get_mut(slot) {
+            entry.state = state;
+        }
+        self.step(SECTION_EVIDENCE, here!());
+        Ok(())
+    }
+
+    /// Host: writes the next evidence packet owed into the area of messages lent (format 9.14):
+    /// after a certificate, to its receiver, about each line the certificate revokes whose key
+    /// the host keeps as copied and that the receiver exchanges packets with.
+    pub(super) fn write_evidence_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+        let Some(hosted) = self.hosted else { return Ok(None) };
+        let Some(issued) = hosted.issued.filter(|issued| issued.stored) else { return Ok(None) };
+        let (suite, crypto) = self.group_crypto()?;
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        while let Some(peer_slot) = self.sending_slot(|peer| peer.evidence_from.is_some()) {
+            let peer = self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref());
+            let (start, receiver_line) =
+                peer.and_then(|peer| Some((peer.evidence_from?, peer.line_index))).ok_or_else(|| internal(here!()))?;
+            let next = self.next_evidence_for(start, receiver_line, held.host, issued.record_length, suite)?;
+            let peer = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut());
+            let peer = peer.ok_or_else(|| internal(here!()))?;
+            let Some((slot, length)) = next else {
+                peer.evidence_from = None;
+                continue;
+            };
+            peer.evidence_from = slot.checked_add(1);
+            let device = peer.device;
+            let address = self.latest_address(peer_slot);
+            let peer = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut());
+            let keys = peer.and_then(|peer| peer.pipe.keys.as_mut()).ok_or_else(|| internal(here!()))?;
+            let stride = self.areas.evidence_stride;
+            let message = stride
+                .checked_mul(slot)
+                .and_then(|start| self.areas.evidence.get(start.checked_add(FIXED_FIELDS)?..start.checked_add(length)?))
+                .ok_or_else(|| internal(here!()))?;
+            let Ok(AnyMessage::CopiedKeyEvidence(evidence)) = AnyMessage::decode(message, suite) else {
+                return Err(internal(here!()));
+            };
+            let content = PacketContent::Evidence(EvidencePacketContent { evidence });
+            let sealed = super::packets::seal_into(crypto, suite, keys, &content, self.areas.message_out)
+                .map_err(|_| internal(here!()))?;
+            return self.sent_or_renewed(sealed, device, address, c"format 9.14");
+        }
+        Ok(None)
+    }
+
+    /// Host: the first slot from `start` on whose evidence goes to the receiver at line
+    /// `receiver_line`: kept, about a line revoked in the certificate issued, of
+    /// `certificate_length` bytes, other than the receiver's and the host's `host_line`, that the
+    /// receiver exchanges packets with. Gives the slot and the length of its record.
+    fn next_evidence_for(
+        &self,
+        start: usize,
+        receiver_line: u16,
+        host_line: u16,
+        certificate_length: usize,
+        suite: CipherSuite,
+    ) -> Result<Option<(usize, usize)>, Failure> {
+        let record = self.areas.issued_certificate.get(..certificate_length).ok_or_else(|| internal(here!()))?;
+        let message = record.get(group::with_header(0)..).ok_or_else(|| internal(here!()))?;
+        let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, suite) else {
+            return Err(internal(here!()));
+        };
+        let full = self.hosted_full_group_state()?.ok_or_else(|| internal(here!()))?;
+        let receiver = super::host::line_at(&full, receiver_line).ok_or_else(|| internal(here!()))?;
+        for (slot, entry) in self.copied_table.iter().enumerate().skip(start) {
+            let CopiedState::HostKept { length } = entry.state else { continue };
+            let Some(line_index) = self.hosted_line_of(entry.device.as_bytes()) else { continue };
+            if line_index == receiver_line || line_index == host_line || !certificate.revoked.contains(line_index) {
+                continue;
+            }
+            let copied = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
+            if receiver.permissions.contains(line_index) || copied.permissions.contains(receiver_line) {
+                return Ok(Some((slot, length)));
+            }
+        }
+        Ok(None)
     }
 
     /// Completes the evidence about the own key in slot `slot` once the own announcement of

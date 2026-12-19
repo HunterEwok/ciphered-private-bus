@@ -189,6 +189,26 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// Revokes the key of line `line_index`, whose key the host keeps as copied, and drafts the
+    /// certificate that lists it, under the next host number while one is left (format 6.7, 7.3).
+    pub(super) fn revoke_copied_line(&mut self, line_index: u16) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+        let (_, bitmap) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
+        if bit_of(bitmap, line_index) {
+            return Ok(());
+        }
+        set_bit(bitmap, line_index, true).ok_or_else(|| internal(here!()))?;
+        for entry in self.peer_table.iter_mut() {
+            if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.line_index == line_index) {
+                peer.marks.key_revoked = true;
+            }
+        }
+        if let Some(host_number) = self.hosted.and_then(|hosted| next_host_number(hosted.draft, hosted.issued)) {
+            self.draft_certificate(host_number);
+        }
+        Ok(())
+    }
+
     /// Writes the record of the draft of `host_number`, without its signature, into the area of the
     /// certificate issued, in place of the one issued before; gives the length written, which is
     /// where the signature goes.
@@ -393,6 +413,8 @@ impl Core<'_> {
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         peer.certificate_owed = false;
+        // The evidence about the keys it revokes follows (format 9.14).
+        peer.evidence_from = Some(0);
         let device = peer.device;
         let keys = peer.pipe.keys.as_mut().ok_or_else(|| internal(here!()))?;
         let record = self.areas.issued_certificate.get(..issued.record_length).ok_or_else(|| internal(here!()))?;

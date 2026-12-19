@@ -72,6 +72,8 @@ mod unit_pipes;
 #[cfg(test)]
 mod unit_pipes_support;
 #[cfg(test)]
+mod unit_record_input;
+#[cfg(test)]
 mod unit_records;
 #[cfg(test)]
 mod unit_removal;

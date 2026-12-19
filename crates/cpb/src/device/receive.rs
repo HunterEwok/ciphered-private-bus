@@ -662,6 +662,7 @@ impl Core<'_> {
             lines_owed: 0,
             lines_sent: 0,
             certificate_owed: false,
+            evidence_from: None,
             update_owed: None,
             marks,
             pipe: Pipe::new(),

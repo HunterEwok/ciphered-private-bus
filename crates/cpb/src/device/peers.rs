@@ -269,6 +269,9 @@ pub(super) struct Peer {
     /// Host: a group state update packet is owed to it, from the group state number it named in
     /// its state request (format 9.7, 9.11).
     pub(super) update_owed: Option<u32>,
+    /// Host: evidence packets are owed to it after the certificate it was sent, about the copied
+    /// keys from this slot of the table of copied keys on (format 9.14).
+    pub(super) evidence_from: Option<usize>,
     /// What keeps this device from it.
     pub(super) marks: PeerMarks,
     /// The pipe with that session.

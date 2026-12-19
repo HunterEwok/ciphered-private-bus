@@ -545,6 +545,11 @@ impl Core<'_> {
         {
             return Ok(Some(sent));
         }
+        if held.is_host()
+            && let Some(sent) = self.write_evidence_packet()?
+        {
+            return Ok(Some(sent));
+        }
         let ready = self.is_ready();
         let names = held.names;
         let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && names && (peer.link.is_host || ready)) else {

@@ -113,11 +113,33 @@ mod proofs {
         let _ = PacketContent::decode(any_input(&bytes), any_suite());
     }
 
+    /// The longest tag of any suite (format 4.3 to 4.8).
+    const LONGEST_TAG: usize = {
+        let mut longest = 0;
+        let mut index = 0;
+        while index < REGISTERED_SUITES.len() {
+            let tag = REGISTERED_SUITES[index].lengths().aead_tag;
+            if tag > longest {
+                longest = tag;
+            }
+            index += 1;
+        }
+        longest
+    };
+
+    /// Packets of up to this many bytes are tried: the header, the longest tag and one byte of
+    /// ciphertext, so that the proof reaches `sealed` in every suite.
+    const PACKET_INPUT_LENGTH: usize = PACKET_HEADER_LENGTH + LONGEST_TAG + 1;
+
+    // The bound of the loops is one above `PACKET_INPUT_LENGTH` + 1; an attribute takes only a
+    // literal.
     #[kani::proof]
-    #[kani::unwind(14)]
+    #[kani::unwind(38)]
     fn reading_any_packet_never_panics() {
-        let bytes: [u8; INPUT_LENGTH] = kani::any();
-        let _ = Packet::decode(any_input(&bytes), any_suite());
+        let bytes: [u8; PACKET_INPUT_LENGTH] = kani::any();
+        let length: usize = kani::any();
+        kani::assume(length <= PACKET_INPUT_LENGTH);
+        let _ = Packet::decode(&bytes[..length], any_suite());
     }
 
     /// Bytes of a line set with three empty fields: the three two-byte lengths.

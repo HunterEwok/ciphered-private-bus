@@ -22,6 +22,10 @@
 // unchecked index, overflowing arithmetic or lossy conversion can be built in. Unit tests
 // may stop at the first unexpected value through the test exceptions of `clippy.toml`.
 
+// A line set of 65 535 lines has a bitmap of 65 535 bits (format 5), and the codec counts its
+// bits in `usize`: a target whose `usize` is narrower than 32 bits cannot build the crate.
+const _: () = assert!(usize::BITS >= 32, "the crate needs a usize of at least 32 bits");
+
 pub mod codec;
 pub mod crypto;
 pub mod limits;

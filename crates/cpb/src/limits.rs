@@ -48,24 +48,29 @@ pub enum SealLimit {
 
 /// What a sender counts for one key: the next sequence number and the weighted count of the
 /// packets sealed under it (format 9.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// The counter is neither `Copy` nor `Clone`: a copy would hand out the same sequence numbers a
+/// second time under the same key. It lives in one place, beside its key.
+#[derive(Debug, PartialEq, Eq)]
 pub struct SealCounter {
     suite: CipherSuite,
     next_sequence_number: Option<u64>,
     sealed_blocks: u64,
+    /// The limit that refused a packet: once one has, the key seals nothing more.
+    refused: Option<SealLimit>,
 }
 
 impl SealCounter {
     /// The counter of a new key: sequence number 0 first, nothing sealed (format 9.2).
     #[must_use]
     pub const fn new(suite: CipherSuite) -> Self {
-        Self { suite, next_sequence_number: Some(0), sealed_blocks: 0 }
+        Self { suite, next_sequence_number: Some(0), sealed_blocks: 0, refused: None }
     }
 
     /// A counter that has already sealed under the key: for tests at the limits.
     #[cfg(any(test, kani))]
     pub(crate) const fn at(suite: CipherSuite, next_sequence_number: Option<u64>, sealed_blocks: u64) -> Self {
-        Self { suite, next_sequence_number, sealed_blocks }
+        Self { suite, next_sequence_number, sealed_blocks, refused: None }
     }
 
     /// The largest sequence number of the suite (format 9.2).
@@ -82,13 +87,33 @@ impl SealCounter {
     }
 
     /// Takes the sequence number for a packet whose `sealed` is `sealed_length` bytes, and counts
-    /// it. A refused packet changes nothing; every later packet is refused too, since the count
-    /// only grows.
+    /// it. The first refusal is final: the key seals no further packet, not even a shorter one,
+    /// and the sender begins a new session (format 9.2).
     ///
     /// # Errors
     ///
-    /// The key may seal no further packet of this length; the sender begins a new session.
+    /// The key may seal no further packet; the sender begins a new session.
     pub fn take(&mut self, sealed_length: usize) -> Result<u64, SealLimit> {
+        if let Some(limit) = self.refused {
+            return Err(limit);
+        }
+        let taken = self.next(sealed_length);
+        match taken {
+            Ok((sequence_number, sealed_blocks)) => {
+                self.sealed_blocks = sealed_blocks;
+                self.next_sequence_number = sequence_number.checked_add(1);
+                Ok(sequence_number)
+            }
+            Err(limit) => {
+                self.refused = Some(limit);
+                Err(limit)
+            }
+        }
+    }
+
+    /// The sequence number and the count after a packet of `sealed_length` bytes, if the key may
+    /// seal it.
+    fn next(&self, sealed_length: usize) -> Result<(u64, u64), SealLimit> {
         let lengths = self.suite.lengths();
         let sequence_number = self.next_sequence_number.ok_or(SealLimit::SequenceNumber)?;
         if sequence_number > Self::max_sequence_number(self.suite) {
@@ -104,9 +129,7 @@ impl SealCounter {
                 }
             }
         };
-        self.sealed_blocks = sealed_blocks;
-        self.next_sequence_number = sequence_number.checked_add(1);
-        Ok(sequence_number)
+        Ok((sequence_number, sealed_blocks))
     }
 
     /// The weighted count of the packets sealed so far.
@@ -132,7 +155,10 @@ pub enum FailedOpen {
 /// What a receiver counts for one key: the packets that failed to open under it, each by its
 /// weight or as one, as the suite says (format 9.10). Only a packet for which `AEAD-Open` was
 /// called and failed is counted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// The counter is neither `Copy` nor `Clone`: a copy would give the key a second allowance of
+/// failures. It lives in one place, beside its key.
+#[derive(Debug, PartialEq, Eq)]
 pub struct FailedOpenCounter {
     suite: CipherSuite,
     failed: u64,
@@ -210,8 +236,11 @@ pub enum NumberLimit {
     NoFurtherSession,
 }
 
-/// The number of the next group state in the same epoch: at most 2^32 - 2, since 2^32 - 1
-/// belongs to the group closure (format 5, 13.2).
+/// The number one above `current` in the same epoch, if a group state may have it: at most
+/// 2^32 - 2, since 2^32 - 1 belongs to the group closure (format 5, 13.2).
+///
+/// This is only the step of one. Which number a new group state takes is not decided here: the
+/// group state after N is N + 2, and N + 1 belongs to the alternate group state of N (format 6.1).
 ///
 /// # Errors
 ///
@@ -324,10 +353,12 @@ mod tests {
             // The next one would pass Nseal: refused, nothing changes.
             assert_eq!(counter.take(TAG + 1), Err(SealLimit::SealedBlocks));
             assert_eq!(counter.sealed_blocks(), limit);
-            // A packet that would pass by one block is refused; a shorter one fits.
+            // A packet that would pass by one block is refused, and so is every later one, even
+            // one that would fit: the sender begins a new session.
             let mut counter = SealCounter::at(suite, Some(7), limit - weight + 1);
             assert_eq!(counter.take(LARGEST_DATA_SEALED), Err(SealLimit::SealedBlocks));
-            assert_eq!(counter.take(TAG + 1), Ok(7));
+            assert_eq!(counter.take(TAG + 1), Err(SealLimit::SealedBlocks));
+            assert_eq!(counter.sealed_blocks(), limit - weight + 1);
         }
         assert_eq!(GCM.lengths().sealed_blocks_limit, Some((1 << 36) - 1));
         assert_eq!(MGM.lengths().sealed_blocks_limit, Some(1 << 42));
@@ -459,6 +490,10 @@ mod proofs {
         } else {
             assert_eq!(counter.sealed_blocks(), blocks);
             assert_eq!(counter.next_sequence_number, next);
+            // After a refusal the key seals nothing more, whatever the length.
+            let later: usize = kani::any();
+            kani::assume(later <= 1 << 32);
+            assert!(counter.take(later).is_err());
         }
     }
 

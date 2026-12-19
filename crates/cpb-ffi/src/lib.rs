@@ -128,13 +128,27 @@ pub extern "C" fn cpb_status_text(status: u32) -> *const c_char {
 }
 
 /// `cpb_get_suite_lengths`: copies the lengths of a cipher suite this build supports.
-#[allow(unsafe_code, reason = "the name is the one the header declares, and no other symbol has it")]
+///
+/// # Safety
+///
+/// `lengths` is null, or points to a `cpb_suite_lengths` of `include/cpb.h` whose `struct_size`
+/// is set and which has at least `struct_size` bytes that nothing else reads or writes during the
+/// call. A null or misaligned pointer, or a `struct_size` too small, gives
+/// `CPB_STATUS_INVALID_ARGUMENT`.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it reads and writes caller memory")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_get_suite_lengths(cipher_suite: u32, lengths: *mut SuiteLengths) -> u32 {
-    get_suite_lengths(cipher_suite, lengths).unwrap_or_else(Status::value)
+pub unsafe extern "C" fn cpb_get_suite_lengths(cipher_suite: u32, lengths: *mut SuiteLengths) -> u32 {
+    // SAFETY: the caller keeps the contract of `# Safety`, the one `get_suite_lengths` needs.
+    unsafe { get_suite_lengths(cipher_suite, lengths) }.unwrap_or_else(Status::value)
 }
 
-fn get_suite_lengths(cipher_suite: u32, lengths: *mut SuiteLengths) -> Result<u32, Status> {
+/// The work of [`cpb_get_suite_lengths`].
+///
+/// # Safety
+///
+/// As [`cpb_get_suite_lengths`].
+#[allow(unsafe_code, reason = "reads and writes the structure the caller passes")]
+unsafe fn get_suite_lengths(cipher_suite: u32, lengths: *mut SuiteLengths) -> Result<u32, Status> {
     if lengths.is_null() || !lengths.is_aligned() {
         return Err(Status::InvalidArgument);
     }

@@ -14,6 +14,14 @@
 /* A value that names no status (api.md 9.1). */
 #define NOT_A_STATUS ((cpb_status)0xF000u)
 
+/*
+ * The parts of the interface the library under test was built with: by default the default build
+ * of the crate, which has all three. A check of another build defines it on the command line.
+ */
+#ifndef EXPECTED_BUILD_FEATURES
+#define EXPECTED_BUILD_FEATURES (CPB_BUILD_FEATURE_HOST | CPB_BUILD_FEATURE_TOOL | CPB_BUILD_FEATURE_KEY_IN_LIBRARY)
+#endif
+
 /* Lengths of suite 0x0001 (format 4.3): an uncompressed P-256 point, r and s, SHA-256. */
 #define SUITE_0X0001_DEVICE_PUBLIC_KEY 65u
 #define SUITE_0X0001_DEVICE_SIGNATURE 64u
@@ -35,9 +43,8 @@ int main(void)
     const char *text = NULL;
 
     expect(cpb_api_version() == CPB_API_VERSION, "cpb_api_version is the version of the header");
-    expect((cpb_build_features() & ~(uint32_t)(CPB_BUILD_FEATURE_HOST | CPB_BUILD_FEATURE_TOOL |
-                                               CPB_BUILD_FEATURE_KEY_IN_LIBRARY)) == 0u,
-           "cpb_build_features names only parts of the header");
+    expect(cpb_build_features() == (uint32_t)(EXPECTED_BUILD_FEATURES),
+           "cpb_build_features names exactly the parts of this build");
 
     memset(&lengths, 0, sizeof lengths);
     lengths.struct_size = (uint32_t)sizeof lengths;

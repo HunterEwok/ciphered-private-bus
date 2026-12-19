@@ -25,6 +25,15 @@ fn enumerated(name: &str) -> u32 {
     line[prefix.len()..].trim_end_matches(',').parse().unwrap()
 }
 
+/// Calls `cpb_get_suite_lengths` as a C program would, with a pointer that is null, misaligned,
+/// or to a structure of at least the size it states.
+#[allow(unsafe_code, reason = "calls the exported function with the pointers each test makes")]
+fn get_lengths(cipher_suite: u32, lengths: *mut SuiteLengths) -> u32 {
+    // SAFETY: every test passes null, a misaligned pointer, or a pointer to a structure of its own
+    // whose `struct_size` is at most the bytes behind it.
+    unsafe { cpb_get_suite_lengths(cipher_suite, lengths) }
+}
+
 /// `UnsupportedCipherSuite` as `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
 fn status_name(status: Status) -> String {
     let mut name = String::from("CPB_STATUS");
@@ -55,8 +64,12 @@ fn build_features_are_the_bits_of_the_header() {
     assert_eq!(BUILD_FEATURE_HOST, enumerated("CPB_BUILD_FEATURE_HOST"));
     assert_eq!(BUILD_FEATURE_TOOL, enumerated("CPB_BUILD_FEATURE_TOOL"));
     assert_eq!(BUILD_FEATURE_KEY_IN_LIBRARY, enumerated("CPB_BUILD_FEATURE_KEY_IN_LIBRARY"));
-    let all = BUILD_FEATURE_HOST | BUILD_FEATURE_TOOL | BUILD_FEATURE_KEY_IN_LIBRARY;
-    assert_eq!(cpb_build_features() & !all, 0);
+    // Exactly the parts this build was made with, by the values of the header.
+    let part = |built: bool, name: &str| if built { enumerated(name) } else { 0 };
+    let expected = part(cfg!(feature = "host"), "CPB_BUILD_FEATURE_HOST")
+        | part(cfg!(feature = "tool"), "CPB_BUILD_FEATURE_TOOL")
+        | part(cfg!(feature = "key-in-library"), "CPB_BUILD_FEATURE_KEY_IN_LIBRARY");
+    assert_eq!(cpb_build_features(), expected);
 }
 
 #[test]
@@ -100,7 +113,7 @@ fn suite_lengths_are_copied_for_every_suite() {
         let value = u32::from(suite.value());
         let mut lengths =
             SuiteLengths { struct_size: u32::try_from(SUITE_LENGTHS_SIZE).unwrap(), ..Default::default() };
-        assert_eq!(cpb_get_suite_lengths(value, &raw mut lengths), Status::Ok.value());
+        assert_eq!(get_lengths(value, &raw mut lengths), Status::Ok.value());
         let expected = suite.lengths();
         assert_eq!(usize::try_from(lengths.device_public_key).unwrap(), expected.device_key);
         assert_eq!(usize::try_from(lengths.device_signature).unwrap(), expected.device_signature);
@@ -116,26 +129,26 @@ fn suite_lengths_are_copied_for_every_suite() {
 fn suite_lengths_refuse_what_the_header_refuses() {
     let size = u32::try_from(SUITE_LENGTHS_SIZE).unwrap();
     let suite = u32::from(CipherSuite::P256ChaCha20Poly1305Sha256.value());
-    assert_eq!(cpb_get_suite_lengths(suite, core::ptr::null_mut()), Status::InvalidArgument.value());
+    assert_eq!(get_lengths(suite, core::ptr::null_mut()), Status::InvalidArgument.value());
     let mut small = SuiteLengths { struct_size: size - 1, ..Default::default() };
-    assert_eq!(cpb_get_suite_lengths(suite, &raw mut small), Status::InvalidArgument.value());
+    assert_eq!(get_lengths(suite, &raw mut small), Status::InvalidArgument.value());
     assert_eq!(small, SuiteLengths { struct_size: size - 1, ..Default::default() });
     for unsupported in [0, 7, 0xF000, 0xFFFF, 0x1_0001, u32::MAX] {
         let mut lengths = SuiteLengths { struct_size: size, ..Default::default() };
-        assert_eq!(cpb_get_suite_lengths(unsupported, &raw mut lengths), Status::UnsupportedCipherSuite.value());
+        assert_eq!(get_lengths(unsupported, &raw mut lengths), Status::UnsupportedCipherSuite.value());
     }
     // A later minor version's larger structure: the fields of this version are written, the rest
     // is left as it was.
     let mut larger = [0x7F7F_7F7F_u32; 9];
     larger[0] = size + 8;
-    assert_eq!(cpb_get_suite_lengths(suite, larger.as_mut_ptr().cast()), Status::Ok.value());
+    assert_eq!(get_lengths(suite, larger.as_mut_ptr().cast()), Status::Ok.value());
     assert_eq!(larger[0], size + 8);
     assert_eq!(&larger[7..], &[0x7F7F_7F7F; 2]);
     // A pointer that is not aligned for the structure.
     let mut bytes = [0_u32; 9];
     #[allow(clippy::cast_ptr_alignment, reason = "the test makes a misaligned pointer on purpose")]
     let misaligned = bytes.as_mut_ptr().cast::<u8>().wrapping_add(1).cast::<SuiteLengths>();
-    assert_eq!(cpb_get_suite_lengths(suite, misaligned), Status::InvalidArgument.value());
+    assert_eq!(get_lengths(suite, misaligned), Status::InvalidArgument.value());
 }
 
 #[test]

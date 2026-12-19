@@ -350,6 +350,31 @@ mod tests {
         assert_eq!(MGM.lengths().failed_blocks_limit, 1 << 18);
     }
 
+    /// Blocks of associated data and plaintext in the longest packet of suite 0x0005, a group
+    /// state update packet (format 9.2, 9.10).
+    const LONGEST_MGM_PACKET_BLOCKS: usize = 1_889_921;
+    /// Blocks of associated data of a packet: its 19-byte header, rounded up (format 9.10).
+    const HEADER_BLOCKS: usize = 2;
+
+    /// Format 9.10 in suite 0x0005: Nfail, 2^18, is below the weight of the longest packet, so one
+    /// such packet that fails to open drops the key at once; a count one below Nfail keeps it.
+    #[test]
+    fn one_longest_failed_packet_drops_an_mgm_key() {
+        let tag = MGM.lengths().aead_tag;
+        let longest_sealed = (LONGEST_MGM_PACKET_BLOCKS - HEADER_BLOCKS) * BLOCK_LENGTH + tag;
+        let weight = packet_weight(longest_sealed, tag);
+        assert_eq!(weight, u64::try_from(LONGEST_MGM_PACKET_BLOCKS + 1).unwrap());
+        assert!(weight > MGM.lengths().failed_blocks_limit);
+        let mut counter = FailedOpenCounter::new(MGM);
+        assert_eq!(counter.count_failure(longest_sealed), FailedOpen::DropKey);
+        // The packet that brings a new key's count exactly to Nfail drops it; one block less keeps it.
+        let limit = usize::try_from(MGM.lengths().failed_blocks_limit).unwrap();
+        let sealed_at_limit = (limit - 1 - HEADER_BLOCKS) * BLOCK_LENGTH + tag;
+        assert_eq!(packet_weight(sealed_at_limit, tag), MGM.lengths().failed_blocks_limit);
+        assert_eq!(FailedOpenCounter::new(MGM).count_failure(sealed_at_limit), FailedOpen::DropKey);
+        assert_eq!(FailedOpenCounter::new(MGM).count_failure(sealed_at_limit - BLOCK_LENGTH), FailedOpen::KeepKey);
+    }
+
     #[test]
     fn transfer_numbers_run_from_one_to_the_largest() {
         assert_eq!(next_transfer_number(None), Ok(1));

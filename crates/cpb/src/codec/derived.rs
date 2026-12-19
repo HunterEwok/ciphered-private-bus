@@ -223,6 +223,8 @@ pub enum KdfContext<'a> {
     Empty,
     /// The key context of a packet key, IV or key pointer (format 10.2).
     Key(KeyContext<'a>),
+    /// A context already held as bytes (format 10.1: `opaque context<0..2^16-1>`).
+    Bytes(&'a [u8]),
 }
 
 const KDF_LENGTH: Place = Place::new("KDFLabel", "length", "10.1");
@@ -260,6 +262,9 @@ impl KdfLabel<'_> {
                     .ok_or(EncodeError::new(EncodeProblem::TooLong, KDF_CONTEXT))?;
                 put_u16(sink, length, KDF_CONTEXT)?;
                 context.write(sink)
+            }
+            KdfContext::Bytes(context) => {
+                write_opaque_list(sink, context, LengthWidth::Two, 0, TWO_BYTE_LIST_CEILING, KDF_CONTEXT)
             }
         }
     }

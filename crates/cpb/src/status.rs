@@ -7,102 +7,105 @@
 /// The result of a function of the interface (`cpb_status`, `api.md` A.5). The values never
 /// change within a major version of the interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
 pub enum Status {
     /// `CPB_STATUS_OK`.
-    Ok = 0,
+    Ok,
     /// `CPB_STATUS_EMPTY`.
-    Empty = 1,
+    Empty,
     /// `CPB_STATUS_DISCARDED`.
-    Discarded = 2,
+    Discarded,
     /// `CPB_STATUS_INVALID_ARGUMENT`.
-    InvalidArgument = 3,
+    InvalidArgument,
     /// `CPB_STATUS_BUFFER_TOO_SMALL`.
-    BufferTooSmall = 4,
+    BufferTooSmall,
     /// `CPB_STATUS_MEMORY_TOO_SMALL`.
-    MemoryTooSmall = 5,
+    MemoryTooSmall,
     /// `CPB_STATUS_MISALIGNED_MEMORY`.
-    MisalignedMemory = 6,
+    MisalignedMemory,
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
-    UnsupportedCipherSuite = 7,
+    UnsupportedCipherSuite,
     /// `CPB_STATUS_NEEDS_ENTROPY`.
-    NeedsEntropy = 8,
+    NeedsEntropy,
     /// `CPB_STATUS_WRONG_STATE`.
-    WrongState = 9,
+    WrongState,
     /// `CPB_STATUS_NOT_PERMITTED`.
-    NotPermitted = 10,
+    NotPermitted,
     /// `CPB_STATUS_SUSPENDED`.
-    Suspended = 11,
+    Suspended,
     /// `CPB_STATUS_NOT_READY`.
-    NotReady = 12,
+    NotReady,
     /// `CPB_STATUS_NO_PEER_SESSION`.
-    NoPeerSession = 13,
+    NoPeerSession,
     /// `CPB_STATUS_TRANSFER_LIMIT`.
-    TransferLimit = 14,
+    TransferLimit,
     /// `CPB_STATUS_UNKNOWN_TRANSFER`.
-    UnknownTransfer = 15,
+    UnknownTransfer,
     /// `CPB_STATUS_NUMBER_EXHAUSTED`.
-    NumberExhausted = 16,
+    NumberExhausted,
     /// `CPB_STATUS_CAPACITY`.
-    Capacity = 17,
+    Capacity,
     /// `CPB_STATUS_STOPPED`.
-    Stopped = 18,
+    Stopped,
     /// `CPB_STATUS_NOT_HOST`.
-    NotHost = 19,
+    NotHost,
     /// `CPB_STATUS_STORAGE_FAILED`.
-    StorageFailed = 20,
+    StorageFailed,
     /// `CPB_STATUS_INVALID_RECORD`.
-    InvalidRecord = 21,
+    InvalidRecord,
     /// `CPB_STATUS_INTERNAL`.
-    Internal = 22,
+    Internal,
     /// `CPB_STATUS_NOT_BUILT`.
-    NotBuilt = 23,
+    NotBuilt,
     /// `CPB_STATUS_SIGNATURE_CANCELLED`.
-    SignatureCancelled = 24,
+    SignatureCancelled,
     /// `CPB_STATUS_BLOCKED`.
-    Blocked = 25,
+    Blocked,
     /// `CPB_STATUS_HOST_MAY_LACK_MEMORY`.
-    HostMayLackMemory = 26,
+    HostMayLackMemory,
     /// `CPB_STATUS_NOT_IN_SUITE`.
-    NotInSuite = 27,
+    NotInSuite,
     /// `CPB_STATUS_RECORD_TOO_NEW`.
-    RecordTooNew = 28,
+    RecordTooNew,
     /// `CPB_STATUS_PEER_KEY_REVOKED`.
-    PeerKeyRevoked = 29,
+    PeerKeyRevoked,
     /// `CPB_STATUS_PEER_KEY_COPIED`.
-    PeerKeyCopied = 30,
+    PeerKeyCopied,
     /// `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED`.
-    ShortCodeWindowClosed = 31,
+    ShortCodeWindowClosed,
     /// `CPB_STATUS_KEY_NOT_ERASED`.
-    KeyNotErased = 32,
+    KeyNotErased,
     /// `CPB_STATUS_GROUP_CLOSED`.
-    GroupClosed = 33,
+    GroupClosed,
     /// `CPB_STATUS_SEED_NOT_STORED`.
-    SeedNotStored = 34,
+    SeedNotStored,
 }
 
 /// What the application can do about a status (`cpb_error_class`, `api.md` 9.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u32)]
 pub enum ErrorClass {
     /// `CPB_ERROR_CLASS_NONE`: not an error.
-    None = 0,
+    None,
     /// `CPB_ERROR_CLASS_EXPECTED`: expected on a network the attacker controls.
-    Expected = 1,
+    Expected,
     /// `CPB_ERROR_CLASS_RETRY_LATER`: may succeed later without a person.
-    RetryLater = 2,
+    RetryLater,
     /// `CPB_ERROR_CLASS_NEEDS_PERSON`: a person has to act.
-    NeedsPerson = 3,
+    NeedsPerson,
     /// `CPB_ERROR_CLASS_UNRECOVERABLE`: cannot succeed with this object or these arguments.
-    Unrecoverable = 4,
+    Unrecoverable,
 }
 
 impl ErrorClass {
     /// The value of the enumeration in the header.
     #[must_use]
-    #[allow(clippy::as_conversions, reason = "a fieldless enumeration of repr(u32) to its own value loses nothing")]
     pub const fn value(self) -> u32 {
-        self as u32
+        match self {
+            Self::None => 0,
+            Self::Expected => 1,
+            Self::RetryLater => 2,
+            Self::NeedsPerson => 3,
+            Self::Unrecoverable => 4,
+        }
     }
 }
 
@@ -148,9 +151,44 @@ impl Status {
 
     /// The value of the enumeration in the header.
     #[must_use]
-    #[allow(clippy::as_conversions, reason = "a fieldless enumeration of repr(u32) to its own value loses nothing")]
     pub const fn value(self) -> u32 {
-        self as u32
+        match self {
+            Self::Ok => 0,
+            Self::Empty => 1,
+            Self::Discarded => 2,
+            Self::InvalidArgument => 3,
+            Self::BufferTooSmall => 4,
+            Self::MemoryTooSmall => 5,
+            Self::MisalignedMemory => 6,
+            Self::UnsupportedCipherSuite => 7,
+            Self::NeedsEntropy => 8,
+            Self::WrongState => 9,
+            Self::NotPermitted => 10,
+            Self::Suspended => 11,
+            Self::NotReady => 12,
+            Self::NoPeerSession => 13,
+            Self::TransferLimit => 14,
+            Self::UnknownTransfer => 15,
+            Self::NumberExhausted => 16,
+            Self::Capacity => 17,
+            Self::Stopped => 18,
+            Self::NotHost => 19,
+            Self::StorageFailed => 20,
+            Self::InvalidRecord => 21,
+            Self::Internal => 22,
+            Self::NotBuilt => 23,
+            Self::SignatureCancelled => 24,
+            Self::Blocked => 25,
+            Self::HostMayLackMemory => 26,
+            Self::NotInSuite => 27,
+            Self::RecordTooNew => 28,
+            Self::PeerKeyRevoked => 29,
+            Self::PeerKeyCopied => 30,
+            Self::ShortCodeWindowClosed => 31,
+            Self::KeyNotErased => 32,
+            Self::GroupClosed => 33,
+            Self::SeedNotStored => 34,
+        }
     }
 
     /// The status of a value of the header, if it names one.

@@ -60,6 +60,79 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked
 
+  bare-metal:
+    name: build without the standard library
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # A Cortex-M4F or Cortex-M7 microcontroller: no operating system, no allocator, a hardware
+      # floating-point unit the core does not use; the smallest common class of device the bus
+      # serves.
+      - name: Add the bare-metal target
+        run: rustup target add thumbv7em-none-eabihf
+      - name: Build the core and the static library for the bare-metal target
+        run: |
+          cargo build -p cpb --target thumbv7em-none-eabihf --release --locked
+          cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
+          cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
+
+  features:
+    name: each build feature alone
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # No part of the interface may build or pass only because another part is switched on.
+      - name: Test without any feature and with each feature alone
+        run: |
+          cargo test -p cpb-ffi --locked --no-default-features
+          for feature in host tool key-in-library; do
+            cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
+          done
+
+  c-link:
+    name: link from C
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the static library
+        run: cargo build -p cpb-ffi --release --locked
+      - name: Link a C11 program through include/cpb.h and run it
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -I include crates/cpb-ffi/c/link_check.c \
+            target/release/libcpb_ffi.a -o "$RUNNER_TEMP/link_check"
+          "$RUNNER_TEMP/link_check"
+
+  miri:
+    name: Miri on the C boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Miri needs a nightly toolchain; a dated one keeps the result reproducible.
+      MIRI_TOOLCHAIN: nightly-2026-12-18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain with Miri
+        run: rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri
+      - name: Run the tests of the C interface under Miri
+        run: cargo "+$MIRI_TOOLCHAIN" miri test -p cpb-ffi --locked
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest

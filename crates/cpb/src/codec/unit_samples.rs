@@ -23,6 +23,16 @@ impl Sink for VecSink {
     }
 }
 
+/// `a + b`, stopping the test on overflow.
+pub(super) fn add(a: usize, b: usize) -> usize {
+    a.checked_add(b).unwrap()
+}
+
+/// `a * b`, stopping the test on overflow.
+pub(super) fn mul(a: usize, b: usize) -> usize {
+    a.checked_mul(b).unwrap()
+}
+
 /// The bytes of a value written alone.
 pub(super) fn encode<'a, T: Element<'a>>(suite: CipherSuite, value: &T) -> Vec<u8> {
     let mut sink = VecSink::default();
@@ -111,7 +121,7 @@ impl Samples {
     }
 
     pub(super) fn proof(self, line_index: u16, path_hashes: usize) -> InclusionProof<'static> {
-        InclusionProof { line_index, path: Self::bytes(self.lengths.hash * path_hashes) }
+        InclusionProof { line_index, path: Self::bytes(mul(self.lengths.hash, path_hashes)) }
     }
 
     pub(super) fn proven_line(self, path_hashes: usize) -> ProvenLine<'static> {
@@ -448,7 +458,7 @@ impl Samples {
     }
 
     pub(super) fn owner_request(self, messages_length: usize) -> OwnerRequest<'static> {
-        let ciphertext_length = 4 + messages_length + self.lengths.aead_tag;
+        let ciphertext_length = add(add(4, messages_length), self.lengths.aead_tag);
         OwnerRequest {
             minor_version: OWN_MINOR_VERSION,
             recipient: self.hash(),
@@ -474,7 +484,7 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             request_ref: self.hash(),
             response_nonce: Self::bytes(self.lengths.response_nonce),
-            ciphertext: Self::bytes(4 + requests_length + self.lengths.aead_tag),
+            ciphertext: Self::bytes(add(add(4, requests_length), self.lengths.aead_tag)),
         }
     }
 
@@ -482,7 +492,7 @@ impl Samples {
     pub(super) fn packet_size(self, content: &PacketContent<'_>) -> usize {
         let mut counter = Counter::new();
         content.encode(self.suite, &mut counter).unwrap();
-        PACKET_HEADER_LENGTH + counter.total() + self.lengths.aead_tag
+        add(add(PACKET_HEADER_LENGTH, counter.total()), self.lengths.aead_tag)
     }
 
     pub(super) fn group_state_update(self) -> GroupStateUpdatePacketContent<'static> {
@@ -557,7 +567,7 @@ impl Samples {
                     key_pointer: [1; KEY_POINTER_LENGTH],
                     sequence_number: u64::MAX,
                 },
-                sealed: Self::bytes(self.lengths.aead_tag + MIN_PACKET_PLAINTEXT_LENGTH),
+                sealed: Self::bytes(add(self.lengths.aead_tag, MIN_PACKET_PLAINTEXT_LENGTH)),
             }),
             AnyMessage::OwnerRequest(self.owner_request(authorization.len())),
             AnyMessage::HostResponse(self.host_response(0)),

@@ -47,7 +47,7 @@ pub use error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
 pub use frame::{AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, read_message_header, split_signature};
 pub use group_state::{DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate};
 pub use kinds::{Exchange, MessageKind, PacketKind};
-pub use line_set::{LineSet, LineSetForm, LineSetShape, bitmap_length, encode_line_set};
+pub use line_set::{LineRun, LineSet, LineSetForm, LineSetShape, bitmap_length, encode_line_set};
 pub use list::{Element, LengthWidth, List, ListIter, write_elements};
 pub use numbers::*;
 pub use packet::{
@@ -73,6 +73,8 @@ mod unit_limits;
 mod unit_samples;
 #[cfg(test)]
 mod unit_sizes;
+#[cfg(test)]
+mod unit_vectors;
 
 /// Proofs that reading never panics, for the Kani model checker: every input of up to a few bytes
 /// is tried, in every suite (format 3.5).

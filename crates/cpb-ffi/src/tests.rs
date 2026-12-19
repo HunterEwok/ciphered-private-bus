@@ -85,7 +85,7 @@ fn every_status_has_a_text() {
         let text = cpb_status_text(status.value());
         assert!(!text.is_null());
         // SAFETY: the library returns static NUL-terminated text.
-        #[allow(unsafe_code)]
+        #[allow(unsafe_code, reason = "reads the text the library returns")]
         let text = unsafe { core::ffi::CStr::from_ptr(text) };
         assert!(!text.is_empty());
     }
@@ -102,13 +102,13 @@ fn suite_lengths_are_copied_for_every_suite() {
             SuiteLengths { struct_size: u32::try_from(SUITE_LENGTHS_SIZE).unwrap(), ..Default::default() };
         assert_eq!(cpb_get_suite_lengths(value, &raw mut lengths), Status::Ok.value());
         let expected = suite.lengths();
-        assert_eq!(lengths.device_public_key as usize, expected.device_key);
-        assert_eq!(lengths.device_signature as usize, expected.device_signature);
-        assert_eq!(lengths.owner_public_key as usize, expected.owner_key);
-        assert_eq!(lengths.owner_signature as usize, expected.owner_signature);
-        assert_eq!(lengths.hash as usize, expected.hash);
-        assert_eq!(lengths.short_code_digits as usize, expected.short_code_digits.unwrap_or(0));
-        assert_eq!(lengths.struct_size as usize, SUITE_LENGTHS_SIZE);
+        assert_eq!(usize::try_from(lengths.device_public_key).unwrap(), expected.device_key);
+        assert_eq!(usize::try_from(lengths.device_signature).unwrap(), expected.device_signature);
+        assert_eq!(usize::try_from(lengths.owner_public_key).unwrap(), expected.owner_key);
+        assert_eq!(usize::try_from(lengths.owner_signature).unwrap(), expected.owner_signature);
+        assert_eq!(usize::try_from(lengths.hash).unwrap(), expected.hash);
+        assert_eq!(usize::try_from(lengths.short_code_digits).unwrap(), expected.short_code_digits.unwrap_or(0));
+        assert_eq!(usize::try_from(lengths.struct_size).unwrap(), SUITE_LENGTHS_SIZE);
     }
 }
 

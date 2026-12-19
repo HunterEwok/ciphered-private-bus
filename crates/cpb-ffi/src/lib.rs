@@ -25,38 +25,10 @@
 //! sends nothing more.
 
 #![cfg_attr(not(test), no_std)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::as_conversions,
-    clippy::todo,
-    clippy::unimplemented,
-    clippy::unreachable,
-    clippy::exit,
-    clippy::mem_forget,
-    clippy::print_stdout,
-    clippy::print_stderr,
-    clippy::dbg_macro,
-    clippy::alloc_instead_of_core,
-    clippy::std_instead_of_core,
-    clippy::undocumented_unsafe_blocks,
-    missing_docs,
-    unreachable_pub
-)]
-#![cfg_attr(
-    test,
-    allow(
-        clippy::unwrap_used,
-        clippy::expect_used,
-        clippy::panic,
-        clippy::indexing_slicing,
-        clippy::arithmetic_side_effects,
-        clippy::as_conversions
-    )
-)]
+// The lints of the workspace (root `Cargo.toml`, copied into this crate's manifest but for
+// unsafe code) are errors: no panic,
+// unchecked index, overflowing arithmetic or lossy conversion can be built in. Unit tests
+// may stop at the first unexpected value through the test exceptions of `clippy.toml`.
 
 use core::ffi::c_char;
 

@@ -5,9 +5,10 @@
 //! (format 5, "Line set").
 
 use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
-use super::list::{LengthWidth, read_opaque_list, write_opaque_list};
+use super::list::{Element, LengthWidth, read_opaque_list, write_opaque_list};
 use super::numbers::{MAX_LINE_LIST_ENTRIES, MAX_LINE_RUNS, MAX_MEMBERS};
 use super::reader::Reader;
+use super::suite::CipherSuite;
 use super::writer::{Sink, put_u16};
 
 const LIST_PLACE: Place = Place::new("LineSet", "list", "5");
@@ -31,6 +32,29 @@ pub(crate) const MAX_BITMAP_BYTES: usize = 8192;
 const LIST_BYTES_PER_INDEX: usize = 2;
 /// Each form costs this many bytes for each run in `runs` (format 5: `4r`).
 const RUNS_BYTES_PER_RUN: usize = 4;
+
+/// `LineRun` (format 5): a run of consecutive line indexes in the `runs` form of a line set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineRun {
+    /// `first`: the first index of the run.
+    pub first: u16,
+    /// `count`: the number of indexes; a line set holds no run of zero.
+    pub count: u16,
+}
+
+const RUN_FIRST_PLACE: Place = Place::new("LineRun", "first", "5");
+const RUN_COUNT_PLACE: Place = Place::new("LineRun", "count", "5");
+
+impl<'a> Element<'a> for LineRun {
+    fn read(reader: &mut Reader<'a>, _suite: CipherSuite) -> Result<Self, DecodeError> {
+        Ok(Self { first: reader.u16(RUN_FIRST_PLACE)?, count: reader.u16(RUN_COUNT_PLACE)? })
+    }
+
+    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        put_u16(sink, self.first, RUN_FIRST_PLACE)?;
+        put_u16(sink, self.count, RUN_COUNT_PLACE)
+    }
+}
 
 /// The form in which a line set is written (format 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,6 +185,22 @@ impl<'a> LineSet<'a> {
             let [first_high, first_low, count_high, count_low] = <[u8; LINE_RUN_BYTES]>::try_from(run).ok()?;
             Some((u16::from_be_bytes([first_high, first_low]), u16::from_be_bytes([count_high, count_low])))
         })
+    }
+
+    /// The indexes of `list`, as written.
+    pub fn written_list(&self) -> impl Iterator<Item = u16> + 'a {
+        self.list_indexes()
+    }
+
+    /// The runs of `runs`, as written.
+    pub fn written_runs(&self) -> impl Iterator<Item = LineRun> + 'a {
+        self.run_pairs().map(|(first, count)| LineRun { first, count })
+    }
+
+    /// The bytes of `bitmap`, as written.
+    #[must_use]
+    pub const fn written_bitmap(&self) -> &'a [u8] {
+        self.bitmap
     }
 
     /// Whether the set is empty, all three fields empty.

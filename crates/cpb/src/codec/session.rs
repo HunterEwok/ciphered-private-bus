@@ -421,11 +421,13 @@ impl<'a> Element<'a> for HostLine<'a> {
             tail: read_tail(&mut fields, frame.minor_version)?,
         };
         check_own_line_and_absence(message.own_line.is_empty(), &message.own_absence, message.group_state.line_count)?;
+        message.host_line.line.check_host_line()?;
         Ok(message)
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, self.group_state.line_count)
+            .and_then(|()| self.host_line.line.check_host_line())
             .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::HostLine, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.owner_key_updates.write(sink, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, HOST_LINE_UPDATES)?;

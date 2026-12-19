@@ -5,7 +5,7 @@
 //! read and written, the next one is refused with the check the text names (format 2.2, 3, 5,
 //! 6, 8, 9, 11, 13.1).
 
-use super::unit_samples::{Samples, VecSink, encode, keep, list_of};
+use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul};
 use super::*;
 
 const CHACHA: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
@@ -20,7 +20,7 @@ fn patch(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let at = positions[0];
     let mut patched = bytes[..at].to_vec();
     patched.extend_from_slice(to);
-    patched.extend_from_slice(&bytes[at + from.len()..]);
+    patched.extend_from_slice(&bytes[add(at, from.len())..]);
     patched
 }
 
@@ -358,8 +358,9 @@ fn own_line_and_absence_combine_only_one_way() {
 
 /// A list of `count` copies of `element`, with its four-byte length.
 fn repeated(element: &[u8], count: usize) -> Vec<u8> {
-    let mut bytes = u32::try_from(element.len() * count).unwrap().to_be_bytes().to_vec();
-    bytes.reserve(element.len() * count);
+    let total = mul(element.len(), count);
+    let mut bytes = u32::try_from(total).unwrap().to_be_bytes().to_vec();
+    bytes.reserve(total);
     for _ in 0..count {
         bytes.extend_from_slice(element);
     }
@@ -371,7 +372,7 @@ fn check_list_maximum<T: Element<'static> + core::fmt::Debug>(element: &[u8], ma
     let at_most = keep(repeated(element, maximum));
     let list = List::<T>::read(&mut Reader::new(at_most), CHACHA, LengthWidth::Four, maximum, place).unwrap();
     assert_eq!(list.len(), maximum);
-    let beyond = keep(repeated(element, maximum + 1));
+    let beyond = keep(repeated(element, add(maximum, 1)));
     let error = List::<T>::read(&mut Reader::new(beyond), CHACHA, LengthWidth::Four, maximum, place).unwrap_err();
     assert_eq!(error.check, Check::Malformed);
 }

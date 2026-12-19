@@ -263,36 +263,64 @@ pub(crate) fn read_whole<'a, T: Element<'a>>(bytes: &'a [u8], suite: CipherSuite
 
 /// Any bus message, read by the kind in its header (format 3.1, A.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(missing_docs, reason = "each variant is the message of its kind, named as in format A.1")]
 pub enum AnyMessage<'a> {
+    /// A `GroupState` message.
     GroupState(GroupState<'a>),
+    /// A `FullGroupState` message.
     FullGroupState(FullGroupState<'a>),
+    /// A `DisplayNames` message.
     DisplayNames(DisplayNames<'a>),
+    /// A `GroupClosure` message.
     GroupClosure(GroupClosure<'a>),
+    /// A `OwnerKeyUpdate` message.
     OwnerKeyUpdate(OwnerKeyUpdate<'a>),
+    /// A `GroupStateCertificate` message.
     GroupStateCertificate(GroupStateCertificate<'a>),
+    /// A `SessionAnnouncement` message.
     SessionAnnouncement(SessionAnnouncement<'a>),
+    /// A `AddressedSessionAnnouncement` message.
     AddressedSessionAnnouncement(AddressedSessionAnnouncement<'a>),
+    /// A `CopiedKeyEvidence` message.
     CopiedKeyEvidence(CopiedKeyEvidence<'a>),
+    /// A `BootstrappingCode` message.
     BootstrappingCode(BootstrappingCode<'a>),
+    /// A `BootstrappingCodeNamedDevice` message.
     BootstrappingCodeNamedDevice(BootstrappingCodeNamedDevice<'a>),
+    /// A `BootstrappingCodeFromDevice` message.
     BootstrappingCodeFromDevice(BootstrappingCodeFromDevice<'a>),
+    /// A `NewDeviceAnnouncement` message.
     NewDeviceAnnouncement(NewDeviceAnnouncement<'a>),
+    /// A `BootstrapHostAnnouncement` message.
     BootstrapHostAnnouncement(BootstrapHostAnnouncement<'a>),
+    /// A `BootstrapDeviceAnnouncement` message.
     BootstrapDeviceAnnouncement(BootstrapDeviceAnnouncement<'a>),
+    /// A `AdmissionRequest` message.
     AdmissionRequest(AdmissionRequest<'a>),
+    /// A `Packet` message.
     Packet(Packet<'a>),
+    /// A `OwnerRequest` message.
     OwnerRequest(OwnerRequest<'a>),
+    /// A `HostResponse` message.
     HostResponse(HostResponse<'a>),
+    /// A `OwnerRequestAuthorization` message.
     OwnerRequestAuthorization(OwnerRequestAuthorization<'a>),
+    /// A `HostLine` message.
     HostLine(HostLine<'a>),
+    /// A `AnnouncementWithLine` message.
     AnnouncementWithLine(AnnouncementWithLine<'a>),
+    /// A `ShortCodeAnnouncement` message.
     ShortCodeAnnouncement(ShortCodeAnnouncement<'a>),
+    /// A `ShortCodeHostAnnouncement` message.
     ShortCodeHostAnnouncement(ShortCodeHostAnnouncement<'a>),
+    /// A `ShortCodeDeviceAnnouncement` message.
     ShortCodeDeviceAnnouncement(ShortCodeDeviceAnnouncement<'a>),
+    /// A `ShortCodeConfirmation` message.
     ShortCodeConfirmation(ShortCodeConfirmation<'a>),
+    /// A `KeyNotInGroup` message.
     KeyNotInGroup(KeyNotInGroup<'a>),
+    /// A `AnnouncementWithState` message.
     AnnouncementWithState(AnnouncementWithState<'a>),
+    /// A `ShortCodeDeviceConfirmation` message.
     ShortCodeDeviceConfirmation(ShortCodeDeviceConfirmation<'a>),
 }
 
@@ -306,6 +334,14 @@ impl<'a> AnyMessage<'a> {
     /// The message breaks a rule of format 3.5; the error names the rule and the field.
     pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
         let header = read_message_header(bytes)?;
+        // The length is checked against the bytes delivered before any field is read, so that a
+        // wrong length is named as such and not as the field it cuts (format 3.5, 12).
+        if let Some(length) = header.length {
+            let delivered = bytes.len().checked_sub(MESSAGE_HEADER_LENGTH);
+            if delivered.and_then(|after| u32::try_from(after).ok()) != Some(length) {
+                return Err(DecodeError::new(Check::Length, LENGTH_PLACE));
+            }
+        }
         let message = match header.kind {
             MessageKind::GroupState => Self::GroupState(read_whole(bytes, suite)?),
             MessageKind::FullGroupState => Self::FullGroupState(read_whole(bytes, suite)?),

@@ -129,6 +129,20 @@ pub struct GroupStateLine<'a> {
 }
 
 const LINE_MEMBER_KEY: Place = Place::new("GroupStateLine", "member_key", "6.2");
+const HOST_LINE_PERMISSIONS: Place = Place::new("GroupStateLine", "permissions", "6.2");
+
+impl GroupStateLine<'_> {
+    /// The host's line has no permission: the host sends to every group member (format 6.2), and
+    /// a `FullGroupState`, a group state update packet, a `HostLine` or a bootstrap packet whose host
+    /// line has one is discarded.
+    ///
+    /// # Errors
+    ///
+    /// `permissions` is not empty.
+    pub fn check_host_line(&self) -> Result<(), DecodeError> {
+        if self.permissions.is_empty() { Ok(()) } else { Err(DecodeError::malformed(HOST_LINE_PERMISSIONS)) }
+    }
+}
 const LINE_NAME_HASH: Place = Place::new("GroupStateLine", "display_name_hash", "6.2");
 
 impl<'a> Element<'a> for GroupStateLine<'a> {

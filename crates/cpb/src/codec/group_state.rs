@@ -196,8 +196,9 @@ pub struct FullGroupState<'a> {
 }
 
 impl FullGroupState<'_> {
-    /// `lines` and `member_names` each have `line_count` entries (format 6.3, 6.4), and every
-    /// permission set is a line set of that group state (format 5).
+    /// `lines` and `member_names` each have `line_count` entries (format 6.3, 6.4), every
+    /// permission set is a line set of that group state (format 5), and the host's line has no
+    /// permission (format 6.2).
     fn check_values(&self) -> Result<(), DecodeError> {
         let line_count = self.group_state.line_count;
         if self.lines.len() != usize::from(line_count) {
@@ -206,8 +207,12 @@ impl FullGroupState<'_> {
         if self.display_names.member_names.len() != usize::from(line_count) {
             return Err(DecodeError::malformed(FULL_GROUP_STATE_NAMES));
         }
-        for line in &self.lines {
-            line?.permissions.shape(line_count)?;
+        for (index, line) in (&self.lines).into_iter().enumerate() {
+            let line = line?;
+            line.permissions.shape(line_count)?;
+            if index == usize::from(self.group_state.host) {
+                line.check_host_line()?;
+            }
         }
         Ok(())
     }

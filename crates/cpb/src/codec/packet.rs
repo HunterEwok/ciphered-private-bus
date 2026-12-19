@@ -162,11 +162,15 @@ impl<'a> PacketContent<'a> {
             PacketKind::GroupStateUpdate => {
                 Self::GroupStateUpdate(GroupStateUpdatePacketContent::read_fields(&mut reader, suite)?)
             }
-            PacketKind::Bootstrap => Self::Bootstrap(BootstrapPacketContent {
-                group_state: GroupState::read(&mut reader, suite)?,
-                host_line: GroupStateLine::read(&mut reader, suite)?,
-                host_line_proof: InclusionProof::read(&mut reader, suite)?,
-            }),
+            PacketKind::Bootstrap => {
+                let content = BootstrapPacketContent {
+                    group_state: GroupState::read(&mut reader, suite)?,
+                    host_line: GroupStateLine::read(&mut reader, suite)?,
+                    host_line_proof: InclusionProof::read(&mut reader, suite)?,
+                };
+                content.host_line.check_host_line()?;
+                Self::Bootstrap(content)
+            }
             PacketKind::BootstrapAck => Self::BootstrapAck(BootstrapAckPacketContent {
                 proposed_display_name: DisplayName::read(&mut reader, suite)?,
             }),
@@ -216,6 +220,10 @@ impl<'a> PacketContent<'a> {
             Self::Certificate(content) => content.group_state_certificate.write(suite, sink),
             Self::GroupStateUpdate(content) => content.write_fields(suite, sink),
             Self::Bootstrap(content) => {
+                content
+                    .host_line
+                    .check_host_line()
+                    .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
                 content.group_state.write(suite, sink)?;
                 content.host_line.write(suite, sink)?;
                 content.host_line_proof.write(suite, sink)
@@ -401,6 +409,7 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
     fn check_shape(&self) -> Result<(), DecodeError> {
         let line_count = self.group_state.line_count;
         check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, line_count)?;
+        self.host_line.line.check_host_line()?;
         self.group_state_certificate.check_against(line_count)
     }
 

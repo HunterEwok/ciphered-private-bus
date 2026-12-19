@@ -169,7 +169,7 @@ impl<'a> PacketContent<'a> {
                     host_line: GroupStateLine::read(&mut reader, suite)?,
                     host_line_proof: InclusionProof::read(&mut reader, suite)?,
                 };
-                content.host_line.check_host_line()?;
+                content.check_values()?;
                 Self::Bootstrap(content)
             }
             PacketKind::BootstrapAck => Self::BootstrapAck(BootstrapAckPacketContent {
@@ -179,10 +179,15 @@ impl<'a> PacketContent<'a> {
             PacketKind::StateRequest => {
                 Self::StateRequest(StateRequestPacketContent { group_state_number: reader.u32(STATE_REQUEST_NUMBER)? })
             }
-            PacketKind::Line => Self::Line(LinePacketContent {
-                group_state_number: reader.u32(LINE_NUMBER)?,
-                named_line: NamedLine::read(&mut reader, suite)?,
-            }),
+            PacketKind::Line => {
+                let content = LinePacketContent {
+                    group_state_number: reader.u32(LINE_NUMBER)?,
+                    named_line: NamedLine::read(&mut reader, suite)?,
+                };
+                // The packet does not carry the group state of the line.
+                content.named_line.line.check_permissions(None)?;
+                Self::Line(content)
+            }
             PacketKind::Evidence => {
                 Self::Evidence(EvidencePacketContent { evidence: CopiedKeyEvidence::read(&mut reader, suite)? })
             }
@@ -222,8 +227,7 @@ impl<'a> PacketContent<'a> {
             Self::GroupStateUpdate(content) => content.write_fields(suite, sink),
             Self::Bootstrap(content) => {
                 content
-                    .host_line
-                    .check_host_line()
+                    .check_values()
                     .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
                 content.group_state.write(suite, sink)?;
                 content.host_line.write(suite, sink)?;
@@ -233,6 +237,11 @@ impl<'a> PacketContent<'a> {
             Self::UpdateUnavailable(_) => Ok(()),
             Self::StateRequest(content) => put_u32(sink, content.group_state_number, STATE_REQUEST_NUMBER),
             Self::Line(content) => {
+                content
+                    .named_line
+                    .line
+                    .check_permissions(None)
+                    .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
                 put_u32(sink, content.group_state_number, LINE_NUMBER)?;
                 content.named_line.write(suite, sink)
             }
@@ -413,6 +422,10 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         let line_count = self.group_state.line_count;
         check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, line_count)?;
         self.host_line.line.check_host_line()?;
+        self.host_line.check_permissions(Some(line_count))?;
+        for own in &self.own_line {
+            own?.line.check_permissions(Some(line_count))?;
+        }
         // Two lines of the packet, the host's and the receiver's, have one key (format 6.2).
         for own in &self.own_line {
             let own = own?;
@@ -447,6 +460,15 @@ pub struct BootstrapPacketContent<'a> {
     pub host_line: GroupStateLine<'a>,
     /// `host_line_proof`.
     pub host_line_proof: InclusionProof<'a>,
+}
+
+impl BootstrapPacketContent<'_> {
+    /// The host's line has no permission (format 6.2) and its permissions are a line set of
+    /// `group_state` without its own index (format 5, 6.2).
+    fn check_values(&self) -> Result<(), DecodeError> {
+        self.host_line.check_host_line()?;
+        self.host_line.check_permissions(self.host_line_proof.line_index, Some(self.group_state.line_count))
+    }
 }
 
 /// `BootstrapAckPacketContent` (format 9.9), without its kind.

@@ -144,6 +144,23 @@ impl GroupStateLine<'_> {
     }
 }
 const LINE_NAME_HASH: Place = Place::new("GroupStateLine", "display_name_hash", "6.2");
+const LINE_PERMISSIONS: Place = Place::new("GroupStateLine", "permissions", "6.2");
+
+impl GroupStateLine<'_> {
+    /// The line at `own_index` may not send to itself: its `permissions` do not hold its own index
+    /// (format 6.2). Where the message carries the `GroupState` of the line, `line_count` is that
+    /// state's, and `permissions` must be a line set of it (format 5).
+    ///
+    /// # Errors
+    ///
+    /// `permissions` is not a line set of `line_count`, or holds `own_index`.
+    pub fn check_permissions(&self, own_index: u16, line_count: Option<u16>) -> Result<(), DecodeError> {
+        if let Some(line_count) = line_count {
+            self.permissions.shape(line_count)?;
+        }
+        if self.permissions.contains(own_index) { Err(DecodeError::malformed(LINE_PERMISSIONS)) } else { Ok(()) }
+    }
+}
 
 impl<'a> Element<'a> for GroupStateLine<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
@@ -211,6 +228,17 @@ pub struct ProvenLine<'a> {
     pub line: GroupStateLine<'a>,
     /// `proof`.
     pub proof: InclusionProof<'a>,
+}
+
+impl ProvenLine<'_> {
+    /// [`GroupStateLine::check_permissions`] with the line's own index from its proof.
+    ///
+    /// # Errors
+    ///
+    /// As [`GroupStateLine::check_permissions`].
+    pub fn check_permissions(&self, line_count: Option<u16>) -> Result<(), DecodeError> {
+        self.line.check_permissions(self.proof.line_index, line_count)
+    }
 }
 
 impl<'a> Element<'a> for ProvenLine<'a> {

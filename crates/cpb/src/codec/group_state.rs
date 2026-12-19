@@ -149,11 +149,19 @@ pub struct DisplayNames<'a> {
     pub tail: &'a [u8],
 }
 
+impl DisplayNames<'_> {
+    /// `member_names` has `line_count` entries (format 6.3), and a group state has at least one
+    /// line (format 6.1), so an empty list is malformed even without the group state.
+    fn check_values(&self) -> Result<(), DecodeError> {
+        if self.member_names.is_empty() { Err(DecodeError::malformed(DISPLAY_NAMES_MEMBERS)) } else { Ok(()) }
+    }
+}
+
 impl<'a> Element<'a> for DisplayNames<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let frame = read_frame(reader, MessageKind::DisplayNames, DISPLAY_NAMES, suite)?;
         let mut fields = frame.fields();
-        Ok(Self {
+        let message = Self {
             minor_version: frame.minor_version,
             group_name: SaltedName::read(&mut fields, suite)?,
             member_names: List::read(
@@ -164,10 +172,13 @@ impl<'a> Element<'a> for DisplayNames<'a> {
                 DISPLAY_NAMES_MEMBERS,
             )?,
             tail: read_tail(&mut fields, frame.minor_version)?,
-        })
+        };
+        message.check_values()?;
+        Ok(message)
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::DisplayNames, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.group_name.write(suite, sink)?;
             self.member_names.write(sink, LengthWidth::Four, MAX_MEMBER_LIST_ELEMENTS, DISPLAY_NAMES_MEMBERS)
@@ -197,8 +208,8 @@ pub struct FullGroupState<'a> {
 
 impl FullGroupState<'_> {
     /// `lines` and `member_names` each have `line_count` entries (format 6.3, 6.4), every
-    /// permission set is a line set of that group state (format 5), and the host's line has no
-    /// permission (format 6.2).
+    /// permission set is a line set of that group state without its line's own index (format 5,
+    /// 6.2), and the host's line has no permission (format 6.2).
     fn check_values(&self) -> Result<(), DecodeError> {
         let line_count = self.group_state.line_count;
         if self.lines.len() != usize::from(line_count) {
@@ -207,10 +218,10 @@ impl FullGroupState<'_> {
         if self.display_names.member_names.len() != usize::from(line_count) {
             return Err(DecodeError::malformed(FULL_GROUP_STATE_NAMES));
         }
-        for (index, line) in (&self.lines).into_iter().enumerate() {
+        for (index, line) in (0..line_count).zip(&self.lines) {
             let line = line?;
-            line.permissions.shape(line_count)?;
-            if index == usize::from(self.group_state.host) {
+            line.check_permissions(index, Some(line_count))?;
+            if index == self.group_state.host {
                 line.check_host_line()?;
             }
         }

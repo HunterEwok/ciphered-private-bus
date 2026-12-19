@@ -401,6 +401,22 @@ pub(crate) fn check_own_line_and_absence(
     if own_line_is_empty { own_absence.check_absence_shape(line_count) } else { own_absence.check_beside_line() }
 }
 
+impl HostLine<'_> {
+    /// `own_line` and `own_absence` go together (format 7.4), the host's line has no permission,
+    /// and each line's permissions are a line set of `group_state` without its own index
+    /// (format 6.2).
+    fn check_values(&self) -> Result<(), DecodeError> {
+        let line_count = self.group_state.line_count;
+        check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, line_count)?;
+        self.host_line.line.check_host_line()?;
+        self.host_line.check_permissions(Some(line_count))?;
+        for own in &self.own_line {
+            own?.check_permissions(Some(line_count))?;
+        }
+        Ok(())
+    }
+}
+
 impl<'a> Element<'a> for HostLine<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let frame = read_frame(reader, MessageKind::HostLine, HOST_LINE, suite)?;
@@ -420,15 +436,12 @@ impl<'a> Element<'a> for HostLine<'a> {
             own_absence: KeyAbsenceProof::read(&mut fields, suite)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
         };
-        check_own_line_and_absence(message.own_line.is_empty(), &message.own_absence, message.group_state.line_count)?;
-        message.host_line.line.check_host_line()?;
+        message.check_values()?;
         Ok(message)
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
-        check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, self.group_state.line_count)
-            .and_then(|()| self.host_line.line.check_host_line())
-            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
+        self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::HostLine, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.owner_key_updates.write(sink, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, HOST_LINE_UPDATES)?;
             self.group_state.write(suite, sink)?;
@@ -461,16 +474,22 @@ impl<'a> Element<'a> for AnnouncementWithLine<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let frame = read_frame(reader, MessageKind::AnnouncementWithLine, WITH_LINE, suite)?;
         let mut fields = frame.fields();
-        Ok(Self {
+        let message = Self {
             minor_version: frame.minor_version,
             group_state_number: fields.u32(WITH_LINE_NUMBER)?,
             line: ProvenLine::read(&mut fields, suite)?,
             announcement: Announcement::read(&mut fields, suite)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
-        })
+        };
+        // The message does not carry the group state of the line, so only the own index is checked.
+        message.line.check_permissions(None)?;
+        Ok(message)
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        self.line
+            .check_permissions(None)
+            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(
             sink,
             MessageKind::AnnouncementWithLine,
@@ -547,16 +566,21 @@ impl<'a> Element<'a> for AnnouncementWithState<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let frame = read_frame(reader, MessageKind::AnnouncementWithState, WITH_STATE, suite)?;
         let mut fields = frame.fields();
-        Ok(Self {
+        let message = Self {
             minor_version: frame.minor_version,
             group_state: GroupState::read(&mut fields, suite)?,
             line: ProvenLine::read(&mut fields, suite)?,
             announcement: SessionAnnouncement::read(&mut fields, suite)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
-        })
+        };
+        message.line.check_permissions(Some(message.group_state.line_count))?;
+        Ok(message)
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        self.line
+            .check_permissions(Some(self.group_state.line_count))
+            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(
             sink,
             MessageKind::AnnouncementWithState,

@@ -118,7 +118,11 @@ pub enum OwnerRequestMessage<'a> {
 
 impl<'a> Element<'a> for OwnerRequestMessage<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let header = read_message_header(reader.peek_rest())?;
+        // Inside an opened request a message of a kind the content may not hold is malformed,
+        // whether the kind is known or not (format 11.3).
+        let header = read_message_header(reader.peek_rest()).map_err(|error| {
+            if error.check == Check::UnknownKind { DecodeError::malformed(CONTENT_MESSAGES) } else { error }
+        })?;
         match header.kind {
             MessageKind::FullGroupState => FullGroupState::read(reader, suite).map(Self::FullGroupState),
             MessageKind::OwnerKeyUpdate => OwnerKeyUpdate::read(reader, suite).map(Self::OwnerKeyUpdate),

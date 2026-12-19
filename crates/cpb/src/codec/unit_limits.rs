@@ -5,7 +5,9 @@
 //! read and written, the next one is refused with the check the text names (format 2.2, 3, 5,
 //! 6, 8, 9, 11, 13.1).
 
+use super::frame::{Extent, write_message};
 use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul};
+use super::writer::put_u32;
 use super::*;
 
 const CHACHA: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
@@ -197,12 +199,19 @@ fn packets_and_sealed_contents_have_no_tail_in_any_minor_version() {
 
 #[test]
 fn owner_request_carries_at_most_one_authorization_and_only_four_kinds() {
+    const KIND_FIELD: usize = 2;
+    const UNASSIGNED_KIND: u8 = 0x20;
     let samples = Samples::new(CHACHA);
     let mut two = encode(CHACHA, &samples.authorization());
     two.extend(encode(CHACHA, &samples.authorization()));
     assert_eq!(OwnerRequestContent::from_messages(&two, CHACHA).unwrap_err().check, Check::Malformed);
     let other = encode(CHACHA, &samples.group_state(1));
     assert_eq!(OwnerRequestContent::from_messages(&other, CHACHA).unwrap_err().check, Check::Malformed);
+    // A kind this major version does not have is malformed here too, not an unknown kind.
+    let mut unknown = other;
+    unknown[KIND_FIELD] = UNASSIGNED_KIND;
+    let error = OwnerRequestContent::from_messages(&unknown, CHACHA).unwrap_err();
+    assert_eq!((error.check, error.place.field), (Check::Malformed, "messages"));
 }
 
 // Format 3.5, 4.1: one suite per group.
@@ -684,7 +693,7 @@ fn host_line_has_no_permission() {
     let with_permission = GroupStateLine { permissions: permitted, ..samples.line() };
     let refused_place = |result: Result<(), EncodeError>| result.unwrap_err().place;
     let host_rule = Place::new("GroupStateLine", "permissions", "6.2");
-    // Two lines: the host's, line 0, may send to line 1; a member's line may.
+    // Two lines: the host's, line 0, may not send to line 1; a member's line may send to line 0.
     let other = GroupStateLine { member_key: key_of(samples, 1), ..samples.line() };
     let names = [Samples::salted_name(1); 2];
     let full = |lines: [GroupStateLine<'static>; 2]| FullGroupState {
@@ -698,7 +707,11 @@ fn host_line_has_no_permission() {
     };
     let refused = full([with_permission, other]);
     assert_eq!(refused_place(refused.write(suite, &mut VecSink::default())), host_rule);
-    let member_with_permission = GroupStateLine { member_key: key_of(samples, 1), ..with_permission };
+    let mut sink = VecSink::default();
+    encode_line_set(&mut sink, &[0], 2).unwrap();
+    let permitted_to_host = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
+    let member_with_permission =
+        GroupStateLine { member_key: key_of(samples, 1), permissions: permitted_to_host, ..samples.line() };
     let mut sink = VecSink::default();
     full([samples.line(), member_with_permission]).write(suite, &mut sink).unwrap();
     assert!(AnyMessage::decode(keep(sink.0), suite).is_ok());
@@ -732,4 +745,156 @@ fn update_packet_lines_of_two_indexes_have_two_keys() {
     update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
     let bytes = content(update).unwrap();
     assert!(PacketContent::decode(keep(bytes), suite).is_ok());
+}
+
+// Format 5, 6.2: the permissions of a line beside its group state, and a line's own index.
+
+/// A line set of `indexes`, written for `line_count` lines.
+fn line_set(indexes: &[u16], line_count: u16) -> LineSet<'static> {
+    let mut sink = VecSink::default();
+    encode_line_set(&mut sink, indexes, line_count).unwrap();
+    LineSet::read(&mut Reader::new(keep(sink.0))).unwrap()
+}
+
+/// The bytes of `message` as its fields stand, without the checks of its writer.
+fn host_line_bytes(suite: CipherSuite, message: &HostLine<'_>) -> Vec<u8> {
+    let mut sink = VecSink::default();
+    write_message(
+        &mut sink,
+        MessageKind::HostLine,
+        message.minor_version,
+        message.tail,
+        None,
+        Extent::Whole,
+        &|sink| {
+            message.owner_key_updates.write(
+                sink,
+                LengthWidth::Four,
+                MAX_OWNER_KEY_UPDATE_ELEMENTS,
+                Place::new("t", "t", "t"),
+            )?;
+            message.group_state.write(suite, sink)?;
+            message.host_line.write(suite, sink)?;
+            message.own_line.write(sink, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, Place::new("t", "t", "t"))?;
+            message.own_absence.write(suite, sink)
+        },
+    )
+    .unwrap();
+    sink.0
+}
+
+/// The bytes of `message` as its fields stand, without the checks of its writer.
+fn announcement_with_line_bytes(suite: CipherSuite, message: &AnnouncementWithLine<'_>) -> Vec<u8> {
+    let mut sink = VecSink::default();
+    write_message(
+        &mut sink,
+        MessageKind::AnnouncementWithLine,
+        message.minor_version,
+        message.tail,
+        None,
+        Extent::Whole,
+        &|sink| {
+            put_u32(sink, message.group_state_number, Place::new("t", "t", "t"))?;
+            message.line.write(suite, sink)?;
+            message.announcement.write(suite, sink)
+        },
+    )
+    .unwrap();
+    sink.0
+}
+
+#[test]
+fn permissions_beside_a_group_state_are_a_line_set_of_it() {
+    const LINES: u16 = 2;
+    const MORE_LINES: u16 = 4;
+    const OWN_INDEX: u16 = 1;
+    const OUTSIDE_INDEX: u16 = 3;
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    // The receiver's line is line 1 of a group state of two lines; it may send to line 3 only
+    // in a group state of four.
+    let past_the_state = line_set(&[OUTSIDE_INDEX], MORE_LINES);
+    let own = ProvenLine {
+        line: GroupStateLine { member_key: key_of(samples, 1), permissions: past_the_state, ..samples.line() },
+        proof: samples.proof(OWN_INDEX, 0),
+    };
+    let mut host_line = samples.host_line(0, 0, true);
+    host_line.group_state.line_count = LINES;
+    host_line.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
+    assert!(host_line.write(suite, &mut VecSink::default()).is_err());
+    let bytes = host_line_bytes(suite, &host_line);
+    assert_eq!(refused(&bytes, suite).check, Check::Malformed);
+    // In a group state of four lines the same line is taken.
+    host_line.group_state.line_count = MORE_LINES;
+    host_line.own_absence = samples.no_absence();
+    let bytes = message_bytes(suite, &AnyMessage::HostLine(host_line));
+    assert!(AnyMessage::decode(&bytes, suite).is_ok());
+    // AnnouncementWithState, the update packet and the bootstrap packet check the same.
+    let mut with_state = samples.announcement_with_state(0);
+    with_state.group_state.line_count = LINES;
+    with_state.line = own;
+    assert!(with_state.write(suite, &mut VecSink::default()).is_err());
+    let mut update = samples.group_state_update();
+    update.group_state.line_count = LINES;
+    update.own_line = list_of(suite, &[NamedLine { line: own, name: Samples::salted_name(1) }], MAX_OWN_LINE_ELEMENTS);
+    assert!(PacketContent::GroupStateUpdate(update).encode(suite, &mut VecSink::default()).is_err());
+    let bootstrap = BootstrapPacketContent {
+        group_state: samples.group_state(LINES),
+        host_line: GroupStateLine { permissions: past_the_state, ..samples.line() },
+        host_line_proof: samples.proof(0, 0),
+    };
+    assert!(PacketContent::Bootstrap(bootstrap).encode(suite, &mut VecSink::default()).is_err());
+}
+
+#[test]
+fn a_line_may_not_send_to_itself() {
+    const LINES: u16 = 3;
+    const OWN_INDEX: u16 = 1;
+    const OTHER_INDEX: u16 = 2;
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    let rule = Place::new("GroupStateLine", "permissions", "6.2");
+    let to_itself = ProvenLine {
+        line: GroupStateLine { permissions: line_set(&[OWN_INDEX], LINES), ..samples.line() },
+        proof: samples.proof(OWN_INDEX, 0),
+    };
+    let to_another = ProvenLine {
+        line: GroupStateLine { permissions: line_set(&[OTHER_INDEX], LINES), ..samples.line() },
+        ..to_itself
+    };
+    // AnnouncementWithLine carries no group state: only the own index is checked.
+    let mut announcement = samples.announcement_with_line(0);
+    announcement.line = to_itself;
+    assert_eq!(announcement.write(suite, &mut VecSink::default()).unwrap_err().place, rule);
+    let error = refused(&announcement_with_line_bytes(suite, &announcement), suite);
+    assert_eq!((error.check, error.place), (Check::Malformed, rule));
+    announcement.line = to_another;
+    let bytes = message_bytes(suite, &AnyMessage::AnnouncementWithLine(announcement));
+    assert!(AnyMessage::decode(&bytes, suite).is_ok());
+    // The line packet checks the same.
+    let line = LinePacketContent {
+        group_state_number: 1,
+        named_line: NamedLine { line: to_itself, name: Samples::salted_name(1) },
+    };
+    assert_eq!(PacketContent::Line(line).encode(suite, &mut VecSink::default()).unwrap_err().place, rule);
+}
+
+#[test]
+fn display_names_name_at_least_one_member() {
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    let rule = Place::new("DisplayNames", "member_names", "6.3");
+    let empty = DisplayNames { member_names: List::empty(suite), ..samples.display_names(1) };
+    assert_eq!(empty.write(suite, &mut VecSink::default()).unwrap_err().place, rule);
+    // The bytes of the message as the writer of one name makes them, with the list emptied.
+    let one = message_bytes(suite, &AnyMessage::DisplayNames(samples.display_names(1)));
+    let name = encode(suite, &Samples::salted_name(1));
+    let one_name_list = [u32::try_from(name.len()).unwrap().to_be_bytes().to_vec(), name].concat();
+    let empty_bytes = patch(&one, &one_name_list, &0_u32.to_be_bytes());
+    let mut empty_bytes = empty_bytes;
+    let length = u32::from_be_bytes(empty_bytes[LENGTH_FIELD].try_into().unwrap());
+    let shorter = length - u32::try_from(one_name_list.len() - size_of::<u32>()).unwrap();
+    empty_bytes[LENGTH_FIELD].copy_from_slice(&shorter.to_be_bytes());
+    let error = refused(&empty_bytes, suite);
+    assert_eq!((error.check, error.place), (Check::Malformed, rule));
 }

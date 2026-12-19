@@ -17,7 +17,7 @@
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::{require_suites, required, sent_kinds, supported_suites};
+use cpb_conformance::observe::{require_suites, required, sent_by_device, sent_kinds, supported_suites};
 use cpb_conformance::states::{DeviceState, discard_claim, discards, reach, seen_of_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::{Envelope, Participant, Start, World};
@@ -58,11 +58,6 @@ const fn announcement_row(state: DeviceState) -> &'static str {
         HostAfterClosure => "T-020",
         _ => "T-018",
     }
-}
-
-/// The messages of `kind` that `device` sent, oldest first.
-fn sent_by_device(world: &World, device: usize, kind: cpb_message_kind) -> Vec<Envelope> {
-    seen_of_kind(world, kind).into_iter().filter(|envelope| envelope.from == Participant::Device(device)).collect()
 }
 
 /// Starts a second device from a copy of the records of `device`, as a thief who copied its

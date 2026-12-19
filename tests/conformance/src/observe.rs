@@ -114,3 +114,12 @@ pub fn step_until_new_session(world: &mut World, device: usize) -> Result<Option
     }
     Ok(None)
 }
+
+/// The messages of `kind` that `device` sent in the whole run, oldest first.
+#[must_use]
+pub fn sent_by_device(world: &World, device: usize, kind: cpb_message_kind) -> Vec<cpb_simulator::Envelope> {
+    crate::states::seen_of_kind(world, kind)
+        .into_iter()
+        .filter(|envelope| envelope.from == Participant::Device(device))
+        .collect()
+}

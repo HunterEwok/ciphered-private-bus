@@ -1054,37 +1054,37 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-022"
 state = "Group member without a group state certificate, Group member"
 input = "`copied_key_evidence`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
 
 [[transition]]
 id = "T-023"
 state = "Host without a group state certificate, Host"
 input = "`copied_key_evidence`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy", "tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
 
 [[transition]]
 id = "T-024"
 state = "First host without a group state"
 input = "`host_line`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-025"
 state = "Bootstrapped"
 input = "`host_line`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-026"
 state = "Group member without a group state certificate, Group member"
 input = "`host_line`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-027"
 state = "Host without a group state certificate, Host"
 input = "`host_line`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-028"
@@ -1102,7 +1102,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-030"
 state = "Group member without a group state certificate, Group member"
 input = "`key_not_in_group`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
 
 [[transition]]
 id = "T-031"
@@ -1120,7 +1120,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-033"
 state = "Host without a group state certificate, Host"
 input = "`announcement_with_state`"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
 
 [[transition]]
 id = "T-034"

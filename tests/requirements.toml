@@ -1138,19 +1138,19 @@ tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_co
 id = "T-036"
 state = "Host without a group state certificate, Host"
 input = "`short_code_announcement`"
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step", "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded"]
 
 [[transition]]
 id = "T-037"
 state = "Host without a group state certificate, Host"
 input = "`short_code_device_announcement`"
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step"]
 
 [[transition]]
 id = "T-038"
 state = "Host without a group state certificate, Host"
 input = "`short_code_device_confirmation`"
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step", "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded"]
 
 [[transition]]
 id = "T-039"
@@ -1174,13 +1174,13 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-042"
 state = "New device"
 input = "`short_code_host_announcement`"
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step", "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded"]
 
 [[transition]]
 id = "T-043"
 state = "New device"
 input = "`short_code_confirmation`"
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step"]
 
 [[transition]]
 id = "T-044"

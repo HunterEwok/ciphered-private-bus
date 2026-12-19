@@ -326,6 +326,7 @@ fn host_answers_the_sessions_of_group_members() -> Result<(), Failure> {
 ///
 /// Requirement: T-018
 /// Requirement: T-019
+/// Requirement: F-015
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_answers_strangers_once_and_old_addresses_not_at_all() -> Result<(), Failure> {

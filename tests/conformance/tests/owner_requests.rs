@@ -6,6 +6,8 @@
 //! becomes the host; a bootstrapped device named so answers with an empty list and takes nothing; a
 //! request sealed to a session that has ended fails to open and is discarded, and the tool seals it
 //! again to the new session; the host after the group closure answers and takes no group state.
+//!
+//! Requirement: F-032
 
 #![deny(
     clippy::unwrap_used,
@@ -347,6 +349,8 @@ fn bootstrapped_answered_empty(
 /// to open and is discarded.
 ///
 /// Requirement: T-049
+/// Requirement: R-066
+/// Requirement: R-067
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_after_the_closure_answers_and_takes_no_group_state() -> Result<(), Failure> {

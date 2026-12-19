@@ -130,6 +130,7 @@ section = "7.1"
 phrase = "When its session ends, a device MUST erase its session private key and the keys of its pipes (Section 7.2); it keeps the session key pair only in volatile memory."
 party = "core"
 tests = []
+outside = "erasing a key leaves nothing the interface shows: whether the session private key and the keys of the pipes are gone is checked by the side of the core (constant time, wiping and secrets kept out of logs); what the interface shows, that a packet under an ended session is not taken again, is checked by the tests of ended sessions"
 
 [[keyword]]
 id = "F-015"
@@ -137,7 +138,7 @@ document = "format"
 section = "7.2"
 phrase = "A device MUST NOT take an addressed session announcement addressed to another session, except as Section 7.3 says for an announcement signed with its own device key."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
 
 [[keyword]]
 id = "F-016"
@@ -146,6 +147,7 @@ section = "7.2"
 phrase = "When a pipe ends, the device MUST erase its keys and the shared secrets of both encapsulations (Section 10.2), so that no packet sealed under them is taken again; if it takes an announcement of that session of the other device again, it answers it as for a new pipe, with a new encapsulation."
 party = "core"
 tests = []
+outside = "erasing a key leaves nothing the interface shows: whether the keys and shared secrets of an ended pipe are gone is checked by the side of the core; what the interface shows, that no packet under them is taken again, is checked by the tests of ended sessions"
 
 [[keyword]]
 id = "F-017"
@@ -218,7 +220,7 @@ document = "format"
 section = "9.5"
 phrase = "A group member MUST NOT send any packet to a device other than the host, and MUST discard a setup packet from such a device, while it holds no group state certificate of the group state it holds taken in its current session (Section 9.6): after its start, after it takes a new group state, and in the new session it begins when the session lifetime runs out (Section 7.1; [GOALS], goal 9)."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member"]
 
 [[keyword]]
 id = "F-026"
@@ -226,7 +228,7 @@ document = "format"
 section = "9.5"
 phrase = "A group member MUST NOT send a setup or data packet while the group state certificate it holds names its own line in `suspended`, and MUST discard a setup or data packet from a sender whose line that group state certificate names in `suspended` (Section 6.7); a suspension that a later group state certificate lifts no longer holds it back."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[keyword]]
 id = "F-027"
@@ -234,7 +236,7 @@ document = "format"
 section = "9.8"
 phrase = "A group member that takes an update unavailable packet MUST record in nonvolatile memory that it took it, report this to the application and take no further step of the bus in that group, also after a restart."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
 
 [[keyword]]
 id = "F-028"
@@ -267,7 +269,7 @@ document = "format"
 section = "9.12"
 phrase = "A receiver therefore takes a packet of these kinds only if its `sequence_number` is above that of every packet of the same kind it took under the same key, and MUST discard it otherwise, so that it takes each such packet at most once."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
 
 [[keyword]]
 id = "F-032"
@@ -275,7 +277,7 @@ document = "format"
 section = "11.4"
 phrase = "The recipient MUST answer each OwnerRequest that it opens and that is not malformed with exactly one HostResponse; a request that fails to open, or is malformed (Section 11.3), is discarded without an answer (Section 3.5)."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list", "tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host", "tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
 
 [[keyword]]
 id = "F-033"
@@ -284,6 +286,7 @@ section = "13.2"
 phrase = "**Boot count** at 2^32 - 1: a device that reaches it by its own start MUST announce its session with that count and MUST NOT start another session; when that session ends, the device stops, as when it holds evidence of a copy of its own key, and returns only by bootstrapping with a new device key."
 party = "core"
 tests = []
+outside = "the largest boot count, 2^32 - 1, takes as many starts to reach, and records are opaque to the tests, so no run reaches it through the interface"
 
 [[keyword]]
 id = "F-034"
@@ -380,6 +383,7 @@ section = "2.7"
 phrase = "A build MAY leave out parts that a device does not need: hosting a group, the tool, and private keys held in the library."
 party = "implementation"
 tests = []
+outside = "a choice of the build that the text allows: a test can only take what the build includes, and needs the tool and hosting to make a group at all"
 
 [[keyword]]
 id = "A-005"
@@ -433,6 +437,7 @@ section = "8"
 phrase = "The tool is a separate object, `cpb_tool`, in the same header and library; a build MAY leave it out (Section 2.7)."
 party = "implementation"
 tests = []
+outside = "a choice of the build that the text allows: a test can only take what the build includes, and needs the tool to make a group at all"
 
 [[keyword]]
 id = "A-011"
@@ -574,6 +579,7 @@ id = "R-010"
 section = "4.9"
 phrase = "ML-KEM, alone or inside X-Wing, does not reject an encapsulation of the right length: it returns another shared secret (\"implicit rejection\", [FIPS203], Section 6.3), so a forged encapsulation gives keys that open no packet."
 tests = []
+outside = "a property of ML-KEM that the text states as a fact of FIPS 203, not a step of the receiver; the suite crypto vectors check the primitive, and a forged encapsulation needs a sender with a session key pair of its own"
 
 [[receiver_check]]
 id = "R-011"
@@ -615,7 +621,7 @@ tests = []
 id = "R-017"
 section = "6.6"
 phrase = "A device of an earlier epoch first passes the epochs it missed by the owner key updates (Section 6.5), which it takes from the host or from anyone, and discards a group closure of a later epoch until then."
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-018"
@@ -657,7 +663,7 @@ tests = []
 id = "R-024"
 section = "7.3"
 phrase = "A device discards other evidence without checking it."
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
 
 [[receiver_check]]
 id = "R-025"
@@ -675,13 +681,13 @@ tests = []
 id = "R-027"
 section = "7.4"
 phrase = "It reads `owner_key_updates` one link at a time (Section 13.3) and takes each link as Section 6.5 says, the first from the Group and owner key it holds, each later one from the Group and owner key the link before it reached."
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-028"
 section = "7.4"
 phrase = "The owner signature of `group_state` verifies over the Group reached by the last link, or over the Group the receiver holds if the list is empty."
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-029"
@@ -717,7 +723,7 @@ tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_an
 id = "R-034"
 section = "7.5"
 phrase = "A group member checks the announcement of the host of the group state it holds with the line of that host it holds (Sections 7.4 and 9.7), and takes it only if it does not keep the host's key as copied (Section 7.3)."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-035"
@@ -807,7 +813,7 @@ tests = []
 id = "R-049"
 section = "9.5"
 phrase = "A receiver takes a data packet only after the setup packet of its transfer, at most once for each `packet_number`, only if `packet_number` is not above `max_transfer_length` of that setup packet or the receiver's own limit for the transfer, and not if it is at or below the threshold the receiver keeps for that transfer ([GOALS], goals 4 and 7)."
-tests = []
+tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
 
 [[receiver_check]]
 id = "R-050"
@@ -867,7 +873,7 @@ tests = []
 id = "R-059"
 section = "9.13"
 phrase = "The receiver takes it only if `group_state_number` is that of the group state it holds, `RefHash(\"CPB key reference\", named_line.line.line.member_key)` is `sender` of the key of the packet (Section 10.2), the inclusion proof leads to the root of that group state (Section 6.2), and the hash of `named_line.name` equals the line's `display_name_hash` (Section 6.3)."
-tests = []
+tests = ["tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with"]
 
 [[receiver_check]]
 id = "R-060"
@@ -879,13 +885,13 @@ tests = []
 id = "R-061"
 section = "9.13"
 phrase = "A receiver takes a setup or data packet only if its `group_state_number` is that of the group state it holds (Section 9.5), only once it holds the sender's line in that group state, and only if the sender is the host or that line's `permissions` contain the receiver's line index ([GLOSSARY], Permission)."
-tests = []
+tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
 
 [[receiver_check]]
 id = "R-062"
 section = "9.14"
 phrase = "The receiver checks the evidence and takes it as Section 7.3 says; the host does not know which sessions the receiver holds, so the receiver may discard evidence about a device whose session it does not hold; until it has done so, the revocation holds it back from that device only while the revocation stands (Section 6.7)."
-tests = []
+tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
 
 [[receiver_check]]
 id = "R-063"
@@ -910,13 +916,13 @@ tests = []
 id = "R-066"
 section = "11.3"
 phrase = "The recipient takes the authorization only if the signature verifies with the owner key of the Group in OwnerRequestInfo, the epoch it held when it opened the request, and the three fields equal `recipient` and `recipient_session` of this OwnerRequest and `RefHash(\"CPB request reference\", enc)` of its `enc`."
-tests = []
+tests = ["tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
 
 [[receiver_check]]
 id = "R-067"
 section = "11.4"
 phrase = "It takes an AdmissionRequest from the response only if `cipher_suite` and `group` are those of `OwnerRequestInfo` of its request, `host` is the `recipient` of the request, and `host_signature` verifies with the `member_key` of the recipient's line over its `SignatureContent` (Section 3.4); it discards any other."
-tests = []
+tests = ["tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
 
 [[receiver_check]]
 id = "R-068"

@@ -52,6 +52,7 @@ fn hand_over(world: &mut World, from: usize, device: usize) -> Result<(), Failur
 ///
 /// Requirement: T-022
 /// Requirement: T-023
+/// Requirement: R-024
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_copied_key_is_passed_to_the_host_and_stops_the_copy() -> Result<(), Failure> {

@@ -127,6 +127,7 @@ fn changes(bytes: &[u8]) -> Vec<Change> {
 /// Requirement: R-007
 /// Requirement: R-008
 /// Requirement: R-068
+/// Requirement: R-034
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_changed_message_is_discarded_by_the_check_it_fails() -> Result<(), Failure> {

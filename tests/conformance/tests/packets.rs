@@ -25,7 +25,7 @@ use cpb_conformance::observe::{holds_record, reported_kind, require_suites, requ
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
-use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
+use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
 use cpb_sys::{
     cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
 };
@@ -135,6 +135,7 @@ fn send_transfer(world: &mut World, test: &str, sender: &Member, receiver: &Memb
 /// Requirement: T-055
 /// Requirement: T-066
 /// Requirement: T-071
+/// Requirement: R-059
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_take_the_lines_of_the_devices_they_deal_with() -> Result<(), Failure> {
@@ -203,6 +204,8 @@ fn devices_take_the_lines_of_the_devices_they_deal_with() -> Result<(), Failure>
 ///
 /// Requirement: T-059
 /// Requirement: T-060
+/// Requirement: R-049
+/// Requirement: R-061
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_takes_a_transfer_of_a_member_once() -> Result<(), Failure> {
@@ -255,6 +258,7 @@ fn host_takes_a_transfer_of_a_member_once() -> Result<(), Failure> {
 ///
 /// Requirement: T-056
 /// Requirement: T-066
+/// Requirement: F-025
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<(), Failure> {
@@ -270,7 +274,8 @@ fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<()
             return Err(Failure::from("the group has fewer than two group members"));
         };
         world.isolated.push(Participant::Device(group.host.device));
-        let mark = world.mark();
+        let session_mark = world.mark();
+        let mark = session_mark;
         let call = world.start_session(receiver.device)?;
         step_ok(&world, TEST, "api.md 3.1", call)?;
         settle_network(&mut world, TEST)?;
@@ -304,6 +309,19 @@ fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<()
             ),
             !opened_from(&world, receiver.device, mark, &sender.reference)
                 && accepted_from(&world, receiver.device, mark, &sender.reference) == 0,
+        )?;
+        let sent = packets_to(&world, receiver.device, session_mark, &sender.reference).len();
+        check(
+            &world,
+            required(
+                TEST,
+                &["F-025"],
+                "format 9.5",
+                "a group member that holds no group state certificate in its session sends no packet to a device \
+                 other than the host",
+            ),
+            &format!("packets sent to the other group member: {sent}"),
+            sent == 0,
         )?;
     }
     Ok(())
@@ -451,6 +469,7 @@ fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
 /// packet, and the member keeps that it took it and stops.
 ///
 /// Requirement: T-063
+/// Requirement: F-027
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_the_host_cannot_bring_forward_stops() -> Result<(), Failure> {
@@ -500,6 +519,29 @@ fn a_member_the_host_cannot_bring_forward_stops() -> Result<(), Failure> {
                 && holds_record(&world, member.device, cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE)
                 && reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_STOPPED),
         )?;
+        world.lose_power(member.device)?;
+        let mark = world.mark();
+        let call = world.start_device(member.device, Start::default())?;
+        settle_network(&mut world, TEST)?;
+        let restarted = state_of(&mut world, member.device)?;
+        let sent = world.sent_since(participant, mark).len();
+        check(
+            &world,
+            required(
+                TEST,
+                &["F-027"],
+                "format 9.8",
+                "after a restart the group member that took an update unavailable packet is still stopped with \
+                 CPB_STOP_UPDATE_UNAVAILABLE and announces no session",
+            ),
+            &format!(
+                "start {:?}; role {:?}, stop reason {:?}; messages sent {sent}",
+                call.status, restarted.role, restarted.stop_reason
+            ),
+            restarted.role == cpb_role::CPB_ROLE_STOPPED
+                && restarted.stop_reason == cpb_stop_reason::CPB_STOP_UPDATE_UNAVAILABLE
+                && sent == 0,
+        )?;
     }
     Ok(())
 }
@@ -509,6 +551,7 @@ fn a_member_the_host_cannot_bring_forward_stops() -> Result<(), Failure> {
 /// again is discarded.
 ///
 /// Requirement: T-075
+/// Requirement: F-031
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
@@ -562,6 +605,7 @@ fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
 /// key reference, and sends nothing of it back to the host.
 ///
 /// Requirement: T-067
+/// Requirement: R-062
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_takes_evidence_from_the_host_without_sending_it_back() -> Result<(), Failure> {

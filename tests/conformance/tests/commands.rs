@@ -493,6 +493,7 @@ fn receivers_hold_back_packets_beyond_their_limits_and_thresholds() -> Result<()
 /// its next state, while it could not hold the group to issue a certificate).
 ///
 /// Requirement: T-106
+/// Requirement: F-026
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_suspends_and_certifies() -> Result<(), Failure> {

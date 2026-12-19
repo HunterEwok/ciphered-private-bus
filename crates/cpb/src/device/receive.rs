@@ -28,7 +28,7 @@ use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
     AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Check, DecodeError, Group,
-    MessageKind, SliceWriter, label,
+    MESSAGE_HEADER_LENGTH, MessageKind, SliceWriter, label, named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -52,6 +52,9 @@ pub(super) struct Receiving {
     length: u64,
     /// The bytes given so far.
     received: u64,
+    /// The first bytes of the message, up to its header, kept apart from the area of messages
+    /// received so that a message longer than the area is still read by its header.
+    header: [u8; MESSAGE_HEADER_LENGTH],
 }
 
 /// Why a message is discarded: the check and the section that states it, and the device if
@@ -116,6 +119,18 @@ pub(super) const fn rule_of(error: &DecodeError) -> Rule {
         Check::Length => Rule::Length,
         Check::Malformed => Rule::Malformed,
     }
+}
+
+/// Reads the header of a message of `message_length` bytes from `header`, its first bytes: the
+/// major version, the kind, and the length it gives (format 3.1, 3.5, 3.6).
+fn check_header(header: &[u8], message_length: u64) -> Result<(), Rule> {
+    let read = read_message_header(header).map_err(|error| rule_of(&error))?;
+    let header_length = u64::try_from(MESSAGE_HEADER_LENGTH).unwrap_or(u64::MAX);
+    let given = read.length.map(|length| u64::from(length).saturating_add(header_length));
+    if given.is_some_and(|given| given != message_length) {
+        return Err(Rule::Length);
+    }
+    Ok(())
 }
 
 /// The facts of a line that checked: whose line, and what the group state says of the two.
@@ -183,17 +198,16 @@ impl Core<'_> {
         let part_length = u64::try_from(part.len()).map_err(|_| invalid(here!()))?;
         let end =
             offset.checked_add(part_length).filter(|end| *end <= message_length).ok_or_else(|| invalid(here!()))?;
+        // A stopped core still reads a message, so that a broken one is named by its reading
+        // (format 3.5).
         match self.phase {
-            Phase::Started => {}
-            Phase::Stopped(_) => {
-                return Ok(Some(Discard::new(Rule::Stopped, c"api 3.3", here!()).into()));
-            }
+            Phase::Started | Phase::Stopped(_) => {}
             Phase::Loading | Phase::RecordRefused | Phase::Wiped => {
                 return Err(Failure::new(Status::WrongState, SECTION_PARTS, here!()));
             }
         }
-        let receiving = if offset == 0 {
-            Receiving { from: *from, length: message_length, received: 0 }
+        let mut receiving = if offset == 0 {
+            Receiving { from: *from, length: message_length, received: 0, header: [0; MESSAGE_HEADER_LENGTH] }
         } else {
             match self.receiving {
                 Some(receiving)
@@ -207,9 +221,12 @@ impl Core<'_> {
             }
         };
         self.time = now;
+        let start = usize::try_from(offset).map_err(|_| invalid(here!()))?;
+        for (place, byte) in receiving.header.iter_mut().skip(start).zip(part) {
+            *place = *byte;
+        }
         let area_length = u64::try_from(self.areas.message_in.len()).map_err(|_| invalid(here!()))?;
         if end <= area_length {
-            let start = usize::try_from(offset).map_err(|_| invalid(here!()))?;
             let place = self
                 .areas
                 .message_in
@@ -225,7 +242,12 @@ impl Core<'_> {
         self.receiving_kind = None;
         if message_length > area_length {
             // Held whole up to the longest message of this minor version and the tail allowance
-            // (`group::TAIL_ALLOWANCE`).
+            // (`group::TAIL_ALLOWANCE`); its header is read first (format 3.5). Nothing of it is
+            // kept.
+            zeroize::Zeroize::zeroize(&mut *self.areas.message_in);
+            if let Err(rule) = check_header(&receiving.header, message_length) {
+                return Ok(Some(Discard::new(rule, SECTION_READING, here!()).into()));
+            }
             return Ok(Some(Discard::new(Rule::Capacity, SECTION_PARTS, here!()).into()));
         }
         let length = usize::try_from(message_length).map_err(|_| invalid(here!()))?;
@@ -244,14 +266,20 @@ impl Core<'_> {
         }
     }
 
-    /// Takes the whole message `bytes`; a packet is opened in place.
+    /// Takes the whole message `bytes`; a packet is opened in place. The rules of reading come
+    /// first, in every state (format 3.5).
     fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
-        let Some(held) = self.group else {
+        self.receiving_kind = read_message_header(bytes).ok().map(|header| header.kind);
+        let stopped = matches!(self.phase, Phase::Stopped(_));
+        let Some(held) = self.group.filter(|_| !stopped) else {
+            self.read_without_taking(bytes)?;
+            if stopped {
+                return Err(Discard::new(Rule::Stopped, c"api 3.3", here!()).into());
+            }
             // A device outside any group takes the messages of bootstrapping, which this version
             // of the library does not take yet.
             return Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into());
         };
-        self.receiving_kind = crate::codec::read_message_header(bytes).ok().map(|header| header.kind);
         if self.receiving_kind == Some(MessageKind::Packet) {
             return self.take_packet(from, bytes);
         }
@@ -267,6 +295,24 @@ impl Core<'_> {
             AnyMessage::AnnouncementWithLine(message) => self.take_announcement_with_line(from, &message),
             _ => Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into()),
         }
+    }
+
+    /// Reads `bytes` by the rules of format 3.5 without taking it: in the suite of the group held,
+    /// or, outside a group, in the suite the message names, if the configuration has it. The
+    /// rules that need a suite are left out when there is none.
+    fn read_without_taking(&self, bytes: &[u8]) -> Result<(), Discard> {
+        let reading = |rule, location| Discard::new(rule, SECTION_READING, location);
+        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let header = bytes.get(..MESSAGE_HEADER_LENGTH).unwrap_or(bytes);
+        check_header(header, length).map_err(|rule| reading(rule, here!()))?;
+        let suite = self
+            .group
+            .map(|held| held.suite)
+            .or_else(|| named_cipher_suite(bytes).filter(|suite| self.config.supports(*suite)));
+        if let Some(suite) = suite {
+            AnyMessage::decode(bytes, suite).map_err(|error| reading(rule_of(&error), here!()))?;
+        }
+        Ok(())
     }
 
     /// The facts of the own line and the line count of the group state held.

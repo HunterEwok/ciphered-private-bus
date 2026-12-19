@@ -24,7 +24,10 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{START, confirm_records, external_core};
 use super::unit_support::*;
 use super::{Core, Phase};
-use crate::codec::{Announcement, AnyMessage, MessageKind, SliceWriter, read_message_header};
+use crate::codec::{
+    Announcement, AnyMessage, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, SliceWriter,
+    read_message_header,
+};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -456,6 +459,73 @@ fn a_message_comes_in_parts_in_order() {
     assert_eq!(core.state().peer_count, 2);
 }
 
+/// The place of the major version in a message (format 3.1).
+const MAJOR_VERSION_PLACE: usize = 0;
+/// The place of the kind in a message (format 3.1).
+const KIND_PLACE: usize = 2;
+/// A kind no version of the format names (format 3.1).
+const UNKNOWN_KIND: u8 = 0xFF;
+
+/// A message of `kind` and `length` bytes in all whose header gives its length, the rest zeros.
+fn message_of(kind: MessageKind, length: usize) -> Vec<u8> {
+    let mut bytes = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value()];
+    bytes.extend_from_slice(&u32::try_from(length.checked_sub(MESSAGE_HEADER_LENGTH).unwrap()).unwrap().to_be_bytes());
+    bytes.resize(length, 0);
+    bytes
+}
+
+/// The check that discards `bytes`, given whole and in two parts.
+fn discarded_whole_and_in_parts(core: &mut Core<'_>, bytes: &[u8]) -> Rule {
+    let from = TransportAddress::new(b"far").unwrap();
+    assert_eq!(give(core, &from, bytes), Err(Status::Discarded));
+    let whole = discarded_by(core);
+    let length = u64::try_from(bytes.len()).unwrap();
+    let half = bytes.len() / 2;
+    assert_eq!(core.receive(MESSAGE_TIME, &from, length, 0, &bytes[..half]), Ok(()));
+    assert_eq!(
+        core.receive(MESSAGE_TIME, &from, length, u64::try_from(half).unwrap(), &bytes[half..]),
+        Err(Status::Discarded)
+    );
+    assert_eq!(discarded_by(core), whole);
+    whole
+}
+
+#[test]
+fn a_message_is_read_by_its_header_before_the_state_of_the_core() {
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, config);
+    // Room for the `cipher_suite` field a group state begins with, and one byte more.
+    let length = MESSAGE_HEADER_LENGTH + size_of::<u16>() + 1;
+    let mut other_major = message_of(MessageKind::GroupState, length);
+    other_major[MAJOR_VERSION_PLACE] = OWN_MAJOR_VERSION + 1;
+    let mut unknown_kind = message_of(MessageKind::GroupState, length);
+    unknown_kind[KIND_PLACE] = UNKNOWN_KIND;
+    let mut wrong_length = message_of(MessageKind::GroupState, length);
+    wrong_length.push(0);
+    let cases = [(&other_major, Rule::MajorVersion), (&unknown_kind, Rule::UnknownKind), (&wrong_length, Rule::Length)];
+    // A device outside any group: the rules that need no suite, then its state.
+    let mut memory = Memory::new(&config, PIPE_FILL_BYTE);
+    let (mut outside, _) = super::unit_session_support::keyed_core(&mut memory, config);
+    outside.start_session(MESSAGE_TIME).unwrap();
+    confirm_records(&mut outside);
+    for (bytes, rule) in &cases {
+        assert_eq!(discarded_whole_and_in_parts(&mut outside, bytes), *rule);
+    }
+    let unnamed = message_of(MessageKind::GroupState, length);
+    assert_eq!(discarded_whole_and_in_parts(&mut outside, &unnamed), Rule::None);
+    // A stopped core: the same rules, and the form in the suite of its group, then its state.
+    let core = &mut nodes[FIRST].core;
+    core.stop(super::StopReason::BootCountExhausted).unwrap();
+    for (bytes, rule) in &cases {
+        assert_eq!(discarded_whole_and_in_parts(core, bytes), *rule);
+    }
+    assert_eq!(discarded_whole_and_in_parts(core, &unnamed), Rule::CipherSuite);
+    let packet = from_node(&announcements(&mut nodes[..]), HOST);
+    let core = &mut nodes[FIRST].core;
+    assert_eq!(discarded_whole_and_in_parts(core, &packet), Rule::Stopped);
+}
+
 #[test]
 fn a_message_longer_than_the_core_holds_is_discarded() {
     let config = test_config();
@@ -464,9 +534,28 @@ fn a_message_longer_than_the_core_holds_is_discarded() {
     let core = &mut nodes[FIRST].core;
     let longest = core.areas.message_in.len();
     let from = TransportAddress::new(b"far").unwrap();
-    let too_long = vec![0; longest + 1];
+    let too_long = message_of(MessageKind::GroupState, longest + 1);
     assert_eq!(give(core, &from, &too_long), Err(Status::Discarded));
     assert_eq!(discarded_by(core), Rule::Capacity);
+    // Its header is read first, though the core holds no more of it.
+    let mut other_major = too_long.clone();
+    other_major[MAJOR_VERSION_PLACE] = OWN_MAJOR_VERSION + 1;
+    assert_eq!(discarded_whole_and_in_parts(core, &other_major), Rule::MajorVersion);
+    let mut wrong_length = too_long.clone();
+    wrong_length.push(0);
+    assert_eq!(discarded_whole_and_in_parts(core, &wrong_length), Rule::Length);
+    let mut header_alone = too_long.clone();
+    header_alone[KIND_PLACE] = UNKNOWN_KIND;
+    let length = u64::try_from(header_alone.len()).unwrap();
+    for (offset, part) in header_alone.chunks(1).enumerate().take(MESSAGE_HEADER_LENGTH) {
+        assert_eq!(core.receive(MESSAGE_TIME, &from, length, u64::try_from(offset).unwrap(), part), Ok(()));
+    }
+    let rest = u64::try_from(MESSAGE_HEADER_LENGTH).unwrap();
+    assert_eq!(
+        core.receive(MESSAGE_TIME, &from, length, rest, &header_alone[MESSAGE_HEADER_LENGTH..]),
+        Err(Status::Discarded)
+    );
+    assert_eq!(discarded_by(core), Rule::UnknownKind);
     // In parts, it is discarded when the last part comes.
     let length = u64::try_from(too_long.len()).unwrap();
     assert_eq!(core.receive(MESSAGE_TIME, &from, length, 0, &too_long[..longest]), Ok(()));

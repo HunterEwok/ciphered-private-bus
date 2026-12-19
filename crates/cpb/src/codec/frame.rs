@@ -120,6 +120,17 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
     }
 }
 
+/// The cipher suite the message `bytes` names in its own `cipher_suite` field, for a kind that
+/// has one before any field whose length depends on the suite (format 7.1, 7.3, 8.1, 8.4, 8.5,
+/// 8.6); `None` for another kind, a value that names no suite, or bytes that end before it.
+#[must_use]
+pub fn named_cipher_suite(bytes: &[u8]) -> Option<CipherSuite> {
+    let header = read_message_header(bytes).ok()?;
+    let from = MESSAGE_HEADER_LENGTH.checked_add(suite_field_offset(header.kind)?)?;
+    let mut field = Reader::new(bytes.get(from..)?);
+    CipherSuite::from_value(field.u16(SUITE_PLACE).ok()?)
+}
+
 /// Checks the `cipher_suite` field of a message of `kind` that starts with `start`, before its
 /// length: Section 3.5 lists the cipher suite before the length, so a message that breaks both is
 /// discarded for its cipher suite. A field cut off by the end of the bytes is left to the length

@@ -65,9 +65,16 @@ pub const BUILD_FEATURE_TOOL: u32 = 2;
 /// `CPB_BUILD_FEATURE_KEY_IN_LIBRARY`.
 pub const BUILD_FEATURE_KEY_IN_LIBRARY: u32 = 4;
 
+/// Every function of the host part is written in this version of the library; until then the
+/// part is not named, though the build feature is on, since its functions return
+/// `CPB_STATUS_NOT_BUILT` (`api.md` 2.7).
+const HOST_PART_WRITTEN: bool = false;
+/// Every function of the group owner's tool is written in this version of the library.
+const TOOL_PART_WRITTEN: bool = false;
+
 /// The parts of the interface this build has (`api.md` 2.7).
-const BUILD_FEATURES: u32 = feature_bit(cfg!(feature = "host"), BUILD_FEATURE_HOST)
-    | feature_bit(cfg!(feature = "tool"), BUILD_FEATURE_TOOL)
+const BUILD_FEATURES: u32 = feature_bit(cfg!(feature = "host") && HOST_PART_WRITTEN, BUILD_FEATURE_HOST)
+    | feature_bit(cfg!(feature = "tool") && TOOL_PART_WRITTEN, BUILD_FEATURE_TOOL)
     | feature_bit(cfg!(feature = "key-in-library"), BUILD_FEATURE_KEY_IN_LIBRARY);
 
 const fn feature_bit(present: bool, bit: u32) -> u32 {

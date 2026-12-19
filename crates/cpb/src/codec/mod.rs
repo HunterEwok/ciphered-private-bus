@@ -44,7 +44,9 @@ pub use derived::{
     OwnerRequestInfo, RefHashInput, RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
 };
 pub use error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
-pub use frame::{AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, read_message_header, split_signature};
+pub use frame::{
+    AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, named_cipher_suite, read_message_header, split_signature,
+};
 pub use group_state::{DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate};
 pub use kinds::{Exchange, MessageKind, PacketKind};
 pub use line_set::{LineRun, LineSet, LineSetForm, LineSetShape, bitmap_length, encode_line_set};

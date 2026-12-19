@@ -876,9 +876,11 @@ impl<'m> Core<'m> {
         let public = self.areas.device_public.get_mut(..suite.lengths().device_key).ok_or_else(|| internal(here!()))?;
         let mut made = Err(internal(here!()));
         for _ in 0..KEY_CANDIDATE_TRIES {
-            self.random
-                .fill(candidate)
-                .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+            // Every way out without a key erases what was made of it.
+            if self.random.fill(candidate).is_err() {
+                made = Err(Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()));
+                break;
+            }
             match crypto.signature_key_pair(Signer::Device, candidate, private, public) {
                 Ok(()) => {
                     made = Ok(());

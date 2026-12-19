@@ -197,6 +197,21 @@ fn a_certificate_of_a_later_group_state_is_asked_for_with_a_state_request() {
 }
 
 #[test]
+fn the_announcement_of_a_revoked_device_is_not_taken() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    let mut revoking = CertificateFields::of(&group, FIRST_HOST_NUMBER);
+    revoking.revoked = vec![SECOND_LINE];
+    certify(&mut nodes, &group, &revoking, FIRST).unwrap();
+    assert!(settle(&mut nodes).is_empty());
+    // A new session of the revoked device: its announcement with its line is not taken (format
+    // 7.5, condition 4).
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
+    assert!(settle(&mut nodes).contains(&(FIRST, Rule::KeyRevoked)));
+}
+
+#[test]
 fn a_certificate_suspends_and_revokes_and_a_later_one_lifts_both() {
     let mut memories = memories(&test_config(), DEVICES);
     let (mut nodes, group) = settled(&mut memories);

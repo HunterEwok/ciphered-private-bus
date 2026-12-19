@@ -64,10 +64,14 @@ fn build_features_are_the_bits_of_the_header() {
     assert_eq!(BUILD_FEATURE_HOST, enumerated("CPB_BUILD_FEATURE_HOST"));
     assert_eq!(BUILD_FEATURE_TOOL, enumerated("CPB_BUILD_FEATURE_TOOL"));
     assert_eq!(BUILD_FEATURE_KEY_IN_LIBRARY, enumerated("CPB_BUILD_FEATURE_KEY_IN_LIBRARY"));
-    // Exactly the parts this build was made with, by the values of the header.
+    // The parts this build was made with whose functions are written, by the values of the
+    // header: a part named answers its functions with something other than NOT_BUILT.
+    let unwritten = Status::NotBuilt.value();
+    let host_written = not_built::cpb_core_certify_group_state(core::ptr::null_mut(), 0) != unwritten;
+    let tool_written = not_built::cpb_tool_wipe(core::ptr::null_mut()) != unwritten;
     let part = |built: bool, name: &str| if built { enumerated(name) } else { 0 };
-    let expected = part(cfg!(feature = "host"), "CPB_BUILD_FEATURE_HOST")
-        | part(cfg!(feature = "tool"), "CPB_BUILD_FEATURE_TOOL")
+    let expected = part(cfg!(feature = "host") && host_written, "CPB_BUILD_FEATURE_HOST")
+        | part(cfg!(feature = "tool") && tool_written, "CPB_BUILD_FEATURE_TOOL")
         | part(cfg!(feature = "key-in-library"), "CPB_BUILD_FEATURE_KEY_IN_LIBRARY");
     assert_eq!(cpb_build_features(), expected);
 }

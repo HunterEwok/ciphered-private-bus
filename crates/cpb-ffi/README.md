@@ -7,7 +7,8 @@ built from the core in the crate `cpb`. The interface is specified in
 
 The library is built without the standard library and stops rather than unwinds on a panic;
 no panic crosses the interface. The cargo features `host`, `tool` and `key-in-library` select
-the parts of the interface a build has (`cpb_build_features`).
+the parts of the interface a build has (`cpb_build_features`); a part whose functions this
+version of the library does not yet carry is not named there.
 
 On a device without an operating system the panic handler waits in a loop until the device
 resets: on a device without a watchdog timer that means until the power is cycled.

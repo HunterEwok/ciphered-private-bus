@@ -7,13 +7,16 @@
 //! another. Every transfer the core holds, sent or received, takes a place of its table of
 //! transfers, `max_open_transfers` places (`api.md` 6.1). An outgoing transfer holds its place
 //! until its packet marked last is sent, the application cancels it, or it ends; an incoming one
-//! until every packet it can still take is taken, the application forgets it, or it ends.
+//! until it ends or the application forgets it, and once taken whole until its place is needed.
 //!
 //! The sender queues the data packets the application gives, at most `max_queued_packets`, and
 //! sends them in the order given after the setup packet of their transfer. The receiver remembers
 //! the packet numbers it took in a window of `receive_window` numbers above a threshold, and for
-//! each sender a threshold of transfer numbers (goal 4): a transfer it has taken whole raises the
-//! threshold of its sender to its number, so that its setup packet is never taken again.
+//! each sender a threshold of transfer numbers (goal 4). A transfer taken whole stays remembered,
+//! so that its setup packet is not taken again, while a transfer of the same sender with a lower
+//! number is still taken (goal 3). When a new transfer needs a place and none is free, the core
+//! forgets the transfer taken whole with the lowest transfer number and raises the threshold of
+//! its sender to that number.
 //!
 //! A transfer that ends before its last packet, because the own session ends, the other side
 //! begins a new session, the group state certificate revokes the other side's key or the receiver
@@ -153,6 +156,8 @@ pub(super) enum Side {
         end: Option<u32>,
         /// The highest packet number taken.
         highest_taken: u32,
+        /// Every packet it can take is taken or forgotten.
+        whole: bool,
     },
 }
 
@@ -172,6 +177,13 @@ pub(super) struct Transfer {
     pub(super) window: Window,
     /// It ended for this reason, which waits for room in the table of events.
     pub(super) ending: Option<EndReason>,
+}
+
+impl Transfer {
+    /// It is incoming and taken whole.
+    pub(super) const fn is_whole(&self) -> bool {
+        matches!(self.side, Side::Incoming { whole: true, .. })
+    }
 }
 
 /// One place of the table of transfers.
@@ -279,18 +291,20 @@ impl Core<'_> {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         let device = KeyReference::new(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
-        if !self.certificate.in_session {
-            return Err(refuse(Status::NotReady, here!()));
-        }
-        if self.certificate.own_suspended {
-            return Err(refuse(Status::Suspended, here!()));
-        }
         let peer = self
             .peer_slot(device.as_bytes())
             .and_then(|slot| self.peer_table.get(slot))
-            .and_then(|entry| entry.peer.as_ref())
-            .filter(|peer| peer.pipe.keys.is_some())
-            .ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
+            .and_then(|entry| entry.peer.as_ref());
+        // Before a group state certificate is taken in the session, a member sends only to the
+        // host (format 9.5; goal 9).
+        if !self.certificate.in_session && !peer.is_some_and(|peer| peer.link.is_host) {
+            return Err(refuse(Status::NotReady, here!()));
+        }
+        if self.sends_suspended() {
+            return Err(refuse(Status::Suspended, here!()));
+        }
+        let peer =
+            peer.filter(|peer| peer.pipe.keys.is_some()).ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
         if peer.marks.key_revoked {
             return Err(refuse(Status::PeerKeyRevoked, here!()));
         }
@@ -300,8 +314,7 @@ impl Core<'_> {
         if !peer.link.may_send_to {
             return Err(refuse(Status::NotPermitted, here!()));
         }
-        let place = self.transfer_table.iter().position(|slot| slot.transfer.is_none());
-        let Some(place) = place.filter(|_| self.events.has_room(self.event_table)) else {
+        let Some(place) = self.find_place().filter(|_| self.events.has_room(self.event_table)) else {
             return Err(refuse(Status::Capacity, here!()));
         };
         let Ok(transfer_number) = next_transfer_number(self.transfers.last_number) else {
@@ -309,6 +322,7 @@ impl Core<'_> {
             self.begin_session()?;
             return Err(refuse(Status::NumberExhausted, here!()));
         };
+        self.make_place(place);
         let id = TransferId { device, direction: Direction::Outgoing, transfer_number };
         self.place_transfer(
             place,
@@ -393,7 +407,7 @@ impl Core<'_> {
         if end_of_transfer && packet_number <= highest_given {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
-        if self.certificate.own_suspended {
+        if self.sends_suspended() {
             return Err(refuse(Status::Suspended, here!()));
         }
         let Some(index) = self.queue_table.iter().position(|entry| entry.entry.is_none()) else {
@@ -508,13 +522,21 @@ impl Core<'_> {
                 .and_then(|entry| entry.peer.as_mut())
                 .ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
             peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(threshold);
-            for entry in self.transfer_table.iter_mut() {
-                if let Some(transfer) = entry.transfer.as_mut()
-                    && transfer.id.device == device
-                    && transfer.id.direction == Direction::Incoming
-                    && transfer.id.transfer_number <= threshold
-                    && transfer.ending.is_none()
+            for slot in 0..self.transfer_table.len() {
+                let Some(transfer) = self.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut()) else {
+                    continue;
+                };
+                if transfer.id.device != device
+                    || transfer.id.direction != Direction::Incoming
+                    || transfer.id.transfer_number > threshold
+                    || transfer.ending.is_some()
                 {
+                    continue;
+                }
+                // A transfer taken whole goes without an event; another ends.
+                if transfer.is_whole() {
+                    self.free_transfer(slot);
+                } else {
                     transfer.ending = Some(EndReason::Forgotten);
                 }
             }
@@ -549,7 +571,7 @@ impl Core<'_> {
                 .ok_or_else(|| refuse(Status::Internal, here!()))?;
             let bits = window_bits(self.areas.windows, width, slot).ok_or_else(|| refuse(Status::Internal, here!()))?;
             transfer.window.forget(bits, width, threshold);
-            self.complete_if_whole(slot);
+            self.mark_if_whole(slot);
             self.step(SECTION_RECEIVING, here!());
             Ok(())
         });
@@ -599,7 +621,8 @@ impl Core<'_> {
         if !peer.link.may_receive_from {
             return Err(discard(Rule::Permission, SECTION_LINE, here!()));
         }
-        if peer.marks.suspended || self.certificate.own_suspended {
+        // Suspension stops what a member sends, not what it takes (goal 9; format 6.7).
+        if peer.marks.suspended {
             return Err(discard(Rule::Suspension, SECTION_TRANSFERS, here!()));
         }
         if number <= peer.pipe.transfer_threshold {
@@ -608,10 +631,10 @@ impl Core<'_> {
         if self.holds_transfer(&device, Direction::Incoming, number) {
             return Err(discard(Rule::Once, SECTION_TRANSFERS, here!()));
         }
-        let place = self.transfer_table.iter().position(|slot| slot.transfer.is_none());
-        let Some(place) = place.filter(|_| self.events.has_room(self.event_table)) else {
+        let Some(place) = self.find_place().filter(|_| self.events.has_room(self.event_table)) else {
             return Err(discard(Rule::Capacity, SECTION_TABLES, here!()));
         };
+        self.make_place(place);
         let receive_limit = self.receive_limit_for(setup.application_protocol);
         let id = TransferId { device, direction: Direction::Incoming, transfer_number: number };
         self.place_transfer(
@@ -620,7 +643,7 @@ impl Core<'_> {
                 id,
                 max_transfer_length: setup.max_transfer_length,
                 application_protocol: setup.application_protocol,
-                side: Side::Incoming { receive_limit, end: None, highest_taken: 0 },
+                side: Side::Incoming { receive_limit, end: None, highest_taken: 0, whole: false },
                 window: Window::default(),
                 ending: None,
             },
@@ -631,7 +654,7 @@ impl Core<'_> {
             receive_limit,
             application_protocol: setup.application_protocol,
         })?;
-        self.complete_if_whole(place);
+        self.mark_if_whole(place);
         self.step(SECTION_TRANSFERS, here!());
         Ok(())
     }
@@ -666,7 +689,7 @@ impl Core<'_> {
         };
         let transfer =
             self.transfer_table.get(slot).and_then(|entry| entry.transfer.as_ref()).ok_or_else(|| internal(here!()))?;
-        let Side::Incoming { receive_limit, end, highest_taken } = transfer.side else {
+        let Side::Incoming { receive_limit, end, highest_taken, .. } = transfer.side else {
             return Err(internal(here!()).into());
         };
         // Beyond the declared length, the receiver's limit or the packet marked last; or marked
@@ -710,45 +733,39 @@ impl Core<'_> {
             end_of_transfer: data.end_of_transfer,
             payload,
         })?;
-        self.complete_if_whole(slot);
+        self.mark_if_whole(slot);
         self.step(SECTION_TRANSFERS, here!());
         Ok(())
     }
 
-    /// Frees the incoming transfer at place `slot` once it can take no further packet: every
-    /// number up to the packet marked last, or else up to the declared length or the receiver's
-    /// limit, is taken or forgotten. The threshold of its sender rises to its number, so that its
-    /// setup packet is not taken again (format 9.5).
-    fn complete_if_whole(&mut self, slot: usize) {
-        let Some(transfer) = self.transfer_table.get(slot).and_then(|entry| entry.transfer.as_ref()) else {
+    /// Marks the incoming transfer at place `slot` taken whole once it can take no further
+    /// packet: every number up to the packet marked last, or else up to the declared length or the
+    /// receiver's limit, is taken or forgotten. It keeps its place until the place is needed
+    /// (format 9.5; goals 3 and 4).
+    fn mark_if_whole(&mut self, slot: usize) {
+        let Some(transfer) = self.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut()) else {
             return;
         };
-        let Side::Incoming { receive_limit, end, .. } = transfer.side else { return };
-        let last = end.unwrap_or(transfer.max_transfer_length).min(receive_limit);
-        if transfer.window.prefix() < last {
-            return;
-        }
-        let id = transfer.id;
-        if let Some(peer) = self
-            .peer_slot(id.device.as_bytes())
-            .and_then(|peer| self.peer_table.get_mut(peer))
-            .and_then(|e| e.peer.as_mut())
+        let prefix = transfer.window.prefix();
+        let max_transfer_length = transfer.max_transfer_length;
+        if let Side::Incoming { receive_limit, end, whole, .. } = &mut transfer.side
+            && prefix >= end.unwrap_or(max_transfer_length).min(*receive_limit)
         {
-            peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(id.transfer_number);
+            *whole = true;
         }
-        self.free_transfer(slot);
     }
 
     // ---------------------------------------------------------------------------------------
     // Sending (format 9.5; `api.md` 6.1).
 
     /// Writes the next setup packet, or else the next data packet given, into the area of
-    /// messages lent: only while the core holds a group state certificate taken in the session
-    /// that does not suspend it (format 9.5).
+    /// messages lent: to the host always, to another receiver once a group state certificate is
+    /// taken in the session; nothing while that certificate suspends this device (format 9.5;
+    /// goal 9).
     pub(super) fn write_next_transfer_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSFERS, location);
         let Some(held) = self.group else { return Ok(None) };
-        if !self.certificate.in_session || self.certificate.own_suspended {
+        if self.sends_suspended() {
             return Ok(None);
         }
         let (suite, crypto) = self.group_crypto()?;
@@ -843,31 +860,44 @@ impl Core<'_> {
         next.map(|(index, peer_slot, _)| (index, peer_slot))
     }
 
-    /// The slot of `device` if the core may send to it now: its pipe has keys and its key is not
-    /// revoked.
+    /// The slot of `device` if the core may send to it now: its pipe has keys, its key is not
+    /// revoked, and it is the host or a group state certificate is taken in the session.
     fn sending_peer(&self, device: &KeyReference) -> Option<usize> {
         let slot = self.peer_slot(device.as_bytes())?;
         let peer = self.peer_table.get(slot)?.peer.as_ref()?;
-        (peer.pipe.keys.is_some() && !peer.marks.key_revoked).then_some(slot)
+        let ready = self.certificate.in_session || peer.link.is_host;
+        (ready && peer.pipe.keys.is_some() && !peer.marks.key_revoked).then_some(slot)
+    }
+
+    /// The group state certificate taken in the session suspends this device: it sends no setup
+    /// or data packet (format 6.7, 9.5). Without one taken in the session, a member does not know
+    /// it is suspended and sends to the host, which knows (goal 9).
+    const fn sends_suspended(&self) -> bool {
+        self.certificate.in_session && self.certificate.own_suspended
     }
 
     // ---------------------------------------------------------------------------------------
     // The table of transfers.
 
     /// Ends every transfer with `device`, or every transfer, for `reason`: its queued packets are
-    /// dropped and `CPB_EVENT_TRANSFER_ENDED` waits for room (goal 3).
+    /// dropped and `CPB_EVENT_TRANSFER_ENDED` waits for room (goal 3). A transfer taken whole is
+    /// forgotten without an event when its transfer number can come again (a new session or
+    /// group state), and kept otherwise.
     pub(super) fn end_transfers(&mut self, device: Option<KeyReference>, reason: EndReason) {
+        let numbers_restart =
+            matches!(reason, EndReason::GroupStateChanged | EndReason::SessionEnded | EndReason::PeerRestarted);
         for slot in 0..self.transfer_table.len() {
-            let ends =
-                self.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut()).is_some_and(|transfer| {
-                    let ends = transfer.ending.is_none() && device.is_none_or(|device| device == transfer.id.device);
-                    if ends {
-                        transfer.ending = Some(reason);
-                    }
-                    ends
-                });
-            if ends {
+            let Some(transfer) = self.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut()) else {
+                continue;
+            };
+            if transfer.ending.is_some() || device.is_some_and(|device| device != transfer.id.device) {
+                continue;
+            }
+            if !transfer.is_whole() {
+                transfer.ending = Some(reason);
                 self.drop_queued(slot);
+            } else if numbers_restart {
+                self.free_transfer(slot);
             }
         }
     }
@@ -953,6 +983,35 @@ impl Core<'_> {
                 }
             }
         }
+    }
+
+    /// A place for a new transfer: a free one, or else the place of the transfer taken whole
+    /// with the lowest transfer number, which [`Self::make_place`] forgets (format 9.5; goal 4).
+    fn find_place(&self) -> Option<usize> {
+        let free = self.transfer_table.iter().position(|entry| entry.transfer.is_none());
+        free.or_else(|| {
+            let whole = self.transfer_table.iter().enumerate().filter_map(|(slot, entry)| {
+                entry.transfer.as_ref().filter(|transfer| transfer.is_whole()).map(|transfer| (slot, transfer))
+            });
+            whole.min_by_key(|(_, transfer)| transfer.id.transfer_number).map(|(slot, _)| slot)
+        })
+    }
+
+    /// Frees place `slot` given by [`Self::find_place`]: a transfer taken whole there is forgotten,
+    /// and the threshold of its sender rises to its number, so that its setup packet is not taken
+    /// again; open transfers of that sender go on. No other transfer taken whole of that sender
+    /// lies at or below the new threshold, since the one forgotten has the lowest number.
+    fn make_place(&mut self, slot: usize) {
+        let Some(transfer) = self.transfer_table.get(slot).and_then(|entry| entry.transfer.as_ref()) else { return };
+        let id = transfer.id;
+        if let Some(peer) = self
+            .peer_slot(id.device.as_bytes())
+            .and_then(|peer| self.peer_table.get_mut(peer))
+            .and_then(|entry| entry.peer.as_mut())
+        {
+            peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(id.transfer_number);
+        }
+        self.free_transfer(slot);
     }
 
     /// The free entries of the queue of outgoing data packets.

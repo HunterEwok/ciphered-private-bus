@@ -182,6 +182,31 @@ fn reported(nodes: &mut [Node<'_>], node: usize, kind: u32) -> bool {
     events_of(nodes, node).0.iter().any(|event| event.kind() == kind)
 }
 
+/// How many transfers `core` holds open and how many taken whole.
+fn held_transfers(core: &Core<'_>) -> (usize, usize) {
+    let held = core.transfer_table.iter().filter_map(|slot| slot.transfer.as_ref());
+    let (whole, open): (Vec<_>, Vec<_>) = held.partition(|transfer| transfer.is_whole());
+    (open.len(), whole.len())
+}
+
+/// No transfer held.
+const NONE_HELD: (usize, usize) = (0, 0);
+/// One transfer held, taken whole.
+const ONE_WHOLE: (usize, usize) = (0, 1);
+
+/// Gives node `to` the setup packet of transfer `number` from node `from`.
+fn give_setup(nodes: &mut [Node<'_>], from: usize, to: usize, number: u32) -> Result<(), Status> {
+    let packet = setup_packet(nodes, from, to, number, TEST_GROUP_STATE_NUMBER);
+    give_to(nodes, to, from, &packet)
+}
+
+/// Gives node `to` the first data packet of transfer `number` from node `from`, marked last: the
+/// transfer is then taken whole.
+fn give_only_packet(nodes: &mut [Node<'_>], from: usize, to: usize, number: u32) -> Result<(), Status> {
+    let packet = data_packet(nodes, (from, to, number), FIRST_PACKET, true);
+    give_to(nodes, to, from, &packet)
+}
+
 #[test]
 fn a_transfer_goes_from_one_member_to_another_and_ends_with_its_last_packet() {
     let mut memories = memories(&transfer_config(), DEVICES);
@@ -229,14 +254,15 @@ fn a_transfer_goes_from_one_member_to_another_and_ends_with_its_last_packet() {
     assert_eq!(payloads, [PAYLOAD.to_vec(), OTHER_PAYLOAD.to_vec()]);
     let queued = &nodes[FIRST].core.areas.queued_payloads;
     assert!(!queued.windows(PAYLOAD.len()).any(|bytes| bytes == PAYLOAD), "sent payloads are erased");
-    // Both sides freed the transfer: the sender after its last packet, the receiver once it took
-    // every packet up to it.
+    // The sender freed the transfer after its last packet; the receiver, which took every packet
+    // up to it, remembers it taken whole, with no event.
     assert_eq!(send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET, false, PAYLOAD), Err(Status::UnknownTransfer));
-    assert!(nodes.iter().all(|node| node.core.transfer_table.iter().all(|slot| slot.transfer.is_none())));
+    assert_eq!(held_transfers(&nodes[FIRST].core), NONE_HELD);
+    assert_eq!(held_transfers(&nodes[SECOND].core), ONE_WHOLE);
     // Its setup packet is not taken again.
     let again = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &again), Err(Status::Discarded));
-    assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
+    assert_eq!(refused(&nodes, SECOND), Rule::Once);
     assert_eq!(nodes[SECOND].core.last_error().unwrap().transfer_number, number);
     // The next transfer has the next number.
     assert_eq!(open(&mut nodes, FIRST, SECOND), Ok(number + 1));
@@ -405,7 +431,7 @@ fn a_setup_packet_is_taken_only_as_the_text_allows() {
     let packet = setup_packet(&mut nodes, FIRST, SECOND, number + 1, TEST_GROUP_STATE_NUMBER);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &packet), Err(Status::Discarded));
     assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
-    // From a suspended sender, or to a suspended receiver.
+    // From a suspended sender; a suspended receiver takes it (goal 9).
     let mut suspending = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
     suspending.suspended = vec![FIRST_LINE];
     certify(&mut nodes, &group, &suspending, SECOND);
@@ -416,8 +442,7 @@ fn a_setup_packet_is_taken_only_as_the_text_allows() {
     own.suspended = vec![SECOND_LINE];
     certify(&mut nodes, &group, &own, SECOND);
     let packet = setup_packet(&mut nodes, FIRST, SECOND, number + 2, TEST_GROUP_STATE_NUMBER);
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &packet), Err(Status::Discarded));
-    assert_eq!(refused(&nodes, SECOND), Rule::Suspension);
+    give_to(&mut nodes, SECOND, FIRST, &packet).unwrap();
     let own = nodes[SECOND].device();
     assert_eq!(nodes[SECOND].core.forget_transfers(own.as_bytes(), number), Err(Status::NoPeerSession));
 }
@@ -460,13 +485,15 @@ fn a_data_packet_is_taken_only_as_the_text_allows() {
         nodes[SECOND].core.forget_packets(first.as_bytes(), number + 1, FIRST_PACKET),
         Err(Status::UnknownTransfer)
     );
-    // Forgetting the one packet missing completes the transfer: its number is then at the
-    // threshold of the sender.
+    // Forgetting the one packet missing completes the transfer, which stays remembered.
     nodes[SECOND].core.forget_packets(first.as_bytes(), number, FIRST_PACKET).unwrap();
-    assert!(nodes[SECOND].core.transfer_table.iter().all(|slot| slot.transfer.is_none()));
+    assert_eq!(held_transfers(&nodes[SECOND].core), ONE_WHOLE);
     let forgotten = data_packet(&mut nodes, to_second, FIRST_PACKET, false);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &forgotten), Err(Status::Discarded));
     assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
+    let again = data_packet(&mut nodes, to_second, FIRST_PACKET + 1, false);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &again), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Once);
 }
 
 #[test]
@@ -482,12 +509,12 @@ fn the_receive_limit_of_an_application_protocol_bounds_its_transfers() {
     let beyond = data_packet(&mut nodes, (FIRST, SECOND, number), limit + 1, false);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &beyond), Err(Status::Discarded));
     assert_eq!(refused(&nodes, SECOND), Rule::TransferLength);
-    // Every packet up to the limit taken: the transfer holds no place any more.
+    // Every packet up to the limit taken: the transfer is taken whole.
     for packet_number in FIRST_PACKET..=limit {
         let packet = data_packet(&mut nodes, (FIRST, SECOND, number), packet_number, false);
         give_to(&mut nodes, SECOND, FIRST, &packet).unwrap();
     }
-    assert!(nodes[SECOND].core.transfer_table.iter().all(|slot| slot.transfer.is_none()));
+    assert_eq!(held_transfers(&nodes[SECOND].core), ONE_WHOLE);
     // The table of limits is bounded; the default limit frees an entry.
     let mut protocol = OTHER_PROTOCOL;
     // The protocol of the tests holds one entry already.
@@ -546,10 +573,11 @@ fn transfers_end_when_either_side_begins_a_new_session() {
         send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET + 1, false, PAYLOAD),
         Err(Status::UnknownTransfer)
     );
-    // The transfer to the host goes on.
+    // The transfer to the host goes on, and the host takes it whole.
     send(&mut nodes, (FIRST, HOST, to_host), FIRST_PACKET, true, PAYLOAD).unwrap();
     assert_eq!(settle(&mut nodes), []);
-    assert!(nodes.iter().all(|node| node.core.transfer_table.iter().all(|slot| slot.transfer.is_none())));
+    assert_eq!(held_transfers(&nodes[HOST].core), ONE_WHOLE);
+    assert!(nodes[..HOST].iter().all(|node| held_transfers(&node.core) == NONE_HELD));
 }
 
 #[test]
@@ -660,10 +688,10 @@ fn a_receive_limit_of_no_packets_completes_a_transfer_at_its_setup() {
     assert_eq!(settle(&mut nodes), []);
     let (events, _) = events_of(&mut nodes, SECOND);
     assert!(matches!(events[..], [Event::TransferOpened { receive_limit, .. }] if receive_limit == none));
-    assert!(nodes[SECOND].core.transfer_table.iter().all(|slot| slot.transfer.is_none()));
+    assert_eq!(held_transfers(&nodes[SECOND].core), ONE_WHOLE);
     let again = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &again), Err(Status::Discarded));
-    assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
+    assert_eq!(refused(&nodes, SECOND), Rule::Once);
 }
 
 #[test]
@@ -703,21 +731,165 @@ fn a_data_packet_is_checked_against_what_its_transfer_holds() {
 }
 
 #[test]
-fn a_transfer_completed_out_of_order_keeps_the_threshold_of_its_sender() {
+fn a_lower_number_is_taken_after_a_higher_one_is_taken_whole() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);
-    let numbers: Vec<u32> = (0..OPEN_TRANSFERS).map(|_| open(&mut nodes, FIRST, SECOND).unwrap()).collect();
-    assert_eq!(settle(&mut nodes), []);
+    let (lower, higher) = (MIN_PACKET_NUMBER, MIN_PACKET_NUMBER + 1);
+    give_setup(&mut nodes, FIRST, SECOND, higher).unwrap();
+    give_only_packet(&mut nodes, FIRST, SECOND, higher).unwrap();
+    assert_eq!(held_transfers(&nodes[SECOND].core), ONE_WHOLE);
     events_of(&mut nodes, SECOND);
-    let (lowest, highest) = (numbers[0], numbers[numbers.len() - 1]);
-    for number in [highest, lowest] {
-        let only = data_packet(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET, true);
-        give_to(&mut nodes, SECOND, FIRST, &only).unwrap();
+    // The network reordered the two: the lower comes after the higher is taken whole.
+    give_setup(&mut nodes, FIRST, SECOND, lower).unwrap();
+    assert!(reported(&mut nodes, SECOND, EVENT_KIND_TRANSFER_OPENED));
+    give_only_packet(&mut nodes, FIRST, SECOND, lower).unwrap();
+    assert!(reported(&mut nodes, SECOND, EVENT_KIND_PACKET_ACCEPTED));
+    // Neither is taken again.
+    for number in [lower, higher] {
+        assert_eq!(give_setup(&mut nodes, FIRST, SECOND, number), Err(Status::Discarded));
+        assert_eq!(refused(&nodes, SECOND), Rule::Once);
+    }
+}
+
+#[test]
+fn a_transfer_taken_whole_is_forgotten_only_when_its_place_is_needed() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    // Two open transfers of the first member, and two taken whole above them: the table is full.
+    let numbers: Vec<u32> = (0..=OPEN_TRANSFERS).map(|offset| MIN_PACKET_NUMBER + offset).collect();
+    let (open_low, open_high, whole_low, whole_high) = (numbers[0], numbers[1], numbers[2], numbers[3]);
+    for number in [whole_low, whole_high] {
+        give_setup(&mut nodes, FIRST, SECOND, number).unwrap();
+        give_only_packet(&mut nodes, FIRST, SECOND, number).unwrap();
         events_of(&mut nodes, SECOND);
     }
-    let again = setup_packet(&mut nodes, FIRST, SECOND, highest, TEST_GROUP_STATE_NUMBER);
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &again), Err(Status::Discarded));
+    give_setup(&mut nodes, FIRST, SECOND, open_low).unwrap();
+    events_of(&mut nodes, SECOND);
+    // A full table: the new transfer takes the place of the transfer taken whole with the lowest
+    // number, and the threshold of its sender rises to that number.
+    give_setup(&mut nodes, FIRST, SECOND, open_high).unwrap();
+    assert_eq!(held_transfers(&nodes[SECOND].core), (2, 1));
+    assert_eq!(give_setup(&mut nodes, FIRST, SECOND, whole_low), Err(Status::Discarded));
     assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
+    assert_eq!(give_setup(&mut nodes, FIRST, SECOND, whole_high), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Once);
+    // Open transfers below the threshold go on, with no event of an end.
+    let (events, _) = events_of(&mut nodes, SECOND);
+    assert!(events.iter().all(|event| event.kind() != EVENT_KIND_TRANSFER_ENDED), "{events:?}");
+    let packet = data_packet(&mut nodes, (FIRST, SECOND, open_low), FIRST_PACKET, false);
+    give_to(&mut nodes, SECOND, FIRST, &packet).unwrap();
+    assert!(reported(&mut nodes, SECOND, EVENT_KIND_PACKET_ACCEPTED));
+    // The application opening a transfer forgets the last one taken whole.
+    let first = nodes[FIRST].device();
+    let outgoing = nodes[SECOND].core.open_transfer(MESSAGE_TIME, first.as_bytes(), LENGTH, PROTOCOL).unwrap();
+    assert_eq!(held_transfers(&nodes[SECOND].core), (usize::try_from(OPEN_TRANSFERS).unwrap(), 0));
+    assert_eq!(give_setup(&mut nodes, FIRST, SECOND, whole_high), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Threshold);
+    // With none taken whole, a full table takes no setup packet and opens no transfer.
+    let next = whole_high + 1;
+    assert_eq!(give_setup(&mut nodes, FIRST, SECOND, next), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Capacity);
+    assert_eq!(
+        nodes[SECOND].core.open_transfer(MESSAGE_TIME, first.as_bytes(), LENGTH, PROTOCOL),
+        Err(Status::Capacity)
+    );
+    nodes[SECOND].core.cancel_transfer(MESSAGE_TIME, first.as_bytes(), outgoing).unwrap();
+    give_setup(&mut nodes, FIRST, SECOND, next).unwrap();
+}
+
+#[test]
+fn transfers_taken_whole_are_forgotten_without_an_event_with_what_restarts_their_numbers() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let first = nodes[FIRST].device();
+    let (number, other) = (MIN_PACKET_NUMBER, MIN_PACKET_NUMBER + 1);
+    for to in [SECOND, HOST] {
+        give_setup(&mut nodes, FIRST, to, number).unwrap();
+        give_only_packet(&mut nodes, FIRST, to, number).unwrap();
+    }
+    events_of(&mut nodes, SECOND);
+    give_setup(&mut nodes, FIRST, SECOND, other).unwrap();
+    give_only_packet(&mut nodes, FIRST, SECOND, other).unwrap();
+    events_of(&mut nodes, SECOND);
+    // Forgetting transfers up to a threshold takes those taken whole at or below it, silently.
+    nodes[SECOND].core.forget_transfers(first.as_bytes(), number).unwrap();
+    assert_eq!(held_transfers(&nodes[SECOND].core), ONE_WHOLE);
+    assert_eq!(events_of(&mut nodes, SECOND).0, []);
+    // A new session of the receiver, or of the sender, takes the rest.
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    confirm_records(&mut nodes[SECOND].core);
+    assert_eq!(held_transfers(&nodes[SECOND].core), NONE_HELD);
+    assert!(!reported(&mut nodes, SECOND, EVENT_KIND_TRANSFER_ENDED));
+    assert_eq!(settle(&mut nodes), []);
+    assert_eq!(held_transfers(&nodes[HOST].core), ONE_WHOLE);
+    nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
+    confirm_records(&mut nodes[FIRST].core);
+    assert_eq!(settle(&mut nodes), []);
+    assert_eq!(held_transfers(&nodes[HOST].core), NONE_HELD);
+    assert!(!reported(&mut nodes, HOST, EVENT_KIND_TRANSFER_ENDED));
+}
+
+#[test]
+fn a_transfer_taken_whole_is_remembered_while_its_sender_is_revoked() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = ready(&mut memories);
+    give_setup(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER).unwrap();
+    give_only_packet(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER).unwrap();
+    let mut revoking = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    revoking.revoked = vec![FIRST_LINE];
+    certify(&mut nodes, &group, &revoking, SECOND);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER + 2), SECOND);
+    events_of(&mut nodes, SECOND);
+    // The revocation is lifted in the same session and group state: its setup packet is still
+    // not taken.
+    assert_eq!(give_setup(&mut nodes, FIRST, SECOND, MIN_PACKET_NUMBER), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Once);
+}
+
+#[test]
+fn a_member_suspended_in_an_earlier_session_sends_to_the_host_until_a_certificate_comes() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = ready(&mut memories);
+    let mut suspending = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    suspending.suspended = vec![FIRST_LINE];
+    certify(&mut nodes, &group, &suspending, FIRST);
+    assert_eq!(open(&mut nodes, FIRST, HOST), Err(Status::Suspended));
+    nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
+    confirm_records(&mut nodes[FIRST].core);
+    assert_eq!(settle(&mut nodes), []);
+    let number = open(&mut nodes, FIRST, HOST).unwrap();
+    send(&mut nodes, (FIRST, HOST, number), FIRST_PACKET, true, PAYLOAD).unwrap();
+    assert!(collect(&mut nodes).iter().any(|message| message.from == FIRST && reaches(&nodes, message, HOST)));
+}
+
+#[test]
+fn a_suspended_member_takes_the_transfers_of_the_host_and_of_another_member() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, group) = ready(&mut memories);
+    let mut suspending = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    suspending.suspended = vec![SECOND_LINE];
+    certify(&mut nodes, &group, &suspending, SECOND);
+    events_of(&mut nodes, SECOND);
+    for from in [FIRST, HOST] {
+        give_setup(&mut nodes, from, SECOND, MIN_PACKET_NUMBER).unwrap();
+        give_only_packet(&mut nodes, from, SECOND, MIN_PACKET_NUMBER).unwrap();
+        let (events, _) = events_of(&mut nodes, SECOND);
+        let kinds: Vec<u32> = events.iter().map(|event| event.kind()).collect();
+        assert_eq!(kinds, [EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_PACKET_ACCEPTED]);
+    }
+}
+
+#[test]
+fn a_member_sends_to_the_host_before_any_certificate_and_to_no_one_else() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, transfer_config());
+    assert_eq!(settle(&mut nodes), []);
+    assert_eq!(open(&mut nodes, FIRST, SECOND), Err(Status::NotReady));
+    let number = open(&mut nodes, FIRST, HOST).unwrap();
+    send(&mut nodes, (FIRST, HOST, number), FIRST_PACKET, true, PAYLOAD).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    let (_, payloads) = events_of(&mut nodes, HOST);
+    assert_eq!(payloads, [PAYLOAD.to_vec()]);
 }
 
 #[test]

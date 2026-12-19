@@ -462,12 +462,11 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         for own in &self.own_line {
             own?.line.check_permissions(Some(line_count))?;
         }
-        // Two lines of the packet, the host's and the receiver's, have one key (format 6.2).
+        // The two lines of the packet, the host's and the receiver's, do not have one key (format
+        // 6.2): the receiver is a group member other than the host (format 9.7), so its line is
+        // another line even where the packet gives it the host's index.
         for own in &self.own_line {
-            let own = own?;
-            if own.line.proof.line_index != self.host_line.proof.line_index
-                && own.line.line.member_key == self.host_line.line.member_key
-            {
+            if own?.line.line.member_key == self.host_line.line.member_key {
                 return Err(DecodeError::malformed(UPDATE_REPEATED_KEY));
             }
         }

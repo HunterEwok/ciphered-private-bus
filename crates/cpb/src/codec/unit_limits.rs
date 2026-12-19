@@ -853,7 +853,7 @@ fn host_line_has_no_permission() {
 }
 
 #[test]
-fn update_packet_lines_of_two_indexes_have_two_keys() {
+fn update_packet_lines_have_two_keys() {
     let suite = CHACHA;
     let samples = Samples::new(suite);
     let mut update = samples.group_state_update();
@@ -861,18 +861,22 @@ fn update_packet_lines_of_two_indexes_have_two_keys() {
         let mut sink = VecSink::default();
         PacketContent::GroupStateUpdate(update).encode(suite, &mut sink).map(|()| sink.0)
     };
-    // The host's own line: one index, one key.
-    assert!(content(update).is_ok());
-    // Another index with the host's key.
-    let mut own = samples.named_line(0, 1);
-    own.line.proof = samples.proof(1, 0);
-    update.group_state.line_count = line_count(TWO_LINES);
-    update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
-    assert!(content(update).is_err());
-    own.line.line.member_key = key_of(samples, 1);
-    update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
+    // The receiver's line has a key of its own.
     let bytes = content(update).unwrap();
-    assert!(PacketContent::decode(keep(bytes), suite).is_ok());
+    assert!(PacketContent::decode(keep(bytes.clone()), suite).is_ok());
+    // The receiver's line with the host's key, at another index or at the host's: the writer
+    // refuses both. The reader refuses the first with the check of format 6.2; the vector
+    // `two-lines-same-key` of suite 0x0001 has the second.
+    let host_key = update.host_line.line.member_key;
+    for index in [1, 0] {
+        let mut own = samples.receivers_line();
+        own.line.proof = samples.proof(index, 0);
+        own.line.line.member_key = host_key;
+        update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
+        assert!(content(update).is_err());
+    }
+    let refused = patch(&bytes, samples.receivers_line().line.line.member_key, host_key);
+    assert_eq!(PacketContent::decode(&refused, suite).unwrap_err().check, Check::Malformed);
 }
 
 // Format 5, 6.2: the permissions of a line beside its group state, and a line's own index.

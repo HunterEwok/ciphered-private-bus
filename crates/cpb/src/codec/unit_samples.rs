@@ -10,10 +10,14 @@ use super::*;
 const FILLER_LENGTH: usize = 1 << 16;
 /// The byte of the filler: not zero, so that a salt of suite 0x0005 is allowed (format 8.6).
 const FILLER_BYTE: u8 = 0x5A;
+/// The bytes of the key of a receiver other than the host, whose key is of filler bytes.
+const RECEIVER_KEY_BYTE: u8 = 0xA5;
 /// Bytes of the length in front of a list with a four-byte length (format 2.2).
 pub(super) const FOUR_BYTE_LENGTH: usize = 4;
 /// `line_count` of a group whose lines are the two neighbors of a missing line.
 const TWO_NEIGHBOR_LINES: u16 = 2;
+/// `line_count` of a group of the host and one receiver.
+const HOST_AND_RECEIVER_LINES: u16 = 2;
 /// Owner key updates and hashes of an inclusion path in the samples of every kind: any number
 /// above one serves.
 const SOME_UPDATES: usize = 2;
@@ -143,6 +147,14 @@ impl Samples {
 
     pub(super) fn named_line(self, path_hashes: usize, name_length: usize) -> NamedLine<'static> {
         NamedLine { line: self.proven_line(path_hashes), name: Self::salted_name(name_length) }
+    }
+
+    /// The line of a receiver other than the host: line 1, with a key of its own.
+    pub(super) fn receivers_line(self) -> NamedLine<'static> {
+        let mut line = self.named_line(0, 1);
+        line.line.proof = self.proof(1, 0);
+        line.line.line.member_key = keep(vec![RECEIVER_KEY_BYTE; self.lengths.device_key]);
+        line
     }
 
     pub(super) fn no_absence(self) -> KeyAbsenceProof<'static> {
@@ -508,10 +520,10 @@ impl Samples {
         GroupStateUpdatePacketContent {
             group_state_number: 1,
             owner_key_updates: List::empty(self.suite),
-            group_state: self.group_state(1),
+            group_state: self.group_state(HOST_AND_RECEIVER_LINES),
             group_name: Self::salted_name(1),
             host_line: self.proven_line(0),
-            own_line: list_of(self.suite, &[self.named_line(0, 1)], MAX_OWN_LINE_ELEMENTS),
+            own_line: list_of(self.suite, &[self.receivers_line()], MAX_OWN_LINE_ELEMENTS),
             own_absence: self.no_absence(),
             group_state_certificate: self.certificate(),
         }

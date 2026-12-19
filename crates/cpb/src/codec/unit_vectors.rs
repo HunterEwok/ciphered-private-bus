@@ -20,8 +20,8 @@ use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
 /// The released set of vectors this module reads.
-const RELEASE: &str = "vectors-0118233";
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-0118233/format");
+const RELEASE: &str = "vectors-ee668f1";
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-ee668f1/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -30,10 +30,7 @@ const HEX_RADIX: u32 = 16;
 
 /// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out: the release,
 /// the file and the id. Each must still be in its file, so that the list is emptied when they go.
-const WITHDRAWN: &[(&str, &str, &str)] = &[
-    // Format 6.2: one key in two lines of the group state.
-    ("vectors-0118233", "0x0001", "GroupStateUpdatePacketContent/member-line-permission-for-another-line"),
-];
+const WITHDRAWN: &[(&str, &str, &str)] = &[];
 
 /// Whether the vector `id` of `file` is withdrawn from [`RELEASE`].
 fn withdrawn(file: &str, id: &str) -> bool {

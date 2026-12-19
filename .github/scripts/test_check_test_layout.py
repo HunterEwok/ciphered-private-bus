@@ -74,14 +74,25 @@ mod published {
 """
 
 
+MANIFEST = """[package]
+name = "core"
+
+# path = "src/unit_commented.rs" is a comment.
+[dependencies]
+other = { path = "../other" }
+"""
+
+
 def clean_tree(root: Path) -> None:
     """A repository that keeps every rule."""
     write(root / t.CONFIG, CONFIG)
+    write(root / "crates" / "core" / "Cargo.toml", MANIFEST)
     src = root / "crates" / "core" / "src"
     write(src / "lib.rs", LIB)
     write(src / "codec.rs", CODEC)
     write(src / "codec" / "unit_limits.rs", TEST_FILE)
-    write(src / "codec" / "tests.rs", TEST_FILE)
+    write(src / "codec" / "tests.rs", TEST_FILE + "\n#[cfg(test)]\nmod unit_helpers;\n")
+    write(src / "codec" / "tests" / "unit_helpers.rs", TEST_FILE)
     write(src / "device" / "mod.rs", DEVICE)
     write(src / "device" / "unit_device.rs", TEST_FILE)
     write(src / "tests.rs", TEST_FILE)
@@ -165,6 +176,74 @@ class LayoutTest(unittest.TestCase):
     def test_a_test_module_without_a_file_fails(self) -> None:
         write(self.src / "codec.rs", CODEC + "#[cfg(test)]\nmod checks;\n")
         self.assert_one_error("unmatched:", "no file", "checks")
+
+    def assert_errors(self, *expected: tuple[str, ...]) -> None:
+        """One error for each tuple, holding all its parts, in any order."""
+        errors = self.errors()
+        self.assertEqual(len(errors), len(expected), errors)
+        for parts in expected:
+            self.assertTrue(any(all(part in error for part in parts) for error in errors), (parts, errors))
+
+    def test_a_binary_target_that_matches_a_pattern_fails(self) -> None:
+        write(self.src / "bin" / "unit_tool.rs", "fn main() {}\n")
+        self.assert_one_error("crates/core/src/bin/unit_tool.rs", "target:", "crates/core/Cargo.toml")
+
+    def test_a_binary_target_in_a_folder_that_matches_a_pattern_fails(self) -> None:
+        write(self.src / "bin" / "unit_tool" / "main.rs", "fn main() {}\n")
+        write(self.root / t.CONFIG, CONFIG + "  - crates/**/unit_tool/*.rs\n")
+        self.assert_one_error("crates/core/src/bin/unit_tool/main.rs", "target:")
+
+    def test_a_library_path_that_matches_a_pattern_fails(self) -> None:
+        write(self.root / "crates" / "core" / "Cargo.toml", MANIFEST + '\n[lib]\npath = "src/unit_lib.rs"\n')
+        write(self.src / "unit_lib.rs", "pub fn run() {}\n")
+        self.assert_one_error("crates/core/src/unit_lib.rs", "target:", "crates/core/Cargo.toml")
+
+    def test_cargo_integration_tests_that_match_a_pattern_fail(self) -> None:
+        write(self.root / "crates" / "core" / "tests" / "codec_tests.rs", TEST_FILE)
+        self.assert_one_error("crates/core/tests/codec_tests.rs", "target:")
+
+    def test_a_pattern_that_takes_a_crate_root_fails(self) -> None:
+        write(self.root / t.CONFIG, "paths-ignore:\n  - crates/**/*.rs\n")
+        for path in sorted(self.src.rglob("*.rs"), reverse=True):
+            path.unlink()
+        write(self.src / "lib.rs", "pub fn run() {}\n")
+        self.assert_one_error("crates/core/src/lib.rs", "target:")
+        (self.root / "crates" / "core" / "Cargo.toml").unlink()
+        self.assert_one_error("crates/core/src/lib.rs", "unreached:")
+
+    def test_a_test_file_that_nothing_declares_fails(self) -> None:
+        write(self.src / "unit_orphan.rs", TEST_FILE)
+        self.assert_one_error("crates/core/src/unit_orphan.rs", "unreached:")
+
+    def test_a_test_file_declared_only_by_an_unreached_test_file_fails(self) -> None:
+        write(self.src / "unit_orphan.rs", TEST_FILE + "#[cfg(test)]\nmod unit_child;\n")
+        write(self.src / "unit_orphan" / "unit_child.rs", TEST_FILE)
+        self.assert_errors(
+            ("crates/core/src/unit_orphan.rs", "unreached:"),
+            ("crates/core/src/unit_orphan/unit_child.rs", "unreached:"),
+        )
+
+    def test_a_path_inside_cfg_attr_fails(self) -> None:
+        write(self.src / "device" / "mod.rs", DEVICE + '#[cfg_attr(not(test), path = "unit_real.rs")]\nmod real;\n')
+        write(self.src / "device" / "unit_real.rs", "pub fn run() {}\n")
+        self.assert_errors(
+            ("crates/core/src/device/mod.rs:", "form:", "real"),
+            ("crates/core/src/device/unit_real.rs", "unreached:"),
+        )
+
+    def test_include_of_something_other_than_a_string_literal_fails(self) -> None:
+        include = 'include!(concat!(env!("CARGO_MANIFEST_DIR"), "/src/unit_real.rs"));\n'
+        write(self.src / "device" / "mod.rs", DEVICE + include)
+        write(self.src / "unit_real.rs", "pub fn run() {}\n")
+        self.assert_errors(
+            ("crates/core/src/device/mod.rs:", "form:", "include!"),
+            ("crates/core/src/unit_real.rs", "unreached:"),
+        )
+
+    def test_include_of_a_literal_file_no_pattern_matches_passes(self) -> None:
+        write(self.src / "device" / "mod.rs", DEVICE + 'include!("table.rs",);\n')
+        write(self.src / "device" / "table.rs", "const TABLE: u8 = 1;\n")
+        self.assertEqual(self.errors(), [])
 
     def test_a_missing_configuration_fails(self) -> None:
         (self.root / t.CONFIG).unlink()

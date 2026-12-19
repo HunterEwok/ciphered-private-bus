@@ -6,17 +6,26 @@ scanning leaves out, and that no other code lives there.
 
 The file name patterns are those of paths-ignore in .github/codeql/codeql-config.yml; each one
 lies under crates/ and names .rs files, and the configuration has no other setting that leaves
-code out. Every .rs file under crates/ then keeps three rules:
+code out. Every .rs file under crates/ then keeps these rules:
 
 - inline: a module under cfg(test) has no body; it is declared as `#[cfg(test)] mod name;`.
 - hidden: a file that matches a pattern is a module only under cfg(test), and no file includes
   it with include!, so that code that is built into the library cannot leave the scanning by
   its file name.
 - unmatched: a module declared under cfg(test) is a file that matches a pattern.
+- unreached: every file that matches a pattern is the file of a module declared under
+  cfg(test) in a file that no pattern matches, or of a module declared in such a test file,
+  along the chain. A file that nothing declares, or that is only a crate root, is refused.
+- target: no file that Cargo builds as a target of a crate matches a pattern: src/lib.rs,
+  src/main.rs, build.rs, the files of src/bin/, tests/, benches/ and examples/, and every .rs
+  file that a Cargo.toml names with `path`.
+- form: a module names its file only by a plain `#[path = "..."]` attribute, never inside
+  cfg_attr or another attribute, and include! takes one string literal, so that the check
+  reads every file a module or include! can bring in.
 
 A module counts as being under cfg(test) when one of its attributes is cfg(test) or
 cfg(all(test, ...)). The modules that a test file declares are test code too: the rules inline
-and unmatched do not apply inside a test file, the rule hidden does.
+and unmatched do not apply inside a test file, the rules hidden and form do.
 
 Run: python3 .github/scripts/check_test_layout.py [ROOT]
 """
@@ -60,6 +69,13 @@ MOD_RE = re.compile(r"(?<![\w#])(?P<visibility>pub(?:\s*\([^)]*\))?\s+)?mod\s+(?
 INCLUDE_RE = re.compile(r"(?<![\w#])include\s*!\s*\(")
 STRING_VALUE_RE = re.compile(r'"((?:\\.|[^"\\])*)"')
 PATH_ATTRIBUTE_RE = re.compile(r'^path\s*=\s*"((?:\\.|[^"\\])*)"$')
+PATH_WORD_RE = re.compile(r"(?<![\w#])path\s*=")
+STRING_LITERAL_RE = re.compile(r'^"((?:\\.|[^"\\])*)"$')
+CARGO_MANIFEST = "Cargo.toml"
+# The files and folders of a crate whose .rs files Cargo builds as targets by itself.
+TARGET_FILES = ("src/lib.rs", "src/main.rs", "build.rs")
+TARGET_FOLDERS = ("src/bin", "tests", "benches", "examples")
+MANIFEST_PATH_RE = re.compile(r'(?<![\w-])path\s*=\s*"((?:\\.|[^"\\])*)"')
 
 
 class ConfigError(Exception):
@@ -76,6 +92,7 @@ class Module:
     has_body: bool
     test_only: bool
     path_attribute: str | None
+    hidden_path: bool
     body_end: int
 
 
@@ -232,21 +249,26 @@ def modules_of(text: str) -> list[Module]:
                 has_body=has_body,
                 test_only=any(is_test_only(attribute) for attribute in attributes),
                 path_attribute=path_attribute(attributes),
+                hidden_path=any(
+                    PATH_WORD_RE.search(blank_out(attribute)) and not PATH_ATTRIBUTE_RE.match(attribute.strip())
+                    for attribute in attributes
+                ),
                 body_end=body_end,
             )
         )
     return modules
 
 
-def includes_of(text: str) -> list[tuple[int, str]]:
-    """The literal file names that include! reads, with their lines."""
+def includes_of(text: str) -> list[tuple[int, str | None]]:
+    """The file names that include! reads, with their lines; None where the argument is not one
+    string literal."""
     code = blank_out(text)
-    found = []
+    found: list[tuple[int, str | None]] = []
     for match in INCLUDE_RE.finditer(code):
         end = closing(code, match.end() - 1, "(", ")")
-        value = STRING_VALUE_RE.search(text, match.end(), end if end > 0 else len(text))
-        if value:
-            found.append((code.count("\n", 0, match.start()) + 1, value.group(1)))
+        argument = text[match.end() : end - 1] if end > 0 else ""
+        literal = STRING_LITERAL_RE.match(argument.strip().removesuffix(",").strip())
+        found.append((code.count("\n", 0, match.start()) + 1, literal.group(1) if literal else None))
     return found
 
 
@@ -281,24 +303,61 @@ def source_files(root: Path) -> list[Path]:
     )
 
 
+def crate_targets(root: Path) -> list[tuple[Path, Path]]:
+    """The .rs files that Cargo builds as targets of the crates under crates/, each with the
+    Cargo.toml of its crate."""
+    crates = root / CRATES
+    if not crates.is_dir():
+        return []
+    found = []
+    for manifest in sorted(crates.rglob(CARGO_MANIFEST)):
+        if SKIPPED_FOLDERS.intersection(manifest.relative_to(crates).parts):
+            continue
+        crate = manifest.parent
+        candidates = [crate / name for name in TARGET_FILES]
+        for folder in TARGET_FOLDERS:
+            if (crate / folder).is_dir():
+                candidates.extend((crate / folder).glob("*.rs"))
+                candidates.extend((crate / folder).glob("*/main.rs"))
+        for raw in manifest.read_text(encoding="utf-8").splitlines():
+            if raw.lstrip().startswith("#"):
+                continue
+            candidates.extend(crate / value for value in MANIFEST_PATH_RE.findall(raw) if value.endswith(".rs"))
+        found.extend((manifest, path) for path in sorted(set(candidates)) if path.is_file())
+    return found
+
+
 def check(root: Path) -> list[str]:
-    """Every breach of the three rules under `root`, as messages."""
+    """Every breach of the rules under `root`, as messages."""
     try:
         patterns = [pattern_regex(p) for p in read_patterns((root / CONFIG).read_text(encoding="utf-8"))]
     except (OSError, ConfigError) as error:
         return [f"{CONFIG}: {error}"]
 
+    def relative_of(path: Path) -> str:
+        return path.resolve().relative_to(root.resolve()).as_posix()
+
     def is_test_file(path: Path) -> bool:
-        relative = path.resolve().relative_to(root.resolve()).as_posix()
-        return any(p.match(relative) for p in patterns)
+        return any(p.match(relative_of(path)) for p in patterns)
 
     errors = []
+    # The test files that each file brings in: those of its modules under cfg(test), and in a
+    # test file those of all its modules.
+    brought_in: dict[Path, list[Path]] = {}
+    # The test files already reported as hidden, which are not reported again as unreached.
+    reported: set[Path] = set()
     for source in source_files(root):
         relative = source.relative_to(root).as_posix()
         text = source.read_text(encoding="utf-8")
         in_test_file = is_test_file(source)
         modules = modules_of(text)
+        brought_in[source.resolve()] = []
         for module in modules:
+            if module.hidden_path:
+                errors.append(
+                    f"{relative}:{module.line}: form: the module {module.name} names its file inside "
+                    f'another attribute; write it as a plain #[path = "..."]'
+                )
             enclosing = [
                 outer.name for outer in modules if outer.has_body and outer.start < module.start < outer.body_end
             ]
@@ -314,8 +373,11 @@ def check(root: Path) -> list[str]:
                 if module.test_only and not in_test_file:
                     errors.append(f"{relative}:{module.line}: unmatched: no file for the test module {module.name}")
                 continue
-            target_relative = target.resolve().relative_to(root.resolve()).as_posix()
+            target_relative = relative_of(target)
+            if is_test_file(target) and (module.test_only or in_test_file):
+                brought_in[source.resolve()].append(target.resolve())
             if is_test_file(target) and not module.test_only:
+                reported.add(target.resolve())
                 errors.append(
                     f"{relative}:{module.line}: hidden: {target_relative} is left out of code scanning "
                     f"but the module {module.name} is not under cfg(test)"
@@ -326,12 +388,38 @@ def check(root: Path) -> list[str]:
                     f"{target_relative}, which no pattern of {CONFIG} matches"
                 )
         for line, name in includes_of(text):
+            if name is None:
+                errors.append(f"{relative}:{line}: form: include! takes something other than one string literal")
+                continue
             target = source.parent / name
             if target.is_file() and is_test_file(target):
+                reported.add(target.resolve())
                 errors.append(
-                    f"{relative}:{line}: hidden: include! reads "
-                    f"{target.resolve().relative_to(root.resolve()).as_posix()}, which is left out of code scanning"
+                    f"{relative}:{line}: hidden: include! reads {relative_of(target)}, "
+                    "which is left out of code scanning"
                 )
+
+    for manifest, target in crate_targets(root):
+        if is_test_file(target):
+            reported.add(target.resolve())
+            errors.append(
+                f"{relative_of(target)}: target: Cargo builds it as a target of "
+                f"{relative_of(manifest)}, but it is left out of code scanning"
+            )
+    reached = set()
+    waiting = [target for source, found in brought_in.items() if not is_test_file(source) for target in found]
+    while waiting:
+        file = waiting.pop()
+        if file not in reached:
+            reached.add(file)
+            waiting.extend(brought_in.get(file, []))
+    for source in source_files(root):
+        file = source.resolve()
+        if is_test_file(source) and file not in reached and file not in reported:
+            errors.append(
+                f"{relative_of(source)}: unreached: it is left out of code scanning but is not the file "
+                f"of a module declared under cfg(test)"
+            )
     return errors
 
 

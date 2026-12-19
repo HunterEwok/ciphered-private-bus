@@ -17,8 +17,8 @@
 use super::group::{self, CertificateNumber};
 use super::names::RecordKind;
 use crate::codec::{
-    CipherSuite, EncodeError, Group, GroupState, OWN_MINOR_VERSION, Place, RefHashInput, RefHashValue, SALT_LENGTH,
-    Sink, encode_line_set, label,
+    CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupState, List, MAX_MEMBER_LIST_ELEMENTS,
+    OWN_MINOR_VERSION, Place, Reader, RefHashInput, RefHashValue, SALT_LENGTH, Sink, encode_line_set, label,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -31,9 +31,12 @@ pub(super) const TEST_EPOCH: u16 = 2;
 pub(super) const TEST_GROUP_STATE_NUMBER: u32 = 6;
 /// Its longest session lifetime, in seconds.
 pub(super) const TEST_SESSION_LIFETIME: u32 = 3600;
-/// The byte of the hashes the test group names but never checks: the next owner key, the group
-/// name, the key tree.
+/// The byte of the hashes the test group names but never checks: the next owner key.
 const UNCHECKED_HASH_BYTE: u8 = 0x5A;
+/// The byte of the salt of the name of the group.
+const GROUP_NAME_SALT: u8 = 0x47;
+/// The name of the group.
+const GROUP_NAME: &[u8] = b"test group";
 /// A record of the group is written into a buffer this long, longer than any.
 const RECORD_BUFFER: usize = 1 << 16;
 /// The factor between the sizes of two levels of the tree.
@@ -93,6 +96,10 @@ pub(super) struct TestGroup {
     pub(super) epoch: u16,
     pub(super) host: u16,
     pub(super) lines: Vec<TestLine>,
+    /// `group_state_number` of the group state it signs.
+    pub(super) group_state_number: u32,
+    /// A `key_root` signed in place of the root of the key tree, to test its check.
+    pub(super) key_root_override: Option<Vec<u8>>,
     /// The signed `GroupState`, whole.
     pub(super) state: Vec<u8>,
 }
@@ -127,6 +134,8 @@ impl TestGroup {
             epoch: TEST_EPOCH,
             host,
             lines,
+            group_state_number: TEST_GROUP_STATE_NUMBER,
+            key_root_override: None,
             state: Vec::new(),
         };
         group.sign();
@@ -168,24 +177,40 @@ impl TestGroup {
         bytes.0
     }
 
-    /// The levels of the tree of lines, leaves first: a node without a right sibling goes up as it
-    /// is, which gives the tree of RFC 9162, Section 2.1.1.
+    /// The levels of the tree of lines, leaves first.
     fn levels(&self) -> Vec<Vec<TreeHash>> {
         let crypto = self.crypto();
-        let mut levels: Vec<Vec<TreeHash>> =
-            vec![(0..self.line_count()).map(|index| leaf_hash(crypto, &self.line(index)).unwrap()).collect()];
-        while levels.last().unwrap().len() > 1 {
-            let below = levels.last().unwrap();
-            let above = below
-                .chunks(BRANCHES)
-                .map(|pair| match pair {
-                    [left, right] => node_hash(crypto, left, right).unwrap(),
-                    _ => pair[0],
-                })
-                .collect();
-            levels.push(above);
-        }
-        levels
+        tree_levels(crypto, (0..self.line_count()).map(|index| leaf_hash(crypto, &self.line(index)).unwrap()).collect())
+    }
+
+    /// The key references of the lines, sorted: the leaves of the key tree (format 6.8).
+    pub(super) fn sorted_key_references(&self) -> Vec<Vec<u8>> {
+        let mut references: Vec<Vec<u8>> = self.lines.iter().map(|line| self.key_reference(&line.member_key)).collect();
+        references.sort();
+        references
+    }
+
+    /// `RefHash("CPB key reference", key)`.
+    pub(super) fn key_reference(&self, key: &[u8]) -> Vec<u8> {
+        let mut reference = vec![0; self.suite.lengths().hash];
+        let input = RefHashInput { label: label::KEY_REFERENCE, value: RefHashValue::Bytes(key) };
+        ref_hash(self.crypto(), &input, &mut reference).unwrap();
+        reference
+    }
+
+    /// The root of the key tree (format 6.8).
+    pub(super) fn key_root(&self) -> Vec<u8> {
+        let crypto = self.crypto();
+        let leaves = self.sorted_key_references().iter().map(|key| leaf_hash(crypto, key).unwrap()).collect();
+        tree_levels(crypto, leaves).last().unwrap()[0].as_bytes().to_vec()
+    }
+
+    /// The encoded `SaltedName` of the group.
+    pub(super) fn group_name() -> Vec<u8> {
+        let mut bytes = vec![GROUP_NAME_SALT; SALT_LENGTH];
+        bytes.push(u8::try_from(GROUP_NAME.len()).unwrap());
+        bytes.extend_from_slice(GROUP_NAME);
+        bytes
     }
 
     /// The root of the tree of lines.
@@ -221,19 +246,23 @@ impl TestGroup {
     pub(super) fn sign_with_tail(&mut self, minor_version: u8, tail: &[u8]) {
         let lengths = self.suite.lengths();
         let root = self.root();
-        let unchecked = vec![UNCHECKED_HASH_BYTE; lengths.hash];
+        let key_root = self.key_root_override.clone().unwrap_or_else(|| self.key_root());
+        let mut group_name_hash = vec![0; lengths.hash];
+        let name = Self::group_name();
+        let input = RefHashInput { label: label::GROUP_NAME, value: RefHashValue::Bytes(&name) };
+        ref_hash(self.crypto(), &input, &mut group_name_hash).unwrap();
         let signature_placeholder = vec![0; lengths.owner_signature];
         let mut state = GroupState {
             minor_version,
             cipher_suite: self.suite,
             group: self.group(),
-            group_state_number: TEST_GROUP_STATE_NUMBER,
+            group_state_number: self.group_state_number,
             host: self.host,
             max_session_lifetime: TEST_SESSION_LIFETIME,
-            group_name_hash: &unchecked,
+            group_name_hash: &group_name_hash,
             line_count: self.line_count(),
             root: &root,
-            key_root: &unchecked,
+            key_root: &key_root,
             tail,
             owner_signature: &signature_placeholder,
         };
@@ -319,6 +348,42 @@ impl TestGroup {
         out
     }
 
+    /// The encoded `FullGroupState` of the group state and its lines and names (format 6.4).
+    pub(super) fn full_group_state(&self) -> Vec<u8> {
+        let suite = self.suite;
+        let state = crate::codec::Element::read(&mut Reader::new(&self.state), suite).unwrap();
+        let lines: Vec<u8> = (0..self.line_count()).flat_map(|index| self.line(index)).collect();
+        let names: Vec<u8> = (0..self.line_count()).flat_map(|index| self.salted_name(index)).collect();
+        let group_name = Self::group_name();
+        let place = Place::new("test", "list", "test");
+        let full = FullGroupState {
+            minor_version: OWN_MINOR_VERSION,
+            group_state: state,
+            lines: List::from_encoded(&lines, suite, MAX_MEMBER_LIST_ELEMENTS, place).unwrap(),
+            display_names: DisplayNames {
+                minor_version: OWN_MINOR_VERSION,
+                group_name: crate::codec::Element::read(&mut Reader::new(&group_name), suite).unwrap(),
+                member_names: List::from_encoded(&names, suite, MAX_MEMBER_LIST_ELEMENTS, place).unwrap(),
+                tail: &[],
+            },
+            tail: &[],
+        };
+        let mut whole = Bytes::default();
+        crate::codec::Element::write(&full, suite, &mut whole).unwrap();
+        whole.0
+    }
+
+    /// `CPB_RECORD_FULL_GROUP_STATE`.
+    pub(super) fn full_group_state_record(&self) -> Vec<u8> {
+        self.record(RecordKind::FullGroupState, &self.full_group_state())
+    }
+
+    /// The records the host keeps when it holds the full group state: its Group and the full group
+    /// state.
+    pub(super) fn host_records(&self) -> Vec<(RecordKind, Vec<u8>)> {
+        vec![(RecordKind::Group, self.group_record()), (RecordKind::FullGroupState, self.full_group_state_record())]
+    }
+
     /// The records a group member at `index` keeps: its Group, the group state, its own line and,
     /// unless it is the host, the host's line.
     pub(super) fn member_records(&self, index: u16) -> Vec<(RecordKind, Vec<u8>)> {
@@ -332,4 +397,22 @@ impl TestGroup {
         }
         records
     }
+}
+
+/// The levels of the tree of RFC 9162, Section 2.1.1 over `leaves`, leaves first: a node without a
+/// right sibling goes up as it is.
+fn tree_levels(crypto: &dyn SuiteCrypto, leaves: Vec<TreeHash>) -> Vec<Vec<TreeHash>> {
+    let mut levels = vec![leaves];
+    while levels.last().unwrap().len() > 1 {
+        let below = levels.last().unwrap();
+        let above = below
+            .chunks(BRANCHES)
+            .map(|pair| match pair {
+                [left, right] => node_hash(crypto, left, right).unwrap(),
+                _ => pair[0],
+            })
+            .collect();
+        levels.push(above);
+    }
+    levels
 }

@@ -1,0 +1,477 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Unit tests of the group the host holds (format 6.4, 6.7, 6.8; C.1, host): the sizes of its
+//! records, a host that starts from its full group state, each check that refuses the set, the
+//! index of its keys, and the announcements it checks with the lines it holds (format 7.5).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::Core;
+use super::config::Limits;
+use super::host::{self, KeyIndex};
+use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::transmit::Destination;
+use super::unit_group_support::*;
+use super::unit_packets_support::{CertificateFields, certificate, device_private};
+use super::unit_pipes_support::*;
+use super::unit_session_support::{join, join_as_host, poll_message};
+use super::unit_support::*;
+use crate::codec::{
+    AnnouncementWithLine, AnyMessage, CipherSuite, Element, MAX_MEMBERS, REGISTERED_SUITES, SALT_LENGTH,
+};
+use crate::crypto::{Signer, suite_crypto};
+use crate::status::Status;
+
+/// The largest `FullGroupState` in suite 0x0001 (format 13.3).
+const LARGEST_FULL_GROUP_STATE_0X0001: usize = 562_479_303;
+/// The largest `FullGroupState` in suite 0x0004 (format 13.3).
+const LARGEST_FULL_GROUP_STATE_0X0004: usize = 729_141_962;
+/// The place of suite 0x0001 among the registered suites.
+const SUITE_0X0001: usize = 0;
+/// The place of suite 0x0004 among the registered suites.
+const SUITE_0X0004: usize = 3;
+/// Parts of a record given back.
+const LOAD_PART: usize = 31;
+/// A time of the tests, in milliseconds.
+const NOW: u64 = 1_000;
+/// The bit changed in a byte to make it another.
+const FLIPPED_BIT: u8 = 1;
+/// The line of the host in the tests of this module.
+const HOST_INDEX: u16 = 0;
+/// The line of a group member.
+const MEMBER_INDEX: u16 = 1;
+/// The lines of the test group: the host and two group members.
+const TEST_LINES: u8 = 3;
+/// A host number of a group state certificate.
+const HOST_NUMBER: u32 = 5;
+/// A host that holds fewer lines than the test group has.
+const TOO_FEW_HOSTED: u32 = 2;
+
+#[test]
+fn the_largest_full_group_state_is_that_of_13_3() {
+    let suites = REGISTERED_SUITES;
+    assert_eq!(host::longest_full_group_state(suites[SUITE_0X0001], MAX_MEMBERS), LARGEST_FULL_GROUP_STATE_0X0001);
+    assert_eq!(host::longest_full_group_state(suites[SUITE_0X0004], MAX_MEMBERS), LARGEST_FULL_GROUP_STATE_0X0004);
+    for suite in suites {
+        assert_eq!(host::longest_full_group_state_record(suite, 0), 0, "a device that never hosts keeps none");
+        assert_eq!(host::issued_certificate_record_length(suite, 0), 0);
+        assert_eq!(host::hosted_keys_length(suite, 0), 0);
+    }
+    let limits = Limits { max_hosted_members: u32::MAX, ..Limits::default() };
+    assert_eq!(host::hosted_members(&limits), MAX_MEMBERS);
+}
+
+/// A core of the host configuration with its device key made; its public key.
+fn host_core(memory: &mut Memory) -> (Core<'_>, Vec<u8>) {
+    super::unit_session_support::keyed_core(memory, host_config())
+}
+
+/// Keys for the other lines: bytes of their length, distinct for each line.
+fn other_key(suite: CipherSuite, byte: u8) -> Vec<u8> {
+    vec![byte; suite.lengths().device_key]
+}
+
+/// The test group with `public` at `HOST_INDEX`, the host.
+fn hosted_group(public: &[u8]) -> TestGroup {
+    let suite = first_suite();
+    let mut members = vec![public.to_vec()];
+    members.extend((1..TEST_LINES).map(|byte| other_key(suite, byte)));
+    TestGroup::new(suite, &members, HOST_INDEX)
+}
+
+/// Gives back `records` in order.
+fn load_all(core: &mut Core<'_>, records: &[(RecordKind, Vec<u8>)]) {
+    for (kind, bytes) in records {
+        load(core, *kind, bytes, LOAD_PART).unwrap();
+    }
+}
+
+#[test]
+fn the_host_starts_from_its_full_group_state_with_every_line() {
+    let mut memory = Memory::new(&host_config(), 0);
+    let (mut core, public) = host_core(&mut memory);
+    let group = hosted_group(&public);
+    let mut records = group.host_records();
+    records.reverse();
+    load_all(&mut core, &records);
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.state().role, Role::Host);
+    let held = core.group.unwrap();
+    assert_eq!((held.own_index, held.host, held.line_count), (HOST_INDEX, HOST_INDEX, group.line_count()));
+    assert_eq!(held.group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(core.hosted.unwrap().issued, None, "no group state certificate issued yet");
+
+    // The group state and the own line, with its proof and name, as a group member keeps them.
+    let made_state = &core.areas.group_state[..core.group_records.group_state.unwrap()];
+    assert_eq!(made_state, group.group_state_record().as_slice());
+    let made_line = &core.areas.own_line[..core.group_records.own_line.unwrap()];
+    assert_eq!(made_line, group.own_line_record(HOST_INDEX).as_slice());
+
+    // The line of each key, the place a key not in the group would stand, the key root.
+    let suite = group.suite;
+    let index = KeyIndex::new(core.areas.hosted_keys, suite.lengths().hash, group.line_count()).unwrap();
+    for (line, test_line) in group.lines.iter().enumerate() {
+        assert_eq!(index.find(&group.key_reference(&test_line.member_key)), Ok(u16::try_from(line).unwrap()));
+    }
+    let sorted = group.sorted_key_references();
+    for (position, key) in sorted.iter().enumerate() {
+        assert_eq!(index.key_at_position(position), Some(key.as_slice()));
+    }
+    let below_all = vec![0; suite.lengths().hash];
+    assert_eq!(index.find(&below_all), Err(0));
+    let above_all = vec![u8::MAX; suite.lengths().hash];
+    assert_eq!(index.find(&above_all), Err(sorted.len()));
+    let crypto = suite_crypto(suite).unwrap();
+    assert_eq!(index.root(crypto).unwrap().as_bytes(), group.key_root().as_slice());
+}
+
+/// Gives back the host's records of `group`, changed by `change`, and checks the refusal.
+fn host_refused_with(
+    config: super::config::Config,
+    change: impl FnOnce(&mut TestGroup, &[u8]) -> Vec<(RecordKind, Vec<u8>)>,
+    rule: Rule,
+) {
+    let mut memory = Memory::new(&config, 0);
+    let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, config);
+    let mut group = hosted_group(&public);
+    let records = change(&mut group, &public);
+    load_all(&mut core, &records);
+    assert_eq!(core.start_session(NOW), Err(Status::InvalidRecord));
+    assert_eq!(core.last_error().unwrap().rule, rule);
+    assert_eq!(core.state().role, Role::Outside);
+    assert!(core.areas.full_group_state.iter().all(|byte| *byte == 0), "a refused set is erased");
+    assert!(core.areas.hosted_keys.iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn host_records_of_another_suite_than_the_device_key_are_refused() {
+    let Some(other) = built_suites().get(1).copied() else {
+        return;
+    };
+    let mut memory = Memory::new(&host_config(), 0);
+    let (mut core, _) = host_core(&mut memory);
+    let members: Vec<Vec<u8>> = (0..TEST_LINES).map(|byte| other_key(other, byte)).collect();
+    let group = TestGroup::new(other, &members, HOST_INDEX);
+    load_all(&mut core, &group.host_records());
+    assert_eq!(core.start_session(NOW), Err(Status::InvalidRecord));
+    assert_eq!(core.last_error().unwrap().rule, Rule::CipherSuite);
+    assert_eq!(core.state().role, Role::Outside);
+}
+
+#[test]
+fn a_full_group_state_whose_group_state_does_not_verify_or_is_of_another_group_is_refused() {
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            *group.state.last_mut().unwrap() ^= FLIPPED_BIT;
+            group.host_records()
+        },
+        Rule::Signature,
+    );
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            let full = group.full_group_state_record();
+            group.epoch = group.epoch.checked_add(1).unwrap();
+            vec![(RecordKind::Group, group.group_record()), (RecordKind::FullGroupState, full)]
+        },
+        Rule::Epoch,
+    );
+}
+
+#[test]
+fn lines_that_do_not_lead_to_the_roots_are_refused() {
+    // A line changed after the group state was signed.
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            group.lines[usize::from(MEMBER_INDEX)].permissions.clear();
+            group.host_records()
+        },
+        Rule::InclusionProof,
+    );
+    // A key root other than that of the keys of the lines.
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            group.key_root_override = Some(vec![FLIPPED_BIT; group.suite.lengths().hash]);
+            group.sign();
+            group.host_records()
+        },
+        Rule::InclusionProof,
+    );
+}
+
+#[test]
+fn two_lines_with_one_key_are_refused() {
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            let key = group.lines[usize::from(MEMBER_INDEX)].member_key.clone();
+            group.lines.last_mut().unwrap().member_key = key;
+            group.sign();
+            group.host_records()
+        },
+        Rule::Malformed,
+    );
+}
+
+#[test]
+fn names_whose_hashes_differ_are_refused() {
+    // The last byte of the record is the last byte of the name of the last line.
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            let mut records = group.host_records();
+            *records[1].1.last_mut().unwrap() ^= FLIPPED_BIT;
+            records
+        },
+        Rule::Malformed,
+    );
+    // The first byte of the salt of the name of the group, before the names of the lines.
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            let names: usize = (0..group.line_count()).map(|index| group.salted_name(index).len()).sum();
+            let group_name = SALT_LENGTH + 1 + b"test group".len();
+            let mut records = group.host_records();
+            let record = &mut records[1].1;
+            let offset = record.len() - names - LIST_LENGTH - group_name;
+            record[offset] ^= FLIPPED_BIT;
+            records
+        },
+        Rule::Malformed,
+    );
+}
+
+/// Bytes of the length of `member_names` (format 6.3).
+const LIST_LENGTH: usize = 4;
+
+#[test]
+fn a_full_group_state_that_does_not_name_the_device_as_host_is_refused() {
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            group.host = MEMBER_INDEX;
+            group.lines.iter_mut().for_each(|line| line.permissions.clear());
+            group.sign();
+            group.host_records()
+        },
+        Rule::Host,
+    );
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            group.lines[usize::from(HOST_INDEX)].member_key = other_key(group.suite, TEST_LINES);
+            group.sign();
+            group.host_records()
+        },
+        Rule::LineNotHeld,
+    );
+}
+
+#[test]
+fn a_host_with_fewer_lines_than_the_group_state_refuses_it() {
+    let limits = Limits { max_hosted_members: TOO_FEW_HOSTED, ..test_limits() };
+    let config = config_with(limits, KeyLocation::InLibrary);
+    let mut memory = Memory::new(&config, 0);
+    let (core, public) = super::unit_session_support::keyed_core(&mut memory, config);
+    let record = hosted_group(&public).full_group_state_record();
+    if record.len() > core.areas.full_group_state.len() {
+        // Where the keys are long, three lines are longer than the area of two: the record is
+        // refused when it is given back.
+        let mut core = core;
+        assert_eq!(load(&mut core, RecordKind::FullGroupState, &record, LOAD_PART), Err(Status::InvalidRecord));
+    } else {
+        host_refused_with(config, |group, _| group.host_records(), Rule::Capacity);
+    }
+}
+
+#[test]
+fn a_device_that_never_hosts_takes_no_full_group_state() {
+    let mut memory = Memory::new(&test_config(), 0);
+    let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, test_config());
+    let group = hosted_group(&public);
+    let record = group.full_group_state_record();
+    assert_eq!(load(&mut core, RecordKind::FullGroupState, &record, LOAD_PART), Err(Status::InvalidRecord));
+    assert!(core.areas.full_group_state.is_empty());
+}
+
+#[test]
+fn a_full_group_state_without_its_group_is_refused() {
+    host_refused_with(
+        host_config(),
+        |group, _| vec![(RecordKind::FullGroupState, group.full_group_state_record())],
+        Rule::None,
+    );
+}
+
+/// The record of a group state certificate of `fields`, signed with `private`.
+fn issued_record(group: &TestGroup, fields: &CertificateFields, private: &[u8]) -> Vec<u8> {
+    group.record(RecordKind::GroupStateCertificate, &certificate(group, fields, private))
+}
+
+#[test]
+fn the_certificate_issued_last_applies_to_the_group_state_it_names() {
+    let mut memory = Memory::new(&host_config(), 0);
+    let (mut core, public) = host_core(&mut memory);
+    let group = hosted_group(&public);
+    let private = device_private(&core);
+    let mut records = group.host_records();
+    records.push((
+        RecordKind::GroupStateCertificate,
+        issued_record(&group, &CertificateFields::of(&group, HOST_NUMBER), &private),
+    ));
+    load_all(&mut core, &records);
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.hosted.unwrap().issued.map(|issued| issued.host_number), Some(HOST_NUMBER));
+
+    // One of another group state is left as it is: none is issued for this one.
+    let mut memory = Memory::new(&host_config(), 0);
+    let (mut core, public) = host_core(&mut memory);
+    let group = hosted_group(&public);
+    let private = device_private(&core);
+    let mut fields = CertificateFields::of(&group, HOST_NUMBER);
+    fields.group_state_number = TEST_GROUP_STATE_NUMBER.checked_sub(1).unwrap();
+    let mut records = group.host_records();
+    records.push((RecordKind::GroupStateCertificate, issued_record(&group, &fields, &private)));
+    load_all(&mut core, &records);
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.hosted.unwrap().issued, None);
+}
+
+#[test]
+fn a_certificate_of_the_group_state_not_signed_by_the_host_is_refused() {
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            let (other_private, _) = key_pair(suite_crypto(group.suite).unwrap(), Signer::Device);
+            let mut records = group.host_records();
+            records.push((
+                RecordKind::GroupStateCertificate,
+                issued_record(group, &CertificateFields::of(group, HOST_NUMBER), &other_private),
+            ));
+            records
+        },
+        Rule::Signature,
+    );
+}
+
+#[test]
+fn the_records_of_the_later_group_state_are_taken_when_both_sets_are_given() {
+    // A host that became a group member of a later group state, and a group member that became
+    // the host of a later one.
+    for member_is_later in [true, false] {
+        let mut memory = Memory::new(&host_config(), 0);
+        let (mut core, public) = host_core(&mut memory);
+        let mut hosting = hosted_group(&public);
+        let mut member = hosted_group(&public);
+        member.host = MEMBER_INDEX;
+        member.lines.iter_mut().for_each(|line| line.permissions.clear());
+        let (later, earlier) = if member_is_later { (&mut member, &mut hosting) } else { (&mut hosting, &mut member) };
+        later.group_state_number = TEST_GROUP_STATE_NUMBER.checked_add(1).unwrap();
+        later.sign();
+        earlier.sign();
+        let mut records = member.member_records(HOST_INDEX);
+        records.push((RecordKind::FullGroupState, hosting.full_group_state_record()));
+        load_all(&mut core, &records);
+        core.start_session(NOW).unwrap();
+        let role = if member_is_later { Role::Member } else { Role::Host };
+        assert_eq!(core.state().role, role);
+        assert_eq!(core.hosted.is_some(), !member_is_later);
+        assert_eq!(core.group.unwrap().group_state_number, TEST_GROUP_STATE_NUMBER.checked_add(1).unwrap());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Announcements at the host (format 7.5; C.3, host, `session_announcement`).
+
+/// Two group members and the host, which holds the full group state; their sessions started.
+fn hosted_nodes(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes = nodes_in(memories, host_config());
+    let group = group_of(&nodes, HOST_LINE);
+    for (index, node) in nodes.iter_mut().enumerate() {
+        if index == HOST {
+            join_as_host(&mut node.core, &group);
+        } else {
+            join(&mut node.core, &group, u16::try_from(index).unwrap());
+        }
+    }
+    (nodes, group)
+}
+
+/// The announcement inside the `AnnouncementWithLine` `bytes`, alone.
+fn alone(bytes: &[u8]) -> Vec<u8> {
+    let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(bytes, first_suite()) else {
+        panic!("not an announcement with a line")
+    };
+    let mut out = Bytes::default();
+    message.announcement.write(first_suite(), &mut out).unwrap();
+    out.0
+}
+
+/// `bytes`, an `AnnouncementWithLine`, with `group_state_number` changed to `number`.
+fn with_number(bytes: &[u8], number: u32) -> Vec<u8> {
+    let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(bytes, first_suite()) else {
+        panic!("not an announcement with a line")
+    };
+    let changed = AnnouncementWithLine { group_state_number: number, ..message };
+    let mut out = Bytes::default();
+    changed.write(first_suite(), &mut out).unwrap();
+    out.0
+}
+
+#[test]
+fn the_host_takes_the_announcement_of_a_member_that_comes_alone() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    let passed = announcements(&mut nodes);
+    let lone = alone(&from_node(&passed, FIRST));
+    give_to(&mut nodes, HOST, FIRST, &lone).unwrap();
+    let first = nodes[FIRST].device();
+    assert!(nodes[HOST].core.peer_slot(first.as_bytes()).is_some(), "the host holds the session");
+    let answer = poll_message(&mut nodes[HOST].core).unwrap();
+    assert!(matches!(answer.destination, Destination::Device { device, .. } if device == first));
+    assert!(matches!(
+        AnyMessage::decode(&answer.bytes, first_suite()),
+        Ok(AnyMessage::AddressedSessionAnnouncement(_))
+    ));
+}
+
+#[test]
+fn the_host_checks_an_announcement_with_the_line_it_holds_whatever_line_comes_beside_it() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    let passed = announcements(&mut nodes);
+    let earlier = with_number(&from_node(&passed, FIRST), TEST_GROUP_STATE_NUMBER.checked_sub(1).unwrap());
+    give_to(&mut nodes, HOST, FIRST, &earlier).unwrap();
+    assert!(nodes[HOST].core.peer_slot(nodes[FIRST].device().as_bytes()).is_some());
+    // A group member discards it.
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &earlier), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::GroupStateNumber);
+}
+
+#[test]
+fn the_host_discards_the_announcement_of_a_key_of_no_line() {
+    let mut memories = memories(&host_config(), DEVICES + 1);
+    let (group_memories, outsider) = memories.split_at_mut(DEVICES);
+    let (mut nodes, _) = hosted_nodes(group_memories);
+    let mut stranger = device_core(&mut outsider[0], host_config(), DEVICES);
+    let suite = first_suite();
+    let members: Vec<Vec<u8>> = vec![stranger.public.clone(), other_key(suite, TEST_LINES), nodes[HOST].public.clone()];
+    let strangers_group = TestGroup::new(suite, &members, HOST_LINE);
+    join(&mut stranger.core, &strangers_group, 0);
+    let lone = alone(&poll_message(&mut stranger.core).unwrap().bytes);
+    let address = stranger.address;
+    let host = &mut nodes[HOST].core;
+    assert_eq!(give(host, &address, &lone), Err(Status::Discarded));
+    assert_eq!(discarded_by(host), Rule::LineNotHeld);
+}

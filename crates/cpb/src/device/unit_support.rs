@@ -40,6 +40,9 @@ pub(super) const TEST_ADDRESSES_PER_PEER: u32 = 1;
 /// The devices whose sessions a core of the tests holds.
 pub(super) const TEST_PEERS: u32 = 4;
 
+/// The most lines of a group a host of the tests holds.
+pub(super) const TEST_HOSTED_MEMBERS: u32 = 8;
+
 /// The suites of this build.
 pub(super) fn built_suites() -> Vec<CipherSuite> {
     REGISTERED_SUITES.into_iter().filter(|suite| suite_crypto(*suite).is_some()).collect()
@@ -65,6 +68,11 @@ pub(super) fn test_limits() -> Limits {
 /// A configuration with every suite of the build.
 pub(super) fn config_with(limits: Limits, location: KeyLocation) -> Config {
     Config::new(&built_suites(), limits, location, 0).unwrap()
+}
+
+/// The configuration of a core that can host a group of the tests.
+pub(super) fn host_config() -> Config {
+    config_with(Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() }, KeyLocation::InLibrary)
 }
 
 /// The configuration of most tests: every suite, the key in the core.

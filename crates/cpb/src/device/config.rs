@@ -20,6 +20,7 @@
 use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
 use super::group;
+use super::host;
 use super::log::LogRecord;
 use super::messages;
 use super::names::KeyLocation;
@@ -163,6 +164,9 @@ impl Config {
             usize::try_from(limit).map_err(|_| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
         };
         let largest = |length: fn(CipherSuite) -> usize| self.suites().map(length).max().unwrap_or(0);
+        let hosted = host::hosted_members(&self.limits);
+        let largest_hosted =
+            |length: fn(CipherSuite, u16) -> usize| self.suites().map(|suite| length(suite, hosted)).max().unwrap_or(0);
         let areas = ByteAreas {
             record_in: largest(records::largest_record),
             record_out: largest(records::largest_record),
@@ -174,6 +178,9 @@ impl Config {
             own_line: largest(group::longest_own_line_record),
             host_line: largest(group::longest_host_line_record),
             certificate_number: largest(group::certificate_number_record_length),
+            full_group_state: largest_hosted(host::longest_full_group_state_record),
+            hosted_keys: largest_hosted(host::hosted_keys_length),
+            issued_certificate: largest_hosted(host::issued_certificate_record_length),
             session_private: largest(session_private_length),
             session_public: largest(|suite| suite.lengths().session_key),
             session_signature: largest(|suite| suite.lengths().device_signature),
@@ -256,6 +263,13 @@ pub struct ByteAreas {
     pub host_line: usize,
     /// The record of the host number and the hash of the last group state certificate.
     pub certificate_number: usize,
+    /// Host: the record of the full group state it hosts, every line and name of it; none for a
+    /// device that never hosts.
+    pub full_group_state: usize,
+    /// Host: the key reference of each line it hosts and the lines in the order of their keys.
+    pub hosted_keys: usize,
+    /// Host: the record of the last group state certificate it issued.
+    pub issued_certificate: usize,
     /// The private key of the session key pair.
     pub session_private: usize,
     /// The public key of the session key pair.
@@ -304,6 +318,9 @@ impl ByteAreas {
             self.own_line,
             self.host_line,
             self.certificate_number,
+            self.full_group_state,
+            self.hosted_keys,
+            self.issued_certificate,
             self.session_private,
             self.session_public,
             self.session_signature,

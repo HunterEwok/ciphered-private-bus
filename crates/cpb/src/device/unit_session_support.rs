@@ -63,6 +63,16 @@ pub(super) fn join(core: &mut Core<'_>, group: &TestGroup, index: u16) {
     confirm_records(core);
 }
 
+/// Gives `core` the records of the host of `group` that holds its full group state, starts its
+/// session at [`START`] and confirms the records waiting.
+pub(super) fn join_as_host(core: &mut Core<'_>, group: &TestGroup) {
+    for (kind, bytes) in group.host_records() {
+        load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    confirm_records(core);
+}
+
 /// Polls and confirms every record waiting.
 pub(super) fn confirm_records(core: &mut Core<'_>) {
     while let Some(polled) = poll_record(core) {

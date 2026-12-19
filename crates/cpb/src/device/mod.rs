@@ -27,6 +27,7 @@ pub mod config;
 pub mod events;
 pub mod failure;
 pub mod group;
+pub mod host;
 pub mod log;
 pub mod messages;
 pub mod names;
@@ -50,6 +51,8 @@ mod unit_core;
 mod unit_group;
 #[cfg(test)]
 mod unit_group_support;
+#[cfg(test)]
+mod unit_host;
 #[cfg(test)]
 mod unit_no_suite;
 #[cfg(test)]
@@ -131,6 +134,9 @@ struct Areas<'m> {
     own_line: &'m mut [u8],
     host_line: &'m mut [u8],
     certificate_number: &'m mut [u8],
+    full_group_state: &'m mut [u8],
+    hosted_keys: &'m mut [u8],
+    issued_certificate: &'m mut [u8],
     session_private: &'m mut [u8],
     session_public: &'m mut [u8],
     session_signature: &'m mut [u8],
@@ -159,6 +165,9 @@ impl<'m> Areas<'m> {
         let (own_line, rest) = rest.split_at_mut_checked(areas.own_line)?;
         let (host_line, rest) = rest.split_at_mut_checked(areas.host_line)?;
         let (certificate_number, rest) = rest.split_at_mut_checked(areas.certificate_number)?;
+        let (full_group_state, rest) = rest.split_at_mut_checked(areas.full_group_state)?;
+        let (hosted_keys, rest) = rest.split_at_mut_checked(areas.hosted_keys)?;
+        let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
         let (session_private, rest) = rest.split_at_mut_checked(areas.session_private)?;
         let (session_public, rest) = rest.split_at_mut_checked(areas.session_public)?;
         let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
@@ -182,6 +191,9 @@ impl<'m> Areas<'m> {
             own_line,
             host_line,
             certificate_number,
+            full_group_state,
+            hosted_keys,
+            issued_certificate,
             session_private,
             session_public,
             session_signature,
@@ -228,6 +240,20 @@ impl<'m> Areas<'m> {
         self.host_line.zeroize();
         self.certificate_number.zeroize();
         self.certificate.zeroize();
+        self.full_group_state.zeroize();
+        self.hosted_keys.zeroize();
+        self.issued_certificate.zeroize();
+    }
+
+    /// The area a record of `kind` is given back into: the records of a full group state and of
+    /// the group state certificate issued into their own areas, where the host keeps them, every
+    /// other into the area of records given back.
+    fn loading_area(&mut self, kind: RecordKind) -> &mut [u8] {
+        match kind {
+            RecordKind::FullGroupState => self.full_group_state,
+            RecordKind::GroupStateCertificate => self.issued_certificate,
+            _ => self.record_in,
+        }
     }
 
     /// Copies the first `length` bytes of the record given back into the area of the group record
@@ -254,6 +280,8 @@ struct GroupRecordLengths {
     own_line: Option<usize>,
     host_line: Option<usize>,
     certificate_number: Option<usize>,
+    full_group_state: Option<usize>,
+    issued_certificate: Option<usize>,
 }
 
 impl GroupRecordLengths {
@@ -265,6 +293,8 @@ impl GroupRecordLengths {
             RecordKind::OwnLine => Some(&mut self.own_line),
             RecordKind::HostLine => Some(&mut self.host_line),
             RecordKind::CertificateNumber => Some(&mut self.certificate_number),
+            RecordKind::FullGroupState => Some(&mut self.full_group_state),
+            RecordKind::GroupStateCertificate => Some(&mut self.issued_certificate),
             _ => None,
         }
     }
@@ -386,6 +416,7 @@ pub struct Core<'m> {
     boot_record_loaded: bool,
     group_records: GroupRecordLengths,
     group: Option<HeldGroup>,
+    hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
     transmit: Option<Lending>,
     last_request_id: u32,
@@ -456,6 +487,7 @@ impl<'m> Core<'m> {
             boot_record_loaded: false,
             group_records: GroupRecordLengths::default(),
             group: None,
+            hosted: None,
             session: None,
             transmit: None,
             last_request_id: 0,
@@ -641,6 +673,9 @@ impl<'m> Core<'m> {
         {
             self.loading = None;
             self.areas.record_in.zeroize();
+            if let Some(kind) = RecordKind::from_value(record_kind) {
+                self.areas.loading_area(kind).zeroize();
+            }
             self.phase = Phase::RecordRefused;
         }
         self.finish(result)
@@ -699,17 +734,20 @@ impl<'m> Core<'m> {
         let end = offset.checked_add(bytes.len()).filter(|end| *end <= loading.length);
         let end = end.ok_or_else(|| invalid_argument(here!()))?;
         // Bytes past the area are not kept: a record that long is refused once its header is read.
-        let capacity = self.areas.record_in.len();
+        let area = self.areas.loading_area(kind);
+        let capacity = area.len();
         if let Some(kept) = bytes.get(..capacity.saturating_sub(offset).min(bytes.len())) {
             let kept_end = offset.saturating_add(kept.len());
-            if let Some(target) = self.areas.record_in.get_mut(offset..kept_end) {
+            if let Some(target) = area.get_mut(offset..kept_end) {
                 target.copy_from_slice(kept);
             }
         }
         loading.received = end;
         if !loading.header_checked && loading.received >= RECORD_HEADER_LENGTH {
-            let header = self.areas.record_in.get(..RECORD_HEADER_LENGTH).and_then(RecordHeader::read);
-            let header = header.ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
+            // An area too short for the header is one the configuration does not keep: a host
+            // record of a device that never hosts was not stored by this core.
+            let header = area.get(..RECORD_HEADER_LENGTH).and_then(RecordHeader::read);
+            let header = header.ok_or_else(|| refused(here!()))?;
             header.check(kind).map_err(|refusal| record_failure(refusal, here!()))?;
             if loading.length > capacity {
                 return Err(refused(here!()));
@@ -730,11 +768,12 @@ impl<'m> Core<'m> {
 
     /// Takes a whole record of `length` bytes, at the start of the area of records given back.
     fn apply_record(&mut self, kind: RecordKind, length: usize) -> Result<(), Failure> {
-        let bytes = self
-            .areas
-            .record_in
-            .get(..length)
-            .ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
+        let area: &[u8] = match kind {
+            RecordKind::FullGroupState => self.areas.full_group_state,
+            RecordKind::GroupStateCertificate => self.areas.issued_certificate,
+            _ => self.areas.record_in,
+        };
+        let bytes = area.get(..length).ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
         match kind {
             RecordKind::DeviceKey => {
                 let record = records::decode_device_key(bytes, &self.config)
@@ -782,6 +821,25 @@ impl<'m> Core<'m> {
                 *held = Some(length);
                 Ok(())
             }
+            RecordKind::FullGroupState | RecordKind::GroupStateCertificate => {
+                // Read alone now, in the area where the host keeps it; checked with the others when
+                // the first session starts.
+                let read = if kind == RecordKind::FullGroupState {
+                    host::decode_full_group_state(bytes, &self.config).map(|_| ())
+                } else {
+                    host::decode_issued_certificate(bytes, &self.config).map(|_| ())
+                };
+                if let Err(refusal) = read {
+                    self.areas.loading_area(kind).zeroize();
+                    return Err(record_failure(refusal, here!()));
+                }
+                let held = self
+                    .group_records
+                    .of(kind)
+                    .ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
+                *held = Some(length);
+                Ok(())
+            }
             _ => Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!())),
         }
     }
@@ -790,7 +848,55 @@ impl<'m> Core<'m> {
     /// (`api.md` 5.2; format 6.1, 6.2, 6.7). A set that is refused makes the core unusable, as a
     /// refused record does.
     fn take_group_records(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
+        let taken = self.take_group_set(key);
+        if let Err(failure) = &taken
+            && failure.status != Status::Internal
+        {
+            self.phase = Phase::RecordRefused;
+            self.areas.erase_group();
+            self.group_records = GroupRecordLengths::default();
+            self.hosted = None;
+        }
+        taken
+    }
+
+    /// Takes the set of records of the group given back: as the host of the full group state it
+    /// keeps, or as a group member. A group member that became the host, or a host that became a
+    /// group member, may give back records of both: the set of the later group state is taken, and
+    /// the records of the other are left as they are until the core writes them again.
+    fn take_group_set(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         let lengths = self.group_records;
+        let public_length = key.suite.lengths().device_key;
+        self.hosted = None;
+        if let (Some(full_length), Some(group_length)) = (lengths.full_group_state, lengths.group)
+            && !self.member_set_is_later()?
+        {
+            let areas = &mut self.areas;
+            let records = host::HostRecords {
+                group: areas.group.get(..group_length).ok_or_else(|| internal(here!()))?,
+                full_group_state: areas.full_group_state.get(..full_length).ok_or_else(|| internal(here!()))?,
+                issued_certificate: lengths
+                    .issued_certificate
+                    .and_then(|length| areas.issued_certificate.get(..length)),
+            };
+            let public = areas.device_public.get(..public_length).ok_or_else(|| internal(here!()))?;
+            let mut made = host::HostAreas {
+                keys: &mut *areas.hosted_keys,
+                group_state: &mut *areas.group_state,
+                own_line: &mut *areas.own_line,
+            };
+            let taken = host::take_hosted_group(&records, &self.config, key.suite, public, &mut made)?;
+            self.group_records.group_state = Some(taken.group_state_length);
+            self.group_records.own_line = Some(taken.own_line_length);
+            self.group_records.host_line = None;
+            self.group_records.certificate_number = None;
+            self.hosted = Some(taken.hosted);
+            return Ok(Some(taken.held));
+        }
+        if lengths.group.is_none() && (lengths.full_group_state.is_some() || lengths.issued_certificate.is_some()) {
+            return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()).with_rule(names::Rule::None));
+        }
         let areas = &self.areas;
         let records = group::GroupRecords {
             group: lengths.group.and_then(|length| areas.group.get(..length)),
@@ -799,21 +905,24 @@ impl<'m> Core<'m> {
             host_line: lengths.host_line.and_then(|length| areas.host_line.get(..length)),
             certificate_number: lengths.certificate_number.and_then(|length| areas.certificate_number.get(..length)),
         };
-        let public = areas
-            .device_public
-            .get(..key.suite.lengths().device_key)
-            .ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
-        match group::take_group(&records, &self.config, key.suite, public) {
-            Ok(held) => Ok(held),
-            Err(failure) => {
-                if failure.status != Status::Internal {
-                    self.phase = Phase::RecordRefused;
-                    self.areas.erase_group();
-                    self.group_records = GroupRecordLengths::default();
-                }
-                Err(failure)
-            }
-        }
+        let public = areas.device_public.get(..public_length).ok_or_else(|| internal(here!()))?;
+        group::take_group(&records, &self.config, key.suite, public)
+    }
+
+    /// Whether the records of a group member name a later group state than the full group state
+    /// given back.
+    fn member_set_is_later(&self) -> Result<bool, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
+        let lengths = self.group_records;
+        let (Some(state_length), Some(full_length)) = (lengths.group_state, lengths.full_group_state) else {
+            return Ok(false);
+        };
+        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
+        let full = self.areas.full_group_state.get(..full_length).ok_or_else(|| internal(here!()))?;
+        // Both were read alone when they were given back.
+        let (_, _, member) = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
+        let (_, hosted, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
+        Ok(member.group_state_number > hosted.group_state.group_state_number)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1304,6 +1413,7 @@ impl<'m> Core<'m> {
         self.boot_record_loaded = false;
         self.group_records = GroupRecordLengths::default();
         self.group = None;
+        self.hosted = None;
         self.session = None;
         self.transmit = None;
         self.last_request_id = 0;

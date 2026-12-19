@@ -158,3 +158,39 @@ fn a_line_hashed_as_it_is_written_has_the_hash_of_the_line_held_whole() {
     other[LONG_LINE - 1] ^= FLIPPED_BIT;
     assert_ne!(written, leaf_hash(crypto(), &other).unwrap());
 }
+
+/// Bytes of a path of the largest tree the tests build: more than enough hashes.
+const PATH_BUFFER: usize = 4096;
+
+#[test]
+fn the_path_made_is_the_path_of_rfc_9162_and_reads_the_leaves_once_in_order() {
+    let crypto = crypto();
+    for size in 1..=LARGEST_TREE {
+        let all = leaves(size);
+        for index in 0..size {
+            let mut out = [0; PATH_BUFFER];
+            let mut asked = Vec::new();
+            let length = inclusion_path(
+                crypto,
+                index,
+                size,
+                |leaf| {
+                    asked.push(leaf);
+                    leaf_hash(crypto, &line(leaf))
+                },
+                &mut out,
+            )
+            .unwrap();
+            assert_eq!(&out[..length], path(usize::try_from(index).unwrap(), &all).as_slice(), "{index} of {size}");
+            assert!(asked.windows(BRANCHES).all(|pair| pair[0] < pair[1]), "leaves asked in order");
+            assert!(!asked.contains(&index), "the leaf itself is not asked");
+        }
+        let mut out = [0; PATH_BUFFER];
+        assert_eq!(inclusion_path(crypto, size, size, |_| unreachable_leaf(), &mut out), Err(CryptoError::Length));
+    }
+    let mut short = [0; 1];
+    assert_eq!(
+        inclusion_path(crypto, 0, u64::try_from(BRANCHES).unwrap(), |leaf| leaf_hash(crypto, &line(leaf)), &mut short),
+        Err(CryptoError::Length)
+    );
+}

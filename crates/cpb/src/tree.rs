@@ -194,5 +194,86 @@ pub fn root_of(
     Ok(root)
 }
 
+/// The ranges of leaves, `start..end`, whose subtree roots make the inclusion path of leaf
+/// `index` in a tree of `count` leaves, from the leaf up (RFC 9162, Section 2.1.3.1: `PATH(m,
+/// D[n])` takes the root of the other side of the split at the largest power of two below `n`).
+/// Returns how many there are; none for a leaf out of the tree.
+#[must_use]
+pub fn path_ranges(index: u64, count: u64, ranges: &mut [(u64, u64); LEVELS]) -> usize {
+    if index >= count {
+        return 0;
+    }
+    let (mut start, mut end, mut position) = (0_u64, count, index);
+    let mut taken = 0_usize;
+    while let Some(size) = end.checked_sub(start).filter(|size| *size > 1) {
+        // The largest power of two below `size`.
+        let split = 1_u64 << (u64::BITS.saturating_sub(1).saturating_sub(size.saturating_sub(1).leading_zeros()));
+        let middle = start.saturating_add(split);
+        let sibling = if position < split {
+            let sibling = (middle, end);
+            end = middle;
+            sibling
+        } else {
+            let sibling = (start, middle);
+            start = middle;
+            position = position.saturating_sub(split);
+            sibling
+        };
+        let Some(slot) = ranges.get_mut(taken) else { break };
+        *slot = sibling;
+        taken = taken.saturating_add(1);
+    }
+    // Found from the root down; the path goes from the leaf up.
+    if let Some(found) = ranges.get_mut(..taken) {
+        found.reverse();
+    }
+    taken
+}
+
+/// Writes the inclusion path of leaf `index` of a tree of `count` leaves into the start of `out`,
+/// the hashes one after another, and returns its length in bytes (RFC 9162, Section 2.1.3.1).
+/// `leaf` gives the hash of a leaf and is asked for indexes in increasing order only, so that it
+/// can read the leaves as a stream.
+///
+/// # Errors
+///
+/// [`CryptoError::Length`] for a leaf out of the tree or an `out` too short; [`CryptoError`] if
+/// the suite's hash or `leaf` fails.
+pub fn inclusion_path(
+    crypto: &dyn SuiteCrypto,
+    index: u64,
+    count: u64,
+    mut leaf: impl FnMut(u64) -> Result<TreeHash, CryptoError>,
+    out: &mut [u8],
+) -> Result<usize, CryptoError> {
+    let hash_length = crypto.suite().lengths().hash;
+    let mut ranges = [(0, 0); LEVELS];
+    let taken = path_ranges(index, count, &mut ranges);
+    if taken == 0 && index >= count {
+        return Err(CryptoError::Length);
+    }
+    let length = taken.checked_mul(hash_length).ok_or(CryptoError::Length)?;
+    if out.len() < length {
+        return Err(CryptoError::Length);
+    }
+    // The subtrees in the order of their leaves, each written at its place in the path.
+    let mut order = [0_usize; LEVELS];
+    for (position, slot) in order.iter_mut().enumerate() {
+        *slot = position;
+    }
+    let order = order.get_mut(..taken).ok_or(CryptoError::Length)?;
+    order.sort_unstable_by_key(|position| ranges.get(*position).map_or(0, |range| range.0));
+    for position in order.iter() {
+        let (start, end) = *ranges.get(*position).ok_or(CryptoError::Length)?;
+        let size = end.checked_sub(start).ok_or(CryptoError::Length)?;
+        let root = root_of(crypto, size, |offset| leaf(start.checked_add(offset).ok_or(CryptoError::Length)?))?
+            .ok_or(CryptoError::Length)?;
+        let at = position.checked_mul(hash_length).ok_or(CryptoError::Length)?;
+        let place = out.get_mut(at..at.saturating_add(hash_length)).ok_or(CryptoError::Length)?;
+        place.copy_from_slice(root.as_bytes());
+    }
+    Ok(length)
+}
+
 #[cfg(test)]
 mod tests;

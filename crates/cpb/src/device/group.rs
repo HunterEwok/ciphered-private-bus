@@ -72,6 +72,9 @@ const DISPLAY_NAME_LENGTH_FIELD: usize = 1;
 /// The lists of a `LineSet`: `list`, `runs` and `bitmap` (format 5).
 const LINE_SET_LISTS: usize = 3;
 
+/// Bytes of an empty `LineSet`: its three lengths (format 5).
+pub const EMPTY_LINE_SET: usize = LINE_SET_LISTS * TWO_BYTE_LENGTH;
+
 /// Bytes of the longest `SaltedName` (format 5).
 pub const LONGEST_SALTED_NAME: usize = SALT_LENGTH + DISPLAY_NAME_LENGTH_FIELD + MAX_DISPLAY_NAME_LENGTH;
 
@@ -135,7 +138,7 @@ pub fn longest_proof(suite: CipherSuite) -> usize {
 }
 
 /// Bytes of a record of `body` bytes after its header and its cipher suite.
-const fn with_header(body: usize) -> usize {
+pub(super) const fn with_header(body: usize) -> usize {
     RECORD_HEADER_LENGTH.saturating_add(SUITE_FIELD).saturating_add(body)
 }
 
@@ -198,17 +201,17 @@ pub struct CertificateNumber<'a> {
 }
 
 /// The place of `field` of the record `record`.
-const fn place(record: &'static str, field: &'static str) -> Place {
+pub(super) const fn place(record: &'static str, field: &'static str) -> Place {
     Place::new(record, field, RECORDS_SECTION)
 }
 
 /// The refusal of a record whose field fails to read.
-const fn refused(error: DecodeError) -> RecordRefusal {
+pub(super) const fn refused(error: DecodeError) -> RecordRefusal {
     RecordRefusal::invalid(error.place.field)
 }
 
 /// Reads the header and the cipher suite of a record of `record`: a suite of the configuration.
-fn open<'a>(
+pub(super) fn open<'a>(
     bytes: &'a [u8],
     record: &'static str,
     config: &Config,
@@ -224,7 +227,7 @@ fn open<'a>(
 }
 
 /// Refuses bytes after the last field of a record.
-const fn close(reader: &Reader<'_>) -> Result<(), RecordRefusal> {
+pub(super) const fn close(reader: &Reader<'_>) -> Result<(), RecordRefusal> {
     if reader.is_empty() { Ok(()) } else { Err(RecordRefusal::invalid("end")) }
 }
 
@@ -459,18 +462,22 @@ impl HeldGroup {
 }
 
 /// A refused set of records: `CPB_STATUS_INVALID_RECORD` with `rule`.
-const fn refused_set(rule: Rule, source_location: &'static core::ffi::CStr) -> Failure {
+pub(super) const fn refused_set(rule: Rule, source_location: &'static core::ffi::CStr) -> Failure {
     Failure::new(Status::InvalidRecord, SECTION_RECORDS, source_location).with_rule(rule)
 }
 
 /// A failure of the provider, which the core never gives with lengths it checked.
-const fn internal(source_location: &'static core::ffi::CStr) -> Failure {
+pub(super) const fn internal(source_location: &'static core::ffi::CStr) -> Failure {
     Failure::new(Status::Internal, SECTION_RECORDS, source_location)
 }
 
 /// Whether `line`, at the index of its proof, leads to `root` of a tree of `line_count` lines
 /// (format 6.2).
-fn line_leads_to_root(crypto: &dyn SuiteCrypto, line: &ReadLine<'_>, state: &GroupState<'_>) -> Result<bool, Failure> {
+pub(super) fn line_leads_to_root(
+    crypto: &dyn SuiteCrypto,
+    line: &ReadLine<'_>,
+    state: &GroupState<'_>,
+) -> Result<bool, Failure> {
     let leaf = leaf_hash(crypto, line.encoded).map_err(|_| internal(here!()))?;
     let proof = &line.line.proof;
     proves_inclusion(crypto, &leaf, u64::from(proof.line_index), u64::from(state.line_count), proof.path, state.root)
@@ -496,7 +503,7 @@ pub fn proven_line_leads_to_root(
 }
 
 /// `RefHash(label, value)` with the hash of the suite of `crypto` into `out`, its first Nh bytes.
-fn reference(
+pub(super) fn reference(
     crypto: &dyn SuiteCrypto,
     label: Label,
     value: RefHashValue<'_>,

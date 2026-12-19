@@ -17,6 +17,8 @@
 //! | `CPB_RECORD_OWN_LINE` (5) | 0 | 1 | `cipher_suite` (u16); `ProvenLine` (format 6.2): the device's line and its proof; `SaltedName` (format 5): its display name | 6 + the three | no |
 //! | `CPB_RECORD_HOST_LINE` (6) | 0 | 1 | `cipher_suite` (u16); `ProvenLine`: the host's line and its proof | 6 + the two | no |
 //! | `CPB_RECORD_CERTIFICATE_NUMBER` (7) | 0 | 1 | `cipher_suite` (u16); `group_state_hash`, Nh bytes, `RefHash("CPB group state", to_be_signed)` of the group state certified; `host_number` (u32); `certificate_hash`, Nh bytes, `RefHash("CPB group state certificate", to_be_signed)` (format 6.7, 10.4) | 10 + 2 Nh | no |
+//! | `CPB_RECORD_FULL_GROUP_STATE` (13) | 0 | 1 | `cipher_suite` (u16); the `FullGroupState` (format 6.4) as the host took it, its tails included | 6 + the full group state | no |
+//! | `CPB_RECORD_GROUP_STATE_CERTIFICATE` (15) | 0 | 1 | `cipher_suite` (u16); the `GroupStateCertificate` (format 6.7) the host last issued, signed | 6 + the group state certificate | no |
 //!
 //! A record the application gives back is untrusted input: the application must keep it, but
 //! seals it only where it should (`api.md` 5.2), so its bytes may have been changed or cut. It is
@@ -32,6 +34,7 @@ use crate::status::Status;
 
 use super::config::{Config, device_candidate_length};
 use super::group;
+use super::host;
 use super::names::{KeyLocation, RecordKind};
 
 /// Bytes of `kind` and `form`, which every record begins with.
@@ -110,6 +113,8 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::OwnLine => Some(group::OWN_LINE_FORM),
         RecordKind::HostLine => Some(group::HOST_LINE_FORM),
         RecordKind::CertificateNumber => Some(group::CERTIFICATE_NUMBER_FORM),
+        RecordKind::FullGroupState => Some(host::FULL_GROUP_STATE_FORM),
+        RecordKind::GroupStateCertificate => Some(host::ISSUED_CERTIFICATE_FORM),
         _ => None,
     }
 }

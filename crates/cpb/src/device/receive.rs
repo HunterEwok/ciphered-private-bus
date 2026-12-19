@@ -329,7 +329,8 @@ impl Core<'_> {
     }
 
     /// Takes an announcement that came alone: a group member takes only the host's, checked with
-    /// the host's line it holds (format 7.5). The announcements of new devices, which also come
+    /// the host's line it holds, and the host the announcement of any group member, checked with
+    /// the line of it that it holds (format 7.5). The announcements of new devices, which also come
     /// alone, are not taken by this version of the library.
     fn take_host_announcement(
         &mut self,
@@ -340,7 +341,7 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let device = KeyReference::new(announcement.device()).ok_or_else(|| internal(here!()))?;
         if held.is_host() {
-            return Err(Discard::new(Rule::LineNotHeld, SECTION_ANNOUNCEMENT, here!()).of(device).into());
+            return self.take_hosted_announcement(from, announcement, device);
         }
         let host_line = self
             .group_records
@@ -364,6 +365,35 @@ impl Core<'_> {
         self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)
     }
 
+    /// Takes the announcement of a group member at the host, alone or beside a line: checked with
+    /// the line of the group state the host holds whose key reference is `device` of the
+    /// announcement (format 7.5; C.3, host, `session_announcement`). The host without the full
+    /// group state, which could not hold the group, has no line of a member that came alone.
+    fn take_hosted_announcement(
+        &mut self,
+        from: &TransportAddress,
+        announcement: &Announcement<'_>,
+        device: KeyReference,
+    ) -> Result<(), Refusal> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let Some(line_index) = self.hosted_line_of(device.as_bytes()) else {
+            return Err(Discard::new(Rule::LineNotHeld, SECTION_ANNOUNCEMENT, here!()).of(device).into());
+        };
+        let full = self.hosted_full_group_state()?.ok_or_else(|| internal(here!()))?;
+        let line = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
+        // The host sends to every group member; it receives where the member's line permits it.
+        let facts = LineFacts {
+            line_index,
+            link: PeerLink {
+                is_host: false,
+                may_send_to: true,
+                may_receive_from: line.permissions.contains(held.own_index),
+            },
+        };
+        self.take_checked_announcement(from, announcement, MemberKey::Hosted(line_index), facts, device)
+    }
+
     /// Takes an `AnnouncementWithLine` after the checks of format 7.5.
     fn take_announcement_with_line(
         &mut self,
@@ -373,6 +403,11 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let device = KeyReference::new(message.announcement.device()).ok_or_else(|| internal(here!()))?;
+        // The host holds every line of its group state and checks each announcement with the line
+        // it holds; the line beside it is not needed (format 7.5).
+        if self.hosted.is_some() {
+            return self.take_hosted_announcement(from, &message.announcement, device);
+        }
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_ANNOUNCEMENT, location).of(device));
         // 1. The group state number: a later one is asked of the host (format 9.11).
         if message.group_state_number > held.group_state_number {
@@ -606,6 +641,7 @@ impl Core<'_> {
         let areas = &mut self.areas;
         let group: Group<'_> = held_group(areas.group, self.group_records.group, &self.config)?;
         let host_line;
+        let hosted_line;
         let key = match member_key {
             MemberKey::Given(key) => key,
             MemberKey::HostLine => {
@@ -616,6 +652,14 @@ impl Core<'_> {
                     .ok_or_else(|| internal(here!()))?;
                 host_line = group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.1;
                 host_line.line.line.member_key
+            }
+            MemberKey::Hosted(line_index) => {
+                let length = self.hosted.map(|hosted| hosted.record_length).ok_or_else(|| internal(here!()))?;
+                let bytes = areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
+                let (_, full, _) =
+                    super::host::decode_full_group_state(bytes, &self.config).map_err(|_| internal(here!()))?;
+                hosted_line = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
+                hosted_line.member_key
             }
         };
         let mut writer = SliceWriter::new(areas.signature_content);
@@ -658,4 +702,6 @@ enum MemberKey<'k> {
     HostLine,
     /// The key of the line that came with the announcement.
     Given(&'k [u8]),
+    /// The key of the line of this index of the group state the host holds.
+    Hosted(u16),
 }

@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The exchange between the group owner's tool and the host (format 11.1, 11.3, 11.4) with a captured
+//! side: a captured host announces a session its signature does not cover and answers the core tool
+//! with host responses keyed otherwise than the format says or with admission requests it did not
+//! sign; the group owner's key store sends a core host requests whose authorization does not verify
+//! or whose secret is not encapsulated to the host's session. The core takes nothing of each; the
+//! honest exchange after them gives the admission requests.
+//! `tests/model.toml` names the variants of the keys model each test checks.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::captured::{
+    Captured, OwnerKeys, bootstrap_captured, bootstrap_with_captured_code, bytes_of, captured_host_group, flip,
+    latest_announcement, owner_held_group, supported_suites,
+};
+use cpb_conformance::group::{new_device, settle_network, step};
+use cpb_conformance::json::{self, Value};
+use cpb_conformance::states::{discard_claim, discards, message_kind};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_simulator::results::Outcome;
+use cpb_simulator::{Participant, World};
+use cpb_sys::{cpb_message_kind, cpb_tool_event_kind};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x0052_4551_5545_5354;
+/// The transport address the owner requests come from.
+const OWNER_ADDRESS: &[u8] = b"owner";
+/// The host responses a captured host makes otherwise than the format says
+/// (`tools/cpb_device/device.py`): the key without the secret exported from the request, the keys of
+/// the request before under the reference of this one, the admission requests with their host
+/// signature broken.
+const RESPONSE_VARIANTS: [&str; 3] = ["response_not_exported", "response_other_request", "admission_unsigned"];
+/// One owner request authorization.
+const ONE_AUTHORIZATION: i128 = 1;
+
+/// How many admission requests the tool reported since `mark`.
+fn admission_requests_reported(world: &World, tool: usize, mark: usize) -> usize {
+    world
+        .tool_events_since(Participant::Tool(tool), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
+        .count()
+}
+
+/// The tool asks the host for its admission requests and the network settles; gives how many the
+/// tool reported.
+fn ask_for_admission_requests(world: &mut World, test: &str, tool: usize) -> Result<usize, Failure> {
+    let mark = world.mark();
+    let call = world.request_admission_requests(tool)?;
+    if !call.is_ok() {
+        return Err(Failure::from(format!("cpb_tool_request_admission_requests gave {:?}", call.status)));
+    }
+    settle_network(world, test)?;
+    Ok(admission_requests_reported(world, tool, mark))
+}
+
+/// The core tool takes a session of the host only from an announcement whose signature verifies,
+/// opens a host response only with the keys of the request it answers, derived from the secret that
+/// request exported, and takes an admission request only under the host's signature (format 11.1,
+/// 11.4). After a forged announcement and three such responses it still holds its request to the
+/// host's real session, and the honest response gives it the admission request.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn tool_takes_only_what_the_host_session_signs_and_seals() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_what_the_host_session_signs_and_seals";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"new device")?;
+        let forged = captured.command(
+            &mut world,
+            &host,
+            "announcement",
+            [
+                ("fresh_session_key", Value::Bool(true)),
+                ("signed_changes", json::object([("device_signature", flip())])),
+            ],
+        )?;
+        let forged = bytes_of(&forged, "bytes")?;
+        world.inject(Participant::Tool(group.tool), &host.address, forged)?;
+        settle_network(&mut world, TEST)?;
+        for variant in RESPONSE_VARIANTS {
+            captured.set(&mut world, &host, "response_variant", Value::Text(variant.to_owned()))?;
+            let reported = ask_for_admission_requests(&mut world, TEST, group.tool)?;
+            let claim = Claim {
+                test: TEST,
+                requirements: &[],
+                section: "format 11.4",
+                expected: "the tool takes nothing of a host response keyed without the secret its request exported \
+                           or with the keys of another request, nor an admission request whose host signature does \
+                           not verify: no CPB_TOOL_EVENT_ADMISSION_REQUEST",
+                strength: Strength::Required,
+            };
+            let observed = format!("{variant}: {reported} admission requests reported");
+            if record(&world, claim, &observed, reported == 0)? == Outcome::Failed {
+                failed.push(format!("{suite:?}: {observed}"));
+            }
+        }
+        captured.set(&mut world, &host, "response_variant", Value::Text(String::new()))?;
+        let reported = ask_for_admission_requests(&mut world, TEST, group.tool)?;
+        step(
+            &world,
+            TEST,
+            "format 11.1, 11.3, 11.4; api.md 8",
+            "after an announcement of the host its signature does not cover, the tool still seals its request to \
+             the host's real session, and the honest response gives it the admission request: \
+             CPB_TOOL_EVENT_ADMISSION_REQUEST",
+            &format!("{reported} admission requests reported"),
+            reported > 0,
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A core host puts its admission requests into a host response only when the request carries an
+/// authorization whose owner signature verifies, and discards a request whose secret is not
+/// encapsulated to its session (format 11.3, 11.4); the honest authorized request gets them.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_answers_admission_requests_only_to_the_owner_key() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_owner_requests.rs::host_answers_admission_requests_only_to_the_owner_key";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        bootstrap_captured(&mut world, TEST, &captured, &group, "new device")?;
+        let host = group.host.device;
+        let unsigned = json::object([("owner_signature", flip())]);
+        let held = answer_count(&mut world, &captured, &owner, host, [("authorization_changes", unsigned)])?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 11.3, 11.4",
+            expected: "the host answers a request whose authorization does not verify with the owner key with an \
+                       empty list of admission requests",
+            strength: Strength::Required,
+        };
+        let observed = format!("{held:?} admission requests in the response");
+        if record(&world, claim, &observed, held == Some(0))? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+        let announcement = latest_announcement(&world, host).ok_or("the host announced no session")?;
+        let fields = [
+            ("announcement", json::hex(&announcement)),
+            ("host_key", json::hex(&group.host.key)),
+            ("messages", Value::Array(Vec::new())),
+            ("authorizations", Value::Number(ONE_AUTHORIZATION)),
+            ("to_another_key", Value::Bool(true)),
+        ];
+        let request = captured.owner_message(&owner, "owner_request", fields)?;
+        let expected = "a host discards an owner request whose secret is not encapsulated to its session: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 11.3", expected);
+        if !discards(&mut world, claim, host, OWNER_ADDRESS, request)? {
+            failed.push(format!("{suite:?}: a request sealed to another key was taken"));
+        }
+        let held = answer_count(&mut world, &captured, &owner, host, [])?;
+        step(
+            &world,
+            TEST,
+            "format 11.3, 11.4; api.md 8",
+            "the host answers the honest authorized request with the admission request it holds",
+            &format!("{held:?} admission requests in the response"),
+            held.is_some_and(|count| count > 0),
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The key store sends the host an authorized request with `fields` to its last session; gives how
+/// many admission requests the host response carries, or nothing when the host sent none.
+fn answer_count<'a>(
+    world: &mut World,
+    captured: &Captured,
+    owner: &OwnerKeys,
+    host: usize,
+    fields: impl IntoIterator<Item = (&'a str, Value)>,
+) -> Result<Option<i128>, Failure> {
+    let announcement = latest_announcement(world, host).ok_or("the host announced no session")?;
+    let host_key = world.device_key(host)?;
+    let mut request_fields = vec![
+        ("announcement", json::hex(&announcement)),
+        ("host_key", json::hex(&host_key)),
+        ("messages", Value::Array(Vec::new())),
+        ("authorizations", Value::Number(ONE_AUTHORIZATION)),
+    ];
+    request_fields.extend(fields);
+    let request = captured.owner_message(owner, "owner_request", request_fields)?;
+    let mark = world.mark();
+    world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
+    let response = world
+        .sent_since(Participant::Device(host), mark)
+        .iter()
+        .find(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE))
+        .map(|envelope| envelope.bytes.clone());
+    match response {
+        Some(bytes) => Ok(Some(captured.owner_admission_count(owner, &bytes)?)),
+        None => Ok(None),
+    }
+}

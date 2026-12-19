@@ -688,6 +688,23 @@ impl Captured {
     }
 }
 
+impl Captured {
+    /// How many admission requests the key store `owner` takes from the host response `response` to
+    /// its last request (`owner_admission_requests` of `tools/cpb_device/server.py`).
+    ///
+    /// # Errors
+    ///
+    /// The process failed, or the key store could not open the response.
+    pub fn owner_admission_count(&self, owner: &OwnerKeys, response: &[u8]) -> Result<i128, Failure> {
+        let answer = self.request(&json::object([
+            ("command", Value::Text("owner_admission_requests".to_owned())),
+            ("device", Value::Text(owner.name.clone())),
+            ("response", json::hex(response)),
+        ]))?;
+        answer.result.get("count").and_then(Value::as_number).ok_or_else(|| Failure::from("no count"))
+    }
+}
+
 /// The sealing variants of `tools/cpb_device/device.py`: the content in the clear; the packet key of
 /// the sender's secret alone, or of a context with another group; the header left out of the
 /// associated data; a group state certificate signed by the device itself.

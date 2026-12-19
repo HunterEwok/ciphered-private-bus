@@ -19,6 +19,7 @@ from typing import Any
 
 from cpb_device import tree
 from cpb_device.device import (
+    ADMISSION_UNSIGNED,
     ALL_DEVICES,
     CLEAR,
     ENDED,
@@ -26,6 +27,8 @@ from cpb_device.device import (
     HEADER_OPEN,
     ONE_SIGNED,
     OTHER_GROUP,
+    RESPONSE_NOT_EXPORTED,
+    RESPONSE_OTHER_REQUEST,
     SAME_SESSION_KEY,
     SECOND_SIGNER,
     SENDER_ONLY,
@@ -111,6 +114,25 @@ class GroupLifeTest(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.life_of_a_group(suite)
 
+    def check_request_variants(self, owner: Owner, host: Device, announcement: bytes) -> None:
+        """Each variant of a request or a response fails where it means to, and leaves the host's
+        admission requests in place."""
+        host.receive(OWNER_ADDRESS, owner.request(announcement, host.public_key, [], to_another_key=True))
+        self.assertEqual(host.take_outputs(), [])
+        self.assertIn("owner_request_not_opened", kinds(host))
+        for variant in (RESPONSE_NOT_EXPORTED, RESPONSE_OTHER_REQUEST):
+            host.response_variant = variant
+            host.receive(OWNER_ADDRESS, owner.request(announcement, host.public_key, [], authorized=True))
+            with self.assertRaises(ValueError):
+                owner.admission_requests(host.take_outputs()[-1][1])
+        host.response_variant = ADMISSION_UNSIGNED
+        host.receive(OWNER_ADDRESS, owner.request(announcement, host.public_key, [], authorized=True))
+        unsigned = owner.admission_requests(host.take_outputs()[-1][1])
+        self.assertEqual(len(unsigned), 1)
+        written = owner.wire.write("AdmissionRequest", unsigned[0])
+        self.assertFalse(owner.wire.verifies("AdmissionRequest", written, host.public_key, owner.group))
+        host.response_variant = ""
+
     def joined_group(self, suite: int) -> tuple[Owner, Device, Device, Network, bytes]:
         """A host and a group member that joined it with a code the host issued, and the host's
         session announcement that owner requests answer."""
@@ -135,6 +157,7 @@ class GroupLifeTest(unittest.TestCase):
         self.assertIn("admission_request_held", kinds(host))
         self.assertTrue(member.pipes[(host.reference, "pair")].ready)
 
+        self.check_request_variants(owner, host, announcement)
         host.receive(OWNER_ADDRESS, owner.request(announcement, host.public_key, [], authorized=True))
         response = host.take_outputs()[-1][1]
         requests = owner.admission_requests(response)

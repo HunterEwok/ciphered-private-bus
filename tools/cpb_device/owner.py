@@ -214,9 +214,13 @@ class Owner:
         *,
         authorized: bool = False,
         authorizations: int = 0,
+        authorization_changes: dict[str, Any] | None = None,
+        to_another_key: bool = False,
     ) -> bytes:
         """An owner request to the session of `announcement` with `messages` and, after them, as many
-        authorizations as asked (one if `authorized`) (Section 11.3)."""
+        authorizations as asked (one if `authorized`) (Section 11.3), each with
+        `authorization_changes` made after its signature. With `to_another_key` it is sealed to a new
+        key pair of its own, so the secret it encapsulates is not one the session can take."""
         value = self.wire.read("SessionAnnouncement", announcement)
         if not self.wire.verifies("SessionAnnouncement", announcement, host_key, self.group):
             raise ValueError("the session announcement is not signed by the host")
@@ -231,7 +235,11 @@ class Owner:
             },
         )
         randomness = self.random.take("hpke", self.wire.suite.kem.randomness_length)
-        enc, sender = self.wire.suite.hpke.setup_base_sender(value["session_key"], info, randomness)
+        recipient_key = value["session_key"]
+        if to_another_key:
+            kem = self.wire.suite.kem
+            recipient_key = kem.key_pair(self.random.take("another key pair", kem.seed_length))[1]
+        enc, sender = self.wire.suite.hpke.setup_base_sender(recipient_key, info, randomness)
         for _ in range(max(authorizations, int(authorized))):
             authorization = {
                 "header": {},
@@ -240,12 +248,13 @@ class Owner:
                 "request_ref": self.wire.ref(REQUEST_REFERENCE, enc),
                 "owner_signature": b"",
             }
-            messages = [
-                *messages,
-                self.wire.signed(
-                    "OwnerRequestAuthorization", authorization, self.private_key, self.group, by_owner=True
-                ),
-            ]
+            signed = self.wire.signed(
+                "OwnerRequestAuthorization", authorization, self.private_key, self.group, by_owner=True
+            )
+            if authorization_changes:
+                written = merge(self.wire.read("OwnerRequestAuthorization", signed), authorization_changes)
+                signed = self.wire.write("OwnerRequestAuthorization", written)
+            messages = [*messages, signed]
         content = self.wire.write("OwnerRequestContent", {"messages": b"".join(messages)})
         placeholder = bytes(len(content) + self.wire.lengths["Nt"])
         unsealed = self.wire.write(

@@ -36,6 +36,7 @@ SETTABLE = frozenset(
         "send_bootstrap",
         "send_bootstrap_ack",
         "message_changes",
+        "response_variant",
     )
 )
 
@@ -119,7 +120,10 @@ class Server:
             },
             "announcement": lambda device, request: {
                 "bytes": device.announcement(
-                    raw(request, "peer") if "peer" in request else None, from_changes(request.get("changes", {}))
+                    raw(request, "peer") if "peer" in request else None,
+                    from_changes(request.get("changes", {})),
+                    from_changes(request.get("signed_changes", {})),
+                    fresh_session_key=request.get("fresh_session_key", False),
                 ).hex()
             },
             "rejected_session_key": self.rejected_session_key,
@@ -150,6 +154,9 @@ class Server:
                 "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
             }
             return {"ok": True, "result": {}}
+        if command == "owner_admission_requests":
+            owner = self.owners[request["device"]]
+            return {"ok": True, "result": {"count": len(owner.admission_requests(raw(request, "response")))}}
         if command == "new_owner_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
         if command in OWNER_COMMANDS:
@@ -217,6 +224,8 @@ class Server:
             raw(request, "host_key"),
             [bytes.fromhex(message) for message in request.get("messages", [])],
             authorizations=request.get("authorizations", 0),
+            authorization_changes=from_changes(request.get("authorization_changes", {})),
+            to_another_key=request.get("to_another_key", False),
         )
 
     def sign_with(self, public_key: bytes, content: bytes) -> bytes | None:

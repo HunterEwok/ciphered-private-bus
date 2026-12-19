@@ -49,6 +49,12 @@ SIGNED_BY_SENDER = "signed_by_sender"
 # The keys of a bootstrapping exchange derived without the code secret, which only the tag of the
 # new device's announcement then binds (format.md, Sections 8.2 and 10.2).
 TAG_ONLY_KEYS = "tag_only_keys"
+# What a test asks of the host responses a captured host makes (format.md, Section 11.4): the key
+# derived without the secret exported from the request, the keys of the request before under the
+# reference of this one, the host signature of each admission request broken.
+RESPONSE_NOT_EXPORTED = "response_not_exported"
+RESPONSE_OTHER_REQUEST = "response_other_request"
+ADMISSION_UNSIGNED = "admission_unsigned"
 # What a test asks of copied key evidence about the device's own key, where the keys model has a
 # variant that leaves out a check (format.md, Section 7.3): the second signature broken, the two boot
 # counts apart, the same session public key twice, the second announcement signed by another device.
@@ -237,6 +243,10 @@ class Device:
         # Changes a test makes to the announcements of bootstrapping it signs, by message type:
         # "changes" before the signature, "signed_changes" after it.
         self.message_changes: dict[str, dict[str, Any]] = {}
+        # How it answers the group owner's tool: empty for the format, else one of the variants above.
+        self.response_variant = ""
+        # The receiving context and `enc` of the request it answered last.
+        self.last_request: tuple[Any, bytes] | None = None
         # The group states it hosted before the one it hosts, by number.
         self.hosted: dict[int, HostState] = {}
         # Every message of the group owner it took, as the reader of the format reads it.
@@ -990,9 +1000,16 @@ class Device:
 
     def host_response(self, receiver: Any, enc: bytes, from_address: bytes, authorized: bool) -> None:
         lengths = self.wire.lengths
-        secret = receiver.export(HOST_RESPONSE_LABEL, lengths["Nr"])
+        variant = self.response_variant
+        keyed_by = (receiver, enc)
+        if variant == RESPONSE_OTHER_REQUEST and self.last_request is not None:
+            keyed_by = self.last_request
+        self.last_request = (receiver, enc)
+        secret = keyed_by[0].export(HOST_RESPONSE_LABEL, lengths["Nr"])
+        if variant == RESPONSE_NOT_EXPORTED:
+            secret = bytes(lengths["Nr"])
         response_nonce = self.random.take("response nonce", lengths["Nr"])
-        prk = self.wire.suite.hkdf_extract(enc + response_nonce, secret)
+        prk = self.wire.suite.hkdf_extract(keyed_by[1] + response_nonce, secret)
         key = self.wire.suite.expand_with_label(prk, RESPONSE_KEY, b"", lengths["Nk"])
         nonce = self.wire.suite.expand_with_label(prk, RESPONSE_NONCE, b"", lengths["Nn"])
         requests = (
@@ -1000,7 +1017,9 @@ class Device:
             if authorized and self.is_host
             else []
         )
-        if authorized:
+        if variant == ADMISSION_UNSIGNED:
+            requests = [merge(request, {"host_signature": FLIP}) for request in requests]
+        if authorized and not variant:
             self.admission_requests = []
         content = self.wire.write("HostResponseContent", {"admission_requests": requests})
         placeholder = bytes(len(content) + lengths["Nt"])
@@ -1047,10 +1066,19 @@ class Device:
 
     # What the test asks for beyond the honest steps.
 
-    def announcement(self, device: bytes | None, changes: dict[str, Any]) -> bytes:
+    def announcement(
+        self,
+        device: bytes | None,
+        changes: dict[str, Any],
+        signed_changes: dict[str, Any] | None = None,
+        *,
+        fresh_session_key: bool = False,
+    ) -> bytes:
         """A session announcement of its current session with `changes`, signed with its device key,
         and with its line around it as `with_line` says; addressed to the session of `device` it
-        took (Section 7.2) when `device` is given, with a new encapsulation to it."""
+        took (Section 7.2) when `device` is given, with a new encapsulation to it. With
+        `fresh_session_key` it names a new session public key it keeps nothing of, and
+        `signed_changes` are made after the signature."""
         session = self.require_session()
         group = self.require_group()
         value: dict[str, Any] = {
@@ -1072,7 +1100,13 @@ class Device:
             }
             value = {**value, **addressed, "device_signature": b""}
             type_name = "AddressedSessionAnnouncement"
-        return self.with_line(self.wire.signed(type_name, merge(value, changes), self.private_key, group))
+        if fresh_session_key:
+            kem = self.wire.suite.kem
+            value["session_key"] = kem.key_pair(self.random.take("session key pair", kem.seed_length))[1]
+        data = self.wire.signed(type_name, merge(value, changes), self.private_key, group)
+        if signed_changes:
+            data = self.wire.write(type_name, merge(self.wire.read(type_name, data), signed_changes))
+        return self.with_line(data)
 
     def evidence(self, variant: str = "", signer: bytes | None = None) -> bytes:
         """Copied key evidence about its own key (Section 7.3): an announcement of its current session

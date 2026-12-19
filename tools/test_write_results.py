@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Tests of tools/write_results.py."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import write_results
+
+TEST_OUTPUT = """\
+     Running tests/start.rs (target/debug/deps/start-0123)
+
+running 3 tests
+test passes ... ok
+test stops_early ... FAILED
+test checks_and_fails ... FAILED
+
+failures:
+
+---- stops_early stdout ----
+Error: cpb_core_poll_event: the library broke a rule of the interface
+seed 7
+
+---- checks_and_fails stdout ----
+Error: expected one thing
+
+failures:
+    stops_early
+    checks_and_fails
+
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out
+"""
+
+FAILED_CHECK = {
+    "test": "tests/conformance/tests/start.rs::checks_and_fails",
+    "requirements": ["F-036"],
+    "section": "api.md 3.1",
+    "expected": "a | b",
+    "observed": "c\nd",
+    "seed": 7,
+    "outcome": "failed",
+}
+
+
+class TestOutputTest(unittest.TestCase):
+    def test_statuses_and_reports_are_read(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        self.assertEqual(run.statuses["tests/start.rs::passes"], "ok")
+        self.assertEqual(run.statuses["tests/start.rs::stops_early"], "FAILED")
+        self.assertIn("broke a rule", run.reports["tests/start.rs::stops_early"])
+        self.assertEqual(run.reports["tests/start.rs::checks_and_fails"], "Error: expected one thing")
+
+    def test_only_failures_without_a_failed_check_are_listed_apart(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        rows = write_results.unreported_failures(run, [FAILED_CHECK])
+        self.assertEqual([row[0] for row in rows], ["tests/start.rs::stops_early"])
+
+
+class FileTest(unittest.TestCase):
+    def test_cells_keep_the_table_whole(self) -> None:
+        self.assertEqual(write_results.cell("a | b\nc"), "a \\| b<br>c")
+
+    def test_file_lists_failures_and_requirements_outside(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "results.jsonl"
+            log.write_text(json.dumps(FAILED_CHECK) + "\n", encoding="utf-8")
+            output = Path(folder) / "test-output.txt"
+            output.write_text(TEST_OUTPUT, encoding="utf-8")
+            target = Path(folder) / "results.md"
+            arguments = [
+                "--commit",
+                "0" * write_results.COMMIT_NAME_DIGITS,
+                "--output",
+                str(target),
+                "--results-log",
+                str(log),
+                "--test-output",
+                str(output),
+            ]
+            self.assertEqual(write_results.main(arguments), 0)
+            text = target.read_text(encoding="utf-8")
+        self.assertIn("| tests/conformance/tests/start.rs::checks_and_fails | F-036 |", text)
+        self.assertIn("tests/start.rs::stops_early", text)
+        self.assertIn("| F-023 |", text)
+
+    def test_failed_build_says_so_and_nothing_else(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "results.md"
+            arguments = ["--commit", "abc", "--output", str(target), "--build-failure", "exit status 101"]
+            self.assertEqual(write_results.main(arguments), 0)
+            text = target.read_text(encoding="utf-8")
+        self.assertIn("exit status 101", text)
+        self.assertNotIn("## Failures", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

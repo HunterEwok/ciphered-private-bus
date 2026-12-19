@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Writes the results file of one run of the conformance suite against one library.
+
+The file says, for each check, the test, the requirement and the section of the text, what the
+text expects and what the library did at the interface (a status, an event, a message), and the
+seed that repeats the run. It never shows the source of a test: whoever reads it learns what the
+library did, not how the test looks.
+
+    python3 tools/write_results.py --commit COMMIT --output FILE.md
+        [--build-info build-info.txt] [--build-failure TEXT] [--missing-functions FILE]
+        [--results-log results.jsonl] [--test-output test-output.txt]
+
+  --build-info         the file tools/build_core_library.sh wrote beside the library
+  --build-failure      what tools/build_core_library.sh said when the build failed
+  --missing-functions  the functions of include/cpb.h the library does not export, one a line
+  --results-log        the lines the tests appended to the file named by CPB_RESULTS_LOG
+  --test-output        what `cargo test` printed, for the tests that ended without a result line
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import tomllib
+from collections import Counter
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIREMENTS = ROOT / "tests" / "requirements.toml"
+COMMIT_NAME_DIGITS = 40
+
+OUTCOME_PASSED = "passed"
+OUTCOME_FAILED = "failed"
+OUTCOME_DEVIATION = "deviation"
+# The parties whose requirements the library must keep (tests/requirements.toml, `party`).
+LIBRARY_PARTIES = frozenset({"core", "implementation"})
+# How much of what a test printed goes into the file, at most, in characters.
+REPORT_LIMIT = 4000
+
+TEST_LINE = re.compile(r"^test (?P<name>\S+) \.\.\. (?P<status>ok|FAILED|ignored)")
+RUNNING_LINE = re.compile(r"^\s+Running (?P<target>\S+)")
+FAILURE_HEADER = re.compile(r"^---- (?P<name>\S+) stdout ----$")
+FAILURE_END = re.compile(r"^(failures:|successes:)$")
+
+
+@dataclass
+class TestRun:
+    """What `cargo test` printed: each test with its status, and what each failed test reported."""
+
+    statuses: dict[str, str] = field(default_factory=dict)
+    reports: dict[str, str] = field(default_factory=dict)
+
+
+def parse_test_output(text: str) -> TestRun:
+    """The tests of each test program, named `<program>::<test>`, with their status and reports."""
+    run = TestRun()
+    program = ""
+    failing: str | None = None
+    report: list[str] = []
+    for line in text.splitlines():
+        running = RUNNING_LINE.match(line)
+        if running:
+            program = running.group("target")
+            continue
+        header = FAILURE_HEADER.match(line)
+        if header:
+            if failing:
+                run.reports[failing] = "\n".join(report).strip()
+            failing, report = f"{program}::{header.group('name')}", []
+            continue
+        if failing and FAILURE_END.match(line):
+            run.reports[failing] = "\n".join(report).strip()
+            failing = None
+            continue
+        if failing:
+            report.append(line)
+            continue
+        test = TEST_LINE.match(line)
+        if test:
+            run.statuses[f"{program}::{test.group('name')}"] = test.group("status")
+    if failing:
+        run.reports[failing] = "\n".join(report).strip()
+    return run
+
+
+def read_results(path: Path | None) -> list[dict[str, object]]:
+    if path is None or not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def cell(text: object) -> str:
+    """Text for one cell of a Markdown table."""
+    return str(text).replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")
+
+
+def table(header: list[str], rows: list[list[object]]) -> list[str]:
+    if not rows:
+        return ["None.", ""]
+    lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+    lines.extend("| " + " | ".join(cell(value) for value in row) + " |" for row in rows)
+    return [*lines, ""]
+
+
+def short_test_name(test: str) -> str:
+    """The name of a test within its program: what follows the last `::`."""
+    return test.rsplit("::", 1)[-1]
+
+
+def check_rows(results: list[dict[str, object]], outcome: str) -> list[list[object]]:
+    return [
+        [
+            result["test"],
+            ", ".join(map(str, result["requirements"])) or "-",  # type: ignore[call-overload]
+            result["section"],
+            result["expected"],
+            result["observed"],
+            result["seed"],
+        ]
+        for result in results
+        if result["outcome"] == outcome
+    ]
+
+
+def outside_rows() -> list[list[object]]:
+    """Requirements on the library that no test can check through the interface, and why."""
+    rows = []
+    with REQUIREMENTS.open("rb") as handle:
+        requirements = tomllib.load(handle)
+    for kind_rows in requirements.values():
+        for row in kind_rows:
+            party = row.get("party", "core")
+            if row.get("outside") and party in LIBRARY_PARTIES:
+                place = f"{row.get('document', 'format')} {row.get('section', row.get('state', ''))}"
+                rows.append([row["id"], place, row["outside"]])
+    return rows
+
+
+def summary(statuses: dict[str, str], results: list[dict[str, object]]) -> list[str]:
+    tests = Counter(statuses.values())
+    checks = Counter(str(result["outcome"]) for result in results)
+    test_line = f"- Tests: {len(statuses)}: {tests['ok']} passed, {tests['FAILED']} failed, {tests['ignored']} not run."
+    check_line = (
+        f"- Checks: {len(results)}: {checks[OUTCOME_PASSED]} passed, {checks[OUTCOME_FAILED]} failed, "
+        f"{checks[OUTCOME_DEVIATION]} deviations from a SHOULD."
+    )
+    return [test_line, check_line, ""]
+
+
+def unreported_failures(run: TestRun, results: list[dict[str, object]]) -> list[list[object]]:
+    """Failed tests that wrote no failed check: they stopped before one, for example on a call
+    that broke a rule of the interface."""
+    reported = {short_test_name(str(result["test"])) for result in results if result["outcome"] == OUTCOME_FAILED}
+    rows = []
+    for test, status in sorted(run.statuses.items()):
+        if status == "FAILED" and short_test_name(test) not in reported:
+            report = run.reports.get(test, "")
+            rows.append([test, report[:REPORT_LIMIT] or "-"])
+    return rows
+
+
+def write(arguments: argparse.Namespace) -> str:
+    lines = [f"# Conformance Results: Commit {arguments.commit}", ""]
+    if arguments.build_info and arguments.build_info.exists():
+        lines += ["## Library", "", "```text", arguments.build_info.read_text(encoding="utf-8").strip(), "```", ""]
+    if arguments.build_failure:
+        lines += ["## Library", "", "The library was not built, so no test ran:", "", "```text"]
+        lines += [arguments.build_failure.strip(), "```", ""]
+        return "\n".join(lines)
+    missing = []
+    if arguments.missing_functions and arguments.missing_functions.exists():
+        missing = arguments.missing_functions.read_text(encoding="utf-8").split()
+    if missing:
+        lines += ["## Functions the Library Does Not Export", ""]
+        lines += [f"- `{name}`" for name in missing]
+        lines += ["", "Without them the tests cannot be linked, so no test ran.", ""]
+        return "\n".join(lines)
+    results = read_results(arguments.results_log)
+    run = parse_test_output(arguments.test_output.read_text(encoding="utf-8")) if arguments.test_output else TestRun()
+    check_header = ["Test", "Requirements", "Section", "Expected", "Observed", "Seed"]
+    lines += ["## Summary", "", *summary(run.statuses, results)]
+    lines += ["## Failures", "", *table(check_header, check_rows(results, OUTCOME_FAILED))]
+    lines += ["## Tests That Stopped without a Result", ""]
+    lines += table(["Test", "What it reported"], unreported_failures(run, results))
+    lines += ["## Deviations from a SHOULD", "", *table(check_header, check_rows(results, OUTCOME_DEVIATION))]
+    lines += ["## Passed Checks", "", *table(check_header, check_rows(results, OUTCOME_PASSED))]
+    lines += ["## Not Checked through the Interface", ""]
+    lines += table(["Requirement", "Place", "Why"], outside_rows())
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--build-info", type=Path)
+    parser.add_argument("--build-failure")
+    parser.add_argument("--missing-functions", type=Path)
+    parser.add_argument("--results-log", type=Path)
+    parser.add_argument("--test-output", type=Path)
+    arguments = parser.parse_args(argv)
+    arguments.output.parent.mkdir(parents=True, exist_ok=True)
+    arguments.output.write_text(write(arguments), encoding="utf-8")
+    print(f"wrote {arguments.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

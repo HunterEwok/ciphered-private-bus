@@ -3,8 +3,9 @@
 
 # Checks that every requirement of the message format and the interface has its row in
 # tests/requirements.toml and a test that checks it, that the message vectors are what
-# tools/make_vectors.py writes, and that no change touches both the implementation (crates/) and its
-# conformance suite (tests/, tools/, vectors/).
+# tools/make_vectors.py writes, that the simulator and the tests of the bus build and run on the
+# stub library, and that no change touches both the implementation (crates/) and its conformance
+# suite (tests/, tools/, vectors/).
 
 name: conformance
 
@@ -42,7 +43,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test the second reader of the message format and the vectors
+      - name: Test the tools of the suite, the second reader of the message format among them
         run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Check that the vectors are what the generator writes, byte for byte
         run: python3 tools/make_vectors.py --check
@@ -55,6 +56,36 @@ jobs:
         run: |
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --check-metaschema vectors/schema.json
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile vectors/schema.json vectors/format/*.json
+
+  simulator:
+    name: simulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CPB_LIBRARY_DIR: ${{ github.workspace }}/stub-library
+    defaults:
+      run:
+        working-directory: tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Check that the declarations, the layout check and the stub are what the generator writes
+        run: python3 ../tools/make_ffi.py --check
+      - name: Build the stub library
+        run: sh ../tools/build_stub.sh "$CPB_LIBRARY_DIR"
+      - name: Formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Documentation
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+      - name: Build every test; run those that any library of the header passes
+        run: cargo test --workspace --locked
 
   change-scope:
     name: change scope

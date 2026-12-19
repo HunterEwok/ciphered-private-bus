@@ -1,0 +1,637 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! One device: a core of the library under test, the memory the application gives it, and the
+//! records it keeps. Every call goes through `include/cpb.h`.
+
+use cpb_sys::{
+    CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits, cpb_core_state,
+    cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_signature_request, cpb_status, cpb_store,
+    cpb_store_operation, cpb_transmit,
+};
+
+use crate::interface::{
+    Destination, Event, LogRecord, Parts, SignatureRequest, Transmit, Violation, copy_bytes, key_reference_bytes,
+    transport_address,
+};
+use crate::memory::Memory;
+use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
+
+/// Limits the simulator gives a core unless a test chooses others (api.md 10).
+pub const DEFAULT_MAX_PEERS: u32 = 16;
+/// Open transfers, sent and received together.
+pub const DEFAULT_MAX_OPEN_TRANSFERS: u32 = 16;
+/// Outgoing data packets before `CPB_STATUS_BLOCKED`.
+pub const DEFAULT_MAX_QUEUED_PACKETS: u32 = 8;
+/// Packet numbers remembered per received transfer.
+pub const DEFAULT_RECEIVE_WINDOW: u32 = 64;
+/// Group members a host can hold.
+pub const DEFAULT_MAX_HOSTED_MEMBERS: u32 = 64;
+/// Earlier epochs a host serves.
+pub const DEFAULT_MAX_HOSTED_EPOCHS: u32 = 4;
+/// Admission requests a host holds.
+pub const DEFAULT_MAX_ADMISSION_REQUESTS: u32 = 8;
+/// Bootstrapping codes open at once.
+pub const DEFAULT_MAX_BOOTSTRAPPING_CODES: u32 = 4;
+/// Copied keys held.
+pub const DEFAULT_MAX_COPIED_KEYS: u32 = 4;
+/// The longest part of a message or record lent at once: small, so that parts are exercised.
+pub const DEFAULT_MAX_MESSAGE_PART: u32 = 512;
+/// Outputs waiting to be polled.
+pub const DEFAULT_MAX_QUEUED_OUTPUTS: u32 = 256;
+/// Log records waiting to be polled.
+pub const DEFAULT_MAX_LOG_RECORDS: u32 = 256;
+/// Addresses remembered per device.
+pub const DEFAULT_MAX_ADDRESSES_PER_PEER: u32 = 2;
+/// Data packets accepted in a transfer of a protocol without its own limit.
+pub const DEFAULT_RECEIVE_LIMIT: u32 = 64;
+
+/// How a core is made.
+#[derive(Clone, Debug)]
+pub struct DeviceConfig {
+    /// The cipher suites the device supports.
+    pub cipher_suites: Vec<cpb_cipher_suite>,
+    /// Its limits.
+    pub limits: cpb_core_limits,
+    /// Where its device key is.
+    pub device_key_location: cpb_key_location,
+    /// Data packets accepted in a transfer of a protocol without its own limit.
+    pub default_receive_limit: u32,
+}
+
+impl DeviceConfig {
+    /// A device of one cipher suite with the default limits and its key in the library.
+    #[must_use]
+    pub fn new(cipher_suite: cpb_cipher_suite) -> Self {
+        Self {
+            cipher_suites: vec![cipher_suite],
+            limits: cpb_core_limits {
+                max_peers: DEFAULT_MAX_PEERS,
+                max_open_transfers: DEFAULT_MAX_OPEN_TRANSFERS,
+                max_queued_packets: DEFAULT_MAX_QUEUED_PACKETS,
+                receive_window: DEFAULT_RECEIVE_WINDOW,
+                max_hosted_members: DEFAULT_MAX_HOSTED_MEMBERS,
+                kept_owner_key_updates: CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES,
+                max_hosted_epochs: DEFAULT_MAX_HOSTED_EPOCHS,
+                max_admission_requests: DEFAULT_MAX_ADMISSION_REQUESTS,
+                max_bootstrapping_codes: DEFAULT_MAX_BOOTSTRAPPING_CODES,
+                max_copied_keys: DEFAULT_MAX_COPIED_KEYS,
+                max_message_part: DEFAULT_MAX_MESSAGE_PART,
+                max_queued_outputs: DEFAULT_MAX_QUEUED_OUTPUTS,
+                max_log_records: DEFAULT_MAX_LOG_RECORDS,
+                max_addresses_per_peer: DEFAULT_MAX_ADDRESSES_PER_PEER,
+            },
+            device_key_location: cpb_key_location::CPB_KEY_IN_LIBRARY,
+            default_receive_limit: DEFAULT_RECEIVE_LIMIT,
+        }
+    }
+
+    fn as_interface(&self) -> cpb_core_config {
+        cpb_core_config {
+            struct_size: struct_size::<cpb_core_config>(),
+            cipher_suites: self.cipher_suites.as_ptr(),
+            cipher_suite_count: u32::try_from(self.cipher_suites.len()).unwrap_or(u32::MAX),
+            limits: self.limits,
+            device_key_location: self.device_key_location,
+            default_receive_limit: self.default_receive_limit,
+        }
+    }
+}
+
+/// `sizeof` a structure, as its `struct_size` field takes it (api.md 2.3).
+#[must_use]
+pub fn struct_size<T>() -> u32 {
+    u32::try_from(size_of::<T>()).unwrap_or(u32::MAX)
+}
+
+/// A request to store or delete a record, as the core gave it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreRequest {
+    /// The number to confirm it with.
+    pub store_id: u32,
+    /// The record it names.
+    pub name: RecordName,
+    /// Write or delete.
+    pub operation: Operation,
+}
+
+/// Everything the core gave in one round of polls, in the order of api.md 3.2.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Outputs {
+    /// Records to store or delete.
+    pub stores: Vec<StoreRequest>,
+    /// Messages to send.
+    pub transmits: Vec<Transmit>,
+    /// Events.
+    pub events: Vec<Event>,
+    /// Signatures asked of a key held outside the library.
+    pub signature_requests: Vec<SignatureRequest>,
+    /// Log records.
+    pub logs: Vec<LogRecord>,
+    /// The next time the core needs to be told the time, if any.
+    pub deadline: Option<u64>,
+}
+
+impl Outputs {
+    fn append(&mut self, mut other: Self) {
+        self.stores.append(&mut other.stores);
+        self.transmits.append(&mut other.transmits);
+        self.events.append(&mut other.events);
+        self.signature_requests.append(&mut other.signature_requests);
+        self.logs.append(&mut other.logs);
+        self.deadline = other.deadline;
+    }
+
+    /// Whether the round gave nothing but a deadline.
+    #[must_use]
+    pub fn is_quiet(&self) -> bool {
+        self.stores.is_empty()
+            && self.transmits.is_empty()
+            && self.events.is_empty()
+            && self.signature_requests.is_empty()
+            && self.logs.is_empty()
+    }
+}
+
+/// A core and its memory, while the device has power.
+#[derive(Debug)]
+struct Powered {
+    memory: Memory,
+    core: *mut cpb_core,
+    transmit_parts: Parts,
+    store_parts: Parts,
+}
+
+/// One device of the simulation.
+#[derive(Debug)]
+pub struct Device {
+    /// Its name in the trace.
+    pub name: String,
+    /// The transport address its messages come from.
+    pub address: Vec<u8>,
+    /// How its core is made.
+    pub config: DeviceConfig,
+    /// Its nonvolatile memory.
+    pub store: RecordStore,
+    /// Rules of the interface its library broke.
+    pub violations: Vec<Violation>,
+    powered: Option<Powered>,
+}
+
+/// The status of a call, and the function, for messages that name the cause.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Call {
+    /// The function called.
+    pub function: &'static str,
+    /// What it returned.
+    pub status: cpb_status,
+}
+
+impl Call {
+    /// Whether it returned `CPB_STATUS_OK`.
+    #[must_use]
+    pub fn is_ok(self) -> bool {
+        self.status == cpb_status::CPB_STATUS_OK
+    }
+}
+
+fn call(function: &'static str, status: cpb_status) -> Call {
+    Call { function, status }
+}
+
+impl Device {
+    /// A device without power and without records: a new device.
+    #[must_use]
+    pub fn new(name: &str, address: &[u8], config: DeviceConfig) -> Self {
+        Self {
+            name: name.to_owned(),
+            address: address.to_vec(),
+            config,
+            store: RecordStore::new(),
+            violations: Vec::new(),
+            powered: None,
+        }
+    }
+
+    /// Whether the device has power and a core.
+    #[must_use]
+    pub fn is_powered(&self) -> bool {
+        self.powered.is_some()
+    }
+
+    /// The core, for a call this type does not wrap.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn core(&mut self) -> Result<*mut cpb_core, String> {
+        self.powered.as_ref().map(|powered| powered.core).ok_or_else(|| format!("{} has no power", self.name))
+    }
+
+    /// Asks the size, gives the memory and makes the core (api.md 3.1, step 1).
+    ///
+    /// # Errors
+    ///
+    /// The device already has power, or the allocator gives no memory.
+    pub fn power_on(&mut self) -> Result<Call, String> {
+        if self.powered.is_some() {
+            return Err(format!("{} already has power", self.name));
+        }
+        let config = self.config.as_interface();
+        let mut size = 0usize;
+        // SAFETY: both pointers are valid for the call; the library copies what it keeps.
+        let status = unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) };
+        if status != cpb_status::CPB_STATUS_OK {
+            return Ok(call("cpb_core_memory_size", status));
+        }
+        let mut memory = Memory::new(size).ok_or_else(|| format!("no memory of {size} bytes for {}", self.name))?;
+        let mut core: *mut cpb_core = std::ptr::null_mut();
+        // SAFETY: the memory is `size` bytes aligned to CPB_MEMORY_ALIGNMENT and outlives the core.
+        let status =
+            unsafe { cpb_sys::cpb_core_init(&raw mut core, memory.as_mut_ptr(), memory.size(), &raw const config) };
+        if status == cpb_status::CPB_STATUS_OK {
+            self.powered =
+                Some(Powered { memory, core, transmit_parts: Parts::default(), store_parts: Parts::default() });
+        }
+        Ok(call("cpb_core_init", status))
+    }
+
+    /// Gives back every record the device holds, each in parts of `part_size` bytes (api.md 3.1,
+    /// step 3); stops at the first call that does not return `CPB_STATUS_OK`.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn load_records(&mut self, part_size: usize) -> Result<Call, String> {
+        let core = self.core()?;
+        let records: Vec<(RecordName, Record)> =
+            self.store.records().map(|(name, record)| (*name, record.clone())).collect();
+        for (name, record) in records {
+            let whole = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
+            let mut offset = 0usize;
+            loop {
+                let end = offset.saturating_add(part_size.max(1)).min(record.bytes.len());
+                let part = record.bytes.get(offset..end).unwrap_or_default();
+                // SAFETY: the core is live; the part is valid for the call.
+                let status = unsafe {
+                    cpb_sys::cpb_core_load_record(
+                        core,
+                        cpb_sys::cpb_record_kind(name.kind),
+                        name.index,
+                        whole,
+                        u64::try_from(offset).unwrap_or(u64::MAX),
+                        part.as_ptr(),
+                        part.len(),
+                    )
+                };
+                if status != cpb_status::CPB_STATUS_OK {
+                    return Ok(call("cpb_core_load_record", status));
+                }
+                offset = end;
+                if offset >= record.bytes.len() {
+                    break;
+                }
+            }
+        }
+        Ok(call("cpb_core_load_record", cpb_status::CPB_STATUS_OK))
+    }
+
+    /// Gives random bytes of the platform (api.md 2.5).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<Call, String> {
+        let core = self.core()?;
+        // SAFETY: the core is live; the bytes are valid for the call.
+        Ok(call("cpb_core_add_entropy", unsafe { cpb_sys::cpb_core_add_entropy(core, bytes.as_ptr(), bytes.len()) }))
+    }
+
+    /// Makes the device key in the library (api.md 3.1, step 3).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn generate_device_key(&mut self, cipher_suite: cpb_cipher_suite) -> Result<Call, String> {
+        let core = self.core()?;
+        // SAFETY: the core is live.
+        Ok(call("cpb_core_generate_device_key", unsafe { cpb_sys::cpb_core_generate_device_key(core, cipher_suite) }))
+    }
+
+    /// Starts the session (api.md 3.1, step 4).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn start_session(&mut self, now: u64) -> Result<Call, String> {
+        let core = self.core()?;
+        // SAFETY: the core is live.
+        Ok(call("cpb_core_start_session", unsafe { cpb_sys::cpb_core_start_session(core, now) }))
+    }
+
+    /// Gives a message from the transport, in parts of `part_size` bytes (api.md 4.1); returns the
+    /// status of the last part given.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or the address does not fit its array.
+    pub fn receive(&mut self, now: u64, from: &[u8], message: &[u8], part_size: usize) -> Result<Call, String> {
+        let core = self.core()?;
+        let address = transport_address(from).ok_or_else(|| format!("address of {} bytes", from.len()))?;
+        let whole = u64::try_from(message.len()).unwrap_or(u64::MAX);
+        let mut offset = 0usize;
+        loop {
+            let end = offset.saturating_add(part_size.max(1)).min(message.len());
+            let part = message.get(offset..end).unwrap_or_default();
+            // SAFETY: the core is live; the address and the part are valid for the call.
+            let status = unsafe {
+                cpb_sys::cpb_core_receive(
+                    core,
+                    now,
+                    &raw const address,
+                    whole,
+                    u64::try_from(offset).unwrap_or(u64::MAX),
+                    part.as_ptr(),
+                    part.len(),
+                )
+            };
+            offset = end;
+            if status != cpb_status::CPB_STATUS_OK || offset >= message.len() {
+                return Ok(call("cpb_core_receive", status));
+            }
+        }
+    }
+
+    /// Tells the core the time, when its deadline has come (api.md 4.2).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn handle_timeout(&mut self, now: u64) -> Result<Call, String> {
+        let core = self.core()?;
+        // SAFETY: the core is live.
+        Ok(call("cpb_core_handle_timeout", unsafe { cpb_sys::cpb_core_handle_timeout(core, now) }))
+    }
+
+    /// Confirms a store request: `Ok` once written, or `CPB_STATUS_STORAGE_FAILED` with the code of
+    /// the platform (api.md 5.2).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn confirm_store(&mut self, store_id: u32, written: bool, underlying_code: i32) -> Result<Call, String> {
+        let core = self.core()?;
+        let result = if written { cpb_status::CPB_STATUS_OK } else { cpb_status::CPB_STATUS_STORAGE_FAILED };
+        // SAFETY: the core is live.
+        Ok(call("cpb_core_confirm_store", unsafe {
+            cpb_sys::cpb_core_confirm_store(core, store_id, result, underlying_code)
+        }))
+    }
+
+    /// Calls every poll function, in the order of api.md 3.2, until each gives
+    /// `CPB_STATUS_EMPTY`. Store requests also go to the record store, as pending.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or a poll function returned something other than `CPB_STATUS_OK`
+    /// or `CPB_STATUS_EMPTY`.
+    pub fn poll(&mut self) -> Result<Outputs, String> {
+        let mut outputs = Outputs::default();
+        loop {
+            let round = self.poll_round()?;
+            let quiet = round.is_quiet();
+            outputs.append(round);
+            if quiet {
+                return Ok(outputs);
+            }
+        }
+    }
+
+    fn poll_round(&mut self) -> Result<Outputs, String> {
+        let mut outputs = Outputs::default();
+        while let Some(store) = self.poll_store()? {
+            self.store.request(Pending {
+                store_id: store.store_id,
+                name: store.name,
+                operation: store.operation.clone(),
+            });
+            outputs.stores.push(store);
+        }
+        while let Some(transmit) = self.poll_transmit()? {
+            outputs.transmits.push(transmit);
+        }
+        while let Some(event) =
+            self.poll_one("cpb_core_poll_event", cpb_sys::cpb_core_poll_event, |event: &cpb_event| {
+                // SAFETY: filled by the call that just returned.
+                unsafe { Event::from_interface("cpb_core_poll_event", event) }
+            })?
+        {
+            outputs.events.push(event);
+        }
+        while let Some(request) = self.poll_one(
+            "cpb_core_poll_signature_request",
+            cpb_sys::cpb_core_poll_signature_request,
+            |request: &cpb_signature_request| {
+                // SAFETY: filled by the call that just returned.
+                unsafe { SignatureRequest::from_interface("cpb_core_poll_signature_request", request) }
+            },
+        )? {
+            outputs.signature_requests.push(request);
+        }
+        while let Some(record) =
+            self.poll_one("cpb_core_poll_log", cpb_sys::cpb_core_poll_log, |record: &cpb_log_record| {
+                // SAFETY: filled by the call that just returned.
+                unsafe { LogRecord::from_interface("cpb_core_poll_log", record) }
+            })?
+        {
+            outputs.logs.push(record);
+        }
+        outputs.deadline = self.poll_deadline()?;
+        Ok(outputs)
+    }
+
+    fn unexpected(&self, function: &'static str, status: cpb_status) -> String {
+        format!("{}: {function} returned {status:?}", self.name)
+    }
+
+    fn poll_one<T: Default + StructSize, U>(
+        &mut self,
+        function: &'static str,
+        poll: unsafe extern "C" fn(*mut cpb_core, *mut T) -> cpb_status,
+        copy: impl Fn(&T) -> Result<U, Violation>,
+    ) -> Result<Option<U>, String> {
+        let core = self.core()?;
+        let mut value = T::default();
+        value.set_struct_size();
+        // SAFETY: the core is live and the structure is valid for writing.
+        let status = unsafe { poll(core, &raw mut value) };
+        match status {
+            cpb_status::CPB_STATUS_EMPTY => Ok(None),
+            cpb_status::CPB_STATUS_OK => match copy(&value) {
+                Ok(copied) => Ok(Some(copied)),
+                Err(violation) => {
+                    let message = violation.to_string();
+                    self.violations.push(violation);
+                    Err(message)
+                }
+            },
+            other => Err(self.unexpected(function, other)),
+        }
+    }
+
+    fn poll_store(&mut self) -> Result<Option<StoreRequest>, String> {
+        const FUNCTION: &str = "cpb_core_poll_store";
+        loop {
+            let core = self.core()?;
+            let mut store = cpb_store { struct_size: struct_size::<cpb_store>(), ..Default::default() };
+            // SAFETY: the core is live and the structure is valid for writing.
+            let status = unsafe { cpb_sys::cpb_core_poll_store(core, &raw mut store) };
+            match status {
+                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_OK => {}
+                other => return Err(self.unexpected(FUNCTION, other)),
+            }
+            let name = RecordName { kind: store.record_kind.0, index: store.record_index };
+            if store.operation == cpb_store_operation::CPB_STORE_DELETE {
+                return Ok(Some(StoreRequest { store_id: store.store_id, name, operation: Operation::Delete }));
+            }
+            // SAFETY: lent by the call that just returned.
+            let part = unsafe { copy_bytes(FUNCTION, &store.part) }.map_err(|violation| self.record(violation))?;
+            let powered = self.powered.as_mut().ok_or("no power")?;
+            match powered.store_parts.add(FUNCTION, store.record_length, store.offset, &part) {
+                Ok(Some(bytes)) => {
+                    let record = Record { version: store.record_version, secret: store.secret, bytes };
+                    return Ok(Some(StoreRequest {
+                        store_id: store.store_id,
+                        name,
+                        operation: Operation::Write(record),
+                    }));
+                }
+                Ok(None) => {}
+                Err(violation) => return Err(self.record(violation)),
+            }
+        }
+    }
+
+    fn poll_transmit(&mut self) -> Result<Option<Transmit>, String> {
+        const FUNCTION: &str = "cpb_core_poll_transmit";
+        loop {
+            let core = self.core()?;
+            let mut transmit = cpb_transmit { struct_size: struct_size::<cpb_transmit>(), ..Default::default() };
+            // SAFETY: the core is live and the structure is valid for writing.
+            let status = unsafe { cpb_sys::cpb_core_poll_transmit(core, &raw mut transmit) };
+            match status {
+                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_OK => {}
+                other => return Err(self.unexpected(FUNCTION, other)),
+            }
+            let destination = Destination::from_interface(FUNCTION, &transmit.destination)
+                .map_err(|violation| self.record(violation))?;
+            // SAFETY: lent by the call that just returned.
+            let part = unsafe { copy_bytes(FUNCTION, &transmit.part) }.map_err(|violation| self.record(violation))?;
+            let powered = self.powered.as_mut().ok_or("no power")?;
+            match powered.transmit_parts.add(FUNCTION, transmit.message_length, transmit.offset, &part) {
+                Ok(Some(bytes)) => return Ok(Some(Transmit { destination, bytes })),
+                Ok(None) => {}
+                Err(violation) => return Err(self.record(violation)),
+            }
+        }
+    }
+
+    fn poll_deadline(&mut self) -> Result<Option<u64>, String> {
+        let core = self.core()?;
+        let mut deadline = 0u64;
+        // SAFETY: the core is live.
+        match unsafe { cpb_sys::cpb_core_poll_deadline(core, &raw mut deadline) } {
+            cpb_status::CPB_STATUS_EMPTY => Ok(None),
+            cpb_status::CPB_STATUS_OK => Ok(Some(deadline)),
+            other => Err(self.unexpected("cpb_core_poll_deadline", other)),
+        }
+    }
+
+    fn record(&mut self, violation: Violation) -> String {
+        let message = format!("{}: {violation}", self.name);
+        self.violations.push(violation);
+        message
+    }
+
+    /// The state snapshot (api.md 5.3).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or the call did not return `CPB_STATUS_OK`.
+    pub fn state(&mut self) -> Result<cpb_core_state, String> {
+        let core = self.core()?;
+        let mut state = cpb_core_state { struct_size: struct_size::<cpb_core_state>(), ..Default::default() };
+        // SAFETY: the core is live and the structure is valid for writing.
+        let status = unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) };
+        if status == cpb_status::CPB_STATUS_OK { Ok(state) } else { Err(self.unexpected("cpb_core_get_state", status)) }
+    }
+
+    /// The key reference of the device, from its state snapshot.
+    ///
+    /// # Errors
+    ///
+    /// As `state`, or the reference does not fit its array.
+    pub fn key_reference(&mut self) -> Result<Vec<u8>, String> {
+        let state = self.state()?;
+        key_reference_bytes("cpb_core_get_state", &state.device).map_err(|violation| self.record(violation))
+    }
+
+    /// The device at `position` among those whose sessions the core holds (api.md 5.3).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn peer(&mut self, position: u32) -> Result<(Call, cpb_peer_state), String> {
+        let core = self.core()?;
+        let mut peer = cpb_peer_state { struct_size: struct_size::<cpb_peer_state>(), ..Default::default() };
+        // SAFETY: the core is live and the structure is valid for writing.
+        let status = unsafe { cpb_sys::cpb_core_get_peer(core, position, &raw mut peer) };
+        Ok((call("cpb_core_get_peer", status), peer))
+    }
+
+    /// Wipes the core (api.md 3.4) and checks that its memory holds nothing but a mark: returns
+    /// the call and the number of bytes still not zero.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn wipe(&mut self) -> Result<(Call, usize), String> {
+        let core = self.core()?;
+        // SAFETY: the core is live.
+        let status = unsafe { cpb_sys::cpb_core_wipe(core) };
+        let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.nonzero_bytes());
+        Ok((call("cpb_core_wipe", status), nonzero))
+    }
+
+    /// Takes the power away at this point: the core is gone without a wipe, and each store
+    /// request not confirmed is lost or written whole, as `choose` says (api.md 5.2).
+    pub fn lose_power(&mut self, choose: impl FnMut(&Pending) -> AfterPowerLoss) {
+        self.powered = None;
+        self.store.lose_power(choose);
+    }
+
+    /// Frees the core after a wipe, keeping the records.
+    pub fn power_off(&mut self) {
+        self.powered = None;
+    }
+}
+
+/// A structure whose first field is `struct_size`.
+pub trait StructSize {
+    /// Sets `struct_size` to `sizeof` the structure.
+    fn set_struct_size(&mut self);
+}
+
+macro_rules! struct_size_first {
+    ($($name:ident),*) => {
+        $(impl StructSize for cpb_sys::$name {
+            fn set_struct_size(&mut self) {
+                self.struct_size = struct_size::<Self>();
+            }
+        })*
+    };
+}
+
+struct_size_first!(cpb_event, cpb_signature_request, cpb_log_record, cpb_tool_event, cpb_key_erasure_request);

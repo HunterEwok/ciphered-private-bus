@@ -309,7 +309,7 @@ document = "format"
 section = "15"
 phrase = "At each startup a device MUST read its random seed, mix it with all the random input the application gives, from the device's own random number generator if it has one, and write a new random seed from which the one before cannot be recovered; it MUST NOT make any key or random value before the new random seed is written, as such a generator \"shall verify that the internal state has been updated before the generated output is provided\" ([SP800-90C], Section 4.3.1)."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/start.rs::session_is_announced_only_after_boot_count_is_stored"]
 
 [[keyword]]
 id = "F-037"

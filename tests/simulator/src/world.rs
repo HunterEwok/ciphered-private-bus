@@ -1,0 +1,694 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The simulation: devices, tools, the network, the time and the faults, all chosen from one seed
+//! (api.md 11.3). A test drives it step by step or lets it run; every input and output goes into
+//! the history, from which a failed run is told and repeated.
+
+use std::fmt::Write as _;
+
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite};
+
+use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
+use crate::interface::{Destination, Event, LogRecord, SignatureRequest};
+use crate::network::{Envelope, Network, Participant};
+use crate::random::Random;
+use crate::storage::AfterPowerLoss;
+use crate::tool::{Tool, ToolEvent};
+
+/// The part size of messages and records the simulator gives whole.
+pub const WHOLE: usize = usize::MAX;
+/// A failed write is confirmed with this code of the platform unless a test chooses another.
+pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
+
+/// What happened, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Happening {
+    /// A call into the library and its status.
+    Call(Call),
+    /// An event of a core.
+    Event(Event),
+    /// An event of a tool.
+    ToolEvent(ToolEvent),
+    /// A log record.
+    Log(LogRecord),
+    /// A message put in flight.
+    Sent {
+        /// Its number.
+        id: u64,
+        /// Its length.
+        length: usize,
+    },
+    /// A message given to a participant, and the status of the call.
+    Delivered {
+        /// Its number.
+        id: u64,
+        /// The status `receive` returned.
+        call: Call,
+    },
+    /// A message dropped by the network.
+    Dropped {
+        /// Its number.
+        id: u64,
+    },
+    /// A store request answered: written or failed.
+    Stored {
+        /// The request.
+        store_id: u32,
+        /// Whether the write succeeded.
+        written: bool,
+    },
+    /// A signature request the signer answered or held.
+    SignatureRequest {
+        /// The request.
+        request_id: u32,
+    },
+    /// The power failed.
+    PowerLost,
+}
+
+/// One entry of the history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The time.
+    pub time: u64,
+    /// Who.
+    pub participant: Participant,
+    /// What.
+    pub happening: Happening,
+}
+
+/// How the application answers store requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorePolicy {
+    /// One write in this many fails; 0 for none.
+    pub failure_one_in: u64,
+    /// The code of the platform a failed write is confirmed with.
+    pub underlying_code: i32,
+    /// Whether requests wait for the test to answer them, so that the power can fail between a
+    /// request and its confirmation.
+    pub hold: bool,
+}
+
+impl Default for StorePolicy {
+    fn default() -> Self {
+        Self { failure_one_in: 0, underlying_code: DEFAULT_STORAGE_FAILURE_CODE, hold: false }
+    }
+}
+
+/// What the network does to the messages a run delivers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Faults {
+    /// One message in this many is dropped; 0 for none.
+    pub drop_one_in: u64,
+    /// One message in this many is delivered twice; 0 for none.
+    pub duplicate_one_in: u64,
+    /// Whether messages are delivered in a random order rather than the order sent.
+    pub reorder: bool,
+}
+
+/// How a signer answers a signature request of a key held outside the library (api.md 5.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The signature.
+    Supply(Vec<u8>),
+    /// The signature will not come.
+    Cancel,
+    /// Not now; the request waits.
+    Hold,
+}
+
+/// The key store outside the library.
+pub trait Signer: std::fmt::Debug {
+    /// Answers a request of `participant`.
+    fn answer(&mut self, participant: Participant, request: &SignatureRequest) -> Answer;
+}
+
+/// A signer that holds every request until the test answers it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HoldingSigner;
+
+impl Signer for HoldingSigner {
+    fn answer(&mut self, _participant: Participant, _request: &SignatureRequest) -> Answer {
+        Answer::Hold
+    }
+}
+
+/// How a device starts (api.md 3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Start {
+    /// Whether the platform gives random bytes, and how many.
+    pub entropy: usize,
+    /// For a device without records: make its device key in this suite.
+    pub generate_key: Option<cpb_cipher_suite>,
+    /// The part size in which records are given back.
+    pub record_part: usize,
+}
+
+impl Default for Start {
+    fn default() -> Self {
+        Self { entropy: CPB_MIN_ENTROPY_LENGTH as usize, generate_key: None, record_part: WHOLE }
+    }
+}
+
+/// The simulation.
+#[derive(Debug)]
+pub struct World {
+    /// The seed every choice comes from.
+    pub seed: u64,
+    /// The time, in milliseconds of the simulation's monotonic clock.
+    pub now: u64,
+    /// The devices.
+    pub devices: Vec<Device>,
+    /// The group owner's tools.
+    pub tools: Vec<Tool>,
+    /// The messages in flight.
+    pub network: Network,
+    /// Everything that happened.
+    pub history: Vec<Entry>,
+    /// How store requests are answered.
+    pub store_policy: StorePolicy,
+    /// What the network does in `run`.
+    pub faults: Faults,
+    /// The key store outside the library.
+    pub signer: Box<dyn Signer>,
+    /// Signature requests the signer holds.
+    pub held_signatures: Vec<(Participant, SignatureRequest)>,
+    /// The next deadline of each device, by position.
+    pub deadlines: Vec<Option<u64>>,
+    random: Random,
+}
+
+impl World {
+    /// An empty world for `seed`.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            now: 0,
+            devices: Vec::new(),
+            tools: Vec::new(),
+            network: Network::new(),
+            history: Vec::new(),
+            store_policy: StorePolicy::default(),
+            faults: Faults::default(),
+            signer: Box::new(HoldingSigner),
+            held_signatures: Vec::new(),
+            deadlines: Vec::new(),
+            random: Random::new(seed),
+        }
+    }
+
+    /// The generator of the run, for choices a test makes itself.
+    pub fn random(&mut self) -> &mut Random {
+        &mut self.random
+    }
+
+    fn log(&mut self, participant: Participant, happening: Happening) {
+        self.history.push(Entry { time: self.now, participant, happening });
+    }
+
+    /// Adds a device without power and records; gives its position.
+    pub fn add_device(&mut self, name: &str, config: DeviceConfig) -> usize {
+        let position = self.devices.len();
+        let address = format!("device-{position}");
+        self.devices.push(Device::new(name, address.as_bytes(), config));
+        self.deadlines.push(None);
+        position
+    }
+
+    /// Adds a tool without power and records; gives its position.
+    pub fn add_tool(&mut self, name: &str, cipher_suite: cpb_cipher_suite) -> usize {
+        let position = self.tools.len();
+        let address = format!("tool-{position}");
+        self.tools.push(Tool::new(name, address.as_bytes(), cipher_suite));
+        position
+    }
+
+    fn device(&mut self, position: usize) -> Result<&mut Device, String> {
+        self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))
+    }
+
+    fn tool(&mut self, position: usize) -> Result<&mut Tool, String> {
+        self.tools.get_mut(position).ok_or_else(|| format!("no tool {position}"))
+    }
+
+    fn called(&mut self, participant: Participant, call: Call) -> Call {
+        self.log(participant, Happening::Call(call));
+        call
+    }
+
+    /// Starts a device as api.md 3.1 says: `prepare_device`, then `start_session`. Returns the
+    /// first call that did not return `CPB_STATUS_OK`, or the start of the session.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or already has power, or its outputs broke a rule of the interface.
+    pub fn start_device(&mut self, position: usize, start: Start) -> Result<Call, String> {
+        let call = self.prepare_device(position, start)?;
+        if !call.is_ok() {
+            return Ok(call);
+        }
+        self.start_session(position)
+    }
+
+    /// Steps 1 to 3 of api.md 3.1: memory and init, random bytes, the records it holds, and a device
+    /// key if it holds none and `start` asks for one; then answers its outputs. Returns the first
+    /// call that did not return `CPB_STATUS_OK`, or the last call made.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or already has power, or its outputs broke a rule of the interface.
+    pub fn prepare_device(&mut self, position: usize, start: Start) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let call = self.device(position)?.power_on()?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        if start.entropy > 0 {
+            let bytes = self.random.bytes(start.entropy);
+            let call = self.device(position)?.add_entropy(&bytes)?;
+            if !self.called(participant, call).is_ok() {
+                return Ok(call);
+            }
+        }
+        let empty = self.device(position)?.store.is_empty();
+        let call = self.device(position)?.load_records(start.record_part)?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        if let (true, Some(suite)) = (empty, start.generate_key) {
+            let call = self.device(position)?.generate_device_key(suite)?;
+            self.called(participant, call);
+            self.settle(participant)?;
+            return Ok(call);
+        }
+        Ok(call)
+    }
+
+    /// Step 4 of api.md 3.1: starts the session at the time of the world and answers the outputs.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn start_session(&mut self, position: usize) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let now = self.now;
+        let call = self.device(position)?.start_session(now)?;
+        self.called(participant, call);
+        self.settle(participant)?;
+        Ok(call)
+    }
+
+    /// Starts a tool: memory and init, random bytes and records.
+    ///
+    /// # Errors
+    ///
+    /// The tool does not exist or already has power.
+    pub fn start_tool(&mut self, position: usize) -> Result<Call, String> {
+        let participant = Participant::Tool(position);
+        let call = self.tool(position)?.power_on()?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        let bytes = self.random.bytes(CPB_MIN_ENTROPY_LENGTH as usize);
+        let call = self.tool(position)?.add_entropy(&bytes)?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        let call = self.tool(position)?.load_records()?;
+        self.called(participant, call);
+        self.settle(participant)?;
+        Ok(call)
+    }
+
+    /// Polls a participant until it is quiet and answers what it gave: messages go in flight,
+    /// store requests are answered as `store_policy` says, signature requests go to the signer.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or broke a rule of the interface.
+    pub fn settle(&mut self, participant: Participant) -> Result<(), String> {
+        loop {
+            let stores = match participant {
+                Participant::Device(position) => {
+                    let outputs = self.device(position)?.poll()?;
+                    if let Some(slot) = self.deadlines.get_mut(position) {
+                        *slot = outputs.deadline;
+                    }
+                    self.take_device_outputs(position, outputs)
+                }
+                Participant::Tool(position) => {
+                    let outputs = self.tool(position)?.poll()?;
+                    let address = self.tool(position)?.address.clone();
+                    for transmit in outputs.transmits {
+                        self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
+                    }
+                    for event in outputs.events {
+                        self.log(participant, Happening::ToolEvent(event));
+                    }
+                    for record in outputs.logs {
+                        self.log(participant, Happening::Log(record));
+                    }
+                    for request in outputs.signature_requests {
+                        self.ask_signer(participant, request)?;
+                    }
+                    outputs.stores
+                }
+                Participant::Attacker => return Ok(()),
+            };
+            if stores.is_empty() || self.store_policy.hold {
+                return Ok(());
+            }
+            for store in stores {
+                self.answer_store(participant, &store)?;
+            }
+        }
+    }
+
+    fn take_device_outputs(&mut self, position: usize, outputs: Outputs) -> Vec<StoreRequest> {
+        let participant = Participant::Device(position);
+        let address = self.devices.get(position).map(|device| device.address.clone()).unwrap_or_default();
+        for transmit in outputs.transmits {
+            self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
+        }
+        for event in outputs.events {
+            self.log(participant, Happening::Event(event));
+        }
+        for record in outputs.logs {
+            self.log(participant, Happening::Log(record));
+        }
+        for request in outputs.signature_requests {
+            self.held_signatures.push((participant, request));
+        }
+        outputs.stores
+    }
+
+    fn put_in_flight(&mut self, participant: Participant, address: &[u8], destination: Destination, bytes: Vec<u8>) {
+        let length = bytes.len();
+        let id = self.network.send(participant, address, destination, bytes, self.now);
+        self.log(participant, Happening::Sent { id, length });
+    }
+
+    fn ask_signer(&mut self, participant: Participant, request: SignatureRequest) -> Result<(), String> {
+        self.log(participant, Happening::SignatureRequest { request_id: request.request_id });
+        match self.signer.answer(participant, &request) {
+            Answer::Hold => self.held_signatures.push((participant, request)),
+            Answer::Supply(signature) => self.supply_signature(participant, request.request_id, &signature)?,
+            Answer::Cancel => self.cancel_signature(participant, request.request_id)?,
+        }
+        Ok(())
+    }
+
+    /// Answers a signature request with a signature.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power.
+    pub fn supply_signature(
+        &mut self,
+        participant: Participant,
+        request_id: u32,
+        signature: &[u8],
+    ) -> Result<(), String> {
+        let call = match participant {
+            Participant::Device(position) => {
+                let core = self.device(position)?.core()?;
+                // SAFETY: the core is live; the signature is valid for the call.
+                let status = unsafe {
+                    cpb_sys::cpb_core_supply_signature(core, request_id, signature.as_ptr(), signature.len())
+                };
+                Call { function: "cpb_core_supply_signature", status }
+            }
+            Participant::Tool(position) => {
+                let tool = self.tool(position)?.tool()?;
+                // SAFETY: the tool is live; the signature is valid for the call.
+                let status = unsafe {
+                    cpb_sys::cpb_tool_supply_signature(tool, request_id, signature.as_ptr(), signature.len())
+                };
+                Call { function: "cpb_tool_supply_signature", status }
+            }
+            Participant::Attacker => return Ok(()),
+        };
+        self.called(participant, call);
+        self.settle(participant)
+    }
+
+    /// Answers a signature request with a cancellation.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power.
+    pub fn cancel_signature(&mut self, participant: Participant, request_id: u32) -> Result<(), String> {
+        let call = match participant {
+            Participant::Device(position) => {
+                let core = self.device(position)?.core()?;
+                // SAFETY: the core is live.
+                let status = unsafe { cpb_sys::cpb_core_cancel_signature_request(core, request_id) };
+                Call { function: "cpb_core_cancel_signature_request", status }
+            }
+            Participant::Tool(position) => {
+                let tool = self.tool(position)?.tool()?;
+                // SAFETY: the tool is live.
+                let status = unsafe { cpb_sys::cpb_tool_cancel_signature_request(tool, request_id) };
+                Call { function: "cpb_tool_cancel_signature_request", status }
+            }
+            Participant::Attacker => return Ok(()),
+        };
+        self.called(participant, call);
+        self.settle(participant)
+    }
+
+    /// Answers one store request: written, or failed one time in `failure_one_in`.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power.
+    pub fn answer_store(&mut self, participant: Participant, store: &StoreRequest) -> Result<(), String> {
+        let policy = self.store_policy;
+        let written = policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in);
+        let call = match participant {
+            Participant::Device(position) => {
+                let device = self.device(position)?;
+                if written {
+                    device.store.commit(store.store_id)
+                } else {
+                    device.store.fail(store.store_id)
+                };
+                device.confirm_store(store.store_id, written, policy.underlying_code)?
+            }
+            Participant::Tool(position) => {
+                let tool = self.tool(position)?;
+                if written {
+                    tool.store.commit(store.store_id)
+                } else {
+                    tool.store.fail(store.store_id)
+                };
+                tool.confirm_store(store.store_id, written, policy.underlying_code)?
+            }
+            Participant::Attacker => return Ok(()),
+        };
+        self.log(participant, Happening::Stored { store_id: store.store_id, written });
+        self.called(participant, call);
+        Ok(())
+    }
+
+    /// Answers every store request a device holds unconfirmed, as `store_policy` says but without
+    /// holding, then answers what follows.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn answer_held_stores(&mut self, position: usize) -> Result<(), String> {
+        let participant = Participant::Device(position);
+        let unconfirmed: Vec<StoreRequest> = self
+            .device(position)?
+            .store
+            .pending()
+            .iter()
+            .map(|pending| StoreRequest {
+                store_id: pending.store_id,
+                name: pending.name,
+                operation: pending.operation.clone(),
+            })
+            .collect();
+        for store in &unconfirmed {
+            self.answer_store(participant, store)?;
+        }
+        let holding = self.store_policy.hold;
+        self.store_policy.hold = false;
+        let settled = self.settle(participant);
+        self.store_policy.hold = holding;
+        settled
+    }
+
+    /// The events a participant gave, in order.
+    #[must_use]
+    pub fn events_of(&self, participant: Participant) -> Vec<&Event> {
+        self.history
+            .iter()
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Takes the power away from a device at this point: its core is gone, and each store request
+    /// it has not confirmed is lost or written whole, chosen at random (api.md 5.2).
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist.
+    pub fn lose_power(&mut self, position: usize) -> Result<(), String> {
+        let choices: Vec<AfterPowerLoss> = (0..self.device(position)?.store.pending().len())
+            .map(|_| if self.random.chance(1, 2) { AfterPowerLoss::New } else { AfterPowerLoss::Old })
+            .collect();
+        let mut chosen = choices.into_iter();
+        self.device(position)?.lose_power(|_| chosen.next().unwrap_or(AfterPowerLoss::Old));
+        if let Some(slot) = self.deadlines.get_mut(position) {
+            *slot = None;
+        }
+        self.log(Participant::Device(position), Happening::PowerLost);
+        Ok(())
+    }
+
+    /// The participants a message goes to: every device but the sender for all devices, the
+    /// device with that key reference, or the participant with that address.
+    pub fn recipients(&mut self, envelope: &Envelope) -> Vec<Participant> {
+        match &envelope.destination {
+            Destination::AllDevices => (0..self.devices.len())
+                .map(Participant::Device)
+                .filter(|participant| *participant != envelope.from)
+                .filter(|participant| matches!(participant, Participant::Device(position) if self.devices.get(*position).is_some_and(Device::is_powered)))
+                .collect(),
+            Destination::Device { key_reference, .. } => (0..self.devices.len())
+                .filter(|position| {
+                    self.devices.get_mut(*position).is_some_and(|device| {
+                        device.is_powered() && device.key_reference().is_ok_and(|reference| &reference == key_reference)
+                    })
+                })
+                .map(Participant::Device)
+                .collect(),
+            Destination::Reply { address } => {
+                let devices = self.devices.iter().enumerate().filter(|(_, device)| &device.address == address);
+                let tools = self.tools.iter().enumerate().filter(|(_, tool)| &tool.address == address);
+                devices.map(|(position, _)| Participant::Device(position)).chain(tools.map(|(position, _)| Participant::Tool(position))).collect()
+            }
+        }
+    }
+
+    /// Delivers a message in flight to every recipient and answers their outputs; returns the
+    /// statuses of `receive`.
+    ///
+    /// # Errors
+    ///
+    /// A recipient broke a rule of the interface.
+    pub fn deliver(&mut self, id: u64) -> Result<Vec<Call>, String> {
+        let Some(envelope) = self.network.take(id) else {
+            return Ok(Vec::new());
+        };
+        let recipients = self.recipients(&envelope);
+        let mut calls = Vec::new();
+        for recipient in recipients {
+            calls.push(self.deliver_to(&envelope, recipient)?);
+        }
+        Ok(calls)
+    }
+
+    /// Gives a message to one participant, whoever the sender meant it for: the transport is the
+    /// attacker's (format 12).
+    ///
+    /// # Errors
+    ///
+    /// The participant broke a rule of the interface or has no power.
+    pub fn deliver_to(&mut self, envelope: &Envelope, recipient: Participant) -> Result<Call, String> {
+        let now = self.now;
+        let call = match recipient {
+            Participant::Device(position) => {
+                self.device(position)?.receive(now, &envelope.from_address, &envelope.bytes, WHOLE)?
+            }
+            Participant::Tool(position) => self.tool(position)?.receive(&envelope.from_address, &envelope.bytes)?,
+            Participant::Attacker => return Ok(Call { function: "none", status: cpb_sys::cpb_status::CPB_STATUS_OK }),
+        };
+        self.log(recipient, Happening::Delivered { id: envelope.id, call });
+        self.settle(recipient)?;
+        Ok(call)
+    }
+
+    /// Moves the time to the earliest deadline of a device and tells that device; false if no
+    /// device has one.
+    ///
+    /// # Errors
+    ///
+    /// The device broke a rule of the interface.
+    pub fn advance_to_next_deadline(&mut self) -> Result<bool, String> {
+        let next = self
+            .deadlines
+            .iter()
+            .enumerate()
+            .filter_map(|(position, deadline)| deadline.map(|time| (time, position)))
+            .min();
+        let Some((time, position)) = next else {
+            return Ok(false);
+        };
+        self.now = self.now.max(time);
+        let now = self.now;
+        let call = self.device(position)?.handle_timeout(now)?;
+        self.called(Participant::Device(position), call);
+        self.settle(Participant::Device(position))?;
+        Ok(true)
+    }
+
+    /// One step of a run: deliver, drop or repeat a message in flight as `faults` says, or, with
+    /// nothing in flight, move to the next deadline. False when there is nothing left to do.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface.
+    pub fn step(&mut self) -> Result<bool, String> {
+        if self.network.is_empty() {
+            return self.advance_to_next_deadline();
+        }
+        let length = u64::try_from(self.network.len()).unwrap_or(u64::MAX);
+        let position = if self.faults.reorder { usize::try_from(self.random.below(length)).unwrap_or(0) } else { 0 };
+        let Some(id) = self.network.in_flight().nth(position).map(|envelope| envelope.id) else {
+            return Ok(false);
+        };
+        if self.faults.drop_one_in > 0 && self.random.chance(1, self.faults.drop_one_in) {
+            self.network.take(id);
+            self.log(Participant::Attacker, Happening::Dropped { id });
+            return Ok(true);
+        }
+        if self.faults.duplicate_one_in > 0 && self.random.chance(1, self.faults.duplicate_one_in) {
+            self.network.duplicate(id);
+        }
+        self.deliver(id)?;
+        Ok(true)
+    }
+
+    /// Runs at most `steps` steps, or until nothing is left to do; gives the steps taken.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface.
+    pub fn run(&mut self, steps: usize) -> Result<usize, String> {
+        for taken in 0..steps {
+            if !self.step()? {
+                return Ok(taken);
+            }
+        }
+        Ok(steps)
+    }
+
+    /// The history, one line for each entry, to show where a run went wrong.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let mut text = format!("seed {}\n", self.seed);
+        for entry in &self.history {
+            let _ = writeln!(text, "{:>10} {:?} {:?}", entry.time, entry.participant, entry.happening);
+        }
+        text
+    }
+}

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Configuration of the code scanning workflow (codeql.yml).
+#
+# The scanning leaves out only the unit tests of the Rust crates. They live in their own files,
+# each included as a module only under cfg(test); check_test_layout.py enforces this and reads
+# its file name patterns from here. Test vectors and test keys are fixed values on purpose, and
+# the scanning would report them as hard-coded secrets.
+
+name: ciphered-private-bus
+
+paths-ignore:
+  - crates/**/tests.rs
+  - crates/**/unit_*.rs
+  - crates/**/*_tests.rs

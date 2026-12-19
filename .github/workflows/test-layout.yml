@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks that the unit tests of the Rust crates live in their own files, which code scanning
+# leaves out, and that no code built into the library lives in such a file.
+
+name: test-layout
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-layout-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-layout:
+    name: test-layout
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the test layout checker
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_test_layout.py'
+      - name: Check where the unit tests live
+        run: python3 .github/scripts/check_test_layout.py

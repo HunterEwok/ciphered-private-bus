@@ -1,0 +1,53 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 HunterEwok -->
+# The bus model in Ivy
+
+This model is in development and proves nothing yet.
+
+`bus.ivy` will be a second, independent model of the rules of the bus, written from the text of the
+specification ([goals](../../docs/spec/goals.md), [glossary](../../docs/spec/glossary.md),
+[message format](../../docs/spec/format.md)) in another tool, Ivy [1]. Like the model in
+[`../bus/`](../bus/README.md), it is to prove its properties for any number of devices, sessions and
+transfers by an inductive invariant in first-order logic.
+
+## What it is to check
+
+The goals that bear on the rules of the bus:
+
+- the [axioms](../../docs/spec/goals.md#axioms): a device performs only permitted actions, only
+  group members exchange packets, a device accepts a signature of one above it only if it is
+  current, never rolls back what it has accepted, and accepts a packet only in its current pipe
+  with the sender and at most once;
+- [group integrity](../../docs/spec/goals.md#2-group-integrity): group states the group owner
+  approves, the group state certificate the host issues, and removal of a group member by a new
+  group state;
+- [transfer independence](../../docs/spec/goals.md#3-direct-exchange-and-transfer-independence)
+  and [flow control](../../docs/spec/goals.md#4-flow-control): a transfer ends with a change of the
+  group state or a restart of its sender or receiver, and the receiver accepts no packet beyond the
+  transfer length, its own limit or its threshold;
+- [limiting damage](../../docs/spec/goals.md#8-limiting-damage): sessions and boot counts,
+  evidence of a copied key and key revocation;
+- [suspension](../../docs/spec/goals.md#9-suspension): suspensions the host records under a host
+  number, and no exchange with devices other than the host before the group state certificate;
+- [recovery, owner key update and group closure](../../docs/spec/goals.md#10-recovery-owner-key-update-and-group-closure):
+  the change of the host, epochs and the owner key updates the host keeps, and group closure.
+
+## Tool
+
+| Program | Version | Source |
+| --- | --- | --- |
+| Ivy | 1.8.26 (Python package `ms-ivy`, with Z3 5.5.0) | <https://github.com/microsoft/ivy> |
+
+`ivy_check bus.ivy` reads the skeleton and answers `OK`. That is a check that the file is read,
+not a proof.
+
+## What it does not have yet
+
+`bus.ivy` declares only the types of the bus. It has no relations, no actions, no properties and no
+invariant, and no check in CI. The properties will be named from the goals above.
+
+## References
+
+1. O. Padon, K. L. McMillan, A. Panda, M. Sagiv, S. Shoham. Ivy: safety verification by
+   interactive generalization. Proceedings of the 37th ACM SIGPLAN Conference on Programming
+   Language Design and Implementation (PLDI 2016), pp. 614-630. doi:10.1145/2908080.2908118

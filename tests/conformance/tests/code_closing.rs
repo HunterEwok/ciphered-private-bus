@@ -12,16 +12,15 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
+use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, step_ok};
-use cpb_conformance::observe::{required, supported_suites};
+use cpb_conformance::observe::required;
 use cpb_conformance::runs::run_suite;
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
-    CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_short_code_close_reason,
-    cpb_status,
+    CPB_MIN_PBKDF_ITERATIONS, cpb_code_close_reason, cpb_event_kind, cpb_short_code_close_reason, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -75,16 +74,9 @@ fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_device_closes_its_short_code_window_early() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/code_closing.rs::a_new_device_closes_its_short_code_window_early";
-    let suites: Vec<cpb_cipher_suite> =
-        supported_suites().into_iter().filter(|suite| short_code_digits(*suite) > 0).collect();
+    let suites = short_code_suites();
     if suites.is_empty() {
-        return cpb_conformance::skip(
-            SEED,
-            TEST,
-            "api.md 7.3; format 8.6",
-            "a cipher suite with a short bootstrapping code",
-            "the build of the library supports no cipher suite whose short code has digits",
-        );
+        return skip_without_short_code(SEED, TEST);
     }
     let mut failed = Vec::new();
     for suite in suites {

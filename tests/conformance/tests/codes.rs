@@ -13,7 +13,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::short_code_digits;
+use cpb_conformance::catalog::{short_code_digits, short_code_suites, skip_without_short_code};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group,
     hosted_group_with, new_device, reported, settle_network, step_ok,
@@ -22,7 +22,7 @@ use cpb_conformance::observe::{reported_kind, require_suites, required, sent_kin
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x434F_4445_5321;
@@ -89,9 +89,10 @@ fn allowed_short_code(digits: &str, length: usize) -> bool {
 #[ignore = "needs an implementation of include/cpb.h"]
 fn short_codes_have_the_values_the_text_allows() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/codes.rs::short_codes_have_the_values_the_text_allows";
-    let suites: Vec<cpb_cipher_suite> =
-        supported_suites().into_iter().filter(|suite| short_code_digits(*suite) > 0).collect();
-    require_suites(TEST, &suites)?;
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     let mut failed = Vec::new();
     for suite in suites {
         let mut world = World::new(SEED);

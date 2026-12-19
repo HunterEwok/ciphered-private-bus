@@ -598,7 +598,7 @@ impl World {
             self.log(participant, Happening::Log(record));
         }
         for request in outputs.signature_requests {
-            self.held_signatures.push((participant, request));
+            self.ask_signer(participant, request)?;
         }
         Ok(outputs.stores)
     }
@@ -1198,6 +1198,20 @@ impl World {
             .filter(|entry| entry.participant == participant)
             .filter_map(|entry| match &entry.happening {
                 Happening::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The signature requests a participant made since `mark`, by their numbers, in order.
+    #[must_use]
+    pub fn signature_requests_since(&self, participant: Participant, mark: usize) -> Vec<u32> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match entry.happening {
+                Happening::SignatureRequest { request_id } => Some(request_id),
                 _ => None,
             })
             .collect()

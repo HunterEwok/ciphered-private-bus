@@ -15,14 +15,12 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
+use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step_ok,
 };
-use cpb_conformance::observe::{
-    asks_to_store, reported_kind, require_suites, required, sent_by_device, sent_kinds, supported_suites,
-};
+use cpb_conformance::observe::{asks_to_store, reported_kind, required, sent_by_device, sent_kinds};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::EventDetail;
@@ -44,11 +42,6 @@ const HOST_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_
 const DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT;
 const CONFIRMATION: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION;
 const DEVICE_CONFIRMATION: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION;
-
-/// The suites the library supports that have a short code.
-fn short_code_suites() -> Vec<cpb_cipher_suite> {
-    supported_suites().into_iter().filter(|suite| short_code_digits(*suite) > 0).collect()
-}
 
 /// Takes every message in flight; gives `to` those that `from` sent, in order; gives back what
 /// `from` sent.
@@ -113,7 +106,9 @@ fn other_digits(digits: &str) -> String {
 fn short_code_exchange_goes_step_by_step() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step";
     let suites = short_code_suites();
-    require_suites(TEST, &suites)?;
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     for suite in suites {
         let Exchange { mut world, group, device } = typed_exchange(TEST, suite, None)?;
         let host = group.host.device;
@@ -193,7 +188,9 @@ fn short_code_exchange_goes_step_by_step() -> Result<(), Failure> {
 fn failed_checks_close_a_short_code() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code";
     let suites = short_code_suites();
-    require_suites(TEST, &suites)?;
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     for suite in suites {
         let mut world = World::new(SEED);
         let group = hosted_group(&mut world, TEST, suite)?;
@@ -253,7 +250,9 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
 fn a_forged_confirmation_fails_the_attempt() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt";
     let suites = short_code_suites();
-    require_suites(TEST, &suites)?;
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     for suite in suites {
         let Exchange { mut world, group, device } = typed_exchange(TEST, suite, None)?;
         let host = group.host.device;
@@ -303,7 +302,9 @@ fn a_forged_confirmation_fails_the_attempt() -> Result<(), Failure> {
 fn short_code_messages_out_of_turn_are_discarded() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded";
     let suites = short_code_suites();
-    require_suites(TEST, &suites)?;
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     for suite in suites {
         let Exchange { mut world, group, device } = typed_exchange(TEST, suite, None)?;
         let host = group.host.device;
@@ -384,7 +385,9 @@ fn reported_count(world: &World, device: usize, mark: usize, kind: cpb_event_kin
 fn a_window_takes_no_attempt_after_its_last_failed_one() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one";
     let suites = short_code_suites();
-    require_suites(TEST, &suites)?;
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     for suite in suites {
         let Exchange { mut world, group, device } = typed_exchange(TEST, suite, None)?;
         let host = group.host.device;
@@ -471,7 +474,9 @@ fn a_window_takes_no_attempt_after_its_last_failed_one() -> Result<(), Failure> 
 fn a_short_code_answer_reaches_only_its_addressee() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_only_its_addressee";
     let suites = short_code_suites();
-    require_suites(TEST, &suites)?;
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     for suite in suites {
         let Exchange { mut world, group, device } = typed_exchange(TEST, suite, None)?;
         let host = group.host.device;

@@ -36,6 +36,28 @@ pub fn short_code_digits(suite: cpb_sys::cpb_cipher_suite) -> u32 {
     if status == cpb_status::CPB_STATUS_OK { lengths.short_code_digits } else { 0 }
 }
 
+/// The cipher suites the library supports that have a short bootstrapping code.
+#[must_use]
+pub fn short_code_suites() -> Vec<cpb_sys::cpb_cipher_suite> {
+    crate::observe::supported_suites().into_iter().filter(|suite| short_code_digits(*suite) > 0).collect()
+}
+
+/// Records a test of short bootstrapping codes as skipped, for a build of the library with no
+/// cipher suite that has one (format 4.11 allows a build of suite 0x0006 alone, which has none, 4.2).
+///
+/// # Errors
+///
+/// The result line cannot be written.
+pub fn skip_without_short_code(seed: u64, test: &str) -> Result<(), Failure> {
+    crate::skip(
+        seed,
+        test,
+        "format 4.2, 4.11, 8.6",
+        "a cipher suite with a short bootstrapping code",
+        "the build of the library supports no cipher suite whose short code has digits",
+    )
+}
+
 /// Bootstraps a new device with a short bootstrapping code (format 8.6, api.md 7.3): the device
 /// makes the code, a person types it on the host, then opens the window on the device.
 ///

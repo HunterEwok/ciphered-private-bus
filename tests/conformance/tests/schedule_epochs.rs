@@ -29,7 +29,7 @@ use cpb_conformance::observe::{holds_record, required, sent_by_device};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
 };
-use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
+use cpb_conformance::states::{answers_and_takes_nothing, discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
@@ -587,13 +587,18 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
         let later = full_group_state(&mut world, &captured, &owner, members_value(&[&group.host]), number)?;
         captured.bind_owner_group(&owner, &first_epoch)?;
         let request = owner_request(&world, &captured, &owner, &group, &[&update, &later])?;
-        let expected = "the host after the group closure, also after a restart, takes no owner key update and no \
-                        group state of a later epoch, alone or in an owner request: its epoch and group state stay";
+        let expected = "the host after the group closure, also after a restart, discards an owner key update given \
+                        alone: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6", expected);
         if !discards(&mut world, claim, host, OWNER_ADDRESS, update)? {
             failed.push(format!("{suite:?}: the host after the closure took an owner key update"));
         }
-        if !takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
+        let expected = "the host after the group closure, also after a restart, answers an owner request with an \
+                        owner key update and a group state of a later epoch with exactly one HostResponse and takes \
+                        neither: no event of a new epoch or group state, its epoch and group state stay";
+        let claim =
+            discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6, 11.4, C.3", expected);
+        if !answers_and_takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
             failed.push(format!("{suite:?}: the host after the closure took a group state of a later epoch"));
         }
     }
@@ -647,10 +652,12 @@ fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Fa
             failed.push(format!("{suite:?}: the host took the closure of the epoch it left"));
         }
         let request = owner_request(&world, &captured, &owner, &group, &[&earlier])?;
-        let expected = "a device that passed into the next epoch by the owner key update alone takes no later group \
-                        state of the epoch it left: its epoch and group state stay";
-        let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 94; format 6.5, 11", expected);
-        if !takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
+        let expected = "a host that passed into the next epoch by the owner key update alone answers an owner request \
+                        with a later group state of the epoch it left with exactly one HostResponse and takes nothing \
+                        from it: no event of a new group state, its epoch and group state stay";
+        let claim =
+            discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 94; format 6.5, 11.4, C.3", expected);
+        if !answers_and_takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
             failed.push(format!("{suite:?}: the host took a later group state of the epoch it left"));
         }
         world.isolated.retain(|isolated| *isolated != participant);

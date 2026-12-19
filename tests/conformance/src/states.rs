@@ -258,8 +258,8 @@ pub fn snapshot(world: &mut World, device: usize) -> Result<Snapshot, Failure> {
 }
 
 /// Gives a device `bytes` from `from_address` and records whether it discarded them and changed
-/// nothing: `cpb_core_receive` returns `CPB_STATUS_DISCARDED`, the device sends nothing, reports no
-/// event, asks to write nothing, and its snapshot and records stay as they were (format 3.5,
+/// nothing: `cpb_core_receive` returns `CPB_STATUS_DISCARDED`, the device sends nothing, asks for no
+/// signature, reports no event, asks to write nothing, and its snapshot and records stay as they were (format 3.5,
 /// api.md 4.1). Gives whether that held, for a test that checks many inputs and fails once.
 ///
 /// # Errors
@@ -279,10 +279,12 @@ pub fn discards(
     let after = snapshot(world, device)?;
     let sent = world.sent_since(participant, mark).len();
     let events = event_kinds(world, participant, mark);
-    let quiet = sent == 0 && world.events_since(participant, mark).is_empty();
+    let signatures = world.signature_requests_since(participant, mark).len();
+    let quiet = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty();
     let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after;
     let observed = format!(
-        "{} returned {:?}; sent {sent}; events: {events}; snapshot and records unchanged: {}",
+        "{} returned {:?}; sent {sent}; signature requests {signatures}; events: {events}; snapshot and records \
+         unchanged: {}",
         call.function,
         call.status,
         before == after
@@ -292,7 +294,8 @@ pub fn discards(
 }
 
 /// As `discards`, for a message the text says the device takes nothing from without naming it a
-/// discard: whatever status `cpb_core_receive` returns, the device sends nothing, reports no event,
+/// discard: whatever status `cpb_core_receive` returns, the device sends nothing, asks for no
+/// signature, reports no event,
 /// asks to write nothing, and its snapshot and records stay as they were.
 ///
 /// # Errors
@@ -312,12 +315,59 @@ pub fn takes_nothing(
     let after = snapshot(world, device)?;
     let sent = world.sent_since(participant, mark).len();
     let events = event_kinds(world, participant, mark);
-    let held = sent == 0 && world.events_since(participant, mark).is_empty() && before == after;
+    let signatures = world.signature_requests_since(participant, mark).len();
+    let held = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty() && before == after;
     let observed = format!(
-        "{} returned {:?}; sent {sent}; events: {events}; snapshot and records unchanged: {}",
+        "{} returned {:?}; sent {sent}; signature requests {signatures}; events: {events}; snapshot and records \
+         unchanged: {}",
         call.function,
         call.status,
         before == after
+    );
+    record(world, claim, &observed, held)?;
+    Ok(held)
+}
+
+/// Gives a host an owner request it opens but takes nothing from (format 11.4 and the rows
+/// "Host" and "Host after the group closure" of C.3): it sends exactly one message, a
+/// `HostResponse`, reports no new epoch, group state or closure, and its epoch and group state
+/// number stay. Records whether that held.
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn answers_and_takes_nothing(
+    world: &mut World,
+    claim: Claim<'_>,
+    host: usize,
+    from_address: &[u8],
+    request: Vec<u8>,
+) -> Result<bool, Failure> {
+    let before = snapshot(world, host)?;
+    let mark = world.mark();
+    let participant = Participant::Device(host);
+    let call = world.inject(participant, from_address, request)?;
+    let after = snapshot(world, host)?;
+    let kinds: Vec<Option<cpb_sys::cpb_message_kind>> =
+        world.sent_since(participant, mark).iter().map(|envelope| message_kind(&envelope.bytes)).collect();
+    let new_state = [
+        cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
+        cpb_event_kind::CPB_EVENT_EPOCH_CHANGED,
+        cpb_event_kind::CPB_EVENT_GROUP_CLOSED,
+    ];
+    let reported_new_state = world.events_since(participant, mark).iter().any(|event| new_state.contains(&event.kind));
+    let (epoch_before, number_before) = (before.state.2, before.state.3);
+    let (epoch_after, number_after) = (after.state.2, after.state.3);
+    let held = kinds == [Some(cpb_sys::cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)]
+        && !reported_new_state
+        && epoch_before == epoch_after
+        && number_before == number_after;
+    let observed = format!(
+        "{} returned {:?}; sent {kinds:?}; events: {}; epoch {epoch_before} then {epoch_after}, group state \
+         {number_before} then {number_after}",
+        call.function,
+        call.status,
+        event_kinds(world, participant, mark)
     );
     record(world, claim, &observed, held)?;
     Ok(held)

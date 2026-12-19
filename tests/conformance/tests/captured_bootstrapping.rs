@@ -19,7 +19,7 @@ use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, bytes_of, captured_host_group, flip, sealed, steps_since,
     supported_suites, took_step,
 };
-use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
+use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits, skip_without_short_code};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, reported, settle_network, step, step_ok,
 };
@@ -326,6 +326,9 @@ fn short_code_messages_carry_only_the_fields_of_the_format() -> Result<(), Failu
     let mut failed = Vec::new();
     let suites: Vec<_> =
         supported_suites(TEST, &mut failed).into_iter().filter(|suite| short_code_digits(*suite) > 0).collect();
+    if suites.is_empty() && failed.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
     for suite in suites {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;

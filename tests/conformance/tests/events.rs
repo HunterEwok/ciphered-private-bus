@@ -13,7 +13,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
+use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, event_kinds, group_with_members, hosted_group, new_device, settle_network, state_of, step_ok,
@@ -277,9 +277,11 @@ fn sessions_end_at_their_lifetime() -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb.h"]
 fn short_code_window_closes_at_its_end() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/events.rs::short_code_window_closes_at_its_end";
-    let suites = supported_suites();
-    require_suites(TEST, &suites)?;
-    for suite in suites.into_iter().filter(|suite| short_code_digits(*suite) > 0) {
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
+    for suite in suites {
         let mut world = World::new(SEED);
         let device = new_device(&mut world, TEST, "new device", suite)?;
         let (call, _) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;

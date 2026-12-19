@@ -87,12 +87,12 @@ fn is_packet(envelope: &Envelope) -> bool {
 }
 
 /// The host certifies twice more (a suspension of the member and its end), and the group member
-/// restarts; the host's answers to its new session are held. The member discards the host's
-/// certificate packet while it holds no session of the host (impossible run 26). Given the host's
-/// announcement alone, it accepts the setup packet of a transfer of the host before it holds a
-/// certificate in its session (run 5). Given the certificate packet then, it holds the same
-/// certificate as before the restart, under the same host number (run 80), which is the host's last
-/// (impossible run 31).
+/// restarts; the two exchange addressed session announcements, and the host's certificate packet is
+/// held. Before it holds a certificate in its session, the member accepts the setup packet of a
+/// transfer of the host (run 5). Given the certificate packet then, it holds the same certificate as
+/// before the restart, under the same host number (run 80), which is the host's last (impossible run
+/// 31). Restarted once more, with every message of the host held, it discards that certificate
+/// packet while it holds no session of the host (impossible run 26).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(), Failure> {
@@ -112,20 +112,18 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
     world.lose_power(member.device)?;
     let call = world.start_device(member.device, Start::default())?;
     step_ok(&world, TEST, "api.md 3.1", call)?;
-    let held = deliver_holding(&mut world, |envelope| envelope.from == Participant::Device(host))?;
-    let (packets, announcements): (Vec<Envelope>, Vec<Envelope>) = held.into_iter().partition(is_packet);
+    let from_host = Participant::Device(host);
+    let packets = deliver_holding(&mut world, |envelope| envelope.from == from_host && is_packet(envelope))?;
+    step(
+        &world,
+        TEST,
+        "format 7.2, 9.6, 10.2",
+        "once the restarted member and the host have exchanged addressed session announcements, the host sends \
+         its certificate packet to the member",
+        &format!("{} packets of the host held", packets.len()),
+        !packets.is_empty(),
+    )?;
     let mut failed = Vec::new();
-    let expected = "a group member that holds no session of the host discards its certificate packet: \
-                    CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-    let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 26; format 7.5, 9.4", expected);
-    for packet in &packets {
-        if !discards(&mut world, claim, member.device, &packet.from_address, packet.bytes.clone())? {
-            failed.push("a certificate packet was taken before the host's announcement".to_owned());
-        }
-    }
-    for announcement in &announcements {
-        world.deliver_to(announcement, Participant::Device(member.device))?;
-    }
     let mark = world.mark();
     let (opened, transfer) = open_run_transfer(&mut world, &group.host, &member, RUN_TRANSFER_LENGTH)?;
     let in_flight: Vec<Envelope> = world.take_in_flight();
@@ -171,6 +169,18 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
         && reported(&world, Participant::Device(member.device), mark, cpb_event_kind::CPB_EVENT_READY);
     if record(&world, claim, &observed, held_again)? == Outcome::Failed {
         failed.push(observed);
+    }
+    world.lose_power(member.device)?;
+    let call = world.start_device(member.device, Start::default())?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
+    let _ = deliver_holding(&mut world, |envelope| envelope.from == from_host)?;
+    let expected = "a group member that holds no session of the host discards its certificate packet: \
+                    CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 26; format 7.5, 9.4", expected);
+    for packet in &packets {
+        if !discards(&mut world, claim, member.device, &packet.from_address, packet.bytes.clone())? {
+            failed.push("a certificate packet was taken while the member held no session of the host".to_owned());
+        }
     }
     fail_if_any(TEST, SEED, &failed)
 }

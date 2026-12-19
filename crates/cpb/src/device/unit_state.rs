@@ -24,12 +24,16 @@ use super::host::FIRST_HOST_NUMBER;
 use super::names::{KeyLocation, RecordKind, Role, Rule};
 use super::records::ONLY_INDEX;
 use super::transfers::EndReason;
+use super::transmit::TransportAddress;
 use super::unit_group_support::*;
 use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join};
 use super::unit_support::*;
-use crate::codec::{PacketContent, PacketKind, StateRequestPacketContent};
+use crate::codec::{
+    Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, OWN_MINOR_VERSION, PacketContent,
+    PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
+};
 use crate::status::Status;
 
 /// The group state number the group members start from.
@@ -380,3 +384,70 @@ fn a_peer_takes_its_place_in_the_later_group_state_from_its_line() {
 const FIRST_INDEX: u16 = 0;
 /// The index of the second group member in the earlier group state.
 const SECOND_INDEX: u16 = 1;
+
+/// A `HostLine` of `group` for line `own` of it, in the clear.
+fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
+    let suite = group.suite;
+    let host_bytes = group.proven_line(group.host);
+    let own_bytes = group.proven_line(own);
+    let place = Place::new("HostLine", "own_line", "7.4");
+    let message = HostLine {
+        minor_version: OWN_MINOR_VERSION,
+        owner_key_updates: List::empty(suite),
+        group_state: GroupState::read(&mut Reader::new(&group.state), suite).unwrap(),
+        host_line: ProvenLine::read(&mut Reader::new(&host_bytes), suite).unwrap(),
+        own_line: List::from_encoded(&own_bytes, suite, MAX_OWN_LINE_ELEMENTS, place).unwrap(),
+        own_absence: KeyAbsenceProof { neighbors: List::empty(suite) },
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    message.write(suite, &mut bytes).unwrap();
+    bytes.0
+}
+
+/// An address from which anyone delivers a `HostLine`.
+fn anyone() -> TransportAddress {
+    TransportAddress::new(b"anyone").unwrap()
+}
+
+#[test]
+fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its_names() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+    assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::Ok), next_generation());
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+    assert_eq!(nodes[FIRST].core.held_names(), (&[][..], &[][..]), "a HostLine carries no names");
+    let kinds = nodes[FIRST].event_kinds();
+    assert_eq!(kinds.iter().filter(|kind| **kind == EVENT_KIND_GROUP_STATE_ACCEPTED).count(), 1);
+
+    // In its session with the host it takes the certificate, asks for the names, and writes them
+    // as another generation of the same group state. The other member, still behind, is not
+    // looked at here.
+    settle(&mut nodes);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    let written = confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    let generation: Vec<(RecordKind, u32)> = GENERATION_KINDS.iter().map(|kind| (*kind, ONLY_INDEX)).collect();
+    assert!(written.ends_with(&generation), "{written:?}");
+    let (own, group_name) = nodes[FIRST].core.held_names();
+    assert!(!own.is_empty() && !group_name.is_empty());
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    let kinds = nodes[FIRST].event_kinds();
+    assert!(!kinds.contains(&EVENT_KIND_GROUP_STATE_ACCEPTED), "the names change the group state held in nothing else");
+}
+
+#[test]
+fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_changes_nothing() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
+    let same = host_line_message(&earlier, u16::try_from(FIRST).unwrap());
+    assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &same), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::GroupStateNumber);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    let to_host = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    assert_eq!(give(&mut nodes[HOST].core, &anyone(), &to_host), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[HOST].core), Rule::Host);
+    assert!(poll_record(&mut nodes[HOST].core).is_none());
+}

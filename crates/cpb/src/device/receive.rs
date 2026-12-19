@@ -298,6 +298,7 @@ impl Core<'_> {
                 self.take_host_announcement(from, &Announcement::Addressed(announcement))
             }
             AnyMessage::AnnouncementWithLine(message) => self.take_announcement_with_line(from, &message),
+            AnyMessage::HostLine(message) => self.take_host_line(&message),
             _ => Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into()),
         }
     }

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The nonces that two readers return are derived by the key schedule, never fixed values.
+#
+# HpkeContext (crates/cpb/src/crypto/hpke.rs) and HostResponseKeys (crates/cpb/src/crypto/
+# schedule.rs) start their private nonce fields as zero arrays and fill them at once with HKDF
+# output: KeySchedule of RFC 9180 in HpkeContext::key_schedule, the response key schedule in
+# HostResponseKeys::from_secret. No other code writes these fields. The query for hard-coded
+# cryptographic values follows the zero arrays to the AEAD calls and reports them; the value
+# that each nonce function returns is the derived one, so the flow stops there.
+#
+# Only the return values of these two functions are barriers: a fixed nonce that reaches an AEAD
+# call any other way is still reported. That the derivation itself is right is shown by the
+# RFC 9180 test vectors and the vectors of the format, not by this query. If a function is
+# renamed or moved, its row no longer matches and the reports come back. The check
+# .github/scripts/check_test_layout.py names each row and refuses any other model.
+
+extensions:
+  - addsTo:
+      pack: codeql/rust-all
+      extensible: barrierModel
+    data:
+      - ["<cpb::crypto::hpke::HpkeContext>::nonce", "ReturnValue", "credentials-nonce", "manual"]
+      - ["<cpb::crypto::schedule::HostResponseKeys>::nonce", "ReturnValue", "credentials-nonce", "manual"]

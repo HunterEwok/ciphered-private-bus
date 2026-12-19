@@ -9,12 +9,12 @@ use std::collections::BTreeSet;
 use cpb_sys::{
     CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits, cpb_core_state,
     cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_signature_request, cpb_status, cpb_store,
-    cpb_store_operation, cpb_transmit,
+    cpb_store_operation, cpb_transmit, cpb_transport_address,
 };
 
 use crate::interface::{
-    Destination, Event, LogRecord, Part, Parts, SignatureRequest, Transmit, Violation, copy_bytes, key_reference_bytes,
-    transport_address,
+    Destination, Event, LogRecord, Part, Parts, SignatureRequest, Transmit, Violation, address_bytes, copy_bytes,
+    key_reference, key_reference_bytes, transport_address,
 };
 use crate::memory::Memory;
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
@@ -162,6 +162,8 @@ struct Powered {
     core: *mut cpb_core,
     transmit_parts: Parts,
     store_parts: Parts,
+    /// The `state_version` of the last event polled in this power cycle.
+    event_version: Option<u64>,
 }
 
 /// One device of the simulation.
@@ -255,8 +257,13 @@ impl Device {
         let status =
             unsafe { cpb_sys::cpb_core_init(&raw mut core, memory.as_mut_ptr(), memory.size(), &raw const config) };
         if status == cpb_status::CPB_STATUS_OK {
-            self.powered =
-                Some(Powered { memory, core, transmit_parts: Parts::default(), store_parts: Parts::default() });
+            self.powered = Some(Powered {
+                memory,
+                core,
+                transmit_parts: Parts::default(),
+                store_parts: Parts::default(),
+                event_version: None,
+            });
         }
         Ok(call("cpb_core_init", status))
     }
@@ -430,12 +437,53 @@ impl Device {
         let mut outputs = Outputs::default();
         loop {
             let round = self.poll_round()?;
+            for event in &round.events {
+                self.follow_event_version(event.state_version)?;
+            }
             let quiet = round.is_quiet();
             outputs.append(round);
             if quiet {
+                if !outputs.events.is_empty() {
+                    self.check_snapshot_version()?;
+                }
                 return Ok(outputs);
             }
         }
+    }
+
+    /// An event carries the `state_version` after it, which grows by one with every event that
+    /// changes the snapshot (api.md 5.3): the next event carries the same version or one more.
+    fn follow_event_version(&mut self, version: u64) -> Result<(), String> {
+        let powered = self.powered.as_mut().ok_or("no power")?;
+        let previous = powered.event_version.replace(version);
+        match previous {
+            Some(last) if version != last && version != last.saturating_add(1) => Err(self.record(Violation {
+                function: "cpb_core_poll_event",
+                detail: format!("an event with state_version {version} after one with {last}"),
+            })),
+            _ => Ok(()),
+        }
+    }
+
+    /// Once every event is polled, the snapshot includes all of them: its `state_version` is the one
+    /// of the last event (api.md 5.3).
+    fn check_snapshot_version(&mut self) -> Result<(), String> {
+        let Some(last) = self.powered.as_ref().and_then(|powered| powered.event_version) else {
+            return Ok(());
+        };
+        let Ok(state) = self.state() else {
+            return Ok(());
+        };
+        if state.state_version == last {
+            return Ok(());
+        }
+        Err(self.record(Violation {
+            function: "cpb_core_get_state",
+            detail: format!(
+                "state_version {} once every event is polled, where the last event carried {last}",
+                state.state_version
+            ),
+        }))
     }
 
     fn poll_round(&mut self) -> Result<Outputs, String> {
@@ -721,6 +769,35 @@ impl Device {
         // SAFETY: the core is live and the structure is valid for writing.
         let status = unsafe { cpb_sys::cpb_core_get_peer(core, position, &raw mut peer) };
         Ok((call("cpb_core_get_peer", status), peer))
+    }
+
+    /// The transport address at `position` from which the core accepted a message of `peer`, most
+    /// recent first, and when (api.md 11.1, A.1): the call, the address and the time.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, the reference does not fit its array, or the address is not one.
+    pub fn peer_address(&mut self, peer: &[u8], position: u32) -> Result<(Call, Vec<u8>, u64), String> {
+        let core = self.core()?;
+        let reference = key_reference(peer).ok_or_else(|| format!("key reference of {} bytes", peer.len()))?;
+        let mut address = cpb_transport_address::default();
+        let mut last_received = 0u64;
+        // SAFETY: the core is live; the reference and the outputs are valid for the call.
+        let status = unsafe {
+            cpb_sys::cpb_core_get_peer_address(
+                core,
+                &raw const reference,
+                position,
+                &raw mut address,
+                &raw mut last_received,
+            )
+        };
+        let bytes = if status == cpb_status::CPB_STATUS_OK {
+            address_bytes("cpb_core_get_peer_address", &address).map_err(|violation| self.record(violation))?
+        } else {
+            Vec::new()
+        };
+        Ok((call("cpb_core_get_peer_address", status), bytes, last_received))
     }
 
     /// Wipes the core (api.md 3.4) and checks that its memory holds nothing but a mark: returns

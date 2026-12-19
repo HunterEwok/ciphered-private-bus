@@ -11,10 +11,11 @@
 )]
 
 use cpb_conformance::group::{group_with_members, step_ok};
+use cpb_conformance::states::{DeviceState, reach};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::storage::Operation;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_record_kind};
+use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5354_4152_5431;
@@ -200,5 +201,32 @@ fn wiped_core_answers_wrong_state() -> Result<(), Failure> {
     };
     let observed = format!("init {:?}, wipe {:?}, second wipe {:?}", made.status, wiped.status, again.status);
     let held = made.is_ok() && wiped.is_ok() && again.status == cpb_sys::cpb_status::CPB_STATUS_WRONG_STATE;
+    check(&world, claim, &observed, held)
+}
+
+/// A device that takes no further step can still be wiped (api.md 3.3, 3.4, 4.3): `cpb_core_wipe`
+/// returns `CPB_STATUS_OK`, and every later call returns `CPB_STATUS_WRONG_STATE`, as for any core.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_stopped_device_is_wiped() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/start.rs::a_stopped_device_is_wiped";
+    let mut world = World::new(SEED);
+    let subject = reach(&mut world, TEST, DeviceState::Stopped, life_cycle_suite())?;
+    let role = cpb_conformance::group::state_of(&mut world, subject.device)?.role;
+    let core = world.devices.get_mut(subject.device).ok_or("no such device")?;
+    let (wiped, _) = core.wipe()?;
+    let (again, _) = core.wipe()?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 3.3, 3.4, 4.3",
+        expected: "a stopped device gives CPB_STATUS_OK to cpb_core_wipe, and CPB_STATUS_WRONG_STATE to a later \
+                   cpb_core_wipe",
+        strength: Strength::Required,
+    };
+    let observed = format!("role {role:?}; wipe {:?}, second wipe {:?}", wiped.status, again.status);
+    let held = role == cpb_role::CPB_ROLE_STOPPED
+        && wiped.is_ok()
+        && again.status == cpb_sys::cpb_status::CPB_STATUS_WRONG_STATE;
     check(&world, claim, &observed, held)
 }

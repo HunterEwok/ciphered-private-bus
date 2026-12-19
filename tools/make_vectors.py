@@ -363,6 +363,7 @@ NESTED_PLACES = (
     ("AnnouncementWithState", "announcement", "SessionAnnouncement"),
     ("AnnouncementWithLine", "announcement", "SessionAnnouncement"),
     ("CopiedKeyEvidence", "first", "SessionAnnouncement"),
+    ("CopiedKeyEvidence", "second", "SessionAnnouncement"),
     ("OwnerRequestContent", "messages", "GroupClosure"),
     ("CertificatePacketContent", "group_state_certificate", "GroupStateCertificate"),
     ("GroupStateUpdatePacketContent", "owner_key_updates", "OwnerKeyUpdate"),
@@ -373,7 +374,7 @@ NESTED_PLACES = (
     ("HostResponseContent", "admission_requests", "AdmissionRequest"),
 )
 # The fields that are an AnnouncedSession, whose announcement is a whole message (Section 7.3).
-ANNOUNCED_SESSIONS = frozenset({"first"})
+ANNOUNCED_SESSIONS = frozenset({"first", "second"})
 # The byte a message inside another carries beyond its last field.
 EXTRA_BYTE = b"\x00"
 
@@ -472,6 +473,9 @@ class Cases:
             self.value_cases()
             self.line_set_cases()
             self.reading_cases()
+        else:
+            # Each suite writes the messages inside messages with its own lengths.
+            self.nested_beyond_cases()
         if self.suite == rules.SESPAKE_SUITE:
             self.heavier_packet_case()
         return self.out

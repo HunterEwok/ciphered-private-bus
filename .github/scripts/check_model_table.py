@@ -67,6 +67,36 @@ TEST_NAME = re.compile(r"^([\w/.-]+\.rs)::(\w+)$")
 # What a test calls in place of the interface function cpb_core_<name> or cpb_tool_<name>:
 # World::<name>.
 CORE_FUNCTION = re.compile(r"^cpb_(?:core|tool)_(\w+)$")
+STRUCTURE_MEMBER = re.compile(r"^cpb_\w+\.(\w+)$")
+# What the simulator does as the application in every run, under every test: it sizes the memory,
+# polls every output, delivers messages to their destinations, tells the time, answers signature
+# requests and gives the tool the owner key updates it asks for. A test names none of these itself.
+APPLICATION_LOOP = frozenset(
+    (
+        "CPB_DESTINATION_ALL_DEVICES",
+        "CPB_DESTINATION_DEVICE",
+        "CPB_DESTINATION_REPLY",
+        "CPB_MAX_HASH_LENGTH",
+        "CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED",
+        "cpb_core_get_device_key",
+        "cpb_core_handle_timeout",
+        "cpb_core_memory_size",
+        "cpb_core_poll_event",
+        "cpb_core_poll_signature_request",
+        "cpb_core_poll_store",
+        "cpb_core_poll_transmit",
+        "cpb_core_supply_signature",
+        "cpb_tool_give_owner_key_update",
+        "cpb_tool_memory_size",
+        "cpb_tool_poll_event",
+        "cpb_tool_poll_key_erasure",
+        "cpb_tool_poll_log",
+        "cpb_tool_poll_signature_request",
+        "cpb_tool_poll_store",
+        "cpb_tool_poll_transmit",
+        "cpb_tool_supply_signature",
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -270,31 +300,45 @@ def reached_steps(table: dict[str, Any], context: Context) -> set[str]:
 
 def named_in_tests(element: str, sources: str) -> bool:
     """Whether the tests of a core name an element of the interface: a constant by its name, a
-    function of the core by the method of the simulator that calls it."""
+    function of the core by the method of the simulator that calls it, a member of a structure by
+    the member read or set."""
     match = CORE_FUNCTION.match(element)
     if match and re.search(rf"\.{match.group(1)}\(", sources):
+        return True
+    member = STRUCTURE_MEMBER.match(element)
+    if member and re.search(rf"(\.{member.group(1)}\b|\b{member.group(1)}:)", sources):
         return True
     return re.search(rf"\b{re.escape(element)}\b", sources) is not None
 
 
+def rust_sources(*folders: Path) -> str:
+    """The text of every Rust source in the folders."""
+    return "\n".join(path.read_text(encoding="utf-8") for folder in folders for path in sorted(folder.glob("*.rs")))
+
+
+def named(element: str, sources: str, loop_sources: str) -> bool:
+    """Whether the tests name an element, or, for an element of the loop of the application that
+    the simulator runs under every test, the simulator does."""
+    if named_in_tests(element, sources):
+        return True
+    return element in APPLICATION_LOOP and named_in_tests(element, loop_sources)
+
+
 def coverage(table: dict[str, Any], context: Context, root: Path) -> list[str]:
     """The steps of the bus model no test reaches, and the rows of the traceability of the
-    interface none of whose elements the tests name."""
+    interface with an element that the tests do not name."""
     lines = []
     reached = reached_steps(table, context)
     trace_text = (root / API_TRACE.relative_to(ROOT)).read_text(encoding="utf-8")
     api_trace = tomllib.loads(trace_text)
     steps = [row["step"] for row in api_trace.get("bus_step", [])]
     lines.extend(f"bus step not reached by a test: {step}" for step in steps if step not in reached)
-    sources = "\n".join(
-        path.read_text(encoding="utf-8")
-        for folder in (root / "tests" / "conformance" / "tests", root / "tests" / "conformance" / "src")
-        for path in sorted(folder.glob("*.rs"))
-    )
+    sources = rust_sources(root / "tests" / "conformance" / "tests", root / "tests" / "conformance" / "src")
+    loop_sources = rust_sources(root / "tests" / "simulator" / "src")
     for kind, rows in api_trace.items():
         for row in rows:
             elements = row.get("elements", [])
-            if elements and not any(named_in_tests(element, sources) for element in elements):
+            if elements and not all(named(element, sources, loop_sources) for element in elements):
                 label = row.get("step") or row.get("rule") or row.get("kind") or row.get("phrase") or row
                 lines.append(f"{kind} not named by a test: {label}")
     return lines

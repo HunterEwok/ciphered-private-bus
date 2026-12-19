@@ -169,5 +169,23 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(any("the model has none such" in error for error in errors))
 
 
+class NamedTest(unittest.TestCase):
+    """What counts as an element of the interface named by the tests."""
+
+    def test_a_function_is_named_by_the_method_that_calls_it(self) -> None:
+        self.assertTrue(checker.named_in_tests("cpb_core_cancel_transfer", "world.cancel_transfer(device)"))
+
+    def test_a_member_is_named_where_it_is_read(self) -> None:
+        self.assertTrue(checker.named_in_tests("cpb_core_limits.receive_window", "limits.receive_window = 4"))
+
+    def test_a_member_of_another_name_is_not(self) -> None:
+        self.assertFalse(checker.named_in_tests("cpb_core_limits.receive_window", "limits.max_peers = 4"))
+
+    def test_the_simulator_names_only_the_loop_of_the_application(self) -> None:
+        loop = "cpb_core_poll_transmit(core) cpb_core_revoke_bootstrapping_code(core)"
+        self.assertTrue(checker.named("cpb_core_poll_transmit", "", loop))
+        self.assertFalse(checker.named("cpb_core_revoke_bootstrapping_code", "", loop))
+
+
 if __name__ == "__main__":
     unittest.main()

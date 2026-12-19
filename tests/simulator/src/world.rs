@@ -257,6 +257,9 @@ pub struct World {
     pub captured: Vec<CapturedSlot>,
     /// Who was delivered a message from which address, and who put that message in flight.
     pub heard: BTreeSet<Heard>,
+    /// Participants whose outputs the application does not poll until the test lets it: their
+    /// queues fill (api.md 6.1). `settle` leaves them as they are.
+    pub unpolled: Vec<Participant>,
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
@@ -283,6 +286,7 @@ impl World {
             observer: None,
             captured: Vec::new(),
             heard: BTreeSet::new(),
+            unpolled: Vec::new(),
             captured_devices: None,
             random: Random::new(seed),
         }
@@ -530,6 +534,9 @@ impl World {
     ///
     /// The participant does not exist or broke a rule of the interface.
     pub fn settle(&mut self, participant: Participant) -> Result<(), String> {
+        if self.unpolled.contains(&participant) {
+            return Ok(());
+        }
         loop {
             let stores = match participant {
                 Participant::Device(position) => {

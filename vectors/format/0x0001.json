@@ -10008,6 +10008,20 @@
    "description": "the SessionAnnouncement in first has one byte beyond its last field, inside its own length"
   },
   {
+   "id": "CopiedKeyEvidence/second-has-a-byte-beyond-its-last-field",
+   "read_as": "message",
+   "type": "CopiedKeyEvidence",
+   "receiver_minor_version": 0,
+   "bytes": "01000a00000266000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5004c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548cbe88178f06adf05d403c65f0c2a73f0f6e2053b1900feee5a7e073c67a2d887dc3dcbc0994e19c5ae26e1c34616dde63ab9d23f8534a016d67960c2a0e509efc9000000017482b067eff3b48f9df7f60f8ac3c94337110c359883586041aab06062130b000d4ad4a3497cbf72dd79e17d3780e86a6c7b44d87e3e262eb33124e764338c7104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c010008000000a8000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548b2be8247e9fb48ead61bc98ee37ece9f40b8056e7573fcf383bff7784ea8aa9c048a51659d28d7be9e99c9471febff0eac595e8b9b2506b4eb811b55ac7cfbad4d000000016ab26092be2e1a4e0732167b3830da2c44568c3c6a10e027eb4f6f7ed38800285ce1c90ee3b27cd5456460119271cb32238d921747a576652af38d02a6144a1b00",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "3.3",
+   "requirements": [
+    "R-002"
+   ],
+   "description": "the SessionAnnouncement in second has one byte beyond its last field, inside its own length"
+  },
+  {
    "id": "OwnerRequestContent/messages-has-a-byte-beyond-its-last-field",
    "read_as": "structure",
    "type": "OwnerRequestContent",

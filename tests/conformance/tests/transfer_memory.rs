@@ -44,8 +44,11 @@ const WINDOW: u32 = 4;
 const WINDOW_TRANSFER_LENGTH: u32 = 2 * WINDOW;
 /// A packet number beyond the first window: the window then ends with it.
 const BEYOND_THE_WINDOW: u32 = 2 * WINDOW;
-/// A packet number never taken that falls at the threshold once the window moved.
-const BELOW_THE_MOVED_WINDOW: u32 = WINDOW - 1;
+/// The threshold once packet `BEYOND_THE_WINDOW` moved the window to end with it: a packet number
+/// never taken that is exactly at it.
+const AT_THE_MOVED_THRESHOLD: u32 = BEYOND_THE_WINDOW - WINDOW;
+/// A packet number never taken that falls below the threshold once the window moved.
+const BELOW_THE_MOVED_WINDOW: u32 = AT_THE_MOVED_THRESHOLD - ONE_PACKET;
 /// A packet number inside the moved window, never taken.
 const INSIDE_THE_MOVED_WINDOW: u32 = WINDOW + 1;
 
@@ -249,6 +252,7 @@ fn a_number_beyond_the_window_moves_it_and_the_threshold() -> Result<(), Failure
     let mut outcomes = Vec::new();
     for (number, expected) in [
         (BELOW_THE_MOVED_WINDOW, Some(cpb_check::CPB_CHECK_THRESHOLD)),
+        (AT_THE_MOVED_THRESHOLD, Some(cpb_check::CPB_CHECK_THRESHOLD)),
         (INSIDE_THE_MOVED_WINDOW, None),
         (BEYOND_THE_WINDOW, Some(cpb_check::CPB_CHECK_ONCE)),
     ] {
@@ -270,9 +274,10 @@ fn a_number_beyond_the_window_moves_it_and_the_threshold() -> Result<(), Failure
             &[],
             "goal 4; format 9.5; RFC 4303, 3.4.3",
             &format!(
-                "after packet {BEYOND_THE_WINDOW} moves a window of {WINDOW} to end with it, packet \
-                 {BELOW_THE_MOVED_WINDOW} is discarded naming CPB_CHECK_THRESHOLD, packet {INSIDE_THE_MOVED_WINDOW} \
-                 is taken, and packet {BEYOND_THE_WINDOW} given again is discarded naming CPB_CHECK_ONCE"
+                "after packet {BEYOND_THE_WINDOW} moves a window of {WINDOW} to end with it, packets \
+                 {BELOW_THE_MOVED_WINDOW} and {AT_THE_MOVED_THRESHOLD}, below and at the threshold, are discarded \
+                 naming CPB_CHECK_THRESHOLD, packet {INSIDE_THE_MOVED_WINDOW} is taken, and packet \
+                 {BEYOND_THE_WINDOW} given again is discarded naming CPB_CHECK_ONCE"
             ),
         ),
         &format!("{outcomes:?}"),

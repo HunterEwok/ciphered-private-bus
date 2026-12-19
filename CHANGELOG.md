@@ -14,7 +14,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   format, checked against the vectors of the format and of the sources of each algorithm, and
   runs the life of a core: its memory, the records it stores and reads back with their forms,
   the boot count and random seed, the device key, the start of a session, events, log records
-  and the wipe. `crates/cpb-ffi` exports the functions of `include/cpb.h` for that life. CI
+  and the wipe; and, for a group member, the group it keeps in its records, the announcement
+  of its session and the sessions of other devices, the pipes between devices with their packet
+  keys, group state certificate and line packets, and transfers of data packets with flow
+  control and receive limits. `crates/cpb-ffi` exports the functions of `include/cpb.h` for
+  these; a function not yet written returns `CPB_STATUS_NOT_BUILT`. CI
   builds both crates for a microcontroller without an operating system, links the library into
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README
   states the known timing limitation of the table-based Kuznyechik, SM4 and

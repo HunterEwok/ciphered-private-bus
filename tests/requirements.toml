@@ -18,7 +18,7 @@ document = "format"
 section = "3.5"
 phrase = "A CPB logical device MUST discard, without further processing, a message that:"
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
 
 [[keyword]]
 id = "F-002"
@@ -26,7 +26,7 @@ document = "format"
 section = "3.6"
 phrase = "A CPB logical device MUST discard a message whose `major_version` differs from its own after reading these three bytes, and sends nothing in answer."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
 
 [[keyword]]
 id = "F-003"
@@ -79,7 +79,7 @@ document = "format"
 section = "4.11"
 phrase = "An implementation MUST support at least one of the cipher suites 0x0001 to 0x0006, and MUST state which cipher suites it supports."
 party = "implementation"
-tests = []
+tests = ["tests/conformance/tests/suites.rs::library_supports_at_least_one_suite"]
 
 [[keyword]]
 id = "F-009"
@@ -87,7 +87,7 @@ document = "format"
 section = "4.11"
 phrase = "A general-purpose implementation SHOULD support the suites 0x0001 to 0x0004, so that it can become a member of a group of any of them; suites 0x0005 and 0x0006 serve groups that the national standards of their algorithms apply to."
 party = "implementation"
-tests = []
+tests = ["tests/conformance/tests/suites.rs::library_supports_general_purpose_suites"]
 
 [[keyword]]
 id = "F-010"
@@ -531,25 +531,25 @@ tests = []
 id = "R-003"
 section = "3.5"
 phrase = "has a `major_version` other than its own, or a `kind` it does not know;"
-tests = []
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
 
 [[receiver_check]]
 id = "R-004"
 section = "3.5"
 phrase = "names a cipher suite that the device does not implement (Section 4.11);"
-tests = []
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
 
 [[receiver_check]]
 id = "R-005"
 section = "3.5"
 phrase = "is not a packet and has a `length` that does not match the bytes the transport delivered (Section 12) or, for a message inside another message, runs past the end of the enclosing field;"
-tests = []
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
 
 [[receiver_check]]
 id = "R-006"
 section = "3.5"
 phrase = "has a list that is malformed (Section 2.2), a number outside the values its field allows, or bytes beyond its last field when its `minor_version` is not greater than the receiver's (Section 3.3); the content of a packet, of an OwnerRequest and of a HostResponse has no tail, and bytes beyond its last field make it malformed in any minor version;"
-tests = []
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
 
 [[receiver_check]]
 id = "R-007"

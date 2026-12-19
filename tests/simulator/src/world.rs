@@ -617,6 +617,25 @@ impl World {
         Ok(call)
     }
 
+    /// Gives a participant a message that the attacker sends from `from_address`, as the network
+    /// would deliver it, and answers what follows; returns the status of `receive`.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power, or broke a rule of the interface.
+    pub fn inject(&mut self, recipient: Participant, from_address: &[u8], bytes: Vec<u8>) -> Result<Call, String> {
+        let destination = match recipient {
+            Participant::Device(position) => self.devices.get(position).map(|device| device.address.clone()),
+            Participant::Tool(position) => self.tools.get(position).map(|tool| tool.address.clone()),
+            Participant::Attacker => None,
+        }
+        .ok_or_else(|| format!("no participant {recipient:?}"))?;
+        self.put_in_flight(Participant::Attacker, from_address, Destination::Reply { address: destination }, bytes);
+        let envelope = self.network.in_flight().last().cloned().ok_or("the message did not go in flight")?;
+        self.network.take(envelope.id);
+        self.deliver_to(&envelope, recipient)
+    }
+
     /// Moves the time to the earliest deadline of a device and tells that device; false if no
     /// device has one.
     ///

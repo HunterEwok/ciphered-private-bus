@@ -12,12 +12,35 @@
 //! Each check of a test goes into the results file as one line (`cpb_simulator::results`): the
 //! requirement and the section, what the text expects and what the library did, and the seed.
 
+pub mod json;
+pub mod vectors;
+
 use cpb_simulator::World;
 use cpb_simulator::results::{CheckResult, Outcome};
 
 /// The suite the tests of the life cycle use unless they test the suites themselves.
 pub const LIFE_CYCLE_SUITE: cpb_sys::cpb_cipher_suite =
     cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
+
+/// The cipher suites of the format, Section 4.1.
+pub const SUITES: [cpb_sys::cpb_cipher_suite; 6] = [
+    cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256,
+    cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA44_SLHDSA192S_XWING,
+    cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING,
+    cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384,
+    cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM,
+    cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3,
+];
+
+/// Whether the library supports a cipher suite, as `cpb_get_suite_lengths` says, with the status
+/// it returned.
+#[must_use]
+pub fn supports(suite: cpb_sys::cpb_cipher_suite) -> (bool, cpb_sys::cpb_status) {
+    let mut lengths = cpb_sys::cpb_suite_lengths::default();
+    // SAFETY: the structure is valid for writing during the call; the function keeps nothing.
+    let status = unsafe { cpb_sys::cpb_get_suite_lengths(suite, &raw mut lengths) };
+    (status == cpb_sys::cpb_status::CPB_STATUS_OK, status)
+}
 
 /// The strength of the sentence a check tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +49,9 @@ pub enum Strength {
     Required,
     /// SHOULD or SHOULD NOT: a miss is a deviation, listed apart, and the test goes on.
     Recommended,
+    /// A reading of a sentence that the text does not settle yet, with the question asked of it: a
+    /// miss is listed apart as open, and the test goes on.
+    Unsettled,
 }
 
 /// What one check of a test is about.
@@ -65,17 +91,18 @@ impl From<&str> for Failure {
     }
 }
 
-/// Records the outcome of one check and, for a required one that the library missed, fails with
-/// what was expected, what happened and the history of the run.
+/// Records the outcome of one check, and gives it, without failing: for the tests that make many
+/// checks and fail once at the end, with `fail_if_any`.
 ///
 /// # Errors
 ///
-/// The library did not do what a required sentence says.
-pub fn check(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Result<(), Failure> {
+/// The result line cannot be written.
+pub fn record(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Result<Outcome, Failure> {
     let outcome = match (held, claim.strength) {
         (true, _) => Outcome::Passed,
         (false, Strength::Required) => Outcome::Failed,
         (false, Strength::Recommended) => Outcome::Deviation,
+        (false, Strength::Unsettled) => Outcome::Open,
     };
     let result = CheckResult {
         test: claim.test.to_owned(),
@@ -87,6 +114,33 @@ pub fn check(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Res
         outcome,
     };
     result.log().map_err(|error| Failure(format!("cannot write the result line: {error}")))?;
+    Ok(outcome)
+}
+
+/// The most failed checks a test names when it fails.
+const NAMED_FAILURES: usize = 20;
+
+/// Fails a test that recorded failed checks, naming them; the result lines say the rest.
+///
+/// # Errors
+///
+/// `failed` is not empty.
+pub fn fail_if_any(test: &str, seed: u64, failed: &[String]) -> Result<(), Failure> {
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let shown: Vec<&str> = failed.iter().take(NAMED_FAILURES).map(String::as_str).collect();
+    Err(Failure(format!("{test}: {} checks failed (seed {seed}); the first:\n{}", failed.len(), shown.join("\n"))))
+}
+
+/// Records the outcome of one check and, for a required one that the library missed, fails with
+/// what was expected, what happened and the history of the run.
+///
+/// # Errors
+///
+/// The library did not do what a required sentence says.
+pub fn check(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Result<(), Failure> {
+    let outcome = record(world, claim, observed, held)?;
     if outcome == Outcome::Failed {
         return Err(Failure(format!(
             "{} ({}):\nexpected: {}\nobserved: {observed}\n\n{}",

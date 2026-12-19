@@ -23,6 +23,9 @@ pub enum Outcome {
     /// The library did not do what a SHOULD or SHOULD NOT of the text recommends: a deviation,
     /// listed on its own, not a failure.
     Deviation,
+    /// The library did not do what one reading of the text expects, and the text does not yet
+    /// settle which reading holds: listed on its own with the question, not a failure.
+    Open,
 }
 
 impl Outcome {
@@ -31,6 +34,7 @@ impl Outcome {
             Self::Passed => "passed",
             Self::Failed => "failed",
             Self::Deviation => "deviation",
+            Self::Open => "open",
         }
     }
 }

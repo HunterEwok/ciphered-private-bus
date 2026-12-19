@@ -38,6 +38,7 @@ COMMIT_NAME_DIGITS = 40
 OUTCOME_PASSED = "passed"
 OUTCOME_FAILED = "failed"
 OUTCOME_DEVIATION = "deviation"
+OUTCOME_OPEN = "open"
 # The parties whose requirements the library must keep (tests/requirements.toml, `party`).
 LIBRARY_PARTIES = frozenset({"core", "implementation"})
 # How much of what a test printed goes into the file, at most, in characters.
@@ -128,6 +129,12 @@ def check_rows(results: list[dict[str, object]], outcome: str) -> list[list[obje
     ]
 
 
+def passed_counts(results: list[dict[str, object]]) -> list[list[object]]:
+    """Each test with the number of its checks that passed: one test can make thousands."""
+    counts = Counter(str(result["test"]) for result in results if result["outcome"] == OUTCOME_PASSED)
+    return [[test, count] for test, count in sorted(counts.items())]
+
+
 def outside_rows() -> list[list[object]]:
     """Requirements on the library that no test can check through the interface, and why."""
     rows = []
@@ -148,7 +155,7 @@ def summary(statuses: dict[str, str], results: list[dict[str, object]]) -> list[
     test_line = f"- Tests: {len(statuses)}: {tests['ok']} passed, {tests['FAILED']} failed, {tests['ignored']} not run."
     check_line = (
         f"- Checks: {len(results)}: {checks[OUTCOME_PASSED]} passed, {checks[OUTCOME_FAILED]} failed, "
-        f"{checks[OUTCOME_DEVIATION]} deviations from a SHOULD."
+        f"{checks[OUTCOME_DEVIATION]} deviations from a SHOULD, {checks[OUTCOME_OPEN]} open."
     )
     return [test_line, check_line, ""]
 
@@ -189,7 +196,10 @@ def write(arguments: argparse.Namespace) -> str:
     lines += ["## Tests That Stopped without a Result", ""]
     lines += table(["Test", "What it reported"], unreported_failures(run, results))
     lines += ["## Deviations from a SHOULD", "", *table(check_header, check_rows(results, OUTCOME_DEVIATION))]
-    lines += ["## Passed Checks", "", *table(check_header, check_rows(results, OUTCOME_PASSED))]
+    lines += ["## Open: the Text Does Not Settle the Reading Yet", ""]
+    lines += table(check_header, check_rows(results, OUTCOME_OPEN))
+    lines += ["## Passed Checks", ""]
+    lines += table(["Test", "Checks passed"], passed_counts(results))
     lines += ["## Not Checked through the Interface", ""]
     lines += table(["Requirement", "Place", "Why"], outside_rows())
     return "\n".join(lines).rstrip() + "\n"

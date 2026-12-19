@@ -54,10 +54,6 @@ def expand_label(secret: bytes, label: bytes, context: bytes, length: int) -> by
     return hashing.hkdf_expand(gost.STREEBOG256, secret, info + bytes([len(context)]) + context, length)
 
 
-def cases_of(source: str, kind: str) -> list[dict[str, Any]]:
-    return [case for case in source_cases(source) if case.get("kind") == kind]
-
-
 class HashAndBlockCipher(unittest.TestCase):
     def test_rfc6986_streebog(self) -> None:
         """[RFC6986] prints messages and hash codes as numbers; the byte strings are reversed."""
@@ -71,13 +67,13 @@ class HashAndBlockCipher(unittest.TestCase):
     def test_rfc7836_hmac(self) -> None:
         functions = {"hmac 256": gost.STREEBOG256, "hmac 512": gost.STREEBOG512}
         for kind, function in functions.items():
-            for case in cases_of("rfc7836", kind):
+            for case in source_cases("rfc7836", kind):
                 with self.subTest(kind=kind):
                     mac = hashing.hmac(function, raw(case["key"]), raw(case["data"]))
                     self.assertEqual(mac.hex(), case["mac"])
 
     def test_rfc7836_kdf(self) -> None:
-        for case in cases_of("rfc7836", "kdf"):
+        for case in source_cases("rfc7836", "kdf"):
             value = gost.kdf_gostr3411_2012_256(raw(case["key"]), raw(case["label"]), raw(case["seed"]))
             self.assertEqual(value.hex(), case["value"])
 
@@ -102,7 +98,7 @@ class Curves(unittest.TestCase):
     def test_rfc7836_parameter_sets(self) -> None:
         """gostcrypto's canonical parameters equal those of [RFC7836], Appendix A; for the sets of
         twisted Edwards form, the canonical values also follow from e, d, u, v by Section 5.2."""
-        for case in cases_of("rfc7836", "parameter set"):
+        for case in source_cases("rfc7836", "parameter set"):
             with self.subTest(name=case["name"]):
                 values = {name: number(case[name]) for name in gost.CANONICAL_PARAMETER_NAMES}
                 parameters = gost.GostCurve(case["name"], element_length(values["p"]))
@@ -133,7 +129,7 @@ class Curves(unittest.TestCase):
         group = gost.gost_group(gost.GC512A)
         curve = gost.GC512A.curve
         for kind, function in (("vko 256", gost.STREEBOG256), ("vko 512", gost.STREEBOG512)):
-            for case in cases_of("rfc7836", kind):
+            for case in source_cases("rfc7836", kind):
                 with self.subTest(kind=kind):
                     self.assertEqual(group.public_key(raw(case["private_key_a"])).hex(), case["public_key_a"])
                     self.assertEqual(group.public_key(raw(case["private_key_b"])).hex(), case["public_key_b"])
@@ -148,9 +144,7 @@ class Curves(unittest.TestCase):
     def test_rfc9367_ecdhe(self) -> None:
         """The ECDHE of [RFC9367], Section 6.1.1, on GC512C, whose cofactor is 4: the DH of the KEM
         of suite 0x0005 on another curve."""
-        for case in source_cases("rfc9367"):
-            if case.get("kind") != "ecdhe":
-                continue
+        for case in source_cases("rfc9367", "ecdhe"):
             with self.subTest(private_key=case["private_key"][:HEXADECIMAL]):
                 group = gost.gost_group(gost.GostCurve(case["curve"], GOST_ELEMENT_512))
                 private = raw(case["private_key"])
@@ -179,9 +173,7 @@ class Signatures(unittest.TestCase):
     def test_rfc9367_certificate_verify(self) -> None:
         """A signature of gostr34102012_256b over the content of [RFC8446], Section 4.4.3, with the
         public key of the server's certificate: the byte orders of [RFC9367], Section 5.3."""
-        for case in source_cases("rfc9367"):
-            if case.get("kind") != "certificate verify":
-                continue
+        for case in source_cases("rfc9367", "certificate verify"):
             scheme = gost.GostSignature(gost.GostCurve(case["curve"], GOST_ELEMENT_256), gost.STREEBOG256)
             content = CERTIFICATE_VERIFY_PADDING + CERTIFICATE_VERIFY_CONTEXT + raw(case["transcript_hash"])
             public, signature = raw(case["public_key"]), raw(case["signature"])
@@ -217,9 +209,7 @@ class RecordProtection(unittest.TestCase):
     def test_rfc9367_key_schedule(self) -> None:
         """HKDF over GOST R 34.11-2012 ([RFC7836], Section 4.1.1), as the key schedule of
         [RFC9367], Appendix A.1.2, uses it."""
-        for case in source_cases("rfc9367"):
-            if case.get("kind") != "key schedule":
-                continue
+        for case in source_cases("rfc9367", "key schedule"):
             function = gost.STREEBOG256
             zero = bytes(function.output_length)
             early = hashing.hkdf_extract(function, zero, zero)
@@ -238,17 +228,13 @@ class RecordProtection(unittest.TestCase):
             self.assertEqual(finished.hex(), case["finished"])
 
     def test_rfc9367_tlstree(self) -> None:
-        for case in source_cases("rfc9367"):
-            if case.get("kind") != "tlstree":
-                continue
+        for case in source_cases("rfc9367", "tlstree"):
             with self.subTest(root=case["root"], index=case["index"]):
                 self.assertEqual(gost.tlstree(raw(case["root_key"]), case["index"]).hex(), case["key"])
 
     def test_rfc9367_records(self) -> None:
         """Kuznyechik-MGM with the first bit of the nonce set to zero ([RFC9367], Section 4.1.1)."""
-        for case in source_cases("rfc9367"):
-            if case.get("kind") != "record":
-                continue
+        for case in source_cases("rfc9367", "record"):
             with self.subTest(nonce=case["nonce"]):
                 key, nonce, header = raw(case["key"]), raw(case["nonce"]), raw(case["associated_data"])
                 sealed = gost.aead_encrypt(key, nonce, header, raw(case["plaintext"]))

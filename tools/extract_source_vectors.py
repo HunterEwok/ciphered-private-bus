@@ -40,6 +40,12 @@ HEXADECIMAL = 16
 RFC4231_CASES = range(1, 8)
 RFC4231_LAST_CASE = 7
 RFC6234_WHOLE_BYTE_TESTS = (1, 2, 3, 4)
+# The values of a base mode case of HPKE that the vectors keep ([RFC9180], Appendix A).
+HPKE_SETUP_VALUES = ("info", "pkRm", "skRm", "enc", "shared_secret", "key", "base_nonce", "exporter_secret")
+HPKE_ENCRYPTION_VALUES = ("sequence number", "pt", "aad", "nonce", "ct")
+HPKE_EXPORT_VALUES = ("exporter_context", "L", "exported_value")
+# The section of Appendix A that ends the exported values of a case, for any case.
+NEXT_TOP_SECTION = "A."
 STREEBOG256_BITS = 256
 STREEBOG512_BITS = 512
 # The order of the INTEGER values of a parameter set ([RFC7836], Sections 5.1 and 5.2.1).
@@ -218,11 +224,71 @@ def rfc8439(text: str) -> list[dict[str, Any]]:
     ]
 
 
+def colon_values(text: str) -> list[tuple[str, str]]:
+    """The `name: hex` lines of [RFC9180] and its successors, Appendix A, in order: a value runs on
+    over the indented lines of hex after it, across the blank lines of a page break."""
+    values: list[tuple[str, str]] = []
+    for line in text.splitlines():
+        named = re.fullmatch(r"\s*([A-Za-z_][A-Za-z_ ]*): ?([0-9a-f]*)\s*", line)
+        if named is not None:
+            values.append((named.group(1), named.group(2)))
+        elif values and re.fullmatch(r"\s+[0-9a-f]+\s*", line):
+            name, value = values[-1]
+            values[-1] = (name, value + line.strip())
+    return values
+
+
+def hpke_base_mode(text: str, heading: str, section_number: str) -> dict[str, Any]:
+    """A base mode case of [RFC9180], Appendix A, or of [HPKE-PQ], Appendix A: what the recipient
+    needs (identifiers, info, its key pair, enc), the shared secret, the context, and the
+    encryptions and exported values under it."""
+    setup = section(text, heading, f"{section_number}.1.")
+    values = dict(reversed(colon_values(setup)))
+    if values.get("mode") != "0":
+        raise SourceError(f"{section_number}: not base mode")
+    case: dict[str, Any] = {"section": section_number}
+    for name in ("kem_id", "kdf_id", "aead_id"):
+        case[name] = int(values[name])
+    for name in HPKE_SETUP_VALUES:
+        if name not in values:
+            raise SourceError(f"{section_number}: no {name}")
+        case[name] = values[name]
+    encryptions = section(text, f"{section_number}.1.  Encryptions", f"{section_number}.2.")
+    case["encryptions"] = grouped(colon_values(encryptions), "sequence number", HPKE_ENCRYPTION_VALUES)
+    exports = section(text, f"{section_number}.2.  Exported Values", NEXT_TOP_SECTION)
+    case["exports"] = grouped(colon_values(exports), "exporter_context", HPKE_EXPORT_VALUES)
+    return case
+
+
+def grouped(values: list[tuple[str, str]], first: str, names: tuple[str, ...]) -> list[dict[str, str]]:
+    """Consecutive `name: value` lines as groups, each opened by the name `first`."""
+    groups: list[dict[str, str]] = []
+    for name, value in values:
+        if name == first:
+            groups.append({})
+        if groups and name in names:
+            groups[-1][name.replace(" ", "_")] = value
+    for group in groups:
+        if len(group) != len(names):
+            raise SourceError(f"a group of {first} without all of {', '.join(names)}")
+    return groups
+
+
 def rfc9180(text: str) -> list[dict[str, Any]]:
     body = section(text, "A.3.1.  Base Setup Information", "A.3.1.1.")
     names = ("ikmE", "pkEm", "skEm", "ikmR", "pkRm", "skRm", "enc", "shared_secret")
     values = named_values(body, names)
-    return [{"section": "A.3.1", "kem": "DHKEM(P-256, HKDF-SHA256)", "kem_id": 16} | values]
+    return [
+        {"section": "A.3.1", "kind": "dhkem", "kem": "DHKEM(P-256, HKDF-SHA256)", "kem_id": 16} | values,
+        {"kind": "hpke"} | hpke_base_mode(text, "A.5.1.  Base Setup Information", "A.5.1"),
+    ]
+
+
+def hpke_pq(text: str) -> list[dict[str, Any]]:
+    return [
+        {"kind": "hpke", "kem": "ML-KEM-1024"} | hpke_base_mode(text, "A.3.1.  Base Setup Information", "A.3.1"),
+        {"kind": "hpke", "kem": "X-Wing"} | hpke_base_mode(text, "A.5.1.  Base Setup Information", "A.5.1"),
+    ]
 
 
 def rfc6979(text: str) -> list[dict[str, Any]]:
@@ -757,6 +823,13 @@ SOURCES = (
         "https://www.rfc-editor.org/rfc/rfc9180.txt",
         "f45a8b7c30231b26d668b1e8168074e5ab514b174d656b67e859895117f1f8f6",
         rfc9180,
+    ),
+    Source(
+        "hpke_pq",
+        "Post-Quantum and Post-Quantum/Traditional Hybrid Algorithms for HPKE, draft-ietf-hpke-pq-05",
+        "https://www.ietf.org/archive/id/draft-ietf-hpke-pq-05.txt",
+        "c3afa3981c7e2aacac4912a8b58eca14a92a10c66c4fd4e9ff078195a1ac9c5d",
+        hpke_pq,
     ),
     Source(
         "rfc6979",

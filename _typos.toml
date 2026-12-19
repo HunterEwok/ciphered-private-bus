@@ -13,3 +13,8 @@ COSE = "COSE"
 # "GOST R 34.10-2012: Digital Signature Algorithm", the title of RFC 7091, and the GOST cipher
 # suites of RFC 9367.
 gost = "gost"
+
+[default]
+# Hexadecimal byte strings of the vector files (vectors/): typos reads the letters between their
+# digits as words.
+extend-ignore-re = ['"([0-9a-f]{2})+"']

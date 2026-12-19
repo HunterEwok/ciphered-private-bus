@@ -13,6 +13,7 @@ A file that was not fetched is a skipped test that says "source unavailable", no
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 import unittest
@@ -46,8 +47,10 @@ SAMPLE_COUNT = 8
 MLDSA_RANDOMNESS_LENGTH = 32
 
 
-def source_cases(name: str) -> list[dict[str, Any]]:
-    return json.loads((SOURCE_DIRECTORY / f"{name}.json").read_text(encoding="utf-8"))["cases"]
+def source_cases(name: str, kind: str | None = None) -> list[dict[str, Any]]:
+    """The cases of vectors/sources/<name>.json, or only those of one kind."""
+    cases = json.loads((SOURCE_DIRECTORY / f"{name}.json").read_text(encoding="utf-8"))["cases"]
+    return [case for case in cases if kind is None or case.get("kind") == kind]
 
 
 def external(test: unittest.TestCase, name: str) -> Any:
@@ -365,7 +368,7 @@ class Signatures(unittest.TestCase):
 class KeyEncapsulation(unittest.TestCase):
     def test_rfc9180_dhkem_p256(self) -> None:
         scheme = kem.DHKEM_P256_HKDF_SHA256
-        for case in source_cases("rfc9180"):
+        for case in source_cases("rfc9180", "dhkem"):
             self.assertEqual(scheme.key_pair(raw(case["ikmE"])), (raw(case["skEm"]), raw(case["pkEm"])))
             self.assertEqual(scheme.key_pair(raw(case["ikmR"])), (raw(case["skRm"]), raw(case["pkRm"])))
             secret, encapsulation = scheme.encap(raw(case["pkRm"]), raw(case["ikmE"]))
@@ -378,7 +381,7 @@ class KeyEncapsulation(unittest.TestCase):
         scheme = kem.Dhkem(
             "DHKEM(P-256) on curves.py", kem.P256_OWN_ARITHMETIC, hashing.SHA256, kem.DHKEM_P256_HKDF_SHA256_IDENTIFIER
         )
-        for case in source_cases("rfc9180"):
+        for case in source_cases("rfc9180", "dhkem"):
             self.assertEqual(scheme.key_pair(raw(case["ikmR"])), (raw(case["skRm"]), raw(case["pkRm"])))
             secret, encapsulation = scheme.encap(raw(case["pkRm"]), raw(case["ikmE"]))
             self.assertEqual((secret.hex(), encapsulation.hex()), (case["shared_secret"], case["enc"]))
@@ -472,6 +475,23 @@ class KeyEncapsulation(unittest.TestCase):
                 secret, encapsulation = kem.XWING.encap(public, raw(case["eseed"]))
                 self.assertEqual((secret, encapsulation), (raw(case["ss"]), raw(case["ct"])))
                 self.assertEqual(kem.XWING.decap(encapsulation, private), secret)
+
+
+class LibraryInternals(unittest.TestCase):
+    """tools/cpb_crypto calls two functions that kyber-py does not export as its interface; a new
+    release that renames them or changes their parameters must fail here, not change a vector."""
+
+    def test_kyber_internal_functions(self) -> None:
+        for scheme in (ML_KEM_768, ML_KEM_1024):
+            with self.subTest(scheme=type(scheme).__name__):
+                self.assertEqual(list(inspect.signature(scheme._encaps_internal).parameters), ["ek", "m"])
+                self.assertEqual(list(inspect.signature(scheme._keygen_internal).parameters), ["d", "z"])
+
+    def test_dilithium_deterministic_signing(self) -> None:
+        for scheme in (ML_DSA_44, ML_DSA_65, ML_DSA_87):
+            with self.subTest(scheme=type(scheme).__name__):
+                parameters = inspect.signature(scheme.sign).parameters
+                self.assertIn("deterministic", parameters)
 
 
 if __name__ == "__main__":

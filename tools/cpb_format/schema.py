@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from dataclasses import dataclass
 from functools import cache
@@ -45,12 +46,50 @@ class Schema:
         return self.suites[suite].get(name)
 
 
+# Section 10.2 names in KeyContext the encapsulation that carried each side's secret, by its
+# EncapsulationRef (Section 10.4, label "CPB encapsulation reference", value the encapsulation field
+# of Nenc bytes). docs/spec/format-schema.json does not carry these two fields yet: this is the one
+# place that adds them, and it goes once the schema has them.
+ENCAPSULATION_REF = "EncapsulationRef"
+KEY_CONTEXT = "KeyContext"
+REFERENCE_TEMPLATE = "KeyRef"
+ENCAPSULATION_FIELDS_AFTER = {
+    "sender_boot_count": "sender_encapsulation",
+    "receiver_boot_count": "receiver_encapsulation",
+}
+
+
+def with_encapsulation_references(types: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The types of the schema with EncapsulationRef and the two fields of KeyContext that name it."""
+    if ENCAPSULATION_REF in types:
+        return types
+    template = types[REFERENCE_TEMPLATE]
+    reference = copy.deepcopy(template) | {"name": ENCAPSULATION_REF, "section": "10.4"}
+    reference["of"] = reference["of"] | {"name": ENCAPSULATION_REF}
+    key_context = copy.deepcopy(types[KEY_CONTEXT])
+    fields = []
+    for field in key_context["fields"]:
+        fields.append(field)
+        if field["name"] in ENCAPSULATION_FIELDS_AFTER:
+            fields.append(
+                {
+                    "name": ENCAPSULATION_FIELDS_AFTER[field["name"]],
+                    "type": ENCAPSULATION_REF,
+                    "alias": True,
+                    "kind": "alias",
+                }
+            )
+    key_context["fields"] = fields
+    key_context.pop("size", None)
+    return types | {ENCAPSULATION_REF: reference, KEY_CONTEXT: key_context}
+
+
 @cache
 def load(path: Path = SCHEMA) -> Schema:
     raw = json.loads(path.read_text(encoding="utf-8"))
     suites = {parse_suite_name(name): lengths for name, lengths in raw["cipher_suites"].items()}
     return Schema(
-        types={entry["name"]: entry for entry in raw["types"]},
+        types=with_encapsulation_references({entry["name"]: entry for entry in raw["types"]}),
         suites=suites,
         numbers=dict(raw["named_numbers"]),
         version=raw["specification_version"],

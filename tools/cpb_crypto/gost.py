@@ -186,6 +186,30 @@ def aead_decrypt(key: bytes, nonce: bytes, associated_data: bytes, sealed: bytes
 
 
 @dataclass(frozen=True)
+class KuznyechikMgmAead:
+    """Kuznyechik-MGM with the first bit of the nonce set to zero, without TLSTREE: the AEAD of
+    suite 0x0005 where a key seals one message (format.md, Sections 11.2 and 11.4)."""
+
+    name: str = "Kuznyechik-MGM"
+    key_length: int = KEY_LENGTH
+    nonce_length: int = BLOCK_LENGTH
+    tag_length: int = TAG_LENGTH
+
+    def seal(self, key: bytes, nonce: bytes, associated_data: bytes, plaintext: bytes) -> bytes:
+        if len(key) != self.key_length or len(nonce) != self.nonce_length:
+            raise ValueError(f"{self.name}: key of {len(key)} bytes or nonce of {len(nonce)} bytes")
+        return aead_encrypt(key, nonce, associated_data, plaintext)
+
+    def open(self, key: bytes, nonce: bytes, associated_data: bytes, ciphertext: bytes) -> bytes | None:
+        if len(key) != self.key_length or len(nonce) != self.nonce_length:
+            raise ValueError(f"{self.name}: key of {len(key)} bytes or nonce of {len(nonce)} bytes")
+        return aead_decrypt(key, nonce, associated_data, ciphertext)
+
+
+KUZNYECHIK_MGM = KuznyechikMgmAead()
+
+
+@dataclass(frozen=True)
 class GostCurve:
     """A parameter set of GOST R 34.10-2012 in canonical form: the one gostcrypto has under the
     identifier, or the values p, a, b, m, q, x, y given here (the example curve of [RFC7091],

@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/HunterEwok/ciphered-private-bus/vectors/crypto-schema.json",
+  "title": "Cryptographic vectors of Ciphered Private Bus",
+  "description": "One file of vectors/crypto/ for each cipher suite: the key derivation, references, signatures, key encapsulation, packet sealing and owner exchange of docs/spec/format.md, each with the section that defines it. A case a receiver accepts has the result valid, one it refuses invalid, and one the text allows either way acceptable. A signature or encapsulation here is an input to signature verification or Decap: an implementation signs and encapsulates with its own fresh randomness, and those bytes are never compared with these. Written by tools/make_crypto_vectors.py.",
+  "type": "object",
+  "required": [
+    "$schema", "specification_version", "cipher_suite", "lengths", "keys", "expand_with_label", "ref_hash",
+    "packet_keys", "binders", "signatures", "key_encapsulation", "packets", "owner_requests"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"const": "../crypto-schema.json"},
+    "specification_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "cipher_suite": {"type": "string", "pattern": "^0x[0-9A-F]{4}$"},
+    "lengths": {
+      "description": "The lengths of docs/spec/format.md, Section 4.2, that the algorithms of the suite give.",
+      "type": "object",
+      "additionalProperties": {"type": "integer", "minimum": 0}
+    },
+    "keys": {
+      "type": "object",
+      "required": ["private_key_form", "owner_public_key", "group", "devices"],
+      "additionalProperties": false,
+      "properties": {
+        "private_key_form": {"type": "string"},
+        "owner_public_key": {"$ref": "#/$defs/hex"},
+        "group": {
+          "type": "object",
+          "required": ["owner_key", "epoch", "next_owner_key_hash"],
+          "additionalProperties": false,
+          "properties": {
+            "owner_key": {"$ref": "#/$defs/hex"},
+            "epoch": {"type": "integer", "minimum": 0},
+            "next_owner_key_hash": {"$ref": "#/$defs/hex"}
+          }
+        },
+        "devices": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["public_key", "session_private_key", "session_public_key", "key_ref", "session_ref"],
+            "additionalProperties": false,
+            "properties": {
+              "public_key": {"$ref": "#/$defs/hex"},
+              "session_private_key": {"$ref": "#/$defs/hex"},
+              "session_public_key": {"$ref": "#/$defs/hex"},
+              "key_ref": {"$ref": "#/$defs/hex"},
+              "session_ref": {"$ref": "#/$defs/hex"}
+            }
+          }
+        }
+      }
+    },
+    "expand_with_label": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/expand_with_label"}},
+    "ref_hash": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/ref_hash"}},
+    "packet_keys": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/packet_keys"}},
+    "binders": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/binder"}},
+    "signatures": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/signature"}},
+    "key_encapsulation": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/key_encapsulation"}},
+    "packets": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/packet"}},
+    "owner_requests": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/owner_request"}}
+  },
+  "$defs": {
+    "hex": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "hex_or_null": {"oneOf": [{"$ref": "#/$defs/hex"}, {"type": "null"}]},
+    "section": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)*$"},
+    "result": {"enum": ["valid", "invalid", "acceptable"]},
+    "expand_with_label": {
+      "type": "object",
+      "required": ["section", "secret", "label", "context", "length", "kdf_label", "output"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "secret": {"$ref": "#/$defs/hex"},
+        "label": {"type": "string"},
+        "context": {"$ref": "#/$defs/hex"},
+        "length": {"type": "integer", "minimum": 1},
+        "kdf_label": {"$ref": "#/$defs/hex"},
+        "output": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "ref_hash": {
+      "type": "object",
+      "required": ["section", "label", "value", "ref_hash_input", "hash"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "label": {"type": "string"},
+        "value": {"$ref": "#/$defs/hex"},
+        "ref_hash_input": {"$ref": "#/$defs/hex"},
+        "hash": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "packet_keys": {
+      "type": "object",
+      "required": [
+        "section", "exchange", "direction", "encapsulation_of_sender", "encapsulation_of_receiver",
+        "secret_of_sender", "secret_of_receiver", "third_part", "key_context", "ikm", "prk", "key", "iv", "key_pointer"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "exchange": {"enum": ["pair", "bootstrapping", "short_code"]},
+        "direction": {"type": "string"},
+        "encapsulation_of_sender": {"$ref": "#/$defs/hex"},
+        "encapsulation_of_receiver": {"$ref": "#/$defs/hex"},
+        "secret_of_sender": {"$ref": "#/$defs/hex"},
+        "secret_of_receiver": {"$ref": "#/$defs/hex"},
+        "third_part": {"$ref": "#/$defs/hex"},
+        "key_context": {"$ref": "#/$defs/hex"},
+        "ikm": {"$ref": "#/$defs/hex"},
+        "prk": {"$ref": "#/$defs/hex"},
+        "key": {"$ref": "#/$defs/hex"},
+        "iv": {"$ref": "#/$defs/hex"},
+        "key_pointer": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "binder": {
+      "type": "object",
+      "required": ["section", "code_secret", "device_key", "session_key", "boot_count", "binder_input", "binder"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "code_secret": {"$ref": "#/$defs/hex"},
+        "device_key": {"$ref": "#/$defs/hex"},
+        "session_key": {"$ref": "#/$defs/hex"},
+        "boot_count": {"type": "integer", "minimum": 0},
+        "binder_input": {"$ref": "#/$defs/hex"},
+        "binder": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "signature": {
+      "type": "object",
+      "required": ["section", "signer", "description", "public_key", "signature_content", "signature", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "signer": {"enum": ["device", "owner"]},
+        "description": {"type": "string"},
+        "public_key": {"$ref": "#/$defs/hex"},
+        "signature_content": {"$ref": "#/$defs/hex"},
+        "signature": {"$ref": "#/$defs/hex"},
+        "result": {"$ref": "#/$defs/result"}
+      }
+    },
+    "key_encapsulation": {
+      "type": "object",
+      "required": ["section", "operation", "description", "public_key", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "operation": {"enum": ["Encap", "Decap"]},
+        "description": {"type": "string"},
+        "private_key": {"$ref": "#/$defs/hex"},
+        "public_key": {"$ref": "#/$defs/hex"},
+        "encapsulation": {"$ref": "#/$defs/hex"},
+        "shared_secret": {"$ref": "#/$defs/hex_or_null"},
+        "result": {"$ref": "#/$defs/result"}
+      }
+    },
+    "packet": {
+      "type": "object",
+      "required": ["section", "key", "iv", "sequence_number", "nonce", "record_key", "description", "packet", "content", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "key": {"$ref": "#/$defs/hex"},
+        "iv": {"$ref": "#/$defs/hex"},
+        "sequence_number": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+        "nonce": {"$ref": "#/$defs/hex"},
+        "record_key": {"$ref": "#/$defs/hex"},
+        "description": {"type": "string"},
+        "packet": {"$ref": "#/$defs/hex"},
+        "content": {"$ref": "#/$defs/hex_or_null"},
+        "result": {"$ref": "#/$defs/result"}
+      }
+    },
+    "owner_request": {
+      "type": "object",
+      "required": [
+        "section", "description", "recipient_private_key", "recipient_public_key", "owner_request_info",
+        "owner_request", "aad", "enc", "content", "host_response", "result"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "description": {"type": "string"},
+        "recipient_private_key": {"$ref": "#/$defs/hex"},
+        "recipient_public_key": {"$ref": "#/$defs/hex"},
+        "owner_request_info": {"$ref": "#/$defs/hex"},
+        "owner_request": {"$ref": "#/$defs/hex"},
+        "aad": {"$ref": "#/$defs/hex"},
+        "enc": {"$ref": "#/$defs/hex"},
+        "content": {"$ref": "#/$defs/hex_or_null"},
+        "host_response": {"oneOf": [{"$ref": "#/$defs/host_response"}, {"type": "null"}]},
+        "result": {"$ref": "#/$defs/result"}
+      }
+    },
+    "host_response": {
+      "type": "object",
+      "required": ["section", "secret", "response_nonce", "prk", "key", "nonce", "aad", "content", "host_response"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "secret": {"$ref": "#/$defs/hex"},
+        "response_nonce": {"$ref": "#/$defs/hex"},
+        "prk": {"$ref": "#/$defs/hex"},
+        "key": {"$ref": "#/$defs/hex"},
+        "nonce": {"$ref": "#/$defs/hex"},
+        "aad": {"$ref": "#/$defs/hex"},
+        "content": {"$ref": "#/$defs/hex"},
+        "host_response": {"$ref": "#/$defs/hex"}
+      }
+    }
+  }
+}

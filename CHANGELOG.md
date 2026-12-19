@@ -8,6 +8,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Skeletons of two second, independent models in `models/`, in development and proving nothing
+  yet: `models/bus-ivy/`, the rules of the bus in Ivy, and `models/keys-proverif/`, the keys and
+  messages of the bus in ProVerif, each to be written from the specification. The table of models gains a status
+  column.
 - Goals and glossary of the bus in `docs/spec/`: six axioms (permitted actions, membership,
   hierarchy, subordination, no rollback and the pipe), what the bus guarantees, against whom,
   what an application receives from it, and the terms the specification is written in; the

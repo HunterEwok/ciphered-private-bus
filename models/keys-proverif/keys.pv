@@ -1,0 +1,46 @@
+(* SPDX-License-Identifier: MPL-2.0 *)
+(* SPDX-FileCopyrightText: 2026 HunterEwok *)
+
+(* Skeleton of the model of the keys and messages of the bus: the network and the primitives of
+   a cipher suite as ideal functions. It has no roles, events or queries yet, so it proves
+   nothing. *)
+
+(* The transport, which the attacker controls. *)
+free network: channel.
+
+(* Signature: the owner signature and the device signature (format, Section 4.9). *)
+type signing_key.
+type verification_key.
+fun verification_key_of(signing_key): verification_key.
+fun sign(signing_key, bitstring): bitstring.
+reduc forall private_key: signing_key, content: bitstring;
+  verify(verification_key_of(private_key), content, sign(private_key, content)) = true.
+
+(* Key encapsulation: Encap and Decap of the session key pair. *)
+type decapsulation_key.
+type encapsulation_key.
+type encapsulation_randomness.
+type shared_secret.
+fun encapsulation_key_of(decapsulation_key): encapsulation_key.
+fun encapsulation(encapsulation_key, encapsulation_randomness): bitstring.
+fun encapsulated_secret(encapsulation_key, encapsulation_randomness): shared_secret.
+reduc forall private_key: decapsulation_key, randomness: encapsulation_randomness;
+  decap(encapsulation(encapsulation_key_of(private_key), randomness), private_key) =
+    encapsulated_secret(encapsulation_key_of(private_key), randomness).
+
+(* Authenticated encryption with associated data: AEAD-Seal and AEAD-Open. *)
+type aead_key.
+type nonce.
+fun aead_seal(aead_key, nonce, bitstring, bitstring): bitstring.
+reduc forall key: aead_key, packet_nonce: nonce, associated_data: bitstring, plaintext: bitstring;
+  aead_open(key, packet_nonce, associated_data,
+    aead_seal(key, packet_nonce, associated_data, plaintext)) = plaintext.
+
+(* Hash and key derivation: Hash, HKDF-Extract and HKDF-Expand. *)
+type pseudorandom_key.
+fun hash(bitstring): bitstring.
+fun hkdf_extract(bitstring, shared_secret): pseudorandom_key.
+fun hkdf_expand(pseudorandom_key, bitstring): aead_key.
+
+process
+  0

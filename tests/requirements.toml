@@ -1468,55 +1468,55 @@ tests = []
 id = "T-091"
 state = "Stopped"
 input = "`cpb_core_bind_group`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-092"
 state = "New device"
 input = "`cpb_core_bind_group`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::new_device_takes_the_group_given_at_its_creation"]
 
 [[transition]]
 id = "T-093"
 state = "First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`cpb_core_bind_group`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-094"
 state = "New device"
 input = "`cpb_core_start_session`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::a_new_session_is_announced_as_the_state_says"]
 
 [[transition]]
 id = "T-095"
 state = "First host without a group state, Bootstrapped, Host without a group state certificate, Host, Host after the group closure"
 input = "`cpb_core_start_session`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::a_new_session_is_announced_as_the_state_says"]
 
 [[transition]]
 id = "T-096"
 state = "Group member without a group state certificate, Group member"
 input = "`cpb_core_start_session`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::a_new_session_is_announced_as_the_state_says"]
 
 [[transition]]
 id = "T-097"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`cpb_core_set_session_lifetime`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::every_state_takes_the_limits_of_the_application"]
 
 [[transition]]
 id = "T-098"
 state = "New device, First host without a group state, Bootstrapped, Host after the group closure"
 input = "`cpb_core_open_transfer`, `cpb_core_send_data`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-099"
 state = "Group member without a group state certificate"
 input = "`cpb_core_open_transfer`, `cpb_core_send_data`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[transition]]
 id = "T-100"
@@ -1534,76 +1534,76 @@ tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 id = "T-102"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`cpb_core_set_receive_limit`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::every_state_takes_the_limits_of_the_application", "tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[transition]]
 id = "T-103"
 state = "New device, First host without a group state, Bootstrapped, Host after the group closure"
 input = "`cpb_core_forget_transfers`, `cpb_core_forget_packets`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-104"
 state = "Group member without a group state certificate, Group member, Host without a group state certificate, Host"
 input = "`cpb_core_forget_transfers`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[transition]]
 id = "T-105"
 state = "Group member without a group state certificate, Group member, Host without a group state certificate, Host"
 input = "`cpb_core_forget_packets`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[transition]]
 id = "T-106"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[transition]]
 id = "T-107"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host after the group closure"
 input = "`cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-108"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping", "tests/conformance/tests/commands.rs::host_without_certificate_takes_codes"]
 
 [[transition]]
 id = "T-109"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host after the group closure"
 input = "`cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-110"
 state = "New device"
 input = "`cpb_core_issue_device_bootstrapping_code`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
 
 [[transition]]
 id = "T-111"
 state = "New device"
 input = "`cpb_core_start_bootstrapping`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
 
 [[transition]]
 id = "T-112"
 state = "New device"
 input = "`cpb_core_issue_short_code`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
 
 [[transition]]
 id = "T-113"
 state = "New device"
 input = "`cpb_core_open_short_code_window`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
 
 [[transition]]
 id = "T-114"
 state = "First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`"
-tests = []
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]

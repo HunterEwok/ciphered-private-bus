@@ -17,6 +17,7 @@
 
 use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
+use super::group;
 use super::log::LogRecord;
 use super::names::KeyLocation;
 use super::records;
@@ -161,6 +162,11 @@ impl Config {
             device_candidate: largest(device_candidate_length),
             device_private: largest(device_private_length),
             device_public: largest(|suite| suite.lengths().device_key),
+            group: largest(group::group_record_length),
+            group_state: largest(group::longest_group_state_record),
+            own_line: largest(group::longest_own_line_record),
+            host_line: largest(group::longest_host_line_record),
+            certificate_number: largest(group::certificate_number_record_length),
         };
         Ok(MemoryPlan {
             store_slots: count(self.limits.max_queued_outputs)?,
@@ -198,6 +204,16 @@ pub struct ByteAreas {
     pub device_private: usize,
     /// The public device key.
     pub device_public: usize,
+    /// The record of the Group the device holds.
+    pub group: usize,
+    /// The record of the signed group state, tail included.
+    pub group_state: usize,
+    /// The record of the device's own line, its proof and its display name.
+    pub own_line: usize,
+    /// The record of the host's line and its proof.
+    pub host_line: usize,
+    /// The record of the host number and the hash of the last group state certificate.
+    pub certificate_number: usize,
 }
 
 impl ByteAreas {
@@ -207,10 +223,20 @@ impl ByteAreas {
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` if the sum does not fit the addresses of this platform.
     pub fn total(&self) -> Result<usize, Failure> {
-        [self.record_out, self.device_candidate, self.device_private, self.device_public]
-            .into_iter()
-            .try_fold(self.record_in, usize::checked_add)
-            .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
+        [
+            self.record_out,
+            self.device_candidate,
+            self.device_private,
+            self.device_public,
+            self.group,
+            self.group_state,
+            self.own_line,
+            self.host_line,
+            self.certificate_number,
+        ]
+        .into_iter()
+        .try_fold(self.record_in, usize::checked_add)
+        .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
     }
 }
 

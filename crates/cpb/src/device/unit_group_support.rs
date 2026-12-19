@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! A group for the unit tests of the core, made as the group owner's tool makes one: the owner key,
+//! one line per device key the test gives, the tree of lines, the signed group state, and the records
+//! a group member keeps of it.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::group::{self, CertificateNumber};
+use super::names::RecordKind;
+use crate::codec::{
+    CipherSuite, EncodeError, Group, GroupState, OWN_MINOR_VERSION, Place, RefHashInput, RefHashValue, SALT_LENGTH,
+    Sink, encode_line_set, label,
+};
+use crate::crypto::schedule::ref_hash;
+use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
+use crate::signed::sign_signed;
+use crate::tree::{TreeHash, leaf_hash, node_hash};
+
+/// The epoch of the test group.
+pub(super) const TEST_EPOCH: u16 = 2;
+/// The number of its group state.
+pub(super) const TEST_GROUP_STATE_NUMBER: u32 = 6;
+/// Its longest session lifetime, in seconds.
+pub(super) const TEST_SESSION_LIFETIME: u32 = 3600;
+/// The byte of the hashes the test group names but never checks: the next owner key, the group
+/// name, the key tree.
+const UNCHECKED_HASH_BYTE: u8 = 0x5A;
+/// A record of the group is written into a buffer this long, longer than any.
+const RECORD_BUFFER: usize = 1 << 16;
+/// The factor between the sizes of two levels of the tree.
+const BRANCHES: usize = 2;
+
+/// A sink into a vector.
+#[derive(Default)]
+pub(super) struct Bytes(pub(super) Vec<u8>);
+
+impl Sink for Bytes {
+    fn put(&mut self, bytes: &[u8], _place: Place) -> Result<(), EncodeError> {
+        self.0.extend_from_slice(bytes);
+        Ok(())
+    }
+}
+
+/// A key pair of the group owner, from the first candidate that is a key.
+fn owner_key_pair(crypto: &dyn SuiteCrypto) -> (Vec<u8>, Vec<u8>) {
+    let lengths = crypto.private_lengths().signature(Signer::Owner);
+    let mut private = vec![0; lengths.private_key];
+    let mut public = vec![0; crypto.suite().lengths().owner_key];
+    let made = (1..=u8::MAX).any(|byte| {
+        crypto.signature_key_pair(Signer::Owner, &vec![byte; lengths.candidate], &mut private, &mut public).is_ok()
+    });
+    assert!(made, "no candidate is a key");
+    (private, public)
+}
+
+/// One line of the test group.
+#[derive(Clone, Debug)]
+pub(super) struct TestLine {
+    /// `member_key`.
+    pub(super) member_key: Vec<u8>,
+    /// The indexes of its permissions.
+    pub(super) permissions: Vec<u16>,
+    /// The salt of its display name.
+    pub(super) salt: Vec<u8>,
+    /// Its display name.
+    pub(super) name: Vec<u8>,
+}
+
+/// A group of one epoch with one signed group state.
+pub(super) struct TestGroup {
+    pub(super) suite: CipherSuite,
+    pub(super) owner_private: Vec<u8>,
+    pub(super) owner_public: Vec<u8>,
+    pub(super) next_owner_key_hash: Vec<u8>,
+    pub(super) epoch: u16,
+    pub(super) host: u16,
+    pub(super) lines: Vec<TestLine>,
+    /// The signed `GroupState`, whole.
+    pub(super) state: Vec<u8>,
+}
+
+impl TestGroup {
+    /// A group with one line per key of `members`, in order, and the host at `host`. Each line but
+    /// the host's may send to every other line; the host's has no permission (format 6.2).
+    pub(super) fn new(suite: CipherSuite, members: &[Vec<u8>], host: u16) -> Self {
+        let crypto = suite_crypto(suite).unwrap();
+        let (owner_private, owner_public) = owner_key_pair(crypto);
+        let count = u16::try_from(members.len()).unwrap();
+        let lines = members
+            .iter()
+            .enumerate()
+            .map(|(index, key)| {
+                let index = u16::try_from(index).unwrap();
+                let permissions =
+                    if index == host { Vec::new() } else { (0..count).filter(|other| *other != index).collect() };
+                TestLine {
+                    member_key: key.clone(),
+                    permissions,
+                    salt: vec![u8::try_from(index % 256).unwrap(); SALT_LENGTH],
+                    name: format!("device {index}").into_bytes(),
+                }
+            })
+            .collect();
+        let mut group = Self {
+            suite,
+            owner_private,
+            owner_public,
+            next_owner_key_hash: vec![UNCHECKED_HASH_BYTE; suite.lengths().hash],
+            epoch: TEST_EPOCH,
+            host,
+            lines,
+            state: Vec::new(),
+        };
+        group.sign();
+        group
+    }
+
+    fn crypto(&self) -> &'static dyn SuiteCrypto {
+        suite_crypto(self.suite).unwrap()
+    }
+
+    /// The `Group` of the epoch.
+    pub(super) fn group(&self) -> Group<'_> {
+        Group { owner_key: &self.owner_public, epoch: self.epoch, next_owner_key_hash: &self.next_owner_key_hash }
+    }
+
+    fn line_count(&self) -> u16 {
+        u16::try_from(self.lines.len()).unwrap()
+    }
+
+    /// The encoded `SaltedName` of line `index`.
+    pub(super) fn salted_name(&self, index: u16) -> Vec<u8> {
+        let line = &self.lines[usize::from(index)];
+        let mut bytes = line.salt.clone();
+        bytes.push(u8::try_from(line.name.len()).unwrap());
+        bytes.extend_from_slice(&line.name);
+        bytes
+    }
+
+    /// The encoded `GroupStateLine` of line `index`.
+    pub(super) fn line(&self, index: u16) -> Vec<u8> {
+        let line = &self.lines[usize::from(index)];
+        let mut bytes = Bytes(line.member_key.clone());
+        encode_line_set(&mut bytes, &line.permissions, self.line_count()).unwrap();
+        let mut name_hash = vec![0; self.suite.lengths().hash];
+        let name = self.salted_name(index);
+        let input = RefHashInput { label: label::DISPLAY_NAME, value: RefHashValue::Bytes(&name) };
+        ref_hash(self.crypto(), &input, &mut name_hash).unwrap();
+        bytes.0.extend_from_slice(&name_hash);
+        bytes.0
+    }
+
+    /// The levels of the tree of lines, leaves first: a node without a right sibling goes up as it
+    /// is, which gives the tree of RFC 9162, Section 2.1.1.
+    fn levels(&self) -> Vec<Vec<TreeHash>> {
+        let crypto = self.crypto();
+        let mut levels: Vec<Vec<TreeHash>> =
+            vec![(0..self.line_count()).map(|index| leaf_hash(crypto, &self.line(index)).unwrap()).collect()];
+        while levels.last().unwrap().len() > 1 {
+            let below = levels.last().unwrap();
+            let above = below
+                .chunks(BRANCHES)
+                .map(|pair| match pair {
+                    [left, right] => node_hash(crypto, left, right).unwrap(),
+                    _ => pair[0],
+                })
+                .collect();
+            levels.push(above);
+        }
+        levels
+    }
+
+    /// The root of the tree of lines.
+    pub(super) fn root(&self) -> Vec<u8> {
+        self.levels().last().unwrap()[0].as_bytes().to_vec()
+    }
+
+    /// The path of the inclusion proof of line `index`, the hashes one after another.
+    pub(super) fn path(&self, index: u16) -> Vec<u8> {
+        let mut path = Vec::new();
+        let mut position = usize::from(index);
+        for level in self.levels().iter().take_while(|level| level.len() > 1) {
+            if let Some(sibling) = level.get(position ^ 1) {
+                path.extend_from_slice(sibling.as_bytes());
+            }
+            position /= BRANCHES;
+        }
+        path
+    }
+
+    /// The encoded `ProvenLine` of line `index`.
+    pub(super) fn proven_line(&self, index: u16) -> Vec<u8> {
+        let mut bytes = self.line(index);
+        let path = self.path(index);
+        bytes.extend_from_slice(&index.to_be_bytes());
+        bytes.extend_from_slice(&u16::try_from(path.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(&path);
+        bytes
+    }
+
+    /// Signs the group state of the current lines, with `tail` as the fields of a later minor
+    /// version.
+    pub(super) fn sign_with_tail(&mut self, minor_version: u8, tail: &[u8]) {
+        let lengths = self.suite.lengths();
+        let root = self.root();
+        let unchecked = vec![UNCHECKED_HASH_BYTE; lengths.hash];
+        let signature_placeholder = vec![0; lengths.owner_signature];
+        let mut state = GroupState {
+            minor_version,
+            cipher_suite: self.suite,
+            group: self.group(),
+            group_state_number: TEST_GROUP_STATE_NUMBER,
+            host: self.host,
+            max_session_lifetime: TEST_SESSION_LIFETIME,
+            group_name_hash: &unchecked,
+            line_count: self.line_count(),
+            root: &root,
+            key_root: &unchecked,
+            tail,
+            owner_signature: &signature_placeholder,
+        };
+        let mut to_be_signed = Bytes::default();
+        state.write_to_be_signed(&mut to_be_signed).unwrap();
+        let crypto = self.crypto();
+        let randomness = vec![UNCHECKED_HASH_BYTE; crypto.private_lengths().signature(Signer::Owner).randomness];
+        let mut signature = vec![0; lengths.owner_signature];
+        sign_signed(
+            crypto,
+            Signer::Owner,
+            &self.owner_private,
+            &self.group(),
+            &to_be_signed.0,
+            &randomness,
+            &mut signature,
+        )
+        .unwrap();
+        state.owner_signature = &signature;
+        let mut whole = Bytes::default();
+        crate::codec::Element::write(&state, self.suite, &mut whole).unwrap();
+        self.state = whole.0;
+    }
+
+    /// Signs the group state of the current lines.
+    pub(super) fn sign(&mut self) {
+        self.sign_with_tail(OWN_MINOR_VERSION, &[]);
+    }
+
+    /// The `to_be_signed` bytes of the group state.
+    pub(super) fn state_to_be_signed(&self) -> &[u8] {
+        &self.state[..self.state.len().checked_sub(self.suite.lengths().owner_signature).unwrap()]
+    }
+
+    /// The record of `kind` whose fields after the suite are `body`.
+    pub(super) fn record(&self, kind: RecordKind, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![0; RECORD_BUFFER];
+        let place = Place::new("test", "body", "test");
+        let length = group::encode_group_record(kind, self.suite, &|sink| sink.put(body, place), &mut out).unwrap();
+        out.truncate(length);
+        out
+    }
+
+    /// `CPB_RECORD_GROUP`.
+    pub(super) fn group_record(&self) -> Vec<u8> {
+        let mut body = Bytes::default();
+        crate::codec::Element::write(&self.group(), self.suite, &mut body).unwrap();
+        self.record(RecordKind::Group, &body.0)
+    }
+
+    /// `CPB_RECORD_GROUP_STATE`.
+    pub(super) fn group_state_record(&self) -> Vec<u8> {
+        self.record(RecordKind::GroupState, &self.state)
+    }
+
+    /// `CPB_RECORD_OWN_LINE` of line `index`.
+    pub(super) fn own_line_record(&self, index: u16) -> Vec<u8> {
+        let mut body = self.proven_line(index);
+        body.extend_from_slice(&self.salted_name(index));
+        self.record(RecordKind::OwnLine, &body)
+    }
+
+    /// `CPB_RECORD_HOST_LINE`.
+    pub(super) fn host_line_record(&self) -> Vec<u8> {
+        self.record(RecordKind::HostLine, &self.proven_line(self.host))
+    }
+
+    /// `CPB_RECORD_CERTIFICATE_NUMBER` of a group state certificate of the group state whose
+    /// `to_be_signed` is `state_to_be_signed`.
+    pub(super) fn certificate_number_record(
+        &self,
+        state_to_be_signed: &[u8],
+        host_number: u32,
+        certificate_hash: &[u8],
+    ) -> Vec<u8> {
+        let mut state_hash = vec![0; self.suite.lengths().hash];
+        let input = RefHashInput { label: label::GROUP_STATE, value: RefHashValue::Bytes(state_to_be_signed) };
+        ref_hash(self.crypto(), &input, &mut state_hash).unwrap();
+        let number = CertificateNumber { group_state_hash: &state_hash, host_number, certificate_hash };
+        let mut out = vec![0; RECORD_BUFFER];
+        let length = group::encode_certificate_number(self.suite, &number, &mut out).unwrap();
+        out.truncate(length);
+        out
+    }
+
+    /// The records a group member at `index` keeps: its Group, the group state, its own line and,
+    /// unless it is the host, the host's line.
+    pub(super) fn member_records(&self, index: u16) -> Vec<(RecordKind, Vec<u8>)> {
+        let mut records = vec![
+            (RecordKind::Group, self.group_record()),
+            (RecordKind::GroupState, self.group_state_record()),
+            (RecordKind::OwnLine, self.own_line_record(index)),
+        ];
+        if index != self.host {
+            records.push((RecordKind::HostLine, self.host_line_record()));
+        }
+        records
+    }
+}

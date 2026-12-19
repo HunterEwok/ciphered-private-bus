@@ -251,7 +251,18 @@ impl RandomSource {
     }
 
     /// Whether the source holds nothing: no generator, no byte of the application, no seed made.
-    #[cfg(test)]
+    /// Only the tests of the core, which need a cipher suite, ask.
+    #[cfg(all(
+        test,
+        any(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005",
+            feature = "suite-0x0006"
+        )
+    ))]
     pub(super) fn holds_nothing(&self) -> bool {
         self.persistent.is_none()
             && self.gathered_length == 0

@@ -12,19 +12,26 @@
 //! | --- | --- | --- | --- | --- | --- |
 //! | `CPB_RECORD_DEVICE_KEY` (1) | 0 | 1 | `cipher_suite` (u16); `location` (u8): 0 when the core holds the private key, 1 when a key store outside holds it; with 0, `candidate`, the bytes from which the key pair is made (FIPS 186-5, Appendix A.2.2; FIPS 204, Algorithm 6; RFC 7091, Section 6.1), as many as the suite's device signature takes; `public_key`, Nkd bytes | 7 + candidate + Nkd, or 7 + Nkd | with 0 only |
 //! | `CPB_RECORD_BOOT_COUNT_AND_SEED` (2) | 0 | 1 | `boot_count` (u32); `value` and `key`, `V` and `Key` of `HMAC_DRBG` with SHA-256, 32 bytes each; `reseed_counter` (u64), from 1 to 2^48 + 1 (NIST SP 800-90A, Section 10.1.2) | 80 | yes |
+//! | `CPB_RECORD_GROUP` (3) | 0 | 1 | `cipher_suite` (u16); `Group` (format 5) | 6 + Nko + 2 + Nh | no |
+//! | `CPB_RECORD_GROUP_STATE` (4) | 0 | 1 | `cipher_suite` (u16); the `GroupState` (format 6.1) as it came, its tail included | 6 + the group state | no |
+//! | `CPB_RECORD_OWN_LINE` (5) | 0 | 1 | `cipher_suite` (u16); `ProvenLine` (format 6.2): the device's line and its proof; `SaltedName` (format 5): its display name | 6 + the three | no |
+//! | `CPB_RECORD_HOST_LINE` (6) | 0 | 1 | `cipher_suite` (u16); `ProvenLine`: the host's line and its proof | 6 + the two | no |
+//! | `CPB_RECORD_CERTIFICATE_NUMBER` (7) | 0 | 1 | `cipher_suite` (u16); `group_state_hash`, Nh bytes, `RefHash("CPB group state", to_be_signed)` of the group state certified; `host_number` (u32); `certificate_hash`, Nh bytes, `RefHash("CPB group state certificate", to_be_signed)` (format 6.7, 10.4) | 10 + 2 Nh | no |
 //!
 //! A record the application gives back is untrusted input: the application must keep it, but
 //! seals it only where it should (`api.md` 5.2), so its bytes may have been changed or cut. It is
 //! read as strictly as a message: every field in its one encoding, its length exactly that of its
 //! fields, its cipher suite one of the configuration, and a device key whose public key is the
 //! one its candidate makes. A record of a kind this library writes no form of, or of another index,
-//! is not one the core asked to store.
+//! is not one the core asked to store. The records of the group are checked together when the first
+//! session starts (see [`super::group`]).
 
 use crate::codec::{CipherSuite, Place, Reader, Sink, SliceWriter};
 use crate::crypto::drbg::{HmacDrbg, OUTPUT_LENGTH, RESEED_INTERVAL};
 use crate::status::Status;
 
 use super::config::{Config, device_candidate_length};
+use super::group;
 use super::names::{KeyLocation, RecordKind};
 
 /// Bytes of `kind` and `form`, which every record begins with.
@@ -85,7 +92,9 @@ pub struct RecordRefusal {
 }
 
 impl RecordRefusal {
-    const fn invalid(field: &'static str) -> Self {
+    /// `CPB_STATUS_INVALID_RECORD` at `field`.
+    #[must_use]
+    pub const fn invalid(field: &'static str) -> Self {
         Self { status: Status::InvalidRecord, field }
     }
 }
@@ -96,6 +105,11 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
     match kind {
         RecordKind::DeviceKey => Some(DEVICE_KEY_FORM),
         RecordKind::BootCountAndSeed => Some(BOOT_COUNT_AND_SEED_FORM),
+        RecordKind::Group => Some(group::GROUP_FORM),
+        RecordKind::GroupState => Some(group::GROUP_STATE_FORM),
+        RecordKind::OwnLine => Some(group::OWN_LINE_FORM),
+        RecordKind::HostLine => Some(group::HOST_LINE_FORM),
+        RecordKind::CertificateNumber => Some(group::CERTIFICATE_NUMBER_FORM),
         _ => None,
     }
 }
@@ -122,7 +136,9 @@ pub fn device_key_length(suite: CipherSuite, location: KeyLocation) -> usize {
 /// The longest record of the current forms with `suite`.
 #[must_use]
 pub fn largest_record(suite: CipherSuite) -> usize {
-    device_key_length(suite, KeyLocation::InLibrary).max(BOOT_COUNT_AND_SEED_LENGTH)
+    device_key_length(suite, KeyLocation::InLibrary)
+        .max(BOOT_COUNT_AND_SEED_LENGTH)
+        .max(group::longest_group_record(suite))
 }
 
 /// The kind and the form a record begins with.

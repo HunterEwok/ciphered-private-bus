@@ -26,6 +26,7 @@
 pub mod config;
 pub mod events;
 pub mod failure;
+pub mod group;
 pub mod log;
 pub mod names;
 pub mod random;
@@ -36,6 +37,10 @@ pub mod store;
 // `unit_no_suite` runs in every build.
 #[cfg(test)]
 mod unit_core;
+#[cfg(test)]
+mod unit_group;
+#[cfg(test)]
+mod unit_group_support;
 #[cfg(test)]
 mod unit_no_suite;
 #[cfg(test)]
@@ -51,6 +56,7 @@ use self::failure::{
     Failure, SECTION_DIAGNOSTICS, SECTION_END, SECTION_NUMBERS, SECTION_PARTS, SECTION_RANDOMNESS, SECTION_RECORDS,
     SECTION_START, SECTION_SUITES, here,
 };
+use self::group::HeldGroup;
 use self::log::{KeyReference, LogQueue, LogRecord};
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
 use self::random::{NotReady, RandomSource};
@@ -81,6 +87,11 @@ struct Areas<'m> {
     device_candidate: &'m mut [u8],
     device_private: &'m mut [u8],
     device_public: &'m mut [u8],
+    group: &'m mut [u8],
+    group_state: &'m mut [u8],
+    own_line: &'m mut [u8],
+    host_line: &'m mut [u8],
+    certificate_number: &'m mut [u8],
 }
 
 impl<'m> Areas<'m> {
@@ -92,19 +103,83 @@ impl<'m> Areas<'m> {
         let (device_candidate, rest) = rest.split_at_mut_checked(areas.device_candidate)?;
         let (device_private, rest) = rest.split_at_mut_checked(areas.device_private)?;
         let (device_public, rest) = rest.split_at_mut_checked(areas.device_public)?;
-        rest.is_empty().then_some(Self { record_in, record_out, device_candidate, device_private, device_public })
+        let (group, rest) = rest.split_at_mut_checked(areas.group)?;
+        let (group_state, rest) = rest.split_at_mut_checked(areas.group_state)?;
+        let (own_line, rest) = rest.split_at_mut_checked(areas.own_line)?;
+        let (host_line, rest) = rest.split_at_mut_checked(areas.host_line)?;
+        let (certificate_number, rest) = rest.split_at_mut_checked(areas.certificate_number)?;
+        rest.is_empty().then_some(Self {
+            record_in,
+            record_out,
+            device_candidate,
+            device_private,
+            device_public,
+            group,
+            group_state,
+            own_line,
+            host_line,
+            certificate_number,
+        })
     }
 
     fn erase(&mut self) {
         self.record_in.zeroize();
         self.record_out.zeroize();
         self.erase_device_key();
+        self.erase_group();
     }
 
     fn erase_device_key(&mut self) {
         self.device_candidate.zeroize();
         self.device_private.zeroize();
         self.device_public.zeroize();
+    }
+
+    fn erase_group(&mut self) {
+        self.group.zeroize();
+        self.group_state.zeroize();
+        self.own_line.zeroize();
+        self.host_line.zeroize();
+        self.certificate_number.zeroize();
+    }
+
+    /// Copies the first `length` bytes of the record given back into the area of the group record
+    /// of `kind`; `None` if `kind` is no record of the group or the area is shorter.
+    fn keep_group_record(&mut self, kind: RecordKind, length: usize) -> Option<()> {
+        let area = match kind {
+            RecordKind::Group => &mut *self.group,
+            RecordKind::GroupState => &mut *self.group_state,
+            RecordKind::OwnLine => &mut *self.own_line,
+            RecordKind::HostLine => &mut *self.host_line,
+            RecordKind::CertificateNumber => &mut *self.certificate_number,
+            _ => return None,
+        };
+        area.get_mut(..length)?.copy_from_slice(self.record_in.get(..length)?);
+        Some(())
+    }
+}
+
+/// The lengths of the records of the group given back, each `None` until it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct GroupRecordLengths {
+    group: Option<usize>,
+    group_state: Option<usize>,
+    own_line: Option<usize>,
+    host_line: Option<usize>,
+    certificate_number: Option<usize>,
+}
+
+impl GroupRecordLengths {
+    /// The length held for `kind`, if it is a record of the group.
+    const fn of(&mut self, kind: RecordKind) -> Option<&mut Option<usize>> {
+        match kind {
+            RecordKind::Group => Some(&mut self.group),
+            RecordKind::GroupState => Some(&mut self.group_state),
+            RecordKind::OwnLine => Some(&mut self.own_line),
+            RecordKind::HostLine => Some(&mut self.host_line),
+            RecordKind::CertificateNumber => Some(&mut self.certificate_number),
+            _ => None,
+        }
     }
 }
 
@@ -189,6 +264,12 @@ pub struct CoreState {
     pub stop_reason: StopReason,
     /// The cipher suite of its group; `None` without a group.
     pub cipher_suite: Option<CipherSuite>,
+    /// The epoch it holds; 0 without a group.
+    pub epoch: u16,
+    /// The number of the group state it holds; 0 without a group.
+    pub group_state_number: u32,
+    /// The host number of the group state certificate it holds; 0 without one.
+    pub host_number: u32,
     /// The boot count of its session, or the last one stored before it.
     pub boot_count: u32,
     /// Whether it may send transfers.
@@ -215,6 +296,8 @@ pub struct Core<'m> {
     device_key: Option<DeviceKey>,
     boot_count: u32,
     boot_record_loaded: bool,
+    group_records: GroupRecordLengths,
+    group: Option<HeldGroup>,
     session: Option<SessionStart>,
     loading: Option<Loading>,
     store: StoreQueue,
@@ -266,6 +349,8 @@ impl<'m> Core<'m> {
             device_key: None,
             boot_count: 0,
             boot_record_loaded: false,
+            group_records: GroupRecordLengths::default(),
+            group: None,
             session: None,
             loading: None,
             store: StoreQueue::default(),
@@ -480,7 +565,8 @@ impl<'m> Core<'m> {
                 }
                 let loaded_before = match kind {
                     RecordKind::DeviceKey => self.device_key.is_some(),
-                    _ => self.boot_record_loaded,
+                    RecordKind::BootCountAndSeed => self.boot_record_loaded,
+                    _ => self.group_records.of(kind).is_none_or(|length| length.is_some()),
                 };
                 if loaded_before || length < RECORD_HEADER_LENGTH {
                     return Err(refused(here!()));
@@ -561,7 +647,59 @@ impl<'m> Core<'m> {
                 self.boot_record_loaded = true;
                 Ok(())
             }
+            RecordKind::Group
+            | RecordKind::GroupState
+            | RecordKind::OwnLine
+            | RecordKind::HostLine
+            | RecordKind::CertificateNumber => {
+                // Read alone now; checked with the others when the first session starts.
+                let config = &self.config;
+                let read = match kind {
+                    RecordKind::Group => group::decode_group(bytes, config).map(|_| ()),
+                    RecordKind::GroupState => group::decode_group_state(bytes, config).map(|_| ()),
+                    RecordKind::OwnLine => group::decode_own_line(bytes, config).map(|_| ()),
+                    RecordKind::HostLine => group::decode_host_line(bytes, config).map(|_| ()),
+                    _ => group::decode_certificate_number(bytes, config).map(|_| ()),
+                };
+                read.map_err(|refusal| record_failure(refusal, here!()))?;
+                let internal = || Failure::new(Status::Internal, SECTION_RECORDS, here!());
+                // The area of each kind holds the longest record of its kind in the suites configured.
+                self.areas.keep_group_record(kind, length).ok_or_else(internal)?;
+                let held = self.group_records.of(kind).ok_or_else(internal)?;
+                *held = Some(length);
+                Ok(())
+            }
             _ => Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!())),
+        }
+    }
+
+    /// Checks the records of the group given back, together, and keeps what the core holds of it
+    /// (`api.md` 5.2; format 6.1, 6.2, 6.7). A set that is refused makes the core unusable, as a
+    /// refused record does.
+    fn take_group_records(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
+        let lengths = self.group_records;
+        let areas = &self.areas;
+        let records = group::GroupRecords {
+            group: lengths.group.and_then(|length| areas.group.get(..length)),
+            group_state: lengths.group_state.and_then(|length| areas.group_state.get(..length)),
+            own_line: lengths.own_line.and_then(|length| areas.own_line.get(..length)),
+            host_line: lengths.host_line.and_then(|length| areas.host_line.get(..length)),
+            certificate_number: lengths.certificate_number.and_then(|length| areas.certificate_number.get(..length)),
+        };
+        let public = areas
+            .device_public
+            .get(..key.suite.lengths().device_key)
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
+        match group::take_group(&records, &self.config, key.suite, public) {
+            Ok(held) => Ok(held),
+            Err(failure) => {
+                if failure.status != Status::Internal {
+                    self.phase = Phase::RecordRefused;
+                    self.areas.erase_group();
+                    self.group_records = GroupRecordLengths::default();
+                }
+                Err(failure)
+            }
         }
     }
 
@@ -723,9 +861,11 @@ impl<'m> Core<'m> {
             }
             Phase::Loading | Phase::Started => {}
         }
-        if self.device_key.is_none() || self.loading.is_some() {
+        let Some(key) = self.device_key.filter(|_| self.loading.is_none()) else {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
-        }
+        };
+        // The records are all given back before the first session (`api.md` 3.1).
+        let group = if self.phase == Phase::Loading { self.take_group_records(key)? } else { self.group };
         let Some(boot_count) = self.boot_count.checked_add(1) else {
             // The session with the largest boot count has ended: the device stops (format 13.2).
             self.stop(StopReason::BootCountExhausted)?;
@@ -737,6 +877,7 @@ impl<'m> Core<'m> {
             self.make_startup_seed(boot_count)?
         };
         self.boot_count = boot_count;
+        self.group = group;
         self.session = Some(SessionStart { boot_count, store_id, stored: false });
         self.phase = Phase::Started;
         self.step(SECTION_START, here!());
@@ -961,11 +1102,20 @@ impl<'m> Core<'m> {
             Phase::Stopped(reason) => reason,
             _ => StopReason::None,
         };
-        let role = if stop_reason == StopReason::None { Role::Outside } else { Role::Stopped };
+        let group = self.group.filter(|_| self.phase != Phase::Wiped);
+        let role = match (stop_reason, group) {
+            (StopReason::None, None) => Role::Outside,
+            (StopReason::None, Some(group)) if group.is_host() => Role::Host,
+            (StopReason::None, Some(_)) => Role::Member,
+            _ => Role::Stopped,
+        };
         CoreState {
             role,
             stop_reason,
-            cipher_suite: None,
+            cipher_suite: group.map(|group| group.suite),
+            epoch: group.map_or(0, |group| group.epoch),
+            group_state_number: group.map_or(0, |group| group.group_state_number),
+            host_number: 0,
             boot_count: self.boot_count,
             ready: false,
             device: self.device_reference().unwrap_or(KeyReference::NONE),
@@ -1005,6 +1155,8 @@ impl<'m> Core<'m> {
         self.device_key = None;
         self.boot_count = 0;
         self.boot_record_loaded = false;
+        self.group_records = GroupRecordLengths::default();
+        self.group = None;
         self.session = None;
         self.loading = None;
         self.store = StoreQueue::default();

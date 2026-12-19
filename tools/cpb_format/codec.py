@@ -117,8 +117,7 @@ class Reader:
             return names[number]
         if field["type"] in rules.ENUMS_TAKING_EVERY_VALUE:
             return number
-        # Section 9.4 names no check for a packet kind no content has (a discard all the same).
-        checks = {MESSAGE_KIND_TYPE: rules.CHECK_UNKNOWN_KIND, PACKET_KIND_TYPE: None}
+        checks = {MESSAGE_KIND_TYPE: rules.CHECK_UNKNOWN_KIND, PACKET_KIND_TYPE: rules.CHECK_UNKNOWN_KIND}
         raise FormatError(
             checks.get(field["type"], rules.CHECK_MALFORMED),
             rules.ENUM_SECTIONS.get(field["type"], "3.5"),
@@ -155,7 +154,7 @@ class Reader:
         kind = read_header(header, self.schema)["kind"]
         inner = next((name for name in allowed if rules.MESSAGE_KINDS[name] == kind), None)
         if inner is None:
-            raise FormatError(None, section, f"{field['name']} holds a message of kind {kind}")
+            raise FormatError(rules.CHECK_MALFORMED, section, f"{field['name']} holds a message of kind {kind}")
         length = int.from_bytes(header[HEADER_PREFIX_LENGTH:], BYTE_ORDER)
         if HEADER_LENGTH + length > cursor.remaining():
             raise FormatError(rules.CHECK_LENGTH, "3.5", f"{inner} runs past the end of {field['name']}")
@@ -240,6 +239,7 @@ def read_message(type_name: str, data: bytes, context: Context, schema: Schema |
         raise FormatError(rules.CHECK_UNKNOWN_KIND, "3.5", f"{type_name} has kind {expected}, not {header['kind']}")
     if type_name == rules.PACKET_TYPE:
         return Reader(schema, context).read_struct(Cursor(data), type_name, [context.suite])
+    check_suite_before_length(type_name, data, context, schema)
     if len(data) < HEADER_LENGTH:
         raise FormatError(rules.CHECK_LENGTH, "3.5", "the header has no whole length")
     length = int.from_bytes(data[HEADER_PREFIX_LENGTH:HEADER_LENGTH], BYTE_ORDER)
@@ -247,6 +247,63 @@ def read_message(type_name: str, data: bytes, context: Context, schema: Schema |
         raise FormatError(rules.CHECK_LENGTH, "3.5", f"length {length} and {len(data) - HEADER_LENGTH} bytes after it")
     body = strip_tail(type_name, data, header, context, schema)
     return Reader(schema, context).read_struct(Cursor(body), type_name, [context.suite])
+
+
+def suite_offset(schema: Schema, type_name: str, suite: int) -> int | None:
+    """Where the first cipher_suite field of a structure starts, if only fields of a fixed length
+    stand before it; None otherwise."""
+    offset = 0
+    for field in schema.types[type_name]["fields"]:
+        if field["name"] == rules.SUITE_FIELD:
+            return offset
+        kind = field["kind"]
+        if kind in {"number", "enum"}:
+            offset += field["width"]
+        elif kind == "bytes":
+            offset += field_length(schema, field, suite)
+        elif kind == "struct":
+            inner = suite_offset(schema, field["type"], suite)
+            if inner is not None:
+                return offset + inner
+            size = fixed_size(schema, field["type"], suite)
+            if size is None:
+                return None
+            offset += size
+        else:
+            return None
+    return None
+
+
+def fixed_size(schema: Schema, type_name: str, suite: int) -> int | None:
+    """The size of a structure whose every field has a fixed length; None for any other."""
+    size = 0
+    for field in schema.types[type_name]["fields"]:
+        kind = field["kind"]
+        if kind in {"number", "enum"}:
+            size += field["width"]
+        elif kind == "bytes":
+            size += field_length(schema, field, suite)
+        elif kind == "struct":
+            inner = fixed_size(schema, field["type"], suite)
+            if inner is None:
+                return None
+            size += inner
+        else:
+            return None
+    return size
+
+
+def check_suite_before_length(type_name: str, data: bytes, context: Context, schema: Schema) -> None:
+    """The checks of Section 3.5 in the order it lists them: a cipher suite the reader does not
+    implement is named before a length that does not match, when its bytes were delivered."""
+    offset = suite_offset(schema, type_name, context.suite)
+    if offset is None:
+        return
+    width = schema.types[CIPHER_SUITE_TYPE]["width"]
+    if len(data) < offset + width:
+        return
+    number = int.from_bytes(data[offset : offset + width], BYTE_ORDER)
+    rules.cipher_suite_value(schema, rules.SUITE_FIELD, number, [context.suite])
 
 
 def strip_tail(type_name: str, data: bytes, header: dict[str, Any], context: Context, schema: Schema) -> bytes:
@@ -366,11 +423,33 @@ def write(type_name: str, value: dict[str, Any], context: Context, schema: Schem
     )
 
 
+def field_without_length(schema: Schema, type_name: str, suite: int) -> str | None:
+    """The first field of a structure, at any depth, whose length the cipher suite does not define,
+    or None. Section 4.2: where a length is none, neither it nor anything that uses it is defined in
+    that suite, so a message with such a field is not a message of that suite."""
+    entry = schema.types.get(type_name)
+    if entry is None:
+        return None
+    for field in entry.get("fields", []) + ([entry["of"]] if "of" in entry else []):
+        lengths = field.get("length_in_suite")
+        if lengths is not None and suite_name(suite) not in lengths:
+            return f"{type_name}.{field['name']}"
+        inner = field_without_length(schema, field["type"], suite) if field["type"] != type_name else None
+        if inner is not None:
+            return inner
+    return None
+
+
 def read_any_message(data: bytes, context: Context, schema: Schema | None = None) -> tuple[str, dict[str, Any]]:
-    """Reads bytes from the transport: the kind in the header says which message they are (3.5)."""
+    """Reads bytes from the transport: the kind in the header says which message they are (3.5).
+    A kind that the cipher suite of the reading does not define is discarded right after the header,
+    before any other check (Section 4.2); the text names no check for it."""
     schema = schema or load()
     kind = read_header(data, schema)["kind"]
     type_name = next(name for name, message_kind in rules.MESSAGE_KINDS.items() if message_kind == kind)
+    undefined = field_without_length(schema, type_name, context.suite)
+    if undefined is not None:
+        raise FormatError(None, "4.2", f"{kind} is not defined in suite {suite_name(context.suite)}: {undefined}")
     return type_name, decode(type_name, data, context, schema)
 
 
@@ -382,5 +461,5 @@ def read_packet_content(data: bytes, context: Context, schema: Schema | None = N
     kind = schema.enum_names(PACKET_KIND_TYPE).get(data[0])
     type_name = next((name for name, packet_kind in rules.PACKET_CONTENTS.items() if packet_kind == kind), None)
     if type_name is None:
-        raise FormatError(None, "9.4", f"packet_kind {data[0]}")
+        raise FormatError(rules.CHECK_UNKNOWN_KIND, "9.4", f"packet_kind {data[0]}")
     return type_name, decode(type_name, data, context, schema)

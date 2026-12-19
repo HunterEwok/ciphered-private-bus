@@ -294,6 +294,7 @@ class Cases:
         self.packet_cases()
         self.suite_cases()
         self.short_code_cases()
+        self.undefined_kind_cases()
         if self.suite == FIRST_SUITE:
             self.value_cases()
             self.line_set_cases()
@@ -326,6 +327,17 @@ class Cases:
                 requirements=("F-002", "R-001", "R-003"),
                 description=f"major_version {major}, not the receiver's {codec.MAJOR_VERSION}",
             )
+        self.out.discard(
+            f"{type_name}/major-version-and-kind",
+            READ_AS_MESSAGE,
+            None,
+            with_byte(with_byte(data, MAJOR_VERSION_OFFSET, LATER_MAJOR_VERSION), KIND_OFFSET, UNASSIGNED_KINDS[0]),
+            check=rules.CHECK_MAJOR_VERSION,
+            section="3.2",
+            requirements=("F-002", "R-001", "R-003"),
+            description=f"major_version {LATER_MAJOR_VERSION} and kind {UNASSIGNED_KINDS[0]:#04x}: the major version "
+            "is read first (Section 3.6)",
+        )
         for kind in RESERVED_KINDS + UNASSIGNED_KINDS:
             self.out.discard(
                 f"{type_name}/kind-{kind:#04x}",
@@ -410,7 +422,7 @@ class Cases:
                 READ_AS_PACKET_CONTENT,
                 None,
                 bytes([kind]) + content[1:],
-                check=None,
+                check=rules.CHECK_UNKNOWN_KIND,
                 section="9.4",
                 requirements=(),
                 description=f"packet_kind {kind:#04x}, which no packet content has",
@@ -423,7 +435,7 @@ class Cases:
                 continue
             if self.suite != FIRST_SUITE and type_name not in CASES_IN_EVERY_SUITE:
                 continue
-            for suite in (UNASSIGNED_SUITE, PRIVATE_USE_SUITE):
+            for suite in (PRIVATE_USE_SUITE, UNASSIGNED_SUITE):
                 value = self.sample(type_name)
                 data = self.write(type_name, value)
                 offset = self.suite_offset(type_name, value)
@@ -439,6 +451,17 @@ class Cases:
                     requirements=("F-001", "R-004"),
                     description=f"cipher_suite {suite:#06x}, which the receiver does not implement",
                 )
+            self.out.discard(
+                f"{type_name}/cipher-suite-{UNASSIGNED_SUITE:#06x}-and-length",
+                READ_AS_MESSAGE,
+                type_name,
+                with_length(wrong, length_of(wrong) + 1),
+                check=rules.CHECK_CIPHER_SUITE,
+                section="3.5",
+                requirements=("F-001", "R-004"),
+                description=f"cipher_suite {UNASSIGNED_SUITE:#06x} and a length one above the bytes delivered: "
+                "the cipher suite comes first in the order of Section 3.5",
+            )
 
     def suite_offset(self, type_name: str, value: dict[str, Any]) -> int:
         """Where `cipher_suite` stands in the bytes of a message."""
@@ -744,7 +767,7 @@ class Cases:
             "OwnerKeyUpdate",
             "new-owner-key-of-another-suite",
             lambda value: value["new_owner_key"].update(other_key),
-            check=None,
+            check=rules.CHECK_CIPHER_SUITE,
             section="6.5",
             requirements=("F-012",),
             description="new_owner_key names another cipher suite than the group",
@@ -753,7 +776,7 @@ class Cases:
             "GroupClosure",
             "closing-key-of-another-suite",
             lambda value: value["closing_key"].update(other_key),
-            check=None,
+            check=rules.CHECK_CIPHER_SUITE,
             section="6.6",
             requirements=(),
             description="closing_key names another cipher suite than the group",
@@ -793,7 +816,7 @@ class Cases:
             "AnnouncementWithState",
             "addressed-announcement",
             lambda value: value.update(announcement=addressed),
-            check=None,
+            check=rules.CHECK_MALFORMED,
             section="7.6",
             requirements=(),
             description="announcement holds an addressed session announcement, not a session announcement",
@@ -928,6 +951,37 @@ class Cases:
                 section="13.1",
                 requirements=("R-006",),
                 description=f"pbkdf_iterations {iterations}",
+            )
+
+    def undefined_kind_cases(self) -> None:
+        """A message of a kind this suite does not define, as suite 0x0005, which defines every kind,
+        writes it: Section 4.2 defines nothing that uses a length the suite gives as none."""
+        for type_name in rules.MESSAGE_KINDS:
+            if type_name == rules.PACKET_TYPE or self.defined(type_name):
+                continue
+            value = samples.sample(type_name, rules.SESPAKE_SUITE, type_name, self.schema)
+            data = codec.write(type_name, value, codec.Context(rules.SESPAKE_SUITE), self.schema)
+            self.out.discard(
+                f"{type_name}/not-defined-in-suite",
+                READ_AS_MESSAGE,
+                None,
+                data,
+                check=None,
+                section="4.2",
+                requirements=(),
+                description=f"a {type_name} as suite {suite_name(rules.SESPAKE_SUITE)} writes it, "
+                f"which suite {suite_name(self.suite)} does not define",
+            )
+            self.out.discard(
+                f"{type_name}/not-defined-in-suite-and-length",
+                READ_AS_MESSAGE,
+                None,
+                with_length(data, length_of(data) + 1),
+                check=None,
+                section="4.2",
+                requirements=(),
+                description=f"the same {type_name} with a length one above the bytes delivered: "
+                "the kind comes first in the order of Section 3.5",
             )
 
 

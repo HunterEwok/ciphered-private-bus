@@ -1697,6 +1697,22 @@
    "description": "major_version 2, not the receiver's 1"
   },
   {
+   "id": "GroupState/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "0200200000011100063d84006a101e7c0bad219fd3affb72802c72413645a6460e5cb6111bff5e7fa9cb4a9ed4f3a3202f80d63ebfea6ea7e4313a103789f3214b4437e32c1b6ff869990001e93ea54ddc5846f401f5729a557fb47581acd3d0a31c5617b757bd2d584142d5000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadfe10f435909ec312e92cb296045ada8fbe9a9b8772c2f719207ba4f087288907c1247d12d69807e362c9763074a666b06859bc7b76728ab13e02c9525633e012",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
    "id": "GroupState/kind-0x00",
    "read_as": "message",
    "type": null,
@@ -1895,6 +1911,22 @@
     "R-003"
    ],
    "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "GroupStateCertificate/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "020020000000bb0006229e9e4a151c930600689e618ede5a32a9bed39064d24644bd821ad804d35dc6ecbc80f51d556f1c1315cd637beedb328dab9a66540cba1542a35daf489161480b0001bf6285f64e27e3165b5b3a9bfa80f52e4f084fa10af7aaea99ae1b5c49dc92960000000100000000000100000000000000000000000041f13331b4ae3b1d72929f1e665559278deedbbf6fa8d91d2cda30c3400f6244af4aaa3151cffefa154436460c53a2a661ea8949dc283527718a8b10bd380130",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
   },
   {
    "id": "GroupStateCertificate/kind-0x00",
@@ -2103,6 +2135,22 @@
    "description": "major_version 2, not the receiver's 1"
   },
   {
+   "id": "SessionAnnouncement/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "020020000000a70001081171951e99577563aaeba9666f82938d03cf4c42ee10950ecda9dd905cb9df8efbdb096f23d9a8a077f60c475786a3f53f962bb19c29d7852d26e259874e7835d76fdfc11731bfdd1b6647bd4c1962b6ea86a1485545520cc851623698fed48800000001f3cb8cd6f070c92640f2a0c224c6ec4201233ae2dfb866871164c02fbf7f4891157d03af25cffb6b15df58972516bf4b01d6647a37a571d1bbf268f1ac010ad2",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
    "id": "SessionAnnouncement/kind-0x00",
    "read_as": "message",
    "type": null,
@@ -2292,6 +2340,22 @@
     "R-003"
    ],
    "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "KeyNotInGroup/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "02002000000040a9b7e82a94891f37ce91119b9b780c2bd1a8a9e5464622f131f06063d4eef36ceb24cf6dd49451dedd42946b87f509002ea24f2db5b5385f9140a00f3a56849b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
   },
   {
    "id": "KeyNotInGroup/kind-0x00",
@@ -2486,7 +2550,7 @@
    "receiver_minor_version": 0,
    "bytes": "00",
    "outcome": "discard",
-   "check": null,
+   "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "9.4",
    "requirements": [],
    "description": "packet_kind 0x00, which no packet content has"
@@ -2498,10 +2562,25 @@
    "receiver_minor_version": 0,
    "bytes": "0b",
    "outcome": "discard",
-   "check": null,
+   "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "9.4",
    "requirements": [],
    "description": "packet_kind 0x0b, which no packet content has"
+  },
+  {
+   "id": "GroupState/cipher-suite-0xf000",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000111f0003d84006a101e7c0bad219fd3affb72802c72413645a6460e5cb6111bff5e7fa9cb4a9ed4f3a3202f80d63ebfea6ea7e4313a103789f3214b4437e32c1b6ff869990001e93ea54ddc5846f401f5729a557fb47581acd3d0a31c5617b757bd2d584142d5000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadfe10f435909ec312e92cb296045ada8fbe9a9b8772c2f719207ba4f087288907c1247d12d69807e362c9763074a666b06859bc7b76728ab13e02c9525633e012",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0xf000, which the receiver does not implement"
   },
   {
    "id": "GroupState/cipher-suite-0x0007",
@@ -2519,11 +2598,26 @@
    "description": "cipher_suite 0x0007, which the receiver does not implement"
   },
   {
-   "id": "GroupState/cipher-suite-0xf000",
+   "id": "GroupState/cipher-suite-0x0007-and-length",
    "read_as": "message",
    "type": "GroupState",
    "receiver_minor_version": 0,
-   "bytes": "01000100000111f0003d84006a101e7c0bad219fd3affb72802c72413645a6460e5cb6111bff5e7fa9cb4a9ed4f3a3202f80d63ebfea6ea7e4313a103789f3214b4437e32c1b6ff869990001e93ea54ddc5846f401f5729a557fb47581acd3d0a31c5617b757bd2d584142d5000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadfe10f435909ec312e92cb296045ada8fbe9a9b8772c2f719207ba4f087288907c1247d12d69807e362c9763074a666b06859bc7b76728ab13e02c9525633e012",
+   "bytes": "0100010000011200073d84006a101e7c0bad219fd3affb72802c72413645a6460e5cb6111bff5e7fa9cb4a9ed4f3a3202f80d63ebfea6ea7e4313a103789f3214b4437e32c1b6ff869990001e93ea54ddc5846f401f5729a557fb47581acd3d0a31c5617b757bd2d584142d5000000010000000000013866929fae7caa4d1dbfaadf0760af105c7e6fe574a40098aad897f8812c9ef10001b420b1faa68043c52be3ff1e9b675854a1075b5b4b0028d7a5cb4276fcb12765427ce0759621fb4741ff1abec8a0bcafeafd184f86d80dcf4a3f3e912cd12fadfe10f435909ec312e92cb296045ada8fbe9a9b8772c2f719207ba4f087288907c1247d12d69807e362c9763074a666b06859bc7b76728ab13e02c9525633e012",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0x0007 and a length one above the bytes delivered: the cipher suite comes first in the order of Section 3.5"
+  },
+  {
+   "id": "GroupStateCertificate/cipher-suite-0xf000",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bbf000229e9e4a151c930600689e618ede5a32a9bed39064d24644bd821ad804d35dc6ecbc80f51d556f1c1315cd637beedb328dab9a66540cba1542a35daf489161480b0001bf6285f64e27e3165b5b3a9bfa80f52e4f084fa10af7aaea99ae1b5c49dc92960000000100000000000100000000000000000000000041f13331b4ae3b1d72929f1e665559278deedbbf6fa8d91d2cda30c3400f6244af4aaa3151cffefa154436460c53a2a661ea8949dc283527718a8b10bd380130",
    "outcome": "discard",
    "check": "CPB_CHECK_CIPHER_SUITE",
    "section": "3.5",
@@ -2549,11 +2643,11 @@
    "description": "cipher_suite 0x0007, which the receiver does not implement"
   },
   {
-   "id": "GroupStateCertificate/cipher-suite-0xf000",
+   "id": "GroupStateCertificate/cipher-suite-0x0007-and-length",
    "read_as": "message",
    "type": "GroupStateCertificate",
    "receiver_minor_version": 0,
-   "bytes": "010007000000bbf000229e9e4a151c930600689e618ede5a32a9bed39064d24644bd821ad804d35dc6ecbc80f51d556f1c1315cd637beedb328dab9a66540cba1542a35daf489161480b0001bf6285f64e27e3165b5b3a9bfa80f52e4f084fa10af7aaea99ae1b5c49dc92960000000100000000000100000000000000000000000041f13331b4ae3b1d72929f1e665559278deedbbf6fa8d91d2cda30c3400f6244af4aaa3151cffefa154436460c53a2a661ea8949dc283527718a8b10bd380130",
+   "bytes": "010007000000bc0007229e9e4a151c930600689e618ede5a32a9bed39064d24644bd821ad804d35dc6ecbc80f51d556f1c1315cd637beedb328dab9a66540cba1542a35daf489161480b0001bf6285f64e27e3165b5b3a9bfa80f52e4f084fa10af7aaea99ae1b5c49dc92960000000100000000000100000000000000000000000041f13331b4ae3b1d72929f1e665559278deedbbf6fa8d91d2cda30c3400f6244af4aaa3151cffefa154436460c53a2a661ea8949dc283527718a8b10bd380130",
    "outcome": "discard",
    "check": "CPB_CHECK_CIPHER_SUITE",
    "section": "3.5",
@@ -2561,7 +2655,127 @@
     "F-001",
     "R-004"
    ],
-   "description": "cipher_suite 0xf000, which the receiver does not implement"
+   "description": "cipher_suite 0x0007 and a length one above the bytes delivered: the cipher suite comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeAnnouncement/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010019000000d8805a56743dfdbe5a1421800a4f9f0f0e4c4cf62911207a5270f62f8811189c884f5f63f5020b27d91015fc6a41518b111865fcb6a6c5c822a75ae2d4437c45505c0f0a28f6dd2b6c471f661f1ea9233277af77581368f07d60e23c09fc06d2523bb73fb90a40c8119e27afaf4582c91c1c527bfd2f0920e4b123e797ac090d3400000001f5d68a431bd97b73db015e2e01eade7b000007d002123a512efa7921dd1b7c32863eb31925dbcd577d84d4f983207cd9ed9e2496c2855130759724e68f706ba6b4c90aa3b5163471a6bcf21251a265121dacd455",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeAnnouncement/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "010019000000d9805a56743dfdbe5a1421800a4f9f0f0e4c4cf62911207a5270f62f8811189c884f5f63f5020b27d91015fc6a41518b111865fcb6a6c5c822a75ae2d4437c45505c0f0a28f6dd2b6c471f661f1ea9233277af77581368f07d60e23c09fc06d2523bb73fb90a40c8119e27afaf4582c91c1c527bfd2f0920e4b123e797ac090d3400000001f5d68a431bd97b73db015e2e01eade7b000007d002123a512efa7921dd1b7c32863eb31925dbcd577d84d4f983207cd9ed9e2496c2855130759724e68f706ba6b4c90aa3b5163471a6bcf21251a265121dacd455",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeAnnouncement with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeHostAnnouncement/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001a00000228000503428f85160c140f3d9c79a55ec73398b9112ab6998298ba06b82ce6e1a264c1b3746836f794a5b40c3dacaa0983963e90d7578f510634d8e7a21479b51519fc9fc982ac8449a53234fafa97b476338089df1b7ecbe46c133008f575be469437cf111c9c5ce13d47b2fb9fdd8e0886f0b76ef1414e86ff64df878d6c4b37e0060001a95f18bc89e7150281178174b95fdd1e3358a9708b4f16583f0d9f967a2fb249353625c85d1f21c3cc2717b7751f2c6e983763b8581bfdb820e8fa49643b32cc0567450360bea929a0e0eeea5ebc46479245fef8c4ce41f613058c4f93b3d51bec251d1f241471ca291aa98fadbd705001e6d12d9d89d26a0fba663f094355a89b2e8eb5e691c28e5187b1664c6b78d56c4b9bc312f0b354eb56be5db174cef60000000168535f1eafea206a4cd3088cc52293c67dd74c6bff31c60c4ecb9e997130e7ff94cb9f5f3e67261fe993a7d66e2b5a49fa6dd6c62a14a7afbdd8b0cef9c20512c66b804c6b205ebc96efe1444f5d92d2a118127bda3d3507993b6ad93371b19fa0fc918af03783645d5c6237d6ca78842726de5bb0377d692121073507ec490e189533a389c461abfcaf03f386c76e09bb9ea26f21aeecffe1a53a91ca5e19979c013ef7de241bc9e529b930df45001632668deacbace82ebd86a6be2ee4165b4ed9b45385e53d1a142825039c946f4db6024a4e1c1f02aaae0fd34d1d6adddf6a1f56cf3bc52d8d4d6ca1e1b0e63105a1492883c841f7f624e0936e2e9c673d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeHostAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeHostAnnouncement/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001a00000229000503428f85160c140f3d9c79a55ec73398b9112ab6998298ba06b82ce6e1a264c1b3746836f794a5b40c3dacaa0983963e90d7578f510634d8e7a21479b51519fc9fc982ac8449a53234fafa97b476338089df1b7ecbe46c133008f575be469437cf111c9c5ce13d47b2fb9fdd8e0886f0b76ef1414e86ff64df878d6c4b37e0060001a95f18bc89e7150281178174b95fdd1e3358a9708b4f16583f0d9f967a2fb249353625c85d1f21c3cc2717b7751f2c6e983763b8581bfdb820e8fa49643b32cc0567450360bea929a0e0eeea5ebc46479245fef8c4ce41f613058c4f93b3d51bec251d1f241471ca291aa98fadbd705001e6d12d9d89d26a0fba663f094355a89b2e8eb5e691c28e5187b1664c6b78d56c4b9bc312f0b354eb56be5db174cef60000000168535f1eafea206a4cd3088cc52293c67dd74c6bff31c60c4ecb9e997130e7ff94cb9f5f3e67261fe993a7d66e2b5a49fa6dd6c62a14a7afbdd8b0cef9c20512c66b804c6b205ebc96efe1444f5d92d2a118127bda3d3507993b6ad93371b19fa0fc918af03783645d5c6237d6ca78842726de5bb0377d692121073507ec490e189533a389c461abfcaf03f386c76e09bb9ea26f21aeecffe1a53a91ca5e19979c013ef7de241bc9e529b930df45001632668deacbace82ebd86a6be2ee4165b4ed9b45385e53d1a142825039c946f4db6024a4e1c1f02aaae0fd34d1d6adddf6a1f56cf3bc52d8d4d6ca1e1b0e63105a1492883c841f7f624e0936e2e9c673d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeHostAnnouncement with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeDeviceAnnouncement/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001b00000164b8a24d6dfde1c3a282b43065185df54f0387068d603f0479ac88e6df9f073ac5c34b09497705ec077da428599415824dfe82a9f9cbce0e6b3546785ff0675aa83b89432d20b4d300027afb73c38c0e38d4b1aa48f9ecd64ea06443ddcd7bd37a00000001df043417673e829fa5828785aea0fe94e6438f81dab05d740ac0facf2bb18d75d5477ace04eb8f7c1115d9bbdfe1ffea535ede599e36d8d42d38a00ab2ab10e832078578518470d786890c8bdeb2d4dbd5de6acfa366501eb8bbfa3afa3faf78949358472914432fbbe9d518054a681ad00183e692173ecf1344f6930f0c43e9b3d2af2cc3721f853ee2cf31288518e192f4e92ab7774432c3ee8104da7d2a853a5aad4ce1583dd066eb60077e4c03dd202778ee42f9282f44de48ecc5a6405791d6934891d2e5c0bfe10086991c1e73fd24c7405c4fe5c5aec2094d021f511226b57e3f9221ab084403f2a5b1c2dc5516f696d6a81bf58f00aa592ab009681a",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeDeviceAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeDeviceAnnouncement/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001b00000165b8a24d6dfde1c3a282b43065185df54f0387068d603f0479ac88e6df9f073ac5c34b09497705ec077da428599415824dfe82a9f9cbce0e6b3546785ff0675aa83b89432d20b4d300027afb73c38c0e38d4b1aa48f9ecd64ea06443ddcd7bd37a00000001df043417673e829fa5828785aea0fe94e6438f81dab05d740ac0facf2bb18d75d5477ace04eb8f7c1115d9bbdfe1ffea535ede599e36d8d42d38a00ab2ab10e832078578518470d786890c8bdeb2d4dbd5de6acfa366501eb8bbfa3afa3faf78949358472914432fbbe9d518054a681ad00183e692173ecf1344f6930f0c43e9b3d2af2cc3721f853ee2cf31288518e192f4e92ab7774432c3ee8104da7d2a853a5aad4ce1583dd066eb60077e4c03dd202778ee42f9282f44de48ecc5a6405791d6934891d2e5c0bfe10086991c1e73fd24c7405c4fe5c5aec2094d021f511226b57e3f9221ab084403f2a5b1c2dc5516f696d6a81bf58f00aa592ab009681a",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeDeviceAnnouncement with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeConfirmation/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001c00000060b41efc1e72c4436a7b3cbd84a928401af49a0f0e15dcbb1169d21a5f04ea69c13efd1248dd99689254b65cbc5844c71c1547ff5d8ff08eadca65710b6074580c30cd0052f74515dac1397927656b06596e1efab8f594dd503e8d6f85f8d6494b",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeConfirmation as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeConfirmation/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001c00000061b41efc1e72c4436a7b3cbd84a928401af49a0f0e15dcbb1169d21a5f04ea69c13efd1248dd99689254b65cbc5844c71c1547ff5d8ff08eadca65710b6074580c30cd0052f74515dac1397927656b06596e1efab8f594dd503e8d6f85f8d6494b",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeConfirmation with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
+  },
+  {
+   "id": "ShortCodeDeviceConfirmation/not-defined-in-suite",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001f000000a0b603fda620595d18e7417d05dc64a08c1d838b6b06614599cdaed0b915d1e470c6578538ea0a6ea64c2e9f328469cced9b6c65abb3c6842b3b62c7d5edd01d09996edcf28c14ed22534e21a567154f04249bd3f43333662b97092812a7d039f7d1f695e59677ad84e4b287a4ee7fe539f2446d3485e053cb54416b784a6a968d222423b157da20ddb729d4b73245f4b21a70dbf35269d64ecb3cecfd6354365d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "a ShortCodeDeviceConfirmation as suite 0x0005 writes it, which suite 0x0006 does not define"
+  },
+  {
+   "id": "ShortCodeDeviceConfirmation/not-defined-in-suite-and-length",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "01001f000000a1b603fda620595d18e7417d05dc64a08c1d838b6b06614599cdaed0b915d1e470c6578538ea0a6ea64c2e9f328469cced9b6c65abb3c6842b3b62c7d5edd01d09996edcf28c14ed22534e21a567154f04249bd3f43333662b97092812a7d039f7d1f695e59677ad84e4b287a4ee7fe539f2446d3485e053cb54416b784a6a968d222423b157da20ddb729d4b73245f4b21a70dbf35269d64ecb3cecfd6354365d",
+   "outcome": "discard",
+   "check": null,
+   "section": "4.2",
+   "requirements": [],
+   "description": "the same ShortCodeDeviceConfirmation with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
   }
  ]
 }

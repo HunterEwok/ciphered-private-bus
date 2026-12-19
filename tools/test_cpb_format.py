@@ -110,6 +110,29 @@ class HeaderTest(unittest.TestCase):
         self.assertEqual(raised.exception.check, rules.CHECK_MALFORMED)
 
 
+class SuiteDefinitionTest(unittest.TestCase):
+    """Section 4.2: a message that uses a length the suite gives as none is not defined in it."""
+
+    def test_messages_each_suite_does_not_define(self) -> None:
+        schema = load()
+        short_code = {
+            "ShortCodeAnnouncement",
+            "ShortCodeHostAnnouncement",
+            "ShortCodeDeviceAnnouncement",
+            "ShortCodeConfirmation",
+            "ShortCodeDeviceConfirmation",
+        }
+        expected = {suite: {"ShortCodeDeviceConfirmation"} for suite in SUITES}
+        expected[rules.SESPAKE_SUITE] = set()
+        expected[SUITES[-1]] = short_code
+        for suite in SUITES:
+            with self.subTest(suite=suite_name(suite)):
+                undefined = {
+                    name for name in rules.MESSAGE_KINDS if codec.field_without_length(schema, name, suite) is not None
+                }
+                self.assertEqual(undefined, expected[suite])
+
+
 class LineSetTest(unittest.TestCase):
     """The one encoding of a set of lines (format.md Section 5)."""
 

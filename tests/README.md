@@ -110,7 +110,12 @@ the implementation builds itself), and what the receiver does: it takes them, wi
 reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.6, that
 the format names, or `null` where the format says that the bytes are discarded without naming a
 check. Every vector names the section of the format that says so and the rows of
-`tests/requirements.toml` it shows.
+`tests/requirements.toml` it shows. Where bytes break more than one rule, the vector names the check
+that comes first: the major version (Section 3.6), then the checks of Section 3.5 in the order it
+lists them, the kind before the cipher suite, the cipher suite before the length, and the length
+before a malformed list, a number outside its values or a tail. A message of a kind that the cipher
+suite does not define, such as a short code message in suite 0x0006, is discarded at its kind
+(Section 4.2).
 
 The expected outcome of each vector is written by hand in `tools/make_vectors.py` from the text, and
 the reader of `tools/cpb_format/` must agree with it before the file is written. The bytes that stand

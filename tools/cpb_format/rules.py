@@ -306,12 +306,12 @@ def _check_bootstrap_packet(_schema: Schema, value: dict[str, Any], _suite: int)
 
 def _check_owner_key_update(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
     if value["new_owner_key"]["cipher_suite"] != value["cipher_suite"]:
-        raise _discarded("6.5", "new_owner_key names another cipher suite")
+        raise FormatError(CHECK_CIPHER_SUITE, "6.5", "new_owner_key names another cipher suite than the group")
 
 
 def _check_group_closure(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
     if value["closing_key"]["cipher_suite"] != value["cipher_suite"]:
-        raise _discarded("6.6", "closing_key names another cipher suite")
+        raise FormatError(CHECK_CIPHER_SUITE, "6.6", "closing_key names another cipher suite than the group")
 
 
 def _check_full_group_state(_schema: Schema, value: dict[str, Any], _suite: int) -> None:

@@ -1828,6 +1828,22 @@
    "description": "major_version 2, not the receiver's 1"
   },
   {
+   "id": "GroupState/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "02002000000190000530e8dc01b383cc15250ee1705ce6af887ebd7b6205707e679663d31b9522b4240342be905c3be58bc205d2fa08a2da386590b6e44dc4ffd3912daf5b37fda504ac902d411ebc70e3dfaacdcdd38f721fa6bb7dea2f1ec372d89406de032a4c190fe90806bd9c66b783302a3664b1eb9adf5518e0912cad16624d11a8f6cd5e4f00011ff137f466edb605d8ab02d9a435e9e24dc42ad44c5f5e1c299de49b6c7cc69900000001000000000001c1bd870c65b29c61c11aab55dd05de1b6eccfb6aebc57617c10de2ebd808a10d0001895ff243ad7c35dd6cbc7a3ba5bdf85b042e7bcb64724dd37e05cd893a28096791c2679e51b69a89a51aced1de91be6098f2289776bee1edad988b012f3538a44f49ccdc98cc91abd1360afd58058dbc9778f69791b5dc7c4f3ad75ee9a68ab819c44ae345bd4d33ffe444542c2a5edea801061882bda71fb03f99f84697241dd17dccbf7a0bde47ca221e6e077cdeb90ac606cccc1faa9fa1d61bb06df676423c2cf8545d7ff037d7e070c6138b96069c33b52dc3159941863f5207a3029e9a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
    "id": "GroupState/kind-0x00",
    "read_as": "message",
    "type": null,
@@ -2026,6 +2042,22 @@
     "R-003"
    ],
    "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "GroupStateCertificate/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "020020000000fa0005835ab6ae826feead9a2c6c2aa0a447cd592a4b581f537fa196932c8a0185563544648fbd702652734c48947174bba343bc0d3aedec9b77d21837c5bd2de47cc451d6b9ae70f950079d789c64c76c19bf70d07d59fc6f34f266bda04259d0090b4aafe23a8f96303cc2cddf595e55d0dff774fd39f399c40de3941de6bbe280c000018ed2e1f45680735b4be5428cbcd76c12d5972597358139ae944845ce19d2574b000000010000000000010000000000000000000000006ee010469c253c9e5c93b941e6ebc366bcc1bab4bffe9c37a15e2651aca75a8796d00206adcd80fad43f8dd8989b47b208a9cfa50d2a4de329d6279a79001a54",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
   },
   {
    "id": "GroupStateCertificate/kind-0x00",
@@ -2234,6 +2266,22 @@
    "description": "major_version 2, not the receiver's 1"
   },
   {
+   "id": "SessionAnnouncement/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "020020000000a600012ac9ce6624fb98afa845b9cf0b6a0c7f5d6da426a5097f7e7bc5c89e9d57db1c605d9c0c471464f37d1e9ee60b2e98980c145d52ac2e33ad43d2ec149076589429f706a2a9577cff7a6e5ed1da31205aee70aeabe9c828a4c078fc20530bcbcd00000001486f50b0e8bcb4cba0305c259af85533874b318859fd757e2768621973aa23e00904eaa44f0076de20ab8e5be37d658fa714f0ee9501ec4e660f164cc5f83cde",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
+  },
+  {
    "id": "SessionAnnouncement/kind-0x00",
    "read_as": "message",
    "type": null,
@@ -2423,6 +2471,22 @@
     "R-003"
    ],
    "description": "major_version 2, not the receiver's 1"
+  },
+  {
+   "id": "KeyNotInGroup/major-version-and-kind",
+   "read_as": "message",
+   "type": null,
+   "receiver_minor_version": 0,
+   "bytes": "02002000000040a83b67435644b8fa82692d0b82b4a9779a20e30f47ac5d75cd201db951ed32fe07a7caaf77b8049cf77682fd3b3e277274a2722337a0566fab8034f64504c4b5",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MAJOR_VERSION",
+   "section": "3.2",
+   "requirements": [
+    "F-002",
+    "R-001",
+    "R-003"
+   ],
+   "description": "major_version 2 and kind 0x20: the major version is read first (Section 3.6)"
   },
   {
    "id": "KeyNotInGroup/kind-0x00",
@@ -2617,7 +2681,7 @@
    "receiver_minor_version": 0,
    "bytes": "00",
    "outcome": "discard",
-   "check": null,
+   "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "9.4",
    "requirements": [],
    "description": "packet_kind 0x00, which no packet content has"
@@ -2629,10 +2693,25 @@
    "receiver_minor_version": 0,
    "bytes": "0b",
    "outcome": "discard",
-   "check": null,
+   "check": "CPB_CHECK_UNKNOWN_KIND",
    "section": "9.4",
    "requirements": [],
    "description": "packet_kind 0x0b, which no packet content has"
+  },
+  {
+   "id": "GroupState/cipher-suite-0xf000",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000190f00030e8dc01b383cc15250ee1705ce6af887ebd7b6205707e679663d31b9522b4240342be905c3be58bc205d2fa08a2da386590b6e44dc4ffd3912daf5b37fda504ac902d411ebc70e3dfaacdcdd38f721fa6bb7dea2f1ec372d89406de032a4c190fe90806bd9c66b783302a3664b1eb9adf5518e0912cad16624d11a8f6cd5e4f00011ff137f466edb605d8ab02d9a435e9e24dc42ad44c5f5e1c299de49b6c7cc69900000001000000000001c1bd870c65b29c61c11aab55dd05de1b6eccfb6aebc57617c10de2ebd808a10d0001895ff243ad7c35dd6cbc7a3ba5bdf85b042e7bcb64724dd37e05cd893a28096791c2679e51b69a89a51aced1de91be6098f2289776bee1edad988b012f3538a44f49ccdc98cc91abd1360afd58058dbc9778f69791b5dc7c4f3ad75ee9a68ab819c44ae345bd4d33ffe444542c2a5edea801061882bda71fb03f99f84697241dd17dccbf7a0bde47ca221e6e077cdeb90ac606cccc1faa9fa1d61bb06df676423c2cf8545d7ff037d7e070c6138b96069c33b52dc3159941863f5207a3029e9a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0xf000, which the receiver does not implement"
   },
   {
    "id": "GroupState/cipher-suite-0x0007",
@@ -2650,11 +2729,26 @@
    "description": "cipher_suite 0x0007, which the receiver does not implement"
   },
   {
-   "id": "GroupState/cipher-suite-0xf000",
+   "id": "GroupState/cipher-suite-0x0007-and-length",
    "read_as": "message",
    "type": "GroupState",
    "receiver_minor_version": 0,
-   "bytes": "01000100000190f00030e8dc01b383cc15250ee1705ce6af887ebd7b6205707e679663d31b9522b4240342be905c3be58bc205d2fa08a2da386590b6e44dc4ffd3912daf5b37fda504ac902d411ebc70e3dfaacdcdd38f721fa6bb7dea2f1ec372d89406de032a4c190fe90806bd9c66b783302a3664b1eb9adf5518e0912cad16624d11a8f6cd5e4f00011ff137f466edb605d8ab02d9a435e9e24dc42ad44c5f5e1c299de49b6c7cc69900000001000000000001c1bd870c65b29c61c11aab55dd05de1b6eccfb6aebc57617c10de2ebd808a10d0001895ff243ad7c35dd6cbc7a3ba5bdf85b042e7bcb64724dd37e05cd893a28096791c2679e51b69a89a51aced1de91be6098f2289776bee1edad988b012f3538a44f49ccdc98cc91abd1360afd58058dbc9778f69791b5dc7c4f3ad75ee9a68ab819c44ae345bd4d33ffe444542c2a5edea801061882bda71fb03f99f84697241dd17dccbf7a0bde47ca221e6e077cdeb90ac606cccc1faa9fa1d61bb06df676423c2cf8545d7ff037d7e070c6138b96069c33b52dc3159941863f5207a3029e9a",
+   "bytes": "01000100000191000730e8dc01b383cc15250ee1705ce6af887ebd7b6205707e679663d31b9522b4240342be905c3be58bc205d2fa08a2da386590b6e44dc4ffd3912daf5b37fda504ac902d411ebc70e3dfaacdcdd38f721fa6bb7dea2f1ec372d89406de032a4c190fe90806bd9c66b783302a3664b1eb9adf5518e0912cad16624d11a8f6cd5e4f00011ff137f466edb605d8ab02d9a435e9e24dc42ad44c5f5e1c299de49b6c7cc69900000001000000000001c1bd870c65b29c61c11aab55dd05de1b6eccfb6aebc57617c10de2ebd808a10d0001895ff243ad7c35dd6cbc7a3ba5bdf85b042e7bcb64724dd37e05cd893a28096791c2679e51b69a89a51aced1de91be6098f2289776bee1edad988b012f3538a44f49ccdc98cc91abd1360afd58058dbc9778f69791b5dc7c4f3ad75ee9a68ab819c44ae345bd4d33ffe444542c2a5edea801061882bda71fb03f99f84697241dd17dccbf7a0bde47ca221e6e077cdeb90ac606cccc1faa9fa1d61bb06df676423c2cf8545d7ff037d7e070c6138b96069c33b52dc3159941863f5207a3029e9a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_CIPHER_SUITE",
+   "section": "3.5",
+   "requirements": [
+    "F-001",
+    "R-004"
+   ],
+   "description": "cipher_suite 0x0007 and a length one above the bytes delivered: the cipher suite comes first in the order of Section 3.5"
+  },
+  {
+   "id": "GroupStateCertificate/cipher-suite-0xf000",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000faf000835ab6ae826feead9a2c6c2aa0a447cd592a4b581f537fa196932c8a0185563544648fbd702652734c48947174bba343bc0d3aedec9b77d21837c5bd2de47cc451d6b9ae70f950079d789c64c76c19bf70d07d59fc6f34f266bda04259d0090b4aafe23a8f96303cc2cddf595e55d0dff774fd39f399c40de3941de6bbe280c000018ed2e1f45680735b4be5428cbcd76c12d5972597358139ae944845ce19d2574b000000010000000000010000000000000000000000006ee010469c253c9e5c93b941e6ebc366bcc1bab4bffe9c37a15e2651aca75a8796d00206adcd80fad43f8dd8989b47b208a9cfa50d2a4de329d6279a79001a54",
    "outcome": "discard",
    "check": "CPB_CHECK_CIPHER_SUITE",
    "section": "3.5",
@@ -2680,11 +2774,11 @@
    "description": "cipher_suite 0x0007, which the receiver does not implement"
   },
   {
-   "id": "GroupStateCertificate/cipher-suite-0xf000",
+   "id": "GroupStateCertificate/cipher-suite-0x0007-and-length",
    "read_as": "message",
    "type": "GroupStateCertificate",
    "receiver_minor_version": 0,
-   "bytes": "010007000000faf000835ab6ae826feead9a2c6c2aa0a447cd592a4b581f537fa196932c8a0185563544648fbd702652734c48947174bba343bc0d3aedec9b77d21837c5bd2de47cc451d6b9ae70f950079d789c64c76c19bf70d07d59fc6f34f266bda04259d0090b4aafe23a8f96303cc2cddf595e55d0dff774fd39f399c40de3941de6bbe280c000018ed2e1f45680735b4be5428cbcd76c12d5972597358139ae944845ce19d2574b000000010000000000010000000000000000000000006ee010469c253c9e5c93b941e6ebc366bcc1bab4bffe9c37a15e2651aca75a8796d00206adcd80fad43f8dd8989b47b208a9cfa50d2a4de329d6279a79001a54",
+   "bytes": "010007000000fb0007835ab6ae826feead9a2c6c2aa0a447cd592a4b581f537fa196932c8a0185563544648fbd702652734c48947174bba343bc0d3aedec9b77d21837c5bd2de47cc451d6b9ae70f950079d789c64c76c19bf70d07d59fc6f34f266bda04259d0090b4aafe23a8f96303cc2cddf595e55d0dff774fd39f399c40de3941de6bbe280c000018ed2e1f45680735b4be5428cbcd76c12d5972597358139ae944845ce19d2574b000000010000000000010000000000000000000000006ee010469c253c9e5c93b941e6ebc366bcc1bab4bffe9c37a15e2651aca75a8796d00206adcd80fad43f8dd8989b47b208a9cfa50d2a4de329d6279a79001a54",
    "outcome": "discard",
    "check": "CPB_CHECK_CIPHER_SUITE",
    "section": "3.5",
@@ -2692,7 +2786,7 @@
     "F-001",
     "R-004"
    ],
-   "description": "cipher_suite 0xf000, which the receiver does not implement"
+   "description": "cipher_suite 0x0007 and a length one above the bytes delivered: the cipher suite comes first in the order of Section 3.5"
   },
   {
    "id": "ShortCodeAnnouncement/pbkdf-iterations-other-than-2000",

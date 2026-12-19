@@ -3,8 +3,9 @@
 # Copyright (C) 2026 HunterEwok
 
 # Builds the library of include/cpb.h of one commit of the implementation, without showing its
-# sources: it fetches the commit into a temporary folder, builds the package cpb-ffi there, keeps
-# only the static library and deletes the folder. Nothing of the build's output is shown, since
+# sources: it fetches the commit into a temporary folder, builds the package cpb-ffi there with
+# every feature of the package, so that the library has every cipher suite and every part of the
+# interface the commit offers, keeps only the static library and deletes the folder. Nothing of the build's output is shown, since
 # warnings and errors of a compiler quote source lines; a failed build gives only its exit status.
 #
 #   sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER
@@ -55,7 +56,7 @@ fi
 # The build runs in the checkout, so that its toolchain file and Cargo configuration apply; its
 # output goes to the log, of which only the line that lists the system libraries is read.
 status=0
-(cd "$checkout" && cargo rustc --quiet --release --locked --package "$package" --lib \
+(cd "$checkout" && cargo rustc --quiet --release --locked --package "$package" --lib --all-features \
     --target-dir "$work/target" -- --print native-static-libs) >"$build_log" 2>&1 || status=$?
 if [ "$status" -ne 0 ]; then
     echo "the build of $package at $commit failed with exit status $status; its output is not shown" >&2
@@ -75,6 +76,7 @@ NATIVE_LIBRARIES=$native sh "$root/tools/wrap_library.sh" "$output/libcpb.a" "$o
 {
     echo "commit: $commit"
     echo "package: $package"
+    echo "features: all"
     echo "compiler: $compiler"
     echo "system libraries: $native"
     (cd "$output" && sha256sum libcpb.a libcpb.so)

@@ -10,19 +10,16 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::group::state_of;
 use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_event_kind, cpb_status};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5345_4544_3135;
 
 /// No random input from the platform: a device without a random number generator of its own.
 const NO_RANDOM_INPUT: usize = 0;
-
-fn session_started(world: &World, participant: Participant) -> bool {
-    world.events_of(participant).iter().any(|event| event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED)
-}
 
 /// A new device whose application gives no random bytes holds no random seed: asked to make its
 /// device key, the core makes none, asks to store nothing and sends nothing. Once the application
@@ -80,7 +77,9 @@ fn a_device_without_a_random_seed_makes_no_key() -> Result<(), Failure> {
 }
 
 /// A device without a random number generator of its own runs on the random seed it holds: after
-/// its first start, which had random bytes, it starts again with none and begins a session.
+/// its first start, which had random bytes, it starts again with none and begins a session. As a
+/// new device it announces neither session (format C.3): a session begins when its boot count is
+/// raised and written.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_device_with_a_random_seed_starts_without_random_input() -> Result<(), Failure> {
@@ -89,36 +88,35 @@ fn a_device_with_a_random_seed_starts_without_random_input() -> Result<(), Failu
     let device = world.add_device("device given its seed when made", DeviceConfig::new(LIFE_CYCLE_SUITE));
     let participant = Participant::Device(device);
     let first = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let first_count = state_of(&mut world, device)?.boot_count;
     let ready = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 3.1",
-        expected: "the first start with random bytes returns CPB_STATUS_OK and CPB_EVENT_SESSION_STARTED comes",
+        expected: "the first start with random bytes returns CPB_STATUS_OK",
         strength: Strength::Required,
     };
-    let observed = format!(
-        "{} returned {:?}; session started: {}",
-        first.function,
-        first.status,
-        session_started(&world, participant)
-    );
-    check(&world, ready, &observed, first.is_ok() && session_started(&world, participant))?;
+    check(&world, ready, &format!("{} returned {:?}", first.function, first.status), first.is_ok())?;
 
     world.lose_power(device)?;
     let mark = world.mark();
     let again = world.start_device(device, Start { entropy: NO_RANDOM_INPUT, ..Start::default() })?;
-    let started_again = world
-        .events_since(participant, mark)
-        .iter()
-        .any(|event| event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED);
+    let count = state_of(&mut world, device)?.boot_count;
+    let written = world.writes_since(participant, mark);
+    let sent = world.sent_since(participant, mark).len();
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "format 15",
+        section: "format 15, C.3; api.md 2.5",
         expected: "a device that holds its random seed starts with no random bytes: the start returns \
-                   CPB_STATUS_OK and CPB_EVENT_SESSION_STARTED comes",
+                   CPB_STATUS_OK, the record of the boot count and the random seed is written, the boot count \
+                   is larger than after the first start, and the new device sends nothing",
         strength: Strength::Required,
     };
-    let observed = format!("{} returned {:?}; session started again: {started_again}", again.function, again.status);
-    check(&world, claim, &observed, again.is_ok() && started_again)
+    let observed = format!(
+        "{} returned {:?}; writes answered {written:?}; boot count {first_count} then {count}; messages sent: {sent}",
+        again.function, again.status
+    );
+    let raised = count > first_count;
+    check(&world, claim, &observed, again.is_ok() && written.iter().any(|made| *made) && raised && sent == 0)
 }

@@ -26,6 +26,9 @@ pub enum Outcome {
     /// The library did not do what one reading of the text expects, and the text does not yet
     /// settle which reading holds: listed on its own with the question, not a failure.
     Open,
+    /// The build of the library leaves out what the check needs, such as a cipher suite: nothing
+    /// was checked, and the reason is listed on its own.
+    Skipped,
 }
 
 impl Outcome {
@@ -35,6 +38,7 @@ impl Outcome {
             Self::Failed => "failed",
             Self::Deviation => "deviation",
             Self::Open => "open",
+            Self::Skipped => "skipped",
         }
     }
 }

@@ -54,6 +54,23 @@ FAILED_CHECK = {
     "outcome": "failed",
 }
 
+NOT_BUILT_STEP = {
+    **FAILED_CHECK,
+    "test": "tests/conformance/tests/start.rs::stops_early",
+    "requirements": [],
+    "expected": "cpb_tool_memory_size returns CPB_STATUS_OK",
+    "observed": "cpb_tool_memory_size returned CPB_STATUS_NOT_BUILT",
+}
+
+SKIPPED_CHECK = {
+    **FAILED_CHECK,
+    "test": "tests/conformance/tests/start.rs::passes",
+    "requirements": [],
+    "expected": "suite 0x0005",
+    "observed": "the build does not support suite 0x0005",
+    "outcome": "skipped",
+}
+
 
 class TestOutputTest(unittest.TestCase):
     def test_statuses_and_reports_are_read(self) -> None:
@@ -76,6 +93,41 @@ class TestOutputTest(unittest.TestCase):
         self.assertNotIn("secret_expression", text)
         self.assertNotIn("panicked", text)
         self.assertIn("a part out of order", text)
+
+
+class GroupTest(unittest.TestCase):
+    def test_each_test_is_counted_in_one_group(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        groups = write_results.group_tests(run.statuses, [FAILED_CHECK, NOT_BUILT_STEP, SKIPPED_CHECK])
+        self.assertEqual(groups.not_built, {"stops_early": "cpb_tool_memory_size"})
+        self.assertEqual(groups.failed, ["tests/start.rs::checks_and_fails", "tests/start.rs::panics"])
+        self.assertEqual(groups.skipped, ["tests/start.rs::passes"])
+        self.assertEqual(groups.passed, [])
+
+    def test_a_divergence_that_names_not_built_is_not_counted_as_stopped(self) -> None:
+        divergence = {**NOT_BUILT_STEP, "observed": "features 0x7; starting the tool CPB_STATUS_NOT_BUILT"}
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        groups = write_results.group_tests(run.statuses, [divergence])
+        self.assertEqual(groups.not_built, {})
+        self.assertIn("tests/start.rs::stops_early", groups.failed)
+
+    def test_failures_leave_out_the_tests_stopped_on_not_built(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "results.jsonl"
+            lines = [FAILED_CHECK, NOT_BUILT_STEP, SKIPPED_CHECK]
+            log.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+            output = Path(folder) / "test-output.txt"
+            output.write_text(TEST_OUTPUT, encoding="utf-8")
+            target = Path(folder) / "results.md"
+            arguments = ["--commit", "0", "--output", str(target), "--results-log", str(log)]
+            self.assertEqual(write_results.main([*arguments, "--test-output", str(output)]), 0)
+            text = target.read_text(encoding="utf-8")
+        failures = text.split("## Failures", 1)[1].split("## Tests That Stopped", 1)[0]
+        self.assertNotIn("stops_early", failures)
+        self.assertIn("| tests/conformance/tests/start.rs::stops_early | api.md 3.1 | cpb_tool_memory_size |", text)
+        self.assertIn("2 failed for another reason", text)
+        self.assertIn("1 stopped on CPB_STATUS_NOT_BUILT, 1 skipped", text)
+        self.assertIn("the build does not support suite 0x0005", text)
 
 
 class FileTest(unittest.TestCase):

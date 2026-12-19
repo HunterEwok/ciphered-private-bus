@@ -526,10 +526,13 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
     const TEST: &str =
         "tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_failed_signature_counts_against_the_code";
     if !short_code_suites().contains(&SESPAKE_SUITE) {
-        return Err(Failure::from(format!(
-            "{TEST}: the library does not support suite 0x0005, the one suite with a ShortCodeDeviceConfirmation, so \
-             nothing was checked"
-        )));
+        return cpb_conformance::skip(
+            SEED,
+            TEST,
+            "format 8.6",
+            "suite 0x0005, the one suite with a ShortCodeDeviceConfirmation",
+            "the build of the library does not support suite 0x0005: cpb_get_suite_lengths gives no lengths for it",
+        );
     }
     let Exchange { mut world, group, device } = typed_exchange(TEST, SESPAKE_SUITE, None)?;
     let host = group.host.device;

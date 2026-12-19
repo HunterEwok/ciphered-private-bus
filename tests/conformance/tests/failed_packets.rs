@@ -23,7 +23,7 @@ use cpb_conformance::group::{
 use cpb_conformance::observe::{deliver_holding, reported_kind, require_suites, required, supported_suites};
 use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::{Failure, check, fail_if_any, record};
-use cpb_simulator::interface::Destination;
+use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
 
@@ -380,6 +380,20 @@ fn quietly_discarded(
     }))
 }
 
+/// Whether `host` reported since `mark` that it dropped the key of a pipe with `sender`, and whether
+/// a log record since then names the limit of failed packets (format 9.10; api.md A.2, A.6).
+fn key_dropped_at_the_limit(world: &World, host: usize, mark: usize, sender: &[u8]) -> (bool, bool) {
+    let dropped = world.events_since(Participant::Device(host), mark).iter().any(|event| {
+        event.kind == cpb_event_kind::CPB_EVENT_KEY_DROPPED
+            && matches!(&event.detail, EventDetail::Device { device, .. } if device.as_slice() == sender)
+    });
+    let named_limit = world
+        .logs_since(Participant::Device(host), mark)
+        .iter()
+        .any(|log| log.check == cpb_check::CPB_CHECK_FAILED_AUTHENTICATION_LIMIT);
+    (dropped, named_limit)
+}
+
 /// In suite 0x0005 the host is given 2^21 - 1 short packets that fail to open under the key of a
 /// group member's pipe and three heavier than the longest packet, which do not count: it keeps the
 /// key, and the member's next transfer is taken. The failed packet that makes 2^21 drops the key:
@@ -393,10 +407,13 @@ fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> 
     const TEST: &str = "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005";
     const SECTION: &str = "format 9.10, C.3";
     if !supported_suites().contains(&KUZNYECHIK_MGM_SUITE) {
-        return Err(Failure::from(format!(
-            "{TEST}: the library does not support suite 0x0005, the one suite whose limit of failed packets a run \
-             reaches, so nothing was checked"
-        )));
+        return cpb_conformance::skip(
+            SEED,
+            TEST,
+            SECTION,
+            "suite 0x0005, the one suite whose limit of failed packets a run reaches",
+            "the build of the library does not support suite 0x0005: cpb_get_suite_lengths gives no lengths for it",
+        );
     }
     let mut world = World::new(SEED);
     let (host, member, real) = pipe_to_the_host(&mut world, TEST, KUZNYECHIK_MGM_SUITE)?;
@@ -446,7 +463,7 @@ fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> 
             .ok_or("the real packet is shorter than its header")?;
     let mark = world.mark();
     let call = world.inject(Participant::Device(host.device), &real.from_address, last)?;
-    let dropped = reported_kind(&world, host.device, mark, cpb_event_kind::CPB_EVENT_KEY_DROPPED);
+    let (dropped, named_limit) = key_dropped_at_the_limit(&world, host.device, mark, &member.reference);
     let refused = !transfer_taken(&mut world, TEST, &member, &host)?;
     check(
         &world,
@@ -454,15 +471,16 @@ fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> 
             TEST,
             &["T-085"],
             SECTION,
-            "the failed packet that makes 2^21 drops the key: CPB_STATUS_DISCARDED, CPB_EVENT_KEY_DROPPED, and the \
+            "the failed packet that makes 2^21 drops the key: CPB_STATUS_DISCARDED, CPB_EVENT_KEY_DROPPED naming \
+             the member, the log record of that packet names CPB_CHECK_FAILED_AUTHENTICATION_LIMIT, and the \
              member's next transfer under that key is not taken",
         ),
         &format!(
-            "{:?}; events: {}; next transfer refused: {refused}",
+            "{:?}; events: {}; limit named in the log: {named_limit}; next transfer refused: {refused}",
             call.status,
             event_kinds(&world, Participant::Device(host.device), mark)
         ),
-        call.status == cpb_status::CPB_STATUS_DISCARDED && dropped && refused,
+        call.status == cpb_status::CPB_STATUS_DISCARDED && dropped && named_limit && refused,
     )?;
     let call = world.start_session(member.device)?;
     step_ok(&world, TEST, "api.md 4.3", call)?;

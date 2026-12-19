@@ -151,6 +151,26 @@ pub fn record(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Re
     Ok(outcome)
 }
 
+/// Records that a test checks nothing because the build of the library leaves out what it needs,
+/// such as a cipher suite, with the reason in place of what the library did. The test then ends
+/// without failing; the results file lists it apart from the tests that passed.
+///
+/// # Errors
+///
+/// The result line cannot be written.
+pub fn skip(seed: u64, test: &str, section: &str, needs: &str, reason: &str) -> Result<(), Failure> {
+    let result = CheckResult {
+        test: test.to_owned(),
+        requirements: Vec::new(),
+        section: section.to_owned(),
+        expected: needs.to_owned(),
+        observed: reason.to_owned(),
+        seed,
+        outcome: Outcome::Skipped,
+    };
+    result.log().map_err(|error| Failure(format!("cannot write the result line: {error}")))
+}
+
 /// The most failed checks a test names when it fails.
 const NAMED_FAILURES: usize = 20;
 

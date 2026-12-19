@@ -10,6 +10,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::group::{group_with_members, step_ok};
 use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
 use cpb_simulator::storage::Operation;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
@@ -18,9 +19,8 @@ use cpb_sys::{cpb_event_kind, cpb_record_kind};
 /// The seed of every run in this file.
 const SEED: u64 = 0x5354_4152_5431;
 
-fn session_started(world: &World, participant: Participant) -> bool {
-    world.events_of(participant).iter().any(|event| event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED)
-}
+/// The group members of the group whose member starts again.
+const ONE_MEMBER: usize = 1;
 
 fn holds_boot_count_write(world: &World, position: usize) -> bool {
     world.devices.get(position).is_some_and(|device| {
@@ -31,9 +31,13 @@ fn holds_boot_count_write(world: &World, position: usize) -> bool {
     })
 }
 
-/// A new device in its first session: until the application confirms the record of the boot count
-/// and the random seed, the core announces nothing; once it confirms it, the core announces the
-/// session.
+fn session_started_since(world: &World, participant: Participant, mark: usize) -> bool {
+    world.events_since(participant, mark).iter().any(|event| event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED)
+}
+
+/// A group member that starts again: until the application confirms the record of the boot count
+/// and the random seed, the core sends nothing and announces no session; once it confirms it, the
+/// core announces the session.
 ///
 /// Requirement: F-036
 #[test]
@@ -41,84 +45,136 @@ fn holds_boot_count_write(world: &World, position: usize) -> bool {
 fn session_is_announced_only_after_boot_count_is_stored() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/start.rs::session_is_announced_only_after_boot_count_is_stored";
     let mut world = World::new(SEED);
-    let device = world.add_device("new device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let group = group_with_members(&mut world, TEST, LIFE_CYCLE_SUITE, ONE_MEMBER)?;
+    let device = group.members.first().ok_or("the group has no member")?.device;
     let participant = Participant::Device(device);
-    let prepared = world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
-    let ready = Claim {
-        test: TEST,
-        requirements: &[],
-        section: "api.md 3.1",
-        expected: "every call of steps 1 to 3 returns CPB_STATUS_OK",
-        strength: Strength::Required,
-    };
-    check(&world, ready, &format!("{} returned {:?}", prepared.function, prepared.status), prepared.is_ok())?;
+    world.lose_power(device)?;
+    let prepared = world.prepare_device(device, Start::default())?;
+    step_ok(&world, TEST, "api.md 3.1", prepared)?;
 
     world.store_policy.hold = true;
+    let mark = world.mark();
     let started = world.start_session(device)?;
     let held = holds_boot_count_write(&world, device);
-    let quiet = world.network.is_empty() && !session_started(&world, participant);
+    let quiet = world.sent_since(participant, mark).is_empty() && !session_started_since(&world, participant, mark);
     let before = Claim {
         test: TEST,
         requirements: &["F-036"],
         section: "api.md 3.1, 5.2; format 15",
-        expected: "cpb_core_start_session returns CPB_STATUS_OK and asks to write CPB_RECORD_BOOT_COUNT_AND_SEED; \
-                   nothing is sent and CPB_EVENT_SESSION_STARTED does not come before the write is confirmed",
+        expected: "cpb_core_start_session of a group member returns CPB_STATUS_OK and asks to write \
+                   CPB_RECORD_BOOT_COUNT_AND_SEED; nothing is sent and CPB_EVENT_SESSION_STARTED does not come \
+                   before the write is confirmed",
         strength: Strength::Required,
     };
     let observed = format!(
         "start returned {:?}; boot count write asked: {held}; messages sent: {}; session started: {}",
         started.status,
-        world.network.len(),
-        session_started(&world, participant)
+        world.sent_since(participant, mark).len(),
+        session_started_since(&world, participant, mark)
     );
     check(&world, before, &observed, started.is_ok() && held && quiet)?;
 
     world.answer_held_stores(device)?;
+    world.store_policy.hold = false;
     let after = Claim {
         test: TEST,
         requirements: &["F-036"],
-        section: "api.md 3.1",
-        expected: "once the write is confirmed, a message is sent and CPB_EVENT_SESSION_STARTED comes",
+        section: "api.md 3.1; format 7.1",
+        expected: "once the write is confirmed, the group member sends its announcement and \
+                   CPB_EVENT_SESSION_STARTED comes",
         strength: Strength::Required,
     };
-    let announced = !world.network.is_empty() && session_started(&world, participant);
-    let observed =
-        format!("messages sent: {}; session started: {}", world.network.len(), session_started(&world, participant));
-    check(&world, after, &observed, announced)
+    let sent = world.sent_since(participant, mark).len();
+    let announced = session_started_since(&world, participant, mark);
+    let observed = format!("messages sent: {sent}; session started: {announced}");
+    check(&world, after, &observed, sent > 0 && announced)
 }
 
-/// The power fails after the core asked to write the boot count and before the application
-/// confirmed it; the record is then the old one or the new one. The device starts again from the
-/// records it holds and announces a session.
+/// A new device, which holds no group, raises its boot count and begins a session at
+/// `cpb_core_start_session`, but announces it only within bootstrapping (format C.3, row New
+/// device, `cpb_core_start_session`): it asks to write the record of the boot count and the random
+/// seed and, before and after the confirmation, sends nothing and reports no
+/// `CPB_EVENT_SESSION_STARTED`.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn restart_after_power_loss_before_confirmation_announces_session() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/start.rs::restart_after_power_loss_before_confirmation_announces_session";
+fn new_device_begins_a_session_without_announcing_it() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/start.rs::new_device_begins_a_session_without_announcing_it";
+    let mut world = World::new(SEED);
+    let device = world.add_device("new device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let participant = Participant::Device(device);
+    let prepared = world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    step_ok(&world, TEST, "api.md 3.1", prepared)?;
+
+    world.store_policy.hold = true;
+    let mark = world.mark();
+    let started = world.start_session(device)?;
+    let held = holds_boot_count_write(&world, device);
+    let sent_before = world.sent_since(participant, mark).len();
+    let started_before = session_started_since(&world, participant, mark);
+    world.answer_held_stores(device)?;
+    world.store_policy.hold = false;
+    let written = world.writes_since(participant, mark);
+    let sent_after = world.sent_since(participant, mark).len();
+    let started_after = session_started_since(&world, participant, mark);
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 7.1, 8.2, C.3; api.md 3.1, 5.2, A.2",
+        expected: "cpb_core_start_session of a new device returns CPB_STATUS_OK and asks to write \
+                   CPB_RECORD_BOOT_COUNT_AND_SEED; before and after the write is confirmed the device sends \
+                   nothing and CPB_EVENT_SESSION_STARTED does not come",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "start returned {:?}; boot count write asked: {held}; writes answered {written:?}; messages sent before \
+         {sent_before}, after {sent_after}; session started before {started_before}, after {started_after}",
+        started.status
+    );
+    let held_to = started.is_ok()
+        && held
+        && written.iter().any(|made| *made)
+        && sent_after == 0
+        && !started_before
+        && !started_after;
+    check(&world, claim, &observed, held_to)
+}
+
+/// The power fails after a new device asked to write the boot count and before the application
+/// confirmed it; the record is then the old one or the new one. The device starts again from the
+/// records it holds: the start returns `CPB_STATUS_OK`, its write is made, and as a device without a
+/// group it announces nothing (format C.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn restart_after_power_loss_before_confirmation_starts_again() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/start.rs::restart_after_power_loss_before_confirmation_starts_again";
     let mut world = World::new(SEED);
     let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
     let participant = Participant::Device(device);
-    world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let prepared = world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    step_ok(&world, TEST, "api.md 3.1", prepared)?;
     world.store_policy.hold = true;
     world.start_session(device)?;
     world.lose_power(device)?;
     world.store_policy.hold = false;
+    let mark = world.mark();
     let restarted = world.start_device(device, Start::default())?;
+    let written = world.writes_since(participant, mark);
+    let sent = world.sent_since(participant, mark).len();
+    let announced = session_started_since(&world, participant, mark);
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2",
+        section: "api.md 5.2; format C.3",
         expected: "after a restart before the confirmation, the core continues from the record it is given, \
-                   old or new: the start returns CPB_STATUS_OK and CPB_EVENT_SESSION_STARTED comes",
+                   old or new: the start returns CPB_STATUS_OK, the record of its boot count is written, and \
+                   the new device sends nothing and reports no CPB_EVENT_SESSION_STARTED",
         strength: Strength::Required,
     };
     let observed = format!(
-        "{} returned {:?}; session started: {}",
-        restarted.function,
-        restarted.status,
-        session_started(&world, participant)
+        "{} returned {:?}; writes answered {written:?}; messages sent: {sent}; session started: {announced}",
+        restarted.function, restarted.status
     );
-    check(&world, claim, &observed, restarted.is_ok() && session_started(&world, participant))
+    check(&world, claim, &observed, restarted.is_ok() && written.iter().any(|made| *made) && sent == 0 && !announced)
 }
 
 /// After `cpb_core_wipe`, every later call on the core returns `CPB_STATUS_WRONG_STATE` (api.md

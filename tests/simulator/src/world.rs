@@ -1053,6 +1053,21 @@ impl World {
             .collect()
     }
 
+    /// The answers the application gave to the store requests of a participant since `mark`, in
+    /// order: `true` for a write it made, `false` for one it confirmed as failed.
+    #[must_use]
+    pub fn writes_since(&self, participant: Participant, mark: usize) -> Vec<bool> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match entry.happening {
+                Happening::Stored { written, .. } => Some(written),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The time of the first event of a core since `mark` that `matches`, if there is one.
     #[must_use]
     pub fn time_of_event(

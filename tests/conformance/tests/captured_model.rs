@@ -52,6 +52,10 @@ const TRANSFER_PROTOCOL: u16 = 7;
 const PAYLOAD: &[u8] = b"model";
 /// The first data packet of a transfer.
 const FIRST_DATA_PACKET: u32 = 1;
+/// Where the end-of-transfer flag is among the numbers of a `CPB_EVENT_PACKET_ACCEPTED`.
+const END_OF_TRANSFER_NUMBER: usize = 1;
+/// The value of a flag that is set, among the numbers of an event.
+const FLAG_SET: u64 = 1;
 /// The bit a test flips in a packet in flight.
 const LAST_BIT: u8 = 0x01;
 /// The variants of copied key evidence the captured device makes about itself
@@ -464,16 +468,21 @@ fn packets_of_an_uncaptured_sender_changed_in_flight_are_discarded() -> Result<(
             }
             world.inject(Participant::Device(receiver.device), &from_address, bytes)?;
         }
-        let ended =
-            reported(&world, Participant::Device(receiver.device), mark, cpb_event_kind::CPB_EVENT_TRANSFER_ENDED);
+        let receiver_events = world.events_since(Participant::Device(receiver.device), mark);
+        let last_taken = receiver_events.iter().any(|event| {
+            event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED
+                && matches!(&event.detail, EventDetail::Transfer { transfer_number, numbers, .. }
+                    if *transfer_number == transfer && numbers.get(END_OF_TRANSFER_NUMBER) == Some(&FLAG_SET))
+        });
+        let ended_early = receiver_events.iter().any(|event| event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_ENDED);
         step(
             &world,
             TEST,
             "format 9.5; api.md A.2",
-            "the group member takes the packets as sent: CPB_EVENT_TRANSFER_OPENED, CPB_EVENT_PACKET_ACCEPTED and the \
-             end of the transfer",
+            "the group member takes the packets as sent: CPB_EVENT_TRANSFER_OPENED and CPB_EVENT_PACKET_ACCEPTED of \
+             the packet with the end-of-transfer flag; a transfer taken whole gives no CPB_EVENT_TRANSFER_ENDED",
             &event_kinds(&world, Participant::Device(receiver.device), mark),
-            opened_from(&world, receiver.device, mark, &sender.reference) && ended,
+            opened_from(&world, receiver.device, mark, &sender.reference) && last_taken && !ended_early,
         )?;
         let open: Vec<&str> =
             [("the payload", PAYLOAD), ("the group name", GROUP_NAME), ("the host's name", HOST_NAME)]

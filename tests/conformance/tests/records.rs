@@ -19,10 +19,7 @@ use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
 use cpb_simulator::device::Call;
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{
-    CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_event_kind, cpb_log_level, cpb_message_kind, cpb_record_kind,
-    cpb_status,
-};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_log_level, cpb_record_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4543_4f52_4453;
@@ -88,14 +85,6 @@ fn calls_of<'a>(world: &'a World, participant: Participant, mark: usize, functio
     world.calls_since(participant, mark).into_iter().filter(|call| call.function == function).collect()
 }
 
-/// Whether `device` sent a session announcement since `mark`.
-fn announced(world: &World, device: usize, mark: usize) -> bool {
-    world.sent_since(Participant::Device(device), mark).iter().any(|envelope| {
-        cpb_conformance::states::message_kind(&envelope.bytes)
-            == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)
-    })
-}
-
 /// The status of `cpb_core_last_error` of `device`, and the status of the record it copies.
 fn last_error(world: &mut World, device: usize) -> Result<(cpb_status, Option<cpb_status>), Failure> {
     let (call, record) = world.devices.get_mut(device).ok_or("no such device")?.last_error()?;
@@ -105,18 +94,24 @@ fn last_error(world: &mut World, device: usize) -> Result<(cpb_status, Option<cp
 /// A device that started once in `LIFE_CYCLE_SUITE` and lost its power: it holds the records of a
 /// device key and a boot count.
 fn started_then_off(world: &mut World, test: &str) -> Result<usize, Failure> {
+    Ok(started_then_off_at(world, test)?.0)
+}
+
+/// As `started_then_off`, with the boot count of the state snapshot before the power was lost.
+fn started_then_off_at(world: &mut World, test: &str) -> Result<(usize, u32), Failure> {
     let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
     let call = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
     cpb_conformance::group::step_ok(world, test, "api.md 3.1", call)?;
+    let boot_count = cpb_conformance::group::state_of(world, device)?.boot_count;
     world.lose_power(device)?;
-    Ok(device)
+    Ok((device, boot_count))
 }
 
 /// A write the application could not make is confirmed: `cpb_core_confirm_store` with
 /// `CPB_STATUS_STORAGE_FAILED` returns `CPB_STATUS_OK`, the core logs a warning that names the
 /// failure and the code of the platform, and its last error stays as it was. What hung on the
-/// write is dropped: the device key is made again, and the session whose boot count was not written
-/// is not announced until the application starts it again.
+/// write is dropped: the device key is made again, and a start whose boot count was not written is
+/// made again by the application.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> {
@@ -181,23 +176,32 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     world.store_policy.failure_one_in = 1;
     let mark = world.mark();
     let started = world.start_session(device)?;
-    let unannounced = !announced(&world, device, mark);
+    let first_writes = world.writes_since(participant, mark);
+    let first_sent = world.sent_since(participant, mark).len();
     world.store_policy.failure_one_in = 0;
     let mark = world.mark();
     let restarted = world.start_session(device)?;
+    let second_writes = world.writes_since(participant, mark);
+    let second_sent = world.sent_since(participant, mark).len();
     let claim = Claim {
-        expected: "a session whose boot count was not written is not announced; once the application starts it \
-                   again and the write succeeds, the core announces the session",
+        section: "api.md 5.2, 9.2; format C.3",
+        expected: "a start whose write of the boot count fails returns CPB_STATUS_OK and its write is confirmed \
+                   as failed; the application starts the session again and that write is made; as a device \
+                   without a group the new device sends nothing in either start",
         ..claim
     };
     let observed = format!(
-        "first start {:?}, announced: {}; second start {:?}, announced: {}",
-        started.status,
-        !unannounced,
-        restarted.status,
-        announced(&world, device, mark)
+        "first start {:?}, writes answered {first_writes:?}, messages sent {first_sent}; second start {:?}, writes \
+         answered {second_writes:?}, messages sent {second_sent}",
+        started.status, restarted.status
     );
-    check(&world, claim, &observed, unannounced && restarted.is_ok() && announced(&world, device, mark))
+    let held = started.is_ok()
+        && first_writes.iter().any(|made| !*made)
+        && restarted.is_ok()
+        && second_writes.iter().any(|made| *made)
+        && first_sent == 0
+        && second_sent == 0;
+    check(&world, claim, &observed, held)
 }
 
 /// A core given at its start a record it refuses goes no further (api.md 5.2): a kind no value of
@@ -277,7 +281,7 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
 fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/records.rs::a_part_given_out_of_order_changes_nothing";
     let mut world = World::new(SEED);
-    let device = started_then_off(&mut world, TEST)?;
+    let (device, boot_count_before) = started_then_off_at(&mut world, TEST)?;
     let holder = world.devices.get_mut(device).ok_or("no such device")?;
     let records: Vec<(RecordName, Vec<u8>)> =
         holder.store.records().map(|(name, record)| (*name, record.bytes.clone())).collect();
@@ -302,19 +306,20 @@ fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
         rest.push(holder.load_record_part(*name, length(bytes), START_OF_RECORD, bytes)?.status);
     }
     let started = world.start_session(device)?;
+    let boot_count = cpb_conformance::group::state_of(&mut world, device)?.boot_count;
     let invalid = cpb_status::CPB_STATUS_INVALID_ARGUMENT;
     let claim = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 5.2, A.5",
         expected: "cpb_core_load_record of a part out of order, or of a part of another record in the middle of the \
-                   first, returns CPB_STATUS_INVALID_ARGUMENT and changes nothing: the parts in order load and \
-                   cpb_core_start_session returns CPB_STATUS_OK",
+                   first, returns CPB_STATUS_INVALID_ARGUMENT and changes nothing: the parts in order load, \
+                   cpb_core_start_session returns CPB_STATUS_OK and the boot count is larger than before",
         strength: Strength::Required,
     };
     let observed = format!(
         "second half first {:?}; first half {:?}; another record in between {:?}; second half {:?}; the other \
-         records {rest:?}; start {:?}",
+         records {rest:?}; start {:?}; boot count {boot_count_before} then {boot_count}",
         skipped.status, head_call.status, between.status, tail_call.status, started.status
     );
     let held = skipped.status == invalid
@@ -323,10 +328,7 @@ fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
         && tail_call.is_ok()
         && rest.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
         && started.is_ok()
-        && world
-            .events_since(Participant::Device(device), 0)
-            .iter()
-            .any(|event| event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED);
+        && boot_count > boot_count_before;
     check(&world, claim, &observed, held)
 }
 

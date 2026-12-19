@@ -2,9 +2,11 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Messages a device discards (format 3.5 and 3.6, api.md 4.1): every message vector of
-//! `vectors/format/` that a receiver discards is given to a started device of its cipher suite
-//! from an address the device does not know. The device returns `CPB_STATUS_DISCARDED`, sends,
-//! stores and tells nothing, and queues a log record that names the check the format names.
+//! `vectors/format/` that a receiver discards is given, from an address the device does not know,
+//! to a started new device of its cipher suite and to a group member of a group of that suite. The
+//! device returns `CPB_STATUS_DISCARDED`, sends, stores and tells nothing, and queues a log record
+//! that names the check of reading a message the format names; a new device, which reads no field
+//! whose length the cipher suite of a group gives, names only those it can make without one.
 //!
 //! The vectors name the rows they show; those whose message vectors this test delivers:
 //!
@@ -27,6 +29,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::group::group_with_members;
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs, Vector};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record, supports};
 use cpb_simulator::results::Outcome;
@@ -36,11 +39,48 @@ use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_status};
 
 /// The seed of the runs; each suite mixes in its number.
 const SEED: u64 = 0x0044_4953_4341_5244;
+/// The group members of the group whose member takes the vectors.
+const ONE_MEMBER: usize = 1;
 /// The address the attacker sends from.
 const ATTACKER_ADDRESS: &[u8] = b"attacker";
-/// The question this file asks of the text about the order of the checks.
+/// The question this file asks of the text about the order of the checks, for a check that is not
+/// one of the checks of reading a message (format 3.5).
 const ORDER_QUESTION: &str = "fork 10 of the conformance suite: which check names a discard when a message also fails a \
                               check of the receiver's state";
+/// The end of the identifier of a vector whose message inside another message runs past the
+/// enclosing field: to find that end, a reader needs the lengths of the fields of a cipher suite.
+const RUNS_PAST_THE_ENCLOSING_FIELD: &str = "-runs-past";
+/// The checks of reading a message (format 3.5) that come before every check of the receiver's
+/// state, in any state, and need no field length of a cipher suite.
+const READING_CHECKS_WITHOUT_SUITE: [&str; 2] = ["CPB_CHECK_MAJOR_VERSION", "CPB_CHECK_UNKNOWN_KIND"];
+
+/// The device that takes the vectors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Receiver {
+    /// A new device, which holds no group: it has no cipher suite of a group to read the fields by.
+    NewDevice,
+    /// A group member of a group of the suite of the vectors.
+    GroupMember,
+}
+
+/// How strongly the check a vector names is held to: the checks of reading a message come before
+/// every check of the receiver's state, in any state; a device without a group reads no field
+/// whose length a cipher suite gives, so the vectors that fail only there name no check it must
+/// give (format 3.5, 3.6; api.md A.6).
+fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Strength> {
+    if READING_CHECKS_WITHOUT_SUITE.contains(&name) {
+        return Some(Strength::Required);
+    }
+    let needs_suite = match name {
+        "CPB_CHECK_LENGTH" => vector.id.ends_with(RUNS_PAST_THE_ENCLOSING_FIELD),
+        "CPB_CHECK_MALFORMED" => true,
+        _ => return Some(Strength::Unsettled),
+    };
+    match (receiver, needs_suite) {
+        (Receiver::NewDevice, true) => None,
+        _ => Some(Strength::Required),
+    }
+}
 
 /// What a device did after one message, read from the history of the run.
 struct Reaction {
@@ -72,7 +112,13 @@ fn check_names(checks: &[cpb_check]) -> String {
 }
 
 /// The checks of one vector; gives the identifiers of those that failed.
-fn check_vector(world: &World, test: &str, vector: &Vector, seen: &Reaction) -> Result<Vec<String>, Failure> {
+fn check_vector(
+    world: &World,
+    test: &str,
+    receiver: Receiver,
+    vector: &Vector,
+    seen: &Reaction,
+) -> Result<Vec<String>, Failure> {
     let mut failed = Vec::new();
     let requirements: Vec<&str> = ["F-001"].into_iter().chain(vector.requirements.iter().map(String::as_str)).collect();
     let section = format!("format {}; api.md 4.1", vector.section);
@@ -97,10 +143,9 @@ fn check_vector(world: &World, test: &str, vector: &Vector, seen: &Reaction) -> 
         failed.push(format!("{}: {observed}", vector.id));
     }
 
-    if let VectorOutcome::Discard { check: Some(name) } = &vector.outcome {
-        // Format 3.6 orders the major version before everything else; for the other checks the
-        // order against the checks of the receiver's state is the question of ORDER_QUESTION.
-        let strength = if name == "CPB_CHECK_MAJOR_VERSION" { Strength::Required } else { Strength::Unsettled };
+    if let VectorOutcome::Discard { check: Some(name) } = &vector.outcome
+        && let Some(strength) = name_strength(receiver, vector, name)
+    {
         let expected = if strength == Strength::Unsettled {
             format!("{}: the log record of the discard names {name} ({ORDER_QUESTION})", vector.id)
         } else {
@@ -116,23 +161,33 @@ fn check_vector(world: &World, test: &str, vector: &Vector, seen: &Reaction) -> 
     Ok(failed)
 }
 
-fn run_suite(test: &str, suite: cpb_cipher_suite, failed: &mut Vec<String>) -> Result<(), Failure> {
+fn run_suite(test: &str, receiver: Receiver, suite: cpb_cipher_suite, failed: &mut Vec<String>) -> Result<(), Failure> {
     let mut world = World::new(SEED ^ u64::from(suite.0));
-    let device = world.add_device("receiver", DeviceConfig::new(suite));
-    let participant = Participant::Device(device);
-    let started = world.start_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
-    let start_claim = Claim {
-        test,
-        requirements: &[],
-        section: "api.md 3.1",
-        expected: "a device of a supported cipher suite starts: every call of api.md 3.1 returns CPB_STATUS_OK",
-        strength: Strength::Required,
+    let device = match receiver {
+        Receiver::NewDevice => {
+            let device = world.add_device("receiver", DeviceConfig::new(suite));
+            let started = world.start_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
+            let start_claim = Claim {
+                test,
+                requirements: &[],
+                section: "api.md 3.1",
+                expected: "a device of a supported cipher suite starts: every call of api.md 3.1 returns \
+                           CPB_STATUS_OK",
+                strength: Strength::Required,
+            };
+            let observed = format!("{:?}: {} returned {:?}", suite, started.function, started.status);
+            if record(&world, start_claim, &observed, started.is_ok())? == Outcome::Failed {
+                failed.push(observed);
+                return Ok(());
+            }
+            device
+        }
+        Receiver::GroupMember => {
+            let group = group_with_members(&mut world, test, suite, ONE_MEMBER)?;
+            group.members.first().ok_or("the group has no member")?.device
+        }
     };
-    let observed = format!("{:?}: {} returned {:?}", suite, started.function, started.status);
-    if record(&world, start_claim, &observed, started.is_ok())? == Outcome::Failed {
-        failed.push(observed);
-        return Ok(());
-    }
+    let participant = Participant::Device(device);
     let discarded = vectors::load(suite)?
         .into_iter()
         .filter(|vector| vector.read_as == ReadAs::Message && matches!(vector.outcome, VectorOutcome::Discard { .. }));
@@ -140,15 +195,12 @@ fn run_suite(test: &str, suite: cpb_cipher_suite, failed: &mut Vec<String>) -> R
         let before = world.history.len();
         let call = world.inject(participant, ATTACKER_ADDRESS, vector.bytes.clone())?;
         let seen = reaction(world.history.get(before..).unwrap_or_default(), participant, call.status);
-        failed.extend(check_vector(&world, test, &vector, &seen)?);
+        failed.extend(check_vector(&world, test, receiver, &vector, &seen)?);
     }
     Ok(())
 }
 
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn discarded_message_vectors_change_nothing() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing";
+fn run_every_suite(test: &str, receiver: Receiver) -> Result<(), Failure> {
     let mut failed = Vec::new();
     let supported: Vec<cpb_cipher_suite> =
         cpb_conformance::SUITES.into_iter().filter(|suite| supports(*suite).0).collect();
@@ -156,7 +208,29 @@ fn discarded_message_vectors_change_nothing() -> Result<(), Failure> {
         failed.push("the library supports no cipher suite, so no vector was given (format 4.11)".to_owned());
     }
     for suite in supported {
-        run_suite(TEST, suite, &mut failed)?;
+        run_suite(test, receiver, suite, &mut failed)?;
     }
-    fail_if_any(TEST, SEED, &failed)
+    fail_if_any(test, SEED, &failed)
+}
+
+/// A new device, which holds no group, discards every message vector the receiver discards, and
+/// names the checks of reading a message that need no field length of a cipher suite.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn discarded_message_vectors_change_nothing() -> Result<(), Failure> {
+    run_every_suite(
+        "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing",
+        Receiver::NewDevice,
+    )
+}
+
+/// A group member of a group of the suite of the vectors discards every message vector the
+/// receiver discards, and names every check of reading a message the vector names.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn discarded_message_vectors_change_nothing_in_a_group_member() -> Result<(), Failure> {
+    run_every_suite(
+        "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member",
+        Receiver::GroupMember,
+    )
 }

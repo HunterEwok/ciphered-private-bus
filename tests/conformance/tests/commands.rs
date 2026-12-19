@@ -49,6 +49,8 @@ const ONE_PACKET: u32 = 1;
 const THREE_PACKETS: u32 = 3;
 /// The payload of a data packet of these tests.
 const PAYLOAD: &[u8] = b"payload";
+/// The number of the first data packet of a transfer (format 9.5).
+const FIRST_PACKET: u32 = 1;
 
 /// Every state but Stopped: the states in which a device takes a command at all.
 const LIVE_STATES: [DeviceState; 8] = [
@@ -747,6 +749,10 @@ fn host_suspends_and_lifts(
 ) -> Result<(), Failure> {
     let host = group.host.device;
     let member_participant = Participant::Device(member.device);
+    let (opened, earlier_transfer) =
+        world.open_transfer(member.device, &other.reference, THREE_PACKETS, UNLIMITED_PROTOCOL)?;
+    step_ok(world, test, "api.md 6.1", opened)?;
+    settle_network(world, test)?;
     let before = state_of(world, host)?.host_number;
     let mark = world.mark();
     let call = world.suspend_member(host, &member.reference)?;
@@ -778,6 +784,7 @@ fn host_suspends_and_lifts(
             && changed
             && suspended_status == cpb_status::CPB_STATUS_SUSPENDED,
     )?;
+    suspended_member_only_stops_sending(world, test, member, other, earlier_transfer)?;
 
     let before = after;
     let mark = world.mark();
@@ -807,6 +814,42 @@ fn host_suspends_and_lifts(
             && lifted_status == cpb_status::CPB_STATUS_OK,
     )?;
     Ok(())
+}
+
+/// A suspension stops only what the group member sends: a data packet of a transfer it opened
+/// before the suspension gives `CPB_STATUS_SUSPENDED`, and it takes the transfer another group
+/// member opens to it as usual (goal 9; format 6.7, 9.5).
+fn suspended_member_only_stops_sending(
+    world: &mut World,
+    test: &str,
+    member: &GroupMember,
+    other: &GroupMember,
+    earlier_transfer: u32,
+) -> Result<(), Failure> {
+    let sent = world.send_data(member.device, &other.reference, earlier_transfer, FIRST_PACKET, false, PAYLOAD)?;
+    let mark = world.mark();
+    let (opened, _) = world.open_transfer(other.device, &member.reference, THREE_PACKETS, UNLIMITED_PROTOCOL)?;
+    settle_network(world, test)?;
+    let member_participant = Participant::Device(member.device);
+    let taken = reported(world, member_participant, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+    check(
+        world,
+        required(
+            test,
+            &[],
+            "goal 9; format 6.7, 9.5; api.md 6.1",
+            "the suspended group member's cpb_core_send_data in a transfer it opened before the suspension \
+             returns CPB_STATUS_SUSPENDED; a transfer another group member opens to it returns CPB_STATUS_OK \
+             and the suspended group member reports CPB_EVENT_TRANSFER_OPENED",
+        ),
+        &format!(
+            "send_data {:?}; the other's open_transfer {:?}; suspended member: {}",
+            sent.status,
+            opened.status,
+            event_kinds(world, member_participant, mark)
+        ),
+        sent.status == cpb_status::CPB_STATUS_SUSPENDED && opened.is_ok() && taken,
+    )
 }
 
 /// The host certifies its group state again under the next host number, and suspends only others.

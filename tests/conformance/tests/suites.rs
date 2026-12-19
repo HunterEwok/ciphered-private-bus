@@ -83,3 +83,25 @@ fn library_refuses_the_lengths_of_a_suite_it_does_not_support() -> Result<(), Fa
     let held = unsupported.iter().all(|suite| supports(*suite).1 == cpb_status::CPB_STATUS_UNSUPPORTED_CIPHER_SUITE);
     check(&world, claim, &refusals.join("; "), held)
 }
+
+/// Each suite of the format that the build of the library leaves out is named among the skipped
+/// checks: the tests that go over the suites run only those the build has, so every check of a
+/// suite left out is skipped, and the results file says which suites those are.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn suites_the_build_leaves_out_are_named() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/suites.rs::suites_the_build_leaves_out_are_named";
+    for suite in SUITES.iter().copied().filter(|suite| !supports(*suite).0) {
+        cpb_conformance::skip(
+            SEED,
+            TEST,
+            "format 4.11",
+            &format!("the checks of every test that goes over the suites, in {suite:?}"),
+            &format!(
+                "the build of the library does not support {suite:?}: cpb_get_suite_lengths gives {:?}",
+                supports(suite).1
+            ),
+        )?;
+    }
+    Ok(())
+}

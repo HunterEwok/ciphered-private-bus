@@ -262,6 +262,9 @@ impl Oracle {
             cpb_event_kind::CPB_EVENT_STOPPED => view.standing = Standing::Stopped,
             cpb_event_kind::CPB_EVENT_GROUP_CLOSED => view.standing = Standing::Closing,
             cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
+                // The numbers of transfers begin again with a new group state (format 9.5), and
+                // the memory of incoming transfers goes with them.
+                view.incoming.clear();
                 view.suspended.clear();
                 view.revoked.clear();
                 if let EventDetail::GroupState { epoch, group_state_number, .. } = detail {

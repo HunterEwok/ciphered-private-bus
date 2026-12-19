@@ -298,6 +298,11 @@ def read_as_of(type_name: str) -> str:
     return READ_AS_STRUCTURE
 
 
+# The first message of the short bootstrapping code (Section 8.6): a suite that cannot write it has no
+# short code.
+SHORT_CODE_ANNOUNCEMENT = "ShortCodeAnnouncement"
+
+
 def section_of(type_name: str) -> str:
     return structure_sections()[type_name]
 
@@ -359,6 +364,11 @@ class Cases:
         return codec.write(type_name, value, codec.Context(self.suite), self.schema)
 
     def defined(self, type_name: str) -> bool:
+        # Section 4.2: a suite that gives no length to the short bootstrapping code defines nothing that
+        # uses it, such as the context of the code, which has no length of its own that the suite lacks.
+        in_short_code = section_of(type_name) == section_of(SHORT_CODE_ANNOUNCEMENT)
+        if in_short_code and type_name != SHORT_CODE_ANNOUNCEMENT and not self.defined(SHORT_CODE_ANNOUNCEMENT):
+            return False
         try:
             self.sample(type_name)
         except samples.UndefinedInSuiteError:

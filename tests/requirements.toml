@@ -171,7 +171,7 @@ document = "format"
 section = "8.2"
 phrase = "The host MUST answer only if `binder` is right (Section 10.3) and, for a code that names the new device, `RefHash(\"CPB key reference\", device_key)` equals the code's `new_device`."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
 
 [[keyword]]
 id = "F-020"
@@ -179,7 +179,7 @@ document = "format"
 section = "8.6"
 phrase = "A short bootstrapping code is a number that a person reads off a new device and types on the host, as the setup passcode of Matter: eight decimal digits, from 00000001 to 99999998, other than 11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888, 12345678 and 87654321, which Matter also excludes ([MATTER-SDK], `IsValidSetupPIN`: \"SHALL be restricted to the values 0x0000001 to 0x5F5E0FE (00000001 to 99999998 in decimal), excluding the invalid Passcode values\")."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/codes.rs::short_codes_have_the_values_the_text_allows"]
 
 [[keyword]]
 id = "F-021"
@@ -765,19 +765,19 @@ tests = []
 id = "R-041"
 section = "7.6"
 phrase = "A new device that no group state it held has named discards a KeyNotInGroup, and so does the host of the group state it holds, which would answer itself: it learns of its own removal from the group state that removes it (Sections 7.4 and 11)."
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[receiver_check]]
 id = "R-042"
 section = "8.3"
 phrase = "The new device takes the answer only if `code_number` is that of its code, `addressee` and `addressee_session` name it and its session, and, for a code issued by the host, `RefHash(\"CPB key reference\", device_key)` equals the code's `host` and `cipher_suite` and `group` equal those of the code."
-tests = []
+tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee"]
 
 [[receiver_check]]
 id = "R-043"
 section = "8.4"
 phrase = "The host takes it only if `code_number` is that of an open bootstrapping code of its own, `device`, `session_key` and `boot_count` are those of the new device announcement it answered for that code, `addressee` and `addressee_session` name the host and the session of its bootstrap host announcement, and `device_signature` verifies with the new device's key over the cipher suite and the Group of its bootstrap host announcement; it takes one for each new device announcement it answered."
-tests = []
+tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee"]
 
 [[receiver_check]]
 id = "R-044"

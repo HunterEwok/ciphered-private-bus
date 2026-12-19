@@ -306,6 +306,7 @@ fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<Strin
 
 /// Every discarding row of C.3, in every state it names, for every cipher suite the library
 /// supports.
+/// Requirement: R-041
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_discard_what_their_state_does_not_take() -> Result<(), Failure> {

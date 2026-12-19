@@ -158,3 +158,16 @@ pub fn deliver_holding(world: &mut World, is_held: impl Fn(&Envelope) -> bool) -
     }
     Err(Failure::from("the exchange did not end while messages were held"))
 }
+
+/// The lengths of a cipher suite, as `cpb_get_suite_lengths` gives them; none where the library
+/// does not support it.
+#[must_use]
+pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengths> {
+    let mut lengths = cpb_sys::cpb_suite_lengths {
+        struct_size: u32::try_from(size_of::<cpb_sys::cpb_suite_lengths>()).unwrap_or(u32::MAX),
+        ..Default::default()
+    };
+    // SAFETY: the structure is valid for writing during the call; the function keeps nothing.
+    let status = unsafe { cpb_sys::cpb_get_suite_lengths(suite, &raw mut lengths) };
+    (status == cpb_sys::cpb_status::CPB_STATUS_OK).then_some(lengths)
+}

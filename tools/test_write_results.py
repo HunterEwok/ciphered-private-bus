@@ -19,12 +19,20 @@ running 3 tests
 test passes ... ok
 test stops_early ... FAILED
 test checks_and_fails ... FAILED
+test panics ... FAILED
 
 failures:
 
 ---- stops_early stdout ----
 Error: cpb_core_poll_event: the library broke a rule of the interface
 seed 7
+
+---- panics stdout ----
+
+thread 'panics' (4242) panicked at tests/conformance/tests/start.rs:40:5:
+assertion failed: world.devices.is_empty() && secret_expression
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+cpb_core_poll_store: a part out of order
 
 ---- checks_and_fails stdout ----
 Error: expected one thing
@@ -58,7 +66,16 @@ class TestOutputTest(unittest.TestCase):
     def test_only_failures_without_a_failed_check_are_listed_apart(self) -> None:
         run = write_results.parse_test_output(TEST_OUTPUT)
         rows = write_results.unreported_failures(run, [FAILED_CHECK])
-        self.assertEqual([row[0] for row in rows], ["tests/start.rs::stops_early"])
+        self.assertEqual([row[0] for row in rows], ["tests/start.rs::panics", "tests/start.rs::stops_early"])
+
+    def test_no_line_that_could_show_the_source_is_kept(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        rows = write_results.unreported_failures(run, [FAILED_CHECK])
+        text = " ".join(str(row[1]) for row in rows)
+        self.assertNotIn("start.rs:40", text)
+        self.assertNotIn("secret_expression", text)
+        self.assertNotIn("panicked", text)
+        self.assertIn("a part out of order", text)
 
 
 class FileTest(unittest.TestCase):

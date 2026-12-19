@@ -12,6 +12,13 @@
 //! Each check of a test goes into the results file as one line (`cpb_simulator::results`): the
 //! requirement and the section, what the text expects and what the library did, and the seed.
 
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
 pub mod json;
 pub mod vectors;
 

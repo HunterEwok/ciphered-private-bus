@@ -48,6 +48,14 @@ TEST_LINE = re.compile(r"^test (?P<name>\S+) \.\.\. (?P<status>ok|FAILED|ignored
 RUNNING_LINE = re.compile(r"^\s+Running (?P<target>\S+)")
 FAILURE_HEADER = re.compile(r"^---- (?P<name>\S+) stdout ----$")
 FAILURE_END = re.compile(r"^(failures:|successes:)$")
+# Lines of what a failed test printed that could show its source: the place of a panic, a file
+# and line of a test, and the expression of a failed assertion. They never go into the file.
+SOURCE_LINES = (
+    re.compile(r"panicked at"),
+    re.compile(r"\.rs:\d+"),
+    re.compile(r"^\s*assertion"),
+    re.compile(r"RUST_BACKTRACE"),
+)
 
 
 @dataclass
@@ -88,6 +96,12 @@ def parse_test_output(text: str) -> TestRun:
     if failing:
         run.reports[failing] = "\n".join(report).strip()
     return run
+
+
+def without_source(report: str) -> str:
+    """What a failed test printed, without the lines that could show the source of the test."""
+    kept = [line for line in report.splitlines() if not any(pattern.search(line) for pattern in SOURCE_LINES)]
+    return "\n".join(kept).strip()
 
 
 def read_results(path: Path | None) -> list[dict[str, object]]:
@@ -167,7 +181,7 @@ def unreported_failures(run: TestRun, results: list[dict[str, object]]) -> list[
     rows = []
     for test, status in sorted(run.statuses.items()):
         if status == "FAILED" and short_test_name(test) not in reported:
-            report = run.reports.get(test, "")
+            report = without_source(run.reports.get(test, ""))
             rows.append([test, report[:REPORT_LIMIT] or "-"])
     return rows
 

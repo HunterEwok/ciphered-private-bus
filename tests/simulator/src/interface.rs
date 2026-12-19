@@ -360,7 +360,8 @@ fn member_of(kind: cpb_event_kind) -> Member {
         | cpb_event_kind::CPB_EVENT_PEER_DISPLAY_NAME
         | cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED
         | cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE
-        | cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED => Member::Device,
+        | cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED
+        | cpb_event_kind::CPB_EVENT_KEY_DROPPED => Member::Device,
         cpb_event_kind::CPB_EVENT_STOPPED => Member::Stopped,
         cpb_event_kind::CPB_EVENT_BOOTSTRAPPED
         | cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD
@@ -387,91 +388,109 @@ fn transfer(
     })
 }
 
+/// The member of the detail that the kind of the event names (api.toml, `cpb_event_detail` and the
+/// structures of its members).
+///
+/// # Safety
+///
+/// `event` was filled by the library in the call that just returned.
+unsafe fn read_detail(function: &'static str, event: &cpb_event) -> Result<EventDetail, Violation> {
+    let detail = &event.detail;
+    let detail = match member_of(event.kind) {
+        Member::None => EventDetail::None,
+        Member::TransferOpened => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let opened = unsafe { detail.transfer_opened };
+            let numbers = vec![
+                u64::from(opened.max_transfer_length),
+                u64::from(opened.receive_limit),
+                u64::from(opened.application_protocol),
+            ];
+            transfer(function, &opened.transfer, numbers, Vec::new())?
+        }
+        Member::PacketAccepted => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let accepted = unsafe { detail.packet_accepted };
+            let numbers = vec![u64::from(accepted.packet_number), u64::from(accepted.end_of_transfer)];
+            // SAFETY: the library lent these bytes for this event, until the next call.
+            let payload = unsafe { copy_bytes(function, &accepted.payload) }?;
+            transfer(function, &accepted.transfer, numbers, payload)?
+        }
+        Member::TransferWritable => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let writable = unsafe { detail.transfer_writable };
+            let numbers = vec![u64::from(writable.writable_packets), u64::from(writable.next_packet_number)];
+            transfer(function, &writable.transfer, numbers, Vec::new())?
+        }
+        Member::TransferEnded => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let ended = unsafe { detail.transfer_ended };
+            transfer(function, &ended.transfer, vec![u64::from(ended.reason.0)], Vec::new())?
+        }
+        Member::GroupState => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let state = unsafe { detail.group_state };
+            EventDetail::GroupState {
+                epoch: state.epoch,
+                group_state_number: state.group_state_number,
+                role: state.role.0,
+                // SAFETY: the library lent these bytes for this event, until the next call.
+                own_display_name: unsafe { copy_bytes(function, &state.own_display_name) }?,
+                // SAFETY: the library lent these bytes for this event, until the next call.
+                group_display_name: unsafe { copy_bytes(function, &state.group_display_name) }?,
+            }
+        }
+        Member::Device => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let device = unsafe { detail.device };
+            EventDetail::Device {
+                device: key_reference_bytes(function, &device.device)?,
+                // SAFETY: the library lent these bytes for this event, until the next call.
+                display_name: unsafe { copy_bytes(function, &device.display_name) }?,
+                suspended: device.suspended,
+            }
+        }
+        // SAFETY: the event kind names this member as the one the library filled.
+        Member::Stopped => EventDetail::Stopped { reason: unsafe { detail.stopped }.reason.0 },
+        Member::Bootstrapping => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let bootstrapping = unsafe { detail.bootstrapping };
+            EventDetail::Bootstrapping {
+                device: key_reference_bytes(function, &bootstrapping.device)?,
+                // SAFETY: the library lent these bytes for this event, until the next call.
+                code_number: unsafe { copy_bytes(function, &bootstrapping.code_number) }?,
+                // SAFETY: the library lent these bytes for this event, until the next call.
+                proposed_display_name: unsafe { copy_bytes(function, &bootstrapping.proposed_display_name) }?,
+                code_id: bootstrapping.code_id,
+                close_reason: bootstrapping.close_reason.0,
+            }
+        }
+        Member::ShortCode => {
+            // SAFETY: the event kind names this member as the one the library filled.
+            let short_code = unsafe { detail.short_code };
+            EventDetail::ShortCode {
+                failures: short_code.failures,
+                failures_in_a_row: short_code.failures_in_a_row,
+                close_reason: short_code.close_reason.0,
+            }
+        }
+    };
+    Ok(detail)
+}
+
 impl Event {
     /// # Safety
     ///
     /// `event` was filled by the library in the call that just returned.
     pub(crate) unsafe fn from_interface(function: &'static str, event: &cpb_event) -> Result<Self, Violation> {
-        let detail = &event.detail;
-        let detail = match member_of(event.kind) {
-            Member::None => EventDetail::None,
-            Member::TransferOpened => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let opened = unsafe { detail.transfer_opened };
-                let numbers = vec![
-                    u64::from(opened.max_transfer_length),
-                    u64::from(opened.receive_limit),
-                    u64::from(opened.application_protocol),
-                ];
-                transfer(function, &opened.transfer, numbers, Vec::new())?
-            }
-            Member::PacketAccepted => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let accepted = unsafe { detail.packet_accepted };
-                let numbers = vec![u64::from(accepted.packet_number), u64::from(accepted.end_of_transfer)];
-                // SAFETY: the library lent these bytes for this event, until the next call.
-                let payload = unsafe { copy_bytes(function, &accepted.payload) }?;
-                transfer(function, &accepted.transfer, numbers, payload)?
-            }
-            Member::TransferWritable => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let writable = unsafe { detail.transfer_writable };
-                let numbers = vec![u64::from(writable.writable_packets), u64::from(writable.next_packet_number)];
-                transfer(function, &writable.transfer, numbers, Vec::new())?
-            }
-            Member::TransferEnded => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let ended = unsafe { detail.transfer_ended };
-                transfer(function, &ended.transfer, vec![u64::from(ended.reason.0)], Vec::new())?
-            }
-            Member::GroupState => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let state = unsafe { detail.group_state };
-                EventDetail::GroupState {
-                    epoch: state.epoch,
-                    group_state_number: state.group_state_number,
-                    role: state.role.0,
-                    // SAFETY: the library lent these bytes for this event, until the next call.
-                    own_display_name: unsafe { copy_bytes(function, &state.own_display_name) }?,
-                    // SAFETY: the library lent these bytes for this event, until the next call.
-                    group_display_name: unsafe { copy_bytes(function, &state.group_display_name) }?,
-                }
-            }
-            Member::Device => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let device = unsafe { detail.device };
-                EventDetail::Device {
-                    device: key_reference_bytes(function, &device.device)?,
-                    // SAFETY: the library lent these bytes for this event, until the next call.
-                    display_name: unsafe { copy_bytes(function, &device.display_name) }?,
-                    suspended: device.suspended,
-                }
-            }
-            // SAFETY: the event kind names this member as the one the library filled.
-            Member::Stopped => EventDetail::Stopped { reason: unsafe { detail.stopped }.reason.0 },
-            Member::Bootstrapping => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let bootstrapping = unsafe { detail.bootstrapping };
-                EventDetail::Bootstrapping {
-                    device: key_reference_bytes(function, &bootstrapping.device)?,
-                    // SAFETY: the library lent these bytes for this event, until the next call.
-                    code_number: unsafe { copy_bytes(function, &bootstrapping.code_number) }?,
-                    // SAFETY: the library lent these bytes for this event, until the next call.
-                    proposed_display_name: unsafe { copy_bytes(function, &bootstrapping.proposed_display_name) }?,
-                    code_id: bootstrapping.code_id,
-                    close_reason: bootstrapping.close_reason.0,
-                }
-            }
-            Member::ShortCode => {
-                // SAFETY: the event kind names this member as the one the library filled.
-                let short_code = unsafe { detail.short_code };
-                EventDetail::ShortCode {
-                    failures: short_code.failures,
-                    failures_in_a_row: short_code.failures_in_a_row,
-                    close_reason: short_code.close_reason.0,
-                }
-            }
-        };
+        // SAFETY: as the caller promises.
+        let detail = unsafe { read_detail(function, event) }.map_err(|violation| Violation {
+            function,
+            detail: format!(
+                "the detail of {:?} does not read as the member the kind names: {}",
+                event.kind, violation.detail
+            ),
+        })?;
         Ok(Self { kind: event.kind, state_version: event.state_version, detail })
     }
 }

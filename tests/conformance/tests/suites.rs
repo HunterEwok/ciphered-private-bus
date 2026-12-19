@@ -7,6 +7,13 @@
 //! Requirement: F-008
 //! Requirement: F-009
 
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
 use cpb_conformance::{Claim, Failure, SUITES, Strength, check, supports};
 use cpb_simulator::World;
 

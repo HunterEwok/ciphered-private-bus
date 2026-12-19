@@ -3,6 +3,13 @@
 
 //! The start of a core (api.md 3.1 and 5.2, format 15).
 
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
 use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
 use cpb_simulator::storage::Operation;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};

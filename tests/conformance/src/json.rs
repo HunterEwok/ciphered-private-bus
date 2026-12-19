@@ -282,10 +282,7 @@ mod tests {
 
     #[test]
     fn reads_what_vector_files_hold() {
-        let value = parse(r#"{"a": [1, -2, true, null], "b": "x\"\u0041\n"}"#);
-        let Ok(value) = value else {
-            panic!("{value:?}");
-        };
+        let value = parse(r#"{"a": [1, -2, true, null], "b": "x\"\u0041\n"}"#).unwrap_or(Value::Null);
         assert_eq!(value.get("b").and_then(Value::as_text), Some("x\"A\n"));
         let items = value.get("a").and_then(Value::as_array).unwrap_or_default();
         assert_eq!(items, [Value::Number(1), Value::Number(-2), Value::Bool(true), Value::Null]);

@@ -457,6 +457,9 @@ mod proofs {
     use super::*;
     use crate::codec::REGISTERED_SUITES;
 
+    /// The longest length tried: past every packet that the format allows.
+    const LONGEST_LENGTH_TRIED: usize = 1 << 32;
+
     fn any_suite() -> CipherSuite {
         let index: usize = kani::any();
         kani::assume(index < REGISTERED_SUITES.len());
@@ -474,7 +477,7 @@ mod proofs {
         kani::assume(limit.is_none_or(|limit| blocks <= limit));
         let mut counter = SealCounter::at(suite, next, blocks);
         let length: usize = kani::any();
-        kani::assume(length <= 1 << 32);
+        kani::assume(length <= LONGEST_LENGTH_TRIED);
         if let Ok(number) = counter.take(length) {
             assert!(number <= SealCounter::max_sequence_number(suite));
             assert!(limit.is_none_or(|limit| counter.sealed_blocks() <= limit));
@@ -484,7 +487,7 @@ mod proofs {
             assert_eq!(counter.next_sequence_number, next);
             // After a refusal the key seals nothing more, whatever the length.
             let later: usize = kani::any();
-            kani::assume(later <= 1 << 32);
+            kani::assume(later <= LONGEST_LENGTH_TRIED);
             assert!(counter.take(later).is_err());
         }
     }
@@ -497,7 +500,7 @@ mod proofs {
         let mut counter = FailedOpenCounter::at(suite, blocks);
         let first: usize = kani::any();
         let second: usize = kani::any();
-        kani::assume(first <= 1 << 32 && second <= 1 << 32);
+        kani::assume(first <= LONGEST_LENGTH_TRIED && second <= LONGEST_LENGTH_TRIED);
         let verdict = counter.count_failure(first);
         assert_eq!(verdict == FailedOpen::DropKey, counter.failed >= suite.lengths().failure_limit);
         if verdict == FailedOpen::DropKey {

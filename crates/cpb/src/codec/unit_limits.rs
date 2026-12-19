@@ -170,9 +170,9 @@ fn a_message_inside_another_may_not_run_past_its_field() {
     // second session's Group.
     let announcement = encode(CHACHA, &samples.session_announcement());
     let length = u32::try_from(announcement.len() - MESSAGE_HEADER_LENGTH).unwrap();
-    let mut longer_header = announcement[..3].to_vec();
+    let mut longer_header = announcement[..LENGTH_FIELD.start].to_vec();
     longer_header.extend_from_slice(&(length + 1).to_be_bytes());
-    let mut original_header = announcement[..3].to_vec();
+    let mut original_header = announcement[..LENGTH_FIELD.start].to_vec();
     original_header.extend_from_slice(&length.to_be_bytes());
     let at = evidence.windows(MESSAGE_HEADER_LENGTH).position(|window| window == original_header).unwrap();
     let mut patched = evidence.clone();
@@ -285,10 +285,10 @@ fn another_suite_in_a_message_is_refused() {
     let samples = Samples::new(CHACHA);
     let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(samples.group_state(1)));
     let mut other = bytes.clone();
-    other[7..9].copy_from_slice(&CipherSuite::Sm2Sm4GcmSm3.value().to_be_bytes());
+    other[FIRST_SUITE_FIELD].copy_from_slice(&CipherSuite::Sm2Sm4GcmSm3.value().to_be_bytes());
     assert_refused(&other, CHACHA, Check::CipherSuite, "cipher_suite");
     let mut unknown = bytes;
-    unknown[7..9].copy_from_slice(&0xF000_u16.to_be_bytes());
+    unknown[FIRST_SUITE_FIELD].copy_from_slice(&UNREGISTERED_SUITE.to_be_bytes());
     assert_refused(&unknown, CHACHA, Check::CipherSuite, "cipher_suite");
 }
 
@@ -411,11 +411,11 @@ fn inclusion_proof_has_at_most_16_whole_hashes() {
     let bytes = encode(CHACHA, &proof(MAX_PATH_HASHES));
     assert_eq!(InclusionProof::read(&mut Reader::new(&bytes), CHACHA).unwrap(), proof(MAX_PATH_HASHES));
     assert!(proof(MAX_PATH_HASHES + 1).write(CHACHA, &mut Counter::new()).is_err());
-    let mut longer = bytes[..2].to_vec();
+    let mut longer = bytes[..U16_BYTES].to_vec();
     longer.extend_from_slice(&u16::try_from(hash * (MAX_PATH_HASHES + 1)).unwrap().to_be_bytes());
     longer.extend_from_slice(Samples::bytes(hash * (MAX_PATH_HASHES + 1)));
     assert_eq!(InclusionProof::read(&mut Reader::new(&longer), CHACHA).unwrap_err().check, Check::Malformed);
-    let mut partial = bytes[..2].to_vec();
+    let mut partial = bytes[..U16_BYTES].to_vec();
     partial.extend_from_slice(&u16::try_from(hash + 1).unwrap().to_be_bytes());
     partial.extend_from_slice(Samples::bytes(hash + 1));
     assert_eq!(InclusionProof::read(&mut Reader::new(&partial), CHACHA).unwrap_err().check, Check::Malformed);
@@ -584,6 +584,20 @@ fn pbkdf_iterations_at_their_bounds() {
 }
 
 // Format 9.1, 9.5: packets.
+
+/// Reading (5) of the text in suite 0x0005: a sequence number above 2^42 - 1 is not checked before
+/// opening. The packet is read, and goes on to `AEAD-Open` (format 9.2, 9.10).
+#[test]
+fn a_sequence_number_above_the_largest_of_mgm_is_read() {
+    for sequence_number in [crate::limits::MGM_MAX_SEQUENCE_NUMBER + 1, u64::MAX] {
+        let tag = MGM.lengths().aead_tag;
+        let header =
+            PacketHeader { minor_version: 0, key_pointer: [KEY_POINTER_BYTE; KEY_POINTER_LENGTH], sequence_number };
+        let mut bytes = header.to_bytes().to_vec();
+        bytes.extend_from_slice(Samples::bytes(tag + MIN_PACKET_PLAINTEXT_LENGTH));
+        assert_eq!(Packet::decode(&bytes, MGM).unwrap().header.sequence_number, sequence_number);
+    }
+}
 
 #[test]
 fn sealed_bytes_hold_at_least_the_tag() {

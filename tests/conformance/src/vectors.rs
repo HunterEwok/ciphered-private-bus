@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use cpb_sys::cpb_cipher_suite;
+use cpb_sys::{cpb_check, cpb_cipher_suite};
 
 use crate::json::{self, Value};
 
@@ -53,6 +53,15 @@ pub struct Vector {
     pub requirements: Vec<String>,
     /// What it is, in words.
     pub description: String,
+}
+
+/// The check of api.md Appendix A.6 a vector names, by its name such as `CPB_CHECK_LENGTH`; none
+/// for a name the header does not have.
+#[must_use]
+pub fn check_named(name: &str) -> Option<cpb_check> {
+    (cpb_check::CPB_CHECK_NONE.0..=cpb_check::CPB_CHECK_CAPACITY.0)
+        .map(cpb_check)
+        .find(|check| check.name() == Some(name))
 }
 
 /// The radix of the hexadecimal digits of the files.
@@ -162,6 +171,13 @@ mod tests {
             let vectors = load(suite);
             assert!(vectors.as_ref().is_ok_and(|vectors| !vectors.is_empty()), "{suite:?}: {vectors:?}");
         }
+    }
+
+    #[test]
+    fn checks_are_found_by_their_names() {
+        assert_eq!(super::check_named("CPB_CHECK_MALFORMED"), Some(cpb_sys::cpb_check::CPB_CHECK_MALFORMED));
+        assert_eq!(super::check_named("CPB_CHECK_CAPACITY"), Some(cpb_sys::cpb_check::CPB_CHECK_CAPACITY));
+        assert_eq!(super::check_named("CPB_CHECK_NOTHING"), None);
     }
 
     #[test]

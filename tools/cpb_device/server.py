@@ -242,6 +242,7 @@ class Server:
             authorizations=request.get("authorizations", 0),
             authorization_changes=from_changes(request.get("authorization_changes", {})),
             to_another_key=request.get("to_another_key", False),
+            content=raw(request, "content") if "content" in request else None,
         )
 
     def sign_with(self, public_key: bytes, content: bytes) -> bytes | None:

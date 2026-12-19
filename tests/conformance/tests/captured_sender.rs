@@ -36,7 +36,7 @@ use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_role};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4150_5455_5245;
@@ -309,6 +309,14 @@ fn device_raised_to_the_largest_boot_count_starts_no_other_session() -> Result<(
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// The suites whose `Decap` rejects no encapsulation of the right length: ML-KEM, alone or inside
+/// X-Wing, rejects implicitly (format 4.9).
+const SUITES_WHOSE_DECAP_REJECTS_IMPLICITLY: [cpb_cipher_suite; 3] = [
+    cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA44_SLHDSA192S_XWING,
+    cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING,
+    cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384,
+];
+
 /// A group member discards a session announcement whose session public key `Encap` of the suite rejects
 /// (format 4.9: in ML-KEM, a key that fails the check of FIPS 203, 7.2; on a curve, a point that
 /// is not on it), and an addressed session announcement whose encapsulation `Decap` rejects; in
@@ -349,6 +357,13 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
         }
 
         let rejected = captured.command(&mut world, &sender, "rejected_encapsulation", [])?;
+        let rejects_implicitly = SUITES_WHOSE_DECAP_REJECTS_IMPLICITLY.contains(&suite);
+        if rejected.get("encapsulation") == Some(&Value::Null) && !rejects_implicitly {
+            failed.push(format!(
+                "R-009 {suite:?}: the reference device made no encapsulation that Decap rejects, while Decap of \
+                 the suite rejects one of the right length (format 4.9), so the case was not given"
+            ));
+        }
         if rejected.get("encapsulation") != Some(&Value::Null) {
             let changes = json::object([("encapsulation", bytes_change(&bytes_of(&rejected, "encapsulation")?))]);
             let members = [("peer", json::hex(&reference)), ("changes", changes)];

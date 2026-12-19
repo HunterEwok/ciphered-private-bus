@@ -20,8 +20,11 @@ from cpb_format.schema import Schema, load
 
 # One element in a list whose floor allows none, so that every element type is written once.
 ONE_ELEMENT = 1
-# The bytes of a sample payload, ciphertext and sealed packet.
+# The bytes of a sample payload and ciphertext, and of the plaintext a sample packet seals before its
+# tag: the plaintext of a packet is at least 1 byte (Section 9.1).
 SAMPLE_OPAQUE_LENGTH = 16
+SEALED_FIELD = "sealed"
+TAG_LENGTH_NAME = "Nt"
 SAMPLE_DISPLAY_NAME = b"Kitchen sensor"
 FIRST_LINE = 0
 END_OF_TRANSFER = 1
@@ -57,6 +60,7 @@ SIGNED_BY_NEXT_OWNER = frozenset({"OwnerKeyUpdate", "GroupClosure"})
 # The two announcements that sign NewDeviceContentUnnamed, and the code kind they name (Sections 8.2
 # and 8.6); a new device announcement here answers a code the new device issued.
 UNNAMED_CONTENT = "NewDeviceContentUnnamed"
+NAMED_CONTENT = "NewDeviceContentNamed"
 UNNAMED_CODE_KINDS = {
     "NewDeviceAnnouncement": "bootstrapping_code_from_device",
     "ShortCodeAnnouncement": "short_code_announcement",
@@ -177,6 +181,8 @@ class SampleMaker:
     def rest(self, owner: str, field: dict[str, Any]) -> bytes:
         if (owner, field["name"]) in rules.REST_HOLDS_MESSAGE:
             return codec.write(ANNOUNCEMENT_TYPE, self.structure(ANNOUNCEMENT_TYPE), self.context(), self.schema)
+        if (owner, field["name"]) == (rules.PACKET_TYPE, SEALED_FIELD):
+            return self.filler(SAMPLE_OPAQUE_LENGTH + int(self.schema.suites[self.suite][TAG_LENGTH_NAME] or 0))
         return self.filler(SAMPLE_OPAQUE_LENGTH)
 
     def context(self) -> codec.Context:
@@ -265,6 +271,23 @@ def signature_content(
         "to_be_signed": to_be_signed,
     }
     return codec.write(SIGNATURE_CONTENT, content, context, schema)
+
+
+def named_signature_content(
+    schema: Schema, suite: int, type_name: str, data: bytes, code_kind: str, signer: Signer | None
+) -> bytes:
+    """What the signature of a new device announcement covers for a code the host issued: its bytes
+    up to the signature in the NewDeviceContentNamed of Section 8.2, with the Group of the samples
+    as the Group the code names."""
+    context = codec.Context(suite)
+    content = {
+        "no_suite": rules.RESERVED_SUITE_NAME,
+        "code_kind": code_kind,
+        "cipher_suite": schema.enum_names(codec.CIPHER_SUITE_TYPE)[suite],
+        "group": SampleMaker(suite, GROUP_TYPE, schema, signer).structure(GROUP_TYPE),
+        "to_be_signed": data[: len(data) - signature_length(schema, suite, type_name)],
+    }
+    return codec.write(NAMED_CONTENT, content, context, schema)
 
 
 def is_signed(schema: Schema, type_name: str) -> bool:

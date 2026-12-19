@@ -27,7 +27,10 @@ ACCEPT = "accept"
 OWNER_ROLES = frozenset({"owner", "next_owner"})
 SIGNATURE_CONTENT = "SignatureContent"
 UNNAMED_CONTENT = "NewDeviceContentUnnamed"
+NAMED_CONTENT = "NewDeviceContentNamed"
 UNNAMED_TYPES = frozenset({"NewDeviceAnnouncement", "ShortCodeAnnouncement"})
+# The kinds of a code the host issues: a new device announcement for one signs the Group it names.
+NAMED_CODE_KINDS = frozenset({"bootstrapping_code", "bootstrapping_code_named_device"})
 
 
 def raw(text: str) -> bytes:
@@ -63,12 +66,17 @@ class FormatSignatures(unittest.TestCase):
     def check_content_head(
         self, number: int, type_name: str, content: bytes, to_be_signed: bytes, owner: bytes
     ) -> None:
-        """The content is that of Section 3.4 over the group of the owner key, or that of Section 8.2."""
+        """The content is that of Section 3.4 over the group of the owner key, or that of Section 8.2:
+        unnamed for a code the new device issued, named for a code the host issued."""
         context = codec.Context(number)
         content_type = UNNAMED_CONTENT if type_name in UNNAMED_TYPES else SIGNATURE_CONTENT
         fields = codec.decode(content_type, content, context, self.schema)
+        if content_type == UNNAMED_CONTENT and fields["code_kind"] in NAMED_CODE_KINDS:
+            self.assertEqual(type_name, "NewDeviceAnnouncement")
+            content_type = NAMED_CONTENT
+            fields = codec.decode(content_type, content, context, self.schema)
         self.assertEqual(fields["to_be_signed"], to_be_signed)
-        if content_type == SIGNATURE_CONTENT:
+        if content_type in {SIGNATURE_CONTENT, NAMED_CONTENT}:
             self.assertEqual(fields["cipher_suite"], self.schema.enum_names("CipherSuite")[number])
             self.assertEqual(fields["group"]["owner_key"], owner)
 

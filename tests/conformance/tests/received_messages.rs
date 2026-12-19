@@ -62,6 +62,8 @@ const MAJOR_VERSION_BYTE: usize = 0;
 const SUITE_IN_IDENTIFIER: &str = "cipher-suite-0x";
 /// The radix of the cipher suite value in such an identifier.
 const HEXADECIMAL: u32 = 16;
+/// The section of a vector of a message kind the cipher suite does not define (format 4.2).
+const KIND_NOT_DEFINED_IN_SUITE: &str = "4.2";
 
 /// The device that takes the vectors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,10 +95,12 @@ fn length_matches(vector: &Vector) -> bool {
 /// Whether the check a vector names is a check of the header of the message itself (format 3.6):
 /// its major version is not the receiver's, its kind is no message's, or the `length` of a message
 /// that has one does not match the bytes delivered. Any other check reads the body of the message,
-/// a message inside it or a list in it.
+/// a message inside it or a list in it. A kind of a message that the cipher suite does not define
+/// (format 4.2) is a kind of a message all the same: a device that holds no group names no check
+/// for it that is asserted.
 fn checks_its_own_header(vector: &Vector, name: &str) -> bool {
     match name {
-        "CPB_CHECK_UNKNOWN_KIND" => true,
+        "CPB_CHECK_UNKNOWN_KIND" => vector.section != KIND_NOT_DEFINED_IN_SUITE,
         "CPB_CHECK_MAJOR_VERSION" => vector
             .bytes
             .get(MAJOR_VERSION_BYTE)
@@ -121,8 +125,8 @@ fn names_a_suite_the_group_does_not_use(vector: &Vector, group_suite: cpb_cipher
 /// reading a message, those of a message inside it too, and `CPB_CHECK_CIPHER_SUITE` for a cipher
 /// suite their group does not use: before any check of their state for a suite the library does not
 /// implement, and as a check of their state for one it implements (format 3.5, 4.11; api.md A.6 "or
-/// the group does not use"); when the header's length fails as well, neither of the two names is
-/// asserted. A new device names the checks of the header of the message itself; whatever it would
+/// the group does not use"). Where the vector leaves the name open (`null`), none is asserted. A
+/// new device names the checks of the header of the message itself; whatever it would
 /// read from the body it may discard by its state instead, since in general it cannot read the body
 /// without the field lengths of a group's cipher suite, so those names are not asserted (format 3.5,
 /// 3.6; api.md A.6).
@@ -134,7 +138,6 @@ fn name_strength(receiver: Receiver, vector: &Vector, name: &str, group_suite: c
         "CPB_CHECK_MAJOR_VERSION" | "CPB_CHECK_UNKNOWN_KIND" | "CPB_CHECK_LENGTH" | "CPB_CHECK_MALFORMED" => {
             Some(Strength::Required)
         }
-        "CPB_CHECK_CIPHER_SUITE" if !length_matches(vector) => None,
         "CPB_CHECK_CIPHER_SUITE" if names_a_suite_the_group_does_not_use(vector, group_suite) => {
             Some(Strength::Required)
         }
@@ -147,14 +150,20 @@ struct Reaction {
     status: cpb_status,
     outputs: Vec<String>,
     checks: Vec<cpb_check>,
+    /// The section each log record names, in the order of `checks`.
+    sections: Vec<String>,
 }
 
 fn reaction(entries: &[Entry], device: Participant, status: cpb_status) -> Reaction {
     let mut outputs = Vec::new();
     let mut checks = Vec::new();
+    let mut sections = Vec::new();
     for entry in entries.iter().filter(|entry| entry.participant == device) {
         match &entry.happening {
-            Happening::Log(log) => checks.push(log.check),
+            Happening::Log(log) => {
+                checks.push(log.check);
+                sections.push(log.section.clone());
+            }
             Happening::Event(event) => outputs.push(format!("event {:?}", event.kind)),
             Happening::Sent { length, .. } => outputs.push(format!("a message of {length} bytes")),
             Happening::Stored { store_id, .. } => outputs.push(format!("store request {store_id}")),
@@ -162,7 +171,7 @@ fn reaction(entries: &[Entry], device: Participant, status: cpb_status) -> React
             _ => {}
         }
     }
-    Reaction { status, outputs, checks }
+    Reaction { status, outputs, checks, sections }
 }
 
 fn check_names(checks: &[cpb_check]) -> String {
@@ -218,6 +227,20 @@ fn check_vector(
         if record(world, claim, &observed, named)? == Outcome::Failed {
             failed.push(format!("{}: log names {observed}, not {name}", vector.id));
         }
+    }
+
+    let expected = format!(
+        "{}: the discard queues a log record, and each log record names the section of the document that \
+         states its check, such as \"format 9.10\"",
+        vector.id
+    );
+    let log_section = "api.md 9.2, 4.1";
+    let claim = Claim { test, requirements: &requirements, section: log_section, expected: &expected, ..claim };
+    let observed =
+        if seen.sections.is_empty() { "no log record".to_owned() } else { format!("sections {:?}", seen.sections) };
+    let named_sections = !seen.sections.is_empty() && seen.sections.iter().all(|section| !section.trim().is_empty());
+    if record(world, claim, &observed, named_sections)? == Outcome::Failed {
+        failed.push(format!("{}: {observed}", vector.id));
     }
     Ok(failed)
 }

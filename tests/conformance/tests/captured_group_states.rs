@@ -21,7 +21,7 @@
 use cpb_conformance::captured::{
     BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip, join,
-    latest_announcement, owner_held_group, sealed, supported_suites,
+    latest_announcement, owner_held_group, sealed, sealed_bytes, supported_suites,
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
@@ -30,6 +30,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, takes_nothing};
+use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs, Vector};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
@@ -58,6 +59,8 @@ const LINE_BEYOND_THE_GROUP: i128 = 7;
 const END_OF_TRANSFER_BEYOND_ITS_VALUES: i128 = 2;
 /// A display name of the host other than the one in the group state it holds.
 const ANOTHER_HOST_NAME: &[u8] = b"another host name";
+/// The structure of the content of an owner request (format 11.3).
+const OWNER_REQUEST_CONTENT: &str = "OwnerRequestContent";
 /// The name a new device of a test proposes.
 const NEW_DEVICE_NAME: &[u8] = b"new device";
 /// Two group members: one takes the certificates, the other is suspended in one.
@@ -581,6 +584,126 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
         step_ok(&world, TEST, "format 9.5", call)?;
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// Every packet content the message vectors of the suite discard (`vectors/format/`, read as the
+/// plaintext of a packet), sealed by a captured group member to a core group member under the pair
+/// key of their pipe: the member discards each, its log record naming the check the vector names
+/// (format 9.4, 3.5; api.md A.6), and takes an honest setup packet after them. The content is read
+/// before any check of the receiver's state, so a content another member may not send is still
+/// named by what it breaks of the format.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_discards_the_packet_contents_the_vectors_discard() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::member_discards_the_packet_contents_the_vectors_discard";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        for vector in discarded_vectors(suite, ReadAs::PacketContent)? {
+            let packet = sealed_bytes(&mut world, &captured, &sender, &reference, &vector.bytes)?;
+            if !discards_as_the_vector_says(&mut world, TEST, device, &sender.address, &vector, packet)? {
+                failed.push(format!("{suite:?} {}: not discarded as the vector says", vector.id));
+            }
+        }
+        let setup = sealed(
+            &mut world,
+            &captured,
+            &sender,
+            &reference,
+            Content::honest("SetupPacketContent", json::object([])),
+        )?;
+        let call = world.inject(Participant::Device(device), &sender.address, setup)?;
+        step_ok(&world, TEST, "format 9.5", call)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Every owner request content the message vectors of the suite discard (`vectors/format/`, the
+/// `OwnerRequestContent` cases), sealed by the group owner's key store to the host's session as the
+/// content of an owner request: the host discards each, its log record naming
+/// `CPB_CHECK_OWNER_REQUEST` (format 11.3; api.md A.6), and answers an honest request after them.
+/// Requirement: R-065
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_discards_the_owner_request_contents_the_vectors_discard() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::host_discards_the_owner_request_contents_the_vectors_discard";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let host = group.host.device;
+        let contents = discarded_vectors(suite, ReadAs::Structure)?
+            .into_iter()
+            .filter(|vector| vector.type_name.as_deref() == Some(OWNER_REQUEST_CONTENT));
+        for vector in contents {
+            let announcement = latest_announcement(&world, host).ok_or("the host announced no session")?;
+            let request = captured.owner_message(
+                &owner,
+                "owner_request",
+                [
+                    ("announcement", json::hex(&announcement)),
+                    ("host_key", json::hex(&group.host.key)),
+                    ("messages", Value::Array(Vec::new())),
+                    ("content", json::hex(&vector.bytes)),
+                ],
+            )?;
+            let expected = format!(
+                "{} ({}): the host discards an owner request whose content is this: CPB_STATUS_DISCARDED, the log \
+                 names CPB_CHECK_OWNER_REQUEST, nothing sent, stored or reported",
+                vector.id, vector.description
+            );
+            let section = format!("format {}, 11.3; api.md A.6", vector.section);
+            let claim = discard_claim(TEST, &["R-065"], &section, &expected);
+            if !discards_naming(&mut world, claim, host, OWNER_ADDRESS, request, cpb_check::CPB_CHECK_OWNER_REQUEST)? {
+                failed.push(format!("R-065 {suite:?} {}: not discarded naming CPB_CHECK_OWNER_REQUEST", vector.id));
+            }
+        }
+        let request = owner_request(&world, &captured, &owner, &group, Vec::new(), ONE_AUTHORIZATION)?;
+        let call = world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
+        step_ok(&world, TEST, "format 11.3, 11.4", call)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The vectors of `suite` read as `read_as` that a receiver discards.
+fn discarded_vectors(suite: cpb_sys::cpb_cipher_suite, read_as: ReadAs) -> Result<Vec<Vector>, Failure> {
+    Ok(vectors::load(suite)?
+        .into_iter()
+        .filter(|vector| vector.read_as == read_as && matches!(vector.outcome, VectorOutcome::Discard { .. }))
+        .collect())
+}
+
+/// Gives `device` the packet that holds the content of `vector` and checks that it discards it,
+/// naming the check the vector names where it names one.
+fn discards_as_the_vector_says(
+    world: &mut World,
+    test: &str,
+    device: usize,
+    from_address: &[u8],
+    vector: &Vector,
+    packet: Vec<u8>,
+) -> Result<bool, Failure> {
+    let named = match &vector.outcome {
+        VectorOutcome::Discard { check: Some(name) } => vectors::check_named(name),
+        _ => None,
+    };
+    let expected = format!(
+        "{} ({}): a group member discards a packet that holds this content: CPB_STATUS_DISCARDED, {}nothing sent, \
+         stored or reported",
+        vector.id,
+        vector.description,
+        named.and_then(cpb_check::name).map_or_else(String::new, |name| format!("the log names {name}, "))
+    );
+    let section = format!("format {}, 9.4, 3.5; api.md A.6", vector.section);
+    let claim = discard_claim(test, &[], &section, &expected);
+    match named {
+        Some(check) => discards_naming(world, claim, device, from_address, packet, check),
+        None => discards(world, claim, device, from_address, packet),
+    }
 }
 
 /// A group member takes an update unavailable packet only from the host of the group state it

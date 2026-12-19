@@ -456,13 +456,15 @@ def field_without_length(schema: Schema, type_name: str, suite: int) -> str | No
 def read_any_message(data: bytes, context: Context, schema: Schema | None = None) -> tuple[str, dict[str, Any]]:
     """Reads bytes from the transport: the kind in the header says which message they are (3.5).
     A kind that the cipher suite of the reading does not define is discarded right after the header,
-    before any other check (Section 4.2); the text names no check for it."""
+    before any other check, as a kind the receiver does not know (Sections 3.5 and 4.2)."""
     schema = schema or load()
     kind = read_header(data, schema)["kind"]
     type_name = next(name for name, message_kind in rules.MESSAGE_KINDS.items() if message_kind == kind)
     undefined = field_without_length(schema, type_name, context.suite)
     if undefined is not None:
-        raise FormatError(None, "4.2", f"{kind} is not defined in suite {suite_name(context.suite)}: {undefined}")
+        raise FormatError(
+            rules.CHECK_UNKNOWN_KIND, "4.2", f"{kind} is not defined in suite {suite_name(context.suite)}: {undefined}"
+        )
     return type_name, decode(type_name, data, context, schema)
 
 

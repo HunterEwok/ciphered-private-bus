@@ -24,7 +24,7 @@ import hashlib
 import json
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -96,6 +96,14 @@ SET_FOR_BITMAP = (1, 3, 5)
 BIT_ABOVE_LINE_COUNT = 13
 ONE_TOO_MANY = 1
 SHORT_HASH_BY = 1
+# The kinds of a code the host issues, which a new device announcement signs with the Group the code
+# names (Section 8.2).
+CODES_ISSUED_BY_THE_HOST = {
+    "code-issued-by-the-host": "bootstrapping_code",
+    "code-naming-the-device": "bootstrapping_code_named_device",
+}
+# The field of OwnerRequestContent that holds whole messages one after another (Section 11.3).
+REQUEST_MESSAGES_FIELD = (codec.OWNER_REQUEST_CONTENT, "messages")
 
 FORMAT_TEXT = ROOT / "docs" / "spec" / "format.md"
 SECTION_HEADING = re.compile(r"^#{2,3} (?:Appendix )?([0-9A-Z]+(?:\.[0-9]+)?)\. ")
@@ -143,6 +151,9 @@ class Vector:
     signer: str | None = None
     signature_content: bytes | None = None
     repeated: Repeated | None = None
+    # The kind of a code the host issued, for a new device announcement signed over the Group the
+    # code names; None for one signed over NewDeviceContentUnnamed.
+    named_code_kind: str | None = None
 
     def whole(self) -> bytes:
         """The bytes a receiver is given: `data`, then the repeated bytes, if any."""
@@ -162,7 +173,9 @@ class Vector:
             entry["then_repeated"] = {"byte": bytes([self.repeated.byte]).hex(), "count": self.repeated.count}
         entry["outcome"] = self.outcome
         if self.outcome == ACCEPT:
-            entry["value"] = to_json(self.value)
+            if self.repeated is None:
+                # The value of bytes too many to write out would hold them all; it is left out.
+                entry["value"] = to_json(self.value)
             if self.signature_content is not None:
                 entry["signer"] = self.signer
                 entry["signature_content"] = self.signature_content.hex()
@@ -227,6 +240,37 @@ class SuiteSigner:
     def ref_hash(self, label: bytes, value: bytes) -> bytes:
         return self.suite.ref_hash(label, value)
 
+    def verifies(self, content: bytes, signature: bytes) -> bool:
+        """Whether the signature verifies over `content` under one of the three keys."""
+        return any(
+            self.scheme(role).verify(self.public_key(role), content, signature)
+            for role in SIGNER_ROLES
+            if len(signature) == len(self.sign(role, b""))
+        )
+
+
+def nested_structures(schema: Schema, type_name: str, value: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each structure that a field of `value` holds as a structure or a list of structures, with
+    its type."""
+    for field_description in schema.types[type_name].get("fields", []):
+        item = value.get(field_description["name"])
+        if field_description["kind"] == "struct" and isinstance(item, dict):
+            yield field_description["type"], item
+        if field_description["kind"] == "list" and isinstance(item, list):
+            for element in item:
+                if isinstance(element, dict):
+                    yield field_description["type"], element
+
+
+def split_messages(data: bytes) -> list[bytes]:
+    """Whole messages one after another, each as long as the `length` of its header says."""
+    messages = []
+    while data:
+        end = codec.HEADER_LENGTH + length_of(data)
+        messages.append(data[:end])
+        data = data[end:]
+    return messages
+
 
 @dataclass
 class SuiteVectors:
@@ -249,7 +293,9 @@ class SuiteVectors:
         try:
             value = read(vector.read_as, vector.type_name, vector.whole(), context, self.schema)
         except FormatError as error:
-            if vector.outcome != DISCARD or (error.check, error.section) != (vector.check, vector.section):
+            # A null check leaves the name open: the reader may name any check of that section.
+            named = vector.check is None or error.check == vector.check
+            if vector.outcome != DISCARD or not named or error.section != vector.section:
                 raise ValueError(
                     f"{suite_name(self.suite)} {vector.identifier}: the reader discards: {error}"
                 ) from error
@@ -259,14 +305,54 @@ class SuiteVectors:
             if vector.value is not None and value != vector.value:
                 raise ValueError(f"{suite_name(self.suite)} {vector.identifier}: the reader reads another value")
             vector.value = value
+            self.check_signatures(vector, value)
         self.vectors.append(vector)
+
+    def check_signatures(self, vector: Vector, value: Any) -> None:
+        """Every signature in an accepted vector verifies under one of the signing keys of the file:
+        the outer one over the content the vector names, each inner one over the content of
+        Section 3.4 (Section 8.2 for the announcements of a new device)."""
+        if vector.type_name is None or not isinstance(value, dict):
+            return
+        type_name = vector.type_name
+        if vector.read_as == READ_AS_PACKET_CONTENT:
+            type_name = codec.read_packet_content(vector.whole(), self.context(vector.minor_version), self.schema)[0]
+        for inner_type, inner, outer in self.signed_parts(type_name, value):
+            last = self.schema.types[inner_type]["fields"][-1]["name"]
+            if outer and vector.signature_content is not None:
+                content = vector.signature_content
+            else:
+                data = codec.write(inner_type, inner, self.context(), self.schema)
+                content = samples.signature_content(self.schema, self.suite, inner_type, data, inner, self.signer)
+            if not self.signer.verifies(content, inner[last]):
+                raise ValueError(
+                    f"{suite_name(self.suite)} {vector.identifier}: the {inner_type} in it does not verify"
+                )
+
+    def signed_parts(self, type_name: str, value: dict[str, Any], *, outer: bool = True) -> Iterator[Any]:
+        """Each signed structure in `value`, the messages held as bytes included, with whether it is
+        `value` itself."""
+        for field_type, item in nested_structures(self.schema, type_name, value):
+            yield from self.signed_parts(field_type, item, outer=False)
+        for name, data in value.items():
+            if (type_name, name) in rules.REST_HOLDS_MESSAGE or (type_name, name) == REQUEST_MESSAGES_FIELD:
+                for message in split_messages(data):
+                    inner_type, inner = codec.read_any_message(message, self.context(), self.schema)
+                    yield from self.signed_parts(inner_type, inner, outer=False)
+        if samples.is_signed(self.schema, type_name):
+            yield type_name, value, outer
 
     def sign(self, vector: Vector, context: codec.Context) -> None:
         """Gives an accepted signed structure a signature that verifies over its bytes as they stand,
         a tail included (Section 3.4)."""
         type_name = vector.type_name or ""
         value = read(vector.read_as, type_name, vector.data, context, self.schema)
-        content = samples.signature_content(self.schema, self.suite, type_name, vector.data, value, self.signer)
+        if vector.named_code_kind is None:
+            content = samples.signature_content(self.schema, self.suite, type_name, vector.data, value, self.signer)
+        else:
+            content = samples.named_signature_content(
+                self.schema, self.suite, type_name, vector.data, vector.named_code_kind, self.signer
+            )
         last = self.schema.types[type_name]["fields"][-1]["name"]
         role = samples.signer_of(type_name, last)
         length = samples.signature_length(self.schema, self.suite, type_name)
@@ -378,6 +464,10 @@ ANNOUNCED_SESSIONS = frozenset({"first", "second"})
 # The byte a message inside another carries beyond its last field.
 EXTRA_BYTE = b"\x00"
 
+HOST_LINE_TYPE = "HostLine"
+GROUP_STATE_TYPE = "GroupState"
+NEW_DEVICE_ANNOUNCEMENT = "NewDeviceAnnouncement"
+
 # The first message of the short bootstrapping code (Section 8.6): a suite that cannot write it has no
 # short code.
 SHORT_CODE_ANNOUNCEMENT = "ShortCodeAnnouncement"
@@ -465,6 +555,7 @@ class Cases:
                 self.header_cases(type_name)
                 self.tail_cases(type_name)
         self.packet_cases()
+        self.path_cases()
         self.suite_cases()
         self.short_code_cases()
         self.undefined_kind_cases()
@@ -483,7 +574,12 @@ class Cases:
     def well_formed(self, type_name: str) -> None:
         if not self.defined(type_name):
             return
-        data = self.write(type_name, self.sample(type_name))
+        value = self.sample(type_name)
+        description = f"a well-formed {type_name}"
+        if type_name == HOST_LINE_TYPE:
+            self.reach_the_group_of_the_last_link(value)
+            description += ": its group_state is signed by the new owner key over the Group its link reaches"
+        data = self.write(type_name, value)
         self.out.accept(
             f"{type_name}/well-formed",
             read_as_of(type_name),
@@ -491,8 +587,40 @@ class Cases:
             data,
             section=section_of(type_name),
             requirements=(),
-            description=f"a well-formed {type_name}",
+            description=description,
         )
+        if type_name == NEW_DEVICE_ANNOUNCEMENT:
+            for name, code_kind in CODES_ISSUED_BY_THE_HOST.items():
+                self.out.add(
+                    Vector(
+                        f"{type_name}/{name}",
+                        READ_AS_MESSAGE,
+                        type_name,
+                        data,
+                        ACCEPT,
+                        section="8.2",
+                        requirements=(),
+                        description=f"a {type_name} that answers a code of kind {code_kind}, which the host "
+                        "issued: its signature covers the NewDeviceContentNamed of the Group the code names",
+                        named_code_kind=code_kind,
+                    )
+                )
+
+    def reach_the_group_of_the_last_link(self, value: dict[str, Any]) -> None:
+        """Makes the GroupState of a HostLine the one its last owner key update leads to: of the Group
+        of epoch w + 1 made of `new_owner_key.owner_key`, `G.epoch + 1` and the link's
+        `next_owner_key_hash`, and signed by that new owner key (Sections 6.5 and 7.4)."""
+        link = value["owner_key_updates"][-1]
+        state = value["group_state"]
+        state["group"] = {
+            "owner_key": link["new_owner_key"]["owner_key"],
+            "epoch": link["group"]["epoch"] + 1,
+            "next_owner_key_hash": link["next_owner_key_hash"],
+        }
+        content = samples.signature_content(
+            self.schema, self.suite, GROUP_STATE_TYPE, self.write(GROUP_STATE_TYPE, state), state, self.signer
+        )
+        state["owner_signature"] = self.signer.sign(samples.NEXT_OWNER, content)
 
     def header_cases(self, type_name: str) -> None:
         data = self.write(type_name, self.sample(type_name))
@@ -574,7 +702,21 @@ class Cases:
         )
 
     def packet_cases(self) -> None:
-        packet = self.write(rules.PACKET_TYPE, self.sample(rules.PACKET_TYPE))
+        sample = self.sample(rules.PACKET_TYPE)
+        packet = self.write(rules.PACKET_TYPE, sample)
+        tag_length = int(self.schema.suites[self.suite]["Nt"] or 0)
+        header = packet[: len(packet) - len(sample["sealed"])]
+        self.out.discard(
+            "Packet/sealed-holds-only-a-tag",
+            READ_AS_MESSAGE,
+            rules.PACKET_TYPE,
+            header + bytes(tag_length),
+            check=rules.CHECK_MALFORMED,
+            section="9.1",
+            requirements=(),
+            description=f"sealed of {tag_length} bytes, Nt: no plaintext before the tag, while the plaintext of a "
+            "packet is at least 1 byte; malformed before any key is looked up, and not counted under Section 9.10",
+        )
         self.out.discard(
             "Packet/major-version-2",
             READ_AS_MESSAGE,
@@ -636,11 +778,11 @@ class Cases:
                 READ_AS_MESSAGE,
                 type_name,
                 with_length(wrong, length_of(wrong) + 1),
-                check=rules.CHECK_CIPHER_SUITE,
+                check=None,
                 section="3.5",
                 requirements=("F-001", "R-004"),
                 description=f"cipher_suite {UNASSIGNED_SUITE:#06x} and a length one above the bytes delivered: "
-                "the cipher suite comes first in the order of Section 3.5",
+                "CPB_CHECK_CIPHER_SUITE or CPB_CHECK_LENGTH, which of the two is not asserted",
             )
 
     def suite_offset(self, type_name: str, value: dict[str, Any]) -> int:
@@ -659,7 +801,15 @@ class Cases:
     def changed(self, type_name: str, change: Callable[[dict[str, Any]], None]) -> bytes:
         value = copy.deepcopy(self.sample(type_name))
         change(value)
+        self.sign_again(type_name, value)
         return self.write(type_name, value)
+
+    def sign_again(self, type_name: str, value: dict[str, Any]) -> None:
+        """Signs each signed structure inside `value` again over its fields as they now stand, the
+        innermost first, so that a change to a field leaves no signature that does not verify."""
+        for field_type, item in nested_structures(self.schema, type_name, value):
+            self.sign_again(field_type, item)
+            samples.SampleMaker(self.suite, field_type, self.schema, self.signer).sign(field_type, item, self.signer)
 
     def malformed(self, type_name: str, name: str, change: Callable[[dict[str, Any]], None], **details: Any) -> None:
         if not self.defined(type_name):
@@ -812,6 +962,7 @@ class Cases:
         value["display_names"]["member_names"] = [copy.deepcopy(name) for _ in range(line_count)]
         if permissions is not None:
             value["lines"][line_count - 1]["permissions"] = permissions
+        self.sign_again("FullGroupState", value)
         return value
 
     def full_group_state_case(self, name: str, value: dict[str, Any], **details: Any) -> None:
@@ -998,30 +1149,36 @@ class Cases:
             )
 
     def heavier_packet_case(self) -> None:
-        """In suite 0x0005 a packet one block heavier than the longest, P, is malformed before any key is
-        looked up (Sections 9.1 and 9.10). A packet of weight P is read; its vector would carry its
-        30 MB as its value, so the tests of the reader show it instead."""
-        packet = self.write(rules.PACKET_TYPE, self.sample(rules.PACKET_TYPE))
-        header = packet[: len(packet) - len(self.sample(rules.PACKET_TYPE)["sealed"])]
+        """In suite 0x0005 a packet of weight P, the longest of the suite, is read, and one block
+        heavier is malformed before any key is looked up (Sections 9.1 and 9.10). The accepted one
+        gives no value: it would carry its 30 MB."""
+        sample = self.sample(rules.PACKET_TYPE)
+        packet = self.write(rules.PACKET_TYPE, sample)
+        header = packet[: len(packet) - len(sample["sealed"])]
         tag = int(self.schema.suites[self.suite]["Nt"] or 0)
-        plaintext = (
-            rules.WEIGHT_BLOCK_LENGTH * (rules.LONGEST_PACKET_WEIGHT_SESPAKE - rules.WEIGHT_BEYOND_PLAINTEXT) + 1
+        at_weight = rules.WEIGHT_BLOCK_LENGTH * (rules.LONGEST_PACKET_WEIGHT_SESPAKE - rules.WEIGHT_BEYOND_PLAINTEXT)
+        cases = (
+            ("Packet/as-heavy-as-the-longest", ACCEPT, at_weight, None),
+            ("Packet/one-block-heavier-than-the-longest", DISCARD, at_weight + 1, rules.CHECK_MALFORMED),
         )
-        self.out.add(
-            Vector(
-                "Packet/one-block-heavier-than-the-longest",
-                READ_AS_MESSAGE,
-                rules.PACKET_TYPE,
-                header,
-                DISCARD,
-                section="9.1",
-                requirements=(),
-                description=f"a packet whose sealed part holds {plaintext} bytes before its tag, all zero: weight "
-                f"{rules.packet_weight(plaintext + tag, tag)}, above P = {rules.LONGEST_PACKET_WEIGHT_SESPAKE}",
-                check=rules.CHECK_MALFORMED,
-                repeated=Repeated(FILLER_BYTE, plaintext + tag),
+        for identifier, outcome, plaintext, check in cases:
+            weight = rules.packet_weight(plaintext + tag, tag)
+            relation = "at" if outcome == ACCEPT else "above"
+            self.out.add(
+                Vector(
+                    identifier,
+                    READ_AS_MESSAGE,
+                    rules.PACKET_TYPE,
+                    header,
+                    outcome,
+                    section="9.1",
+                    requirements=(),
+                    description=f"a packet whose sealed part holds {plaintext} bytes before its tag, all zero: weight "
+                    f"{weight}, {relation} P = {rules.LONGEST_PACKET_WEIGHT_SESPAKE}",
+                    check=check,
+                    repeated=Repeated(FILLER_BYTE, plaintext + tag),
+                )
             )
-        )
 
     def host_line_cases(self) -> None:
         self.malformed(
@@ -1057,9 +1214,23 @@ class Cases:
             description="the host's line has a permission",
         )
 
-    def list_cases(self) -> None:
+    def path_cases(self) -> None:
+        """An inclusion path of whole hashes up to its maximum, and past either: hashes are Nh bytes,
+        so each suite has its own bytes (Sections 2.2, 4.2 and 13.1)."""
         hash_length = self.schema.suites[self.suite]["Nh"]
         maximum = self.schema.numbers["max_path_hashes"]
+        self.out.accept(
+            "HostLine/path-at-maximum",
+            READ_AS_MESSAGE,
+            HOST_LINE_TYPE,
+            self.changed(
+                HOST_LINE_TYPE,
+                lambda value: value["host_line"]["proof"].update(path=[b"\x00" * hash_length] * maximum),
+            ),
+            section="2.2",
+            requirements=(),
+            description=f"an inclusion proof of max_path_hashes hashes of {hash_length} bytes",
+        )
         self.malformed(
             "HostLine",
             "path-above-maximum",
@@ -1076,6 +1247,8 @@ class Cases:
             requirements=("R-006",),
             description="an inclusion proof whose bytes are not a whole number of hashes",
         )
+
+    def list_cases(self) -> None:
         self.malformed(
             "AdmissionRequest",
             "display-name-empty",
@@ -1384,11 +1557,12 @@ class Cases:
                 READ_AS_MESSAGE,
                 None,
                 data,
-                check=None,
+                check=rules.CHECK_UNKNOWN_KIND,
                 section="4.2",
                 requirements=(),
                 description=f"a {type_name} as suite {suite_name(rules.SESPAKE_SUITE)} writes it, "
-                f"which suite {suite_name(self.suite)} does not define",
+                f"which suite {suite_name(self.suite)} does not define: a group member or a host names "
+                "CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted",
             )
             self.out.discard(
                 f"{type_name}/not-defined-in-suite-and-length",
@@ -1399,7 +1573,7 @@ class Cases:
                 section="4.2",
                 requirements=(),
                 description=f"the same {type_name} with a length one above the bytes delivered: "
-                "the kind comes first in the order of Section 3.5",
+                "CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_LENGTH, which of the two is not asserted",
             )
 
 

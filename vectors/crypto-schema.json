@@ -104,7 +104,10 @@
       "properties": {
         "section": {"$ref": "#/$defs/section"},
         "secret": {"$ref": "#/$defs/hex"},
-        "label": {"type": "string"},
+        "label": {
+          "description": "Label as ExpandWithLabel takes it, without the prefix \"CPB \" that KDFLabel puts before it (Section 10.1).",
+          "type": "string"
+        },
         "context": {"$ref": "#/$defs/hex"},
         "length": {"type": "integer", "minimum": 1},
         "kdf_label": {"$ref": "#/$defs/hex"},
@@ -117,7 +120,10 @@
       "additionalProperties": false,
       "properties": {
         "section": {"$ref": "#/$defs/section"},
-        "label": {"type": "string"},
+        "label": {
+          "description": "The label as RefHash takes it, whole, \"CPB \" included (Section 10.4).",
+          "type": "string"
+        },
         "value": {"$ref": "#/$defs/hex"},
         "ref_hash_input": {"$ref": "#/$defs/hex"},
         "hash": {"$ref": "#/$defs/hex"}
@@ -230,7 +236,10 @@
     },
     "host_response": {
       "type": "object",
-      "required": ["section", "secret", "response_nonce", "prk", "key", "nonce", "aad", "content", "host_response"],
+      "required": [
+        "section", "secret", "response_nonce", "prk", "key", "nonce", "aad", "content", "admission_requests",
+        "host_response"
+      ],
       "additionalProperties": false,
       "properties": {
         "section": {"$ref": "#/$defs/section"},
@@ -241,6 +250,20 @@
         "nonce": {"$ref": "#/$defs/hex"},
         "aad": {"$ref": "#/$defs/hex"},
         "content": {"$ref": "#/$defs/hex"},
+        "admission_requests": {
+          "description": "Each AdmissionRequest of content, with whether the tool takes it (Section 11.4).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["description", "admission_request", "taken"],
+            "additionalProperties": false,
+            "properties": {
+              "description": {"type": "string", "minLength": 1},
+              "admission_request": {"$ref": "#/$defs/hex"},
+              "taken": {"type": "boolean"}
+            }
+          }
+        },
         "host_response": {"$ref": "#/$defs/hex"}
       }
     }

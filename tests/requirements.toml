@@ -910,7 +910,7 @@ tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_g
 id = "R-065"
 section = "11.3"
 phrase = "`messages` holds whole FullGroupState, OwnerKeyUpdate, GroupClosure and OwnerRequestAuthorization messages, each read by its own header; a message of another kind, or more than one OwnerRequestAuthorization, makes the request malformed."
-tests = ["tests/conformance/tests/captured_group_states.rs::host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizations"]
+tests = ["tests/conformance/tests/captured_group_states.rs::host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizations", "tests/conformance/tests/captured_group_states.rs::host_discards_the_owner_request_contents_the_vectors_discard"]
 
 [[receiver_check]]
 id = "R-066"

@@ -257,6 +257,9 @@ class Sm2:
         public = self.curve.multiply(int.from_bytes(private_key, "big"), self.curve.generator)
         public_hex = self.curve.encode_uncompressed(public)[1:].hex()
         other = CryptSM2(private_key=private_key.hex(), public_key=public_hex)
+        # gmssl strips the characters "0" and "4" from the start of a key that begins with "04", which
+        # also eats the first digits of an x that begins with them: the key is set again as it is.
+        other.public_key = public_hex
         digest = self.digest_of(public, message).to_bytes(self.curve.element_length, "big")
         by_gmssl = other.sign(digest, f"{nonce:064x}")
         if by_gmssl != signature.hex() or not other.verify_with_sm3(signature.hex(), message):

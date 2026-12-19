@@ -40,7 +40,6 @@ VECTOR_SCHEMA = "../crypto-schema.json"
 JSON_INDENT = 1
 VALID = "valid"
 INVALID = "invalid"
-ACCEPTABLE = "acceptable"
 MATERIAL_PREFIX = b"CPB crypto vectors: "
 # Fixed values of the vectors: the epoch of the group, boot counts and the lengths of inputs.
 GROUP_EPOCH = 3
@@ -51,10 +50,24 @@ LONG_CONTEXT_LENGTH = 300
 SAMPLE_VALUE_LENGTH = 40
 CONTENT_LENGTHS = (1, 64, 1000)
 BITS_PER_BYTE = 8
-# Sequence numbers of the packet vectors: the first, the last two under one key of TLSTREE in
-# suite 0x0005 and the first under the next, one past 32 bits, and the last allowed (format.md,
-# Section 9.2).
-SEQUENCE_NUMBERS = (0, 1, 7, 8, 0x1_0000_0000, (1 << (suites.SEQUENCE_NUMBER_LENGTH * BITS_PER_BYTE)) - 1)
+# The lowest bit of the sequence number that each mask of TLSTREE in suite 0x0005 keeps: C_3, C_2
+# and C_1 of TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S ([RFC9367], Section 4.1.2); the key changes
+# where a bit at or above one of them changes.
+TLSTREE_MASK_LOWEST_BITS = (3, 16, 29)
+# The bits of a sequence number the receiver of suite 0x0005 takes, 2^42 - 1 being the last (9.2).
+TLSTREE_SUITE_SEQUENCE_BITS = 42
+WORD_BITS = 32
+# Sequence numbers of the packet vectors: the first two; the last under one key of TLSTREE and the
+# first under the next, at each mask; one past 32 bits; and the last of the field (format.md,
+# Section 9.2). Suite 0x0005 adds its last allowed, 2^42 - 1.
+SEQUENCE_NUMBERS = (
+    0,
+    1,
+    *(number for bit in TLSTREE_MASK_LOWEST_BITS for number in ((1 << bit) - 1, 1 << bit)),
+    1 << WORD_BITS,
+    (1 << (suites.SEQUENCE_NUMBER_LENGTH * BITS_PER_BYTE)) - 1,
+)
+LAST_SEQUENCE_NUMBER_OF_TLSTREE_SUITE = (1 << TLSTREE_SUITE_SEQUENCE_BITS) - 1
 SHORT_CODE_SUITES = frozenset(
     {suites.SUITE_0X0001, suites.SUITE_0X0002, suites.SUITE_0X0003, suites.SUITE_0X0004, suites.SUITE_0X0005}
 )
@@ -79,6 +92,8 @@ HOST_RESPONSE_LABEL = b"CPB host response"
 BINDER_LABEL = b"CPB binder"
 ENCAPSULATION_REFERENCE_LABEL = b"CPB encapsulation reference"
 EMPTY_LIST = b"\x00\x00\x00\x00"
+ADMISSION_REQUEST = "AdmissionRequest"
+ADMISSION_DISPLAY_NAME = b"Hall sensor"
 
 
 def material(label: str, length: int) -> bytes:
@@ -201,7 +216,7 @@ class SuiteVectors:
                     {
                         "section": "10.1",
                         "secret": secret.hex(),
-                        "label": full_label.decode(),
+                        "label": label,
                         "context": context.hex(),
                         "length": length,
                         "kdf_label": kdf_label.hex(),
@@ -572,13 +587,13 @@ class SuiteVectors:
                 ("signature of zero bytes", bytes(len(signature)), content, INVALID),
             ]
             if self.suite.number == suites.SUITE_0X0001:
-                variants.append(
-                    ("s replaced by n - s (format.md, Section 3.4)", high_s(signature), content, ACCEPTABLE)
-                )
+                # FIPS 186-5, Section 6.4.2, has no condition on the size of s: (r, n - s) is another
+                # valid signature (format.md, Section 3.4).
+                variants.append(("s replaced by n - s (format.md, Section 3.4)", high_s(signature), content, VALID))
             keyed = [(description, public, *rest) for description, *rest in variants]
             keyed += self.verification_key_cases(scheme, private, public, content, signature)
             for description, key, candidate, verified_content, result in keyed:
-                if result != ACCEPTABLE and scheme.verify(key, verified_content, candidate) != (result == VALID):
+                if scheme.verify(key, verified_content, candidate) != (result == VALID):
                     raise AssertionError(f"{self.label(signer)}: {description} does not verify as {result}")
                 cases.append(
                     {
@@ -682,7 +697,29 @@ class SuiteVectors:
                 )
             )
         cases.append(self.encapsulation_case("one byte short", encapsulation[:-1], None, INVALID))
+        if isinstance(scheme, kem.XWing):
+            cases.extend(self.x25519_part_cases(encapsulation))
         cases.extend(self.public_key_cases())
+        return cases
+
+    def x25519_part_cases(self, encapsulation: bytes) -> list[dict[str, Any]]:
+        """X-Wing takes the X25519 part of an encapsulation as RFC 7748 does, with no check: a point
+        of small order, u = 0, gives an X25519 result of all zeros, and a u with its top bit set is
+        read with that bit masked; each goes into the combiner, and Decap gives a shared secret
+        ([XWING], Sections 5.3 and 5.4; [RFC7748], Section 5)."""
+        device = self.devices["B"]
+        mlkem_part, x25519_part = encapsulation[: -kem.X25519_LENGTH], encapsulation[-kem.X25519_LENGTH :]
+        top_bit_set = x25519_part[:-1] + bytes([x25519_part[-1] | FIRST_BIT])
+        cases = []
+        for description, changed in (
+            ("the X25519 part is u = 0, a point of small order: X25519 gives all zeros", bytes(kem.X25519_LENGTH)),
+            ("the top bit of u in the X25519 part set: RFC 7748 masks it", top_bit_set),
+        ):
+            candidate = mlkem_part + changed
+            secret = self.suite.kem.decap(candidate, device["session_private_key"])
+            if secret is None:
+                raise AssertionError(f"{self.label('Decap')} refused {description}")
+            cases.append(self.encapsulation_case(description, candidate, secret.hex(), VALID))
         return cases
 
     def encapsulation_case(
@@ -738,7 +775,10 @@ class SuiteVectors:
         key, iv, key_pointer = bytes.fromhex(keys["key"]), bytes.fromhex(keys["iv"]), bytes.fromhex(keys["key_pointer"])
         aead = self.suite.packet_aead
         cases = []
-        for position, sequence_number in enumerate(SEQUENCE_NUMBERS):
+        numbers = SEQUENCE_NUMBERS
+        if self.suite.number == suites.SUITE_0X0005:
+            numbers = tuple(sorted((*SEQUENCE_NUMBERS, LAST_SEQUENCE_NUMBER_OF_TLSTREE_SUITE)))
+        for position, sequence_number in enumerate(numbers):
             content = material(
                 self.label(f"packet content {position}"), CONTENT_LENGTHS[position % len(CONTENT_LENGTHS)]
             )
@@ -886,7 +926,9 @@ class SuiteVectors:
         key = self.suite.expand_with_label(prk, b"response key", b"", self.lengths["Nk"])
         nonce = self.suite.expand_with_label(prk, b"response nonce", b"", self.lengths["Nn"])
         request_ref = self.suite.ref_hash(b"CPB request reference", enc)
-        content = self.write("HostResponseContent", {"admission_requests": []})
+        admissions = self.admission_requests() if number else []
+        values = [codec.decode(ADMISSION_REQUEST, data, self.context, self.schema) for data, _, _ in admissions]
+        content = self.write("HostResponseContent", {"admission_requests": values})
         placeholder = bytes(len(content) + self.lengths["Nt"])
         unsealed = self.write(
             "HostResponse", {"request_ref": request_ref, "response_nonce": response_nonce, "ciphertext": placeholder}
@@ -902,8 +944,51 @@ class SuiteVectors:
             "nonce": nonce.hex(),
             "aad": response_aad.hex(),
             "content": content.hex(),
+            "admission_requests": [
+                {"description": description, "admission_request": data.hex(), "taken": taken}
+                for data, taken, description in admissions
+            ],
             "host_response": (response_aad + sealed).hex(),
         }
+
+    def admission_requests(self) -> list[tuple[bytes, bool, str]]:
+        """The admission requests of a host response, each with whether the tool takes it: only one
+        whose `cipher_suite` and `group` are those of OwnerRequestInfo of its request, whose `host` is
+        the `recipient` of the request, and whose `host_signature` verifies with the recipient's key
+        (format.md, Section 11.4). The recipient, device B, is the host."""
+        host = self.devices["B"]
+        signature_length = self.lengths["Nsd"]
+        other_group = dict(self.group, epoch=GROUP_EPOCH + 1)
+        admissions = []
+        for number, (description, group, broken, taken) in enumerate(
+            (
+                ("of the Group and the host of the request, signed by the host", self.group, False, True),
+                ("of another Group, of the next epoch, signed by the host", other_group, False, False),
+                ("of the Group and the host of the request, host_signature changed", self.group, True, False),
+            )
+        ):
+            fields = {
+                "cipher_suite": self.suite.number,
+                "group": group,
+                "host": host["key_ref"],
+                "code_number": material(self.label(f"admission code number {number}"), self.lengths["Nh"]),
+                "new_device_key": self.devices["A"]["public_key"],
+                "proposed_display_name": ADMISSION_DISPLAY_NAME,
+                "host_signature": bytes(signature_length),
+            }
+            unsigned = self.write(ADMISSION_REQUEST, fields)
+            to_be_signed = unsigned[: len(unsigned) - signature_length]
+            content = self.signature_content(to_be_signed, self.suite.number, group)
+            signature = self.suite.device_signature.sign(host["private_key"], content)
+            if broken:
+                signature = flip(signature, -1)
+            verifies = self.suite.device_signature.verify(
+                host["public_key"], self.signature_content(to_be_signed, self.suite.number, self.group), signature
+            )
+            if (group == self.group and verifies) != taken:
+                raise AssertionError(f"{self.label('admission request')}: {description}")
+            admissions.append((to_be_signed + signature, taken, description))
+        return admissions
 
 
 def high_s(signature: bytes) -> bytes:

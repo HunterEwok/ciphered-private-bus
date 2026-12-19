@@ -256,9 +256,12 @@ def packet_weight(sealed_length: int, tag_length: int) -> int:
 
 
 def _check_packet(schema: Schema, value: dict[str, Any], suite: int) -> None:
+    tag_length = int(schema.suites[suite]["Nt"] or 0)
+    if len(value["sealed"]) <= tag_length:
+        raise _malformed("9.1", f"a sealed part of {len(value['sealed'])} bytes, no plaintext before its tag")
     if suite != SESPAKE_SUITE:
         return
-    weight = packet_weight(len(value["sealed"]), int(schema.suites[suite]["Nt"] or 0))
+    weight = packet_weight(len(value["sealed"]), tag_length)
     if weight > LONGEST_PACKET_WEIGHT_SESPAKE:
         raise _malformed("9.1", f"a packet of weight {weight}, above the longest of the suite")
 

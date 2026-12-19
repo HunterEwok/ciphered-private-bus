@@ -753,6 +753,28 @@ pub fn sealed(
     Ok(bytes_of(&result, "packet")?)
 }
 
+/// What a captured device seals to the session of `peer` under the pair key of their pipe, without
+/// sending it: `content` as it is, whatever it holds.
+///
+/// # Errors
+///
+/// The captured device holds no such pipe, or the process failed.
+pub fn sealed_bytes(
+    world: &mut World,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    peer: &[u8],
+    content: &[u8],
+) -> Result<Vec<u8>, Failure> {
+    let (result, _) = captured.quietly(
+        world,
+        sender,
+        "send_content",
+        [("peer", json::hex(peer)), ("exchange", Value::Text(PAIR.to_owned())), ("raw", json::hex(content))],
+    )?;
+    Ok(bytes_of(&result, "packet")?)
+}
+
 /// A packet content for `sealed`.
 #[derive(Clone, Debug)]
 pub struct Content<'a> {

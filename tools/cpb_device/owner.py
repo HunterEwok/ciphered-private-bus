@@ -216,11 +216,13 @@ class Owner:
         authorizations: int = 0,
         authorization_changes: dict[str, Any] | None = None,
         to_another_key: bool = False,
+        content: bytes | None = None,
     ) -> bytes:
         """An owner request to the session of `announcement` with `messages` and, after them, as many
         authorizations as asked (one if `authorized`) (Section 11.3), each with
         `authorization_changes` made after its signature. With `to_another_key` it is sealed to a new
-        key pair of its own, so the secret it encapsulates is not one the session can take."""
+        key pair of its own, so the secret it encapsulates is not one the session can take. With
+        `content`, those bytes are sealed as the OwnerRequestContent in place of the messages."""
         value = self.wire.read("SessionAnnouncement", announcement)
         if not self.wire.verifies("SessionAnnouncement", announcement, host_key, self.group):
             raise ValueError("the session announcement is not signed by the host")
@@ -255,7 +257,8 @@ class Owner:
                 written = merge(self.wire.read("OwnerRequestAuthorization", signed), authorization_changes)
                 signed = self.wire.write("OwnerRequestAuthorization", written)
             messages = [*messages, signed]
-        content = self.wire.write("OwnerRequestContent", {"messages": b"".join(messages)})
+        if content is None:
+            content = self.wire.write("OwnerRequestContent", {"messages": b"".join(messages)})
         placeholder = bytes(len(content) + self.wire.lengths["Nt"])
         unsealed = self.wire.write(
             "OwnerRequest",

@@ -80,6 +80,10 @@ def raw(text: str) -> bytes:
     return bytes.fromhex(text)
 
 
+# What gmssl strips from the start of an SM2 public key, character by character.
+GMSSL_STRIPPED_PREFIX = "04"
+
+
 def outcome_or_error(function: Callable[..., Any], *arguments: Any) -> Any:
     """What the function returns for the arguments, or the error it raises for input it refuses."""
     try:
@@ -245,6 +249,20 @@ class Signatures(unittest.TestCase):
                 self.assertTrue(scheme.verify(public, message, signature))
                 tampered = bytes([signature[0] ^ 1]) + signature[1:]
                 self.assertFalse(scheme.verify(public, message, tampered))
+
+    def test_sm2_gmssl_check_keeps_a_key_whose_x_begins_with_04(self) -> None:
+        """gmssl strips "0" and "4" from the start of a key written as "04...": the check gives it the
+        key as it is, so a key whose x begins with the digits 0 and 4 is checked like any other."""
+        scheme = signatures.SM2_WITH_SM3
+        number = 0
+        while True:
+            private, public = scheme.key_pair(hashing.SHA256.digest(b"SM2 key %d" % number))
+            if public[1:].hex().startswith(GMSSL_STRIPPED_PREFIX):
+                break
+            number += 1
+        message = b"message of a key whose x begins with 04"
+        signature = scheme.sign(private, message)
+        self.assertTrue(scheme.verify(public, message, signature))
 
     def test_acvp_mldsa_key_generation(self) -> None:
         document = external(self, "ML-DSA-keyGen-FIPS204")

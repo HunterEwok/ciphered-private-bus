@@ -21,29 +21,41 @@ by opening it.
 A vector of `format/` is read as `read_as` says: `message` as bytes from the transport,
 `packet_content` as the plaintext of an opened packet, `structure` as a structure the implementation
 builds itself. With `outcome` `accept` the reader takes the bytes and reads `value`; with `discard`
-it discards them, and `check` names the check of Appendix A.6, or is `null` where the format says
-that the bytes are discarded without naming one. Where bytes break more than one rule, `check` is
-the first in the order of the reading: the major version (Section 3.6); then the checks of
-Section 3.5 in the order it lists them, the kind (a kind the cipher suite does not define included,
-Section 4.2), the cipher suite, the length, a malformed list, a number outside its values and a
-tail; then the checks that need the state of the receiver; and the signature and `Decap` last. The
-vectors read each case with no state, so none of them fails at a check of state.
+it discards them, and `check` names the check of Appendix A.6. Where bytes break more than one rule,
+`check` is the first in the order of the reading: the major version (Section 3.6); then the checks
+of Section 3.5 in the order it lists them, the kind (a kind the cipher suite does not define
+included, Section 4.2), the cipher suite, the length, a malformed list, a number outside its values
+and a tail; then the checks that need the state of the receiver; and the signature and `Decap` last.
+The vectors read each case with no state, so none of them fails at a check of state.
+
+`check` is `null` where the format leaves open which of two checks names the discard: a cipher
+suite the receiver does not implement together with a wrong `length`, and a kind the cipher suite
+does not define together with a wrong `length`. The bytes are discarded all the same. A kind the
+cipher suite does not define is named `CPB_CHECK_UNKNOWN_KIND` by a group member and a host; a device
+that holds no group may name another check.
 
 A vector too long to write out, a packet of suite 0x0005 of about 30 MB, gives its first bytes in
 `bytes` and the rest in `then_repeated`: the receiver is given `bytes` followed by `count` copies of
-`byte`.
+`byte`. Such a vector, when accepted, gives no `value`, which would hold all those bytes.
 
 A few cases follow from sentences of the format that the structures alone do not show: the permissions of
 a line beside a GroupState in the same structure are checked against its `line_count` (Section 5),
 and hold no index of the line itself (Section 6.2); a DisplayNames has at least one member name
 (Sections 6.1 and 6.3); a message of a kind that Section 11.3 does not allow in an
 OwnerRequestContent, known or not, makes it malformed, and the log record of the discarded request
-names `CPB_CHECK_OWNER_REQUEST`; in suite 0x0005 a packet heavier than P, the weight of the longest
-packet of the suite (Section 9.2), is malformed before any key is looked up.
+names `CPB_CHECK_OWNER_REQUEST`; a packet whose `sealed` holds no more than its tag, with no byte of
+plaintext (Section 9.1), is malformed before any key is looked up and is not counted under
+Section 9.10; in suite 0x0005 a packet of weight P, the weight of the longest packet of the suite
+(Section 9.2), is read, and a heavier one is malformed before any key is looked up.
 
-Every signature in an accepted vector verifies under one of the three keys in `signing_keys`, and an
-accepted signed structure names its `signer` and the `signature_content` its signature covers. The
-other byte strings, such as hashes, do not match what they name.
+Every signature in an accepted vector verifies under one of the three keys in `signing_keys`, the
+signatures of the structures and messages inside it included, and an accepted signed structure
+names its `signer` and the `signature_content` its signature covers. A new device announcement signs
+the NewDeviceContentUnnamed of Section 8.2 in its well-formed case, for a code the new device issued,
+and the NewDeviceContentNamed of the Group the code names in its cases for a code the host issued.
+In the well-formed HostLine the `group_state` is signed by the new owner key over the Group of
+epoch w + 1 that its owner key update reaches (Sections 6.5 and 7.4). The other byte
+strings, such as hashes, do not match what they name.
 
 `KeyContext` (Section 10.2) names, after `sender_boot_count` and after `receiver_boot_count`, the
 encapsulation that carried each side's secret, by its `EncapsulationRef`: the `RefHash` of the
@@ -57,14 +69,14 @@ Each section of a file of `crypto/` is a list of cases of one operation of the s
 
 | Section | Operation | Pass |
 | --- | --- | --- |
-| `expand_with_label` | `ExpandWithLabel(secret, label, context, length)`, Section 10.1 | `kdf_label` and `output` equal |
-| `ref_hash` | `RefHash(label, value)`, Section 10.4 | `ref_hash_input` and `hash` equal |
+| `expand_with_label` | `ExpandWithLabel(secret, label, context, length)`, Section 10.1; `label` is Label as the operation takes it, without the `"CPB "` that `KDFLabel` puts before it | `kdf_label` and `output` equal |
+| `ref_hash` | `RefHash(label, value)`, Section 10.4; `label` is whole, `"CPB "` included, as the operation takes it | `ref_hash_input` and `hash` equal |
 | `packet_keys` | the key schedule of each exchange, in each direction, Section 10.2 | `key_context`, `ikm`, `prk`, `key`, `iv` and `key_pointer` equal; each `secret_of_*` is what `Decap` of `encapsulation_of_*` gives under the session private key of the other device in `keys` |
 | `binders` | the binder of Section 10.3 | `binder_input` and `binder` equal |
-| `signatures` | `Verify(public_key, signature_content, signature)`, Section 4.9 | as `result` says; in a suite whose keys are points, `Verify` also refuses a public key off the curve, with a coordinate not below p or, in suite 0x0005, outside the subgroup of order q: no check of form refuses such a key before it |
-| `key_encapsulation` | `Decap(encapsulation, private_key)`, or `Encap(public_key)` where `operation` is `Encap` | as `result` says; a valid `Decap` gives `shared_secret` |
+| `signatures` | `Verify(public_key, signature_content, signature)`, Section 4.9 | as `result` says; in a suite whose keys are points, `Verify` also refuses a public key off the curve, with a coordinate not below p or, in suite 0x0005, outside the subgroup of order q: no check of form refuses such a key before it; in suite 0x0001 an ECDSA signature (r, n - s) verifies as (r, s) does, since FIPS 186-5, Section 6.4.2, sets no bound on s |
+| `key_encapsulation` | `Decap(encapsulation, private_key)`, or `Encap(public_key)` where `operation` is `Encap` | as `result` says; a valid `Decap` gives `shared_secret`; in X-Wing the X25519 part is taken as RFC 7748 takes u, its top bit masked and a result of all zeros passed on to the combiner |
 | `packets` | `AEAD-Open(record_key, nonce, header, ciphertext)` of Section 9.2 | as `result` says; a valid case gives `content`. `nonce` and `record_key` come from `key`, `iv` and `sequence_number` (in suite 0x0005 `record_key` is `TLSTREE(key, sequence_number)`) |
-| `owner_requests` | the recipient's side of Sections 11.3 and 11.4 | as `result` says; a valid case opens to `content`, and `host_response` opens with the key the request exports |
+| `owner_requests` | the recipient's side of Sections 11.3 and 11.4 | as `result` says; a valid case opens to `content`, and `host_response` opens with the key the request exports; of its `admission_requests` the tool takes those marked `taken` |
 | `short_code` | the exchange of the short bootstrapping code, Section 8.6: SPAKE2+ in suites 0x0001 to 0x0004, SESPAKE in suite 0x0005, with the host as device A and the new device as device B; absent in suite 0x0006 | `run` gives every value of one exchange by its name in RFC 9383 or RFC 8133, from the code, `pbkdf_salt` and `pbkdf_iterations` to `K_shared`, which is the third part of `ikm` of the `short_code` exchange in `packet_keys`; each case of `refused` changes the run, and the side it names refuses it |
 
 `result` is `valid` where the operation succeeds with the values the case gives, `invalid` where it

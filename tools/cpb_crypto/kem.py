@@ -15,7 +15,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Protocol
 
-from cryptography.hazmat.primitives.asymmetric import ec, mlkem, x25519
+from cryptography.hazmat.primitives.asymmetric import ec, mlkem
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from kyber_py.ml_kem import ML_KEM_768, ML_KEM_1024
 
@@ -31,6 +31,19 @@ MAXIMUM_CANDIDATES = 255
 FULL_BYTE_MASK = 0xFF
 P256_ELEMENT_LENGTH = 32
 X25519_LENGTH = 32
+# X25519 of [RFC7748], Section 5: the field prime 2^255 - 19, (A - 2) / 4 of curve25519, the bits of
+# a scalar the ladder walks, the clamping of decodeScalar25519, the mask of the top bit of u, and u
+# of the base point.
+X25519_FIELD_BITS = 255
+X25519_PRIME_BELOW_POWER = 19
+X25519_PRIME = (1 << X25519_FIELD_BITS) - X25519_PRIME_BELOW_POWER
+X25519_A24 = 121665
+X25519_SCALAR_BITS = X25519_FIELD_BITS
+X25519_LOWEST_BITS_CLEARED = 248
+X25519_TOP_BIT_CLEARED = 127
+X25519_SECOND_TOP_BIT = 64
+X25519_U_MASK = (1 << X25519_FIELD_BITS) - 1
+X25519_BASE_U = 9
 MLKEM_SEED_LENGTH = 64
 MLKEM_SEED_HALF = 32
 MLKEM_RANDOMNESS_LENGTH = 32
@@ -289,12 +302,46 @@ MLKEM1024 = MlKem("ML-KEM-1024", MLKEM1024_PUBLIC_KEY_LENGTH, MLKEM1024_CIPHERTE
 
 
 def x25519_function(scalar: bytes, point: bytes) -> bytes:
-    """X25519 of [RFC7748], Section 5."""
-    return x25519.X25519PrivateKey.from_private_bytes(scalar).exchange(x25519.X25519PublicKey.from_public_bytes(point))
+    """X25519 of [RFC7748], Section 5, written out: the scalar is clamped, the top bit of u is
+    masked, a u not below p is taken modulo p, and a result of all zeros is given as it is. X-Wing
+    passes that result to its combiner without a check ([XWING], Section 5.3), so no library that
+    refuses it may stand here."""
+    if len(scalar) != X25519_LENGTH or len(point) != X25519_LENGTH:
+        raise KemError("X25519 takes a scalar and a u-coordinate of 32 bytes")
+    clamped = bytearray(scalar)
+    clamped[0] &= X25519_LOWEST_BITS_CLEARED
+    clamped[-1] &= X25519_TOP_BIT_CLEARED
+    clamped[-1] |= X25519_SECOND_TOP_BIT
+    k = int.from_bytes(clamped, "little")
+    prime = X25519_PRIME
+    x_1 = (int.from_bytes(point, "little") & X25519_U_MASK) % prime
+    x_2, z_2, x_3, z_3 = 1, 0, x_1, 1
+    swap = 0
+    for bit_index in reversed(range(X25519_SCALAR_BITS)):
+        bit = (k >> bit_index) & 1
+        if swap ^ bit:
+            x_2, x_3, z_2, z_3 = x_3, x_2, z_3, z_2
+        swap = bit
+        a = (x_2 + z_2) % prime
+        aa = a * a % prime
+        b = (x_2 - z_2) % prime
+        bb = b * b % prime
+        e = (aa - bb) % prime
+        c = (x_3 + z_3) % prime
+        d = (x_3 - z_3) % prime
+        da = d * a % prime
+        cb = c * b % prime
+        x_3 = (da + cb) * (da + cb) % prime
+        z_3 = x_1 * (da - cb) * (da - cb) % prime
+        x_2 = aa * bb % prime
+        z_2 = e * (aa + X25519_A24 * e) % prime
+    if swap:
+        x_2, z_2 = x_3, z_3
+    return (x_2 * pow(z_2, prime - 2, prime) % prime).to_bytes(X25519_LENGTH, "little")
 
 
 def x25519_public(scalar: bytes) -> bytes:
-    return x25519.X25519PrivateKey.from_private_bytes(scalar).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return x25519_function(scalar, X25519_BASE_U.to_bytes(X25519_LENGTH, "little"))
 
 
 @dataclass(frozen=True)

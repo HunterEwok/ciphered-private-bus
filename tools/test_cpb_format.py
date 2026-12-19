@@ -169,6 +169,17 @@ class PacketWeightTest(unittest.TestCase):
         plaintext = rules.WEIGHT_BLOCK_LENGTH * (weight - rules.WEIGHT_BEYOND_PLAINTEXT)
         return header + bytes(plaintext + tag)
 
+    def test_a_packet_of_only_a_tag_is_malformed_in_every_suite(self) -> None:
+        schema = load()
+        for suite in SUITES:
+            with self.subTest(suite=suite_name(suite)):
+                tag = int(schema.suites[suite]["Nt"] or 0)
+                header = self.packet_of_weight(rules.WEIGHT_BEYOND_PLAINTEXT, suite)[:-tag]
+                with self.assertRaises(FormatError) as raised:
+                    codec.read_any_message(header + bytes(tag), codec.Context(suite), schema)
+                self.assertEqual((raised.exception.check, raised.exception.section), (rules.CHECK_MALFORMED, "9.1"))
+                codec.read_any_message(header + bytes(tag + 1), codec.Context(suite), schema)
+
     def test_the_longest_packet_is_read(self) -> None:
         packet = self.packet_of_weight(rules.LONGEST_PACKET_WEIGHT_SESPAKE, rules.SESPAKE_SUITE)
         codec.read_any_message(packet, codec.Context(rules.SESPAKE_SUITE), load())
@@ -206,11 +217,32 @@ class VectorFileTest(unittest.TestCase):
             data += bytes.fromhex(str(repeated["byte"])) * int(repeated["count"])
         if vector["outcome"] == make_vectors.ACCEPT:
             value = make_vectors.read(str(vector["read_as"]), vector["type"], data, context, schema)
-            self.assertEqual(make_vectors.to_json(value), vector["value"])
+            if "value" in vector or repeated is None:
+                self.assertEqual(make_vectors.to_json(value), vector["value"])
             return
         with self.assertRaises(FormatError) as raised:
             make_vectors.read(str(vector["read_as"]), vector["type"], data, context, schema)
-        self.assertEqual((raised.exception.check, raised.exception.section), (vector["check"], vector["section"]))
+        self.assertEqual(raised.exception.section, vector["section"])
+        if vector["check"] is not None:
+            self.assertEqual(raised.exception.check, vector["check"])
+
+    def test_an_inner_signature_that_no_longer_verifies_is_refused(self) -> None:
+        """A field changed after the signature of the GroupState inside a FullGroupState: the
+        generator writes no such accepted vector."""
+        cases = make_vectors.Cases(SUITES[0], load())
+        value = cases.sample("FullGroupState")
+        value["group_state"]["group_state_number"] += 1
+        with self.assertRaises(ValueError) as raised:
+            cases.out.accept(
+                "FullGroupState/changed-after-signing",
+                make_vectors.READ_AS_MESSAGE,
+                "FullGroupState",
+                cases.write("FullGroupState", value),
+                section="6.4",
+                requirements=(),
+                description="group_state_number changed after the signature",
+            )
+        self.assertIn("does not verify", str(raised.exception))
 
 
 if __name__ == "__main__":

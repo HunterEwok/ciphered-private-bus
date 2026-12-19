@@ -80,11 +80,11 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epoch
 
 [[property]]
 name = "update_by_next_key"
-awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group"]
 
 [[property]]
 name = "closure_by_next_key"
-awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[property]]
 name = "bootstrapped_by_host"
@@ -848,25 +848,25 @@ tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_h
 file = "bus_traces.pyv.part"
 number = 70
 says = "the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and the host moves to the next epoch by that record"
-awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 71
 says = "the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
-awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 72
 says = "the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner key of the epoch before, and the adversary closes the group with it for a device still in that earlier epoch"
-awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 73
 says = "the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a group closure of that epoch, and the device takes neither: it holds that epoch and has not ended"
-awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[run]]
 file = "bus_traces.pyv.part"

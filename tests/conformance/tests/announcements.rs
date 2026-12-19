@@ -124,6 +124,7 @@ fn copy_in_state(
 /// Requirement: T-017
 /// Requirement: T-018
 /// Requirement: T-020
+/// Requirement: F-018
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_running_copy_of_a_device_stops_it() -> Result<(), Failure> {

@@ -189,6 +189,7 @@ fn later_epoch_messages(
 /// Requirement: R-017
 /// Requirement: R-027
 /// Requirement: R-028
+/// Requirement: R-016
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_passes_the_epochs_it_missed_before_the_closure() -> Result<(), Failure> {

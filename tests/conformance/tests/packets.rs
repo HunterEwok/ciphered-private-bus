@@ -16,19 +16,17 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::{remove_member, start_from_older_records, update_owner_key};
+use cpb_conformance::catalog::{remove_member, rename_group, start_from_older_records, update_owner_key};
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
-    group_with_members, hosted_group, hosted_group_with, new_device, settle_network, state_of, step_ok,
+    Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
+    hosted_group, hosted_group_with, new_device, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
-use cpb_sys::{
-    cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
-};
+use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5041_434B_4554_5321;
@@ -347,7 +345,7 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         let participant = Participant::Device(member.device);
         world.isolated.push(participant);
-        rename_group(&mut world, TEST, &group)?;
+        rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
         world.isolated.retain(|isolated| *isolated != participant);
         let behind = state_of(&mut world, member.device)?;
         let host = state_of(&mut world, group.host.device)?;
@@ -382,17 +380,6 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
         )?;
     }
     Ok(())
-}
-
-/// The tool approves a next group state that only renames the group; the network settles.
-fn rename_group(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_group_name(group.tool, NEW_GROUP_NAME)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
-    settle_network(world, test)
 }
 
 /// The group owner removes a group member in its session: the host's group state update packet

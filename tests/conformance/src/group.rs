@@ -322,11 +322,16 @@ pub fn approve_held_devices(world: &mut World, test: &str, group: &mut Group) ->
     }
     group.members.extend(added.iter().cloned());
     let lines = u16::try_from(group.members.len().saturating_add(1)).map_err(|_| "too many members")?;
-    let mut senders = vec![group.host.line];
-    senders.extend(group.members.iter().map(|member| member.line));
-    for sender in senders {
-        let call = world.draft_set_permissions(group.tool, sender, 0, lines, true)?;
-        step_ok(world, test, "api.md 8", call)?;
+    // Each group member may send to every other line; the host's line has no permissions and no
+    // line holds its own index (format 6.2).
+    for sender in group.members.iter().map(|member| member.line) {
+        let after_sender = sender.saturating_add(1);
+        for (first, count) in [(0, sender), (after_sender, lines.saturating_sub(after_sender))] {
+            if count > 0 {
+                let call = world.draft_set_permissions(group.tool, sender, first, count, true)?;
+                step_ok(world, test, "api.md 8", call)?;
+            }
+        }
     }
     let call = world.approve_draft(group.tool)?;
     step_ok(world, test, "api.md 8, format 6.1", call)?;

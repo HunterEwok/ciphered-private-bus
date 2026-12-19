@@ -163,7 +163,7 @@ document = "format"
 section = "7.3"
 phrase = "A device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies with its own device key and whose `boot_count` is above its own MUST raise its boot count in nonvolatile memory to that value and announce a session with it."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[keyword]]
 id = "F-019"
@@ -615,7 +615,7 @@ tests = []
 id = "R-016"
 section = "6.5"
 phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `new_owner_key.cipher_suite` are the suite of its group, `RefHash(\"CPB next owner key\", new_owner_key)` equals `G.next_owner_key_hash`, and the signature verifies with `new_owner_key.owner_key`."
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-017"
@@ -693,7 +693,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epoch
 id = "R-029"
 section = "7.4"
 phrase = "`group_state` is later than the group state the receiver holds; for the host of the first group state, which holds none before it takes one (Section 11.1), every group state is."
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
 
 [[receiver_check]]
 id = "R-030"
@@ -711,7 +711,7 @@ tests = []
 id = "R-032"
 section = "7.4"
 phrase = "A device that `group_state` names as host takes that group state only from the group owner's tool, in a FullGroupState with the lines it hosts with (Sections 6.4 and 11), and discards a HostLine whose `group_state` names it as host."
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
 
 [[receiver_check]]
 id = "R-033"
@@ -729,25 +729,25 @@ tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discar
 id = "R-035"
 section = "7.5"
 phrase = "For any other device it takes the announcement only if:"
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[receiver_check]]
 id = "R-036"
 section = "7.5"
 phrase = "`group_state_number` is that of the group state it holds; with a later number it discards the message and asks the host for that group state with a state request packet (Section 9.11), and with an earlier one it discards the message;"
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[receiver_check]]
 id = "R-037"
 section = "7.5"
 phrase = "`RefHash(\"CPB key reference\", line.line.member_key)` equals `device` of the announcement, and the inclusion proof leads to the root of that group state (Section 6.2);"
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[receiver_check]]
 id = "R-038"
 section = "7.5"
 phrase = "a permission in that line or in its own links the two (Section 7.2);"
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[receiver_check]]
 id = "R-039"
@@ -759,7 +759,7 @@ tests = []
 id = "R-040"
 section = "7.5"
 phrase = "the signature of the announcement verifies with `line.line.member_key` (Section 7.1)."
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[receiver_check]]
 id = "R-041"
@@ -795,7 +795,7 @@ tests = []
 id = "R-046"
 section = "9.5"
 phrase = "A receiver takes a setup or data packet only if its `group_state_number` is that of the group state the receiver holds (Section 9.13)."
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[receiver_check]]
 id = "R-047"
@@ -831,7 +831,7 @@ tests = []
 id = "R-052"
 section = "9.7"
 phrase = "A new device that no group state it held has named (Section 9.9) is not removed: it discards the packet and waits for a group state that names it."
-tests = []
+tests = ["tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it"]
 
 [[receiver_check]]
 id = "R-053"

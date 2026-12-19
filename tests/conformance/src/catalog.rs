@@ -84,6 +84,22 @@ pub fn remove_member(world: &mut World, test: &str, group: &mut Group, member: &
     settle_network(world, test)
 }
 
+/// The tool approves a next group state that only gives the group the display name `name`
+/// (api.md 8, format 6.1); the network settles.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn rename_group(world: &mut World, test: &str, group: &Group, name: &[u8]) -> Result<(), Failure> {
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_set_group_name(group.tool, name)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(world, test, "api.md 8, format 6.1", call)?;
+    settle_network(world, test)
+}
+
 /// The tool moves the group to the next owner key (api.md 8, format 6.5); the network settles.
 ///
 /// # Errors

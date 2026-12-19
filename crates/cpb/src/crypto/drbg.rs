@@ -172,82 +172,103 @@ impl HmacDrbg {
 mod tests {
     use super::*;
 
-    /// One test of the CAVP file: the fields of a `COUNT` block.
-    #[derive(Default)]
-    struct Case {
-        entropy: Vec<u8>,
-        nonce: Vec<u8>,
-        personalization: Vec<u8>,
-        reseed_entropy: Vec<u8>,
-        reseed_additional: Vec<u8>,
-        additional: Vec<Vec<u8>>,
-        returned: Vec<u8>,
-    }
-
-    use super::super::unit_support::hex;
-
     /// Bytes of the nonce in the tests of the limits.
     const NONCE_LENGTH: usize = 16;
-    /// Tests in each CAVP file: 15 groups of 16 for SHA-256 (CAVP DRBGVS, Section 6.2).
-    const CAVP_TESTS: usize = 240;
 
-    /// Reads the `[SHA-256]` sections of a CAVP `HMAC_DRBG.rsp` file.
-    fn cases(file: &str) -> Vec<Case> {
-        let mut cases = Vec::new();
-        let mut case: Option<Case> = None;
-        for line in file.lines() {
-            let Some((name, value)) = line.split_once(" = ").or_else(|| line.strip_suffix(" =").map(|name| (name, "")))
-            else {
-                continue;
-            };
-            match name {
-                "COUNT" => {
-                    if let Some(done) = case.take() {
-                        cases.push(done);
-                    }
-                    case = Some(Case::default());
+    /// The tests of the published CAVP files (`crates/cpb/testdata/sources.txt`).
+    #[cfg(cpb_published_vectors)]
+    mod published {
+        use super::super::super::unit_support::{hex, published};
+        use super::*;
+
+        /// One test of the CAVP file: the fields of a `COUNT` block.
+        #[derive(Default)]
+        struct Case {
+            entropy: Vec<u8>,
+            nonce: Vec<u8>,
+            personalization: Vec<u8>,
+            reseed_entropy: Vec<u8>,
+            reseed_additional: Vec<u8>,
+            additional: Vec<Vec<u8>>,
+            returned: Vec<u8>,
+        }
+
+        /// Tests in each CAVP file: 15 groups of 16 for SHA-256 (CAVP DRBGVS, Section 6.2).
+        const CAVP_TESTS: usize = 240;
+
+        /// The header of the sections of SHA-256 in a CAVP file.
+        const SHA_256_SECTION: &str = "[SHA-256]";
+        /// The start of the header of a section of any hash.
+        const HASH_SECTION: &str = "[SHA-";
+
+        /// Reads the `[SHA-256]` sections of a CAVP `HMAC_DRBG.rsp` file.
+        fn cases(file: &str) -> Vec<Case> {
+            let mut cases = Vec::new();
+            let mut case: Option<Case> = None;
+            let mut in_sha_256 = false;
+            for line in file.lines() {
+                let line = line.trim_end();
+                if line.starts_with(HASH_SECTION) {
+                    cases.extend(case.take());
+                    in_sha_256 = line == SHA_256_SECTION;
+                    continue;
                 }
-                "EntropyInput" => case.as_mut().unwrap().entropy = hex(value),
-                "Nonce" => case.as_mut().unwrap().nonce = hex(value),
-                "PersonalizationString" => case.as_mut().unwrap().personalization = hex(value),
-                "EntropyInputReseed" => case.as_mut().unwrap().reseed_entropy = hex(value),
-                "AdditionalInputReseed" => case.as_mut().unwrap().reseed_additional = hex(value),
-                "AdditionalInput" => case.as_mut().unwrap().additional.push(hex(value)),
-                "ReturnedBits" => case.as_mut().unwrap().returned = hex(value),
-                _ => {}
+                if !in_sha_256 {
+                    continue;
+                }
+                let Some((name, value)) = line.split_once(" = ").or_else(|| line.strip_suffix(" =").map(|name| (name, "")))
+                else {
+                    continue;
+                };
+                match name {
+                    "COUNT" => {
+                        if let Some(done) = case.take() {
+                            cases.push(done);
+                        }
+                        case = Some(Case::default());
+                    }
+                    "EntropyInput" => case.as_mut().unwrap().entropy = hex(value),
+                    "Nonce" => case.as_mut().unwrap().nonce = hex(value),
+                    "PersonalizationString" => case.as_mut().unwrap().personalization = hex(value),
+                    "EntropyInputReseed" => case.as_mut().unwrap().reseed_entropy = hex(value),
+                    "AdditionalInputReseed" => case.as_mut().unwrap().reseed_additional = hex(value),
+                    "AdditionalInput" => case.as_mut().unwrap().additional.push(hex(value)),
+                    "ReturnedBits" => case.as_mut().unwrap().returned = hex(value),
+                    _ => {}
+                }
             }
+            cases.extend(case);
+            cases
         }
-        cases.extend(case);
-        cases
-    }
 
-    /// Runs the CAVP procedure: instantiate, reseed if the file has one, generate twice and
-    /// compare the second output (CAVP DRBGVS, Section 6.2).
-    fn run(file: &str, reseeds: bool) -> usize {
-        let cases = cases(file);
-        for (number, case) in cases.iter().enumerate() {
-            let mut drbg = HmacDrbg::instantiate(&case.entropy, &case.nonce, &case.personalization);
-            if reseeds {
-                drbg.reseed(&case.reseed_entropy, &case.reseed_additional);
+        /// Runs the CAVP procedure: instantiate, reseed if the file has one, generate twice and
+        /// compare the second output (CAVP DRBGVS, Section 6.2).
+        fn run(file: &str, reseeds: bool) -> usize {
+            let cases = cases(file);
+            for (number, case) in cases.iter().enumerate() {
+                let mut drbg = HmacDrbg::instantiate(&case.entropy, &case.nonce, &case.personalization);
+                if reseeds {
+                    drbg.reseed(&case.reseed_entropy, &case.reseed_additional);
+                }
+                let mut out = vec![0; case.returned.len()];
+                drbg.generate(&mut out, &case.additional[0]).unwrap();
+                drbg.generate(&mut out, &case.additional[1]).unwrap();
+                assert_eq!(out, case.returned, "case {number}");
             }
-            let mut out = vec![0; case.returned.len()];
-            drbg.generate(&mut out, &case.additional[0]).unwrap();
-            drbg.generate(&mut out, &case.additional[1]).unwrap();
-            assert_eq!(out, case.returned, "case {number}");
+            cases.len()
         }
-        cases.len()
-    }
 
-    #[test]
-    fn cavp_vectors_without_reseed() {
-        let count = run(include_str!("../../testdata/sources/hmac_drbg_sha256_no_reseed.rsp"), false);
-        assert_eq!(count, CAVP_TESTS);
-    }
+        #[test]
+        fn cavp_vectors_without_reseed() {
+            let count = run(&published("hmac_drbg_no_reseed.rsp"), false);
+            assert_eq!(count, CAVP_TESTS);
+        }
 
-    #[test]
-    fn cavp_vectors_with_reseed() {
-        let count = run(include_str!("../../testdata/sources/hmac_drbg_sha256_pr_false.rsp"), true);
-        assert_eq!(count, CAVP_TESTS);
+        #[test]
+        fn cavp_vectors_with_reseed() {
+            let count = run(&published("hmac_drbg_pr_false.rsp"), true);
+            assert_eq!(count, CAVP_TESTS);
+        }
     }
 
     #[test]

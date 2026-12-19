@@ -144,6 +144,26 @@ jobs:
       - name: Run the tests of the C interface under Miri
         run: cargo "+$MIRI_TOOLCHAIN" miri test -p cpb-ffi --locked
 
+  published-vectors:
+    name: published vectors of the algorithms
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: --cfg cpb_published_vectors
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # Each file at a pinned commit, checked against its SHA-256 in crates/cpb/testdata/sources.txt.
+      - name: Fetch the published vectors
+        run: sh crates/cpb/testdata/fetch-sources.sh
+      - name: Clippy with the tests of the published vectors
+        run: cargo clippy -p cpb --all-targets --all-features --locked -- -D warnings
+      - name: Test against the published vectors
+        run: cargo test -p cpb --all-features --locked
+
   kani:
     name: Kani proofs
     runs-on: ubuntu-latest

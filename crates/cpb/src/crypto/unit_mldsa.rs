@@ -2,32 +2,41 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The checks of [`super::mldsa`] against ACVP of NIST and Project Wycheproof, for any parameter
-//! set: each suite with ML-DSA calls them with the files of its parameter sets
-//! (`crates/cpb/testdata/sources/`).
+//! set: each suite with ML-DSA calls them with its parameter sets. They read the published files
+//! of `crates/cpb/testdata/sources.txt` and are built with the cfg `cpb_published_vectors`.
 
-#![cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
+#![cfg(all(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"), cpb_published_vectors))]
 
 use ml_dsa::{ExpandedSigningKey, ExpandedSigningKeyBytes, MlDsaParams};
 use serde_json::Value;
 
 use super::mldsa;
-use super::unit_support::{hex_value as hex, source, wycheproof_where_applicable};
+use super::unit_support::{hex_value as hex, published, source, wycheproof_where_applicable};
 
 /// The deterministic `rnd` of ML-DSA (FIPS 204, Algorithm 2, step 6 to 7).
 const DETERMINISTIC_RND: [u8; mldsa::RANDOMNESS_LENGTH] = [0; mldsa::RANDOMNESS_LENGTH];
 
-/// The vectors of one parameter set of ML-DSA and the lengths of its keys and signatures
-/// (FIPS 204, Section 4, Table 2).
+/// The files of ACVP for ML-DSA: every parameter set and interface in each.
+const ACVP_KEY_GENERATION: &str = "ML-DSA-keyGen-FIPS204.json";
+const ACVP_SIGNATURES: &str = "ML-DSA-sigGen-FIPS204.json";
+const ACVP_VERIFICATION: &str = "ML-DSA-sigVer-FIPS204.json";
+
+/// One parameter set of ML-DSA, by its name in ACVP, the lengths of its keys and signatures
+/// (FIPS 204, Section 4, Table 2), and its files of Wycheproof.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct MlDsaVectors {
     pub(super) name: &'static str,
     pub(super) public_key: usize,
     pub(super) signature: usize,
-    pub(super) acvp_key_generation: &'static str,
-    pub(super) acvp_signatures: &'static str,
-    pub(super) acvp_verification: &'static str,
     pub(super) wycheproof_signatures: &'static str,
     pub(super) wycheproof_verification: &'static str,
+}
+
+impl MlDsaVectors {
+    /// The key generation tests of ACVP for this parameter set.
+    pub(super) fn acvp_key_generation(&self) -> Vec<(Value, Value)> {
+        acvp_tests(ACVP_KEY_GENERATION, |group| group["parameterSet"] == self.name)
+    }
 }
 
 /// Bytes of a public key and of a signature of ML-DSA-87 (FIPS 204, Section 4, Table 2).
@@ -42,11 +51,8 @@ pub(super) const MLDSA_87: MlDsaVectors = MlDsaVectors {
     name: "ML-DSA-87",
     public_key: MLDSA_87_PUBLIC_KEY,
     signature: MLDSA_87_SIGNATURE,
-    acvp_key_generation: include_str!("../../testdata/sources/acvp-ml-dsa-87-keygen.json"),
-    acvp_signatures: include_str!("../../testdata/sources/acvp-ml-dsa-87-siggen-pure.json"),
-    acvp_verification: include_str!("../../testdata/sources/acvp-ml-dsa-87-sigver-pure.json"),
-    wycheproof_signatures: include_str!("../../testdata/sources/mldsa_87_sign_seed_test.json"),
-    wycheproof_verification: include_str!("../../testdata/sources/mldsa_87_verify_test.json"),
+    wycheproof_signatures: "mldsa_87_sign_seed_test.json",
+    wycheproof_verification: "mldsa_87_verify_test.json",
 };
 
 /// The three checks of ACVP.
@@ -64,11 +70,11 @@ pub(super) fn wycheproof_of<P: MlDsaParams>(vectors: &MlDsaVectors) {
     verification_of_wycheproof::<P>(vectors);
 }
 
-/// Every test of the groups of an ACVP file, with its group.
-pub(super) fn acvp_tests(text: &str) -> Vec<(Value, Value)> {
-    let groups = source(text);
+/// Every test of the groups of a published ACVP file that `keep` keeps, with its group.
+pub(super) fn acvp_tests(file: &str, keep: impl Fn(&Value) -> bool) -> Vec<(Value, Value)> {
+    let file = source(&published(file));
     let mut tests = Vec::new();
-    for group in groups.as_array().unwrap() {
+    for group in file["testGroups"].as_array().unwrap().iter().filter(|group| keep(group)) {
         for test in group["tests"].as_array().unwrap() {
             tests.push((group.clone(), test.clone()));
         }
@@ -77,8 +83,16 @@ pub(super) fn acvp_tests(text: &str) -> Vec<(Value, Value)> {
     tests
 }
 
+/// Whether a signature group of ACVP is of the form the format uses: pure, through the external
+/// interface, with the message and not mu (format 4.4).
+pub(super) fn pure_form(group: &Value) -> bool {
+    group["signatureInterface"] == "external"
+        && group["preHash"] == "pure"
+        && !group.get("externalMu").and_then(Value::as_bool).unwrap_or(false)
+}
+
 pub(super) fn key_generation_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
-    for (_, test) in acvp_tests(vectors.acvp_key_generation) {
+    for (_, test) in vectors.acvp_key_generation() {
         let (mut private, mut public) = ([0; mldsa::SEED_LENGTH], vec![0; vectors.public_key]);
         mldsa::key_pair::<P>(&hex(&test["seed"]), &mut private, &mut public).unwrap();
         assert_eq!(public, hex(&test["pk"]), "{} test {}", vectors.name, test["tcId"]);
@@ -87,7 +101,8 @@ pub(super) fn key_generation_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
 }
 
 pub(super) fn signatures_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
-    for (group, test) in acvp_tests(vectors.acvp_signatures) {
+    for (group, test) in acvp_tests(ACVP_SIGNATURES, |group| group["parameterSet"] == vectors.name && pure_form(group))
+    {
         let encoded = ExpandedSigningKeyBytes::<P>::try_from(hex(&test["sk"]).as_slice()).unwrap();
         #[expect(deprecated, reason = "the vectors of ACVP give the expanded key, not its seed")]
         let key = ExpandedSigningKey::<P>::from_expanded(&encoded);
@@ -101,7 +116,7 @@ pub(super) fn signatures_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
 }
 
 pub(super) fn verification_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
-    for (_, test) in acvp_tests(vectors.acvp_verification) {
+    for (_, test) in acvp_tests(ACVP_VERIFICATION, |group| group["parameterSet"] == vectors.name && pure_form(group)) {
         let verified = mldsa::verify_with_context::<P>(
             &hex(&test["pk"]),
             &[&hex(&test["message"])],
@@ -120,7 +135,7 @@ pub(super) fn verification_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
 }
 
 pub(super) fn signatures_of_wycheproof<P: MlDsaParams>(vectors: &MlDsaVectors) {
-    let count = wycheproof_where_applicable(vectors.name, vectors.wycheproof_signatures, |group, test| {
+    let count = wycheproof_where_applicable(vectors.name, &published(vectors.wycheproof_signatures), |group, test| {
         // A test that gives only mu is for an interface this crate does not have.
         let message = test.get("msg").map(hex)?;
         let seed = hex(&group["privateSeed"]);
@@ -139,17 +154,18 @@ pub(super) fn signatures_of_wycheproof<P: MlDsaParams>(vectors: &MlDsaVectors) {
 }
 
 pub(super) fn verification_of_wycheproof<P: MlDsaParams>(vectors: &MlDsaVectors) {
-    let count = wycheproof_where_applicable(vectors.name, vectors.wycheproof_verification, |group, test| {
-        let context = test.get("ctx").map(hex).unwrap_or_default();
-        Some(
-            mldsa::verify_with_context::<P>(
-                &hex(&group["publicKey"]),
-                &[&hex(&test["msg"])],
-                &context,
-                &hex(&test["sig"]),
+    let count =
+        wycheproof_where_applicable(vectors.name, &published(vectors.wycheproof_verification), |group, test| {
+            let context = test.get("ctx").map(hex).unwrap_or_default();
+            Some(
+                mldsa::verify_with_context::<P>(
+                    &hex(&group["publicKey"]),
+                    &[&hex(&test["msg"])],
+                    &context,
+                    &hex(&test["sig"]),
+                )
+                .is_ok(),
             )
-            .is_ok(),
-        )
-    });
+        });
     assert!(count > 0);
 }

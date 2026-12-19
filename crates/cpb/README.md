@@ -11,3 +11,22 @@ overview and the specification in
 
 The crate builds for targets whose `usize` has at least 32 bits, such as 32-bit
 microcontrollers of the Cortex-M class; the build stops on a narrower one.
+The constant-time behavior of the cryptographic primitives assumes a processor whose
+multiplication takes the same time for every operand. Targets where it does not, such as the
+Cortex-M3 (`thumbv7m-none-eabi`), are not supported with any cipher suite.
+
+## Tests
+
+`cargo test` runs the unit tests, the vectors of the bus in `testdata/` included, without any
+network access. The tests against the vectors that the standards of the algorithms and Project
+Wycheproof publish read files that are not kept in the repository. `testdata/sources.txt` names
+each file, its source at a pinned commit and its SHA-256. Fetch them, then build the tests with
+the cfg `cpb_published_vectors`:
+
+```sh
+sh crates/cpb/testdata/fetch-sources.sh
+RUSTFLAGS="--cfg cpb_published_vectors" cargo test -p cpb --all-features
+```
+
+The files go to `target/published-vectors`, or to the folder that `CPB_PUBLISHED_VECTORS` names
+for both commands. A missing file, or one whose SHA-256 differs, fails its test.

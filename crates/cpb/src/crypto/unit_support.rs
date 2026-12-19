@@ -30,7 +30,42 @@ pub(super) fn source(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+/// The list of the published vector files: the name, the SHA-256 and the source of each.
+#[cfg(cpb_published_vectors)]
+const PUBLISHED_LIST: &str = include_str!("../../testdata/sources.txt");
+
+/// The folder of the published vector files when `CPB_PUBLISHED_VECTORS` names none.
+#[cfg(cpb_published_vectors)]
+const PUBLISHED_FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/published-vectors");
+
+/// The text of a published vector file that `crates/cpb/testdata/fetch-sources.sh` fetched, after
+/// its SHA-256 is checked against `crates/cpb/testdata/sources.txt`.
+#[cfg(cpb_published_vectors)]
+pub(super) fn published(name: &str) -> String {
+    use core::fmt::Write as _;
+    use sha2::{Digest, Sha256};
+    let expected = PUBLISHED_LIST
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .find_map(|line| {
+            let mut fields = line.split_whitespace();
+            (fields.next() == Some(name)).then(|| fields.next()).flatten()
+        })
+        .unwrap_or_else(|| panic!("{name} is not in crates/cpb/testdata/sources.txt"));
+    let folder = std::env::var("CPB_PUBLISHED_VECTORS").unwrap_or_else(|_| PUBLISHED_FOLDER.to_string());
+    let path = format!("{folder}/{name}");
+    let bytes = std::fs::read(&path)
+        .unwrap_or_else(|error| panic!("{path}: {error}; run crates/cpb/testdata/fetch-sources.sh first"));
+    let mut actual = String::new();
+    for byte in Sha256::digest(&bytes) {
+        write!(actual, "{byte:02x}").unwrap();
+    }
+    assert_eq!(actual, expected, "{path} is not the published file: run crates/cpb/testdata/fetch-sources.sh again");
+    String::from_utf8(bytes).unwrap()
+}
+
 /// What a Wycheproof test expects.
+#[cfg(cpb_published_vectors)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Expected {
     Valid,
@@ -38,6 +73,7 @@ enum Expected {
     Acceptable,
 }
 
+#[cfg(cpb_published_vectors)]
 fn expected(test: &Value) -> Expected {
     match test["result"].as_str().unwrap() {
         "valid" => Expected::Valid,
@@ -50,13 +86,14 @@ fn expected(test: &Value) -> Expected {
 }
 
 /// Checks every test of a Wycheproof file with `passes`, and returns how many tests there were.
-#[cfg(feature = "suite-0x0001")]
+#[cfg(all(feature = "suite-0x0001", cpb_published_vectors))]
 pub(super) fn wycheproof(name: &str, text: &str, passes: impl Fn(&Value, &Value) -> bool) -> usize {
     wycheproof_where_applicable(name, text, |group, test| Some(passes(group, test)))
 }
 
 /// As [`wycheproof`], `passes` giving `None` for a test this crate has no interface for (such as
 /// a signature over a given mu); the count of those is printed and they are not counted.
+#[cfg(cpb_published_vectors)]
 pub(super) fn wycheproof_where_applicable(
     name: &str,
     text: &str,

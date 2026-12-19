@@ -1,0 +1,17 @@
+{
+ "source": "SM3 Hash Function, draft-shen-sm3-hash-01 (the examples of GB/T 32905-2016)",
+ "url": "https://www.ietf.org/archive/id/draft-shen-sm3-hash-01.txt",
+ "sha256": "5533f7be468c6ecbd3bb6077d78491dbbe1411bb42dededef5ec417e54c6ee5c",
+ "cases": [
+  {
+   "section": "Appendix A",
+   "message": "616263",
+   "digest": "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"
+  },
+  {
+   "section": "Appendix B",
+   "message": "61626364616263646162636461626364616263646162636461626364616263646162636461626364616263646162636461626364616263646162636461626364",
+   "digest": "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732"
+  }
+ ]
+}

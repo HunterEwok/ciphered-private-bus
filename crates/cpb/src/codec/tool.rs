@@ -72,7 +72,7 @@ impl<'a> OwnerRequest<'a> {
 impl<'a> Element<'a> for OwnerRequest<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::OwnerRequest, OWNER_REQUEST)?;
+        let frame = read_frame(reader, MessageKind::OwnerRequest, OWNER_REQUEST, suite)?;
         let mut fields = frame.fields();
         let message = Self {
             minor_version: frame.minor_version,
@@ -312,7 +312,7 @@ impl OwnerRequestAuthorization<'_> {
 impl<'a> Element<'a> for OwnerRequestAuthorization<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::OwnerRequestAuthorization, AUTHORIZATION)?;
+        let frame = read_frame(reader, MessageKind::OwnerRequestAuthorization, AUTHORIZATION, suite)?;
         let signed = frame.signed(lengths.owner_signature, AUTHORIZATION_SIGNATURE)?;
         let mut fields = signed.fields;
         Ok(Self {
@@ -368,7 +368,7 @@ impl<'a> HostResponse<'a> {
 impl<'a> Element<'a> for HostResponse<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::HostResponse, HOST_RESPONSE)?;
+        let frame = read_frame(reader, MessageKind::HostResponse, HOST_RESPONSE, suite)?;
         let mut fields = frame.fields();
         let message = Self {
             minor_version: frame.minor_version,

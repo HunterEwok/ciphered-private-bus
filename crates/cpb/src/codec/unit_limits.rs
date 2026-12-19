@@ -11,6 +11,14 @@ use super::*;
 const CHACHA: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 const MGM: CipherSuite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
 const SM: CipherSuite = CipherSuite::Sm2Sm4GcmSm3;
+/// A suite whose owner signature is longer than a whole `GroupState` of suite 0x0001.
+const ML_DSA_87: CipherSuite = CipherSuite::MlDsa87MlKem1024Aes256GcmSha384;
+/// The bytes of the `length` field in the message header (format 3.1).
+const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
+/// The bytes of the `cipher_suite` field of a message that starts with it (format 7.1).
+const FIRST_SUITE_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + 2;
+/// A value of `cipher_suite` that no suite has.
+const UNREGISTERED_SUITE: u16 = 0x0007;
 
 /// Replaces the one occurrence of `from` in `bytes` with `to`.
 fn patch(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
@@ -84,7 +92,7 @@ fn length_must_be_the_bytes_delivered() {
     assert_refused(&longer, CHACHA, Check::Length, "length");
     // The largest length the field holds, with the bytes of a small message.
     let mut largest = bytes;
-    largest[3..7].copy_from_slice(&u32::MAX.to_be_bytes());
+    largest[LENGTH_FIELD].copy_from_slice(&u32::MAX.to_be_bytes());
     assert_refused(&largest, CHACHA, Check::Length, "length");
 }
 
@@ -100,10 +108,36 @@ fn a_message_inside_another_may_not_run_past_its_field() {
     longer_header.extend_from_slice(&(length + 1).to_be_bytes());
     let mut original_header = announcement[..3].to_vec();
     original_header.extend_from_slice(&length.to_be_bytes());
-    let at = evidence.windows(7).position(|window| window == original_header).unwrap();
+    let at = evidence.windows(MESSAGE_HEADER_LENGTH).position(|window| window == original_header).unwrap();
     let mut patched = evidence.clone();
-    patched[at..at + 7].copy_from_slice(&longer_header);
-    assert!(AnyMessage::decode(&patched, CHACHA).is_err());
+    patched[at..at + MESSAGE_HEADER_LENGTH].copy_from_slice(&longer_header);
+    // Within the enclosing message the borrowed byte is a tail of the first announcement, which
+    // its minor version does not allow (format 3.3).
+    assert_refused(&patched, CHACHA, Check::Malformed, "tail");
+    // A length beyond every byte left in the enclosing message.
+    let left = u32::try_from(evidence.len() - at - MESSAGE_HEADER_LENGTH).unwrap();
+    let mut beyond = evidence;
+    beyond[at + LENGTH_FIELD.start..at + LENGTH_FIELD.end].copy_from_slice(&(left + 1).to_be_bytes());
+    assert_refused(&beyond, CHACHA, Check::Length, "length");
+}
+
+#[test]
+fn the_cipher_suite_is_checked_before_the_length() {
+    let samples = Samples::new(CHACHA);
+    let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(samples.group_state(1)));
+    // Read in a suite whose signature is longer than the whole message: the cipher suite is
+    // named, not the length of the signature.
+    assert_refused(&bytes, ML_DSA_87, Check::CipherSuite, "cipher_suite");
+    let mut reader = Reader::new(&bytes);
+    assert_eq!(GroupState::read(&mut reader, ML_DSA_87).unwrap_err().check, Check::CipherSuite);
+    // Another cipher suite and a length one above the bytes delivered.
+    let mut both = bytes.clone();
+    both[FIRST_SUITE_FIELD].copy_from_slice(&UNREGISTERED_SUITE.to_be_bytes());
+    let length = u32::from_be_bytes(both[LENGTH_FIELD].try_into().unwrap());
+    both[LENGTH_FIELD].copy_from_slice(&(length + 1).to_be_bytes());
+    assert_refused(&both, CHACHA, Check::CipherSuite, "cipher_suite");
+    // A message cut inside its cipher suite is refused for its length.
+    assert_refused(&bytes[..=MESSAGE_HEADER_LENGTH], CHACHA, Check::Length, "length");
 }
 
 // Format 3.3, 3.5: the tail of a later minor version.
@@ -581,9 +615,11 @@ fn labels_and_contexts_at_their_bounds() {
         sender: samples.hash(),
         sender_session: samples.hash(),
         sender_boot_count: 1,
+        sender_encapsulation: samples.hash(),
         receiver: samples.hash(),
         receiver_session: samples.hash(),
         receiver_boot_count: 2,
+        receiver_encapsulation: samples.hash(),
     };
     let kdf = KdfLabel { length: 32, label: label::PACKET_KEY, context: KdfContext::Key(context) };
     let mut sink = VecSink::default();

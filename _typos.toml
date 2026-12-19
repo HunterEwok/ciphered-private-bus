@@ -15,6 +15,6 @@ COSE = "COSE"
 gost = "gost"
 
 [files]
-# Test vectors kept as their sources publish them (crates/cpb/testdata/sources/README.md): their
-# hexadecimal strings are not words.
-extend-exclude = ["crates/cpb/testdata/sources/*.json"]
+# Test vectors of the core, kept byte for byte as they are published: their hexadecimal strings
+# are not words.
+extend-exclude = ["crates/cpb/testdata/**/*.json"]

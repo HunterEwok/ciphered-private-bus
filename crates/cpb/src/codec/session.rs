@@ -85,7 +85,7 @@ impl SessionAnnouncement<'_> {
 impl<'a> Element<'a> for SessionAnnouncement<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::SessionAnnouncement, ANNOUNCEMENT)?
+        let frame = read_frame(reader, MessageKind::SessionAnnouncement, ANNOUNCEMENT, suite)?
             .signed(lengths.device_signature, ANNOUNCEMENT_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -185,7 +185,7 @@ impl AddressedSessionAnnouncement<'_> {
 impl<'a> Element<'a> for AddressedSessionAnnouncement<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::AddressedSessionAnnouncement, ADDRESSED)?
+        let frame = read_frame(reader, MessageKind::AddressedSessionAnnouncement, ADDRESSED, suite)?
             .signed(lengths.device_signature, ADDRESSED_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -337,7 +337,7 @@ pub struct CopiedKeyEvidence<'a> {
 
 impl<'a> Element<'a> for CopiedKeyEvidence<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::CopiedKeyEvidence, EVIDENCE)?;
+        let frame = read_frame(reader, MessageKind::CopiedKeyEvidence, EVIDENCE, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -403,7 +403,7 @@ pub(crate) fn check_own_line_and_absence(
 
 impl<'a> Element<'a> for HostLine<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::HostLine, HOST_LINE)?;
+        let frame = read_frame(reader, MessageKind::HostLine, HOST_LINE, suite)?;
         let mut fields = frame.fields();
         let message = Self {
             minor_version: frame.minor_version,
@@ -459,7 +459,7 @@ pub struct AnnouncementWithLine<'a> {
 
 impl<'a> Element<'a> for AnnouncementWithLine<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::AnnouncementWithLine, WITH_LINE)?;
+        let frame = read_frame(reader, MessageKind::AnnouncementWithLine, WITH_LINE, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -507,7 +507,7 @@ pub struct KeyNotInGroup<'a> {
 impl<'a> Element<'a> for KeyNotInGroup<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let hash = suite.lengths().hash;
-        let frame = read_frame(reader, MessageKind::KeyNotInGroup, NOT_IN_GROUP)?;
+        let frame = read_frame(reader, MessageKind::KeyNotInGroup, NOT_IN_GROUP, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -545,7 +545,7 @@ pub struct AnnouncementWithState<'a> {
 
 impl<'a> Element<'a> for AnnouncementWithState<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::AnnouncementWithState, WITH_STATE)?;
+        let frame = read_frame(reader, MessageKind::AnnouncementWithState, WITH_STATE, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,

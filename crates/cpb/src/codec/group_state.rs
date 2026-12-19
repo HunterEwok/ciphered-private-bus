@@ -107,7 +107,7 @@ impl GroupState<'_> {
 impl<'a> Element<'a> for GroupState<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::GroupState, GROUP_STATE)?
+        let frame = read_frame(reader, MessageKind::GroupState, GROUP_STATE, suite)?
             .signed(lengths.owner_signature, GROUP_STATE_SIGNATURE)?;
         let mut fields = frame.fields;
         let message = Self {
@@ -151,7 +151,7 @@ pub struct DisplayNames<'a> {
 
 impl<'a> Element<'a> for DisplayNames<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::DisplayNames, DISPLAY_NAMES)?;
+        let frame = read_frame(reader, MessageKind::DisplayNames, DISPLAY_NAMES, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -258,7 +258,7 @@ impl FullGroupState<'_> {
 
 impl<'a> Element<'a> for FullGroupState<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::FullGroupState, FULL_GROUP_STATE)?;
+        let frame = read_frame(reader, MessageKind::FullGroupState, FULL_GROUP_STATE, suite)?;
         let mut fields = frame.fields();
         let message = Self {
             minor_version: frame.minor_version,
@@ -343,7 +343,7 @@ impl OwnerKeyUpdate<'_> {
 impl<'a> Element<'a> for OwnerKeyUpdate<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::OwnerKeyUpdate, OWNER_KEY_UPDATE)?
+        let frame = read_frame(reader, MessageKind::OwnerKeyUpdate, OWNER_KEY_UPDATE, suite)?
             .signed(lengths.owner_signature, OWNER_KEY_UPDATE_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -418,7 +418,7 @@ impl GroupClosure<'_> {
 
 impl<'a> Element<'a> for GroupClosure<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::GroupClosure, GROUP_CLOSURE)?
+        let frame = read_frame(reader, MessageKind::GroupClosure, GROUP_CLOSURE, suite)?
             .signed(suite.lengths().owner_signature, GROUP_CLOSURE_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -535,7 +535,7 @@ impl GroupStateCertificate<'_> {
 
 impl<'a> Element<'a> for GroupStateCertificate<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::GroupStateCertificate, CERTIFICATE)?
+        let frame = read_frame(reader, MessageKind::GroupStateCertificate, CERTIFICATE, suite)?
             .signed(suite.lengths().device_signature, CERTIFICATE_SIGNATURE)?;
         let mut fields = frame.fields;
         let message = Self {

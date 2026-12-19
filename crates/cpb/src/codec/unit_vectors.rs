@@ -20,7 +20,7 @@ use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
 /// The released set of vectors this module reads.
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-6bdd12c/format");
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-3109c2f/format");
 
 /// The names of the cipher suites (format 16.3).
 fn suite_name(suite: CipherSuite) -> &'static str {
@@ -590,9 +590,11 @@ fn build(name: &str, value: &Value, suite: CipherSuite) -> Option<Vec<u8>> {
                 sender: bytes_of(&value["sender"]),
                 sender_session: bytes_of(&value["sender_session"]),
                 sender_boot_count: number(&value["sender_boot_count"]),
+                sender_encapsulation: bytes_of(&value["sender_encapsulation"]),
                 receiver: bytes_of(&value["receiver"]),
                 receiver_session: bytes_of(&value["receiver_session"]),
                 receiver_boot_count: number(&value["receiver_boot_count"]),
+                receiver_encapsulation: bytes_of(&value["receiver_encapsulation"]),
             }
             .write(&mut sink)
             .unwrap();

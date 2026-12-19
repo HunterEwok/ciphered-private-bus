@@ -15,7 +15,7 @@ use super::group_state::{
 };
 use super::kinds::MessageKind;
 use super::list::Element;
-use super::numbers::{OWN_MAJOR_VERSION, OWN_MINOR_VERSION};
+use super::numbers::{CODE_SECRET_LENGTH, OWN_MAJOR_VERSION, OWN_MINOR_VERSION};
 use super::packet::Packet;
 use super::reader::Reader;
 use super::session::{
@@ -84,20 +84,77 @@ pub(crate) struct Frame<'a> {
     pub(crate) content: &'a [u8],
 }
 
+/// Where the `cipher_suite` field of a message of `kind` starts, counted from the first byte after
+/// the header, for a kind that has one; every field before it has a length that does not depend
+/// on the cipher suite (format 7.1, 7.3, 8.1, 8.4, 8.5, 8.6).
+const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
+    match kind {
+        MessageKind::GroupState
+        | MessageKind::GroupClosure
+        | MessageKind::OwnerKeyUpdate
+        | MessageKind::GroupStateCertificate
+        | MessageKind::CopiedKeyEvidence
+        | MessageKind::BootstrapHostAnnouncement
+        | MessageKind::AdmissionRequest
+        | MessageKind::ShortCodeHostAnnouncement => Some(0),
+        MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice => Some(CODE_SECRET_LENGTH),
+        MessageKind::FullGroupState
+        | MessageKind::DisplayNames
+        | MessageKind::SessionAnnouncement
+        | MessageKind::AddressedSessionAnnouncement
+        | MessageKind::BootstrappingCodeFromDevice
+        | MessageKind::NewDeviceAnnouncement
+        | MessageKind::BootstrapDeviceAnnouncement
+        | MessageKind::Packet
+        | MessageKind::OwnerRequest
+        | MessageKind::HostResponse
+        | MessageKind::OwnerRequestAuthorization
+        | MessageKind::HostLine
+        | MessageKind::AnnouncementWithLine
+        | MessageKind::ShortCodeAnnouncement
+        | MessageKind::ShortCodeDeviceAnnouncement
+        | MessageKind::ShortCodeConfirmation
+        | MessageKind::KeyNotInGroup
+        | MessageKind::AnnouncementWithState
+        | MessageKind::ShortCodeDeviceConfirmation => None,
+    }
+}
+
+/// Checks the `cipher_suite` field of a message of `kind` that starts with `start`, before its
+/// length: Section 3.5 lists the cipher suite before the length, so a message that breaks both is
+/// discarded for its cipher suite. A field cut off by the end of the bytes is left to the length
+/// check.
+fn check_suite_before_length(start: &[u8], kind: MessageKind, suite: CipherSuite) -> Result<(), DecodeError> {
+    let Some(offset) = suite_field_offset(kind) else {
+        return Ok(());
+    };
+    let Some(field) = MESSAGE_HEADER_LENGTH.checked_add(offset).and_then(|from| start.get(from..)) else {
+        return Ok(());
+    };
+    let mut field = Reader::new(field);
+    if field.peek_rest().len() < SUITE_FIELD_LENGTH {
+        return Ok(());
+    }
+    read_suite(&mut field, suite).map(|_| ())
+}
+
 /// Reads a whole message of kind `expected` from `reader`, by its own header and length.
 ///
 /// A message whose length runs past the bytes of the reader breaks the length rule (format 3.5);
-/// a message of another known kind than its field may hold is malformed (format 2.2).
+/// a message of another known kind than its field may hold is malformed (format 2.2). The cipher
+/// suite of a message that names one is checked before its length, in the order of format 3.5.
 pub(crate) fn read_frame<'a>(
     reader: &mut Reader<'a>,
     expected: MessageKind,
     place: Place,
+    suite: CipherSuite,
 ) -> Result<Frame<'a>, DecodeError> {
     let start = reader.peek_rest();
     let header = read_message_header(start)?;
     if header.kind != expected {
         return Err(DecodeError::malformed(place));
     }
+    check_suite_before_length(start, header.kind, suite)?;
     let length = header.length.ok_or(DecodeError::malformed(place))?;
     let content_length = usize::try_from(length).map_err(|_| DecodeError::new(Check::Length, LENGTH_PLACE))?;
     let whole_length =
@@ -248,6 +305,9 @@ pub(crate) fn read_suite(reader: &mut Reader<'_>, suite: CipherSuite) -> Result<
     }
 }
 
+/// Length in bytes of a `CipherSuite` field (format 4.2: `uint16`).
+const SUITE_FIELD_LENGTH: usize = 2;
+
 /// Writes a `CipherSuite` field.
 pub(crate) fn write_suite<S: Sink + ?Sized>(sink: &mut S, suite: CipherSuite) -> Result<(), EncodeError> {
     put_u16(sink, suite.value(), SUITE_PLACE)
@@ -334,6 +394,8 @@ impl<'a> AnyMessage<'a> {
     /// The message breaks a rule of format 3.5; the error names the rule and the field.
     pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
         let header = read_message_header(bytes)?;
+        // The cipher suite comes before the length in the order of format 3.5.
+        check_suite_before_length(bytes, header.kind, suite)?;
         // The length is checked against the bytes delivered before any field is read, so that a
         // wrong length is named as such and not as the field it cuts (format 3.5, 12).
         if let Some(length) = header.length {

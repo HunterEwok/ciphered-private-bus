@@ -38,7 +38,7 @@ pub struct BootstrappingCode<'a> {
 
 impl<'a> Element<'a> for BootstrappingCode<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::BootstrappingCode, CODE)?;
+        let frame = read_frame(reader, MessageKind::BootstrappingCode, CODE, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -91,7 +91,7 @@ pub struct BootstrappingCodeNamedDevice<'a> {
 impl<'a> Element<'a> for BootstrappingCodeNamedDevice<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let hash = suite.lengths().hash;
-        let frame = read_frame(reader, MessageKind::BootstrappingCodeNamedDevice, CODE)?;
+        let frame = read_frame(reader, MessageKind::BootstrappingCodeNamedDevice, CODE, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -139,7 +139,7 @@ pub struct BootstrappingCodeFromDevice<'a> {
 
 impl<'a> Element<'a> for BootstrappingCodeFromDevice<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let frame = read_frame(reader, MessageKind::BootstrappingCodeFromDevice, CODE)?;
+        let frame = read_frame(reader, MessageKind::BootstrappingCodeFromDevice, CODE, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -238,7 +238,7 @@ impl NewDeviceAnnouncement<'_> {
 impl<'a> Element<'a> for NewDeviceAnnouncement<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::NewDeviceAnnouncement, NEW_DEVICE)?
+        let frame = read_frame(reader, MessageKind::NewDeviceAnnouncement, NEW_DEVICE, suite)?
             .signed(lengths.device_signature, NEW_DEVICE_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -340,7 +340,7 @@ impl BootstrapHostAnnouncement<'_> {
 impl<'a> Element<'a> for BootstrapHostAnnouncement<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::BootstrapHostAnnouncement, BOOTSTRAP_HOST)?
+        let frame = read_frame(reader, MessageKind::BootstrapHostAnnouncement, BOOTSTRAP_HOST, suite)?
             .signed(lengths.device_signature, BOOTSTRAP_HOST_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -444,7 +444,7 @@ impl BootstrapDeviceAnnouncement<'_> {
 impl<'a> Element<'a> for BootstrapDeviceAnnouncement<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::BootstrapDeviceAnnouncement, BOOTSTRAP_DEVICE)?
+        let frame = read_frame(reader, MessageKind::BootstrapDeviceAnnouncement, BOOTSTRAP_DEVICE, suite)?
             .signed(lengths.device_signature, BOOTSTRAP_DEVICE_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -532,7 +532,7 @@ impl AdmissionRequest<'_> {
 impl<'a> Element<'a> for AdmissionRequest<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::AdmissionRequest, ADMISSION)?
+        let frame = read_frame(reader, MessageKind::AdmissionRequest, ADMISSION, suite)?
             .signed(lengths.device_signature, ADMISSION_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -659,7 +659,7 @@ impl<'a> Element<'a> for ShortCodeAnnouncement<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
         let salt = short_code_length(lengths.short_code_salt)?;
-        let frame = read_frame(reader, MessageKind::ShortCodeAnnouncement, SHORT_ANNOUNCEMENT)?
+        let frame = read_frame(reader, MessageKind::ShortCodeAnnouncement, SHORT_ANNOUNCEMENT, suite)?
             .signed(lengths.device_signature, SHORT_ANNOUNCEMENT_SIGNATURE)?;
         let mut fields = frame.fields;
         let message = Self {
@@ -766,7 +766,7 @@ impl<'a> Element<'a> for ShortCodeHostAnnouncement<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
         let element = short_code_length(lengths.short_code_element)?;
-        let frame = read_frame(reader, MessageKind::ShortCodeHostAnnouncement, SHORT_HOST)?
+        let frame = read_frame(reader, MessageKind::ShortCodeHostAnnouncement, SHORT_HOST, suite)?
             .signed(lengths.device_signature, SHORT_HOST_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -879,7 +879,7 @@ impl<'a> Element<'a> for ShortCodeDeviceAnnouncement<'a> {
         let lengths = suite.lengths();
         let element = short_code_length(lengths.short_code_element)?;
         let confirmation = short_code_length(lengths.short_code_device_announcement_confirmation)?;
-        let frame = read_frame(reader, MessageKind::ShortCodeDeviceAnnouncement, SHORT_DEVICE)?
+        let frame = read_frame(reader, MessageKind::ShortCodeDeviceAnnouncement, SHORT_DEVICE, suite)?
             .signed(lengths.device_signature, SHORT_DEVICE_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {
@@ -926,7 +926,7 @@ impl<'a> Element<'a> for ShortCodeConfirmation<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
         let confirmation = short_code_length(lengths.short_code_host_confirmation)?;
-        let frame = read_frame(reader, MessageKind::ShortCodeConfirmation, SHORT_CONFIRMATION)?;
+        let frame = read_frame(reader, MessageKind::ShortCodeConfirmation, SHORT_CONFIRMATION, suite)?;
         let mut fields = frame.fields();
         Ok(Self {
             minor_version: frame.minor_version,
@@ -1024,7 +1024,7 @@ impl<'a> Element<'a> for ShortCodeDeviceConfirmation<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let lengths = suite.lengths();
         let confirmation = short_code_length(lengths.short_code_device_confirmation)?;
-        let frame = read_frame(reader, MessageKind::ShortCodeDeviceConfirmation, SHORT_DEVICE_CONFIRMATION)?
+        let frame = read_frame(reader, MessageKind::ShortCodeDeviceConfirmation, SHORT_DEVICE_CONFIRMATION, suite)?
             .signed(lengths.device_signature, SHORT_DEVICE_CONFIRMATION_SIGNATURE)?;
         let mut fields = frame.fields;
         Ok(Self {

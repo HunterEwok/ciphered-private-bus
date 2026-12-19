@@ -56,6 +56,8 @@ pub mod label {
     pub const GROUP_STATE_CERTIFICATE: &[u8] = b"CPB group state certificate";
     /// `RefHash` of a next owner key hash (format 10.4).
     pub const NEXT_OWNER_KEY: &[u8] = b"CPB next owner key";
+    /// `RefHash` of the `encapsulation` field that carried one side's secret (format 10.2, 10.4).
+    pub const ENCAPSULATION_REFERENCE: &[u8] = b"CPB encapsulation reference";
 }
 
 const LABEL: Place = Place::new("label", "label", "10.1");
@@ -169,9 +171,11 @@ const KEY_CONTEXT_EXCHANGE: Place = Place::new("KeyContext", "exchange", "10.2")
 const KEY_CONTEXT_SENDER: Place = Place::new("KeyContext", "sender", "10.2");
 const KEY_CONTEXT_SENDER_SESSION: Place = Place::new("KeyContext", "sender_session", "10.2");
 const KEY_CONTEXT_SENDER_BOOT: Place = Place::new("KeyContext", "sender_boot_count", "10.2");
+const KEY_CONTEXT_SENDER_ENCAPSULATION: Place = Place::new("KeyContext", "sender_encapsulation", "10.2");
 const KEY_CONTEXT_RECEIVER: Place = Place::new("KeyContext", "receiver", "10.2");
 const KEY_CONTEXT_RECEIVER_SESSION: Place = Place::new("KeyContext", "receiver_session", "10.2");
 const KEY_CONTEXT_RECEIVER_BOOT: Place = Place::new("KeyContext", "receiver_boot_count", "10.2");
+const KEY_CONTEXT_RECEIVER_ENCAPSULATION: Place = Place::new("KeyContext", "receiver_encapsulation", "10.2");
 
 /// `KeyContext` (format 10.2): everything that names one direction of an exchange.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -188,12 +192,18 @@ pub struct KeyContext<'a> {
     pub sender_session: &'a [u8],
     /// `sender_boot_count`.
     pub sender_boot_count: u32,
+    /// `sender_encapsulation`: reference to the encapsulation by which the sender passed its
+    /// secret to the receiver's session, Nh bytes.
+    pub sender_encapsulation: &'a [u8],
     /// `receiver`: key reference, Nh bytes.
     pub receiver: &'a [u8],
     /// `receiver_session`: session reference, Nh bytes.
     pub receiver_session: &'a [u8],
     /// `receiver_boot_count`.
     pub receiver_boot_count: u32,
+    /// `receiver_encapsulation`: reference to the encapsulation by which the receiver passed its
+    /// secret to the sender's session, Nh bytes.
+    pub receiver_encapsulation: &'a [u8],
 }
 
 impl KeyContext<'_> {
@@ -210,9 +220,11 @@ impl KeyContext<'_> {
         put_fixed(sink, self.sender, hash, KEY_CONTEXT_SENDER)?;
         put_fixed(sink, self.sender_session, hash, KEY_CONTEXT_SENDER_SESSION)?;
         put_u32(sink, self.sender_boot_count, KEY_CONTEXT_SENDER_BOOT)?;
+        put_fixed(sink, self.sender_encapsulation, hash, KEY_CONTEXT_SENDER_ENCAPSULATION)?;
         put_fixed(sink, self.receiver, hash, KEY_CONTEXT_RECEIVER)?;
         put_fixed(sink, self.receiver_session, hash, KEY_CONTEXT_RECEIVER_SESSION)?;
-        put_u32(sink, self.receiver_boot_count, KEY_CONTEXT_RECEIVER_BOOT)
+        put_u32(sink, self.receiver_boot_count, KEY_CONTEXT_RECEIVER_BOOT)?;
+        put_fixed(sink, self.receiver_encapsulation, hash, KEY_CONTEXT_RECEIVER_ENCAPSULATION)
     }
 }
 

@@ -312,6 +312,31 @@ mod tests {
     /// tag (format 9.5).
     const LARGEST_DATA_SEALED: usize = 1 + 4 + 4 + 4 + 1 + MAX_PAYLOAD_LENGTH + TAG;
 
+    /// A name that two implementations give to a type that is `Copy`, and one to any other: the
+    /// checks below stop the build of the tests if a counter becomes `Copy` (or `Clone`), the way
+    /// the crate `static_assertions` checks that a trait is not implemented.
+    trait AmbiguousIfCopy<Marker> {
+        fn named() {}
+    }
+    impl<T: ?Sized> AmbiguousIfCopy<()> for T {}
+    impl<T: Copy> AmbiguousIfCopy<u8> for T {}
+
+    /// As [`AmbiguousIfCopy`], for `Clone`.
+    trait AmbiguousIfClone<Marker> {
+        fn named() {}
+    }
+    impl<T: ?Sized> AmbiguousIfClone<()> for T {}
+    impl<T: Clone> AmbiguousIfClone<u8> for T {}
+
+    // A counter lives in one place, beside its key: no copy hands out its numbers or its
+    // allowance a second time.
+    const _: fn() = || {
+        <SealCounter as AmbiguousIfCopy<_>>::named();
+        <SealCounter as AmbiguousIfClone<_>>::named();
+        <FailedOpenCounter as AmbiguousIfCopy<_>>::named();
+        <FailedOpenCounter as AmbiguousIfClone<_>>::named();
+    };
+
     #[test]
     fn weights_are_those_of_the_text() {
         // Format 9.10: a data packet of the largest payload adds 68.

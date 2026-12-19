@@ -292,18 +292,25 @@ impl Core<'_> {
         }
         let message = AnyMessage::decode(bytes, held.suite)
             .map_err(|error| Discard::new(rule_of(&error), SECTION_READING, here!()))?;
-        // Nothing is taken from a device whose key the core keeps as copied, not even an earlier
-        // announcement, which gets nothing back (format 7.3).
-        let announcing = match &message {
-            AnyMessage::SessionAnnouncement(announcement) => Some(announcement.device),
-            AnyMessage::AddressedSessionAnnouncement(announcement) => Some(announcement.device),
-            AnyMessage::AnnouncementWithLine(message) => Some(message.announcement.device()),
+        let announced = match &message {
+            AnyMessage::SessionAnnouncement(announcement) => Some(Announcement::Session(*announcement)),
+            AnyMessage::AddressedSessionAnnouncement(announcement) => Some(Announcement::Addressed(*announcement)),
+            AnyMessage::AnnouncementWithLine(message) => Some(message.announcement),
             _ => None,
         };
-        if let Some(device) = announcing.and_then(KeyReference::new)
-            && self.is_copied(device)
+        if let Some(announcement) = &announced
+            && let Some(device) = KeyReference::new(announcement.device())
         {
-            return Err(Discard::new(Rule::CopiedKey, SECTION_SEND_BACK, here!()).of(device).into());
+            // An announcement under the own device key is evidence that it is copied, unless it
+            // is of the own session or an earlier one (format 7.3).
+            if self.device_reference() == Some(device) {
+                return Err(self.take_own_announcement(announcement, device));
+            }
+            // Nothing is taken from a device whose key the core keeps as copied, not even an
+            // earlier announcement, which gets nothing back (format 7.3).
+            if self.is_copied(device) {
+                return Err(Discard::new(Rule::CopiedKey, SECTION_SEND_BACK, here!()).of(device).into());
+            }
         }
         match message {
             AnyMessage::SessionAnnouncement(announcement) => {
@@ -482,8 +489,8 @@ impl Core<'_> {
         if !held.is_host() && !own_permits && !their_permits {
             return Err(discard(Rule::Permission, here!()));
         }
-        // 4. Keys the group state certificate held revokes (format 6.7); this version of the
-        // library keeps no evidence of copied keys yet (format 7.3).
+        // 4. Keys the group state certificate held revokes (format 6.7); copied keys were refused
+        // before (format 7.3).
         if self.certificate_marks(their_index).1 {
             return Err(discard(Rule::KeyRevoked, here!()));
         }
@@ -744,6 +751,10 @@ impl Core<'_> {
         let hosted_line;
         let key = match member_key {
             MemberKey::Given(key) => key,
+            MemberKey::Own => {
+                let length = self.device_key.map(|key| key.suite.lengths().device_key);
+                length.and_then(|length| areas.device_public.get(..length)).ok_or_else(|| internal(here!()))?
+            }
             MemberKey::HostLine => {
                 let bytes = self
                     .group_records
@@ -798,6 +809,8 @@ impl Core<'_> {
 /// The key that signs an announcement.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum MemberKey<'k> {
+    /// The own device key.
+    Own,
     /// The key of the host's line the core holds.
     HostLine,
     /// The key of the line that came with the announcement.

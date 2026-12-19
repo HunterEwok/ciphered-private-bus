@@ -22,7 +22,11 @@
 //! 2. Evidence from the host, in an evidence packet: the record of the key reference is written
 //!    at once, and the core then acts as above, without sending anything to the host.
 //! 3. Evidence about its own key: its record is written, and once it is stored the core stops
-//!    (format 9.8), also after a restart.
+//!    (format 9.8), also after a restart. An announcement under the own device key of the boot
+//!    count of the own session with another `session_key`, or of a higher boot count, is such
+//!    evidence together with the own announcement of that boot count; for a higher one the core
+//!    first raises its boot count to it and announces a session with it (format 7.3), and it
+//!    stops once that announcement is sent and the record is stored.
 //!
 //! A record that fails to be written frees its slot, and the evidence may come again.
 //!
@@ -41,13 +45,13 @@ use super::names::{RecordKind, Rule, StopReason};
 use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, MemberKey, Refusal};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal};
-use super::session::held_group;
+use super::session::{Announcing, held_group};
 use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::Destination;
 use crate::codec::{
-    AnnouncedSession, Announcement, AnyMessage, CipherSuite, CopiedKeyEvidence, Element, OWN_MINOR_VERSION, Place,
-    Sink, SliceWriter, label,
+    AnnouncedSession, Announcement, AnyMessage, CipherSuite, CopiedKeyEvidence, Element, MESSAGE_HEADER_LENGTH,
+    MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, Place, SessionAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::verify_signed;
@@ -115,6 +119,14 @@ enum CopiedState {
     },
     /// The record of the key reference of evidence from the host is being written.
     StoringReference,
+    /// Evidence about the own key waits for the own announcement of `boot_count`: the place of
+    /// the slot holds the first `written` bytes of its record, up to the announcement received.
+    AwaitingOwn {
+        /// The boot count of the two announcements.
+        boot_count: u32,
+        /// The bytes of the record written.
+        written: usize,
+    },
     /// The record of evidence about the own key, `length` bytes in the place of the slot, is
     /// being written.
     StoringOwn {
@@ -232,6 +244,155 @@ impl Core<'_> {
         }
     }
 
+    /// Takes `announcement`, which names the own device `own` (format 7.3): one of the own
+    /// session or an earlier one is discarded; one that verifies with the own device key and has
+    /// the boot count of the own session with another `session_key`, or a higher boot count, is
+    /// held as the first half of evidence about the own key, and a higher boot count raises the
+    /// own one to it with a new session. The announcement is not taken.
+    pub(super) fn take_own_announcement(&mut self, announcement: &Announcement<'_>, own: KeyReference) -> Refusal {
+        match self.hold_own_announcement(announcement, own) {
+            Ok(()) => Refusal::Discard(Discard::new(Rule::CopiedKey, SECTION_EVIDENCE, here!()).of(own)),
+            Err(refusal) => refusal,
+        }
+    }
+
+    /// The work of [`Self::take_own_announcement`].
+    fn hold_own_announcement(&mut self, announcement: &Announcement<'_>, own: KeyReference) -> Result<(), Refusal> {
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_EVIDENCE, location).of(own));
+        // A device keeps only the Group of the epoch it holds, over which the signature is checked
+        // (format 7.1).
+        if announcement.epoch() != held.epoch {
+            return Err(discard(Rule::Epoch, here!()));
+        }
+        if !self.announcement_verifies(announcement, MemberKey::Own)? {
+            return Err(discard(Rule::Signature, here!()));
+        }
+        let Some(session) = self.session else { return Err(discard(Rule::Session, here!())) };
+        let boot_count = announcement.boot_count();
+        let received = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
+        match boot_count.cmp(&session.boot_count) {
+            core::cmp::Ordering::Less => return Err(discard(Rule::Session, here!())),
+            // The own announcement come back.
+            core::cmp::Ordering::Equal if received == session.reference => {
+                return Err(discard(Rule::Session, here!()));
+            }
+            _ => {}
+        }
+        if self.copied_table.iter().any(|slot| slot.device == own && slot.state != CopiedState::Free) {
+            return Err(discard(Rule::CopiedKey, here!()));
+        }
+        let capacity = || Refusal::Discard(Discard::new(Rule::Capacity, SECTION_EVIDENCE, here!()).of(own));
+        let Some(slot) = self.free_copied_slot() else { return Err(capacity()) };
+        let Ok(written) = self.write_own_evidence_start(slot, announcement) else { return Err(capacity()) };
+        if boot_count > session.boot_count {
+            // The boot count is raised to that of the announcement, and a session announced with
+            // it (format 7.3).
+            let kept = self.boot_count;
+            self.boot_count = boot_count.checked_sub(1).ok_or_else(|| internal(here!()))?;
+            if let Err(failure) = self.begin_session() {
+                self.boot_count = kept;
+                return Err(failure.into());
+            }
+        }
+        let entry = self.copied_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
+        *entry = CopiedSlot { device: own, state: CopiedState::AwaitingOwn { boot_count, written } };
+        self.step(SECTION_EVIDENCE, here!());
+        Ok(())
+    }
+
+    /// Writes into the place of slot `slot` the record of evidence about the own key up to the
+    /// first announcement, `received`; the header of the evidence is written once its length is
+    /// known. Gives the bytes written.
+    fn write_own_evidence_start(&mut self, slot: usize, received: &Announcement<'_>) -> Result<usize, Failure> {
+        let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+        let kind = u16::try_from(RecordKind::CopiedKeyEvidence.value()).map_err(|_| internal(here!()))?;
+        let config = self.config;
+        let records = self.group_records;
+        let areas = &mut self.areas;
+        let group = held_group(areas.group, records.group, &config)?;
+        let device_key = areas.device_public.get(..suite.lengths().device_key).ok_or_else(|| internal(here!()))?;
+        let stride = areas.evidence_stride;
+        let place = stride
+            .checked_mul(slot)
+            .and_then(|start| areas.evidence.get_mut(start..start.checked_add(stride)?))
+            .ok_or_else(|| internal(here!()))?;
+        let mut writer = SliceWriter::new(place);
+        let header = [0; MESSAGE_HEADER_LENGTH];
+        let parts: [(&[u8], &'static str); 6] = [
+            (&kind.to_be_bytes(), "kind"),
+            (&EVIDENCE_FORM.to_be_bytes(), "form"),
+            (&suite.value().to_be_bytes(), "cipher_suite"),
+            (&header, "header"),
+            (&suite.value().to_be_bytes(), "evidence_cipher_suite"),
+            (device_key, "device_key"),
+        ];
+        for (bytes, field) in parts {
+            writer.put(bytes, place_of(field)).map_err(|_| internal(here!()))?;
+        }
+        group.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+        received.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+        Ok(writer.written())
+    }
+
+    /// Completes the record of evidence about the own key in slot `slot`, whose first `written`
+    /// bytes are written, with the own announcement made: the Group held, the announcement and
+    /// the header of the evidence. Gives the length of the record.
+    fn finish_own_evidence(&mut self, slot: usize, written: usize) -> Result<usize, Failure> {
+        let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+        let lengths = suite.lengths();
+        let session = self.session.ok_or_else(|| internal(here!()))?;
+        let own = self.device_reference().ok_or_else(|| internal(here!()))?;
+        let config = self.config;
+        let records = self.group_records;
+        let areas = &mut self.areas;
+        let group = held_group(areas.group, records.group, &config)?;
+        let announcement = SessionAnnouncement {
+            minor_version: OWN_MINOR_VERSION,
+            epoch: group.epoch,
+            device: own.as_bytes(),
+            session_key: areas.session_public.get(..lengths.session_key).ok_or_else(|| internal(here!()))?,
+            boot_count: session.boot_count,
+            tail: &[],
+            device_signature: areas
+                .session_signature
+                .get(..lengths.device_signature)
+                .ok_or_else(|| internal(here!()))?,
+        };
+        let stride = areas.evidence_stride;
+        let place = stride
+            .checked_mul(slot)
+            .and_then(|start| areas.evidence.get_mut(start..start.checked_add(stride)?))
+            .ok_or_else(|| internal(here!()))?;
+        let (front, rest) = place.split_at_mut_checked(written).ok_or_else(|| internal(here!()))?;
+        let mut writer = SliceWriter::new(rest);
+        group.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+        announcement.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+        let total = written.checked_add(writer.written()).ok_or_else(|| internal(here!()))?;
+        // The length of the evidence counts the bytes after its `length` field (format 3.1).
+        let after_length = total.checked_sub(FIXED_FIELDS.saturating_add(MESSAGE_HEADER_LENGTH));
+        let length = after_length.and_then(|length| u32::try_from(length).ok()).ok_or_else(|| internal(here!()))?;
+        let header = front
+            .get_mut(FIXED_FIELDS..FIXED_FIELDS.saturating_add(MESSAGE_HEADER_LENGTH))
+            .ok_or_else(|| internal(here!()))?;
+        let mut header_writer = SliceWriter::new(header);
+        let fields: [(&[u8], &'static str); 4] = [
+            (&[OWN_MAJOR_VERSION], "major_version"),
+            (&[OWN_MINOR_VERSION], "minor_version"),
+            (&[MessageKind::CopiedKeyEvidence.value()], "kind"),
+            (&length.to_be_bytes(), "length"),
+        ];
+        for (bytes, field) in fields {
+            header_writer.put(bytes, place_of(field)).map_err(|_| internal(here!()))?;
+        }
+        // The record is read back as a message before it is kept.
+        let message = place.get(FIXED_FIELDS..total).ok_or_else(|| internal(here!()))?;
+        match AnyMessage::decode(message, suite) {
+            Ok(AnyMessage::CopiedKeyEvidence(_)) => Ok(total),
+            _ => Err(internal(here!())),
+        }
+    }
+
     /// Writes the evidence of [`Self::evidence_from_sessions`] into a free slot and keeps it.
     fn make_evidence(
         &mut self,
@@ -269,6 +430,7 @@ impl Core<'_> {
         let hosted;
         let device_key = match member_key {
             MemberKey::Given(key) => key,
+            MemberKey::Own => return Err(internal(here!()).into()),
             MemberKey::HostLine => {
                 let bytes = records.host_line.and_then(|length| areas.host_line.get(..length));
                 let bytes = bytes.ok_or_else(|| internal(here!()))?;
@@ -434,10 +596,20 @@ impl Core<'_> {
         for slot in 0..self.copied_table.len() {
             let Some(entry) = self.copied_table.get(slot).copied() else { continue };
             match entry.state {
+                // The own announcement that completes the evidence is sent whole before the core
+                // stops.
                 CopiedState::Own
-                    if self.events.has_room(self.event_table) && !matches!(self.phase, super::Phase::Stopped(_)) =>
+                    if self.events.has_room(self.event_table)
+                        && !matches!(self.phase, super::Phase::Stopped(_))
+                        && self.transmit.is_none()
+                        && !self
+                            .session
+                            .is_some_and(|session| session.announcing == Announcing::Made { queued: true }) =>
                 {
                     return self.stop(StopReason::OwnKeyCopied);
+                }
+                CopiedState::AwaitingOwn { boot_count, written } => {
+                    self.complete_own_evidence(slot, boot_count, written)?;
                 }
                 CopiedState::Acting { length, to_host } if self.events.has_room(self.event_table) => {
                     self.report(Event::CopiedKeyEvidence { device: entry.device })?;
@@ -457,6 +629,28 @@ impl Core<'_> {
                 _ => {}
             }
         }
+        Ok(())
+    }
+
+    /// Completes the evidence about the own key in slot `slot` once the own announcement of
+    /// `boot_count` is made, and queues its record; the evidence goes if the own session of that
+    /// boot count has ended without one.
+    fn complete_own_evidence(&mut self, slot: usize, boot_count: u32, written: usize) -> Result<(), Failure> {
+        let Some(session) = self.session.filter(|session| session.boot_count == boot_count) else {
+            if let Some(entry) = self.copied_table.get_mut(slot) {
+                *entry = CopiedSlot::default();
+            }
+            return Ok(());
+        };
+        if !matches!(session.announcing, Announcing::Made { .. }) || !self.store.has_room(self.store_table, 1) {
+            return Ok(());
+        }
+        let length = self.finish_own_evidence(slot, written)?;
+        self.queue_record(StoreContent::CopiedEvidence { slot })?;
+        if let Some(entry) = self.copied_table.get_mut(slot) {
+            entry.state = CopiedState::StoringOwn { length };
+        }
+        self.step(SECTION_EVIDENCE, here!());
         Ok(())
     }
 

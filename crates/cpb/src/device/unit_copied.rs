@@ -106,11 +106,16 @@ fn second_session(node: &Node<'_>, group: &TestGroup, earlier: &[u8]) -> Vec<u8>
     let mut session_key = session.session_key.to_vec();
     *session_key.last_mut().unwrap() ^= FLIPPED_BIT;
     let later = signed_again(node, group, &SessionAnnouncement { session_key: &session_key, ..session });
-    // In the message of the earlier one, with the line of the device.
+    with_line_of(earlier, &later)
+}
+
+/// The announcement `announcement` in the `AnnouncementWithLine` of `earlier`, with the line of the
+/// device.
+fn with_line_of(earlier: &[u8], announcement: &[u8]) -> Vec<u8> {
     let AnyMessage::AnnouncementWithLine(with_line) = AnyMessage::decode(earlier, first_suite()).unwrap() else {
         panic!("not an announcement with a line")
     };
-    let message = AnnouncementWithLine { announcement: Announcement::Session(session_in(&later)), ..with_line };
+    let message = AnnouncementWithLine { announcement: Announcement::Session(session_in(announcement)), ..with_line };
     let mut bytes = Bytes::default();
     message.write(first_suite(), &mut bytes).unwrap();
     bytes.0
@@ -472,4 +477,118 @@ fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() 
         let (_, refused) = restarted_with(&mut memory, &group, &records);
         assert_eq!(refused.unwrap_err(), Status::InvalidRecord);
     }
+}
+
+/// The announcement of `earlier` with `boot_count`, signed again by the device of `node`.
+fn with_boot_count(node: &Node<'_>, group: &TestGroup, earlier: &[u8], boot_count: u32) -> Vec<u8> {
+    let later = signed_again(node, group, &SessionAnnouncement { boot_count, ..session_in(earlier) });
+    with_line_of(earlier, &later)
+}
+
+#[test]
+fn an_announcement_of_its_own_session_under_another_key_stops_the_device() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    // The own announcement come back, and one not signed with the own key, are no evidence.
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &own), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Session);
+    let copy = second_session(&nodes[SECOND], &group, &own);
+    let mut forged = session_in(&copy);
+    let mut signature = forged.device_signature.to_vec();
+    *signature.last_mut().unwrap() ^= FLIPPED_BIT;
+    forged.device_signature = &signature;
+    let mut forged_bytes = Bytes::default();
+    forged.write(first_suite(), &mut forged_bytes).unwrap();
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &forged_bytes.0), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Signature);
+    assert!(poll_record(&mut nodes[SECOND].core).is_none());
+    // Another session under the own boot count: the two are the evidence.
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    let record = poll_record(&mut nodes[SECOND].core).unwrap();
+    assert_evidence_record(&record, FIRST_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
+    assert_eq!(nodes[SECOND].core.state().role, Role::Member, "nothing is acted on before it is stored");
+    written(&mut nodes[SECOND], &record);
+    let state = nodes[SECOND].core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+}
+
+#[test]
+fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_then_stops_the_device() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let own_boot_count = session_in(&own).boot_count;
+    let higher = own_boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+    let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    // The boot count is raised to that of the copy, and a session announced with it.
+    let boot = poll_record(&mut nodes[SECOND].core).unwrap();
+    assert_eq!(boot.kind, RecordKind::BootCountAndSeed);
+    assert_eq!(nodes[SECOND].core.state().boot_count, higher);
+    written(&mut nodes[SECOND], &boot);
+    let record = poll_record(&mut nodes[SECOND].core).unwrap();
+    written(&mut nodes[SECOND], &record);
+    assert_eq!(nodes[SECOND].core.state().role, Role::Member, "the announcement goes first");
+    let announced = poll_message(&mut nodes[SECOND].core).unwrap();
+    assert_eq!(announced.destination, Destination::AllDevices);
+    assert_eq!(session_in(&announced.bytes).boot_count, higher);
+    assert_evidence_record(&record, FIRST_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &announced.bytes));
+    nodes[SECOND].take_events();
+    let state = nodes[SECOND].core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+    // Another device holds the copy: the announcement of the same boot count is evidence there.
+    give_to(&mut nodes, FIRST, SECOND, &copy).unwrap();
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &announced.bytes), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CopiedKey);
+}
+
+#[test]
+fn an_earlier_announcement_of_its_own_is_no_evidence() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, _, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &own), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Session);
+    assert!(poll_record(&mut nodes[SECOND].core).is_none());
+    assert_eq!(nodes[SECOND].core.state().role, Role::Member);
+}
+
+#[test]
+fn an_announcement_under_the_own_key_of_another_epoch_is_no_evidence() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let copy_bytes = second_session(&nodes[SECOND], &group, &own);
+    let copy = session_in(&copy_bytes);
+    let other_epoch = SessionAnnouncement { epoch: copy.epoch.checked_add(1).unwrap(), ..copy };
+    let other_epoch = with_line_of(&own, &signed_again(&nodes[SECOND], &group, &other_epoch));
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &other_epoch), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Epoch);
+    assert!(poll_record(&mut nodes[SECOND].core).is_none());
+}
+
+#[test]
+fn evidence_about_the_own_key_goes_when_its_session_ends_unannounced() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let higher = session_in(&own).boot_count.checked_add(1).unwrap();
+    let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
+    // The session of the raised boot count ends before it is announced.
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
+    let _ = core::iter::from_fn(|| poll_message(&mut nodes[SECOND].core)).count();
+    assert!(poll_record(&mut nodes[SECOND].core).is_none(), "no evidence is written");
+    // A later copy is held again.
+    let latest = higher.checked_add(TEST_COPIED_KEYS).unwrap();
+    let again = with_boot_count(&nodes[SECOND], &group, &own, latest);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &again), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    assert_eq!(nodes[SECOND].core.state().boot_count, latest);
 }

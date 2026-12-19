@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Runs of the bus model about transfers, played on the core in an order the test chooses: two
+//! transfers open at once, packets delivered out of order, a transfer that ends below its declared
+//! length, a permission one way only, a suspension that stops only what the member sends, a receiver
+//! that restarts during a transfer and a forgotten transfer number taken again after a restart.
+//! `tests/model.toml` names the runs each test plays; the oracle checks the model's properties after
+//! every step.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::group::{
+    Member, begin_member_sessions, event_kinds, group_with_members, settle_network, state_of, step, step_ok,
+};
+use cpb_conformance::observe::required;
+use cpb_conformance::runs::{
+    FIRST_DATA_PACKET, RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, send_run_packet, take_sent_by,
+    transfer_goes_through, transfers_taken,
+};
+use cpb_conformance::{Failure, check};
+use cpb_simulator::{Participant, Start, World};
+use cpb_sys::{cpb_draft_kind, cpb_status};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x5452_414e_5346_4552;
+/// Two group members: the sender and the receiver, neither of them the host.
+const TWO_MEMBERS: usize = 2;
+/// One group member.
+const ONE_MEMBER: usize = 1;
+/// The declared length of a transfer that ends below it.
+const LONGER_TRANSFER_LENGTH: u32 = 3;
+/// The data packet that a transfer of `RUN_TRANSFER_LENGTH` ends with.
+const LAST_DATA_PACKET: u32 = RUN_TRANSFER_LENGTH;
+/// One transfer: the receivers of a permission set in a group state.
+const ONE_RECEIVER: u16 = 1;
+
+/// The two group members of a run: the sender, then the receiver.
+fn sender_and_receiver(group: &cpb_conformance::group::Group) -> Result<(Member, Member), Failure> {
+    Ok((member_at(group, 0)?, member_at(group, 1)?))
+}
+
+/// `device` loses power and starts again, in a new session; the network settles.
+fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    world.lose_power(device)?;
+    let call = world.start_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    settle_network(world, test)
+}
+
+/// A group member takes two transfers of another group member open at the same time (run 51); the
+/// data packets of the first it takes in the order the network gives them, the higher numbered first
+/// (run 53); the second, declared three packets long, ends with its second packet, marked last,
+/// after a first one without the mark (run 25). A packet numbered above the declared length, or
+/// after the packet marked last, the sender refuses with `CPB_STATUS_TRANSFER_LIMIT` (impossible
+/// run 19).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, TWO_MEMBERS)?;
+    begin_member_sessions(&mut world, TEST, &group)?;
+    let (sender, receiver) = sender_and_receiver(&group)?;
+    let mark = world.mark();
+    let (first_opened, first) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+    let (second_opened, second) = open_run_transfer(&mut world, &sender, &receiver, LONGER_TRANSFER_LENGTH)?;
+    settle_network(&mut world, TEST)?;
+    let (opened, _) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    step(
+        &world,
+        TEST,
+        "models/bus/bus_traces.pyv.part, run 51",
+        "a group member opens two transfers to another (CPB_STATUS_OK each), and the receiver takes both setup \
+         packets: two transfers open at once",
+        &format!("open {first_opened:?} and {second_opened:?}; the receiver took transfers {opened:?}"),
+        first_opened == cpb_status::CPB_STATUS_OK
+            && second_opened == cpb_status::CPB_STATUS_OK
+            && opened.contains(&first)
+            && opened.contains(&second),
+    )?;
+    let mark = world.mark();
+    let early = send_run_packet(&mut world, &sender, &receiver, first, FIRST_DATA_PACKET, false)?;
+    let late = send_run_packet(&mut world, &sender, &receiver, first, LAST_DATA_PACKET, true)?;
+    let mut sent = take_sent_by(&mut world, sender.device);
+    sent.reverse();
+    for envelope in sent {
+        world.deliver_to(&envelope, Participant::Device(receiver.device))?;
+    }
+    settle_network(&mut world, TEST)?;
+    let (_, packets) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    let in_order: Vec<u64> =
+        packets.iter().filter(|(transfer, _)| *transfer == first).map(|(_, packet)| *packet).collect();
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "models/bus/bus_traces.pyv.part, run 53; format 9.5",
+            "the receiver accepts the data packets of a transfer in the order the network gives them: packet 2, then \
+             packet 1",
+        ),
+        &format!("sent {early:?} and {late:?}; accepted in order {in_order:?}"),
+        in_order == [u64::from(LAST_DATA_PACKET), u64::from(FIRST_DATA_PACKET)],
+    )?;
+    let mark = world.mark();
+    let unmarked = send_run_packet(&mut world, &sender, &receiver, second, FIRST_DATA_PACKET, false)?;
+    settle_network(&mut world, TEST)?;
+    let marked = send_run_packet(&mut world, &sender, &receiver, second, LAST_DATA_PACKET, true)?;
+    settle_network(&mut world, TEST)?;
+    let (_, packets) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    let taken: Vec<u64> =
+        packets.iter().filter(|(transfer, _)| *transfer == second).map(|(_, packet)| *packet).collect();
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "models/bus/bus_traces.pyv.part, run 25; format 9.5",
+            "a transfer declared three packets long ends with its second packet marked last: the receiver accepts \
+             packet 1 without the mark, then packet 2 with it",
+        ),
+        &format!("sent {unmarked:?} and {marked:?}; accepted {taken:?}"),
+        taken == [u64::from(FIRST_DATA_PACKET), u64::from(LAST_DATA_PACKET)],
+    )?;
+    let after_last = send_run_packet(&mut world, &sender, &receiver, second, LONGER_TRANSFER_LENGTH, false)?;
+    let (third_opened, third) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+    let beyond = send_run_packet(&mut world, &sender, &receiver, third, LONGER_TRANSFER_LENGTH, true)?;
+    let limit = cpb_status::CPB_STATUS_TRANSFER_LIMIT;
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run 19; api.md 4.4",
+            "the sender refuses a data packet after the one marked last, and one numbered above the declared length: \
+             CPB_STATUS_TRANSFER_LIMIT",
+        ),
+        &format!("after the last {after_last:?}; open {third_opened:?}; beyond the length {beyond:?}"),
+        after_last == limit && third_opened == cpb_status::CPB_STATUS_OK && beyond == limit,
+    )
+}
+
+/// The group owner allows the host to send to a group member but not the member to the host: the
+/// host's transfer is accepted (run 67), and the member's `cpb_core_open_transfer` to the host
+/// returns `CPB_STATUS_NOT_PERMITTED`.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_permission_one_way_lets_only_the_host_send() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_lets_only_the_host_send";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
+    let member = member_at(&group, 0)?;
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(&world, TEST, "api.md 8", call)?;
+    let call = world.draft_set_permissions(group.tool, member.line, group.host.line, ONE_RECEIVER, false)?;
+    step_ok(&world, TEST, "api.md 8, format 6.3", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
+    settle_network(&mut world, TEST)?;
+    let ready = state_of(&mut world, member.device)?.ready;
+    step(
+        &world,
+        TEST,
+        "format 6.1, 9.6",
+        "the group member takes the next group state and its certificate: ready",
+        &format!("ready {ready}"),
+        ready,
+    )?;
+    transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 67", &group.host, &member)?;
+    let (refused, _) = open_run_transfer(&mut world, &member, &group.host, RUN_TRANSFER_LENGTH)?;
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "format 6.3; api.md 4.4",
+            "a group member that the group state does not allow to send to the host opens no transfer to it: \
+             CPB_STATUS_NOT_PERMITTED",
+        ),
+        &format!("{refused:?}"),
+        refused == cpb_status::CPB_STATUS_NOT_PERMITTED,
+    )
+}
+
+/// A group member opens a transfer to the host; the host suspends it. The member sends no data in the
+/// transfer it opened before (impossible run 10: `CPB_STATUS_SUSPENDED`), and still accepts the
+/// setup packet of a transfer of the host (run 52: a suspension stops only what the member sends).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_suspended_member_sends_nothing_and_still_takes_the_host_transfer() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_transfers.rs::a_suspended_member_sends_nothing_and_still_takes_the_host_transfer";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
+    let member = member_at(&group, 0)?;
+    let (opened, transfer) = open_run_transfer(&mut world, &member, &group.host, RUN_TRANSFER_LENGTH)?;
+    settle_network(&mut world, TEST)?;
+    let call = world.suspend_member(group.host.device, &member.reference)?;
+    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    settle_network(&mut world, TEST)?;
+    let mark = world.mark();
+    let held_back = send_run_packet(&mut world, &member, &group.host, transfer, FIRST_DATA_PACKET, false)?;
+    settle_network(&mut world, TEST)?;
+    let (_, packets) = transfers_taken(&world, group.host.device, mark, &member.reference);
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run 10; format 6.7",
+            "a suspended group member sends no data in a transfer it opened before the suspension: \
+             CPB_STATUS_SUSPENDED, and the host accepts no packet of it",
+        ),
+        &format!("open {opened:?}; send_data {held_back:?}; the host accepted {packets:?}"),
+        opened == cpb_status::CPB_STATUS_OK && held_back == cpb_status::CPB_STATUS_SUSPENDED && packets.is_empty(),
+    )?;
+    let mark = world.mark();
+    let (host_opened, _) = open_run_transfer(&mut world, &group.host, &member, RUN_TRANSFER_LENGTH)?;
+    settle_network(&mut world, TEST)?;
+    let (taken, _) = transfers_taken(&world, member.device, mark, &group.host.reference);
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "models/bus/bus_traces.pyv.part, run 52; format 6.7",
+            "a suspended group member still accepts the setup packet of a transfer of the host: \
+             CPB_EVENT_TRANSFER_OPENED",
+        ),
+        &format!(
+            "open {host_opened:?}; the member took transfers {taken:?}; events: {}",
+            event_kinds(&world, Participant::Device(member.device), mark)
+        ),
+        host_opened == cpb_status::CPB_STATUS_OK && !taken.is_empty(),
+    )
+}
+
+/// A group member opens a transfer to another; the receiver restarts, and the sender takes the
+/// announcement of its new session. The sender sends nothing more in the transfer it opened to the
+/// older session (impossible run 27) and opens its next transfer to the new one (impossible run 28),
+/// which the receiver accepts (run 28).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_sender_sends_only_to_the_newest_session_of_its_receiver() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, TWO_MEMBERS)?;
+    begin_member_sessions(&mut world, TEST, &group)?;
+    let (sender, receiver) = sender_and_receiver(&group)?;
+    let (opened, transfer) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+    settle_network(&mut world, TEST)?;
+    restart(&mut world, TEST, receiver.device)?;
+    let mark = world.mark();
+    let old = send_run_packet(&mut world, &sender, &receiver, transfer, FIRST_DATA_PACKET, false)?;
+    settle_network(&mut world, TEST)?;
+    let (_, packets) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run 27; format 7.1, 9.5",
+            "once the sender holds the receiver's new session, it sends nothing in the transfer it opened to the \
+             older one: cpb_core_send_data does not return CPB_STATUS_OK, and the receiver accepts nothing",
+        ),
+        &format!("open {opened:?}; send_data in the old transfer {old:?}; the receiver accepted {packets:?}"),
+        opened == cpb_status::CPB_STATUS_OK && old != cpb_status::CPB_STATUS_OK && packets.is_empty(),
+    )?;
+    transfer_goes_through(
+        &mut world,
+        TEST,
+        "models/bus/bus_traces.pyv.part, run 28; bus_impossible.pyv.part, run 28",
+        &sender,
+        &receiver,
+    )
+}
+
+/// A receiver forgets the transfers of a sender up to the one it took. After the sender restarts,
+/// the receiver takes the announcement of its new session and a transfer of it whatever its number
+/// (run 18); after both restart, the same (run 20).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_forgotten_transfer_number_is_taken_again_after_a_restart() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/schedule_transfers.rs::a_forgotten_transfer_number_is_taken_again_after_a_restart";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, TWO_MEMBERS)?;
+    begin_member_sessions(&mut world, TEST, &group)?;
+    let (sender, receiver) = sender_and_receiver(&group)?;
+    let runs: [(&str, &[usize]); 2] = [
+        ("models/bus/bus_traces.pyv.part, run 18", &[sender.device]),
+        ("models/bus/bus_traces.pyv.part, run 20", &[receiver.device, sender.device]),
+    ];
+    for (section, restarted) in runs {
+        let mark = world.mark();
+        let (opened, transfer) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+        settle_network(&mut world, TEST)?;
+        let (taken, _) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+        step(
+            &world,
+            TEST,
+            "format 9.5",
+            "the receiver takes the setup packet of the sender's transfer",
+            &format!("open {opened:?}, transfer {transfer}; taken {taken:?}"),
+            taken.contains(&transfer),
+        )?;
+        let call = world.forget_transfers(receiver.device, &sender.reference, transfer)?;
+        step_ok(&world, TEST, "api.md 6", call)?;
+        for device in restarted {
+            restart(&mut world, TEST, *device)?;
+        }
+        let mark = world.mark();
+        let (again, number) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+        settle_network(&mut world, TEST)?;
+        let (taken, _) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                section,
+                "after the restart the receiver takes the sender's next transfer, whatever its number",
+            ),
+            &format!("forgot up to {transfer}; open {again:?}, transfer {number}; taken {taken:?}"),
+            again == cpb_status::CPB_STATUS_OK && taken.contains(&number),
+        )?;
+    }
+    Ok(())
+}

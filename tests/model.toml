@@ -392,11 +392,11 @@ tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permissi
 
 [[property]]
 name = "one_length"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+oracle = true
 
 [[property]]
 name = "send_length"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+oracle = true
 
 [[property]]
 name = "end_is_last"
@@ -536,7 +536,7 @@ tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyon
 file = "bus_traces.pyv.part"
 number = 18
 says = "the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new session and accepts a transfer of it under a number not above the forgotten one"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_forgotten_transfer_number_is_taken_again_after_a_restart"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -548,7 +548,7 @@ tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyon
 file = "bus_traces.pyv.part"
 number = 20
 says = "the receiver forgets a transfer and restarts; the sender restarts too; its transfer not above the forgotten number is accepted"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_forgotten_transfer_number_is_taken_again_after_a_restart"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -560,7 +560,7 @@ tests = ["tests/conformance/tests/captured_model.rs::a_forgotten_transfer_number
 file = "bus_traces.pyv.part"
 number = 22
 says = "a member forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten one"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::a_forgotten_transfer_number_is_taken_again_in_a_new_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -578,7 +578,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data
 file = "bus_traces.pyv.part"
 number = 25
 says = "a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -596,7 +596,7 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_traces.pyv.part"
 number = 28
 says = "a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts, the sender takes the announcement of the new session and opens a transfer to that one, which is accepted"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -734,19 +734,19 @@ tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_a
 file = "bus_traces.pyv.part"
 number = 51
 says = "a member holds two transfers of another member open at the same time; neither is the host"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 52
 says = "a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a suspension stops only what the member sends"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_suspended_member_sends_nothing_and_still_takes_the_host_transfer"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 53
 says = "data packets of a transfer are accepted out of order: the one numbered higher first"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -830,7 +830,7 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_traces.pyv.part"
 number = 67
 says = "the permission is one way: the host opens a transfer to a member that may not send to the host"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_lets_only_the_host_send"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1018,7 +1018,8 @@ refused_by = "cpb_core_open_transfer of a suspended group member returns CPB_STA
 file = "bus_impossible.pyv.part"
 number = 10
 says = "a member that holds a group state certificate that suspends it sends data in a transfer it opened before"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_suspended_member_sends_nothing_and_still_takes_the_host_transfer"]
+refused_by = "a suspended group member sends no data, also in a transfer it opened before: CPB_STATUS_SUSPENDED (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1080,7 +1081,8 @@ refused_by = "once it holds the newer session of the sender, the receiver discar
 file = "bus_impossible.pyv.part"
 number = 19
 says = "an uncaptured sender sends a packet numbered above the last packet of its transfer"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
+refused_by = "the sender refuses a data packet numbered above the declared length or after the one marked last: CPB_STATUS_TRANSFER_LIMIT (api.md 4.4, format 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1132,13 +1134,15 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_impossible.pyv.part"
 number = 27
 says = "a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the older session"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
+refused_by = "once the sender holds the receiver's new session, the transfer it opened to the older one ends and it sends nothing more in it (format 7.1, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 28
 says = "a sender holds a session of a receiver and opens a transfer to an older session of that receiver"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
+refused_by = "a transfer is opened to the session of the receiver the sender holds, the newest it took; the interface names no other (format 7.5, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"

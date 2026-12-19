@@ -35,6 +35,9 @@ const OPENED_LIMIT: usize = 1;
 /// In the numbers of `CPB_EVENT_PACKET_ACCEPTED`: the packet number, then the end-of-transfer flag.
 const ACCEPTED_NUMBER: usize = 0;
 const ACCEPTED_END: usize = 1;
+/// The number of the setup packet of a transfer: its data packets are numbered from the next one
+/// (format 9.5).
+const SETUP_PACKET_NUMBER: u64 = 0;
 
 /// An incoming transfer a device accepted the setup packet of, in its current session.
 #[derive(Clone, Debug, Default)]
@@ -484,16 +487,7 @@ fn incoming(
     refused_sender(view, device, peer, what, broken);
     let key = (peer.to_vec(), session, transfer);
     if opened {
-        if view.incoming.contains_key(&key) {
-            broken.push(Broken {
-                property: "at_most_once",
-                expected: "a device accepts each packet at most once",
-                observed: format!("device {device} accepted the setup packet of transfer {transfer} twice in one session of the sender"),
-            });
-        }
-        let length = numbers.get(OPENED_LENGTH).copied().unwrap_or_default();
-        let limit = numbers.get(OPENED_LIMIT).copied().unwrap_or_default();
-        view.incoming.insert(key, Incoming { length, limit, ..Incoming::default() });
+        setup_accepted(view, device, key, numbers, broken);
         return;
     }
     let Some(transfer_view) = view.incoming.get_mut(&key) else {
@@ -508,6 +502,16 @@ fn incoming(
     };
     let number = numbers.get(ACCEPTED_NUMBER).copied().unwrap_or_default();
     let end = numbers.get(ACCEPTED_END).copied().unwrap_or_default() != 0;
+    if number == SETUP_PACKET_NUMBER || number > transfer_view.length {
+        broken.push(Broken {
+            property: "send_length",
+            expected: "data is sent only in a transfer that was opened, numbered from 1 up to the length it declared",
+            observed: format!(
+                "device {device} accepted packet {number} of transfer {transfer}, declared {} packets long",
+                transfer_view.length
+            ),
+        });
+    }
     if !transfer_view.packets.insert(number) {
         broken.push(Broken {
             property: "at_most_once",
@@ -550,6 +554,33 @@ fn incoming(
             });
         }
     }
+}
+
+/// The checks of a setup packet a device accepted, and the transfer it opens in its view.
+fn setup_accepted(view: &mut View, device: usize, key: (Vec<u8>, u32, u32), numbers: &[u64], broken: &mut Vec<Broken>) {
+    let transfer = key.2;
+    let length = numbers.get(OPENED_LENGTH).copied().unwrap_or_default();
+    if let Some(earlier) = view.incoming.get(&key) {
+        broken.push(Broken {
+            property: "at_most_once",
+            expected: "a device accepts each packet at most once",
+            observed: format!(
+                "device {device} accepted the setup packet of transfer {transfer} twice in one session of the sender"
+            ),
+        });
+        if earlier.length != length {
+            broken.push(Broken {
+                property: "one_length",
+                expected: "a transfer is opened once, with one length",
+                observed: format!(
+                    "device {device} accepted transfer {transfer} declared {} packets long, then {length}",
+                    earlier.length
+                ),
+            });
+        }
+    }
+    let limit = numbers.get(OPENED_LIMIT).copied().unwrap_or_default();
+    view.incoming.insert(key, Incoming { length, limit, ..Incoming::default() });
 }
 
 /// The checks of one snapshot against the one before.

@@ -73,6 +73,7 @@ The rest of this file records the conventions the maintainer follows.
   python3 .github/scripts/check_format.py
   python3 .github/scripts/check_front_page.py
   python3 .github/scripts/check_api.py
+  python3 .github/scripts/check_test_layout.py
   sh .github/scripts/compile_header.sh
   sh .github/scripts/lint.sh local
   ```

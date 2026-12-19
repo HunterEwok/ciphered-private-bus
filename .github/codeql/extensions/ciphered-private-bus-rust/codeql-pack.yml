@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Models of the Rust code of this repository for code scanning. Code scanning finds the packs in
+# .github/codeql/extensions by itself and uses them in every analysis of Rust.
+
+name: hunterewok/ciphered-private-bus-rust
+version: 0.0.1
+library: true
+extensionTargets:
+  codeql/rust-all: "*"
+dataExtensions:
+  - models/**/*.yml

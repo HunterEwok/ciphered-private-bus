@@ -42,6 +42,7 @@ pub mod core_api;
 pub mod not_built;
 pub mod peer_api;
 pub mod session_api;
+pub mod transfer_api;
 
 /// `CPB_API_VERSION_MAJOR`.
 pub const API_VERSION_MAJOR: u32 = 0;

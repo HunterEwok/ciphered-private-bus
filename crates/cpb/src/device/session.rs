@@ -199,6 +199,8 @@ impl Core<'_> {
         self.areas.signature_content.zeroize();
         self.session = None;
         self.certificate.in_session = false;
+        self.end_transfers(None, super::transfers::EndReason::SessionEnded);
+        self.transfers.last_number = None;
         self.end_pipes();
     }
 
@@ -320,8 +322,11 @@ impl Core<'_> {
     /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
-        let advanced =
-            self.advance_own_session().and_then(|()| self.advance_answers()).and_then(|()| self.complete_pipes());
+        let advanced = self
+            .advance_own_session()
+            .and_then(|()| self.advance_answers())
+            .and_then(|()| self.complete_pipes())
+            .and_then(|()| self.report_transfers());
         if let Err(failure) = advanced {
             let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
             self.log.push(self.log_table, record);

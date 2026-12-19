@@ -27,6 +27,7 @@ use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, Rule};
+use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
 use cpb::status::Status;
 
@@ -256,6 +257,16 @@ pub struct TransferFields {
     pub direction: u32,
     /// `transfer_number`.
     pub transfer_number: u32,
+}
+
+impl From<&TransferId> for TransferFields {
+    fn from(transfer: &TransferId) -> Self {
+        Self {
+            peer: KeyReferenceFields::from(&transfer.device),
+            direction: transfer.direction.value(),
+            transfer_number: transfer.transfer_number,
+        }
+    }
 }
 
 /// `cpb_event_transfer_opened`.
@@ -618,6 +629,8 @@ pub unsafe extern "C" fn cpb_core_init(
             log: place_table(memory, layout.log.offset, layout.log.count),
             peers: place_table(memory, layout.peers.offset, layout.peers.count),
             addresses: place_table(memory, layout.addresses.offset, layout.addresses.count),
+            transfers: place_table(memory, layout.transfers.offset, layout.transfers.count),
+            queue: place_table(memory, layout.queue.offset, layout.queue.count),
             bytes: place_table(memory, layout.bytes.offset, layout.bytes.count),
         }
     };
@@ -914,7 +927,7 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
 
 /// The fields of an event, with the caller's `struct_size`: the member its kind names, and zeros
 /// in the bytes of the detail that member leaves.
-pub(crate) fn event_fields(event: Event, state_version: u64, struct_size: u32, display_name: &[u8]) -> EventFields {
+pub(crate) fn event_fields(event: Event, state_version: u64, struct_size: u32, lent_bytes: &[u8]) -> EventFields {
     let mut detail = EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } };
     let about = |device: &KeyReference, name: &[u8], suspended: bool| EventDevice {
         device: KeyReferenceFields::from(device),
@@ -929,9 +942,39 @@ pub(crate) fn event_fields(event: Event, state_version: u64, struct_size: u32, d
         Event::PeerSessionStarted { device } | Event::KeyDropped { device } => {
             detail.device = about(&device, &[], false);
         }
-        Event::PeerDisplayName { device } => detail.device = about(&device, display_name, false),
+        Event::PeerDisplayName { device } => detail.device = about(&device, lent_bytes, false),
         Event::SuspensionChanged { device, suspended } => detail.device = about(&device, &[], suspended),
         Event::KeyRevocationChanged { device, revoked } => detail.device = about(&device, &[], revoked),
+        Event::TransferOpened { transfer, max_transfer_length, receive_limit, application_protocol } => {
+            detail.transfer_opened = EventTransferOpened {
+                transfer: TransferFields::from(&transfer),
+                max_transfer_length,
+                receive_limit,
+                application_protocol,
+            };
+        }
+        Event::PacketAccepted { transfer, packet_number, end_of_transfer, payload: _ } => {
+            detail.packet_accepted = EventPacketAccepted {
+                transfer: TransferFields::from(&transfer),
+                packet_number,
+                end_of_transfer,
+                payload: LentBytes {
+                    bytes: if lent_bytes.is_empty() { core::ptr::null() } else { lent_bytes.as_ptr() },
+                    length: lent_bytes.len(),
+                },
+            };
+        }
+        Event::TransferWritable { transfer, writable_packets, next_packet_number } => {
+            detail.transfer_writable = EventTransferWritable {
+                transfer: TransferFields::from(&transfer),
+                writable_packets,
+                next_packet_number,
+            };
+        }
+        Event::TransferEnded { transfer, reason } => {
+            detail.transfer_ended =
+                EventTransferEnded { transfer: TransferFields::from(&transfer), reason: reason.value() };
+        }
         Event::Stopped { reason } => detail.stopped = EventStopped { reason: reason.value() },
     }
     EventFields { struct_size, kind: event.kind(), state_version, detail }
@@ -950,12 +993,14 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
         with_core(core, |core| {
             let struct_size = struct_size_of(event).map_err(|status| core.refuse(boundary(status, here!())))?;
             let (polled, state_version) = core.poll_event()?.ok_or(Status::Empty)?;
-            // The name lies in the core until the next call into it, as every byte it lends.
-            let display_name = match polled {
+            // The name and the payload lie in the core until the next call into it, as every byte
+            // it lends.
+            let lent_bytes = match polled {
                 Event::PeerDisplayName { device } => core.peer_display_name(&device),
+                Event::PacketAccepted { payload, .. } => core.accepted_payload(payload),
                 _ => &[],
             };
-            event.write(event_fields(polled, state_version, struct_size, display_name));
+            event.write(event_fields(polled, state_version, struct_size, lent_bytes));
             Ok(())
         })
     }

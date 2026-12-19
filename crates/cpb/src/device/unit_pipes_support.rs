@@ -41,6 +41,8 @@ pub(super) struct Node<'m> {
     pub(super) address: TransportAddress,
     /// The events polled from the core while messages passed, oldest first.
     pub(super) events: Vec<Event>,
+    /// The payload of each accepted data packet among them, read as it was polled.
+    pub(super) payloads: Vec<Vec<u8>>,
 }
 
 impl Node<'_> {
@@ -53,6 +55,9 @@ impl Node<'_> {
     /// Moves the events of the core into [`Node::events`], as an application polls them.
     pub(super) fn take_events(&mut self) {
         while let Some((event, _)) = self.core.poll_event().unwrap() {
+            if let Event::PacketAccepted { payload, .. } = event {
+                self.payloads.push(self.core.accepted_payload(payload).to_vec());
+            }
             self.events.push(event);
         }
     }
@@ -83,7 +88,7 @@ pub(super) fn device_core(memory: &mut Memory, config: Config, position: usize) 
     store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
-    Node { core, public, address, events: Vec::new() }
+    Node { core, public, address, events: Vec::new(), payloads: Vec::new() }
 }
 
 /// The group of the keys of `nodes`, in order, with the host at `host`.

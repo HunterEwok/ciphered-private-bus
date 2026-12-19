@@ -20,6 +20,7 @@ use super::names::{KeyLocation, RecordKind};
 use super::peers::{AddressSlot, PeerSlot};
 use super::records::RECORD_HEADER_LENGTH;
 use super::store::StoreSlot;
+use super::transfers::{QueueSlot, TransferSlot};
 use super::{Core, Tables};
 use crate::codec::{CipherSuite, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
@@ -78,6 +79,8 @@ pub(super) struct Memory {
     pub(super) log: Vec<LogRecord>,
     pub(super) peers: Vec<PeerSlot>,
     pub(super) addresses: Vec<AddressSlot>,
+    pub(super) transfers: Vec<TransferSlot>,
+    pub(super) queue: Vec<QueueSlot>,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -91,6 +94,8 @@ impl Memory {
             log: vec![LogRecord::default(); plan.log_slots],
             peers: (0..plan.peer_slots).map(|_| PeerSlot::default()).collect(),
             addresses: vec![AddressSlot::default(); plan.address_slots],
+            transfers: (0..plan.transfer_slots).map(|_| TransferSlot::default()).collect(),
+            queue: vec![QueueSlot::default(); plan.queue_slots],
             bytes: vec![fill; plan.areas.total().unwrap()],
         }
     }
@@ -103,6 +108,8 @@ impl Memory {
             log: &mut self.log,
             peers: &mut self.peers,
             addresses: &mut self.addresses,
+            transfers: &mut self.transfers,
+            queue: &mut self.queue,
             bytes: &mut self.bytes,
         };
         Core::new(config, tables).unwrap()

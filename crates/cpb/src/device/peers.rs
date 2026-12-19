@@ -8,9 +8,9 @@
 //! two, the boot count and session reference of the session it holds, and the pipe between that
 //! session and its own (format 7.2): its own addressed session announcement to it, the shared
 //! secrets of the two encapsulations until the keys of the pipe are derived (format 10.2), and those
-//! keys. The bytes too long for the slot (the session public key of the other device, the two secrets, the
-//! own encapsulation until it is sent, and the display name once checked) lie in the area of bytes
-//! of the peers, at the place of the slot. Its transport addresses, most recent first, lie in a
+//! keys. The bytes too long for the slot (the session public key of the other device, the two
+//! secrets, the own encapsulation until it is sent, and the display name once checked) lie in the
+//! area of bytes of the peers, at the place of the slot. Its transport addresses, most recent first, lie in a
 //! table of their own, `max_addresses_per_peer` entries for each slot.
 
 use zeroize::Zeroize;
@@ -26,8 +26,8 @@ use crate::status::Status;
 /// The longest shared secret of an encapsulation, Nss, in every suite (a test checks each).
 pub const MAX_SHARED_SECRET_LENGTH: usize = 64;
 
-/// Bytes the core keeps for one peer in `suite`, apart from its slot: the session public key of the other
-/// device (Nks), the secret each side encapsulated (Nss each), the own encapsulation until it is
+/// Bytes the core keeps for one peer in `suite`, apart from its slot: the session public key of
+/// the other device (Nks), the secret each side encapsulated (Nss each), the own encapsulation until it is
 /// sent (Nenc) and the display name (format 5, 7.2, 10.2).
 #[must_use]
 pub fn peer_bytes_length(suite: CipherSuite) -> usize {
@@ -168,6 +168,8 @@ pub(super) struct Pipe {
     pub(super) their_encapsulation: [u8; MAX_HASH_LENGTH],
     /// The keys, once both secrets are held.
     pub(super) keys: Option<PipeKeys>,
+    /// The threshold of the transfer numbers of the other device in this pipe (goal 4).
+    pub(super) transfer_threshold: u32,
 }
 
 impl Pipe {
@@ -180,6 +182,7 @@ impl Pipe {
             own_encapsulation: [0; MAX_HASH_LENGTH],
             their_encapsulation: [0; MAX_HASH_LENGTH],
             keys: None,
+            transfer_threshold: 0,
         }
     }
 }

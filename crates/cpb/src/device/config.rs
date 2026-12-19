@@ -27,7 +27,9 @@ use super::peers::{self, AddressSlot, PeerSlot};
 use super::records;
 use super::session;
 use super::store::StoreSlot;
-use crate::codec::{CipherSuite, REGISTERED_SUITES};
+use super::transfers::{QueueSlot, TransferSlot};
+use super::window;
+use crate::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -183,6 +185,15 @@ impl Config {
                 .checked_mul(largest(peers::peer_bytes_length))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             certificate: largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE),
+            windows: count(self.limits.max_open_transfers)?
+                .checked_mul(window::bits_length(self.limits.receive_window))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            queued_payloads: count(self.limits.max_queued_packets)?
+                .checked_mul(MAX_PAYLOAD_LENGTH)
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            event_payloads: count(self.limits.max_queued_outputs)?
+                .checked_mul(MAX_PAYLOAD_LENGTH)
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
         };
         let peer_slots = count(self.limits.max_peers)?;
         let address_slots = peer_slots
@@ -194,6 +205,8 @@ impl Config {
             log_slots: count(self.limits.max_log_records)?,
             peer_slots,
             address_slots,
+            transfer_slots: count(self.limits.max_open_transfers)?,
+            queue_slots: count(self.limits.max_queued_packets)?,
             areas,
         })
     }
@@ -263,6 +276,15 @@ pub struct ByteAreas {
     /// The group state certificate taken for the group state held (format 6.7), its tail
     /// included.
     pub certificate: usize,
+    /// The bits of the window of each transfer, `max_open_transfers` times
+    /// [`window::bits_length`] of `receive_window`.
+    pub windows: usize,
+    /// The payload of each queued data packet, `max_queued_packets` times
+    /// `CPB_MAX_PAYLOAD_LENGTH`.
+    pub queued_payloads: usize,
+    /// The payload of each accepted data packet until its event is polled, `max_queued_outputs`
+    /// times `CPB_MAX_PAYLOAD_LENGTH`.
+    pub event_payloads: usize,
 }
 
 impl ByteAreas {
@@ -291,6 +313,9 @@ impl ByteAreas {
             self.answer_signature,
             self.peer_bytes,
             self.certificate,
+            self.windows,
+            self.queued_payloads,
+            self.event_payloads,
         ]
         .into_iter()
         .try_fold(self.record_in, usize::checked_add)
@@ -311,6 +336,10 @@ pub struct MemoryPlan {
     pub peer_slots: usize,
     /// Entries of the table of their transport addresses.
     pub address_slots: usize,
+    /// Entries of the table of transfers.
+    pub transfer_slots: usize,
+    /// Entries of the queue of outgoing data packets.
+    pub queue_slots: usize,
     /// The areas of bytes.
     pub areas: ByteAreas,
 }
@@ -337,6 +366,10 @@ pub struct Layout {
     pub peers: Placement,
     /// Their transport addresses.
     pub addresses: Placement,
+    /// The transfers.
+    pub transfers: Placement,
+    /// The queue of outgoing data packets.
+    pub queue: Placement,
     /// The bytes.
     pub bytes: Placement,
     /// The size of the whole memory.
@@ -362,7 +395,9 @@ impl MemoryPlan {
         let log = place(self.log_slots, size_of::<LogRecord>(), align_of::<LogRecord>())?;
         let peers = place(self.peer_slots, size_of::<PeerSlot>(), align_of::<PeerSlot>())?;
         let addresses = place(self.address_slots, size_of::<AddressSlot>(), align_of::<AddressSlot>())?;
+        let transfers = place(self.transfer_slots, size_of::<TransferSlot>(), align_of::<TransferSlot>())?;
+        let queue = place(self.queue_slots, size_of::<QueueSlot>(), align_of::<QueueSlot>())?;
         let bytes = place(self.areas.total()?, 1, 1)?;
-        Ok(Layout { store, events, log, peers, addresses, bytes, size: end })
+        Ok(Layout { store, events, log, peers, addresses, transfers, queue, bytes, size: end })
     }
 }

@@ -38,7 +38,9 @@ mod receive;
 pub mod records;
 pub mod session;
 pub mod store;
+pub mod transfers;
 pub mod transmit;
+pub mod window;
 
 // The tests of the core need a cipher suite and are built only with one (each file says so);
 // `unit_no_suite` runs in every build.
@@ -66,6 +68,10 @@ mod unit_session;
 mod unit_session_support;
 #[cfg(test)]
 mod unit_support;
+#[cfg(test)]
+mod unit_transfers;
+#[cfg(test)]
+mod unit_window;
 
 use zeroize::Zeroize;
 
@@ -85,6 +91,7 @@ use self::receive::Receiving;
 use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
 use self::session::{Announcing, OwnSession};
 use self::store::{StoreContent, StoreQueue, StoreSlot};
+use self::transfers::{QueueSlot, TransferSlot, TransferState};
 use self::transmit::Lending;
 use crate::codec::{CipherSuite, Label, MessageKind, RefHashInput, RefHashValue, label};
 use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
@@ -103,6 +110,10 @@ pub struct Tables<'m> {
     pub peers: &'m mut [PeerSlot],
     /// Their transport addresses, `max_addresses_per_peer` entries for each.
     pub addresses: &'m mut [AddressSlot],
+    /// The transfers, `max_open_transfers` entries.
+    pub transfers: &'m mut [TransferSlot],
+    /// The outgoing data packets, `max_queued_packets` entries.
+    pub queue: &'m mut [QueueSlot],
     /// The areas of bytes, [`config::ByteAreas::total`] bytes.
     pub bytes: &'m mut [u8],
 }
@@ -129,6 +140,9 @@ struct Areas<'m> {
     answer_signature: &'m mut [u8],
     peer_bytes: &'m mut [u8],
     certificate: &'m mut [u8],
+    windows: &'m mut [u8],
+    queued_payloads: &'m mut [u8],
+    event_payloads: &'m mut [u8],
 }
 
 impl<'m> Areas<'m> {
@@ -154,6 +168,9 @@ impl<'m> Areas<'m> {
         let (answer_signature, rest) = rest.split_at_mut_checked(areas.answer_signature)?;
         let (peer_bytes, rest) = rest.split_at_mut_checked(areas.peer_bytes)?;
         let (certificate, rest) = rest.split_at_mut_checked(areas.certificate)?;
+        let (windows, rest) = rest.split_at_mut_checked(areas.windows)?;
+        let (queued_payloads, rest) = rest.split_at_mut_checked(areas.queued_payloads)?;
+        let (event_payloads, rest) = rest.split_at_mut_checked(areas.event_payloads)?;
         rest.is_empty().then_some(Self {
             record_in,
             record_out,
@@ -174,6 +191,9 @@ impl<'m> Areas<'m> {
             answer_signature,
             peer_bytes,
             certificate,
+            windows,
+            queued_payloads,
+            event_payloads,
         })
     }
 
@@ -190,6 +210,9 @@ impl<'m> Areas<'m> {
         self.message_in.zeroize();
         self.answer_signature.zeroize();
         self.peer_bytes.zeroize();
+        self.windows.zeroize();
+        self.queued_payloads.zeroize();
+        self.event_payloads.zeroize();
     }
 
     fn erase_device_key(&mut self) {
@@ -350,6 +373,9 @@ pub struct Core<'m> {
     log_table: &'m mut [LogRecord],
     peer_table: &'m mut [PeerSlot],
     address_table: &'m mut [AddressSlot],
+    transfer_table: &'m mut [TransferSlot],
+    queue_table: &'m mut [QueueSlot],
+    transfers: TransferState,
     areas: Areas<'m>,
     phase: Phase,
     diagnostics: DiagnosticsMode,
@@ -386,7 +412,7 @@ impl<'m> Core<'m> {
     /// `CPB_STATUS_MEMORY_TOO_SMALL` if a table is shorter than the plan of `config` needs, and
     /// `CPB_STATUS_INVALID_ARGUMENT` if one is longer.
     pub fn new(config: Config, tables: Tables<'m>) -> Result<Self, Failure> {
-        let Tables { store, events, log, peers, addresses, bytes } = tables;
+        let Tables { store, events, log, peers, addresses, transfers, queue, bytes } = tables;
         let plan = config.plan()?;
         let too_small = |location| Failure::new(Status::MemoryTooSmall, failure::SECTION_MEMORY, location);
         let sizes = [
@@ -395,6 +421,8 @@ impl<'m> Core<'m> {
             (log.len(), plan.log_slots),
             (peers.len(), plan.peer_slots),
             (addresses.len(), plan.address_slots),
+            (transfers.len(), plan.transfer_slots),
+            (queue.len(), plan.queue_slots),
             (bytes.len(), plan.areas.total()?),
         ];
         for (given, needed) in sizes {
@@ -415,6 +443,9 @@ impl<'m> Core<'m> {
             log_table: log,
             peer_table: peers,
             address_table: addresses,
+            transfer_table: transfers,
+            queue_table: queue,
+            transfers: TransferState::default(),
             areas,
             phase: Phase::Loading,
             diagnostics: DiagnosticsMode::FollowBuild,
@@ -980,6 +1011,8 @@ impl<'m> Core<'m> {
         }
         self.state_version = state_version;
         self.phase = Phase::Stopped(reason);
+        // Nothing of a transfer is reported after the core stopped.
+        self.clear_transfers();
         self.end_own_session();
         self.forget_peers();
         self.transmit = None;
@@ -1299,6 +1332,11 @@ impl<'m> Core<'m> {
             *slot = PeerSlot::default();
         }
         self.address_table.fill(AddressSlot::default());
+        for slot in self.transfer_table.iter_mut() {
+            *slot = TransferSlot::default();
+        }
+        self.queue_table.fill(QueueSlot::default());
+        self.transfers = TransferState::default();
     }
 
     /// The memory plan of the configuration.

@@ -6,6 +6,7 @@
 
 use super::log::KeyReference;
 use super::names::StopReason;
+use super::transfers::{EndReason, TransferId};
 
 /// `CPB_EVENT_SESSION_STARTED`, the value of `cpb_event_kind` of [`Event::SessionStarted`].
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
@@ -23,6 +24,37 @@ pub const EVENT_KIND_SUSPENSION_CHANGED: u32 = 9;
 pub const EVENT_KIND_KEY_DROPPED: u32 = 12;
 /// `CPB_EVENT_KEY_REVOCATION_CHANGED`.
 pub const EVENT_KIND_KEY_REVOCATION_CHANGED: u32 = 18;
+
+/// `CPB_EVENT_TRANSFER_OPENED`.
+pub const EVENT_KIND_TRANSFER_OPENED: u32 = 6;
+/// `CPB_EVENT_PACKET_ACCEPTED`.
+pub const EVENT_KIND_PACKET_ACCEPTED: u32 = 7;
+/// `CPB_EVENT_TRANSFER_ENDED`.
+pub const EVENT_KIND_TRANSFER_ENDED: u32 = 8;
+/// `CPB_EVENT_TRANSFER_WRITABLE`.
+pub const EVENT_KIND_TRANSFER_WRITABLE: u32 = 17;
+
+/// Where the payload of an accepted data packet lies until the next call into the core: at the
+/// place of its event in the table of events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PayloadPlace {
+    pub(super) event_slot: usize,
+    pub(super) length: usize,
+}
+
+impl PayloadPlace {
+    /// The payload of `length` bytes at the place of entry `event_slot` of the table of events.
+    #[must_use]
+    pub const fn new(event_slot: usize, length: usize) -> Self {
+        Self { event_slot, length }
+    }
+
+    /// Bytes of the payload.
+    #[must_use]
+    pub const fn length(&self) -> usize {
+        self.length
+    }
+}
 
 /// What happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +98,45 @@ pub enum Event {
         /// The device.
         device: KeyReference,
     },
+    /// `CPB_EVENT_TRANSFER_OPENED`: a setup packet was accepted (format 9.5; goal 3).
+    TransferOpened {
+        /// The transfer.
+        transfer: TransferId,
+        /// The most data packets the sender declared.
+        max_transfer_length: u32,
+        /// The most data packets the core accepts in it (goal 4).
+        receive_limit: u32,
+        /// The application protocol number.
+        application_protocol: u16,
+    },
+    /// `CPB_EVENT_PACKET_ACCEPTED`: a data packet was accepted (format 9.5; goal 3).
+    PacketAccepted {
+        /// The transfer.
+        transfer: TransferId,
+        /// The packet number.
+        packet_number: u32,
+        /// The sender marked it the last one.
+        end_of_transfer: bool,
+        /// Where its payload lies ([`super::Core::accepted_payload`]).
+        payload: PayloadPlace,
+    },
+    /// `CPB_EVENT_TRANSFER_WRITABLE`: the core takes more data packets of an outgoing transfer
+    /// (`api.md` 6.1).
+    TransferWritable {
+        /// The transfer.
+        transfer: TransferId,
+        /// Data packets the core takes now.
+        writable_packets: u32,
+        /// The lowest packet number not yet given.
+        next_packet_number: u32,
+    },
+    /// `CPB_EVENT_TRANSFER_ENDED`: a transfer ended before its last packet (goal 3).
+    TransferEnded {
+        /// The transfer.
+        transfer: TransferId,
+        /// Why.
+        reason: EndReason,
+    },
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -85,6 +156,10 @@ impl Event {
             Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,
             Self::KeyRevocationChanged { .. } => EVENT_KIND_KEY_REVOCATION_CHANGED,
             Self::KeyDropped { .. } => EVENT_KIND_KEY_DROPPED,
+            Self::TransferOpened { .. } => EVENT_KIND_TRANSFER_OPENED,
+            Self::PacketAccepted { .. } => EVENT_KIND_PACKET_ACCEPTED,
+            Self::TransferWritable { .. } => EVENT_KIND_TRANSFER_WRITABLE,
+            Self::TransferEnded { .. } => EVENT_KIND_TRANSFER_ENDED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }
@@ -128,6 +203,15 @@ impl EventQueue {
         entry.entry = Some((event, state_version));
         self.length = self.length.saturating_add(1);
         true
+    }
+
+    /// The entry of the table the next event goes into, if it has room.
+    #[must_use]
+    pub fn next_slot(&self, table: &[EventSlot]) -> Option<usize> {
+        if !self.has_room(table) {
+            return None;
+        }
+        self.first.checked_add(self.length).and_then(|end| end.checked_rem(table.len()))
     }
 
     /// The oldest event and its `state_version`.

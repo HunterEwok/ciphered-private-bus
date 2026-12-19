@@ -40,7 +40,7 @@ const SECTION_ANNOUNCEMENT: &core::ffi::CStr = c"format 7.5";
 const SECTION_ADDRESSED: &core::ffi::CStr = c"format 7.2";
 /// The section of the rules every message is read by.
 pub(super) const SECTION_READING: &core::ffi::CStr = c"format 3.5";
-/// The section of the messages to come in later steps of this library.
+/// The section of the messages this version of the library does not take yet.
 const SECTION_MESSAGES: &core::ffi::CStr = c"format 3.1";
 
 /// A message being given in parts.
@@ -62,6 +62,8 @@ pub(super) struct Discard {
     section: &'static core::ffi::CStr,
     source_location: &'static core::ffi::CStr,
     device: KeyReference,
+    transfer_number: u32,
+    packet_number: u32,
 }
 
 impl Discard {
@@ -71,12 +73,17 @@ impl Discard {
         section: &'static core::ffi::CStr,
         source_location: &'static core::ffi::CStr,
     ) -> Self {
-        Self { rule, section, source_location, device: KeyReference::NONE }
+        Self { rule, section, source_location, device: KeyReference::NONE, transfer_number: 0, packet_number: 0 }
     }
 
     /// The same, naming the device.
     pub(super) const fn of(self, device: KeyReference) -> Self {
         Self { device, ..self }
+    }
+
+    /// The same, naming the transfer and packet numbers, 0 for none.
+    pub(super) const fn numbers(self, transfer_number: u32, packet_number: u32) -> Self {
+        Self { transfer_number, packet_number, ..self }
     }
 }
 
@@ -157,6 +164,8 @@ impl Core<'_> {
         let mut record = LogRecord::of_failure(&failure, LogLevel::Notice, self.time, self.effective_diagnostics());
         record.message_kind = self.receiving_kind.map_or(0, |kind| u32::from(kind.value()));
         record.device = discard.device;
+        record.transfer_number = discard.transfer_number;
+        record.packet_number = discard.packet_number;
         self.last_error = Some(record);
         self.log.push(self.log_table, record);
     }
@@ -238,8 +247,8 @@ impl Core<'_> {
     /// Takes the whole message `bytes`; a packet is opened in place.
     fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         let Some(held) = self.group else {
-            // A device outside any group takes the messages of bootstrapping, which a later step
-            // of this library adds.
+            // A device outside any group takes the messages of bootstrapping, which this version
+            // of the library does not take yet.
             return Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into());
         };
         self.receiving_kind = crate::codec::read_message_header(bytes).ok().map(|header| header.kind);
@@ -275,7 +284,7 @@ impl Core<'_> {
 
     /// Takes an announcement that came alone: a group member takes only the host's, checked with
     /// the host's line it holds (format 7.5). The announcements of new devices, which also come
-    /// alone, are taken by the host in a later step of this library.
+    /// alone, are not taken by this version of the library.
     fn take_host_announcement(
         &mut self,
         from: &TransportAddress,
@@ -346,8 +355,8 @@ impl Core<'_> {
         if !held.is_host() && !own_permits && !their_permits {
             return Err(discard(Rule::Permission, here!()));
         }
-        // 4. Keys kept as copied, which a later step of this library takes, and keys the group
-        // state certificate held revokes (format 6.7).
+        // 4. Keys the group state certificate held revokes (format 6.7); this version of the
+        // library keeps no evidence of copied keys yet (format 7.3).
         if self.certificate_marks(their_index).1 {
             return Err(discard(Rule::KeyRevoked, here!()));
         }
@@ -444,6 +453,8 @@ impl Core<'_> {
             _ => false,
         };
         if new_session {
+            // A new session of the other device ends the transfers with its old one (goal 3).
+            self.end_transfers(Some(device), super::transfers::EndReason::PeerRestarted);
             self.end_pipe(slot);
             self.keep_peer_session(slot, device, facts, boot_count, session, announcement.session_key())?;
         }

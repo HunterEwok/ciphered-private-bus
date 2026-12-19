@@ -531,6 +531,7 @@ fn an_external_key_is_asked_for_each_answer_and_a_cancelled_one_makes_no_pipe() 
         public: public.clone(),
         address: TransportAddress::new(b"outside").unwrap(),
         events: Vec::new(),
+        payloads: Vec::new(),
     });
     // The device with the key outside is the first member; the others are the second member and
     // the host.

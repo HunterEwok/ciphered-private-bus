@@ -596,3 +596,75 @@ fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
     }
     assert_eq!(event_fields(Event::Ready, EVENT_VERSION, u32::MAX, &[]).kind, EVENT_KIND_READY);
 }
+
+/// A transfer number of the tests of events.
+const EVENT_TRANSFER: u32 = 9;
+/// A packet number of the tests of events.
+const EVENT_PACKET: u32 = 3;
+/// A transfer length of the tests of events.
+const EVENT_LENGTH: u32 = 12;
+/// A receive limit of the tests of events.
+const EVENT_LIMIT: u32 = 10;
+/// An application protocol of the tests of events.
+const EVENT_PROTOCOL: u16 = 0x0102;
+/// A payload of the tests of events.
+const EVENT_PAYLOAD: &[u8] = b"payload";
+
+#[test]
+fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
+    use cpb::device::events::{
+        EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_ENDED, EVENT_KIND_TRANSFER_OPENED,
+        EVENT_KIND_TRANSFER_WRITABLE, Event, PayloadPlace,
+    };
+    use cpb::device::log::KeyReference;
+    use cpb::device::transfers::{Direction, EndReason, TransferId};
+    let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
+    let transfer = TransferId { device, direction: Direction::Incoming, transfer_number: EVENT_TRANSFER };
+    let check = |fields: &TransferFields| {
+        assert_eq!(&fields.peer.bytes[..EVENT_REFERENCE.len()], EVENT_REFERENCE);
+        assert_eq!((fields.direction, fields.transfer_number), (Direction::Incoming.value(), EVENT_TRANSFER));
+    };
+    let opened = Event::TransferOpened {
+        transfer,
+        max_transfer_length: EVENT_LENGTH,
+        receive_limit: EVENT_LIMIT,
+        application_protocol: EVENT_PROTOCOL,
+    };
+    let fields = event_fields(opened, EVENT_VERSION, u32::MAX, &[]);
+    assert_eq!(fields.kind, EVENT_KIND_TRANSFER_OPENED);
+    // SAFETY: the event fills the `transfer_opened` member of the union.
+    let detail = unsafe { fields.detail.transfer_opened };
+    check(&detail.transfer);
+    assert_eq!(
+        (detail.max_transfer_length, detail.receive_limit, detail.application_protocol),
+        (EVENT_LENGTH, EVENT_LIMIT, EVENT_PROTOCOL)
+    );
+    let place = PayloadPlace::new(0, EVENT_PAYLOAD.len());
+    let accepted =
+        Event::PacketAccepted { transfer, packet_number: EVENT_PACKET, end_of_transfer: true, payload: place };
+    let fields = event_fields(accepted, EVENT_VERSION, u32::MAX, EVENT_PAYLOAD);
+    assert_eq!(fields.kind, EVENT_KIND_PACKET_ACCEPTED);
+    // SAFETY: the event fills the `packet_accepted` member of the union.
+    let detail = unsafe { fields.detail.packet_accepted };
+    check(&detail.transfer);
+    assert_eq!((detail.packet_number, detail.end_of_transfer), (EVENT_PACKET, true));
+    assert_eq!((detail.payload.bytes, detail.payload.length), (EVENT_PAYLOAD.as_ptr(), EVENT_PAYLOAD.len()));
+    let empty = event_fields(accepted, EVENT_VERSION, u32::MAX, &[]);
+    // SAFETY: as above.
+    assert!(unsafe { empty.detail.packet_accepted }.payload.bytes.is_null(), "an empty payload lends no pointer");
+    let writable =
+        Event::TransferWritable { transfer, writable_packets: EVENT_LIMIT, next_packet_number: EVENT_PACKET };
+    let fields = event_fields(writable, EVENT_VERSION, u32::MAX, &[]);
+    assert_eq!(fields.kind, EVENT_KIND_TRANSFER_WRITABLE);
+    // SAFETY: the event fills the `transfer_writable` member of the union.
+    let detail = unsafe { fields.detail.transfer_writable };
+    check(&detail.transfer);
+    assert_eq!((detail.writable_packets, detail.next_packet_number), (EVENT_LIMIT, EVENT_PACKET));
+    let ended = Event::TransferEnded { transfer, reason: EndReason::PeerKeyRevoked };
+    let fields = event_fields(ended, EVENT_VERSION, u32::MAX, &[]);
+    assert_eq!(fields.kind, EVENT_KIND_TRANSFER_ENDED);
+    // SAFETY: the event fills the `transfer_ended` member of the union.
+    let detail = unsafe { fields.detail.transfer_ended };
+    check(&detail.transfer);
+    assert_eq!(detail.reason, EndReason::PeerKeyRevoked.value());
+}

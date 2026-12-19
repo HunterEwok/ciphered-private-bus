@@ -27,6 +27,7 @@ use super::peers::{ONCE_KINDS, Peer, PipeKeys, peer_bytes};
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::session::held_group;
 use super::store::StoreContent;
+use super::transfers::EndReason;
 use super::transmit::{Destination, TransportAddress};
 use crate::codec::{
     AnyMessage, Element, GroupStateCertificate, LinePacketContent, NamedLine, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
@@ -57,7 +58,7 @@ const SECTION_CERTIFICATE: &core::ffi::CStr = c"format 6.7";
 const SECTION_LINE: &core::ffi::CStr = c"format 9.13";
 /// The section of the state request packet.
 const SECTION_STATE_REQUEST: &core::ffi::CStr = c"format 9.11";
-/// The section of the kinds of packet taken in later steps of this library.
+/// The section of the kinds of packet this version of the library does not take yet.
 const SECTION_LATER: &core::ffi::CStr = c"format 9.4";
 /// The section of the limits of the tables of the core.
 const SECTION_TABLES: &core::ffi::CStr = c"api 10";
@@ -255,6 +256,8 @@ impl Core<'_> {
                 self.take_certificate(device, message)?;
             }
             PacketContent::Line(line) => self.take_line(slot, device, &line)?,
+            PacketContent::Setup(setup) => self.take_setup(slot, device, &setup)?,
+            PacketContent::Data(data) => self.take_data(slot, device, &data)?,
             _ => return Err(discard(Rule::None, SECTION_LATER, here!())),
         }
         if let Some(place) = once
@@ -402,6 +405,9 @@ impl Core<'_> {
             }
             if revocation_changed {
                 self.report(Event::KeyRevocationChanged { device, revoked: marks.revoked })?;
+                if marks.revoked {
+                    self.end_transfers(Some(device), EndReason::PeerKeyRevoked);
+                }
             }
         }
         if !self.certificate.in_session {
@@ -511,7 +517,7 @@ impl Core<'_> {
         }
         let ready = self.certificate.in_session;
         let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && (peer.link.is_host || ready)) else {
-            return Ok(None);
+            return self.write_next_transfer_packet();
         };
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
         let address = self.latest_address(slot);
@@ -539,7 +545,7 @@ impl Core<'_> {
 
     /// The device of slot `slot` and what `seal` gives with the keys of its pipe and the area of
     /// messages lent.
-    fn seal_for(
+    pub(super) fn seal_for(
         &mut self,
         slot: usize,
         seal: impl FnOnce(&mut PipeKeys, &mut [u8]) -> Result<Option<usize>, CryptoError>,
@@ -556,7 +562,7 @@ impl Core<'_> {
     /// The packet of `length` bytes sealed for `device` at `address`; or, if the key may seal no
     /// further packet (`None`), the own session ends and a new one begins, which brings new keys,
     /// and nothing is sent (format 9.2).
-    fn sent_or_renewed(
+    pub(super) fn sent_or_renewed(
         &mut self,
         length: Option<usize>,
         device: KeyReference,
@@ -575,7 +581,7 @@ impl Core<'_> {
 
     /// The first slot with the keys of a pipe, whose key the group state certificate does not
     /// revoke, that `wanted` picks.
-    fn sending_slot(&self, wanted: impl Fn(&Peer) -> bool) -> Option<usize> {
+    pub(super) fn sending_slot(&self, wanted: impl Fn(&Peer) -> bool) -> Option<usize> {
         self.peer_table.iter().position(|entry| {
             entry.peer.as_ref().is_some_and(|peer| peer.pipe.keys.is_some() && !peer.marks.key_revoked && wanted(peer))
         })

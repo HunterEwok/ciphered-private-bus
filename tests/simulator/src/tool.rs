@@ -179,6 +179,18 @@ impl Tool {
         Ok(Call { function: "cpb_tool_init", status })
     }
 
+    /// `cpb_tool_set_diagnostics_mode` (api.md 9.3).
+    ///
+    /// # Errors
+    ///
+    /// The tool has no power.
+    pub fn set_diagnostics_mode(&mut self, mode: cpb_sys::cpb_diagnostics_mode) -> Result<Call, String> {
+        let tool = self.tool()?;
+        // SAFETY: the tool is live.
+        let status = unsafe { cpb_sys::cpb_tool_set_diagnostics_mode(tool, mode) };
+        Ok(Call { function: "cpb_tool_set_diagnostics_mode", status })
+    }
+
     /// Gives back the records of `order` that the tool holds, in that order, each whole.
     ///
     /// # Errors

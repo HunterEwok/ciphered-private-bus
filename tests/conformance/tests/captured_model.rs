@@ -30,7 +30,7 @@ use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status};
+use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_end_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x004d_4f44_454c_4341;
@@ -734,19 +734,33 @@ fn devices_take_only_evidence_the_captured_key_signed_twice() -> Result<(), Fail
         settle_network(&mut world, TEST)?;
         let participant = Participant::Device(device);
         let reported_evidence = reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
-        let dropped = reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_TRANSFER_ENDED);
+        let end_reasons: Vec<u64> = world
+            .events_since(participant, mark)
+            .iter()
+            .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_ENDED)
+            .filter_map(|event| match &event.detail {
+                EventDetail::Transfer { peer, numbers, .. } if *peer == sender.reference => numbers.first().copied(),
+                _ => None,
+            })
+            .collect();
+        let copied = u64::from(cpb_transfer_end_reason::CPB_TRANSFER_END_PEER_KEY_COPIED.0);
         let later_number = state_of(&mut world, device)?.host_number;
+        let peer = world.devices.get_mut(device).ok_or("no such device")?.peer_named(&sender.reference)?;
+        let held_as_copied = peer.is_some_and(|peer| peer.key_copied);
         step(
             &world,
             TEST,
             "format 7.3, 6.7; api.md 5.3, A.2",
             "the group member takes the honest evidence: CPB_EVENT_COPIED_KEY_EVIDENCE, the transfer of that device \
-             ends, and it takes the next group state certificate of its host",
+             ends with CPB_TRANSFER_END_PEER_KEY_COPIED, cpb_core_get_peer gives it with key_copied, and the member \
+             takes the next group state certificate of its host",
             &format!(
-                "host number {host_number} then {later_number}; events: {}",
+                "host number {host_number} then {later_number}; reasons the transfer of that device ended with \
+                 {end_reasons:?}; key_copied in cpb_core_get_peer {:?}; events: {}",
+                peer.map(|peer| peer.key_copied),
                 event_kinds(&world, participant, mark)
             ),
-            reported_evidence && dropped && later_number > host_number,
+            reported_evidence && end_reasons.first() == Some(&copied) && held_as_copied && later_number > host_number,
         )?;
         refused_after_evidence(&mut world, TEST, &captured, &sender, device, &mut failed)?;
         uncaptured_evidence_refused(&mut world, TEST, &captured, &group, &sender, device, &mut failed)?;

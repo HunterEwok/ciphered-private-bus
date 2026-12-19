@@ -59,6 +59,25 @@ pub fn library_version() -> u32 {
     unsafe { cpb_sys::cpb_api_version() }
 }
 
+/// What the application can do about a status (`cpb_status_class`, api.md 9.1).
+#[must_use]
+pub fn status_class(status: cpb_sys::cpb_status) -> cpb_sys::cpb_error_class {
+    // SAFETY: the function takes a value and keeps nothing.
+    unsafe { cpb_sys::cpb_status_class(status) }
+}
+
+/// The short English text of a status (`cpb_status_text`, api.md 9.1), empty for a null pointer.
+#[must_use]
+pub fn status_text(status: cpb_sys::cpb_status) -> String {
+    // SAFETY: the function takes a value and gives static text or null.
+    let text = unsafe { cpb_sys::cpb_status_text(status) };
+    if text.is_null() {
+        return String::new();
+    }
+    // SAFETY: the library gives static NUL-terminated text.
+    unsafe { std::ffi::CStr::from_ptr(text) }.to_string_lossy().into_owned()
+}
+
 /// The parts of the interface the build of the library has, as `cpb_build_feature` bits
 /// (`cpb_build_features`).
 #[must_use]

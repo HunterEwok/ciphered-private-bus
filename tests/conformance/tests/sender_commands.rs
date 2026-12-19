@@ -42,6 +42,8 @@ const MOST_RECENT: u32 = 0;
 const SECOND_MOST_RECENT: u32 = 1;
 /// The address from which the test gives the receiver a message of the sender on a second path.
 const SECOND_PATH: &[u8] = b"second path";
+/// The addresses the receiver remembers for the sender.
+const TWO_ADDRESSES: u32 = 2;
 /// Milliseconds between the two messages the receiver is given on two paths.
 const LATER_BY: u64 = 1000;
 
@@ -319,19 +321,30 @@ fn the_addresses_of_a_device_come_most_recent_first() -> Result<(), Failure> {
     let core = world.devices.get_mut(receiver.device).ok_or("no such device")?;
     let (first_call, first_address, first_received) = core.peer_address(&sender.reference, MOST_RECENT)?;
     let (second_call, second_address, second_received) = core.peer_address(&sender.reference, SECOND_MOST_RECENT)?;
+    let peers = core.state()?.peer_count;
+    let mut address_count = None;
+    for position in 0..peers {
+        let (_, peer) = core.peer(position)?;
+        let length = usize::from(peer.device.length).min(peer.device.bytes.len());
+        if peer.device.bytes.get(..length) == Some(sender.reference.as_slice()) {
+            address_count = Some(peer.address_count);
+        }
+    }
     check(
         &world,
         required(
             TEST,
             &[],
             "api.md 11.1, A.1",
-            "cpb_core_get_peer_address gives the address of the sender's latest accepted message first, with its \
-             time, and the earlier second address after it, with the earlier time",
+            "cpb_core_get_peer gives the sender with two addresses; cpb_core_get_peer_address gives the address of \
+             the sender's latest accepted message first, with its time, and the earlier second address after it, \
+             with the earlier time",
         ),
         &format!(
             "open {:?}; setup packet from the second address {:?} at {first_time}; data packet {:?} at \
              {second_time}; position 0 {:?} {first_address:02x?} at {first_received}; position 1 {:?} \
-             {second_address:02x?} at {second_received}",
+             {second_address:02x?} at {second_received}; addresses of the sender in cpb_core_get_peer \
+             {address_count:?}",
             opened.status, given.status, sent.status, first_call.status, second_call.status
         ),
         opened.is_ok()
@@ -341,6 +354,7 @@ fn the_addresses_of_a_device_come_most_recent_first() -> Result<(), Failure> {
             && first_address == own
             && second_address == SECOND_PATH
             && first_received == second_time
-            && second_received == first_time,
+            && second_received == first_time
+            && address_count == Some(TWO_ADDRESSES),
     )
 }

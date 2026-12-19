@@ -25,8 +25,9 @@ use cpb_conformance::runs::{
     FIRST_DATA_PACKET, open_run_transfer, run_suite, send_run_packet, take_sent_by, transfers_taken,
 };
 use cpb_conformance::{Failure, check};
+use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{cpb_check, cpb_core_limits, cpb_status};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4d45_4d4f_5259;
@@ -38,6 +39,13 @@ const TWO_PLACES: u32 = 2;
 const ONE_PACKET: u32 = 1;
 /// A transfer of two data packets.
 const TWO_PACKETS: u32 = 2;
+/// The data packets the host accepts in a transfer of a protocol without its own limit, in the test
+/// of the default limit.
+const DEFAULT_LIMIT: u32 = 2;
+/// The declared length of the transfer of the test of the default limit: more than it accepts.
+const BEYOND_THE_DEFAULT_LIMIT: u32 = DEFAULT_LIMIT + 2;
+/// Where the limit stands among the numbers of `CPB_EVENT_TRANSFER_OPENED`: after the length.
+const LIMIT_AT: usize = 1;
 /// The packet numbers the host keeps above the threshold of a transfer in the test of the window.
 const WINDOW: u32 = 4;
 /// The declared length of the transfer of the test of the window.
@@ -52,16 +60,16 @@ const BELOW_THE_MOVED_WINDOW: u32 = AT_THE_MOVED_THRESHOLD - ONE_PACKET;
 /// A packet number inside the moved window, never taken.
 const INSIDE_THE_MOVED_WINDOW: u32 = WINDOW + 1;
 
-/// A group whose host has the limits `limit` sets, and one group member, the sender, both in a
-/// session and ready.
+/// A group whose host has the configuration `limit` sets, and one group member, the sender, both
+/// in a session and ready.
 fn group_with_a_limited_host(
     world: &mut World,
     test: &str,
-    limit: impl FnOnce(&mut cpb_core_limits),
+    limit: impl FnOnce(&mut DeviceConfig),
 ) -> Result<(Group, Member), Failure> {
     let suite = run_suite(test)?;
     let mut config = DeviceConfig::new(suite);
-    limit(&mut config.limits);
+    limit(&mut config);
     let mut group = hosted_group_with(world, test, config)?;
     let device = new_device(world, test, "sender", suite)?;
     bootstrap_with_host_code(world, test, &group, device, SENDER_NAME)?;
@@ -123,7 +131,8 @@ fn a_full_table_forgets_a_transfer_taken_whole_and_keeps_open_ones() -> Result<(
     const TEST: &str =
         "tests/conformance/tests/transfer_memory.rs::a_full_table_forgets_a_transfer_taken_whole_and_keeps_open_ones";
     let mut world = World::new(SEED);
-    let (group, sender) = group_with_a_limited_host(&mut world, TEST, |limits| limits.max_open_transfers = TWO_PLACES)?;
+    let (group, sender) =
+        group_with_a_limited_host(&mut world, TEST, |config| config.limits.max_open_transfers = TWO_PLACES)?;
     let host = group.host.clone();
     let mark = world.mark();
     let (whole, whole_messages) = held_transfer(&mut world, TEST, &sender, &host, ONE_PACKET, ONE_PACKET)?;
@@ -228,7 +237,7 @@ fn a_number_beyond_the_window_moves_it_and_the_threshold() -> Result<(), Failure
     const TEST: &str =
         "tests/conformance/tests/transfer_memory.rs::a_number_beyond_the_window_moves_it_and_the_threshold";
     let mut world = World::new(SEED);
-    let (group, sender) = group_with_a_limited_host(&mut world, TEST, |limits| limits.receive_window = WINDOW)?;
+    let (group, sender) = group_with_a_limited_host(&mut world, TEST, |config| config.limits.receive_window = WINDOW)?;
     let host = group.host.clone();
     let (transfer, messages) =
         held_transfer(&mut world, TEST, &sender, &host, WINDOW_TRANSFER_LENGTH, WINDOW_TRANSFER_LENGTH)?;
@@ -282,5 +291,54 @@ fn a_number_beyond_the_window_moves_it_and_the_threshold() -> Result<(), Failure
         ),
         &format!("{outcomes:?}"),
         outcomes.iter().all(|(.., held)| *held),
+    )
+}
+
+/// A host whose application set no limit of its own for the protocol of a transfer accepts as many
+/// data packets of it as `cpb_core_config.default_receive_limit` says, reports that limit when the
+/// transfer opens, and accepts no data packet above it.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_default_limit_holds_back_packets_of_a_protocol_without_its_own() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/transfer_memory.rs::the_default_limit_holds_back_packets_of_a_protocol_without_its_own";
+    let mut world = World::new(SEED);
+    let (group, sender) =
+        group_with_a_limited_host(&mut world, TEST, |config| config.default_receive_limit = DEFAULT_LIMIT)?;
+    let host = group.host.clone();
+    let (transfer, messages) =
+        held_transfer(&mut world, TEST, &sender, &host, BEYOND_THE_DEFAULT_LIMIT, BEYOND_THE_DEFAULT_LIMIT)?;
+    let mark = world.mark();
+    deliver(&mut world, TEST, host.device, &messages)?;
+    let limits: Vec<u64> = world
+        .events_since(Participant::Device(host.device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_OPENED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Transfer { peer, transfer_number, numbers, .. }
+                if *peer == sender.reference && *transfer_number == transfer =>
+            {
+                numbers.get(LIMIT_AT).copied()
+            }
+            _ => None,
+        })
+        .collect();
+    let (_, taken) = transfers_taken(&world, host.device, mark, &sender.reference);
+    let accepted: Vec<u64> =
+        taken.iter().filter(|(number, _)| *number == transfer).map(|(_, packet)| *packet).collect();
+    let expected: Vec<u64> = (FIRST_DATA_PACKET..=DEFAULT_LIMIT).map(u64::from).collect();
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "goal 4; format 9.5; api.md cpb_core_config, A.2",
+            &format!(
+                "with cpb_core_config.default_receive_limit {DEFAULT_LIMIT} and no limit of its own for the protocol, \
+                 the host reports the limit {DEFAULT_LIMIT} in CPB_EVENT_TRANSFER_OPENED and accepts data packets 1 \
+                 to {DEFAULT_LIMIT} of a transfer of {BEYOND_THE_DEFAULT_LIMIT}, none above"
+            ),
+        ),
+        &format!("limits reported {limits:?}; data packets accepted {accepted:?}"),
+        limits == [u64::from(DEFAULT_LIMIT)] && accepted == expected,
     )
 }

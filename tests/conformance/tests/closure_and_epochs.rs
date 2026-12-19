@@ -13,14 +13,17 @@
 )]
 
 use cpb_conformance::group::{
-    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
+    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step,
+    step_ok,
 };
 use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
 use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, seen_of_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
+use cpb_sys::{
+    cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_tool_event_kind,
+};
 
 use DeviceState::{
     Bootstrapped, FirstHostWithoutGroupState, Host, HostWithoutCertificate, Member, MemberWithoutCertificate,
@@ -28,6 +31,10 @@ use DeviceState::{
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4C4F_5355_5245;
+/// The application protocol of the transfer a member opens to a host that took the group closure.
+const CLOSED_PROTOCOL: u16 = 7;
+/// The data packets of that transfer.
+const ONE_PACKET: u32 = 1;
 
 /// The states whose rows take a group closure of their epoch.
 const CLOSING_STATES: [DeviceState; 6] =
@@ -158,6 +165,27 @@ fn devices_take_the_group_closure_of_their_epoch() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// The tool reported `kind` since `mark`, after `what` (api.md 8, A.3).
+fn tool_reports(
+    world: &World,
+    test: &str,
+    group: &Group,
+    mark: usize,
+    kind: cpb_tool_event_kind,
+    what: &str,
+) -> Result<(), Failure> {
+    let kinds: Vec<u32> =
+        world.tool_events_since(Participant::Tool(group.tool), mark).iter().map(|event| event.kind).collect();
+    step(
+        world,
+        test,
+        "api.md 8, A.3",
+        &format!("the tool reports {kind:?} once {what} is approved and its records are confirmed"),
+        &format!("tool events {kinds:?}"),
+        kinds.contains(&kind.0),
+    )
+}
+
 /// The owner key updates and the group closure the tool sent for all devices after one owner key
 /// update and the closure, made while `device` is cut off.
 fn later_epoch_messages(
@@ -167,12 +195,30 @@ fn later_epoch_messages(
     device: usize,
 ) -> Result<(Vec<Envelope>, Envelope), Failure> {
     while_cut_off(world, device, |world| {
+        let mark = world.mark();
         let call = world.update_owner_key(group.tool)?;
         step_ok(world, test, "api.md 8, format 6.5", call)?;
         settle_network(world, test)?;
+        tool_reports(
+            world,
+            test,
+            group,
+            mark,
+            cpb_tool_event_kind::CPB_TOOL_EVENT_EPOCH_STARTED,
+            "the owner key update",
+        )?;
+        let mark = world.mark();
         let call = world.close_group(group.tool)?;
         step_ok(world, test, "api.md 8, format 6.6", call)?;
         settle_network(world, test)?;
+        tool_reports(
+            world,
+            test,
+            group,
+            mark,
+            cpb_tool_event_kind::CPB_TOOL_EVENT_GROUP_CLOSURE_READY,
+            "the group closure",
+        )?;
         let updates = sent_by_tool(world, group.tool, cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE);
         let closure = sent_by_tool(world, group.tool, cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE)
             .pop()
@@ -387,6 +433,51 @@ fn members_are_ready_again_in_the_next_epoch() -> Result<(), Failure> {
             ),
             &format!("host epoch {host_epoch}; members: {}", observed.join(", ")),
             held,
+        )?;
+    }
+    Ok(())
+}
+
+/// A host that took the group closure takes no packet (api.md 7.1, format 6.6): the setup packet of
+/// a group member that was out of reach of the closure is discarded naming `CPB_CHECK_GROUP_CLOSED`,
+/// and the host opens no transfer.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_closing_host_takes_no_packet() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/closure_and_epochs.rs::a_closing_host_takes_no_packet";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 1)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let cut_off = Participant::Device(member.device);
+        world.isolated.push(cut_off);
+        let call = world.close_group(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
+        settle_network(&mut world, TEST)?;
+        let role = state_of(&mut world, group.host.device)?.role;
+        let mark = world.mark();
+        let (opened, _) = world.open_transfer(member.device, &group.host.reference, ONE_PACKET, CLOSED_PROTOCOL)?;
+        settle_network(&mut world, TEST)?;
+        world.isolated.retain(|isolated| *isolated != cut_off);
+        let host = Participant::Device(group.host.device);
+        let checks: Vec<_> = world.logs_since(host, mark).iter().map(|record| record.check).collect();
+        let took = reported_kind(&world, group.host.device, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                "api.md 7.1, A.6; format 6.6",
+                "a host that took the group closure (CPB_ROLE_HOST_AFTER_CLOSURE) discards the setup packet of a \
+                 group member that missed the closure naming CPB_CHECK_GROUP_CLOSED, and opens no transfer",
+            ),
+            &format!("{suite:?}: host role {role:?}; member open {opened:?}; host checks {checks:?}; opened {took}"),
+            role == cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE
+                && checks.contains(&cpb_sys::cpb_check::CPB_CHECK_GROUP_CLOSED)
+                && !took,
         )?;
     }
     Ok(())

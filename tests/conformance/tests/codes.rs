@@ -15,12 +15,13 @@
 
 use cpb_conformance::catalog::short_code_digits;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step_ok,
+    CODE_VALID_SECONDS, Group, admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group,
+    hosted_group_with, new_device, reported, settle_network, step_ok,
 };
-use cpb_conformance::observe::{reported_kind, require_suites, required, suite_lengths, supported_suites};
+use cpb_conformance::observe::{reported_kind, require_suites, required, sent_kinds, suite_lengths, supported_suites};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
-use cpb_simulator::{Envelope, Participant, World};
+use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
 use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
@@ -29,6 +30,9 @@ const SEED: u64 = 0x434F_4445_5321;
 const NEW_DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT;
 const BOOTSTRAP_HOST_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT;
 const BOOTSTRAP_DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT;
+
+/// The admission requests the host of the test of their limit holds at once.
+const ONE_ADMISSION_REQUEST: u32 = 1;
 
 /// Short codes made for the check of their digits, each by a new device of its own.
 const SHORT_CODES_MADE: usize = 24;
@@ -334,4 +338,62 @@ fn last_of(world: &World, participant: Participant, mark: usize, kind: cpb_messa
         .rfind(|envelope| message_kind(&envelope.bytes) == Some(kind))
         .cloned()
         .ok_or_else(|| Failure::from(format!("no message of kind {kind:?} was sent")))
+}
+
+/// A host that holds as many admission requests as `cpb_core_limits.max_admission_requests` says
+/// answers no new device announcement until the tool has taken them; once the tool took them, the
+/// announcement is answered, given again or repeated by the new device.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_full_of_admission_requests_answers_no_new_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::a_host_full_of_admission_requests_answers_no_new_device";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_admission_requests = ONE_ADMISSION_REQUEST;
+        let mut group = hosted_group_with(&mut world, TEST, config)?;
+        let host = group.host.device;
+        let (issued, second_code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2, format 8.1", issued)?;
+        let first = new_device(&mut world, TEST, "first", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, first, b"first")?;
+        let second = new_device(&mut world, TEST, "second", suite)?;
+        let mark = world.mark();
+        let call = world.start_bootstrapping(second, &second_code.code, b"second")?;
+        step_ok(&world, TEST, "api.md 7.2, format 8.2", call)?;
+        settle_network(&mut world, TEST)?;
+        let announcement = world
+            .sent_since(Participant::Device(second), mark)
+            .into_iter()
+            .find(|envelope| message_kind(&envelope.bytes) == Some(NEW_DEVICE_ANNOUNCEMENT))
+            .cloned()
+            .ok_or("the second new device sent no new device announcement")?;
+        let answered_when_full = sent_kinds(&world, host, mark).contains(&BOOTSTRAP_HOST_ANNOUNCEMENT);
+        let held_when_full =
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let mark = world.mark();
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let _ = world.deliver_to(&announcement, Participant::Device(host))?;
+        settle_network(&mut world, TEST)?;
+        let answered_after = sent_kinds(&world, host, mark).contains(&BOOTSTRAP_HOST_ANNOUNCEMENT);
+        let expected = format!(
+            "a host whose cpb_core_limits.max_admission_requests is {ONE_ADMISSION_REQUEST} and that holds one \
+             admission request sends no BootstrapHostAnnouncement for a second new device announcement and holds no \
+             second request; once the tool took the request, it answers the same announcement"
+        );
+        let claim = required(TEST, &[], "format 8.5; api.md cpb_core_limits", &expected);
+        let held = !answered_when_full && !held_when_full && answered_after;
+        let observed = format!(
+            "{suite:?}: answered while full {answered_when_full}, a second request held {held_when_full}; answered \
+             after the tool took the request {answered_after}"
+        );
+        record(&world, claim, &observed, held)?;
+        if !held {
+            failed.push(format!("{suite:?}: the limit of admission requests was not kept"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

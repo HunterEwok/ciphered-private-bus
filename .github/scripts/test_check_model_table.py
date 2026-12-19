@@ -186,6 +186,10 @@ class NamedTest(unittest.TestCase):
         self.assertTrue(checker.named("cpb_core_poll_transmit", "", loop))
         self.assertFalse(checker.named("cpb_core_revoke_bootstrapping_code", "", loop))
 
+    def test_an_element_no_run_can_reach_counts_with_its_reason(self) -> None:
+        self.assertTrue(checker.named("CPB_STATUS_NUMBER_EXHAUSTED", "", ""))
+        self.assertTrue(checker.OUTSIDE_TESTS["CPB_STATUS_NUMBER_EXHAUSTED"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -95,8 +95,15 @@ APPLICATION_LOOP = frozenset(
         "cpb_tool_poll_store",
         "cpb_tool_poll_transmit",
         "cpb_tool_supply_signature",
+        "cpb_transmit.message_length",
+        "cpb_core_limits.max_message_part",
     ),
 )
+# Elements no test can reach, each with the reason.
+OUTSIDE_TESTS = {
+    "CPB_STATUS_NUMBER_EXHAUSTED": "reached only after 2^32 - 1 transfer numbers or channel packets of one session, "
+    "which a run cannot send; records that would start near the end are opaque forms of the core",
+}
 
 
 @dataclass(frozen=True)
@@ -318,8 +325,9 @@ def rust_sources(*folders: Path) -> str:
 
 def named(element: str, sources: str, loop_sources: str) -> bool:
     """Whether the tests name an element, or, for an element of the loop of the application that
-    the simulator runs under every test, the simulator does."""
-    if named_in_tests(element, sources):
+    the simulator runs under every test, the simulator does; an element no test can reach counts
+    with its reason."""
+    if named_in_tests(element, sources) or element in OUTSIDE_TESTS:
         return True
     return element in APPLICATION_LOOP and named_in_tests(element, loop_sources)
 

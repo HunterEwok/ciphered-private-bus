@@ -33,7 +33,7 @@ use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothi
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role};
+use cpb_sys::{cpb_check, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0047_524f_5550_5354;
@@ -56,6 +56,8 @@ const ONE_AUTHORIZATION: i128 = 1;
 const LINE_BEYOND_THE_GROUP: i128 = 7;
 /// A value of `end_of_transfer` other than 0 or 1 (format 9.5).
 const END_OF_TRANSFER_BEYOND_ITS_VALUES: i128 = 2;
+/// A display name of the host other than the one in the group state it holds.
+const ANOTHER_HOST_NAME: &[u8] = b"another host name";
 /// The name a new device of a test proposes.
 const NEW_DEVICE_NAME: &[u8] = b"new device";
 /// Two group members: one takes the certificates, the other is suspended in one.
@@ -148,6 +150,54 @@ fn host_takes_no_full_group_state_whose_display_names_do_not_match() -> Result<(
             &event_kinds(&world, participant, mark),
             reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
         )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host discards a full group state under the number of the group state it holds whose
+/// content differs from it, naming `CPB_CHECK_CONFLICTING_GROUP_STATE`: its group state stays.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_discards_a_full_group_state_that_differs_under_the_number_it_holds() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::host_discards_a_full_group_state_that_differs_under_the_number_it_holds";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let host = group.host.device;
+        let held = state_of(&mut world, host)?.group_state_number;
+        let members = Value::Array(vec![json::object([
+            ("key", json::hex(&group.host.key)),
+            ("name", json::hex(ANOTHER_HOST_NAME)),
+        ])]);
+        let full = full_group_state(&mut world, &captured, &owner, &members, held, json::object([]))?;
+        let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
+        let mark = world.mark();
+        world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
+        settle_network(&mut world, TEST)?;
+        let participant = Participant::Device(host);
+        let number = state_of(&mut world, host)?.group_state_number;
+        let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "goal 2; format 6.1; api.md A.6",
+            expected: "the host discards a full group state under the number of the group state it holds that \
+                       differs from it, naming CPB_CHECK_CONFLICTING_GROUP_STATE: no CPB_EVENT_GROUP_STATE_ACCEPTED, \
+                       its group state stays",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "group state {number}, held {held}; checks named {checks:?}; events: {}",
+            event_kinds(&world, participant, mark)
+        );
+        let kept = number == held
+            && !reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+            && checks.contains(&cpb_check::CPB_CHECK_CONFLICTING_GROUP_STATE);
+        if record(&world, claim, &observed, kept)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
     }
     fail_if_any(TEST, SEED, &failed)
 }

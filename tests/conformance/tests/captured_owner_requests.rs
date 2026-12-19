@@ -26,7 +26,7 @@ use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_message_kind, cpb_tool_event_kind};
+use cpb_sys::{cpb_check, cpb_message_kind, cpb_tool_event_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4551_5545_5354;
@@ -139,17 +139,22 @@ fn host_answers_admission_requests_only_to_the_owner_key() -> Result<(), Failure
         bootstrap_captured(&mut world, TEST, &captured, &group, "new device")?;
         let host = group.host.device;
         let unsigned = json::object([("owner_signature", flip())]);
+        let mark = world.mark();
         let held = answer_count(&mut world, &captured, &owner, host, [("authorization_changes", unsigned)])?;
+        let checks: Vec<cpb_check> =
+            world.logs_since(Participant::Device(host), mark).iter().map(|log| log.check).collect();
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "format 11.3, 11.4",
-            expected: "the host answers a request whose authorization does not verify with the owner key with an \
-                       empty list of admission requests",
+            section: "format 11.3, 11.4; api.md 7.1",
+            expected: "the host discards an authorization that does not verify with the owner key of its epoch \
+                       naming CPB_CHECK_OWNER_REQUEST and answers the request with an empty list of admission \
+                       requests",
             strength: Strength::Required,
         };
-        let observed = format!("{held:?} admission requests in the response");
-        if record(&world, claim, &observed, held == Some(0))? == Outcome::Failed {
+        let observed = format!("{held:?} admission requests in the response; checks named {checks:?}");
+        let named = checks.contains(&cpb_check::CPB_CHECK_OWNER_REQUEST);
+        if record(&world, claim, &observed, held == Some(0) && named)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
         let announcement = latest_announcement(&world, host).ok_or("the host announced no session")?;

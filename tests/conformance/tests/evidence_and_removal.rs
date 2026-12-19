@@ -72,7 +72,7 @@ fn a_copied_key_is_passed_to_the_host_and_stops_the_copy() -> Result<(), Failure
         };
         let mark = world.mark();
         start_from_older_records(&mut world, TEST, copied.device)?;
-        passed_to_the_host(&mut world, TEST, &group, &witness, mark)?;
+        passed_to_the_host(&mut world, TEST, &group, &witness, &copied, mark)?;
         let evidence = sent_by_device(&world, witness.device, COPIED_KEY_EVIDENCE)
             .pop()
             .ok_or("the group member sent no copied key evidence")?;
@@ -129,7 +129,7 @@ fn an_announcement_of_a_copied_key_is_discarded() -> Result<(), Failure> {
         };
         let mark = world.mark();
         start_from_older_records(&mut world, TEST, copied.device)?;
-        passed_to_the_host(&mut world, TEST, &group, &witness, mark)?;
+        passed_to_the_host(&mut world, TEST, &group, &witness, &copied, mark)?;
         let _ = world.take_in_flight();
         let mark = world.mark();
         let call = world.start_session(copied.device)?;
@@ -159,6 +159,7 @@ fn passed_to_the_host(
     test: &str,
     group: &Group,
     witness: &Member,
+    copied: &Member,
     mark: usize,
 ) -> Result<(), Failure> {
     let host = group.host.device;
@@ -183,20 +184,23 @@ fn passed_to_the_host(
     )?;
     let kept = holds_record(world, host, cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE);
     let revoked = reported_kind(world, witness.device, mark, cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED);
+    let peer = world.devices.get_mut(witness.device).ok_or("no such device")?.peer_named(&copied.reference)?;
     check(
         world,
         required(
             test,
             &["T-023"],
-            "format C.3, 6.7, 9.14",
+            "format C.3, 6.7, 9.14; api.md 5.3",
             "the host keeps valid evidence about the key of a line in nonvolatile memory and revokes the line in the \
-             group state certificates it makes: the group member reports CPB_EVENT_KEY_REVOCATION_CHANGED",
+             group state certificates it makes: the group member reports CPB_EVENT_KEY_REVOCATION_CHANGED and \
+             cpb_core_get_peer gives that device with key_revoked and key_copied",
         ),
         &format!(
-            "host keeps the evidence: {kept}; member events: {}",
+            "host keeps the evidence: {kept}; key_revoked and key_copied in cpb_core_get_peer {:?}; member events: {}",
+            peer.map(|peer| (peer.key_revoked, peer.key_copied)),
             event_kinds(world, Participant::Device(witness.device), mark)
         ),
-        kept && revoked,
+        kept && revoked && peer.is_some_and(|peer| peer.key_revoked && peer.key_copied),
     )
 }
 

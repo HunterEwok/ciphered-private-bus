@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 use cpb_sys::{
     CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits, cpb_core_state,
-    cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_signature_request, cpb_status, cpb_store,
-    cpb_store_operation, cpb_transmit, cpb_transport_address,
+    cpb_diagnostics_mode, cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_signature_request,
+    cpb_status, cpb_store, cpb_store_operation, cpb_transmit, cpb_transport_address,
 };
 
 use crate::interface::{
@@ -47,6 +47,19 @@ pub const DEFAULT_MAX_LOG_RECORDS: u32 = 256;
 pub const DEFAULT_MAX_ADDRESSES_PER_PEER: u32 = 2;
 /// Data packets accepted in a transfer of a protocol without its own limit.
 pub const DEFAULT_RECEIVE_LIMIT: u32 = 64;
+/// The buffer the simulator gives `cpb_describe_log_record`: room for a description in debug mode.
+pub const DESCRIPTION_CAPACITY: usize = 1024;
+
+/// What `cpb_describe_log_record` wrote of a log record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Description {
+    /// The status of `cpb_describe_log_record`.
+    pub status: cpb_status,
+    /// The status the record is of.
+    pub of: cpb_status,
+    /// The text, without its NUL.
+    pub text: String,
+}
 
 /// How a core is made.
 #[derive(Clone, Debug)]
@@ -769,6 +782,78 @@ impl Device {
         // SAFETY: the core is live and the structure is valid for writing.
         let status = unsafe { cpb_sys::cpb_core_get_peer(core, position, &raw mut peer) };
         Ok((call("cpb_core_get_peer", status), peer))
+    }
+
+    /// The state the core gives for the device with this key reference, found among the positions
+    /// below `peer_count` of its state (api.md 5.3); none when no position names it.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn peer_named(&mut self, reference: &[u8]) -> Result<Option<cpb_peer_state>, String> {
+        let peers = self.state()?.peer_count;
+        for position in 0..peers {
+            let (given, peer) = self.peer(position)?;
+            let length = usize::from(peer.device.length).min(peer.device.bytes.len());
+            if given.is_ok() && peer.device.bytes.get(..length) == Some(reference) {
+                return Ok(Some(peer));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `cpb_core_set_diagnostics_mode` (api.md 9.3).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn set_diagnostics_mode(&mut self, mode: cpb_diagnostics_mode) -> Result<Call, String> {
+        let core = self.core()?;
+        // SAFETY: the core is live.
+        let status = unsafe { cpb_sys::cpb_core_set_diagnostics_mode(core, mode) };
+        Ok(call("cpb_core_set_diagnostics_mode", status))
+    }
+
+    /// `cpb_core_get_device_key` into a buffer of `capacity` bytes: the call and the length it gives,
+    /// the length of the key or, for a buffer too small, the length needed (api.md 2.3).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn device_key_into(&mut self, capacity: usize) -> Result<(Call, usize), String> {
+        let core = self.core()?;
+        let mut buffer = vec![0u8; capacity];
+        let mut length = 0usize;
+        // SAFETY: the core is live; the buffer holds `capacity` bytes.
+        let status =
+            unsafe { cpb_sys::cpb_core_get_device_key(core, buffer.as_mut_ptr(), buffer.len(), &raw mut length) };
+        Ok((call("cpb_core_get_device_key", status), length))
+    }
+
+    /// The description `cpb_describe_log_record` writes of the log record of the last call that
+    /// failed (api.md 9.2, 9.3): the call of `cpb_core_last_error`, then, if it gave a record, the
+    /// description.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or the text is not UTF-8.
+    pub fn describe_last_error(&mut self) -> Result<(Call, Option<Description>), String> {
+        let core = self.core()?;
+        let mut record = cpb_log_record { struct_size: struct_size::<cpb_log_record>(), ..Default::default() };
+        // SAFETY: the core is live and the structure is valid for writing.
+        let status = unsafe { cpb_sys::cpb_core_last_error(core, &raw mut record) };
+        if status != cpb_status::CPB_STATUS_OK {
+            return Ok((call("cpb_core_last_error", status), None));
+        }
+        let mut text = vec![0u8; DESCRIPTION_CAPACITY];
+        let mut length = 0usize;
+        // SAFETY: the record was filled by the call above; the buffer holds its capacity.
+        let described = unsafe {
+            cpb_sys::cpb_describe_log_record(&raw const record, text.as_mut_ptr().cast(), text.len(), &raw mut length)
+        };
+        text.truncate(length.min(DESCRIPTION_CAPACITY));
+        let text = String::from_utf8(text).map_err(|error| format!("a description that is not UTF-8: {error}"))?;
+        Ok((call("cpb_core_last_error", status), Some(Description { status: described, of: record.status, text })))
     }
 
     /// The transport address at `position` from which the core accepted a message of `peer`, most

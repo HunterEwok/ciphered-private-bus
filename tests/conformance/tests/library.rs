@@ -12,18 +12,21 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{GROUP_NAME, HOST_NAME, new_device};
+use cpb_conformance::group::{GROUP_NAME, HOST_NAME, hosted_group, new_device};
 use cpb_conformance::observe::{require_suites, supported_suites};
-use cpb_conformance::{Claim, Failure, Strength, build_features, check, library_version};
+use cpb_conformance::{Claim, Failure, Strength, build_features, check, library_version, status_class, status_text};
 use cpb_simulator::device::Call;
 use cpb_simulator::{DeviceConfig, Start, World};
 use cpb_sys::{
     CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, CPB_API_VERSION_MINOR,
-    CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_status,
+    CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_diagnostics_mode, cpb_error_class,
+    cpb_status,
 };
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4c49_4252_4152_5931;
+/// A buffer with no room at all.
+const NO_ROOM: usize = 0;
 
 /// Whether the build has `feature`.
 const fn has(features: u32, feature: cpb_build_feature) -> bool {
@@ -113,5 +116,72 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
     let held = as_built(tool_built, started)
         && bound.is_none_or(|call| as_built(host_built, call))
         && as_built(key_built, generated);
+    check(&world, claim, &observed, held)
+}
+
+/// A buffer too small for the device key gives `CPB_STATUS_BUFFER_TOO_SMALL` and the length needed
+/// (api.md 2.3), a status of `CPB_ERROR_CLASS_UNRECOVERABLE` (A.5). Its log record is described in
+/// release mode by the short message of the status, `cpb_status_text`, and in debug mode by that
+/// message with the cause under it (api.md 9.1 to 9.3). The tool takes the diagnostics mode too.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_small_buffer_is_described_as_the_mode_says() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/library.rs::a_small_buffer_is_described_as_the_mode_says";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let suite = suites.first().copied().ok_or("no suite")?;
+    let mut world = World::new(SEED);
+    let device = new_device(&mut world, TEST, "device", suite)?;
+    let key = world.device_key(device)?;
+    let text = status_text(cpb_status::CPB_STATUS_BUFFER_TOO_SMALL);
+    let mut seen = Vec::new();
+    let mut held = status_class(cpb_status::CPB_STATUS_BUFFER_TOO_SMALL)
+        == cpb_error_class::CPB_ERROR_CLASS_UNRECOVERABLE
+        && !text.is_empty();
+    let mut release_text = String::new();
+    for mode in [cpb_diagnostics_mode::CPB_DIAGNOSTICS_RELEASE, cpb_diagnostics_mode::CPB_DIAGNOSTICS_DEBUG] {
+        let core = world.devices.get_mut(device).ok_or("no such device")?;
+        let set = core.set_diagnostics_mode(mode)?;
+        let (refused, needed) = core.device_key_into(NO_ROOM)?;
+        let (_, description) = core.describe_last_error()?;
+        let description = description.ok_or("cpb_core_last_error gave no record")?;
+        held &= set.is_ok()
+            && refused.status == cpb_status::CPB_STATUS_BUFFER_TOO_SMALL
+            && needed == key.len()
+            && description.status == cpb_status::CPB_STATUS_OK
+            && description.of == cpb_status::CPB_STATUS_BUFFER_TOO_SMALL;
+        if mode == cpb_diagnostics_mode::CPB_DIAGNOSTICS_RELEASE {
+            held &= description.text == text;
+            release_text.clone_from(&description.text);
+        } else {
+            held &= description.text.starts_with(&text) && description.text.len() > release_text.len();
+        }
+        seen.push(format!(
+            "{mode:?}: set {:?}, key into no room {:?} needing {needed} of {}, described {:?} {:?}",
+            set.status,
+            refused.status,
+            key.len(),
+            description.status,
+            description.text
+        ));
+    }
+    let group = hosted_group(&mut world, TEST, suite)?;
+    let tool_mode = world
+        .tools
+        .get_mut(group.tool)
+        .ok_or("the group has no tool")?
+        .set_diagnostics_mode(cpb_diagnostics_mode::CPB_DIAGNOSTICS_DEBUG)?;
+    held &= tool_mode.is_ok();
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 2.3, 9.1, 9.2, 9.3, A.5",
+        expected: "cpb_core_get_device_key into no room gives CPB_STATUS_BUFFER_TOO_SMALL and the key length, a \
+                   status of class CPB_ERROR_CLASS_UNRECOVERABLE; cpb_describe_log_record describes its record as \
+                   cpb_status_text in release mode and as that text with the cause under it in debug mode; \
+                   cpb_core_set_diagnostics_mode and cpb_tool_set_diagnostics_mode return CPB_STATUS_OK",
+        strength: Strength::Required,
+    };
+    let observed = format!("text {text:?}; {}; tool mode {:?}", seen.join("; "), tool_mode.status);
     check(&world, claim, &observed, held)
 }

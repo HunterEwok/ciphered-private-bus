@@ -24,6 +24,7 @@ use cpb::device::records::RECORD_HEADER_LENGTH;
 use cpb::status::Status;
 
 use crate::core_api::*;
+use crate::host_api::{cpb_core_cancel_suspension, cpb_core_certify_group_state, cpb_core_suspend_member};
 use crate::{SuiteLengths, cpb_get_suite_lengths};
 
 /// Random bytes the application gives: the least a core takes for its first seed.
@@ -421,6 +422,29 @@ fn a_core_lives_through_its_key_its_session_and_its_wipe() {
     let mut state = empty_state();
     // SAFETY: as above.
     assert_eq!(unsafe { cpb_core_get_state(handle, &raw mut state) }, Status::WrongState.value());
+    drop(memory);
+}
+
+#[test]
+fn the_host_functions_answer_a_core_that_is_no_host() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    add_entropy(handle);
+    set_external_key(handle);
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::Ok.value());
+    store_all(handle);
+    let (not_host, no_member) = if cfg!(feature = "host") {
+        (Status::NotHost.value(), Status::InvalidArgument.value())
+    } else {
+        (Status::NotBuilt.value(), Status::NotBuilt.value())
+    };
+    // SAFETY: a live core outside any group.
+    assert_eq!(unsafe { cpb_core_certify_group_state(handle, START_TIME) }, not_host);
+    // SAFETY: a live core and a null key reference, which the functions refuse.
+    assert_eq!(unsafe { cpb_core_suspend_member(handle, START_TIME, null()) }, no_member);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_cancel_suspension(handle, START_TIME, null()) }, no_member);
     drop(memory);
 }
 

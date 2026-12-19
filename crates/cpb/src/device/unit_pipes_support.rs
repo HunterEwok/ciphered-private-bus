@@ -20,8 +20,8 @@ use super::log::KeyReference;
 use super::names::Rule;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::TestGroup;
-use super::unit_session_support::{START, join, poll_message};
-use super::unit_support::{Memory, entropy, first_suite, store_next};
+use super::unit_session_support::{START, join, join_as_host, poll_message};
+use super::unit_support::{Memory, entropy, first_suite, host_config, store_next};
 use crate::codec::{RefHashInput, RefHashValue, label};
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::suite_crypto;
@@ -208,6 +208,20 @@ pub(super) fn started_group(memories: &mut [Memory], config: Config) -> (Vec<Nod
     let mut nodes = nodes_in(memories, config);
     let group = group_of(&nodes, HOST_LINE);
     join_all(&mut nodes, &group);
+    (nodes, group)
+}
+
+/// Two group members and the host, which holds the full group state; their sessions started.
+pub(super) fn hosted_nodes(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes = nodes_in(memories, host_config());
+    let group = group_of(&nodes, HOST_LINE);
+    for (index, node) in nodes.iter_mut().enumerate() {
+        if index == HOST {
+            join_as_host(&mut node.core, &group);
+        } else {
+            join(&mut node.core, &group, u16::try_from(index).unwrap());
+        }
+    }
     (nodes, group)
 }
 

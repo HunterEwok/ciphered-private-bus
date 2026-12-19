@@ -598,6 +598,7 @@ impl Core<'_> {
             line_held: false,
             lines_owed: 0,
             lines_sent: 0,
+            certificate_owed: false,
             marks,
             pipe: Pipe::new(),
         });

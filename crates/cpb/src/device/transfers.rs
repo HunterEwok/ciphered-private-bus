@@ -297,7 +297,7 @@ impl Core<'_> {
             .and_then(|entry| entry.peer.as_ref());
         // Before a group state certificate is taken in the session, a member sends only to the
         // host (format 9.5; goal 9).
-        if !self.certificate.in_session && !peer.is_some_and(|peer| peer.link.is_host) {
+        if !self.is_ready() && !peer.is_some_and(|peer| peer.link.is_host) {
             return Err(refuse(Status::NotReady, here!()));
         }
         if self.sends_suspended() {
@@ -865,7 +865,7 @@ impl Core<'_> {
     fn sending_peer(&self, device: &KeyReference) -> Option<usize> {
         let slot = self.peer_slot(device.as_bytes())?;
         let peer = self.peer_table.get(slot)?.peer.as_ref()?;
-        let ready = self.certificate.in_session || peer.link.is_host;
+        let ready = self.is_ready() || peer.link.is_host;
         (ready && peer.pipe.keys.is_some() && !peer.marks.key_revoked).then_some(slot)
     }
 

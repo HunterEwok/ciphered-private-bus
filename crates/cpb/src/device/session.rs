@@ -123,8 +123,15 @@ pub struct SignatureRequest<'a> {
 /// an addressed session announcement (format 3.4, 7.2).
 #[must_use]
 pub fn longest_signature_content(suite: CipherSuite) -> usize {
+    signature_content_length(suite, super::messages::addressed_announcement_length(suite))
+}
+
+/// Bytes of the `SignatureContent` in `suite` whose `to_be_signed` is `to_be_signed` bytes long
+/// (format 3.4).
+#[must_use]
+pub fn signature_content_length(suite: CipherSuite, to_be_signed: usize) -> usize {
     let lengths = suite.lengths();
-    [NUMBER_FIELD, lengths.owner_key, NUMBER_FIELD, lengths.hash, super::messages::addressed_announcement_length(suite)]
+    [NUMBER_FIELD, lengths.owner_key, NUMBER_FIELD, lengths.hash, to_be_signed]
         .into_iter()
         .fold(0, usize::saturating_add)
 }
@@ -324,6 +331,7 @@ impl Core<'_> {
     pub(super) fn advance_and_log(&mut self) {
         let advanced = self
             .advance_own_session()
+            .and_then(|()| self.advance_certificate())
             .and_then(|()| self.advance_answers())
             .and_then(|()| self.complete_pipes())
             .and_then(|()| self.report_transfers());
@@ -367,6 +375,14 @@ impl Core<'_> {
     /// the kind of the message and the purpose. The own announcement comes before any answer.
     fn next_signature_request(&mut self) -> Result<Option<(u32, usize, MessageKind, &'static CStr)>, Failure> {
         let Some(session) = self.session.filter(|session| session.announcing == Announcing::SignatureNeeded) else {
+            if let Some((request_id, length)) = self.next_certificate_request()? {
+                return Ok(Some((
+                    request_id,
+                    length,
+                    MessageKind::GroupStateCertificate,
+                    super::certify::PURPOSE_CERTIFICATE,
+                )));
+            }
             return Ok(self.next_answer_request()?.map(|(request_id, length)| {
                 (
                     request_id,
@@ -403,7 +419,10 @@ impl Core<'_> {
         let Some(session) =
             self.session.filter(|session| session.announcing == Announcing::SignatureRequested(request_id))
         else {
-            return self.take_answer_signature(request_id, signature).unwrap_or_else(|| Err(invalid(here!())));
+            return self
+                .take_certificate_signature(request_id, signature)
+                .or_else(|| self.take_answer_signature(request_id, signature))
+                .unwrap_or_else(|| Err(invalid(here!())));
         };
         let (suite, crypto) = self.group_crypto()?;
         if signature.len() != suite.lengths().device_signature {
@@ -449,7 +468,8 @@ impl Core<'_> {
         self.check_not_wiped()?;
         if !self.session.is_some_and(|session| session.announcing == Announcing::SignatureRequested(request_id)) {
             return self
-                .drop_answer_request(request_id)
+                .drop_certificate_request(request_id)
+                .or_else(|| self.drop_answer_request(request_id))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, here!()));
         }
         self.set_announcing(Announcing::Unannounced);

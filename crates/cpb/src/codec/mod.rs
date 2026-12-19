@@ -49,7 +49,9 @@ pub use frame::{
 };
 pub use group_state::{DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate};
 pub use kinds::{Exchange, MessageKind, PacketKind};
-pub use line_set::{LineRun, LineSet, LineSetForm, LineSetShape, bitmap_length, encode_line_set};
+pub use line_set::{
+    LineRun, LineSet, LineSetForm, LineSetShape, bitmap_indexes, bitmap_length, encode_line_set, encode_line_set_of,
+};
 pub use list::{Element, LengthWidth, List, ListIter, write_elements};
 pub use numbers::*;
 pub use packet::{

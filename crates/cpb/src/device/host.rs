@@ -62,6 +62,12 @@ const ORDER_ENTRY: usize = 2;
 const LONGEST_PATH: usize = MAX_PATH_HASHES * MAX_HASH_LENGTH;
 /// The two children of a node of the heap the index of keys is sorted with.
 const HEAP_CHILDREN: usize = 2;
+/// The two bitmaps a host keeps: of the suspended lines and of the revoked lines (format 6.7).
+const MARK_BITMAPS: usize = 2;
+/// Bits in a byte of a bitmap (format 5).
+const BITS_PER_BYTE: usize = 8;
+/// The bit of index 0 of a byte of a bitmap: its highest bit (format 5).
+const FIRST_BIT_OF_BYTE: u8 = 0x80;
 
 /// The names of the records in the places of their fields.
 const FULL_GROUP_STATE_RECORD: &str = "FullGroupStateRecord";
@@ -115,6 +121,57 @@ pub fn issued_certificate_record_length(suite: CipherSuite, members: u16) -> usi
         return 0;
     }
     with_header(longest_certificate(suite))
+}
+
+/// Bytes of the longest `SignatureContent` of a group state certificate a host of `suite` signs; 0
+/// for a device that never hosts (format 3.4, 6.7).
+#[must_use]
+pub fn longest_certificate_signature_content(suite: CipherSuite, members: u16) -> usize {
+    if members == 0 {
+        return 0;
+    }
+    let to_be_signed = longest_certificate(suite).saturating_sub(suite.lengths().device_signature);
+    super::session::signature_content_length(suite, to_be_signed)
+}
+
+/// Bytes of the bitmaps of the suspended and of the revoked lines of a group of `members` lines,
+/// one after the other.
+#[must_use]
+pub fn hosted_marks_length(members: u16) -> usize {
+    bitmap_length(members).saturating_mul(MARK_BITMAPS)
+}
+
+/// The bitmaps of the suspended and of the revoked lines in `marks`, each of half its bytes.
+pub fn split_marks(marks: &mut [u8]) -> Option<(&mut [u8], &mut [u8])> {
+    let half = marks.len().checked_div(MARK_BITMAPS)?;
+    marks.split_at_mut_checked(half)
+}
+
+/// The byte of `index` in a bitmap and the bit of it in that byte (format 5: bit 0 is the
+/// highest bit of the first byte).
+fn bit_place(index: u16) -> Option<(usize, u8)> {
+    let shift = u32::try_from(usize::from(index).checked_rem(BITS_PER_BYTE)?).ok()?;
+    Some((usize::from(index).checked_div(BITS_PER_BYTE)?, FIRST_BIT_OF_BYTE.checked_shr(shift)?))
+}
+
+/// Whether the bit of `index` is set in `bitmap`; a bitmap too short has none set there.
+#[must_use]
+pub fn bit_of(bitmap: &[u8], index: u16) -> bool {
+    bit_place(index).and_then(|(byte, bit)| Some(bitmap.get(byte)? & bit != 0)).unwrap_or(false)
+}
+
+/// Sets the bit of `index` in `bitmap` to `value`; gives whether it changed, or `None` if the
+/// bitmap has no such bit.
+pub fn set_bit(bitmap: &mut [u8], index: u16, value: bool) -> Option<bool> {
+    let (byte, bit) = bit_place(index)?;
+    let byte = bitmap.get_mut(byte)?;
+    let was = *byte & bit != 0;
+    if value {
+        *byte |= bit;
+    } else {
+        *byte &= !bit;
+    }
+    Some(was != value)
 }
 
 /// Bytes of the index of the keys of `members` lines of `suite`.
@@ -173,6 +230,27 @@ pub struct IssuedCertificate {
     pub host_number: u32,
     /// Bytes of its record in the area of the record.
     pub record_length: usize,
+    /// Its record is confirmed: the host sends it only from then on (format 6.7).
+    pub stored: bool,
+}
+
+/// Where a group state certificate the host makes, and has not yet signed, stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Signing {
+    /// To be signed: in the library once its generator gives bytes, or asked of the application.
+    Needed,
+    /// The signature is asked of the application with this request.
+    Requested(u32),
+}
+
+/// The group state certificate the host makes next: its number, with the sets the host keeps
+/// now (format 6.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Draft {
+    /// `host_number`.
+    pub host_number: u32,
+    /// Where its signature stands.
+    pub signing: Signing,
 }
 
 /// What the core keeps in its own structure of the group it hosts; the full group state and the
@@ -183,6 +261,11 @@ pub struct Hosted {
     pub record_length: usize,
     /// The last group state certificate issued for this group state, if any.
     pub issued: Option<IssuedCertificate>,
+    /// The group state certificate being made, if any: it takes the place of `issued` once
+    /// signed.
+    pub draft: Option<Draft>,
+    /// The record of `issued` waits for room in the table of records.
+    pub record_owed: bool,
 }
 
 /// The records of the group a host holds as given back.
@@ -205,6 +288,9 @@ pub struct HostAreas<'a> {
     pub group_state: &'a mut [u8],
     /// The record of the own line with its proof and display name, made from the full group state.
     pub own_line: &'a mut [u8],
+    /// The bitmaps of the suspended and of the revoked lines, one after the other, each of half
+    /// the area: set from the group state certificate issued for this group state, if any.
+    pub marks: &'a mut [u8],
 }
 
 /// What a host takes of its records: the group it holds as a group member does, the lengths of the
@@ -500,8 +586,9 @@ pub fn take_hosted_group(
     if own_index != state.host {
         return Err(refused_set(Rule::Host, here!()));
     }
+    areas.marks.fill(0);
     let issued = match records.issued_certificate {
-        Some(bytes) => issued_for(bytes, config, &full, device_public)?,
+        Some(bytes) => issued_for(bytes, config, &full, device_public, areas.marks)?,
         None => None,
     };
     let (group_state_length, own_line_length) = make_member_records(crypto, &full, state_bytes, own_index, areas)?;
@@ -524,7 +611,7 @@ pub fn take_hosted_group(
         held,
         group_state_length,
         own_line_length,
-        hosted: Hosted { record_length: records.full_group_state.len(), issued },
+        hosted: Hosted { record_length: records.full_group_state.len(), issued, draft: None, record_owed: false },
     })
 }
 
@@ -564,12 +651,14 @@ fn check_lines(crypto: &'static dyn SuiteCrypto, full: &FullGroupState<'_>, keys
 }
 
 /// The group state certificate the host issued, of the record `bytes`, if it certifies the group
-/// state of `full`; a record of another group state is left as it is (format 6.7).
+/// state of `full`, with its sets written into the bitmaps of `marks`, which are empty before; a
+/// record of another group state is left as it is (format 6.7).
 fn issued_for(
     bytes: &[u8],
     config: &Config,
     full: &FullGroupState<'_>,
     device_public: &[u8],
+    marks: &mut [u8],
 ) -> Result<Option<IssuedCertificate>, Failure> {
     let state = &full.group_state;
     let suite = state.cipher_suite;
@@ -590,7 +679,14 @@ fn issued_for(
         split_signature(message, suite.lengths().device_signature).map_err(|_| refused_set(Rule::Length, here!()))?;
     verify_signed(crypto, Signer::Device, device_public, &state.group, certified, host_signature)
         .map_err(|_| refused_set(Rule::Signature, here!()))?;
-    Ok(Some(IssuedCertificate { host_number: certificate.host_number, record_length: bytes.len() }))
+    let (suspended, revoked) = split_marks(marks).ok_or_else(|| internal(here!()))?;
+    for index in certificate.suspended.indexes() {
+        set_bit(suspended, index, true).ok_or_else(|| internal(here!()))?;
+    }
+    for index in certificate.revoked.indexes() {
+        set_bit(revoked, index, true).ok_or_else(|| internal(here!()))?;
+    }
+    Ok(Some(IssuedCertificate { host_number: certificate.host_number, record_length: bytes.len(), stored: true }))
 }
 
 /// Makes in `areas` the records of the group state and of the own line at `own_index`, with its

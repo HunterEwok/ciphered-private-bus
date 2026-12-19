@@ -421,6 +421,9 @@ impl Core<'_> {
     /// What the group state certificate held says of line `line_index`: nothing before one is
     /// taken.
     pub(super) fn certificate_marks(&self, line_index: u16) -> (bool, bool) {
+        if self.hosted.is_some() {
+            return self.hosted_marks_of(line_index);
+        }
         let Some(group) = self.group else { return (false, false) };
         let Some(bytes) = self.certificate.length.and_then(|length| self.areas.certificate.get(..length)) else {
             return (false, false);
@@ -515,7 +518,12 @@ impl Core<'_> {
             let (device, sealed) = self.seal_for(slot, |keys, out| seal_into(crypto, suite, keys, &content, out))?;
             return self.sent_or_renewed(sealed, device, address, SECTION_STATE_REQUEST);
         }
-        let ready = self.certificate.in_session;
+        if held.is_host()
+            && let Some(sent) = self.write_certificate_packet()?
+        {
+            return Ok(Some(sent));
+        }
+        let ready = self.is_ready();
         let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && (peer.link.is_host || ready)) else {
             return self.write_next_transfer_packet();
         };

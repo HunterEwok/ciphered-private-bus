@@ -39,6 +39,7 @@ use cpb::codec::CipherSuite;
 use cpb::status::{ErrorClass, Status};
 
 pub mod core_api;
+pub mod host_api;
 pub mod not_built;
 pub mod peer_api;
 pub mod session_api;

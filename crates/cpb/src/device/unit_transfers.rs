@@ -616,9 +616,13 @@ fn the_host_sends_transfers_to_a_member_and_takes_them_from_one() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);
     let host = nodes[HOST].device();
-    // The host holds no group state certificate of its own in this version of the library, so it
-    // sends no transfer yet; it takes one from a member.
-    assert_eq!(open(&mut nodes, HOST, FIRST), Err(Status::NotReady));
+    // The host is ready from its start: a member takes its transfer, and it takes one from a
+    // member (format 9.5).
+    let to_member = open(&mut nodes, HOST, FIRST).unwrap();
+    send(&mut nodes, (HOST, FIRST, to_member), FIRST_PACKET, true, PAYLOAD).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    let (_, payloads) = events_of(&mut nodes, FIRST);
+    assert_eq!(payloads, [PAYLOAD.to_vec()]);
     let number = open(&mut nodes, FIRST, HOST).unwrap();
     send(&mut nodes, (FIRST, HOST, number), FIRST_PACKET, true, PAYLOAD).unwrap();
     assert_eq!(settle(&mut nodes), []);

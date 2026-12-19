@@ -28,6 +28,12 @@ pub enum StoreContent {
     /// `CPB_RECORD_CERTIFICATE_NUMBER`, from the group state certificate the core holds when it
     /// is written (format 6.7).
     CertificateNumber,
+    /// `CPB_RECORD_GROUP_STATE_CERTIFICATE`, from the group state certificate the host issued last
+    /// when it is written, whose `host_number` this is; 0 until its first part is polled.
+    IssuedCertificate {
+        /// The host number of the certificate written.
+        host_number: u32,
+    },
 }
 
 /// Where a record is in its life.

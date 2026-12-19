@@ -23,6 +23,7 @@
 //! The application polls the records to write with [`Core::poll_store`] and confirms each with
 //! [`Core::confirm_store`]. [`Core::wipe`] erases everything the core holds.
 
+mod certify;
 pub mod config;
 pub mod events;
 pub mod failure;
@@ -45,6 +46,8 @@ pub mod window;
 
 // The tests of the core need a cipher suite and are built only with one (each file says so);
 // `unit_no_suite` runs in every build.
+#[cfg(test)]
+mod unit_certify;
 #[cfg(test)]
 mod unit_core;
 #[cfg(test)]
@@ -137,6 +140,7 @@ struct Areas<'m> {
     full_group_state: &'m mut [u8],
     hosted_keys: &'m mut [u8],
     issued_certificate: &'m mut [u8],
+    hosted_marks: &'m mut [u8],
     session_private: &'m mut [u8],
     session_public: &'m mut [u8],
     session_signature: &'m mut [u8],
@@ -168,6 +172,7 @@ impl<'m> Areas<'m> {
         let (full_group_state, rest) = rest.split_at_mut_checked(areas.full_group_state)?;
         let (hosted_keys, rest) = rest.split_at_mut_checked(areas.hosted_keys)?;
         let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
+        let (hosted_marks, rest) = rest.split_at_mut_checked(areas.hosted_marks)?;
         let (session_private, rest) = rest.split_at_mut_checked(areas.session_private)?;
         let (session_public, rest) = rest.split_at_mut_checked(areas.session_public)?;
         let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
@@ -194,6 +199,7 @@ impl<'m> Areas<'m> {
             full_group_state,
             hosted_keys,
             issued_certificate,
+            hosted_marks,
             session_private,
             session_public,
             session_signature,
@@ -243,6 +249,7 @@ impl<'m> Areas<'m> {
         self.full_group_state.zeroize();
         self.hosted_keys.zeroize();
         self.issued_certificate.zeroize();
+        self.hosted_marks.zeroize();
     }
 
     /// The area a record of `kind` is given back into: the records of a full group state and of
@@ -885,6 +892,7 @@ impl<'m> Core<'m> {
                 keys: &mut *areas.hosted_keys,
                 group_state: &mut *areas.group_state,
                 own_line: &mut *areas.own_line,
+                marks: &mut *areas.hosted_marks,
             };
             let taken = host::take_hosted_group(&records, &self.config, key.suite, public, &mut made)?;
             self.group_records.group_state = Some(taken.group_state_length);
@@ -892,6 +900,9 @@ impl<'m> Core<'m> {
             self.group_records.host_line = None;
             self.group_records.certificate_number = None;
             self.hosted = Some(taken.hosted);
+            if taken.hosted.issued.is_none() {
+                self.draft_first_certificate();
+            }
             return Ok(Some(taken.held));
         }
         if lengths.group.is_none() && (lengths.full_group_state.is_some() || lengths.issued_certificate.is_some()) {
@@ -1160,6 +1171,9 @@ impl<'m> Core<'m> {
                     StoreContent::CertificateNumber => {
                         (RecordKind::CertificateNumber, group::CERTIFICATE_NUMBER_FORM, false)
                     }
+                    StoreContent::IssuedCertificate { .. } => {
+                        (RecordKind::GroupStateCertificate, host::ISSUED_CERTIFICATE_FORM, false)
+                    }
                 };
                 let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
                 Ok(Some(StorePart {
@@ -1237,6 +1251,10 @@ impl<'m> Core<'m> {
                 let length = group::encode_certificate_number(held.suite, &number, self.areas.record_out)?;
                 Ok((content, length))
             }
+            StoreContent::IssuedCertificate { .. } => {
+                let (host_number, length) = self.write_issued_record()?;
+                Ok((StoreContent::IssuedCertificate { host_number }, length))
+            }
         }
     }
 
@@ -1293,10 +1311,12 @@ impl<'m> Core<'m> {
                     self.session = None;
                 }
             }
+            (StoreContent::IssuedCertificate { host_number }, true) => self.issued_record_stored(host_number),
             // The core goes on with the group state certificate it took: a number not stored lets
-            // it take, after a restart, only the certificate stored before or a later one
-            // (format 6.7).
-            (StoreContent::CertificateNumber, _) => {}
+            // it take, after a restart, only the certificate stored before or a later one. A
+            // certificate the host issued and could not store is not sent: the host certifies
+            // again with `cpb_core_certify_group_state`, under a higher number (format 6.7).
+            (StoreContent::CertificateNumber | StoreContent::IssuedCertificate { .. }, _) => {}
         }
         if written {
             self.step(SECTION_RECORDS, here!());
@@ -1368,14 +1388,24 @@ impl<'m> Core<'m> {
             cipher_suite: group.map(|group| group.suite),
             epoch: group.map_or(0, |group| group.epoch),
             group_state_number: group.map_or(0, |group| group.group_state_number),
-            host_number: group.and_then(|group| group.certificate).map_or(0, |certificate| certificate.host_number),
+            host_number: match self.hosted.and_then(|hosted| hosted.issued) {
+                Some(issued) => issued.host_number,
+                None => group.and_then(|group| group.certificate).map_or(0, |certificate| certificate.host_number),
+            },
             boot_count: self.boot_count,
-            ready: self.certificate.in_session && self.phase != Phase::Wiped,
+            ready: self.is_ready() && self.phase != Phase::Wiped,
             suspended: self.certificate.own_suspended && self.phase != Phase::Wiped,
             device: self.device_reference().unwrap_or(KeyReference::NONE),
             state_version: self.state_version,
             peer_count: if self.phase == Phase::Wiped { 0 } else { self.peer_count() },
         }
+    }
+
+    /// Whether the core is ready (`cpb_core_state`, `ready`): the host always; a group member once
+    /// it holds a group state certificate of the group state it holds, taken in its current session
+    /// (format 9.5).
+    pub(super) fn is_ready(&self) -> bool {
+        self.certificate.in_session || self.group.is_some_and(|group| group.is_host())
     }
 
     /// The key reference of the device key, `RefHash("CPB key reference", member_key)`

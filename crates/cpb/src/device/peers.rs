@@ -234,6 +234,9 @@ pub(super) struct Peer {
     pub(super) lines_owed: u8,
     /// The own line packets sent to it in this pipe.
     pub(super) lines_sent: u8,
+    /// Host: the latest group state certificate is owed to it in a certificate packet (format
+    /// 9.6).
+    pub(super) certificate_owed: bool,
     /// What keeps this device from it.
     pub(super) marks: PeerMarks,
     /// The pipe with that session.

@@ -181,10 +181,12 @@ impl Config {
             full_group_state: largest_hosted(host::longest_full_group_state_record),
             hosted_keys: largest_hosted(host::hosted_keys_length),
             issued_certificate: largest_hosted(host::issued_certificate_record_length),
+            hosted_marks: host::hosted_marks_length(hosted),
             session_private: largest(session_private_length),
             session_public: largest(|suite| suite.lengths().session_key),
             session_signature: largest(|suite| suite.lengths().device_signature),
-            signature_content: largest(session::longest_signature_content),
+            signature_content: largest(session::longest_signature_content)
+                .max(largest_hosted(host::longest_certificate_signature_content)),
             message_out: largest(messages::longest_message_sent),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
@@ -270,6 +272,8 @@ pub struct ByteAreas {
     pub hosted_keys: usize,
     /// Host: the record of the last group state certificate it issued.
     pub issued_certificate: usize,
+    /// Host: the bitmaps of the lines it suspends and of the lines whose key it revokes.
+    pub hosted_marks: usize,
     /// The private key of the session key pair.
     pub session_private: usize,
     /// The public key of the session key pair.
@@ -321,6 +325,7 @@ impl ByteAreas {
             self.full_group_state,
             self.hosted_keys,
             self.issued_certificate,
+            self.hosted_marks,
             self.session_private,
             self.session_public,
             self.session_signature,

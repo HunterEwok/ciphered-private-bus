@@ -245,6 +245,7 @@ impl Core<'_> {
     /// Derives the keys of every pipe whose two secrets are held and whose own answer is signed,
     /// when the table of events has room to report it.
     pub(super) fn complete_pipes(&mut self) -> Result<(), Failure> {
+        let host = self.group.is_some_and(|group| group.is_host());
         for slot in 0..self.peer_table.len() {
             let ready = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| {
                 peer.pipe.keys.is_none()
@@ -262,8 +263,10 @@ impl Core<'_> {
             let device = self.peer_device(slot);
             if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
                 peer.pipe.keys = Some(keys);
-                // The own line goes to the other device once in the pipe (format 9.13).
+                // The own line goes to the other device once in the pipe (format 9.13); the host's
+                // latest group state certificate, from the host (format 9.6).
                 peer.lines_owed = 1;
+                peer.certificate_owed = host;
             }
             // Both secrets are erased once the keys are derived (format 7.2, 10.2); the own
             // encapsulation stays until the answer is written.

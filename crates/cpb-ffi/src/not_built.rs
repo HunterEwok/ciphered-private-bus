@@ -18,27 +18,6 @@ pub extern "C" fn cpb_core_bind_group(_core: *mut c_void, _group: *const c_void)
     Status::NotBuilt.value()
 }
 
-/// `cpb_core_suspend_member`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_suspend_member(_core: *mut c_void, _now: u64, _member: *const c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_cancel_suspension`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_cancel_suspension(_core: *mut c_void, _now: u64, _member: *const c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_certify_group_state`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_certify_group_state(_core: *mut c_void, _now: u64) -> u32 {
-    Status::NotBuilt.value()
-}
-
 /// `cpb_core_issue_bootstrapping_code`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]

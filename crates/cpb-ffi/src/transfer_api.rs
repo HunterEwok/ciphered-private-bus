@@ -27,7 +27,7 @@ macro_rules! here {
 ///
 /// `device` is null or points to a `cpb_key_reference`.
 #[allow(unsafe_code, reason = "reads caller memory")]
-unsafe fn reference_of(device: *const KeyReferenceFields) -> Option<KeyReferenceFields> {
+pub(crate) unsafe fn reference_of(device: *const KeyReferenceFields) -> Option<KeyReferenceFields> {
     if device.is_null() || !device.is_aligned() {
         return None;
     }
@@ -36,7 +36,7 @@ unsafe fn reference_of(device: *const KeyReferenceFields) -> Option<KeyReference
 }
 
 /// The bytes of `reference`; `None` if its length is past them.
-fn bytes_of(reference: &KeyReferenceFields) -> Option<&[u8]> {
+pub(crate) fn bytes_of(reference: &KeyReferenceFields) -> Option<&[u8]> {
     reference.bytes.get(..usize::from(reference.length))
 }
 

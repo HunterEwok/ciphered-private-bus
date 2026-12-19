@@ -69,7 +69,7 @@ fn encode(message: &AnyMessage<'_>) -> Vec<u8> {
 fn three_devices_make_a_pipe_with_each_other() {
     let config = test_config();
     let mut memories = memories(&config, DEVICES);
-    let (mut nodes, _) = started_group(&mut memories, config);
+    let (mut nodes, group) = started_group(&mut memories, config);
     let discards = settle(&mut nodes);
     assert!(discards.is_empty(), "{discards:?}");
     for (index, node) in nodes.iter_mut().enumerate() {
@@ -89,7 +89,8 @@ fn three_devices_make_a_pipe_with_each_other() {
     assert_eq!(host_seen.boot_count, nodes[HOST].core.state().boot_count);
     assert_eq!(host_seen.last_received, MESSAGE_TIME);
     assert_eq!(host_seen.address_count, 1);
-    assert!(host_seen.display_name.is_empty());
+    // The host is ready from its start and sends its own line packet in each pipe (format 9.13).
+    assert_eq!(host_seen.display_name, group.lines[usize::from(HOST_LINE)].name.as_slice());
     let (address, when) = nodes[FIRST].core.peer_address(host_device.as_bytes(), 0).unwrap();
     assert_eq!((address, when), (nodes[HOST].address, MESSAGE_TIME));
     assert_eq!(nodes[FIRST].core.peer_address(host_device.as_bytes(), 1), Err(Status::InvalidArgument));

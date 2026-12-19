@@ -230,6 +230,12 @@ impl RandomSource {
         }
     }
 
+    /// Whether the generator of this startup gives bytes: its seed is stored.
+    #[must_use]
+    pub const fn can_fill(&self) -> bool {
+        matches!(self.startup, Startup::Stored(_))
+    }
+
     /// Fills `out` from the generator of this startup.
     ///
     /// # Errors

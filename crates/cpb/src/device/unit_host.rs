@@ -20,9 +20,9 @@ use super::host::{self, KeyIndex};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
 use super::transmit::Destination;
 use super::unit_group_support::*;
-use super::unit_packets_support::{CertificateFields, certificate, device_private};
+use super::unit_packets_support::{CertificateFields, device_private, issued_record};
 use super::unit_pipes_support::*;
-use super::unit_session_support::{join, join_as_host, poll_message};
+use super::unit_session_support::{join, poll_message};
 use super::unit_support::*;
 use crate::codec::{
     AnnouncementWithLine, AnyMessage, CipherSuite, Element, MAX_MEMBERS, REGISTERED_SUITES, SALT_LENGTH,
@@ -314,11 +314,6 @@ fn a_full_group_state_without_its_group_is_refused() {
     );
 }
 
-/// The record of a group state certificate of `fields`, signed with `private`.
-fn issued_record(group: &TestGroup, fields: &CertificateFields, private: &[u8]) -> Vec<u8> {
-    group.record(RecordKind::GroupStateCertificate, &certificate(group, fields, private))
-}
-
 #[test]
 fn the_certificate_issued_last_applies_to_the_group_state_it_names() {
     let mut memory = Memory::new(&host_config(), 0);
@@ -393,20 +388,6 @@ fn the_records_of_the_later_group_state_are_taken_when_both_sets_are_given() {
 
 // ---------------------------------------------------------------------------------------------
 // Announcements at the host (format 7.5; C.3, host, `session_announcement`).
-
-/// Two group members and the host, which holds the full group state; their sessions started.
-fn hosted_nodes(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
-    let mut nodes = nodes_in(memories, host_config());
-    let group = group_of(&nodes, HOST_LINE);
-    for (index, node) in nodes.iter_mut().enumerate() {
-        if index == HOST {
-            join_as_host(&mut node.core, &group);
-        } else {
-            join(&mut node.core, &group, u16::try_from(index).unwrap());
-        }
-    }
-    (nodes, group)
-}
 
 /// The announcement inside the `AnnouncementWithLine` `bytes`, alone.
 fn alone(bytes: &[u8]) -> Vec<u8> {

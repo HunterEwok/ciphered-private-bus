@@ -76,7 +76,10 @@ pub(super) fn join_as_host(core: &mut Core<'_>, group: &TestGroup) {
 /// Polls and confirms every record waiting.
 pub(super) fn confirm_records(core: &mut Core<'_>) {
     while let Some(polled) = poll_record(core) {
-        assert!(matches!(polled.kind, RecordKind::BootCountAndSeed | RecordKind::CertificateNumber));
+        assert!(matches!(
+            polled.kind,
+            RecordKind::BootCountAndSeed | RecordKind::CertificateNumber | RecordKind::GroupStateCertificate
+        ));
         core.confirm_store(polled.store_id, crate::status::Status::Ok.value(), 0).unwrap();
     }
 }

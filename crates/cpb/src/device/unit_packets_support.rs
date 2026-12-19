@@ -16,6 +16,7 @@
 
 use super::Core;
 use super::log::KeyReference;
+use super::names::RecordKind;
 use super::packets::seal_into;
 use super::unit_group_support::{Bytes, TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_pipes_support::RANDOMNESS_BYTE;
@@ -132,4 +133,9 @@ pub(super) fn sealed_by(sender: &mut Core<'_>, to: &KeyReference, content: &Pack
 pub(super) fn certificate_packet(host: &mut Core<'_>, to: &KeyReference, certificate: &[u8]) -> Vec<u8> {
     let message = GroupStateCertificate::read(&mut Reader::new(certificate), first_suite()).unwrap();
     sealed_by(host, to, &PacketContent::Certificate(CertificatePacketContent { group_state_certificate: message }))
+}
+
+/// The record of a group state certificate of `fields`, signed with `private`.
+pub(super) fn issued_record(group: &TestGroup, fields: &CertificateFields, private: &[u8]) -> Vec<u8> {
+    group.record(RecordKind::GroupStateCertificate, &certificate(group, fields, private))
 }

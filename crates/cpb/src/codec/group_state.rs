@@ -10,7 +10,7 @@ use super::frame::{
     Extent, SignatureField, check_suite_for, read_frame, read_suite, read_tail, write_message, write_suite,
 };
 use super::kinds::MessageKind;
-use super::line_set::LineSet;
+use super::line_set::{LineSet, bitmap_indexes, encode_line_set_of};
 use super::list::{Element, LengthWidth, List};
 use super::numbers::{CLOSURE_STATE_NUMBER, MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME};
 use super::reader::Reader;
@@ -519,6 +519,53 @@ impl GroupStateCertificate<'_> {
     /// The message has no encoding, or the sink is full.
     pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
+    }
+
+    /// Writes `to_be_signed` (format 3.4) with the sets whose indexes are the bits set in the
+    /// bitmaps `suspended` and `revoked`, in the form they take in a group state of `line_count`
+    /// lines (format 5), in place of `self.suspended` and `self.revoked`: so a host writes a new
+    /// group state certificate from the sets it keeps.
+    ///
+    /// # Errors
+    ///
+    /// A set holds `host` or an index not below `line_count`, the message has no encoding, or the
+    /// sink is full.
+    pub fn write_to_be_signed_with_bitmaps<S: Sink + ?Sized>(
+        &self,
+        sink: &mut S,
+        suspended: &[u8],
+        revoked: &[u8],
+        line_count: u16,
+    ) -> Result<(), EncodeError> {
+        if bitmap_indexes(suspended).any(|index| index == self.host) {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, CERTIFICATE_SUSPENDED));
+        }
+        if bitmap_indexes(revoked).any(|index| index == self.host) {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, CERTIFICATE_REVOKED));
+        }
+        let suite = self.cipher_suite;
+        let signature = SignatureField {
+            bytes: self.host_signature,
+            length: suite.lengths().device_signature,
+            place: CERTIFICATE_SIGNATURE,
+        };
+        write_message(
+            sink,
+            MessageKind::GroupStateCertificate,
+            self.minor_version,
+            self.tail,
+            Some(signature),
+            Extent::ToBeSigned,
+            &|sink| {
+                write_suite(sink, suite)?;
+                self.group.write(suite, sink)?;
+                put_u32(sink, self.group_state_number, CERTIFICATE_NUMBER)?;
+                put_u16(sink, self.host, CERTIFICATE_HOST)?;
+                put_u32(sink, self.host_number, CERTIFICATE_HOST_NUMBER)?;
+                encode_line_set_of(sink, || bitmap_indexes(suspended), line_count)?;
+                encode_line_set_of(sink, || bitmap_indexes(revoked), line_count)
+            },
+        )
     }
 
     fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {

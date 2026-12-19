@@ -82,6 +82,15 @@ impl CipherSuite {
 }
 
 /// The lengths in bytes that a cipher suite sets, and its two limits on keys (format 4.2).
+/// What one packet that fails to open under a key adds to the count of that key (format 9.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FailureUnit {
+    /// Its weight L + 1, L being the 16-byte blocks of its associated data and plaintext.
+    WeightedBlocks,
+    /// One, whatever its length.
+    Packet,
+}
+
 /// A length the suite does not define is `None`, and so is everything that uses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SuiteLengths {
@@ -123,8 +132,11 @@ pub struct SuiteLengths {
     pub short_code_device_confirmation: Option<usize>,
     /// The decimal digits of a short bootstrapping code (format 8.6).
     pub short_code_digits: Option<usize>,
-    /// `Nfail`: blocks of failed packets allowed under one key.
-    pub failed_blocks_limit: u64,
+    /// What one packet that fails to open adds to the count of its key (format 9.10).
+    pub failure_unit: FailureUnit,
+    /// `Nfail`: the count of failed packets, in [`Self::failure_unit`], at which a receiver drops
+    /// the key (format 9.10).
+    pub failure_limit: u64,
     /// `Nseal`: blocks sealed under one key.
     pub sealed_blocks_limit: Option<u64>,
 }
@@ -138,8 +150,8 @@ pub const SESPAKE_CODE_DIGITS: usize = 11;
 const CHACHA20_POLY1305_FAILED_BLOCKS: u64 = 1 << 46;
 /// `2^63`, Nfail of the suites with AES-256-GCM and SM4-GCM (format 9.10).
 const GCM_FAILED_BLOCKS: u64 = 1 << 63;
-/// `2^18`, Nfail of the suite with Kuznyechik-MGM (format 9.10).
-const MGM_FAILED_BLOCKS: u64 = 1 << 18;
+/// `2^21`, Nfail of the suite with Kuznyechik-MGM, counted in packets (format 9.10).
+const MGM_FAILED_PACKETS: u64 = 1 << 21;
 /// `2^36 - 1`, Nseal of the suites with AES-256-GCM and SM4-GCM (format 9.2).
 const GCM_SEALED_BLOCKS: u64 = (1 << 36) - 1;
 /// `2^42`, Nseal of the suite with Kuznyechik-MGM (format 9.2).
@@ -165,7 +177,8 @@ const LENGTHS_0001: SuiteLengths = SuiteLengths {
     short_code_device_announcement_confirmation: Some(32),
     short_code_device_confirmation: None,
     short_code_digits: Some(SPAKE2_PLUS_CODE_DIGITS),
-    failed_blocks_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
+    failure_unit: FailureUnit::WeightedBlocks,
+    failure_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
     sealed_blocks_limit: None,
 };
 
@@ -189,7 +202,8 @@ const LENGTHS_0002: SuiteLengths = SuiteLengths {
     short_code_device_announcement_confirmation: Some(32),
     short_code_device_confirmation: None,
     short_code_digits: Some(SPAKE2_PLUS_CODE_DIGITS),
-    failed_blocks_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
+    failure_unit: FailureUnit::WeightedBlocks,
+    failure_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
     sealed_blocks_limit: None,
 };
 
@@ -213,7 +227,8 @@ const LENGTHS_0003: SuiteLengths = SuiteLengths {
     short_code_device_announcement_confirmation: Some(32),
     short_code_device_confirmation: None,
     short_code_digits: Some(SPAKE2_PLUS_CODE_DIGITS),
-    failed_blocks_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
+    failure_unit: FailureUnit::WeightedBlocks,
+    failure_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
     sealed_blocks_limit: None,
 };
 
@@ -237,7 +252,8 @@ const LENGTHS_0004: SuiteLengths = SuiteLengths {
     short_code_device_announcement_confirmation: Some(64),
     short_code_device_confirmation: None,
     short_code_digits: Some(SPAKE2_PLUS_CODE_DIGITS),
-    failed_blocks_limit: GCM_FAILED_BLOCKS,
+    failure_unit: FailureUnit::WeightedBlocks,
+    failure_limit: GCM_FAILED_BLOCKS,
     sealed_blocks_limit: Some(GCM_SEALED_BLOCKS),
 };
 
@@ -261,7 +277,8 @@ const LENGTHS_0005: SuiteLengths = SuiteLengths {
     short_code_device_announcement_confirmation: Some(0),
     short_code_device_confirmation: Some(32),
     short_code_digits: Some(SESPAKE_CODE_DIGITS),
-    failed_blocks_limit: MGM_FAILED_BLOCKS,
+    failure_unit: FailureUnit::Packet,
+    failure_limit: MGM_FAILED_PACKETS,
     sealed_blocks_limit: Some(MGM_SEALED_BLOCKS),
 };
 
@@ -285,7 +302,8 @@ const LENGTHS_0006: SuiteLengths = SuiteLengths {
     short_code_device_announcement_confirmation: None,
     short_code_device_confirmation: None,
     short_code_digits: None,
-    failed_blocks_limit: GCM_FAILED_BLOCKS,
+    failure_unit: FailureUnit::WeightedBlocks,
+    failure_limit: GCM_FAILED_BLOCKS,
     sealed_blocks_limit: Some(GCM_SEALED_BLOCKS),
 };
 

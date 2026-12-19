@@ -23,6 +23,9 @@
 //! a defect that is found is returned as `CPB_STATUS_INTERNAL`. Were a panic still to happen, the
 //! panic handler stops the process or the device at once, so that a core in an unknown state
 //! sends nothing more.
+//!
+//! With an operating system the process aborts. Without one the processor waits in a loop until
+//! the device resets; on a device without a watchdog timer, that is until its power is cycled.
 
 #![cfg_attr(not(test), no_std)]
 // The lints of the workspace (root `Cargo.toml`, copied into this crate's manifest but for

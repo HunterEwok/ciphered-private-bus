@@ -8,7 +8,7 @@
 //! No number wraps (format 13.2). Each counter refuses the step that would pass its limit and
 //! says what the text asks instead: a new session, dropping a key, or no further step.
 
-use crate::codec::{CipherSuite, PACKET_HEADER_LENGTH};
+use crate::codec::{CipherSuite, FailureUnit, PACKET_HEADER_LENGTH};
 
 /// Bytes of a block in the weighted counts (format 9.2, 9.10).
 const BLOCK_LENGTH: usize = 16;
@@ -20,9 +20,9 @@ pub const MAX_SEQUENCE_NUMBER: u64 = u64::MAX;
 /// `TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S`, 2^42 - 1 (format 9.2; RFC 9367, Section 4.1.3).
 pub const MGM_MAX_SEQUENCE_NUMBER: u64 = (1 << 42) - 1;
 
-/// The weight of one packet in the counts of sealed and failed packets: L + 1, where L is the
-/// number of 16-byte blocks of its associated data and of its plaintext, each rounded up
-/// (format 9.2, 9.10).
+/// The weight of one packet in the count of sealed packets, and of failed packets where the suite
+/// counts blocks: L + 1, where L is the number of 16-byte blocks of its associated data and of
+/// its plaintext, each rounded up (format 9.2, 9.10).
 ///
 /// `sealed_length` is the length of `sealed`: plaintext and tag. A length shorter than the tag
 /// counts as an empty plaintext; such a packet is not read (format 9.1).
@@ -116,6 +116,9 @@ impl SealCounter {
     }
 }
 
+/// What one failed packet adds where the suite counts packets (format 9.10).
+const ONE_PACKET: u64 = 1;
+
 /// What a receiver does with a key after a packet fails to open under it (format 9.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailedOpen {
@@ -126,43 +129,50 @@ pub enum FailedOpen {
     DropKey,
 }
 
-/// What a receiver counts for one key: the weighted count of packets that failed to open under
-/// it (format 9.10).
+/// What a receiver counts for one key: the packets that failed to open under it, each by its
+/// weight or as one, as the suite says (format 9.10). Only a packet for which `AEAD-Open` was
+/// called and failed is counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FailedOpenCounter {
     suite: CipherSuite,
-    failed_blocks: u64,
+    failed: u64,
 }
 
 impl FailedOpenCounter {
     /// The counter of a new key.
     #[must_use]
     pub const fn new(suite: CipherSuite) -> Self {
-        Self { suite, failed_blocks: 0 }
+        Self { suite, failed: 0 }
     }
 
     /// A counter that has already counted failures: for tests at the limits.
     #[cfg(any(test, kani))]
-    pub(crate) const fn at(suite: CipherSuite, failed_blocks: u64) -> Self {
-        Self { suite, failed_blocks }
+    pub(crate) const fn at(suite: CipherSuite, failed: u64) -> Self {
+        Self { suite, failed }
     }
 
     /// Counts a packet whose `sealed` is `sealed_length` bytes that failed to open, and says
     /// whether the key stays. Once the count reaches Nfail it stays there.
     pub fn count_failure(&mut self, sealed_length: usize) -> FailedOpen {
         let lengths = self.suite.lengths();
-        self.failed_blocks = self.failed_blocks.saturating_add(packet_weight(sealed_length, lengths.aead_tag));
+        let added = match lengths.failure_unit {
+            FailureUnit::WeightedBlocks => packet_weight(sealed_length, lengths.aead_tag),
+            FailureUnit::Packet => ONE_PACKET,
+        };
+        self.failed = self.failed.saturating_add(added);
         self.verdict()
+    }
+
+    /// The count so far, in the unit of the suite.
+    #[must_use]
+    pub const fn failed(&self) -> u64 {
+        self.failed
     }
 
     /// Whether the key stays, by the count so far.
     #[must_use]
     pub const fn verdict(&self) -> FailedOpen {
-        if self.failed_blocks >= self.suite.lengths().failed_blocks_limit {
-            FailedOpen::DropKey
-        } else {
-            FailedOpen::KeepKey
-        }
+        if self.failed >= self.suite.lengths().failure_limit { FailedOpen::DropKey } else { FailedOpen::KeepKey }
     }
 }
 
@@ -330,24 +340,36 @@ mod tests {
         assert_eq!(counter.sealed_blocks(), u64::MAX);
     }
 
+    /// What one failed packet of `sealed_length` bytes adds in `suite`.
+    fn added_by(suite: CipherSuite, sealed_length: usize) -> u64 {
+        match suite.lengths().failure_unit {
+            FailureUnit::WeightedBlocks => packet_weight(sealed_length, suite.lengths().aead_tag),
+            FailureUnit::Packet => ONE_PACKET,
+        }
+    }
+
     #[test]
     fn failed_count_drops_the_key_at_nfail() {
         for suite in REGISTERED_SUITES {
-            let limit = suite.lengths().failed_blocks_limit;
+            let limit = suite.lengths().failure_limit;
             let tag = suite.lengths().aead_tag;
-            let weight = packet_weight(tag + 1, tag);
-            let mut counter = FailedOpenCounter::at(suite, limit - weight - 1);
+            let added = added_by(suite, tag + 1);
+            let mut counter = FailedOpenCounter::at(suite, limit - added - 1);
             assert_eq!(counter.count_failure(tag + 1), FailedOpen::KeepKey, "{suite:?}");
             assert_eq!(counter.count_failure(tag + 1), FailedOpen::DropKey, "{suite:?}");
             assert_eq!(counter.verdict(), FailedOpen::DropKey, "{suite:?}");
-            let mut counter = FailedOpenCounter::at(suite, limit - weight);
+            let mut counter = FailedOpenCounter::at(suite, limit - added);
             assert_eq!(counter.count_failure(tag + 1), FailedOpen::DropKey, "{suite:?}");
             let mut counter = FailedOpenCounter::at(suite, u64::MAX);
             assert_eq!(counter.count_failure(tag + 1), FailedOpen::DropKey, "{suite:?}");
         }
-        assert_eq!(CHACHA.lengths().failed_blocks_limit, 1 << 46);
-        assert_eq!(GCM.lengths().failed_blocks_limit, 1 << 63);
-        assert_eq!(MGM.lengths().failed_blocks_limit, 1 << 18);
+        assert_eq!(CHACHA.lengths().failure_limit, 1 << 46);
+        assert_eq!(GCM.lengths().failure_limit, 1 << 63);
+        assert_eq!(MGM.lengths().failure_limit, 1 << 21);
+        for suite in REGISTERED_SUITES {
+            let expected = if suite == MGM { FailureUnit::Packet } else { FailureUnit::WeightedBlocks };
+            assert_eq!(suite.lengths().failure_unit, expected, "{suite:?}");
+        }
     }
 
     /// Blocks of associated data and plaintext in the longest packet of suite 0x0005, a group
@@ -356,23 +378,24 @@ mod tests {
     /// Blocks of associated data of a packet: its 19-byte header, rounded up (format 9.10).
     const HEADER_BLOCKS: usize = 2;
 
-    /// Format 9.10 in suite 0x0005: Nfail, 2^18, is below the weight of the longest packet, so one
-    /// such packet that fails to open drops the key at once; a count one below Nfail keeps it.
+    /// Format 9.10 in suite 0x0005: each failed packet adds one, whatever its length; 2^21 - 1
+    /// failed packets keep the key and the next drops it.
     #[test]
-    fn one_longest_failed_packet_drops_an_mgm_key() {
+    fn mgm_counts_failed_packets_one_by_one() {
         let tag = MGM.lengths().aead_tag;
         let longest_sealed = (LONGEST_MGM_PACKET_BLOCKS - HEADER_BLOCKS) * BLOCK_LENGTH + tag;
-        let weight = packet_weight(longest_sealed, tag);
-        assert_eq!(weight, u64::try_from(LONGEST_MGM_PACKET_BLOCKS + 1).unwrap());
-        assert!(weight > MGM.lengths().failed_blocks_limit);
         let mut counter = FailedOpenCounter::new(MGM);
+        assert_eq!(counter.count_failure(longest_sealed), FailedOpen::KeepKey);
+        assert_eq!(counter.failed(), ONE_PACKET);
+        assert_eq!(counter.count_failure(tag), FailedOpen::KeepKey);
+        assert_eq!(counter.failed(), ONE_PACKET + ONE_PACKET);
+
+        let limit = MGM.lengths().failure_limit;
+        let mut counter = FailedOpenCounter::at(MGM, limit - ONE_PACKET - ONE_PACKET);
+        assert_eq!(counter.count_failure(longest_sealed), FailedOpen::KeepKey);
+        assert_eq!(counter.failed(), limit - ONE_PACKET);
+        assert_eq!(counter.count_failure(tag), FailedOpen::DropKey);
         assert_eq!(counter.count_failure(longest_sealed), FailedOpen::DropKey);
-        // The packet that brings a new key's count exactly to Nfail drops it; one block less keeps it.
-        let limit = usize::try_from(MGM.lengths().failed_blocks_limit).unwrap();
-        let sealed_at_limit = (limit - 1 - HEADER_BLOCKS) * BLOCK_LENGTH + tag;
-        assert_eq!(packet_weight(sealed_at_limit, tag), MGM.lengths().failed_blocks_limit);
-        assert_eq!(FailedOpenCounter::new(MGM).count_failure(sealed_at_limit), FailedOpen::DropKey);
-        assert_eq!(FailedOpenCounter::new(MGM).count_failure(sealed_at_limit - BLOCK_LENGTH), FailedOpen::KeepKey);
     }
 
     #[test]
@@ -449,7 +472,7 @@ mod proofs {
         let second: usize = kani::any();
         kani::assume(first <= 1 << 32 && second <= 1 << 32);
         let verdict = counter.count_failure(first);
-        assert_eq!(verdict == FailedOpen::DropKey, counter.failed_blocks >= suite.lengths().failed_blocks_limit);
+        assert_eq!(verdict == FailedOpen::DropKey, counter.failed >= suite.lengths().failure_limit);
         if verdict == FailedOpen::DropKey {
             assert_eq!(counter.count_failure(second), FailedOpen::DropKey);
         }

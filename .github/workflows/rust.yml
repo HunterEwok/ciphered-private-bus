@@ -133,6 +133,35 @@ jobs:
       - name: Run the tests of the C interface under Miri
         run: cargo "+$MIRI_TOOLCHAIN" miri test -p cpb-ffi --locked
 
+  kani:
+    name: Kani proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KANI_VERSION: 0.68.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+      # The proofs that fit in the memory of a hosted runner: the counters at the limits of the
+      # format, packets of up to 12 bytes, and the list and runs forms of a line set.
+      - name: Prove the counters and the reading of packets and line sets
+        working-directory: crates/cpb
+        run: >-
+          cargo kani
+          --harness seal_counter_keeps_its_limits
+          --harness failed_open_counter_never_forgets
+          --harness numbers_do_not_wrap
+          --harness reading_any_packet_never_panics
+          --harness checking_any_list_never_panics
+          --harness checking_any_run_never_panics
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest

@@ -60,7 +60,9 @@ pub use session::{
     AddressedSessionAnnouncement, AnnouncedSession, Announcement, AnnouncementWithLine, AnnouncementWithState,
     CopiedKeyEvidence, HostLine, KeyNotInGroup, SessionAnnouncement,
 };
-pub use suite::{CipherSuite, REGISTERED_SUITES, SESPAKE_CODE_DIGITS, SPAKE2_PLUS_CODE_DIGITS, SuiteLengths};
+pub use suite::{
+    CipherSuite, FailureUnit, REGISTERED_SUITES, SESPAKE_CODE_DIGITS, SPAKE2_PLUS_CODE_DIGITS, SuiteLengths,
+};
 pub use tool::{
     HostResponse, HostResponseContent, OwnerRequest, OwnerRequestAuthorization, OwnerRequestContent,
     OwnerRequestMessage, OwnerRequestMessages,

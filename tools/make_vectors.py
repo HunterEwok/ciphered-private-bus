@@ -7,7 +7,9 @@
 Each vector is bytes and what a receiver does with them: takes them, with the value it reads, or
 discards them, with the check of api.md Appendix A.6 the text names and the section of format.md
 that says so. The expected outcome of every vector is written here by hand from the text; the
-reader in tools/cpb_format must agree with each one, or nothing is written.
+reader in tools/cpb_format must agree with each one, or nothing is written. Every accepted signed
+structure is signed by tools/cpb_crypto, so the generator runs with the libraries of
+tools/requirements.txt.
 
     python3 tools/make_vectors.py           writes the files
     python3 tools/make_vectors.py --check   fails if a file differs from what it would write
@@ -18,6 +20,7 @@ from __future__ import annotations
 import argparse
 import copy
 import functools
+import hashlib
 import json
 import re
 import sys
@@ -26,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from cpb_crypto import suites as crypto_suites
 from cpb_format import codec, rules, samples
 from cpb_format.errors import FormatError
 from cpb_format.schema import ROOT, Schema, load, suite_name
@@ -33,6 +37,8 @@ from cpb_format.schema import ROOT, Schema, load, suite_name
 VECTOR_DIRECTORY = ROOT / "vectors" / "format"
 VECTOR_SCHEMA = "../schema.json"
 JSON_INDENT = 1
+# The seeds of the signing keys are SHAKE256 of this prefix, the suite and the role of the key.
+SEED_PREFIX = "CPB message vectors: "
 
 # How a receiver comes to read the bytes of a vector.
 READ_AS_MESSAGE = "message"  # bytes from the transport: the kind in the header says what they are
@@ -121,6 +127,8 @@ class Vector:
     check: str | None = None
     minor_version: int = RECEIVER_MINOR_VERSION
     value: Any = None
+    signer: str | None = None
+    signature_content: bytes | None = None
 
     def as_json(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -133,6 +141,9 @@ class Vector:
         }
         if self.outcome == ACCEPT:
             entry["value"] = to_json(self.value)
+            if self.signature_content is not None:
+                entry["signer"] = self.signer
+                entry["signature_content"] = self.signature_content.hex()
         else:
             entry["check"] = self.check
         entry["section"] = self.section
@@ -163,12 +174,45 @@ def read(read_as: str, type_name: str | None, data: bytes, context: codec.Contex
     return codec.decode(type_name, data, context, schema)
 
 
+SIGNER_ROLES = (samples.OWNER, samples.NEXT_OWNER, samples.DEVICE)
+SIGNING_KEY_SCHEMES = {samples.OWNER: "owner", samples.NEXT_OWNER: "owner", samples.DEVICE: "device"}
+
+
+class SuiteSigner:
+    """The three signing keys of the vectors of one cipher suite, each from a seed fixed by its
+    label, and the signatures they make, each made once."""
+
+    def __init__(self, suite: int) -> None:
+        self.suite = crypto_suites.SUITES[suite]
+        self.keys = {}
+        for role in SIGNER_ROLES:
+            scheme = self.scheme(role)
+            seed = hashlib.shake_256(f"{SEED_PREFIX}{suite_name(suite)} {role}".encode()).digest(scheme.seed_length)
+            self.keys[role] = scheme.key_pair(seed)
+
+    def scheme(self, role: str) -> Any:
+        if SIGNING_KEY_SCHEMES[role] == "owner":
+            return self.suite.owner_signature
+        return self.suite.device_signature
+
+    def public_key(self, role: str) -> bytes:
+        return self.keys[role][1]
+
+    @functools.cache  # noqa: B019 - one signer for each suite lives as long as the run
+    def sign(self, role: str, content: bytes) -> bytes:
+        return self.scheme(role).sign(self.keys[role][0], content)
+
+    def ref_hash(self, label: bytes, value: bytes) -> bytes:
+        return self.suite.ref_hash(label, value)
+
+
 @dataclass
 class SuiteVectors:
     """The vectors of one cipher suite, each checked against the reader as it is added."""
 
     suite: int
     schema: Schema
+    signer: SuiteSigner
     vectors: list[Vector] = field(default_factory=list)
 
     def context(self, minor_version: int = RECEIVER_MINOR_VERSION) -> codec.Context:
@@ -178,6 +222,8 @@ class SuiteVectors:
         if any(known.identifier == vector.identifier for known in self.vectors):
             raise ValueError(f"two vectors {vector.identifier}")
         context = self.context(vector.minor_version)
+        if vector.outcome == ACCEPT and vector.type_name and samples.is_signed(self.schema, vector.type_name):
+            self.sign(vector, context)
         try:
             value = read(vector.read_as, vector.type_name, vector.data, context, self.schema)
         except FormatError as error:
@@ -193,6 +239,19 @@ class SuiteVectors:
             vector.value = value
         self.vectors.append(vector)
 
+    def sign(self, vector: Vector, context: codec.Context) -> None:
+        """Gives an accepted signed structure a signature that verifies over its bytes as they stand,
+        a tail included (Section 3.4)."""
+        type_name = vector.type_name or ""
+        value = read(vector.read_as, type_name, vector.data, context, self.schema)
+        content = samples.signature_content(self.schema, self.suite, type_name, vector.data, value, self.signer)
+        last = self.schema.types[type_name]["fields"][-1]["name"]
+        role = samples.signer_of(type_name, last)
+        length = samples.signature_length(self.schema, self.suite, type_name)
+        vector.data = vector.data[: len(vector.data) - length] + self.signer.sign(role, content)
+        vector.signer = role
+        vector.signature_content = content
+
     def accept(self, identifier: str, read_as: str, type_name: str, data: bytes, **details: Any) -> None:
         self.add(Vector(identifier, read_as, type_name, data, ACCEPT, **details))
 
@@ -204,6 +263,7 @@ class SuiteVectors:
             "$schema": VECTOR_SCHEMA,
             "specification_version": self.schema.version,
             "cipher_suite": suite_name(self.suite),
+            "signing_keys": {role: self.signer.public_key(role).hex() for role in SIGNER_ROLES},
             "vectors": [vector.as_json() for vector in self.vectors],
         }
 
@@ -267,10 +327,11 @@ class Cases:
     def __init__(self, suite: int, schema: Schema) -> None:
         self.suite = suite
         self.schema = schema
-        self.out = SuiteVectors(suite, schema)
+        self.signer = SuiteSigner(suite)
+        self.out = SuiteVectors(suite, schema, self.signer)
 
     def sample(self, type_name: str, label: str = "") -> dict[str, Any]:
-        return samples.sample(type_name, self.suite, label or type_name, self.schema)
+        return samples.sample(type_name, self.suite, label or type_name, self.schema, self.signer)
 
     def write(self, type_name: str, value: dict[str, Any]) -> bytes:
         return codec.write(type_name, value, codec.Context(self.suite), self.schema)

@@ -118,11 +118,16 @@ suite does not define, such as a short code message in suite 0x0006, is discarde
 (Section 4.2).
 
 The expected outcome of each vector is written by hand in `tools/make_vectors.py` from the text, and
-the reader of `tools/cpb_format/` must agree with it before the file is written. The bytes that stand
-in for keys, hashes and signatures do not verify: they come from SHAKE256 of a label, so the files
-are the same on every run. `python3 tools/make_vectors.py --check` fails if a file differs from what
-the generator writes, and the sizes the writer gives the messages of a fixed size are those of the
-format, Section 13.4.
+the reader of `tools/cpb_format/` must agree with it before the file is written. Every signature in
+an accepted vector verifies, by the algorithms of `tools/cpb_crypto/`, under one of three signing keys
+that the file lists, and every field that names a signing key holds it; an accepted signed structure
+also gives the content its signature covers (Section 3.4), and `tools/crypto_tests/` verifies each.
+A signature here is an input to signature verification: an implementation signs with its own fresh
+randomness, and those bytes are never compared with these. The other bytes, such as hashes, come
+from SHAKE256 of a label and do not match what they name, so the files are the same on every run.
+`tools/make_vectors.py --check`, run with the libraries of `tools/requirements.txt`, fails if a file
+differs from what the generator writes, and the sizes the writer gives the messages of a fixed size
+are those of the format, Section 13.4.
 
 The cases that do not depend on the cipher suite, such as a value outside its range or a line set
 in another form, are in the file of suite 0x0001; every file has a well-formed instance of every

@@ -3,15 +3,17 @@
 
 """Well-formed sample values of every structure of the format, the same on every run.
 
-A sample is well formed: the reader of this package takes it without a discard. Its bytes are
-not keys, hashes or signatures that verify; they come from SHAKE256 of a label, so that the
-vectors are the same on every run and on every machine.
+A sample is well formed: the reader of this package takes it without a discard. Its bytes come
+from SHAKE256 of a label, so that the vectors are the same on every run and on every machine. Given
+a Signer, every signature in a sample verifies, and the fields that name its key hold that key: the
+owner key in each Group, the next owner key in each NextOwnerKey with its hash in the Group, and the
+key of one device in every key field and line; the other hashes do not match what they name.
 """
 
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Any, Protocol
 
 from cpb_format import codec, rules
 from cpb_format.schema import Schema, load
@@ -46,6 +48,41 @@ CODE_KINDS = {
 ANNOUNCEMENT_TYPE = "SessionAnnouncement"
 
 
+# Who signs each signed structure (Sections 3.4, 6.5, 6.6 and Appendix A.1): the group owner, the
+# next owner key, or a device; a host signs with its device key.
+OWNER = "owner"
+NEXT_OWNER = "next_owner"
+DEVICE = "device"
+SIGNED_BY_NEXT_OWNER = frozenset({"OwnerKeyUpdate", "GroupClosure"})
+# The two announcements that sign NewDeviceContentUnnamed, and the code kind they name (Sections 8.2
+# and 8.6); a new device announcement here answers a code the new device issued.
+UNNAMED_CONTENT = "NewDeviceContentUnnamed"
+UNNAMED_CODE_KINDS = {
+    "NewDeviceAnnouncement": "bootstrapping_code_from_device",
+    "ShortCodeAnnouncement": "short_code_announcement",
+}
+SIGNATURE_CONTENT = "SignatureContent"
+GROUP_TYPE = "Group"
+NEXT_OWNER_KEY_TYPE = "NextOwnerKey"
+LINE_TYPE = "GroupStateLine"
+# Fields that hold the whole public key, or the key reference, of the device that signs.
+DEVICE_KEY_FIELDS = frozenset({"device_key", "member_key"})
+DEVICE_REFERENCE_FIELDS = frozenset({"device"})
+DEVICE_REFERENCE_FIELDS_BY_TYPE = {"AdmissionRequest": "host"}
+KEY_REFERENCE_LABEL = b"CPB key reference"
+NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
+
+
+class Signer(Protocol):
+    """The keys and the signature algorithms of one cipher suite."""
+
+    def public_key(self, role: str) -> bytes: ...
+
+    def sign(self, role: str, content: bytes) -> bytes: ...
+
+    def ref_hash(self, label: bytes, value: bytes) -> bytes: ...
+
+
 class UndefinedInSuiteError(Exception):
     """The cipher suite sets no length for a field of the structure, so the structure has no sample."""
 
@@ -53,11 +90,12 @@ class UndefinedInSuiteError(Exception):
 class SampleMaker:
     """Builds sample values for one cipher suite; `label` keeps the bytes of two samples apart."""
 
-    def __init__(self, suite: int, label: str, schema: Schema | None = None) -> None:
+    def __init__(self, suite: int, label: str, schema: Schema | None = None, signer: Signer | None = None) -> None:
         self.schema = schema or load()
         self.suite = suite
         self.label = label
         self.counter = 0
+        self.signer = signer
 
     def filler(self, length: int) -> bytes:
         self.counter += 1
@@ -150,9 +188,87 @@ class SampleMaker:
                 value["pbkdf_iterations"] = rules.SESPAKE_ITERATIONS
             else:
                 value["pbkdf_iterations"] = self.schema.numbers["min_pbkdf_iterations"]
+        if self.signer is not None:
+            self.bind_keys(type_name, value, self.signer)
+            self.sign(type_name, value, self.signer)
         return value
 
+    def bind_keys(self, type_name: str, value: dict[str, Any], signer: Signer) -> None:
+        """Puts the signer's keys, and the references to them, in the fields that name them."""
+        if type_name == GROUP_TYPE:
+            value["owner_key"] = signer.public_key(OWNER)
+            value["next_owner_key_hash"] = signer.ref_hash(NEXT_OWNER_KEY_LABEL, self.next_owner_key())
+        if type_name == NEXT_OWNER_KEY_TYPE:
+            value["owner_key"] = signer.public_key(NEXT_OWNER)
+        device = signer.public_key(DEVICE)
+        for name in DEVICE_KEY_FIELDS & value.keys():
+            value[name] = device
+        references = DEVICE_REFERENCE_FIELDS | {DEVICE_REFERENCE_FIELDS_BY_TYPE.get(type_name, "")}
+        for name in references & value.keys():
+            value[name] = signer.ref_hash(KEY_REFERENCE_LABEL, device)
 
-def sample(type_name: str, suite: int, label: str = "", schema: Schema | None = None) -> dict[str, Any]:
-    """A well-formed sample of a structure in a cipher suite."""
-    return SampleMaker(suite, label or type_name, schema).structure(type_name)
+    def next_owner_key(self) -> bytes:
+        value = {"cipher_suite": self.schema.enum_names(codec.CIPHER_SUITE_TYPE)[self.suite], "owner_key": b""}
+        if self.signer is not None:
+            value["owner_key"] = self.signer.public_key(NEXT_OWNER)
+        return codec.write(NEXT_OWNER_KEY_TYPE, value, self.context(), self.schema)
+
+    def sign(self, type_name: str, value: dict[str, Any], signer: Signer) -> None:
+        """Replaces the signature of a signed structure with a signature that verifies (Section 3.4)."""
+        if not is_signed(self.schema, type_name):
+            return
+        last = self.schema.types[type_name]["fields"][-1]["name"]
+        value[last] = signer.sign(signer_of(type_name, last), self.signature_content(type_name, value))
+
+    def signature_content(self, type_name: str, value: dict[str, Any]) -> bytes:
+        data = codec.write(type_name, value, self.context(), self.schema)
+        return signature_content(self.schema, self.suite, type_name, data, value, self.signer)
+
+
+def signature_length(schema: Schema, suite: int, type_name: str) -> int:
+    return codec.field_length(schema, schema.types[type_name]["fields"][-1], suite)
+
+
+def signature_content(
+    schema: Schema, suite: int, type_name: str, data: bytes, value: dict[str, Any], signer: Signer | None
+) -> bytes:
+    """What the signature of a signed structure covers: its bytes up to the signature, in the
+    content of Section 3.4, or of Section 8.2 for the two announcements of a new device. A
+    structure that carries no cipher suite and group is signed over the Group of the samples."""
+    context = codec.Context(suite)
+    to_be_signed = data[: len(data) - signature_length(schema, suite, type_name)]
+    if type_name in UNNAMED_CODE_KINDS:
+        content = {
+            "no_suite": rules.RESERVED_SUITE_NAME,
+            "code_kind": UNNAMED_CODE_KINDS[type_name],
+            "to_be_signed": to_be_signed,
+        }
+        return codec.write(UNNAMED_CONTENT, content, context, schema)
+    group = value.get(GROUP_TYPE.lower())
+    if group is None or "cipher_suite" not in value:
+        group = SampleMaker(suite, GROUP_TYPE, schema, signer).structure(GROUP_TYPE)
+    content = {
+        "cipher_suite": schema.enum_names(codec.CIPHER_SUITE_TYPE)[suite],
+        "group": group,
+        "to_be_signed": to_be_signed,
+    }
+    return codec.write(SIGNATURE_CONTENT, content, context, schema)
+
+
+def is_signed(schema: Schema, type_name: str) -> bool:
+    fields = schema.types.get(type_name, {}).get("fields", [])
+    return bool(fields) and fields[-1]["name"].endswith(rules.SIGNATURE_SUFFIX)
+
+
+def signer_of(type_name: str, signature_field: str) -> str:
+    """Which key signs a structure, by its type and the name of its signature field."""
+    if signature_field == "owner_signature":
+        return NEXT_OWNER if type_name in SIGNED_BY_NEXT_OWNER else OWNER
+    return DEVICE
+
+
+def sample(
+    type_name: str, suite: int, label: str = "", schema: Schema | None = None, signer: Signer | None = None
+) -> dict[str, Any]:
+    """A well-formed sample of a structure in a cipher suite; with a signer, its signatures verify."""
+    return SampleMaker(suite, label or type_name, schema, signer).structure(type_name)

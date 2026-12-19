@@ -40,15 +40,20 @@ jobs:
   vectors:
     name: vectors
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Install the libraries of the tools, each pinned by hash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/crypto"
+          "$RUNNER_TEMP/crypto/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r tools/requirements.txt
       - name: Test the tools of the suite, the second reader of the message format among them
-        run: python3 -m unittest discover -s tools -p 'test_*.py'
+        run: '"$RUNNER_TEMP/crypto/bin/python" -m unittest discover -s tools -p "test_*.py"'
       - name: Check that the vectors are what the generator writes, byte for byte
-        run: python3 tools/make_vectors.py --check
+        run: '"$RUNNER_TEMP/crypto/bin/python" tools/make_vectors.py --check'
       - name: Install the validator
         run: |
           python3 -m venv "$RUNNER_TEMP/vectors"

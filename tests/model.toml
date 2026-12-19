@@ -92,11 +92,11 @@ tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_co
 
 [[property]]
 name = "shown_kept"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
 
 [[property]]
 name = "shown_by_bootstrap"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
 
 [[property]]
 name = "session_one_epoch_s"
@@ -192,7 +192,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_cert
 
 [[property]]
 name = "fresh_cstate"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 
 [[property]]
 name = "suspension_kept"
@@ -232,7 +232,7 @@ oracle = true
 
 [[property]]
 name = "receiver_session"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
 
 [[property]]
 name = "copied_only_captured"
@@ -656,7 +656,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_g
 file = "bus_traces.pyv.part"
 number = 38
 says = "evidence that the key of a member is copied appears; the host takes it and certifies a state that names the member; a device that holds a session of that member takes that state as its first, and the evidence, which travels apart from it, and holds the evidence too"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -824,7 +824,7 @@ tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_for
 file = "bus_traces.pyv.part"
 number = 66
 says = "the host bootstraps a new device; the group owner then names that device the host of a new group state, and the device takes it"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+outside = "the run needs a device that is only bootstrapped to take a group state that names it as host: the model lets it, while the format has such a device answer an owner request with an empty list and take no group state from it (format C.3, 11.4), and every device named as host takes its group state only from the tool and discards a HostLine that names it as host (format 7.4); that the bootstrapped device refuses is checked by tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -836,7 +836,7 @@ tests = ["tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_le
 file = "bus_traces.pyv.part"
 number = 68
 says = "the group owner approves a new group state without a member; the member takes it with no step of the host, from nobody in particular, and stops as removed"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_takes_its_removal_from_anyone"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -884,13 +884,13 @@ tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_g
 file = "bus_traces.pyv.part"
 number = 76
 says = "the group owner names another host in a newer group state that does not name the former host; the former host stops as a removed device"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 77
 says = "after a new group state that names another host the former host, as a member, opens a transfer under a number it used as the host in the old state"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_named_as_a_member_sends_as_one"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -920,7 +920,7 @@ tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_t
 file = "bus_traces.pyv.part"
 number = 82
 says = "a member takes the announcement of a later session of another device, then a group state that does not name that device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session and keeps the later one it took in its own session"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -984,7 +984,8 @@ refused_by = "cpb_core_suspend_member with the host's own key returns a status o
 file = "bus_impossible.pyv.part"
 number = 5
 says = "the host suspends a device that is not a member"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
+refused_by = "the host suspends only a device its group state names: cpb_core_suspend_member refuses any other (format 6.7; api.md 4.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1304,7 +1305,8 @@ refused_by = "a host that moved holds only the Group of its new epoch for bootst
 file = "bus_impossible.pyv.part"
 number = 51
 says = "a new device accepts a group state earlier than the one it was shown"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
+refused_by = "a new device takes nothing from a group state earlier than the one it holds (format 9.7, 9.9)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1324,13 +1326,15 @@ refused_by = "a device that holds evidence that the key of a device is copied di
 file = "bus_impossible.pyv.part"
 number = 54
 says = "a device that holds evidence that the key of a device is copied opens a transfer to that device"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
+refused_by = "a device that holds evidence that the key of a device is copied opens no transfer to it (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 55
 says = "the host holds evidence that the key of a device is copied and answers a session of that device with a certificate packet"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
+refused_by = "a host that holds evidence that the key of a device is copied takes no session of it and sends it no certificate packet (format 7.3, 9.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1454,7 +1458,8 @@ refused_by = "a group member takes no certificate whose host signature does not 
 file = "bus_impossible.pyv.part"
 number = 73
 says = "the host of a group state takes a removal notice of a newer state and goes on as the host: it certifies its state"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed"]
+refused_by = "a host that takes a group state that does not name it stops as removed and keeps that over a restart, so it certifies nothing (format 7.6, 11)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1467,7 +1472,8 @@ refused_by = "a stopped device announces no session, also after a restart (forma
 file = "bus_impossible.pyv.part"
 number = 75
 says = "a new device, bootstrapped into a group state, takes a removal notice of an earlier one: before it, it took a group state earlier than the one it was shown, which names it"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
+refused_by = "a group state earlier than the one a device holds changes nothing, so it removes nothing either (format 9.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1494,7 +1500,8 @@ refused_by = "the host discards evidence about a device that no line of its grou
 file = "bus_impossible.pyv.part"
 number = 79
 says = "the host sends evidence to itself, or to a device of whose key it holds evidence that it is copied"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
+refused_by = "the host sends evidence only to a group member that may exchange packets with the device it is about, never to that device or to itself (format 7.3, 9.14)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1569,7 +1576,8 @@ refused_by = "the host after the group closure only brings group members that fe
 file = "bus_impossible.pyv.part"
 number = 90
 says = "a receiver takes the announcement of a later session of a captured sender, a group state that does not name the sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet of that earlier session"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again"]
+refused_by = "a group member accepts packets only under the pipe of the session of the sender it holds, not one earlier than a session it took (format 7.5, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1675,11 +1683,11 @@ tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_sta
 
 [[keys_run]]
 lemma = "executable_removal_from_anyone"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_takes_its_removal_from_anyone"]
 
 [[keys_run]]
 lemma = "executable_former_host_removed"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed"]
 
 [[keys_run]]
 lemma = "executable_state_from_anyone"

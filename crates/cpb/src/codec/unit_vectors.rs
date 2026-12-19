@@ -20,8 +20,8 @@ use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
 /// The released set of vectors this module reads.
-const RELEASE: &str = "vectors-37462d2";
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-37462d2/format");
+const RELEASE: &str = "vectors-a3dc88c";
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-a3dc88c/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;

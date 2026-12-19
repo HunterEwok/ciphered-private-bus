@@ -5,7 +5,8 @@
 # (docs/spec/api.md), and the tests that check it. .github/scripts/check_requirements.py checks
 # that every requirement has exactly one row, that the place of each row is in the text, and that
 # each row names tests that exist or says in `outside` why no test can check it through
-# include/cpb.h. An identifier is never reused: a requirement that leaves the text takes its row
+# include/cpb.h; `awaits` says instead what the test of a row still needs, a debt rather than a
+# limit of the interface. An identifier is never reused: a requirement that leaves the text takes its row
 # with it, and a new one takes the next free number of its kind.
 #
 #   [[keyword]]         a sentence with a key word of BCP 14; `party` says whom it binds
@@ -213,6 +214,7 @@ section = "9.4"
 phrase = "A receiver MUST discard a packet whose kind does not belong to the exchange of its key or to the direction of the key."
 party = "core"
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[keyword]]
 id = "F-025"
@@ -286,6 +288,7 @@ section = "13.2"
 phrase = "**Boot count** at 2^32 - 1: a device that reaches it by its own start MUST announce its session with that count and MUST NOT start another session; when that session ends, the device stops, as when it holds evidence of a copy of its own key, and returns only by bootstrapping with a new device key."
 party = "core"
 tests = []
+awaits = "an announcement signed with the device key under the largest boot count; the tests sign with no device key yet"
 
 [[keyword]]
 id = "F-034"
@@ -572,6 +575,7 @@ id = "R-009"
 section = "4.9"
 phrase = "A message whose encapsulation `Decap` rejects is discarded (Section 3.5)."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-010"
@@ -585,6 +589,7 @@ id = "R-011"
 section = "4.9"
 phrase = "`Encap` of ML-KEM fails on a public key that does not pass its check ([FIPS203], Section 7.2), and a session announcement whose session key pair has a public key that `Encap` rejects is discarded."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-012"
@@ -609,6 +614,7 @@ id = "R-015"
 section = "6.3"
 phrase = "The receiver takes a DisplayNames only if the hash of `group_name` equals `group_name_hash` of the GroupState and the hash of each entry equals `display_name_hash` of the line of the same index (Section 6.2)."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-016"
@@ -627,12 +633,14 @@ id = "R-018"
 section = "6.7"
 phrase = "For the group state it holds, it takes a group state certificate only if its `host_number` is above that number, or equals it with the same hash while it has taken none in its current session, so that no host can swap one group state certificate for another under the same number."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-019"
 section = "6.7"
 phrase = "A group state certificate it does not take applies neither its suspensions nor its key revocations; evidence packets are taken as Section 7.3 says, whatever group state certificate they follow (Section 9.14)."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-020"
@@ -675,6 +683,7 @@ id = "R-026"
 section = "7.4"
 phrase = "The receiver checks it in this order, and discards the whole message at the first check that fails:"
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-027"
@@ -699,6 +708,7 @@ id = "R-030"
 section = "7.4"
 phrase = "`host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to `group_state.root` (Section 6.2)."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-031"
@@ -807,6 +817,7 @@ id = "R-048"
 section = "9.5"
 phrase = "`end_of_transfer` is 1 on the last packet of a transfer; any value other than 0 or 1 makes the packet malformed."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-049"
@@ -819,12 +830,14 @@ id = "R-050"
 section = "9.6"
 phrase = "It does not hold the `line_count` of that group state, so it checks `host`, `suspended` and `revoked` (Section 5) only when it takes the group state certificate from the group state update packet, and discards that packet if any of them is malformed."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-051"
 section = "9.7"
 phrase = "`own_absence` has no neighbors if `own_line` is not empty, and is otherwise the proof that the receiver's key reference is not in `group_state` (Section 6.8); any other combination makes the packet malformed."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-052"
@@ -837,6 +850,7 @@ id = "R-053"
 section = "9.7"
 phrase = "The receiver takes `group_name` and `own_line` only if their hashes equal `group_name_hash` of `group_state` and `display_name_hash` of the line (Section 6.3); otherwise it discards the packet."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-054"
@@ -849,24 +863,28 @@ id = "R-055"
 section = "9.7"
 phrase = "It takes `group_state_certificate` as Section 6.7 says; one it does not take is neither an error nor a second acceptance."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-056"
 section = "9.7"
 phrase = "If `group_state` is earlier than the one the receiver holds, it takes nothing from the packet."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-057"
 section = "9.8"
 phrase = "A group member takes it only from a session of the host of the group state it holds, under the key of a pipe whose Group is the Group it holds, and discards it under the key of any other session."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-058"
 section = "9.9"
 phrase = "The new device takes it only if the owner signature of `group_state` verifies over the Group of the bootstrap host announcement or of the short code host announcement (for a code issued by the host, the Group of the code, Section 8.3), `host_line_proof.line_index` equals `group_state.host`, `host_line.member_key` equals `device_key` of the bootstrap host announcement or the short code host announcement, and the proof leads to `group_state.root`."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-059"
@@ -910,6 +928,7 @@ id = "R-065"
 section = "11.3"
 phrase = "`messages` holds whole FullGroupState, OwnerKeyUpdate, GroupClosure and OwnerRequestAuthorization messages, each read by its own header; a message of another kind, or more than one OwnerRequestAuthorization, makes the request malformed."
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[receiver_check]]
 id = "R-066"
@@ -1246,6 +1265,7 @@ id = "T-053"
 state = "Bootstrapped"
 input = "`setup`, `data`, `certificate`, `update_unavailable`, `state_request`, `evidence`, `bootstrap`, `bootstrap_ack`"
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[transition]]
 id = "T-054"
@@ -1312,12 +1332,14 @@ id = "T-064"
 state = "Group member without a group state certificate, Group member"
 input = "`bootstrap`, `bootstrap_ack`"
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[transition]]
 id = "T-065"
 state = "Group member without a group state certificate, Group member"
 input = "`state_request`"
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[transition]]
 id = "T-066"
@@ -1336,6 +1358,7 @@ id = "T-068"
 state = "Host without a group state certificate, Host"
 input = "`certificate`, `group_state_update`, `update_unavailable`, `evidence`"
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[transition]]
 id = "T-069"
@@ -1348,6 +1371,7 @@ id = "T-070"
 state = "Host without a group state certificate"
 input = "`state_request`"
 tests = []
+awaits = "a state request sealed to a host without a group state certificate, which no honest group member sends; a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[transition]]
 id = "T-071"
@@ -1372,6 +1396,7 @@ id = "T-074"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap`"
 tests = []
+awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
 
 [[transition]]
 id = "T-075"

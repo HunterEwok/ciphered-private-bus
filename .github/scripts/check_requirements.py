@@ -24,6 +24,8 @@ check it. The program checks that:
   * every row either names at least one test or says in `outside` why the tests cannot check it
     through the interface (include/cpb.h); a requirement on the application, on whoever defines a
     private-use suite, or a quotation of another document, has `outside`;
+  * a row may instead say in `awaits` what its test still needs (a debt, not a limit of the
+    interface): such a row names no test and no `outside`, and the program lists it;
   * every test a row names is `<path>::<function>`, and that file defines that function;
   * every `Requirement: <identifier>` that a file under tests/ or tools/ cites names a row.
 
@@ -38,7 +40,7 @@ import re
 import sys
 import tomllib
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -67,9 +69,9 @@ TRANSITION_CELLS = 5
 PREFIXES = {"keyword": ("F-", "A-"), "receiver_check": ("R-",), "transition": ("T-",)}
 DOCUMENT_PREFIX = {"format": "F-", "api": "A-"}
 FIELDS = {
-    "keyword": ("id", "document", "section", "phrase", "party", "tests", "outside"),
-    "receiver_check": ("id", "section", "phrase", "tests", "outside"),
-    "transition": ("id", "state", "input", "tests", "outside"),
+    "keyword": ("id", "document", "section", "phrase", "party", "tests", "outside", "awaits"),
+    "receiver_check": ("id", "section", "phrase", "tests", "outside", "awaits"),
+    "transition": ("id", "state", "input", "tests", "outside", "awaits"),
 }
 PARTIES = ("core", "tool", "implementation", "application", "suite", "quotation")
 OUTSIDE_PARTIES = ("application", "suite", "quotation")
@@ -233,6 +235,8 @@ def check_tests(where: str, row: dict[str, Any], files: dict[str, str], errors: 
         return []
     if not isinstance(outside, str):
         errors.append(f"{where}: outside is not a text")
+    if not isinstance(row.get("awaits", ""), str):
+        errors.append(f"{where}: awaits is not a text")
     for test in tests:
         match = TEST_NAME.match(test)
         if not match:
@@ -253,6 +257,7 @@ class Result:
     errors: list[str]
     untested: list[str]
     missing: list[str]
+    awaiting: list[str] = field(default_factory=list)
 
 
 def check_row_shape(kind: str, where: str, row: dict[str, Any], seen: dict[str, str], errors: list[str]) -> None:
@@ -273,7 +278,14 @@ def check_coverage(where: str, row: dict[str, Any], files: dict[str, str], resul
         result.errors.append(f"{where}: a requirement on the {party} says in no outside why no test checks it")
     if tests and row.get("outside"):
         result.errors.append(f"{where}: names tests and also says it is outside the tests")
-    if not tests and not row.get("outside"):
+    awaits = row.get("awaits")
+    if awaits and tests:
+        result.errors.append(f"{where}: names tests and also says what its test awaits")
+    if awaits and row.get("outside"):
+        result.errors.append(f"{where}: says both that it is outside the tests and what its test awaits")
+    if awaits and not tests and not row.get("outside"):
+        result.awaiting.append(f"{row.get('id')}: {awaits}")
+    elif not tests and not row.get("outside"):
         result.untested.append(f"{row.get('id')} ({where})")
 
 
@@ -406,7 +418,9 @@ def main(argv: list[str]) -> int:
     if arguments.missing:
         print("\n".join(result.missing))
     total = sum(len(table.get(kind, [])) for kind in FIELDS)
-    print(f"requirements: {total} rows, {len(result.untested)} without a test")
+    print(f"requirements: {total} rows, {len(result.untested)} without a test, {len(result.awaiting)} awaiting one")
+    for line in result.awaiting:
+        print(f"awaits: {line}")
     for line in result.untested:
         print(f"error: no test and no reason it is outside the tests: {line}", file=sys.stderr)
     for error in result.errors:

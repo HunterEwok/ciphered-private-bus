@@ -168,6 +168,23 @@ class TableTest(unittest.TestCase):
         table["keyword"][0]["outside"] = "cannot be seen"
         self.assertTrue(any("also says it is outside" in error for error in run(table).errors))
 
+    def test_a_row_that_awaits_its_test(self) -> None:
+        table = copy.deepcopy(TABLE)
+        table["keyword"][0]["tests"] = []
+        table["keyword"][0]["awaits"] = "a sender the tests do not have"
+        result = run(table)
+        self.assertNotIn("F-001", " ".join(result.untested))
+        self.assertEqual(result.awaiting, ["F-001: a sender the tests do not have"])
+        self.assertFalse(any("F-001" in error for error in result.errors))
+
+    def test_awaits_with_tests_or_reason(self) -> None:
+        table = copy.deepcopy(TABLE)
+        table["keyword"][0]["awaits"] = "a sender the tests do not have"
+        table["keyword"][1]["awaits"] = "a sender the tests do not have"
+        errors = run(table).errors
+        self.assertTrue(any("also says what its test awaits" in error for error in errors))
+        self.assertTrue(any("both that it is outside the tests and what its test awaits" in error for error in errors))
+
     def test_test_that_does_not_exist(self) -> None:
         table = copy.deepcopy(TABLE)
         table["keyword"][0]["tests"] = ["tests/reading.rs::no_such_test", "tests/gone.rs::x", "bad name"]

@@ -38,7 +38,8 @@ request.
 - every row of the table of transitions of the format, Appendix C.3.
 
 Each row has a permanent identifier, the place of the requirement and the tests that check it, or
-says why no test can check it through the interface. A test names the rows it checks with a comment
+says why no test can check it through the interface (`outside`), or what its test still needs
+(`awaits`), which the check lists on each run. A test names the rows it checks with a comment
 `Requirement: <identifier>`. `.github/scripts/check_requirements.py` checks that every requirement
 of the texts has its row, that every row names a place that is in the text, and that every row
 names a test that exists; `check_requirements.py --missing` prints a row for each requirement that

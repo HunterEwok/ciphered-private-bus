@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Owner key updates and group closures that the attacker delivers in the clear, as anyone may: the
+//! group owner's key store of the captured devices' process signs each otherwise than the format
+//! says, and the core host discards it; the honest ones move the host to the next epoch and close
+//! the group (format 6.5, 6.6). Once the host has moved, it takes nothing of the epoch it left: not
+//! its group closure, nor a packet of a captured group member still in it.
+//! `tests/model.toml` names the variants of the keys model each test checks.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::captured::{
+    Captured, CapturedDevice, Content, OwnerKeys, flip, join, owner_held_group, sealed, supported_suites,
+};
+use cpb_conformance::group::{Group, event_kinds, reported, settle_network, step};
+use cpb_conformance::json::{self, Value};
+use cpb_conformance::observe::required;
+use cpb_conformance::states::{discard_claim, discards};
+use cpb_conformance::{Failure, fail_if_any, record};
+use cpb_simulator::{Participant, World};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x004f_574e_4552_4b45;
+/// The transport address the owner messages come from: anyone may deliver them.
+const OWNER_ADDRESS: &[u8] = b"owner";
+/// Which owner key an update reveals or a closure names (`tools/cpb_device/owner.py`): the owner
+/// key of the Group itself.
+const CURRENT_KEY: &str = "current";
+/// A new owner key that the Group does not name by its hash.
+const FRESH_KEY: &str = "fresh";
+/// The field of an owner key update made by the key store that names the key it reveals.
+const REVEALED: &str = "revealed";
+/// The field of a group closure made by the key store that names the closing key.
+const CLOSING: &str = "closing";
+/// The epoch an update names in place of the epoch of the Group the host holds.
+const ANOTHER_EPOCH: i128 = 1;
+/// The transfer the captured member opens before the host moves, and the one it tries after.
+const TRANSFER_BEFORE_THE_MOVE: i128 = 1;
+/// See `TRANSFER_BEFORE_THE_MOVE`.
+const TRANSFER_AFTER_THE_MOVE: i128 = 2;
+
+/// An owner key update the key store makes with `fields` (`owner_key_update` of
+/// `tools/cpb_device/server.py`).
+fn key_update<'a>(
+    captured: &Captured,
+    owner: &OwnerKeys,
+    fields: impl IntoIterator<Item = (&'a str, Value)>,
+) -> Result<Vec<u8>, Failure> {
+    captured.owner_message(owner, "owner_key_update", fields)
+}
+
+/// A group closure the key store makes with `fields` (`owner_closure`).
+fn closure<'a>(
+    captured: &Captured,
+    owner: &OwnerKeys,
+    fields: impl IntoIterator<Item = (&'a str, Value)>,
+) -> Result<Vec<u8>, Failure> {
+    captured.owner_message(owner, "owner_closure", fields)
+}
+
+/// A cipher suite other than `suite` that the update names in place of it.
+const fn other_suite(suite: cpb_cipher_suite) -> cpb_cipher_suite {
+    if suite.0 == cpb_cipher_suite::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3.0 {
+        cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256
+    } else {
+        cpb_cipher_suite::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3
+    }
+}
+
+/// The host takes an owner key update only when its Group is the one the host holds, its suite is
+/// the suite of the group, the key it reveals is the one the Group names by its hash and that key
+/// signs it over all of it; it takes a chain of updates only link by link; it takes the group closure
+/// only of its epoch, named by its hash and signed with the key it reveals (format 6.5, 6.6). A
+/// captured group member that stays in the epoch the host left gets nothing from it.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let member = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let opened = setup_opened(&mut world, &captured, &member, &group, TRANSFER_BEFORE_THE_MOVE)?;
+        step(
+            &world,
+            TEST,
+            "format 9.5; api.md A.2",
+            "the host takes a setup packet of the captured group member: CPB_EVENT_TRANSFER_OPENED",
+            &event_kinds(&world, Participant::Device(group.host.device), 0),
+            opened,
+        )?;
+        let closure_of_the_first_epoch = closure(&captured, &owner, [])?;
+        refused_updates(&mut world, TEST, &captured, &owner, &group, suite, &mut failed)?;
+        let honest = key_update(&captured, &owner, [("advance", Value::Bool(true))])?;
+        let moved = moves(&mut world, TEST, &group, [honest.clone()])?;
+        step(
+            &world,
+            TEST,
+            "format 6.5; api.md A.2",
+            "the host takes the owner key update the next owner key signs: CPB_EVENT_EPOCH_CHANGED",
+            &moved.1,
+            moved.0 == 1,
+        )?;
+        let expected = "a host that moved to the next epoch discards the owner key update it took again, the group \
+                        closure of the epoch it left and a setup packet of a group member still in that epoch: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 6.6, 7.1", expected);
+        let host = group.host.device;
+        if !discards(&mut world, claim, host, OWNER_ADDRESS, honest)? {
+            failed.push(format!("{suite:?}: the owner key update the host took was taken again"));
+        }
+        if !discards(&mut world, claim, host, OWNER_ADDRESS, closure_of_the_first_epoch)? {
+            failed.push(format!("{suite:?}: the closure of the epoch the host left was taken"));
+        }
+        let changes = json::object([("transfer_number", Value::Number(TRANSFER_AFTER_THE_MOVE))]);
+        let setup = Content::honest("SetupPacketContent", changes);
+        let packet = sealed(&mut world, &captured, &member, &group.host.reference, setup)?;
+        if !discards(&mut world, claim, host, &member.address, packet)? {
+            failed.push(format!("{suite:?}: a setup packet of the epoch the host left was taken"));
+        }
+        refused_chain(&mut world, TEST, &captured, &owner, &group)?;
+        refused_closures(&mut world, TEST, &captured, &owner, &group, &mut failed)?;
+        let mark = world.mark();
+        world.inject(Participant::Device(host), OWNER_ADDRESS, closure(&captured, &owner, [])?)?;
+        settle_network(&mut world, TEST)?;
+        step(
+            &world,
+            TEST,
+            "format 6.6; api.md A.2",
+            "the host takes the group closure of its epoch: CPB_EVENT_GROUP_CLOSED",
+            &event_kinds(&world, Participant::Device(host), mark),
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_GROUP_CLOSED),
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Gives the host owner key updates that differ from the honest one only in what a check of
+/// format 6.5 covers; it must discard each.
+fn refused_updates(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    owner: &OwnerKeys,
+    group: &Group,
+    suite: cpb_cipher_suite,
+    failed: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let suite_number = Value::Number(i128::from(other_suite(suite).0));
+    let cases = [
+        ("an owner signature that does not verify", [("signed_changes", json::object([("owner_signature", flip())]))]),
+        (
+            "a next owner key hash changed after the signature",
+            [("signed_changes", json::object([("next_owner_key_hash", flip())]))],
+        ),
+        (
+            "a Group of another epoch, signed as it is",
+            [("changes", json::object([("group", json::object([("epoch", Value::Number(ANOTHER_EPOCH))]))]))],
+        ),
+        ("the owner key of the Group in place of the next one", [(REVEALED, Value::Text(CURRENT_KEY.to_owned()))]),
+        ("an owner key the Group does not name", [(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
+        ("another cipher suite", [("changes", json::object([("cipher_suite", suite_number)]))]),
+    ];
+    let expected = "a host discards an owner key update that is not signed with the next owner key over all of \
+                    it, names another Group or another cipher suite, or reveals a key its Group does not name: \
+                    CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 6.5", expected);
+    for (what, fields) in cases {
+        let reveals_another_key = fields.iter().any(|(name, _)| *name == REVEALED);
+        let update = key_update(captured, owner, fields)?;
+        let mark = world.mark();
+        if !discards(world, claim, group.host.device, OWNER_ADDRESS, update)? {
+            failed.push(format!("{suite:?}: an owner key update with {what} was taken"));
+        }
+        if reveals_another_key && !names_next_owner_key(world, test, group, "format 6.5", what, mark)? {
+            failed.push(format!("{suite:?}: an owner key update with {what} was discarded under another check"));
+        }
+    }
+    Ok(())
+}
+
+/// Makes two further links of the chain and gives the host the second alone, which it must discard
+/// (format 6.5: each link's Group is the one the link before it reached); then both in order, which
+/// move it two epochs on.
+fn refused_chain(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    owner: &OwnerKeys,
+    group: &Group,
+) -> Result<(), Failure> {
+    let first = key_update(captured, owner, [("advance", Value::Bool(true))])?;
+    let second = key_update(captured, owner, [("advance", Value::Bool(true))])?;
+    let expected = "a host discards an owner key update whose Group is not the one it holds, though the link \
+                    before it would lead there: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 6.5", expected);
+    let gap = discards(world, claim, group.host.device, OWNER_ADDRESS, second.clone())?;
+    let (moved, events) = moves(world, test, group, [first, second])?;
+    step(
+        world,
+        test,
+        "format 6.5; api.md A.2",
+        "the host takes the two links in order: CPB_EVENT_EPOCH_CHANGED twice",
+        &format!("second link alone discarded: {gap}; epochs changed: {moved}; events: {events}"),
+        gap && moved == 2,
+    )?;
+    Ok(())
+}
+
+/// Gives the host group closures of its epoch that differ from the honest one only in what a check
+/// of format 6.6 covers; it must discard each.
+fn refused_closures(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    owner: &OwnerKeys,
+    group: &Group,
+    failed: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let cases = [
+        ("an owner signature that does not verify", ("signed_changes", json::object([("owner_signature", flip())]))),
+        (
+            "the Group and the closing key of the current epoch put after the signature into the closure of the \
+             epoch before",
+            ("of_previous_epoch", Value::Bool(true)),
+        ),
+        ("the owner key of the Group as the closing key", (CLOSING, Value::Text(CURRENT_KEY.to_owned()))),
+        ("a closing key the Group does not name", (CLOSING, Value::Text(FRESH_KEY.to_owned()))),
+    ];
+    let expected = "a host discards a group closure that is not signed with the next owner key of its Group over \
+                    all of it, or whose closing key its Group does not name: CPB_STATUS_DISCARDED, nothing sent, \
+                    stored or reported";
+    let claim = discard_claim(test, &[], "format 6.6", expected);
+    for (what, field) in cases {
+        let names_another_key = field.0 == CLOSING;
+        let message = closure(captured, owner, [field])?;
+        let mark = world.mark();
+        if !discards(world, claim, group.host.device, OWNER_ADDRESS, message)? {
+            failed.push(format!("{:?}: a group closure with {what} was taken", group.suite));
+        }
+        if names_another_key && !names_next_owner_key(world, test, group, "format 6.6", what, mark)? {
+            failed.push(format!("{:?}: a group closure with {what} was discarded under another check", group.suite));
+        }
+    }
+    Ok(())
+}
+
+/// Gives the host `updates` one after another and gives how many times it reported
+/// `CPB_EVENT_EPOCH_CHANGED`, with the events it reported.
+fn moves(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    updates: impl IntoIterator<Item = Vec<u8>>,
+) -> Result<(usize, String), Failure> {
+    let host = Participant::Device(group.host.device);
+    let mark = world.mark();
+    for update in updates {
+        world.inject(host, OWNER_ADDRESS, update)?;
+        settle_network(world, test)?;
+    }
+    let moved = world
+        .events_since(host, mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+        .count();
+    Ok((moved, event_kinds(world, host, mark)))
+}
+
+/// The captured member seals to the host a setup packet under `transfer` and gives it; gives
+/// whether the host reported the transfer opened.
+fn setup_opened(
+    world: &mut World,
+    captured: &Captured,
+    member: &CapturedDevice,
+    group: &Group,
+    transfer: i128,
+) -> Result<bool, Failure> {
+    let changes = json::object([("transfer_number", Value::Number(transfer))]);
+    let packet =
+        sealed(world, captured, member, &group.host.reference, Content::honest("SetupPacketContent", changes))?;
+    let host = Participant::Device(group.host.device);
+    let mark = world.mark();
+    world.inject(host, &member.address, packet)?;
+    Ok(reported(world, host, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED))
+}
+
+/// Whether the host named `CPB_CHECK_NEXT_OWNER_KEY` for the message it discarded since `mark`, a
+/// signed owner message whose key is not the next owner key of its Group, though that key signs it;
+/// records the claim.
+fn names_next_owner_key(
+    world: &World,
+    test: &str,
+    group: &Group,
+    section: &str,
+    what: &str,
+    mark: usize,
+) -> Result<bool, Failure> {
+    let checks: Vec<cpb_check> =
+        world.logs_since(Participant::Device(group.host.device), mark).iter().map(|log| log.check).collect();
+    let held = checks.contains(&cpb_check::CPB_CHECK_NEXT_OWNER_KEY);
+    let claim = required(
+        test,
+        &[],
+        section,
+        "a host discards an owner message signed with a key whose hash is not the next owner key hash of its Group \
+         naming CPB_CHECK_NEXT_OWNER_KEY",
+    );
+    record(world, claim, &format!("{:?}, {what}: checks named {checks:?}", group.suite), held)?;
+    Ok(held)
+}

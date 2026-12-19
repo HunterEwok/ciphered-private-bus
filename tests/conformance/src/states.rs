@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The device states of format Appendix C.1, each reached through the interface, and the check
+//! that a device discarded an input and changed nothing (format 3.5, api.md 4.1).
+
+use std::collections::BTreeMap;
+
+use cpb_simulator::storage::{Record, RecordName};
+use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
+use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_status};
+
+use crate::catalog::remove_member;
+use crate::group::{
+    Group, approve_held_devices, bootstrap_with_host_code, bound_first_host, event_kinds, group_with_members,
+    hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
+};
+use crate::{Claim, Failure, Strength, record};
+
+/// A host limit that no group of these tests fits in: the host is named for more group members
+/// than its limits hold (api.md 7.1).
+pub const TOO_FEW_HOSTED_MEMBERS: u32 = 1;
+/// How many group members a host with too few places is given.
+pub const MEMBERS_BEYOND_LIMIT: usize = 2;
+
+/// A state of format Appendix C.1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DeviceState {
+    /// Outside any group.
+    NewDevice,
+    /// Given the cipher suite and the Group, without the first group state.
+    FirstHostWithoutGroupState,
+    /// Took a bootstrap packet; no group state names it yet.
+    Bootstrapped,
+    /// A group member in a session in which it holds no group state certificate yet.
+    MemberWithoutCertificate,
+    /// A group member that holds a group state certificate of its group state.
+    Member,
+    /// The host of a group state it could not certify.
+    HostWithoutCertificate,
+    /// The host.
+    Host,
+    /// The host that took the group closure.
+    HostAfterClosure,
+    /// Takes no further step.
+    Stopped,
+}
+
+impl DeviceState {
+    /// Every state, in the order of C.1.
+    pub const ALL: [Self; 9] = [
+        Self::NewDevice,
+        Self::FirstHostWithoutGroupState,
+        Self::Bootstrapped,
+        Self::MemberWithoutCertificate,
+        Self::Member,
+        Self::HostWithoutCertificate,
+        Self::Host,
+        Self::HostAfterClosure,
+        Self::Stopped,
+    ];
+
+    /// The name C.1 gives the state.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NewDevice => "New device",
+            Self::FirstHostWithoutGroupState => "First host without a group state",
+            Self::Bootstrapped => "Bootstrapped",
+            Self::MemberWithoutCertificate => "Group member without a group state certificate",
+            Self::Member => "Group member",
+            Self::HostWithoutCertificate => "Host without a group state certificate",
+            Self::Host => "Host",
+            Self::HostAfterClosure => "Host after the group closure",
+            Self::Stopped => "Stopped",
+        }
+    }
+}
+
+/// A device brought into a state, in a group whose tool and host the test can use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Subject {
+    /// The group around it.
+    pub group: Group,
+    /// The device in the state.
+    pub device: usize,
+    /// The state.
+    pub state: DeviceState,
+    /// The messages in flight when the device reached the state, held back undelivered.
+    pub held: Vec<Envelope>,
+}
+
+/// Brings a device into `state` (format C.1, "Enters it by"), in a group of `suite`.
+///
+/// - New device: a started device outside the hosted group.
+/// - First host without a group state: the bound first host; the tool's owner request is held.
+/// - Bootstrapped: a device bootstrapped with a code of the host and not admitted.
+/// - Group member without a group state certificate: a ready group member that began a new
+///   session; its announcement and all that follows are held.
+/// - Group member: a ready group member of a group with two.
+/// - Host without a group state certificate: a host whose limits hold fewer group members than
+///   the group state the tool approves names (api.md 7.1).
+/// - Host: the host of a group with two group members.
+/// - Host after the group closure: that host, after the tool closed the group.
+/// - Stopped: a group member that the tool removed, after the host's group state update packet
+///   that shows it absent (api.md 7.4).
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn reach(world: &mut World, test: &str, state: DeviceState, suite: cpb_cipher_suite) -> Result<Subject, Failure> {
+    let subject = match state {
+        DeviceState::NewDevice => {
+            let group = hosted_group(world, test, suite)?;
+            let device = new_device(world, test, "new device", suite)?;
+            settle_network(world, test)?;
+            Subject { group, device, state, held: Vec::new() }
+        }
+        DeviceState::FirstHostWithoutGroupState => {
+            let group = bound_first_host(world, test, suite)?;
+            let held = world.take_in_flight();
+            let device = group.host.device;
+            Subject { group, device, state, held }
+        }
+        DeviceState::Bootstrapped => {
+            let group = hosted_group(world, test, suite)?;
+            let device = new_device(world, test, "bootstrapped device", suite)?;
+            bootstrap_with_host_code(world, test, &group, device, b"bootstrapped device")?;
+            Subject { group, device, state, held: Vec::new() }
+        }
+        DeviceState::MemberWithoutCertificate => {
+            let group = group_with_members(world, test, suite, 2)?;
+            let device = group.members.first().ok_or("the group has no member")?.device;
+            let call = world.start_session(device)?;
+            step_ok(world, test, "api.md 3.1, 4.3", call)?;
+            let held = world.take_in_flight();
+            Subject { group, device, state, held }
+        }
+        DeviceState::Member => {
+            let group = group_with_members(world, test, suite, 2)?;
+            let device = group.members.first().ok_or("the group has no member")?.device;
+            Subject { group, device, state, held: Vec::new() }
+        }
+        DeviceState::HostWithoutCertificate => host_without_certificate(world, test, suite)?,
+        DeviceState::Host => {
+            let group = group_with_members(world, test, suite, 2)?;
+            let device = group.host.device;
+            Subject { group, device, state, held: Vec::new() }
+        }
+        DeviceState::HostAfterClosure => {
+            let group = group_with_members(world, test, suite, 2)?;
+            let call = world.close_group(group.tool)?;
+            step_ok(world, test, "api.md 8, format 6.6", call)?;
+            settle_network(world, test)?;
+            let device = group.host.device;
+            Subject { group, device, state, held: Vec::new() }
+        }
+        DeviceState::Stopped => {
+            let mut group = group_with_members(world, test, suite, 2)?;
+            let member = group.members.first().cloned().ok_or("the group has no member")?;
+            remove_member(world, test, &mut group, &member)?;
+            Subject { group, device: member.device, state, held: Vec::new() }
+        }
+    };
+    expect_role(world, test, &subject)?;
+    Ok(subject)
+}
+
+fn host_without_certificate(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<Subject, Failure> {
+    let mut config = DeviceConfig::new(suite);
+    config.limits.max_hosted_members = TOO_FEW_HOSTED_MEMBERS;
+    let mut group = hosted_group_with(world, test, config)?;
+    for number in 1..=MEMBERS_BEYOND_LIMIT {
+        let name = format!("member {number}");
+        let device = new_device(world, test, &name, suite)?;
+        bootstrap_with_host_code(world, test, &group, device, name.as_bytes())?;
+    }
+    let mark = world.mark();
+    approve_held_devices(world, test, &mut group)?;
+    let host = Participant::Device(group.host.device);
+    step(
+        world,
+        test,
+        "api.md 7.1, A.2",
+        "a host whose limits cannot hold the group it is named to host reports CPB_EVENT_HOST_NEEDS_MEMORY",
+        &event_kinds(world, host, mark),
+        reported(world, host, mark, cpb_event_kind::CPB_EVENT_HOST_NEEDS_MEMORY),
+    )?;
+    let device = group.host.device;
+    Ok(Subject { group, device, state: DeviceState::HostWithoutCertificate, held: Vec::new() })
+}
+
+/// The roles of the state snapshot that each state shows (api.md 5.3, `cpb_role`).
+fn expected_role(state: DeviceState) -> (cpb_sys::cpb_role, Option<bool>) {
+    use cpb_sys::cpb_role;
+    match state {
+        DeviceState::NewDevice => (cpb_role::CPB_ROLE_OUTSIDE, None),
+        // The header's words for NEW_DEVICE, "knows the group, but no group state names it yet",
+        // hold for a first host that bound the Group and holds no group state; OUTSIDE is "no group
+        // yet".
+        DeviceState::FirstHostWithoutGroupState | DeviceState::Bootstrapped => (cpb_role::CPB_ROLE_NEW_DEVICE, None),
+        DeviceState::MemberWithoutCertificate => (cpb_role::CPB_ROLE_MEMBER, Some(false)),
+        DeviceState::Member => (cpb_role::CPB_ROLE_MEMBER, Some(true)),
+        DeviceState::HostWithoutCertificate => (cpb_role::CPB_ROLE_HOST, Some(false)),
+        DeviceState::Host => (cpb_role::CPB_ROLE_HOST, Some(true)),
+        DeviceState::HostAfterClosure => (cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE, None),
+        DeviceState::Stopped => (cpb_role::CPB_ROLE_STOPPED, None),
+    }
+}
+
+fn expect_role(world: &mut World, test: &str, subject: &Subject) -> Result<(), Failure> {
+    let state = state_of(world, subject.device)?;
+    let (role, ready) = expected_role(subject.state);
+    let expected = match ready {
+        Some(ready) => format!("a device in the state {} shows {role:?} and ready {ready}", subject.state.name()),
+        None => format!("a device in the state {} shows {role:?}", subject.state.name()),
+    };
+    let held = state.role == role && ready.is_none_or(|ready| state.ready == ready);
+    let observed = format!("role {:?}, ready {}", state.role, state.ready);
+    step(world, test, "api.md 5.3, format C.1", &expected, &observed, held)
+}
+
+/// What a device shows of itself: its snapshot and its records.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// The state snapshot, without the time of the last message from each device.
+    pub state: (cpb_sys::cpb_role, cpb_sys::cpb_stop_reason, u16, u32, u32, u32, bool, bool, u64, u32),
+    /// The records the device holds.
+    pub records: BTreeMap<RecordName, Record>,
+    /// The writes it asked for so far.
+    pub writes: u64,
+}
+
+/// The snapshot of a device now.
+///
+/// # Errors
+///
+/// The device has no power or `cpb_core_get_state` failed.
+pub fn snapshot(world: &mut World, device: usize) -> Result<Snapshot, Failure> {
+    let state: cpb_core_state = state_of(world, device)?;
+    let holder = world.devices.get(device).ok_or("no such device")?;
+    Ok(Snapshot {
+        state: (
+            state.role,
+            state.stop_reason,
+            state.epoch,
+            state.group_state_number,
+            state.host_number,
+            state.boot_count,
+            state.ready,
+            state.suspended,
+            state.state_version,
+            state.peer_count,
+        ),
+        records: holder.store.records().map(|(name, record)| (*name, record.clone())).collect(),
+        writes: holder.store.writes(),
+    })
+}
+
+/// Gives a device `bytes` from `from_address` and records whether it discarded them and changed
+/// nothing: `cpb_core_receive` returns `CPB_STATUS_DISCARDED`, the device sends nothing, asks for no
+/// signature, reports no event, asks to write nothing, and its snapshot and records stay as they were (format 3.5,
+/// api.md 4.1). Gives whether that held, for a test that checks many inputs and fails once.
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn discards(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    from_address: &[u8],
+    bytes: Vec<u8>,
+) -> Result<bool, Failure> {
+    let before = snapshot(world, device)?;
+    let mark = world.mark();
+    let participant = Participant::Device(device);
+    let call = world.inject(participant, from_address, bytes)?;
+    let after = snapshot(world, device)?;
+    let sent = world.sent_since(participant, mark).len();
+    let events = event_kinds(world, participant, mark);
+    let signatures = world.signature_requests_since(participant, mark).len();
+    let quiet = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty();
+    let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after;
+    let observed = format!(
+        "{} returned {:?}; sent {sent}; signature requests {signatures}; events: {events}; snapshot and records \
+         unchanged: {}",
+        call.function,
+        call.status,
+        before == after
+    );
+    record(world, claim, &observed, held)?;
+    Ok(held)
+}
+
+/// As `discards`, for a message the text says the device takes nothing from without naming it a
+/// discard: whatever status `cpb_core_receive` returns, the device sends nothing, asks for no
+/// signature, reports no event,
+/// asks to write nothing, and its snapshot and records stay as they were.
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn takes_nothing(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    from_address: &[u8],
+    bytes: Vec<u8>,
+) -> Result<bool, Failure> {
+    let before = snapshot(world, device)?;
+    let mark = world.mark();
+    let participant = Participant::Device(device);
+    let call = world.inject(participant, from_address, bytes)?;
+    let after = snapshot(world, device)?;
+    let sent = world.sent_since(participant, mark).len();
+    let events = event_kinds(world, participant, mark);
+    let signatures = world.signature_requests_since(participant, mark).len();
+    let held = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty() && before == after;
+    let observed = format!(
+        "{} returned {:?}; sent {sent}; signature requests {signatures}; events: {events}; snapshot and records \
+         unchanged: {}",
+        call.function,
+        call.status,
+        before == after
+    );
+    record(world, claim, &observed, held)?;
+    Ok(held)
+}
+
+/// Gives a host an owner request it opens but takes nothing from (format 11.4 and the rows
+/// "Host" and "Host after the group closure" of C.3): it sends exactly one message, a
+/// `HostResponse`, reports no new epoch, group state or closure, and its epoch and group state
+/// number stay. Records whether that held.
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn answers_and_takes_nothing(
+    world: &mut World,
+    claim: Claim<'_>,
+    host: usize,
+    from_address: &[u8],
+    request: Vec<u8>,
+) -> Result<bool, Failure> {
+    let before = snapshot(world, host)?;
+    let mark = world.mark();
+    let participant = Participant::Device(host);
+    let call = world.inject(participant, from_address, request)?;
+    let after = snapshot(world, host)?;
+    let kinds: Vec<Option<cpb_sys::cpb_message_kind>> =
+        world.sent_since(participant, mark).iter().map(|envelope| message_kind(&envelope.bytes)).collect();
+    let new_state = [
+        cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
+        cpb_event_kind::CPB_EVENT_EPOCH_CHANGED,
+        cpb_event_kind::CPB_EVENT_GROUP_CLOSED,
+    ];
+    let reported_new_state = world.events_since(participant, mark).iter().any(|event| new_state.contains(&event.kind));
+    let (epoch_before, number_before) = (before.state.2, before.state.3);
+    let (epoch_after, number_after) = (after.state.2, after.state.3);
+    let held = kinds == [Some(cpb_sys::cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)]
+        && !reported_new_state
+        && epoch_before == epoch_after
+        && number_before == number_after;
+    let observed = format!(
+        "{} returned {:?}; sent {kinds:?}; events: {}; epoch {epoch_before} then {epoch_after}, group state \
+         {number_before} then {number_after}",
+        call.function,
+        call.status,
+        event_kinds(world, participant, mark)
+    );
+    record(world, claim, &observed, held)?;
+    Ok(held)
+}
+
+/// The claim of one `discards` check, for a row of C.3 or a sentence of the format.
+#[must_use]
+pub fn discard_claim<'a>(test: &'a str, requirements: &'a [&'a str], section: &'a str, expected: &'a str) -> Claim<'a> {
+    Claim { test, requirements, section, expected, strength: Strength::Required }
+}
+
+/// The kind of a bus message from its header: the third byte (format 3.6, 9.1).
+#[must_use]
+pub fn message_kind(bytes: &[u8]) -> Option<cpb_sys::cpb_message_kind> {
+    bytes.get(2).map(|kind| cpb_sys::cpb_message_kind(u32::from(*kind)))
+}
+
+/// Every message the world saw of `kind`, oldest first.
+#[must_use]
+pub fn seen_of_kind(world: &World, kind: cpb_sys::cpb_message_kind) -> Vec<Envelope> {
+    world.seen.iter().filter(|envelope| message_kind(&envelope.bytes) == Some(kind)).cloned().collect()
+}

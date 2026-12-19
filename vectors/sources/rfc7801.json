@@ -1,0 +1,13 @@
+{
+ "source": "RFC 7801, GOST R 34.12-2015: Block Cipher \"Kuznyechik\"",
+ "url": "https://www.rfc-editor.org/rfc/rfc7801.txt",
+ "sha256": "4e78cccae8ba582fa2e316aa8cbbb404ae0355d0a06b76d685482c0a0a842c69",
+ "cases": [
+  {
+   "section": "5.4, 5.5",
+   "key": "8899aabbccddeeff0011223344556677fedcba98765432100123456789abcdef",
+   "plaintext": "1122334455667700ffeeddccbbaa9988",
+   "ciphertext": "7f679d90bebc24305a468d42b9d4edcd"
+  }
+ ]
+}

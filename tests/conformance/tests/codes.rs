@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Bootstrapping codes and their messages (format 8.1 to 8.4, 8.6): the digits of a short code
+//! are of the values the text allows; the host answers a new device announcement only for an open
+//! code of its own, with the right binder, from the device the code names; a host's answer reaches
+//! only its addressee, and a device announcement of a closed code is not taken again.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::catalog::{short_code_digits, short_code_suites, skip_without_short_code};
+use cpb_conformance::group::{
+    CODE_VALID_SECONDS, Group, admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group,
+    hosted_group_with, new_device, reported, settle_network, step_ok,
+};
+use cpb_conformance::observe::{reported_kind, require_suites, required, sent_kinds, suite_lengths, supported_suites};
+use cpb_conformance::states::{discard_claim, discards, message_kind};
+use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x434F_4445_5321;
+
+const NEW_DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT;
+const BOOTSTRAP_HOST_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT;
+const BOOTSTRAP_DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT;
+
+/// The admission requests the host of the test of their limit holds at once.
+const ONE_ADMISSION_REQUEST: u32 = 1;
+
+/// Short codes made for the check of their digits, each by a new device of its own.
+const SHORT_CODES_MADE: usize = 24;
+/// The digits of a short code of eight digits.
+const EIGHT_DIGITS: usize = 8;
+/// The largest short code of eight digits (format 8.6).
+const LARGEST_EIGHT_DIGIT_CODE: u64 = 99_999_998;
+/// The short codes of eight digits that are not used (format 8.6).
+const EXCLUDED_EIGHT_DIGIT_CODES: [u64; 10] = [
+    11_111_111, 22_222_222, 33_333_333, 44_444_444, 55_555_555, 66_666_666, 77_777_777, 88_888_888, 12_345_678,
+    87_654_321,
+];
+/// The largest short code of eleven digits, suite 0x0005 (format 8.6).
+const LARGEST_ELEVEN_DIGIT_CODE: u64 = 99_999_999_998;
+/// The short codes of eleven digits that are not used (format 8.6).
+const EXCLUDED_ELEVEN_DIGIT_CODES: [u64; 10] = [
+    11_111_111_111,
+    22_222_222_222,
+    33_333_333_333,
+    44_444_444_444,
+    55_555_555_555,
+    66_666_666_666,
+    77_777_777_777,
+    88_888_888_888,
+    12_345_678_901,
+    10_987_654_321,
+];
+/// Where `code_secret` begins in a bootstrapping code (format 8.1): after the 7 bytes of header.
+const CODE_SECRET_OFFSET: usize = 7;
+/// The bit flipped to change a byte.
+const FLIPPED_BIT: u8 = 1;
+
+/// Whether `digits` is a short code the text allows for a suite of `length` digits.
+fn allowed_short_code(digits: &str, length: usize) -> bool {
+    let Ok(value) = digits.parse::<u64>() else {
+        return false;
+    };
+    let (largest, excluded): (u64, &[u64]) = if length == EIGHT_DIGITS {
+        (LARGEST_EIGHT_DIGIT_CODE, &EXCLUDED_EIGHT_DIGIT_CODES)
+    } else {
+        (LARGEST_ELEVEN_DIGIT_CODE, &EXCLUDED_ELEVEN_DIGIT_CODES)
+    };
+    digits.len() == length
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+        && (1..=largest).contains(&value)
+        && !excluded.contains(&value)
+}
+
+/// Each of 24 new devices makes a short bootstrapping code: each has the number of digits of the
+/// suite, eight or eleven, and is a value the text allows, none of the excluded ones.
+///
+/// Requirement: F-020
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn short_codes_have_the_values_the_text_allows() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::short_codes_have_the_values_the_text_allows";
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let length = usize::try_from(short_code_digits(suite)).unwrap_or(0);
+        let mut codes = Vec::new();
+        for number in 0..SHORT_CODES_MADE {
+            let device = new_device(&mut world, TEST, &format!("new device {number}"), suite)?;
+            let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+            step_ok(&world, TEST, "api.md 7.3", call)?;
+            codes.push(digits);
+        }
+        let wrong: Vec<&String> = codes.iter().filter(|digits| !allowed_short_code(digits, length)).collect();
+        let claim = required(
+            TEST,
+            &["F-020"],
+            "format 8.6",
+            "every short bootstrapping code has the digits of its suite (eight, or eleven in suite 0x0005), from 1 \
+             to 99999998 (99999999998) and none of the excluded values",
+        );
+        let held = wrong.is_empty();
+        record(&world, claim, &format!("{} codes, not allowed: {wrong:?}", codes.len()), held)?;
+        if !held {
+            failed.push(format!("{suite:?}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Gives the host `bytes` as a new device announcement from `from`; whether the host discarded it
+/// naming `CPB_CHECK_BOOTSTRAPPING_CODE` and answered nothing.
+fn host_refuses(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    from: &[u8],
+    bytes: Vec<u8>,
+    what: &str,
+) -> Result<(), Failure> {
+    let host = Participant::Device(group.host.device);
+    let mark = world.mark();
+    let call = world.inject(host, from, bytes)?;
+    let sent = world.sent_since(host, mark).len();
+    let checks: Vec<cpb_check> = world.logs_since(host, mark).iter().map(|log| log.check).collect();
+    check(
+        world,
+        required(
+            test,
+            &["F-019"],
+            "format 8.2; api.md A.6",
+            &format!(
+                "the host discards a new device announcement {what}: CPB_STATUS_DISCARDED, the log names \
+                 CPB_CHECK_BOOTSTRAPPING_CODE, and it answers nothing"
+            ),
+        ),
+        &format!("{:?}; sent {sent}; checks logged {checks:?}", call.status),
+        call.status == cpb_status::CPB_STATUS_DISCARDED
+            && sent == 0
+            && checks.contains(&cpb_check::CPB_CHECK_BOOTSTRAPPING_CODE),
+    )
+}
+
+/// The new device announcement that `device` sends when it begins bootstrapping with `code`,
+/// taken out of the network before anyone gets it.
+fn announcement_with(world: &mut World, test: &str, device: usize, code: &[u8]) -> Result<Envelope, Failure> {
+    let call = world.start_bootstrapping(device, code, b"new device")?;
+    step_ok(world, test, "api.md 7.2", call)?;
+    world
+        .take_in_flight()
+        .into_iter()
+        .find(|envelope| message_kind(&envelope.bytes) == Some(NEW_DEVICE_ANNOUNCEMENT))
+        .ok_or_else(|| Failure::from("the new device sent no new device announcement"))
+}
+
+/// The host answers a new device announcement only if the code is an open code of its own, the
+/// binder is right, and a code that names a new device is used by that device: a device that a
+/// code does not name, a code whose secret is changed and an announcement whose binder is changed
+/// get no answer. The unchanged announcement of the named device gets one.
+///
+/// Requirement: F-019
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_answers_only_the_code_it_holds_for_that_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let lengths = suite_lengths(suite).ok_or("the library gives no lengths for a suite it supports")?;
+        let signature = usize::try_from(lengths.device_signature).unwrap_or(0);
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let named = new_device(&mut world, TEST, "named device", suite)?;
+        let other = new_device(&mut world, TEST, "other device", suite)?;
+        let named_reference = world.key_reference_of(named)?;
+        let (call, issued) =
+            world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, Some(&named_reference))?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let stranger = announcement_with(&mut world, TEST, other, &issued.code)?;
+        host_refuses(
+            &mut world,
+            TEST,
+            &group,
+            &stranger.from_address,
+            stranger.bytes,
+            "from a device its code does not name",
+        )?;
+        let third = new_device(&mut world, TEST, "third device", suite)?;
+        let (call, open_code) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let mut changed_code = open_code.code;
+        if let Some(byte) = changed_code.get_mut(CODE_SECRET_OFFSET) {
+            *byte ^= FLIPPED_BIT;
+        }
+        let changed = announcement_with(&mut world, TEST, third, &changed_code)?;
+        host_refuses(
+            &mut world,
+            TEST,
+            &group,
+            &changed.from_address,
+            changed.bytes,
+            "of a code whose secret was changed",
+        )?;
+        let original = announcement_with(&mut world, TEST, named, &issued.code)?;
+        let mut wrong_binder = original.bytes.clone();
+        let binder_last = wrong_binder.len().saturating_sub(signature.saturating_add(1));
+        if let Some(byte) = wrong_binder.get_mut(binder_last) {
+            *byte ^= FLIPPED_BIT;
+        }
+        host_refuses(
+            &mut world,
+            TEST,
+            &group,
+            &original.from_address,
+            wrong_binder,
+            "whose binder was changed in transit",
+        )?;
+        let host = Participant::Device(group.host.device);
+        let mark = world.mark();
+        let _ = world.inject(host, &original.from_address, original.bytes)?;
+        let answered = world
+            .sent_since(host, mark)
+            .iter()
+            .any(|envelope| message_kind(&envelope.bytes) == Some(BOOTSTRAP_HOST_ANNOUNCEMENT));
+        check(
+            &world,
+            required(
+                TEST,
+                &["F-019"],
+                "format 8.2, 8.3",
+                "the unchanged new device announcement of the device the code names gets the host's bootstrap host \
+                 announcement",
+            ),
+            &format!("answered: {answered}; host: {}", event_kinds(&world, host, mark)),
+            answered,
+        )?;
+    }
+    Ok(())
+}
+
+/// Two new devices bootstrap with two codes of the host: the host's answer to the first, given to
+/// the second, is discarded; once the first is bootstrapped, its bootstrap device announcement
+/// given to the host again is discarded, the code being closed; the second then bootstraps.
+///
+/// Requirement: R-042
+/// Requirement: R-043
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn bootstrap_messages_reach_only_their_addressee() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let first = new_device(&mut world, TEST, "first device", suite)?;
+        let second = new_device(&mut world, TEST, "second device", suite)?;
+        let (call, first_code) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let (call, second_code) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let mark = world.mark();
+        let call = world.start_bootstrapping(first, &first_code.code, b"first device")?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        settle_network(&mut world, TEST)?;
+        let host = Participant::Device(group.host.device);
+        let answer = last_of(&world, host, mark, BOOTSTRAP_HOST_ANNOUNCEMENT)?;
+        let device_announcement = last_of(&world, Participant::Device(first), mark, BOOTSTRAP_DEVICE_ANNOUNCEMENT)?;
+        if !reported_kind(&world, first, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED) {
+            return Err(Failure::from(format!("{TEST}: the first device did not bootstrap to begin with")));
+        }
+        let call = world.start_bootstrapping(second, &second_code.code, b"second device")?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let held = world.take_in_flight();
+        let claim = discard_claim(
+            TEST,
+            &["R-042"],
+            "format 8.3",
+            "a new device that began bootstrapping discards the host's bootstrap host announcement addressed to \
+             another new device, of another code",
+        );
+        if !discards(&mut world, claim, second, &answer.from_address, answer.bytes)? {
+            return Err(Failure::from(format!("{TEST}: R-042 a device took an answer meant for another")));
+        }
+        let claim = discard_claim(
+            TEST,
+            &["R-043"],
+            "format 8.4",
+            "the host discards a bootstrap device announcement given again after the bootstrapping of its code \
+             succeeded: the code is closed",
+        );
+        if !discards(
+            &mut world,
+            claim,
+            group.host.device,
+            &device_announcement.from_address,
+            device_announcement.bytes,
+        )? {
+            return Err(Failure::from(format!("{TEST}: R-043 the host took a device announcement of a closed code")));
+        }
+        let mark = world.mark();
+        for envelope in held {
+            let _ = world.inject(host, &envelope.from_address, envelope.bytes)?;
+        }
+        settle_network(&mut world, TEST)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-042", "R-043"],
+                "format 8.2 to 8.4, 9.9",
+                "the second new device then bootstraps with its own code: CPB_EVENT_BOOTSTRAPPED",
+            ),
+            &event_kinds(&world, Participant::Device(second), mark),
+            reported_kind(&world, second, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED),
+        )?;
+    }
+    Ok(())
+}
+
+/// The last message of `kind` that `participant` sent since `mark`.
+fn last_of(world: &World, participant: Participant, mark: usize, kind: cpb_message_kind) -> Result<Envelope, Failure> {
+    world
+        .sent_since(participant, mark)
+        .into_iter()
+        .rfind(|envelope| message_kind(&envelope.bytes) == Some(kind))
+        .cloned()
+        .ok_or_else(|| Failure::from(format!("no message of kind {kind:?} was sent")))
+}
+
+/// A host that holds as many admission requests as `cpb_core_limits.max_admission_requests` says
+/// answers no new device announcement until the tool has taken them; once the tool took them, the
+/// announcement is answered, given again or repeated by the new device.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_full_of_admission_requests_answers_no_new_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::a_host_full_of_admission_requests_answers_no_new_device";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_admission_requests = ONE_ADMISSION_REQUEST;
+        let mut group = hosted_group_with(&mut world, TEST, config)?;
+        let host = group.host.device;
+        let (issued, second_code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2, format 8.1", issued)?;
+        let first = new_device(&mut world, TEST, "first", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, first, b"first")?;
+        let second = new_device(&mut world, TEST, "second", suite)?;
+        let mark = world.mark();
+        let call = world.start_bootstrapping(second, &second_code.code, b"second")?;
+        step_ok(&world, TEST, "api.md 7.2, format 8.2", call)?;
+        settle_network(&mut world, TEST)?;
+        let announcement = world
+            .sent_since(Participant::Device(second), mark)
+            .into_iter()
+            .find(|envelope| message_kind(&envelope.bytes) == Some(NEW_DEVICE_ANNOUNCEMENT))
+            .cloned()
+            .ok_or("the second new device sent no new device announcement")?;
+        let answered_when_full = sent_kinds(&world, host, mark).contains(&BOOTSTRAP_HOST_ANNOUNCEMENT);
+        let held_when_full =
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let mark = world.mark();
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let _ = world.deliver_to(&announcement, Participant::Device(host))?;
+        settle_network(&mut world, TEST)?;
+        let answered_after = sent_kinds(&world, host, mark).contains(&BOOTSTRAP_HOST_ANNOUNCEMENT);
+        let expected = format!(
+            "a host whose cpb_core_limits.max_admission_requests is {ONE_ADMISSION_REQUEST} and that holds one \
+             admission request sends no BootstrapHostAnnouncement for a second new device announcement and holds no \
+             second request; once the tool took the request, it answers the same announcement"
+        );
+        let claim = required(TEST, &[], "format 8.5; api.md cpb_core_limits", &expected);
+        let held = !answered_when_full && !held_when_full && answered_after;
+        let observed = format!(
+            "{suite:?}: answered while full {answered_when_full}, a second request held {held_when_full}; answered \
+             after the tool took the request {answered_after}"
+        );
+        record(&world, claim, &observed, held)?;
+        if !held {
+            failed.push(format!("{suite:?}: the limit of admission requests was not kept"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}

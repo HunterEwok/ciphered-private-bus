@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/HunterEwok/ciphered-private-bus/vectors/schema.json",
+  "title": "Message vectors of Ciphered Private Bus",
+  "description": "One file of vectors/format/ for each cipher suite: bytes, how a receiver comes to read them, and whether it takes them, with the value it reads, or discards them, with the check of docs/spec/api.md Appendix A.6 that docs/spec/format.md names. Every signature in an accepted vector verifies under one of the signing keys of the file. A signature here is an input to signature verification: an implementation signs with its own fresh randomness, and those bytes are never compared with these. Written by tools/make_vectors.py.",
+  "type": "object",
+  "required": ["$schema", "specification_version", "cipher_suite", "signing_keys", "vectors"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {"const": "../schema.json"},
+    "specification_version": {
+      "description": "The version of docs/spec/format-schema.json the vectors were written from.",
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "cipher_suite": {
+      "description": "The cipher suite of the group in which the receiver reads every vector of the file.",
+      "type": "string",
+      "pattern": "^0x[0-9A-F]{4}$"
+    },
+    "signing_keys": {
+      "description": "The public keys that sign the structures of the vectors: owner signs every Group's group states and owner request authorizations, next_owner every owner key update and group closure, device every structure a device or a host signs. Every Group holds owner as its owner key and the hash of the NextOwnerKey of next_owner, every key field and line the key device, and every device key reference its reference.",
+      "type": "object",
+      "required": ["owner", "next_owner", "device"],
+      "additionalProperties": false,
+      "properties": {
+        "owner": {"$ref": "#/$defs/hex"},
+        "next_owner": {"$ref": "#/$defs/hex"},
+        "device": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "vectors": {"type": "array", "items": {"$ref": "#/$defs/vector"}}
+  },
+  "$defs": {
+    "hex": {"type": "string", "pattern": "^([0-9a-f]{2})*$"},
+    "vector": {
+      "type": "object",
+      "required": [
+        "id", "read_as", "type", "receiver_minor_version", "bytes", "outcome",
+        "section", "requirements", "description"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Unique within the file: the structure and the case.",
+          "type": "string",
+          "pattern": "^[A-Za-z]+/[a-z0-9-]+$"
+        },
+        "read_as": {
+          "description": "message: bytes from the transport, the kind in their header says which message they are (format Section 3.5). packet_content: the plaintext of an opened packet, its packet_kind says which content it is (Section 9.4). structure: a structure the core builds itself, such as a signed input or a key derivation input; the receiver never reads it from the network.",
+          "enum": ["message", "packet_content", "structure"]
+        },
+        "type": {
+          "description": "The structure of format.md the bytes are read as; null where the kind names none.",
+          "type": ["string", "null"]
+        },
+        "receiver_minor_version": {
+          "description": "The minor version of the receiver (Section 3.3).",
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {"$ref": "#/$defs/hex"},
+        "then_repeated": {
+          "description": "For bytes too many to write out: the receiver is given bytes, then count copies of byte.",
+          "type": "object",
+          "required": ["byte", "count"],
+          "additionalProperties": false,
+          "properties": {
+            "byte": {"type": "string", "pattern": "^[0-9a-f]{2}$"},
+            "count": {"type": "integer", "minimum": 1}
+          }
+        },
+        "outcome": {"enum": ["accept", "discard"]},
+        "value": {
+          "description": "What the receiver reads: field names as in format.md; numbers as integers; enumerations by the name of their value, or as an integer where the field takes every value; byte strings and opaque lists as lowercase hexadecimal; lists of structures as arrays; a field that holds a whole message as the object of that message, or as hexadecimal where the field is a byte string (Section 2.2)."
+        },
+        "signer": {
+          "description": "For an accepted signed structure: the signing key, by its name in signing_keys, whose signature ends the bytes.",
+          "enum": ["owner", "next_owner", "device"]
+        },
+        "signature_content": {
+          "description": "For an accepted signed structure: the bytes its signature covers, the SignatureContent of format.md Section 3.4 or, for a new device announcement and a short code announcement, the NewDeviceContentUnnamed of Section 8.2.",
+          "$ref": "#/$defs/hex"
+        },
+        "check": {
+          "description": "The check of api.md Appendix A.6 the text names for this discard, or null where the text says that the device discards the bytes without naming a check.",
+          "type": ["string", "null"],
+          "pattern": "^CPB_CHECK_[A-Z_]+$"
+        },
+        "section": {
+          "description": "The section of format.md that says what the receiver does.",
+          "type": "string",
+          "pattern": "^([0-9]+(\\.[0-9]+)?)?$"
+        },
+        "requirements": {
+          "description": "Rows of tests/requirements.toml that the case shows.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[FART]-[0-9]{3}$"},
+          "uniqueItems": true
+        },
+        "description": {"type": "string", "minLength": 1}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"outcome": {"const": "accept"}}},
+          "then": {"required": ["value"], "not": {"required": ["check"]}},
+          "else": {"required": ["check"], "not": {"anyOf": [{"required": ["value"]}, {"required": ["signer"]}]}}
+        },
+        {"dependentRequired": {"signer": ["signature_content"], "signature_content": ["signer"]}}
+      ]
+    }
+  }
+}

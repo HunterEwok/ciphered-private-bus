@@ -1,0 +1,274 @@
+{
+ "source": "RFC 9367, GOST Cipher Suites for Transport Layer Security (TLS) Protocol Version 1.3",
+ "url": "https://www.rfc-editor.org/rfc/rfc9367.txt",
+ "sha256": "fa0540bfed3f47c9bdac1cfc94237d0827d0babe19e1db55d196bb78d260a75b",
+ "cases": [
+  {
+   "section": "A.1.2",
+   "kind": "ecdhe",
+   "curve": "id-tc26-gost-3410-2012-512-paramSetC",
+   "private_key": "04040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404",
+   "public_key": "05eebdf3ddc1d2f5f3822433241284e77641487938ea88721f26203e9792b5cb97eb70ef02e8f72b7491d4f2cfdc332adf7f1778e854a88ddc2113fec527a15171a04cb0c573793a7aef9bbca486b6b046b2149b46f4332903e5b7c438add05e185efbf45557475a8ccbf6aced1a2eb416f916729d7cef9cbd8334989304afae",
+   "peer_public_key": "2f3c663fe74735a1c421160df0f43266185fd30b6e5d6e88fc4061faeacab338b10a1bd20cb0b4ee757e74a0027d409fe937f01633a1e3f9a5518defd0f89f9d3d9f6cc651413dec2c74366d83c47ee1de4e421f65cd1163e94ea0c2e19ed45d35558b937d9bfdc5ecc2b2a21b4ec3d53b29579a8fd5e074811028fbcf17994f",
+   "shared": "4de60d21ea8fb9220d146423b490da40ccebc43bc589db79b831a47d6b063007dd03405a1b7976b623dcaa69b011ae106e7e4174385f8626e121b5994363c99f"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "ecdhe",
+   "curve": "id-tc26-gost-3410-2012-512-paramSetC",
+   "private_key": "aa3ca4f4a50ac05b3742b135b530a9f22ae4f5e185301dec832e77ba3bcd6af18484848484848484848484848484848484848484848484848484848484848404",
+   "public_key": "2f3c663fe74735a1c421160df0f43266185fd30b6e5d6e88fc4061faeacab338b10a1bd20cb0b4ee757e74a0027d409fe937f01633a1e3f9a5518defd0f89f9d3d9f6cc651413dec2c74366d83c47ee1de4e421f65cd1163e94ea0c2e19ed45d35558b937d9bfdc5ecc2b2a21b4ec3d53b29579a8fd5e074811028fbcf17994f",
+   "peer_public_key": "05eebdf3ddc1d2f5f3822433241284e77641487938ea88721f26203e9792b5cb97eb70ef02e8f72b7491d4f2cfdc332adf7f1778e854a88ddc2113fec527a15171a04cb0c573793a7aef9bbca486b6b046b2149b46f4332903e5b7c438add05e185efbf45557475a8ccbf6aced1a2eb416f916729d7cef9cbd8334989304afae",
+   "shared": "4de60d21ea8fb9220d146423b490da40ccebc43bc589db79b831a47d6b063007dd03405a1b7976b623dcaa69b011ae106e7e4174385f8626e121b5994363c99f"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "key schedule",
+   "early_secret": "fbdefbe527feea665aab9277a2163b8343084fd191c46066260fac6fd1436c72",
+   "derived": "dbc3c826d877a3b7d2d2453dbfdc6cfbfb1151b3e84f0c8f26011d8d5bf3edf7",
+   "shared": "4de60d21ea8fb9220d146423b490da40ccebc43bc589db79b831a47d6b063007dd03405a1b7976b623dcaa69b011ae106e7e4174385f8626e121b5994363c99f",
+   "handshake_secret": "44245e2c4332d1f78b0f8d16f403eb69ed2a4053847cdc39fa8b3d2974f745e7",
+   "transcript_hash": "993ba722124af3cbfd4771e7fae32ac1d0e9278cf7843fcbc620e1a0085a87a1",
+   "traffic_secret": "70a5f2463df60dbaa2368b67fd45aeff7c1a0ba42d8abd72415ecd1d94e9ef54",
+   "key": "e13764b54b9e1b47d43398d6d216df24c289a396ab6c5b524bbb9c06f39fef01",
+   "iv": "6969ffaaa4525281eebbeb4cbd0b640e",
+   "finished_key": "53f1c0388f8a70c0bca0dd21a030f2381c3437cd0e7ec93d0a965e25632dd79a",
+   "finished_transcript_hash": "03ec9b1d0b3741424572bac9df3aa52c03efe9e958076943afd85819bc602f46",
+   "finished": "e0baa33614e069697e4dfab071b9725773f8fe1a326a662d0f52309b45b6e031"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_hs",
+   "root_key": "e13764b54b9e1b47d43398d6d216df24c289a396ab6c5b524bbb9c06f39fef01",
+   "index": 0,
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1",
+   "sequence_number": "00000000000000000000000000000000",
+   "nonce": "6969ffaaa4525281eebbeb4cbd0b640e",
+   "associated_data": "1703030017",
+   "plaintext": "08000002000016",
+   "ciphertext": "1703030017940e5d2c753ae5febd20012cc9e3eb24a379841e02abbe"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_hs",
+   "root_key": "e13764b54b9e1b47d43398d6d216df24c289a396ab6c5b524bbb9c06f39fef01",
+   "index": 1,
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1",
+   "sequence_number": "00000000000000000000000000000001",
+   "nonce": "6969ffaaa4525281eebbeb4cbd0b640f",
+   "associated_data": "1703030166",
+   "plaintext": "0b0001510000014d000148308201443081f2a00302010202023039300a06082a85030701010302301b3119301706035504031310676f73742e6578616d706c652e636f6d301e170d3230303232383131303833375a170d3330303232353131303833375a301b3119301706035504031310676f73742e6578616d706c652e636f6d305e301706082a85030701010101300b06092a85030701020101020343000440f383cee83048b4eb14c71a7f6de44a37ce11a6ac1750f1cfb8dad8a38ccdd8fd06656f7cfc075f4083c3716221478f1ee24c6b1b70cce3c72afd2ace65c775bca321301f301d0603551d0e04160414f330fa7166df095af3a073bc3b8ea356d7dfac71300a06082a85030701010302034100ab2eda23f49b48623b0cff5906b7dd3c23b473570b296a0871dd15ef9a33201b97904a5cfa6c931c5473dc0c5a5f2fbb2e50cf587ae27c4d8e52eb80189dd08b000016",
+   "ciphertext": "1703030166f57944fe9a599a76e7fe9c26e3fce5bbac4ddcf68ef2e77624e33e80b6743e3910502ee419a219b3bb6a1712d15458bb897d3dac7a48769945c89237dfb86620cc31c456b4374b075905e42ab53337423463819982dc6d76a067c4fd83bd3e479cd9b7fd2926a5a63b1e88b1525db976c7f409190f955ae9f0ac5f976a471f23675deb9b24e162d24f494ecdc483a0707129f3bd17d0fac4944f2b3bf140d616d654709297495b23898893b211505856eec1a96bc4dcf78a016798e5500d662c54a74bdf6a7f300ac9b72299b4f15f6f449f396ce1d0c9243cbc1c86becd5cabbfdf50197b7aff4be903d7e3311b729bc32d09d2d0dce06622985ae037dc2f87cb0c492f2d5106b259cc86e227cc8338c1df6c63576b17db9655fd255f156e1f4f767fafb74471731e4225256818de9464218263d7cf7b87eb5222e76de6c951e462ccccc53e06387bb4fedefd34b9c13ab4ee3d49057cd2672f852a5f69240829b92341cdc9"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_hs",
+   "root_key": "e13764b54b9e1b47d43398d6d216df24c289a396ab6c5b524bbb9c06f39fef01",
+   "index": 2,
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1",
+   "sequence_number": "00000000000000000000000000000002",
+   "nonce": "6969ffaaa4525281eebbeb4cbd0b640c",
+   "associated_data": "1703030059",
+   "plaintext": "0f000044070a0040a0aa13915c5b80c602e2fd85804f992c771597ad37857ad6bc2a9d7bc5febec37c7294baa23cf69d03e4710bd70813fdac596bc158e756bd371c442e9522de8716",
+   "ciphertext": "170303005952631d5bfdf48254bdfb5f9e02a6a5270163bce1e0d818e8d74176535c6cdd252de065ae77984a65adba036d59cf45b9a0047babccd0b28044d34bcfd09e6e4627044b26fe5ca734fcb08607146f41a871c3f95384b48adabc"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_hs",
+   "root_key": "e13764b54b9e1b47d43398d6d216df24c289a396ab6c5b524bbb9c06f39fef01",
+   "index": 3,
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "56ee1813727249c9dcdf3513787edb93df62c61ee7b126c50f26c0aaafae00e1",
+   "sequence_number": "00000000000000000000000000000003",
+   "nonce": "6969ffaaa4525281eebbeb4cbd0b640d",
+   "associated_data": "1703030035",
+   "plaintext": "14000020e0baa33614e069697e4dfab071b9725773f8fe1a326a662d0f52309b45b6e03116",
+   "ciphertext": "170303003557b1706c4918f67eacca457f7d5b537cce5036b4004c778022b97ee802320398119404506680add7d6a6cd7c8153b7553c6e646ad6"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_ap",
+   "root_key": "475e4c514cc6318c3a5f000f1265bd1ab5f0de1af357ed0079ec5ff0afbd030c",
+   "index": 0,
+   "key": "c8fc93d7c586f2b0a3101baa6a979e4e3886706551e81187e97880409c7e8ee9"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "c8fc93d7c586f2b0a3101baa6a979e4e3886706551e81187e97880409c7e8ee9",
+   "sequence_number": "00000000000000000000000000000000",
+   "nonce": "2fe91f7118354026317e1ab4d82217b8",
+   "associated_data": "1703030028",
+   "plaintext": "48454c4f20676f73742e6578616d706c652e636f6d0d0a17",
+   "ciphertext": "1703030028abb8c372c79681dce5c3c909dd039d598161fd3e6ce5d6f9ca5715bd6b5c18247fb26ac1ab396a4e"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "client_write_key_hs",
+   "root_key": "581688d76efe122bb55f62b38ef01bcc8c88db83e9ea4d55d3898c53721fc384",
+   "index": 0,
+   "key": "e1c59b4169d896107f78456893a3751e1573543dad8cb74069e6814a513bbb1c"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "e1c59b4169d896107f78456893a3751e1573543dad8cb74069e6814a513bbb1c",
+   "sequence_number": "00000000000000000000000000000000",
+   "nonce": "439a07453d0bea0c1d1beb738eb5b8dd",
+   "associated_data": "1703030035",
+   "plaintext": "14000020085fc7fd79b6d111cd8d3ff6b23a065a7af7a6387342a5f3576814cd004719d216",
+   "ciphertext": "1703030035c9c65eaab4a80e04849a122eb0cc26a9ca6b5dd4db7ad6813949f629fc09e0522ff7acdbba93926c20008b8cce8654227b31d439f8"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_ap",
+   "root_key": "475e4c514cc6318c3a5f000f1265bd1ab5f0de1af357ed0079ec5ff0afbd030c",
+   "index": 1,
+   "key": "c8fc93d7c586f2b0a3101baa6a979e4e3886706551e81187e97880409c7e8ee9"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "c8fc93d7c586f2b0a3101baa6a979e4e3886706551e81187e97880409c7e8ee9",
+   "sequence_number": "00000000000000000000000000000001",
+   "nonce": "2fe91f7118354026317e1ab4d82217b9",
+   "associated_data": "170303004a",
+   "plaintext": "0400003500093a808686868608000000000000000000208888888888888888888888888888888888888888888888888888888888888888000016",
+   "ciphertext": "170303004aca6688a5dc22208dc8a8de7e597292e3cb5d454945b8f06c7c50f1823d7b6bb0021178ae3adb2de3994539fd696945cfaa6919f3f1294cd41ed2a8ea75302869acb994f3920b09d67186"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_ap",
+   "root_key": "475e4c514cc6318c3a5f000f1265bd1ab5f0de1af357ed0079ec5ff0afbd030c",
+   "index": 2,
+   "key": "c8fc93d7c586f2b0a3101baa6a979e4e3886706551e81187e97880409c7e8ee9"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_ap",
+   "root_key": "475e4c514cc6318c3a5f000f1265bd1ab5f0de1af357ed0079ec5ff0afbd030c",
+   "index": 3,
+   "key": "c8fc93d7c586f2b0a3101baa6a979e4e3886706551e81187e97880409c7e8ee9"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_ap",
+   "root_key": "475e4c514cc6318c3a5f000f1265bd1ab5f0de1af357ed0079ec5ff0afbd030c",
+   "index": 8,
+   "key": "d3cd87d5687407823978344c06b928a85898b739a31d3de5ff2b788ef39196ed"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_ap",
+   "root_key": "475e4c514cc6318c3a5f000f1265bd1ab5f0de1af357ed0079ec5ff0afbd030c",
+   "index": 9,
+   "key": "d3cd87d5687407823978344c06b928a85898b739a31d3de5ff2b788ef39196ed"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "client_write_key_ap",
+   "root_key": "7be64e2c12787b5b8c8756c43d92faef64f15a3a3c1081ad34bca506f0322415",
+   "index": 0,
+   "key": "d49a571549e748949fa24b8834232ca875d37a26c4bb5c62a261dab372650526"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "client_write_key_ap",
+   "root_key": "7be64e2c12787b5b8c8756c43d92faef64f15a3a3c1081ad34bca506f0322415",
+   "index": 1,
+   "key": "d49a571549e748949fa24b8834232ca875d37a26c4bb5c62a261dab372650526"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "client_write_key_ap",
+   "root_key": "7be64e2c12787b5b8c8756c43d92faef64f15a3a3c1081ad34bca506f0322415",
+   "index": 8,
+   "key": "b82d7825d15fae18a7013228b31cb0c59752c6409c5f7899ecc6950f7463c090"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "client_write_key_ap",
+   "root_key": "7be64e2c12787b5b8c8756c43d92faef64f15a3a3c1081ad34bca506f0322415",
+   "index": 9,
+   "key": "b82d7825d15fae18a7013228b31cb0c59752c6409c5f7899ecc6950f7463c090"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "server_write_key_ap",
+   "root_key": "475e4c514cc6318c3a5f000f1265bd1ab5f0de1af357ed0079ec5ff0afbd030c",
+   "index": 10,
+   "key": "d3cd87d5687407823978344c06b928a85898b739a31d3de5ff2b788ef39196ed"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "d3cd87d5687407823978344c06b928a85898b739a31d3de5ff2b788ef39196ed",
+   "sequence_number": "0000000000000000000000000000000a",
+   "nonce": "2fe91f7118354026317e1ab4d82217b2",
+   "associated_data": "1703030013",
+   "plaintext": "010015",
+   "ciphertext": "17030300137cbc00ad5d29e301739394d31942c6a16658e9"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "tlstree",
+   "root": "client_write_key_ap",
+   "root_key": "7be64e2c12787b5b8c8756c43d92faef64f15a3a3c1081ad34bca506f0322415",
+   "index": 10,
+   "key": "b82d7825d15fae18a7013228b31cb0c59752c6409c5f7899ecc6950f7463c090"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "record",
+   "key": "b82d7825d15fae18a7013228b31cb0c59752c6409c5f7899ecc6950f7463c090",
+   "sequence_number": "0000000000000000000000000000000a",
+   "nonce": "310957ef71314433f576cc9b00ad935e",
+   "associated_data": "1703030013",
+   "plaintext": "010015",
+   "ciphertext": "1703030013cb19f306c3641754be4fc95390df06f9cd44aa"
+  },
+  {
+   "section": "A.1.2",
+   "kind": "certificate verify",
+   "curve": "id-tc26-gost-3410-2012-256-paramSetB",
+   "public_key": "f383cee83048b4eb14c71a7f6de44a37ce11a6ac1750f1cfb8dad8a38ccdd8fd06656f7cfc075f4083c3716221478f1ee24c6b1b70cce3c72afd2ace65c775bc",
+   "transcript_hash": "e0cc4bc14bec5d13192cdc6622b4fda9676a1b50e456830bb5f07e0121227306",
+   "signature": "a0aa13915c5b80c602e2fd85804f992c771597ad37857ad6bc2a9d7bc5febec37c7294baa23cf69d03e4710bd70813fdac596bc158e756bd371c442e9522de87"
+  }
+ ]
+}

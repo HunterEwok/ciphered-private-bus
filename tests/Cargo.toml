@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The conformance suite: a Cargo workspace of its own, apart from the workspace of the
+# implementation. It builds nothing from crates/: it links a library of include/cpb.h, given by
+# the environment variable CPB_LIBRARY_DIR (tests/README.md).
+
+[workspace]
+resolver = "3"
+members = ["conformance", "cpb-sys", "simulator"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MPL-2.0"
+authors = ["HunterEwok"]
+publish = false
+
+[workspace.lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+indexing_slicing = "warn"
+dbg_macro = "warn"
+todo = "warn"
+print_stdout = "warn"

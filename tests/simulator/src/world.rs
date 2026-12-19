@@ -1,0 +1,1346 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The simulation: devices, tools, the network, the time and the faults, all chosen from one seed
+//! (api.md 11.3). A test drives it step by step or lets it run; every input and output goes into
+//! the history, from which a failed run is told and repeated.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_status, cpb_tool_event_kind};
+
+use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
+use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
+use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
+use crate::network::{Envelope, Network, Participant};
+use crate::random::Random;
+use crate::storage::{AfterPowerLoss, Pending, RecordName};
+use crate::tool::{KeyErasure, Tool, ToolEvent};
+
+/// The part size of messages and records the simulator gives whole.
+pub const WHOLE: usize = usize::MAX;
+/// A failed write is confirmed with this code of the platform unless a test chooses another.
+pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
+
+/// What a device did with a message given quietly (`World::inject_quietly`).
+#[derive(Clone, Debug)]
+pub struct QuietDelivery {
+    /// The call of `receive`.
+    pub call: Call,
+    /// The checks its log records named, in order.
+    pub checks: Vec<cpb_sys::cpb_check>,
+    /// Whether it did anything else: a message, an event, a write or a signature request.
+    pub more: bool,
+    /// The messages it sent, in order.
+    pub transmits: Vec<crate::interface::Transmit>,
+    /// Whether it reported an event, asked for a write or asked for a signature.
+    pub changed: bool,
+}
+
+/// What happened, in order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Happening {
+    /// A call into the library and its status.
+    Call(Call),
+    /// An event of a core.
+    Event(Event),
+    /// An event of a tool.
+    ToolEvent(ToolEvent),
+    /// A log record.
+    Log(LogRecord),
+    /// A message put in flight.
+    Sent {
+        /// Its number.
+        id: u64,
+        /// Its length.
+        length: usize,
+    },
+    /// A message given to a participant, and the status of the call.
+    Delivered {
+        /// Its number.
+        id: u64,
+        /// The status `receive` returned.
+        call: Call,
+    },
+    /// A step a captured device took, as its driver describes it.
+    CapturedEvent(String),
+    /// A message dropped by the network.
+    Dropped {
+        /// Its number.
+        id: u64,
+    },
+    /// A store request answered: written or failed.
+    Stored {
+        /// The request.
+        store_id: u32,
+        /// Whether the write succeeded.
+        written: bool,
+    },
+    /// A request of a tool to delete an owner key of an ended epoch from its outside store; the
+    /// test answers it.
+    KeyErasure(KeyErasure),
+    /// A signature request the signer answered or held.
+    SignatureRequest {
+        /// The request.
+        request_id: u32,
+    },
+    /// The power failed.
+    PowerLost,
+    /// The device was given an older copy of its records, or the records of another device: its
+    /// key is in the adversary's hands from then on.
+    RecordsRestored,
+    /// The group owner signed a group state with this number outside every tool of the world, with
+    /// a key store the test holds: in the model the owner issued it, whoever records it.
+    OwnerSignedGroupState {
+        /// Its group state number.
+        group_state_number: u32,
+    },
+}
+
+/// One entry of the history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The time.
+    pub time: u64,
+    /// Who.
+    pub participant: Participant,
+    /// What.
+    pub happening: Happening,
+}
+
+/// How the application answers store requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StorePolicy {
+    /// One write in this many fails; 0 for none.
+    pub failure_one_in: u64,
+    /// The code of the platform a failed write is confirmed with.
+    pub underlying_code: i32,
+    /// Whether requests wait for the test to answer them, so that the power can fail between a
+    /// request and its confirmation.
+    pub hold: bool,
+}
+
+impl Default for StorePolicy {
+    fn default() -> Self {
+        Self { failure_one_in: 0, underlying_code: DEFAULT_STORAGE_FAILURE_CODE, hold: false }
+    }
+}
+
+/// What the network does to the messages a run delivers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Faults {
+    /// One message in this many is dropped; 0 for none.
+    pub drop_one_in: u64,
+    /// One message in this many is delivered twice; 0 for none.
+    pub duplicate_one_in: u64,
+    /// Whether messages are delivered in a random order rather than the order sent.
+    pub reorder: bool,
+}
+
+/// How a signer answers a signature request of a key held outside the library (api.md 5.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The signature.
+    Supply(Vec<u8>),
+    /// The signature will not come.
+    Cancel,
+    /// Not now; the request waits.
+    Hold,
+}
+
+/// The key store outside the library.
+pub trait Signer: std::fmt::Debug {
+    /// Answers a request of `participant`.
+    fn answer(&mut self, participant: Participant, request: &SignatureRequest) -> Answer;
+}
+
+/// A signer that holds every request until the test answers it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HoldingSigner;
+
+impl Signer for HoldingSigner {
+    fn answer(&mut self, _participant: Participant, _request: &SignatureRequest) -> Answer {
+        Answer::Hold
+    }
+}
+
+/// A message the world delivered: to whom, from which address, and who put it in flight.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Heard {
+    /// Who was given it.
+    pub recipient: Participant,
+    /// The address it came from.
+    pub address: Vec<u8>,
+    /// Who put it in flight: the attacker for a message given by `inject`.
+    pub origin: Participant,
+}
+
+/// How a device starts (api.md 3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Start {
+    /// Whether the platform gives random bytes, and how many.
+    pub entropy: usize,
+    /// For a device without records: make its device key in this suite.
+    pub generate_key: Option<cpb_cipher_suite>,
+    /// The part size in which records are given back.
+    pub record_part: usize,
+    /// The order in which records are given back.
+    pub record_order: RecordOrder,
+}
+
+impl Default for Start {
+    fn default() -> Self {
+        Self {
+            entropy: CPB_MIN_ENTROPY_LENGTH as usize,
+            generate_key: None,
+            record_part: WHOLE,
+            record_order: RecordOrder::FromTheSeed,
+        }
+    }
+}
+
+/// The order in which the application gives back the records at a startup: api.md 3.1 allows any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordOrder {
+    /// An order drawn from the seed of the run.
+    FromTheSeed,
+    /// The reverse of the order of the names.
+    Reversed,
+}
+
+/// A check run after every step of a run, with the world as it is then: what a test holds to of
+/// the whole run, beside what it checks itself.
+pub trait Observer: std::fmt::Debug {
+    /// Looks at the world after a step; an error ends the run.
+    ///
+    /// # Errors
+    ///
+    /// What the observer holds to does not hold.
+    fn after_step(&mut self, world: &mut World) -> Result<(), String>;
+}
+
+/// The simulation.
+#[derive(Debug)]
+pub struct World {
+    /// The seed every choice comes from.
+    pub seed: u64,
+    /// The time, in milliseconds of the simulation's monotonic clock.
+    pub now: u64,
+    /// The devices.
+    pub devices: Vec<Device>,
+    /// The group owner's tools.
+    pub tools: Vec<Tool>,
+    /// The messages in flight.
+    pub network: Network,
+    /// Everything that happened.
+    pub history: Vec<Entry>,
+    /// How store requests are answered.
+    pub store_policy: StorePolicy,
+    /// What the network does in `run`.
+    pub faults: Faults,
+    /// The key store outside the library.
+    pub signer: Box<dyn Signer>,
+    /// Signature requests the signer holds.
+    pub held_signatures: Vec<(Participant, SignatureRequest)>,
+    /// The next deadline of each device, by position.
+    pub deadlines: Vec<Option<u64>>,
+    /// Every message put in flight, in order, as the attacker who owns the network saw it, to
+    /// repeat it later or deliver it elsewhere.
+    pub seen: Vec<Envelope>,
+    /// Participants the network does not reach: a message for them is not delivered to them,
+    /// though the attacker may still give it to them with `deliver_to` or `inject`.
+    pub isolated: Vec<Participant>,
+    /// The check run after every step, if any (`observe`).
+    pub observer: Option<Box<dyn Observer>>,
+    /// The captured devices, which the test runs itself.
+    pub captured: Vec<CapturedSlot>,
+    /// Who was delivered a message from which address, and who put that message in flight.
+    pub heard: BTreeSet<Heard>,
+    /// Participants whose outputs the application does not poll until the test lets it: their
+    /// queues fill (api.md 6.1). `settle` leaves them as they are.
+    pub unpolled: Vec<Participant>,
+    /// What answers the messages given to the captured devices.
+    pub captured_devices: Option<Box<dyn CapturedDevices>>,
+    random: Random,
+}
+
+impl World {
+    /// An empty world for `seed`.
+    #[must_use]
+    pub fn new(seed: u64) -> Self {
+        Self {
+            seed,
+            now: 0,
+            devices: Vec::new(),
+            tools: Vec::new(),
+            network: Network::new(),
+            history: Vec::new(),
+            store_policy: StorePolicy::default(),
+            faults: Faults::default(),
+            signer: Box::new(HoldingSigner),
+            held_signatures: Vec::new(),
+            deadlines: Vec::new(),
+            seen: Vec::new(),
+            isolated: Vec::new(),
+            observer: None,
+            captured: Vec::new(),
+            heard: BTreeSet::new(),
+            unpolled: Vec::new(),
+            captured_devices: None,
+            random: Random::new(seed),
+        }
+    }
+
+    /// Runs the observer, if there is one, on the world as it is now. The simulator runs it after
+    /// every step of a run, after a time is told and after a message is given.
+    ///
+    /// # Errors
+    ///
+    /// The observer found what it holds to broken.
+    pub fn observe(&mut self) -> Result<(), String> {
+        let Some(mut observer) = self.observer.take() else {
+            return Ok(());
+        };
+        let result = observer.after_step(self);
+        self.observer = Some(observer);
+        result
+    }
+
+    /// Gives a device without power the records `copy`: an older copy of its own, or those of
+    /// another device (api.md 5.2 forbids both; the result is a copied key).
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist.
+    pub fn restore_records(&mut self, position: usize, copy: &crate::storage::RecordStore) -> Result<(), String> {
+        self.device(position)?.store.restore(copy);
+        self.log(Participant::Device(position), Happening::RecordsRestored);
+        Ok(())
+    }
+
+    /// Notes that the group owner signed the group state numbered `group_state_number` with a key
+    /// store outside the tools of the world (`Happening::OwnerSignedGroupState`). The entry stands
+    /// under the attacker, the place of the test itself, which holds the key store.
+    pub fn owner_signed_group_state(&mut self, group_state_number: u32) {
+        self.log(Participant::Attacker, Happening::OwnerSignedGroupState { group_state_number });
+    }
+
+    /// The generator of the run, for choices a test makes itself.
+    pub fn random(&mut self) -> &mut Random {
+        &mut self.random
+    }
+
+    fn log(&mut self, participant: Participant, happening: Happening) {
+        self.history.push(Entry { time: self.now, participant, happening });
+    }
+
+    /// Adds a captured device with the key reference of its device key; gives its position. The
+    /// test runs it through `captured_devices`.
+    pub fn add_captured(&mut self, name: &str, key_reference: &[u8]) -> usize {
+        let position = self.captured.len();
+        let address = format!("captured-{position}").into_bytes();
+        self.captured.push(CapturedSlot { name: name.to_owned(), address, key_reference: key_reference.to_vec() });
+        position
+    }
+
+    /// Puts in flight what a captured device sends and keeps the steps it took in the history.
+    pub fn take_captured_outputs(&mut self, position: usize, outputs: CapturedOutputs) {
+        let participant = Participant::Captured(position);
+        let address = self.captured.get(position).map(|slot| slot.address.clone()).unwrap_or_default();
+        for (destination, bytes) in outputs.transmits {
+            self.put_in_flight(participant, &address, destination, bytes);
+        }
+        for event in outputs.events {
+            self.log(participant, Happening::CapturedEvent(event));
+        }
+    }
+
+    /// The steps a captured device took since `mark`, in order.
+    #[must_use]
+    pub fn captured_events_since(&self, position: usize, mark: usize) -> Vec<&str> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == Participant::Captured(position))
+            .filter_map(|entry| match &entry.happening {
+                Happening::CapturedEvent(event) => Some(event.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Adds a device without power and records; gives its position.
+    pub fn add_device(&mut self, name: &str, config: DeviceConfig) -> usize {
+        let position = self.devices.len();
+        let address = format!("device-{position}");
+        self.devices.push(Device::new(name, address.as_bytes(), config));
+        self.deadlines.push(None);
+        position
+    }
+
+    /// Adds a tool without power and records; gives its position.
+    pub fn add_tool(&mut self, name: &str, cipher_suite: cpb_cipher_suite) -> usize {
+        let position = self.tools.len();
+        let address = format!("tool-{position}");
+        self.tools.push(Tool::new(name, address.as_bytes(), cipher_suite));
+        position
+    }
+
+    fn device(&mut self, position: usize) -> Result<&mut Device, String> {
+        self.devices.get_mut(position).ok_or_else(|| format!("no device {position}"))
+    }
+
+    fn tool(&mut self, position: usize) -> Result<&mut Tool, String> {
+        self.tools.get_mut(position).ok_or_else(|| format!("no tool {position}"))
+    }
+
+    fn called(&mut self, participant: Participant, call: Call) -> Call {
+        self.log(participant, Happening::Call(call));
+        call
+    }
+
+    /// Records a call made outside the methods of the world, as `core_command` makes them.
+    pub(crate) fn record_call(&mut self, participant: Participant, call: Call) {
+        self.log(participant, Happening::Call(call));
+    }
+
+    /// Starts a device as api.md 3.1 says: `prepare_device`, then `start_session`. Returns the
+    /// first call that did not return `CPB_STATUS_OK`, or the start of the session.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or already has power, or its outputs broke a rule of the interface.
+    pub fn start_device(&mut self, position: usize, start: Start) -> Result<Call, String> {
+        let call = self.prepare_device(position, start)?;
+        if !call.is_ok() {
+            return Ok(call);
+        }
+        self.start_session(position)
+    }
+
+    /// Steps 1 to 3 of api.md 3.1: memory and init, random bytes, the records it holds, and a device
+    /// key if it holds none and `start` asks for one; then answers its outputs. Returns the first
+    /// call that did not return `CPB_STATUS_OK`, or the last call made.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or already has power, or its outputs broke a rule of the interface.
+    pub fn prepare_device(&mut self, position: usize, start: Start) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let call = self.device(position)?.power_on()?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        if start.entropy > 0 {
+            let bytes = self.random.bytes(start.entropy);
+            let call = self.device(position)?.add_entropy(&bytes)?;
+            if !self.called(participant, call).is_ok() {
+                return Ok(call);
+            }
+        }
+        let empty = self.device(position)?.store.is_empty();
+        let names = self.device(position)?.store.names();
+        let order = self.record_order(names, start.record_order);
+        let call = self.device(position)?.load_records(start.record_part, &order)?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        if let (true, Some(suite)) = (empty, start.generate_key) {
+            return self.make_device_key(position, suite);
+        }
+        Ok(call)
+    }
+
+    /// Makes the device key with `cpb_core_generate_device_key` and answers the outputs. The first
+    /// random value of a startup waits for the record of the random seed (api.md 2.5): a call that
+    /// gives `CPB_STATUS_SEED_NOT_STORED` is made once more after the record is answered. Returns the
+    /// last call made.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn make_device_key(&mut self, position: usize, suite: cpb_cipher_suite) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let mut call = self.device(position)?.generate_device_key(suite)?;
+        self.called(participant, call);
+        self.settle(participant)?;
+        if call.status == cpb_status::CPB_STATUS_SEED_NOT_STORED {
+            call = self.device(position)?.generate_device_key(suite)?;
+            self.called(participant, call);
+            self.settle(participant)?;
+        }
+        Ok(call)
+    }
+
+    /// Step 4 of api.md 3.1: starts the session at the time of the world and answers the outputs.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn start_session(&mut self, position: usize) -> Result<Call, String> {
+        let participant = Participant::Device(position);
+        let now = self.now;
+        let call = self.device(position)?.start_session(now)?;
+        self.called(participant, call);
+        self.settle(participant)?;
+        Ok(call)
+    }
+
+    /// The record names in the order `order` asks for; an order from the seed is a shuffle by the
+    /// generator of the run (Fisher and Yates).
+    fn record_order(&mut self, mut names: Vec<RecordName>, order: RecordOrder) -> Vec<RecordName> {
+        match order {
+            RecordOrder::Reversed => names.reverse(),
+            RecordOrder::FromTheSeed => {
+                for last in (1..names.len()).rev() {
+                    let bound = u64::try_from(last).unwrap_or(u64::MAX).saturating_add(1);
+                    let chosen = usize::try_from(self.random.below(bound)).unwrap_or(0);
+                    names.swap(last, chosen);
+                }
+            }
+        }
+        names
+    }
+
+    /// Starts a tool: memory and init, random bytes and records.
+    ///
+    /// # Errors
+    ///
+    /// The tool does not exist or already has power.
+    pub fn start_tool(&mut self, position: usize) -> Result<Call, String> {
+        let participant = Participant::Tool(position);
+        let call = self.tool(position)?.power_on()?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        let bytes = self.random.bytes(CPB_MIN_ENTROPY_LENGTH as usize);
+        let call = self.tool(position)?.add_entropy(&bytes)?;
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
+        let names = self.tool(position)?.store.names();
+        let order = self.record_order(names, RecordOrder::FromTheSeed);
+        let call = self.tool(position)?.load_records(&order)?;
+        self.called(participant, call);
+        self.settle(participant)?;
+        Ok(call)
+    }
+
+    /// Polls a participant until it is quiet and answers what it gave: messages go in flight,
+    /// store requests are answered as `store_policy` says, signature requests go to the signer.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or broke a rule of the interface.
+    pub fn settle(&mut self, participant: Participant) -> Result<(), String> {
+        if self.unpolled.contains(&participant) {
+            return Ok(());
+        }
+        loop {
+            let stores = match participant {
+                Participant::Device(position) => {
+                    let outputs = self.device(position)?.poll()?;
+                    if let Some(slot) = self.deadlines.get_mut(position) {
+                        *slot = outputs.deadline;
+                    }
+                    self.take_device_outputs(position, outputs)?
+                }
+                Participant::Tool(position) => {
+                    let outputs = self.tool(position)?.poll()?;
+                    let address = self.tool(position)?.address.clone();
+                    for transmit in outputs.transmits {
+                        self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
+                    }
+                    let mut wanted_from = None;
+                    for event in outputs.events {
+                        if event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED.0 {
+                            wanted_from = Some(event.epoch);
+                        }
+                        self.log(participant, Happening::ToolEvent(event));
+                    }
+                    if let Some(epoch) = wanted_from {
+                        self.give_owner_key_updates(position, epoch)?;
+                    }
+                    for record in outputs.logs {
+                        self.log(participant, Happening::Log(record));
+                    }
+                    for request in outputs.signature_requests {
+                        self.ask_signer(participant, request)?;
+                    }
+                    for erasure in outputs.key_erasures {
+                        self.log(participant, Happening::KeyErasure(erasure));
+                    }
+                    outputs.stores
+                }
+                Participant::Attacker | Participant::Captured(_) => return Ok(()),
+            };
+            if stores.is_empty() || self.store_policy.hold {
+                return Ok(());
+            }
+            for store in stores {
+                self.answer_store(participant, &store)?;
+            }
+        }
+    }
+
+    fn take_device_outputs(&mut self, position: usize, outputs: Outputs) -> Result<Vec<StoreRequest>, String> {
+        let participant = Participant::Device(position);
+        let address = self.devices.get(position).map(|device| device.address.clone()).unwrap_or_default();
+        for transmit in outputs.transmits {
+            self.check_device_address(position, &transmit.destination)?;
+            self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
+        }
+        for event in outputs.events {
+            self.log(participant, Happening::Event(event));
+        }
+        for record in outputs.logs {
+            self.log(participant, Happening::Log(record));
+        }
+        for request in outputs.signature_requests {
+            self.ask_signer(participant, request)?;
+        }
+        Ok(outputs.stores)
+    }
+
+    /// A message for one device carries the address the last message of that device came from, or
+    /// none (api.md 5.1): an address the sender was never given a message from, or one only other
+    /// participants sent from, breaks the rule.
+    fn check_device_address(&mut self, position: usize, destination: &Destination) -> Result<(), String> {
+        let Destination::Device { key_reference, address } = destination else {
+            return Ok(());
+        };
+        if address.is_empty() {
+            return Ok(());
+        }
+        let sender = Participant::Device(position);
+        let device = self.devices.get(position).ok_or("no such device")?;
+        let never_given = !device.heard_from.contains(address);
+        let origins: Vec<Participant> = self
+            .heard
+            .iter()
+            .filter(|heard| heard.recipient == sender && &heard.address == address)
+            .map(|heard| heard.origin)
+            .collect();
+        let mut of_that_device = false;
+        for origin in &origins {
+            of_that_device |= match *origin {
+                Participant::Attacker => true,
+                Participant::Device(other) => self
+                    .devices
+                    .get_mut(other)
+                    .is_some_and(|device| device.key_reference().is_ok_and(|reference| &reference == key_reference)),
+                Participant::Captured(other) => {
+                    self.captured.get(other).is_some_and(|slot| &slot.key_reference == key_reference)
+                }
+                Participant::Tool(_) => false,
+            };
+        }
+        if never_given || (!origins.is_empty() && !of_that_device) {
+            let violation = Violation {
+                function: "cpb_core_poll_transmit",
+                detail: format!(
+                    "a message for the device {key_reference:02x?} carries the address {address:02x?}, from which \
+                     the sender was given no message of that device"
+                ),
+            };
+            let device = self.devices.get_mut(position).ok_or("no such device")?;
+            let message = format!("{}: {violation}", device.name);
+            device.violations.push(violation);
+            return Err(message);
+        }
+        Ok(())
+    }
+
+    fn put_in_flight(&mut self, participant: Participant, address: &[u8], destination: Destination, bytes: Vec<u8>) {
+        let length = bytes.len();
+        let id = self.network.send(participant, address, destination, bytes, self.now);
+        if let Some(envelope) = self.network.in_flight().find(|envelope| envelope.id == id) {
+            self.seen.push(envelope.clone());
+        }
+        self.log(participant, Happening::Sent { id, length });
+    }
+
+    /// The application's answer to `CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED`: every owner key update
+    /// the tool asked to store, from `epoch` on, in the order of the epochs (api.md 8).
+    fn give_owner_key_updates(&mut self, position: usize, epoch: u16) -> Result<(), String> {
+        let participant = Participant::Tool(position);
+        let mut updates: Vec<(u32, Vec<u8>)> = self
+            .tool(position)?
+            .store
+            .records()
+            .filter(|(name, _)| {
+                name.kind == cpb_record_kind::CPB_RECORD_TOOL_OWNER_KEY_UPDATE.0 && name.index >= u32::from(epoch)
+            })
+            .map(|(name, record)| (name.index, record.bytes.clone()))
+            .collect();
+        updates.sort_by_key(|(index, _)| *index);
+        for (_, bytes) in updates {
+            let tool = self.tool(position)?.tool()?;
+            // SAFETY: the tool is live; the bytes are valid for the call.
+            let status = unsafe { cpb_sys::cpb_tool_give_owner_key_update(tool, bytes.as_ptr(), bytes.len()) };
+            self.called(participant, Call { function: "cpb_tool_give_owner_key_update", status });
+        }
+        Ok(())
+    }
+
+    fn ask_signer(&mut self, participant: Participant, request: SignatureRequest) -> Result<(), String> {
+        self.log(participant, Happening::SignatureRequest { request_id: request.request_id });
+        match self.signer.answer(participant, &request) {
+            Answer::Hold => self.held_signatures.push((participant, request)),
+            Answer::Supply(signature) => self.supply_signature(participant, request.request_id, &signature)?,
+            Answer::Cancel => self.cancel_signature(participant, request.request_id)?,
+        }
+        Ok(())
+    }
+
+    /// Answers a signature request with a signature.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power.
+    pub fn supply_signature(
+        &mut self,
+        participant: Participant,
+        request_id: u32,
+        signature: &[u8],
+    ) -> Result<(), String> {
+        let call = match participant {
+            Participant::Device(position) => {
+                let core = self.device(position)?.core()?;
+                // SAFETY: the core is live; the signature is valid for the call.
+                let status = unsafe {
+                    cpb_sys::cpb_core_supply_signature(core, request_id, signature.as_ptr(), signature.len())
+                };
+                Call { function: "cpb_core_supply_signature", status }
+            }
+            Participant::Tool(position) => {
+                let tool = self.tool(position)?.tool()?;
+                // SAFETY: the tool is live; the signature is valid for the call.
+                let status = unsafe {
+                    cpb_sys::cpb_tool_supply_signature(tool, request_id, signature.as_ptr(), signature.len())
+                };
+                Call { function: "cpb_tool_supply_signature", status }
+            }
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
+        };
+        self.called(participant, call);
+        self.settle(participant)
+    }
+
+    /// Answers a signature request with a cancellation.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power.
+    pub fn cancel_signature(&mut self, participant: Participant, request_id: u32) -> Result<(), String> {
+        let call = match participant {
+            Participant::Device(position) => {
+                let core = self.device(position)?.core()?;
+                // SAFETY: the core is live.
+                let status = unsafe { cpb_sys::cpb_core_cancel_signature_request(core, request_id) };
+                Call { function: "cpb_core_cancel_signature_request", status }
+            }
+            Participant::Tool(position) => {
+                let tool = self.tool(position)?.tool()?;
+                // SAFETY: the tool is live.
+                let status = unsafe { cpb_sys::cpb_tool_cancel_signature_request(tool, request_id) };
+                Call { function: "cpb_tool_cancel_signature_request", status }
+            }
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
+        };
+        self.called(participant, call);
+        self.settle(participant)
+    }
+
+    /// Answers one store request: written, or failed one time in `failure_one_in`.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power.
+    pub fn answer_store(&mut self, participant: Participant, store: &StoreRequest) -> Result<(), String> {
+        let policy = self.store_policy;
+        let written = policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in);
+        let call = match participant {
+            Participant::Device(position) => {
+                let device = self.device(position)?;
+                if written {
+                    device.store.commit(store.store_id)
+                } else {
+                    device.store.fail(store.store_id)
+                };
+                device.confirm_store(store.store_id, written, policy.underlying_code)?
+            }
+            Participant::Tool(position) => {
+                let tool = self.tool(position)?;
+                if written {
+                    tool.store.commit(store.store_id)
+                } else {
+                    tool.store.fail(store.store_id)
+                };
+                tool.confirm_store(store.store_id, written, policy.underlying_code)?
+            }
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
+        };
+        self.log(participant, Happening::Stored { store_id: store.store_id, written });
+        self.called(participant, call);
+        Ok(())
+    }
+
+    /// Answers every store request a device holds unconfirmed, as `store_policy` says but without
+    /// holding, then answers what follows.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn answer_held_stores(&mut self, position: usize) -> Result<(), String> {
+        self.answer_held(Participant::Device(position))
+    }
+
+    /// Answers every store request a tool holds unconfirmed, as `answer_held_stores` does for a
+    /// device.
+    ///
+    /// # Errors
+    ///
+    /// The tool does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn answer_held_tool_stores(&mut self, position: usize) -> Result<(), String> {
+        self.answer_held(Participant::Tool(position))
+    }
+
+    fn answer_held(&mut self, participant: Participant) -> Result<(), String> {
+        let store = match participant {
+            Participant::Device(position) => &self.device(position)?.store,
+            Participant::Tool(position) => &self.tool(position)?.store,
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
+        };
+        let unconfirmed: Vec<StoreRequest> = store
+            .pending()
+            .iter()
+            .map(|pending| StoreRequest {
+                store_id: pending.store_id,
+                name: pending.name,
+                operation: pending.operation.clone(),
+            })
+            .collect();
+        for store in &unconfirmed {
+            self.answer_store(participant, store)?;
+        }
+        let holding = self.store_policy.hold;
+        self.store_policy.hold = false;
+        let settled = self.settle(participant);
+        self.store_policy.hold = holding;
+        settled
+    }
+
+    /// Answers the store requests a device holds unconfirmed that `picked` chooses, as
+    /// `store_policy` says, then runs the device on as the policy says: with `hold` set, the
+    /// requests left and the ones that follow stay unconfirmed.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn answer_picked_stores(&mut self, position: usize, picked: impl Fn(&Pending) -> bool) -> Result<(), String> {
+        let participant = Participant::Device(position);
+        let chosen: Vec<StoreRequest> = self
+            .device(position)?
+            .store
+            .pending()
+            .iter()
+            .filter(|pending| picked(pending))
+            .map(|pending| StoreRequest {
+                store_id: pending.store_id,
+                name: pending.name,
+                operation: pending.operation.clone(),
+            })
+            .collect();
+        for store in &chosen {
+            self.answer_store(participant, store)?;
+        }
+        self.settle(participant)
+    }
+
+    /// The events a participant gave, in order.
+    #[must_use]
+    pub fn events_of(&self, participant: Participant) -> Vec<&Event> {
+        self.history
+            .iter()
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `cpb_core_wipe` on a device (api.md 3.4): the call and the number of bytes of its memory
+    /// still not zero. The call enters the history, so the oracle forgets what the device was.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power.
+    pub fn wipe_device(&mut self, position: usize) -> Result<(Call, usize), String> {
+        let (call, nonzero) = self.device(position)?.wipe()?;
+        let call = self.called(Participant::Device(position), call);
+        Ok((call, nonzero))
+    }
+
+    /// `cpb_tool_wipe` on a tool, entered in the history as `wipe_device` enters a device's.
+    ///
+    /// # Errors
+    ///
+    /// The tool does not exist or has no power.
+    pub fn wipe_tool(&mut self, position: usize) -> Result<(Call, usize), String> {
+        let (call, nonzero) = self.tools.get_mut(position).ok_or("no such tool")?.wipe()?;
+        let call = self.called(Participant::Tool(position), call);
+        Ok((call, nonzero))
+    }
+
+    /// Takes the power away from a device at this point: its core is gone, and each store request
+    /// it has not confirmed is lost or written whole, chosen at random (api.md 5.2).
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist.
+    pub fn lose_power(&mut self, position: usize) -> Result<(), String> {
+        let choices: Vec<AfterPowerLoss> = (0..self.device(position)?.store.pending().len())
+            .map(|_| if self.random.chance(1, 2) { AfterPowerLoss::New } else { AfterPowerLoss::Old })
+            .collect();
+        let mut chosen = choices.into_iter();
+        self.lose_power_choosing(position, |_| chosen.next().unwrap_or(AfterPowerLoss::Old))
+    }
+
+    /// Takes the power away from a device at this point, as `lose_power` does, with `choose`
+    /// saying for each store request it has not confirmed whether it was lost or written whole.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist.
+    pub fn lose_power_choosing(
+        &mut self,
+        position: usize,
+        choose: impl FnMut(&Pending) -> AfterPowerLoss,
+    ) -> Result<(), String> {
+        self.device(position)?.lose_power(choose);
+        if let Some(slot) = self.deadlines.get_mut(position) {
+            *slot = None;
+        }
+        self.log(Participant::Device(position), Happening::PowerLost);
+        Ok(())
+    }
+
+    /// The participants a message goes to: every device but the sender for all devices, the
+    /// device with that key reference, or the participant with that address.
+    pub fn recipients(&mut self, envelope: &Envelope) -> Vec<Participant> {
+        match &envelope.destination {
+            // A tool takes the session announcements of the host to seal its requests to
+            // (format 11.1), so a message for all devices reaches the tools too.
+            Destination::AllDevices => (0..self.devices.len())
+                .map(Participant::Device)
+                .filter(|participant| *participant != envelope.from)
+                .filter(|participant| matches!(participant, Participant::Device(position) if self.devices.get(*position).is_some_and(Device::is_powered)))
+                .chain(
+                    (0..self.tools.len())
+                        .filter(|position| self.tools.get(*position).is_some_and(Tool::is_powered))
+                        .map(Participant::Tool)
+                        .filter(|participant| *participant != envelope.from),
+                )
+                .chain((0..self.captured.len()).map(Participant::Captured).filter(|participant| *participant != envelope.from))
+                .collect(),
+            Destination::Device { key_reference, .. } => (0..self.devices.len())
+                .filter(|position| {
+                    self.devices.get_mut(*position).is_some_and(|device| {
+                        device.is_powered() && device.key_reference().is_ok_and(|reference| &reference == key_reference)
+                    })
+                })
+                .map(Participant::Device)
+                .chain(
+                    self.captured
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, slot)| &slot.key_reference == key_reference)
+                        .map(|(position, _)| Participant::Captured(position)),
+                )
+                .collect(),
+            Destination::Reply { address } => {
+                let devices = self.devices.iter().enumerate().filter(|(_, device)| &device.address == address);
+                let tools = self.tools.iter().enumerate().filter(|(_, tool)| &tool.address == address);
+                let captured = self.captured.iter().enumerate().filter(|(_, slot)| &slot.address == address);
+                devices
+                    .map(|(position, _)| Participant::Device(position))
+                    .chain(tools.map(|(position, _)| Participant::Tool(position)))
+                    .chain(captured.map(|(position, _)| Participant::Captured(position)))
+                    .collect()
+            }
+        }
+    }
+
+    /// Delivers a message in flight to every recipient and answers their outputs; returns the
+    /// statuses of `receive`.
+    ///
+    /// # Errors
+    ///
+    /// A recipient broke a rule of the interface.
+    pub fn deliver(&mut self, id: u64) -> Result<Vec<Call>, String> {
+        let Some(envelope) = self.network.take(id) else {
+            return Ok(Vec::new());
+        };
+        let recipients: Vec<Participant> =
+            self.recipients(&envelope).into_iter().filter(|recipient| !self.isolated.contains(recipient)).collect();
+        let mut calls = Vec::new();
+        for recipient in recipients {
+            calls.push(self.deliver_to(&envelope, recipient)?);
+        }
+        Ok(calls)
+    }
+
+    /// Gives a message to one participant, whoever the sender meant it for: the transport is the
+    /// attacker's (format 12).
+    ///
+    /// # Errors
+    ///
+    /// The participant broke a rule of the interface or has no power.
+    pub fn deliver_to(&mut self, envelope: &Envelope, recipient: Participant) -> Result<Call, String> {
+        let now = self.now;
+        self.heard.insert(Heard { recipient, address: envelope.from_address.clone(), origin: envelope.from });
+        let call = match recipient {
+            Participant::Device(position) => {
+                self.device(position)?.receive(now, &envelope.from_address, &envelope.bytes, WHOLE)?
+            }
+            Participant::Tool(position) => self.tool(position)?.receive(&envelope.from_address, &envelope.bytes)?,
+            Participant::Attacker => return Ok(Call { function: "none", status: cpb_status::CPB_STATUS_OK }),
+            Participant::Captured(position) => {
+                let mut driver = self.captured_devices.take().ok_or("no driver runs the captured devices")?;
+                let outputs = driver.receive(position, &envelope.from_address, &envelope.bytes);
+                self.captured_devices = Some(driver);
+                let call = Call { function: "captured device", status: cpb_status::CPB_STATUS_OK };
+                self.log(recipient, Happening::Delivered { id: envelope.id, call });
+                self.take_captured_outputs(position, outputs?);
+                return Ok(call);
+            }
+        };
+        self.log(recipient, Happening::Delivered { id: envelope.id, call });
+        self.settle(recipient)?;
+        Ok(call)
+    }
+
+    /// Gives a participant a message that the attacker sends from `from_address`, as the network
+    /// would deliver it, and answers what follows; returns the status of `receive`.
+    ///
+    /// # Errors
+    ///
+    /// The participant does not exist or has no power, or broke a rule of the interface.
+    pub fn inject(&mut self, recipient: Participant, from_address: &[u8], bytes: Vec<u8>) -> Result<Call, String> {
+        let destination = match recipient {
+            Participant::Device(position) => self.devices.get(position).map(|device| device.address.clone()),
+            Participant::Tool(position) => self.tools.get(position).map(|tool| tool.address.clone()),
+            Participant::Captured(position) => self.captured.get(position).map(|slot| slot.address.clone()),
+            Participant::Attacker => None,
+        }
+        .ok_or_else(|| format!("no participant {recipient:?}"))?;
+        self.put_in_flight(Participant::Attacker, from_address, Destination::Reply { address: destination }, bytes);
+        let envelope = self.network.in_flight().last().cloned().ok_or("the message did not go in flight")?;
+        self.network.take(envelope.id);
+        let call = self.deliver_to(&envelope, recipient)?;
+        self.observe()?;
+        Ok(call)
+    }
+
+    /// Gives a device a message from `from_address` as `inject` does, without keeping the message
+    /// or the log records it gave in the history: for runs of millions of messages. The checks
+    /// those log records name are given back; everything else the device does (messages, events,
+    /// writes) is kept and answered as usual.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or broke a rule of the interface.
+    pub fn inject_quietly(
+        &mut self,
+        position: usize,
+        from_address: &[u8],
+        bytes: &[u8],
+    ) -> Result<QuietDelivery, String> {
+        let now = self.now;
+        let call = self.device(position)?.receive(now, from_address, bytes, WHOLE)?;
+        let mut delivery =
+            QuietDelivery { call, checks: Vec::new(), more: false, transmits: Vec::new(), changed: false };
+        loop {
+            let mut outputs = self.device(position)?.poll()?;
+            if let Some(slot) = self.deadlines.get_mut(position) {
+                *slot = outputs.deadline;
+            }
+            delivery.checks.extend(outputs.logs.drain(..).map(|record| record.check));
+            delivery.changed |=
+                !outputs.events.is_empty() || !outputs.stores.is_empty() || !outputs.signature_requests.is_empty();
+            delivery.more |= delivery.changed || !outputs.transmits.is_empty();
+            delivery.transmits.extend(outputs.transmits.iter().cloned());
+            let stores = self.take_device_outputs(position, outputs)?;
+            if stores.is_empty() || self.store_policy.hold {
+                return Ok(delivery);
+            }
+            for store in stores {
+                self.answer_store(Participant::Device(position), &store)?;
+            }
+        }
+    }
+
+    /// Moves the time to the earliest deadline of a device and tells that device; false if no
+    /// device has one.
+    ///
+    /// # Errors
+    ///
+    /// The device broke a rule of the interface.
+    pub fn advance_to_next_deadline(&mut self) -> Result<bool, String> {
+        let next = self
+            .deadlines
+            .iter()
+            .enumerate()
+            .filter_map(|(position, deadline)| deadline.map(|time| (time, position)))
+            .min();
+        let Some((time, position)) = next else {
+            return Ok(false);
+        };
+        self.now = self.now.max(time);
+        let now = self.now;
+        let call = self.device(position)?.handle_timeout(now)?;
+        self.called(Participant::Device(position), call);
+        self.settle(Participant::Device(position))?;
+        Ok(true)
+    }
+
+    /// Tells one device the time `time` with `cpb_core_handle_timeout`, whether or not it asked for
+    /// it and whatever time it was told before, and answers what follows: the clock of the
+    /// application may jump (api.md 4.2, 10). The world's time becomes `time`.
+    ///
+    /// # Errors
+    ///
+    /// The device broke a rule of the interface or has no power.
+    pub fn tell_time(&mut self, position: usize, time: u64) -> Result<Call, String> {
+        self.now = time;
+        let call = self.device(position)?.handle_timeout(time)?;
+        let call = self.called(Participant::Device(position), call);
+        self.settle(Participant::Device(position))?;
+        self.observe()?;
+        Ok(call)
+    }
+
+    /// One step of a run: deliver, drop or repeat a message in flight as `faults` says, or, with
+    /// nothing in flight, move to the next deadline. False when there is nothing left to do.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface.
+    pub fn step(&mut self) -> Result<bool, String> {
+        let taken = self.step_unobserved()?;
+        self.observe()?;
+        Ok(taken)
+    }
+
+    fn step_unobserved(&mut self) -> Result<bool, String> {
+        if self.network.is_empty() {
+            return self.advance_to_next_deadline();
+        }
+        let length = u64::try_from(self.network.len()).unwrap_or(u64::MAX);
+        let position = if self.faults.reorder { usize::try_from(self.random.below(length)).unwrap_or(0) } else { 0 };
+        let Some(id) = self.network.in_flight().nth(position).map(|envelope| envelope.id) else {
+            return Ok(false);
+        };
+        if self.faults.drop_one_in > 0 && self.random.chance(1, self.faults.drop_one_in) {
+            self.network.take(id);
+            self.log(Participant::Attacker, Happening::Dropped { id });
+            return Ok(true);
+        }
+        if self.faults.duplicate_one_in > 0 && self.random.chance(1, self.faults.duplicate_one_in) {
+            self.network.duplicate(id);
+        }
+        self.deliver(id)?;
+        Ok(true)
+    }
+
+    /// Delivers messages in flight, as `faults` says, until none is left or `steps` are taken,
+    /// without moving the time: deadlines wait for the test. Gives the steps taken.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface.
+    pub fn run_messages(&mut self, steps: usize) -> Result<usize, String> {
+        for taken in 0..steps {
+            if self.network.is_empty() {
+                self.observe()?;
+                return Ok(taken);
+            }
+            self.step()?;
+        }
+        Ok(steps)
+    }
+
+    /// Takes every message in flight off the network, undelivered, and gives them in order: what
+    /// the attacker who owns the network holds back.
+    pub fn take_in_flight(&mut self) -> Vec<Envelope> {
+        let mut taken = Vec::new();
+        while let Some(envelope) = self.network.take_at(0) {
+            taken.push(envelope);
+        }
+        taken
+    }
+
+    /// The place in the history now, from which `events_since` and the others read.
+    #[must_use]
+    pub fn mark(&self) -> usize {
+        self.history.len()
+    }
+
+    /// The events of a core since `mark`, in order.
+    #[must_use]
+    pub fn events_since(&self, participant: Participant, mark: usize) -> Vec<&Event> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The signature requests a participant made since `mark`, by their numbers, in order.
+    #[must_use]
+    pub fn signature_requests_since(&self, participant: Participant, mark: usize) -> Vec<u32> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match entry.happening {
+                Happening::SignatureRequest { request_id } => Some(request_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The answers the application gave to the store requests of a participant since `mark`, in
+    /// order: `true` for a write it made, `false` for one it confirmed as failed.
+    #[must_use]
+    pub fn writes_since(&self, participant: Participant, mark: usize) -> Vec<bool> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match entry.happening {
+                Happening::Stored { written, .. } => Some(written),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The time of the first event of a core since `mark` that `matches`, if there is one.
+    #[must_use]
+    pub fn time_of_event(
+        &self,
+        participant: Participant,
+        mark: usize,
+        matches: impl Fn(&Event) -> bool,
+    ) -> Option<u64> {
+        self.history.iter().skip(mark).filter(|entry| entry.participant == participant).find_map(|entry| {
+            match &entry.happening {
+                Happening::Event(event) if matches(event) => Some(entry.time),
+                _ => None,
+            }
+        })
+    }
+
+    /// The key erasure requests a tool gave since `mark`, in order.
+    #[must_use]
+    pub fn key_erasures_since(&self, participant: Participant, mark: usize) -> Vec<&KeyErasure> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::KeyErasure(erasure) => Some(erasure),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The events of a tool since `mark`, in order.
+    #[must_use]
+    pub fn tool_events_since(&self, participant: Participant, mark: usize) -> Vec<&ToolEvent> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::ToolEvent(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The calls made on a participant since `mark`, in order.
+    #[must_use]
+    pub fn calls_since(&self, participant: Participant, mark: usize) -> Vec<&Call> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Call(call) => Some(call),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log records of a participant since `mark`, in order.
+    #[must_use]
+    pub fn logs_since(&self, participant: Participant, mark: usize) -> Vec<&LogRecord> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Log(record) => Some(record),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The messages a participant put in flight since `mark`, as the attacker saw them.
+    #[must_use]
+    pub fn sent_since(&self, participant: Participant, mark: usize) -> Vec<&Envelope> {
+        let ids: Vec<u64> = self
+            .history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match entry.happening {
+                Happening::Sent { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        self.seen.iter().filter(|envelope| ids.contains(&envelope.id)).collect()
+    }
+
+    /// Runs at most `steps` steps, or until nothing is left to do; gives the steps taken.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface.
+    pub fn run(&mut self, steps: usize) -> Result<usize, String> {
+        for taken in 0..steps {
+            if !self.step()? {
+                return Ok(taken);
+            }
+        }
+        Ok(steps)
+    }
+
+    /// The history, one line for each entry, to show where a run went wrong.
+    #[must_use]
+    pub fn describe(&self) -> String {
+        let mut text = format!("seed {}\n", self.seed);
+        for entry in &self.history {
+            let _ = writeln!(text, "{:>10} {:?} {:?}", entry.time, entry.participant, entry.happening);
+        }
+        text
+    }
+}

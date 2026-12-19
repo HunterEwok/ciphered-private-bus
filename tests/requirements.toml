@@ -741,7 +741,7 @@ tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_an
 id = "R-037"
 section = "7.5"
 phrase = "`RefHash(\"CPB key reference\", line.line.member_key)` equals `device` of the announcement, and the inclusion proof leads to the root of that group state (Section 6.2);"
-tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+tests = ["tests/conformance/tests/adversary.rs::an_announcement_assembled_from_two_is_discarded", "tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[receiver_check]]
 id = "R-038"
@@ -753,7 +753,7 @@ tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permissi
 id = "R-039"
 section = "7.5"
 phrase = "it does not keep that key as copied, holds no evidence about it that it has checked (Section 7.3), and the group state certificate it holds does not list that line in `revoked` (Section 6.7); and"
-tests = []
+tests = ["tests/conformance/tests/evidence_and_removal.rs::an_announcement_of_a_copied_key_is_discarded"]
 
 [[receiver_check]]
 id = "R-040"

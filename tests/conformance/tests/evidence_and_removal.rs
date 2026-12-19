@@ -22,7 +22,7 @@ use cpb_conformance::group::{
 use cpb_conformance::observe::{
     holds_record, reported_kind, require_suites, required, sent_by_device, sent_kinds, supported_suites,
 };
-use cpb_conformance::states::{DeviceState, discard_claim, discards, reach, snapshot};
+use cpb_conformance::states::{DeviceState, discard_claim, discards, message_kind, reach, snapshot};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
@@ -33,6 +33,7 @@ const SEED: u64 = 0x4556_4944_454E_4345;
 const COPIED_KEY_EVIDENCE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE;
 const KEY_NOT_IN_GROUP: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP;
 const ANNOUNCEMENT_WITH_STATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE;
+const ANNOUNCEMENT_WITH_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE;
 const HOST_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_HOST_LINE;
 
 /// Gives `device` every message in flight now that `from` sent, in order, and holds back the rest.
@@ -105,6 +106,50 @@ fn a_copied_key_is_passed_to_the_host_and_stops_the_copy() -> Result<(), Failure
             ),
             after.role == cpb_role::CPB_ROLE_STOPPED && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED,
         )?;
+    }
+    Ok(())
+}
+
+/// A group member holds evidence that the key of another group member is copied; the copy begins a
+/// new session, and the group member discards its announcement: it keeps that key as copied.
+///
+/// Requirement: R-039
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_announcement_of_a_copied_key_is_discarded() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/evidence_and_removal.rs::an_announcement_of_a_copied_key_is_discarded";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(witness), Some(copied)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let mark = world.mark();
+        start_from_older_records(&mut world, TEST, copied.device)?;
+        passed_to_the_host(&mut world, TEST, &group, &witness, mark)?;
+        let _ = world.take_in_flight();
+        let mark = world.mark();
+        let call = world.start_session(copied.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        let announcement = world
+            .sent_since(Participant::Device(copied.device), mark)
+            .into_iter()
+            .rfind(|envelope| message_kind(&envelope.bytes) == Some(ANNOUNCEMENT_WITH_LINE))
+            .cloned()
+            .ok_or("the copy announced no new session with its line")?;
+        let _ = world.take_in_flight();
+        let claim = discard_claim(
+            TEST,
+            &["R-039"],
+            "format 7.5, 7.3",
+            "a group member that keeps a key as copied discards a later announcement of that key",
+        );
+        if !discards(&mut world, claim, witness.device, &announcement.from_address, announcement.bytes)? {
+            return Err(Failure::from(format!("{TEST}: R-039 a member took an announcement of a copied key")));
+        }
     }
     Ok(())
 }

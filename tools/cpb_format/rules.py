@@ -140,11 +140,6 @@ def _malformed(section: str, detail: str) -> ValueError:
     return FormatError(CHECK_MALFORMED, section, detail)
 
 
-def _discarded(section: str, detail: str) -> ValueError:
-    """A message the text says a device discards without naming it malformed: no check of A.6 is implied."""
-    return FormatError(None, section, detail)
-
-
 def line_set_members(line_set: dict[str, Any]) -> list[int]:
     """The line indexes of a LineSet, in the form it is written in (Section 5)."""
     if line_set["list"]:
@@ -298,7 +293,7 @@ EMPTY_LINE_SET = {"list": [], "runs": [], "bitmap": b""}
 def _check_host_permissions(permissions: dict[str, Any]) -> None:
     """The host's line has no permissions (Section 6.2)."""
     if permissions != EMPTY_LINE_SET:
-        raise _discarded("6.2", "the host's line has permissions")
+        raise _malformed("6.2", "the host's line has permissions")
 
 
 def check_permissions_of_line(permissions: dict[str, Any], own_index: int, line_count: int) -> None:
@@ -371,7 +366,7 @@ def _check_full_group_state(_schema: Schema, value: dict[str, Any], _suite: int)
         raise _malformed("6.3", "member_names does not have line_count entries")
     keys = [line["member_key"] for line in value["lines"]]
     if len(set(keys)) != len(keys):
-        raise _discarded("6.2", "two lines have the same member_key")
+        raise _malformed("6.2", "two lines have the same member_key")
     _check_host_permissions(value["lines"][value["group_state"]["host"]]["permissions"])
     for index, line in enumerate(value["lines"]):
         check_permissions_of_line(line["permissions"], index, line_count)

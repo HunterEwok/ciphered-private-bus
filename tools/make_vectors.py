@@ -732,7 +732,6 @@ class Cases:
         self.full_group_state_case(
             "two-lines-same-key",
             same,
-            check=None,
             section="6.2",
             requirements=("R-014",),
             description="two lines with the same member_key",
@@ -742,7 +741,6 @@ class Cases:
         self.full_group_state_case(
             "host-line-has-permissions",
             host,
-            check=None,
             section="6.2",
             requirements=("F-011",),
             description="the host's line has a permission",
@@ -936,7 +934,6 @@ class Cases:
             "HostLine",
             "host-line-has-permissions",
             lambda value: host_line_permission(value, value["group_state"], value["host_line"]["line"]["permissions"]),
-            check=None,
             section="6.2",
             requirements=("F-011",),
             description="the host's line has a permission",
@@ -1147,10 +1144,17 @@ class Cases:
             description="host_line and own_line with the same member_key",
         )
         self.malformed(
+            "GroupStateUpdatePacketContent",
+            "host-line-has-permissions",
+            lambda value: host_line_permission(value, value["group_state"], value["host_line"]["line"]["permissions"]),
+            section="6.2",
+            requirements=("F-011",),
+            description="the host's line has a permission",
+        )
+        self.malformed(
             "BootstrapPacketContent",
             "host-line-has-permissions",
             lambda value: host_line_permission(value, value["group_state"], value["host_line"]["permissions"]),
-            check=None,
             section="6.2",
             requirements=("F-011",),
             description="the host's line has a permission",

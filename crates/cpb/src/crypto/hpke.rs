@@ -195,8 +195,8 @@ impl HpkeContext {
         result.map(|()| context)
     }
 
-    /// `SetupBaseS(pkR, info)` with the ephemeral key pair derived from `ikm` (RFC 9180,
-    /// Section 5.1.1): writes the encapsulation into `enc`.
+    /// `SetupBaseS(pkR, info)` with the `randomness` of its `Encap` (RFC 9180, Section 5.1.1; see
+    /// [`SuiteCrypto::kem_encap`]): writes the encapsulation into `enc`.
     ///
     /// # Errors
     ///
@@ -205,12 +205,12 @@ impl HpkeContext {
         crypto: &dyn SuiteCrypto,
         recipient_public: &[u8],
         info: &[u8],
-        ikm: &[u8],
+        randomness: &[u8],
         enc: &mut [u8],
     ) -> Result<Self, CryptoError> {
         let shared_length = crypto.suite().lengths().shared_secret;
         let mut shared = Zeroizing::new([0; MAX_HASH_LENGTH]);
-        crypto.kem_encap(recipient_public, ikm, first_mut(&mut shared, shared_length)?, enc)?;
+        crypto.kem_encap(recipient_public, randomness, first_mut(&mut shared, shared_length)?, enc)?;
         Self::key_schedule(crypto, first(&shared, shared_length)?, info)
     }
 

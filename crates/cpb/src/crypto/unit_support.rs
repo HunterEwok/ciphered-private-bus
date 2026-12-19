@@ -3,6 +3,13 @@
 
 //! Helpers of the unit tests of the cryptography.
 
+#![cfg_attr(
+    not(any(feature = "suite-0x0001", feature = "suite-0x0002")),
+    allow(dead_code, reason = "only the vectors of a cipher suite read JSON")
+)]
+
+use serde_json::Value;
+
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
 /// The base of hexadecimal.
@@ -16,4 +23,70 @@ pub(super) fn hex(text: &str) -> Vec<u8> {
         .chunks_exact(HEX_DIGITS_PER_BYTE)
         .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), HEX_RADIX).unwrap())
         .collect()
+}
+
+/// The JSON of a source file.
+pub(super) fn source(text: &str) -> Value {
+    serde_json::from_str(text).unwrap()
+}
+
+/// What a Wycheproof test expects.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Expected {
+    Valid,
+    Invalid,
+    Acceptable,
+}
+
+fn expected(test: &Value) -> Expected {
+    match test["result"].as_str().unwrap() {
+        "valid" => Expected::Valid,
+        "invalid" => Expected::Invalid,
+        other => {
+            assert_eq!(other, "acceptable", "unknown result");
+            Expected::Acceptable
+        }
+    }
+}
+
+/// Checks every test of a Wycheproof file with `passes`, and returns how many tests there were.
+#[cfg(feature = "suite-0x0001")]
+pub(super) fn wycheproof(name: &str, text: &str, passes: impl Fn(&Value, &Value) -> bool) -> usize {
+    wycheproof_where_applicable(name, text, |group, test| Some(passes(group, test)))
+}
+
+/// As [`wycheproof`], `passes` giving `None` for a test this crate has no interface for (such as
+/// a signature over a given mu); the count of those is printed and they are not counted.
+pub(super) fn wycheproof_where_applicable(
+    name: &str,
+    text: &str,
+    passes: impl Fn(&Value, &Value) -> Option<bool>,
+) -> usize {
+    let file = source(text);
+    let mut count: usize = 0;
+    let mut acceptable_passed: usize = 0;
+    let mut not_applicable: usize = 0;
+    for group in file["testGroups"].as_array().unwrap() {
+        for test in group["tests"].as_array().unwrap() {
+            let Some(outcome) = passes(group, test) else {
+                not_applicable = not_applicable.checked_add(1).unwrap();
+                continue;
+            };
+            match expected(test) {
+                Expected::Valid => assert!(outcome, "{name} test {} must pass", test["tcId"]),
+                Expected::Invalid => assert!(!outcome, "{name} test {} must fail", test["tcId"]),
+                Expected::Acceptable => {
+                    acceptable_passed = acceptable_passed.checked_add(usize::from(outcome)).unwrap();
+                }
+            }
+            count = count.checked_add(1).unwrap();
+        }
+    }
+    println!("{name}: {count} tests, acceptable that passed: {acceptable_passed}, not applicable: {not_applicable}");
+    count
+}
+
+/// The bytes of a hexadecimal JSON string.
+pub(super) fn hex_value(value: &Value) -> Vec<u8> {
+    hex(value.as_str().unwrap())
 }

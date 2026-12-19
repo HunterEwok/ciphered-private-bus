@@ -8,7 +8,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MPL-2.0"
 authors = ["HunterEwok"]
 repository = "https://github.com/HunterEwok/ciphered-private-bus"
@@ -56,6 +56,12 @@ undocumented_unsafe_blocks = "deny"
 # library without the standard library cannot unwind across the C interface.
 [profile.dev]
 panic = "abort"
+
+# The hash-based and lattice signatures run their primary-source vectors in the unit tests;
+# unoptimized, one SLH-DSA-SHA2-192s signature takes many seconds. Dependencies are optimized;
+# the crates of this workspace keep every check of the dev profile.
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 overflow-checks = true

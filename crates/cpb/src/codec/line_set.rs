@@ -143,7 +143,7 @@ impl<'a> LineSet<'a> {
         if non_empty > MAX_WRITTEN_FORMS {
             return Err(DecodeError::malformed(FORM_PLACE));
         }
-        if self.list.len() % LINE_INDEX_BYTES != 0 {
+        if !self.list.len().is_multiple_of(LINE_INDEX_BYTES) {
             return Err(DecodeError::malformed(LIST_PLACE));
         }
         let mut previous: Option<u16> = None;
@@ -153,7 +153,7 @@ impl<'a> LineSet<'a> {
             }
             previous = Some(index);
         }
-        if self.runs.len() % LINE_RUN_BYTES != 0 {
+        if !self.runs.len().is_multiple_of(LINE_RUN_BYTES) {
             return Err(DecodeError::malformed(RUNS_PLACE));
         }
         let mut end_of_previous: Option<u32> = None;

@@ -10,10 +10,9 @@
 
 #![cfg(feature = "suite-0x0001")]
 
-use serde_json::Value;
-
 use super::hpke::HpkeContext;
 use super::p256_chacha20poly1305::diffie_hellman;
+use super::unit_support::{hex_value as hex, source, wycheproof};
 use super::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::codec::CipherSuite;
 
@@ -21,10 +20,6 @@ const SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 
 fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
-}
-
-fn hex(value: &Value) -> Vec<u8> {
-    super::unit_support::hex(value.as_str().unwrap())
 }
 
 /// Bytes of a scalar of P-256 and of the output of SHA-256.
@@ -45,51 +40,6 @@ const UNCOMPRESSED_POINT: u8 = 0x04;
 const MAX_EXPAND_BLOCKS: usize = 255;
 /// The four vectors of RFC 9180 with mode 0, KEM 0x0010 and KDF 0x0001: one per AEAD.
 const HPKE_VECTORS: usize = 4;
-fn source(text: &str) -> Value {
-    serde_json::from_str(text).unwrap()
-}
-
-/// What a Wycheproof test expects.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Expected {
-    Valid,
-    Invalid,
-    Acceptable,
-}
-
-fn expected(test: &Value) -> Expected {
-    match test["result"].as_str().unwrap() {
-        "valid" => Expected::Valid,
-        "invalid" => Expected::Invalid,
-        other => {
-            assert_eq!(other, "acceptable", "unknown result");
-            Expected::Acceptable
-        }
-    }
-}
-
-/// Checks every test of a Wycheproof file with `passes`, and returns how many tests there were.
-fn wycheproof(name: &str, text: &str, passes: impl Fn(&Value, &Value) -> bool) -> usize {
-    let file = source(text);
-    let mut count: usize = 0;
-    let mut acceptable_passed: usize = 0;
-    for group in file["testGroups"].as_array().unwrap() {
-        for test in group["tests"].as_array().unwrap() {
-            let outcome = passes(group, test);
-            match expected(test) {
-                Expected::Valid => assert!(outcome, "{name} test {} must pass", test["tcId"]),
-                Expected::Invalid => assert!(!outcome, "{name} test {} must fail", test["tcId"]),
-                Expected::Acceptable => {
-                    acceptable_passed = acceptable_passed.checked_add(usize::from(outcome)).unwrap();
-                }
-            }
-            count = count.checked_add(1).unwrap();
-        }
-    }
-    println!("{name}: {count} tests, acceptable that passed: {acceptable_passed}");
-    count
-}
-
 #[test]
 fn ecdsa_p256_sha256_of_wycheproof() {
     let count = wycheproof(

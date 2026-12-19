@@ -20,9 +20,20 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["suite-0x0001"]
+# A general-purpose implementation supports the suites 0x0001 to 0x0004 (format 4.11).
+default = ["suite-0x0001", "suite-0x0002"]
 # Each cipher suite of the format (format 4) is built only with its feature.
 suite-0x0001 = ["dep:p256", "dep:ecdsa", "dep:chacha20poly1305"]
+suite-0x0002 = [
+    "dep:ml-dsa",
+    "dep:slh-dsa",
+    "dep:ml-kem",
+    "dep:x25519-dalek",
+    "dep:sha3",
+    "dep:shake",
+    "dep:rand_core",
+    "dep:chacha20poly1305",
+]
 
 [dependencies]
 # Every version is pinned; one crate and one version for each primitive.
@@ -34,6 +45,13 @@ zeroize = { version = "=1.9.2", default-features = false }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"], optional = true }
 ecdsa = { version = "=0.17.1", default-features = false, features = ["algorithm"], optional = true }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, optional = true }
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["zeroize", "rand_core"], optional = true }
+slh-dsa = { version = "=0.2.0", default-features = false, features = ["zeroize"], optional = true }
+ml-kem = { version = "=0.3.8", default-features = false, features = ["zeroize", "hazmat"], optional = true }
+x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"], optional = true }
+sha3 = { version = "=0.12.0", default-features = false, optional = true }
+shake = { version = "=0.1.0", default-features = false, optional = true }
+rand_core = { version = "=0.10.1", default-features = false, optional = true }
 
 [dev-dependencies]
 # Reads the message vectors of the unit tests; never part of the library.

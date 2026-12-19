@@ -471,19 +471,41 @@ fn pbkdf_iterations_at_their_bounds() {
 // Format 9.1, 9.5: packets.
 
 #[test]
-fn sealed_bytes_hold_at_least_the_tag_and_one_byte() {
+fn sealed_bytes_hold_at_least_the_tag() {
     for suite in REGISTERED_SUITES {
         let tag = suite.lengths().aead_tag;
         let mut bytes = PacketHeader { minor_version: 0, key_pointer: [7; KEY_POINTER_LENGTH], sequence_number: 9 }
             .to_bytes()
             .to_vec();
-        bytes.extend_from_slice(Samples::bytes(tag + MIN_PACKET_PLAINTEXT_LENGTH));
+        bytes.extend_from_slice(Samples::bytes(tag));
         let packet = Packet::decode(&bytes, suite).unwrap();
         assert_eq!(packet.header.sequence_number, 9);
-        assert_eq!(packet.sealed.len(), tag + 1);
+        assert_eq!(packet.sealed.len(), tag);
         bytes.pop();
         assert_eq!(Packet::decode(&bytes, suite).unwrap_err().check, Check::Length);
         assert_eq!(Packet::decode(&bytes[..PACKET_HEADER_LENGTH - 1], suite).unwrap_err().check, Check::Length);
+    }
+}
+
+/// The ciphertext of an owner request and of a host response holds at least the tag (format
+/// 11.3, 11.4); a content too short for its fields is found after opening.
+#[test]
+fn tool_ciphertexts_hold_at_least_the_tag() {
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        let tag = suite.lengths().aead_tag;
+        let mut request = samples.owner_request(0);
+        request.ciphertext = Samples::bytes(tag);
+        let bytes = encode(suite, &request);
+        assert_eq!(AnyMessage::decode(&bytes, suite), Ok(AnyMessage::OwnerRequest(request)));
+        request.ciphertext = Samples::bytes(tag - 1);
+        assert!(AnyMessage::encode(&AnyMessage::OwnerRequest(request), suite, &mut VecSink::default()).is_err());
+        let mut response = samples.host_response(0);
+        response.ciphertext = Samples::bytes(tag);
+        let bytes = encode(suite, &response);
+        assert_eq!(AnyMessage::decode(&bytes, suite), Ok(AnyMessage::HostResponse(response)));
+        response.ciphertext = Samples::bytes(tag - 1);
+        assert!(AnyMessage::encode(&AnyMessage::HostResponse(response), suite, &mut VecSink::default()).is_err());
     }
 }
 
@@ -580,4 +602,98 @@ fn labels_and_contexts_at_their_bounds() {
     let mut sink = VecSink::default();
     input.write(&mut sink).unwrap();
     assert!(sink.0.ends_with(&[0, 0, 0, 3, 1, 2, 3]));
+}
+
+// Format 6.2: the keys of the lines and the host's line.
+
+/// A key of the suite whose bytes all equal `byte`.
+fn key_of(samples: Samples, byte: u8) -> &'static [u8] {
+    keep(vec![byte; samples.lengths.device_key])
+}
+
+#[test]
+fn lines_of_a_full_group_state_have_distinct_keys() {
+    const LINES: u16 = 3;
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        let with_keys = |keys: [u8; 3]| {
+            let lines = keys.map(|byte| GroupStateLine { member_key: key_of(samples, byte), ..samples.line() });
+            let names = [Samples::salted_name(1); 3];
+            FullGroupState {
+                group_state: samples.group_state(LINES),
+                lines: list_of(suite, &lines, MAX_MEMBER_LIST_ELEMENTS),
+                display_names: DisplayNames {
+                    member_names: list_of(suite, &names, MAX_MEMBER_LIST_ELEMENTS),
+                    ..samples.display_names(1)
+                },
+                ..samples.full_group_state()
+            }
+        };
+        let mut order = [0_u32; 3];
+        assert_eq!(with_keys([3, 1, 2]).check_distinct_member_keys(suite, &mut order), Some(Ok(())));
+        let repeated = with_keys([2, 1, 2]).check_distinct_member_keys(suite, &mut order);
+        assert_eq!(repeated.map(|result| result.unwrap_err().check), Some(Check::Malformed));
+        // Too little working memory: no answer, rather than a wrong one.
+        assert_eq!(with_keys([3, 1, 2]).check_distinct_member_keys(suite, &mut order[..2]), None);
+    }
+}
+
+#[test]
+fn host_line_has_no_permission() {
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    let mut sink = VecSink::default();
+    encode_line_set(&mut sink, &[1], 2).unwrap();
+    let permitted = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
+    let with_permission = GroupStateLine { permissions: permitted, ..samples.line() };
+    let refused_place = |result: Result<(), EncodeError>| result.unwrap_err().place;
+    let host_rule = Place::new("GroupStateLine", "permissions", "6.2");
+    // Two lines: the host's, line 0, may send to line 1; a member's line may.
+    let other = GroupStateLine { member_key: key_of(samples, 1), ..samples.line() };
+    let names = [Samples::salted_name(1); 2];
+    let full = |lines: [GroupStateLine<'static>; 2]| FullGroupState {
+        group_state: samples.group_state(2),
+        lines: list_of(suite, &lines, MAX_MEMBER_LIST_ELEMENTS),
+        display_names: DisplayNames {
+            member_names: list_of(suite, &names, MAX_MEMBER_LIST_ELEMENTS),
+            ..samples.display_names(1)
+        },
+        ..samples.full_group_state()
+    };
+    let refused = full([with_permission, other]);
+    assert_eq!(refused_place(refused.write(suite, &mut VecSink::default())), host_rule);
+    let member_with_permission = GroupStateLine { member_key: key_of(samples, 1), ..with_permission };
+    let mut sink = VecSink::default();
+    full([samples.line(), member_with_permission]).write(suite, &mut sink).unwrap();
+    assert!(AnyMessage::decode(keep(sink.0), suite).is_ok());
+    let mut host_line = samples.host_line(0, 0, true);
+    host_line.host_line.line = with_permission;
+    assert_eq!(refused_place(host_line.write(suite, &mut VecSink::default())), host_rule);
+    let mut update = samples.group_state_update();
+    update.host_line.line = with_permission;
+    let encoded = PacketContent::GroupStateUpdate(update).encode(suite, &mut VecSink::default());
+    assert_eq!(refused_place(encoded), host_rule);
+}
+
+#[test]
+fn update_packet_lines_of_two_indexes_have_two_keys() {
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    let mut update = samples.group_state_update();
+    let content = |update: GroupStateUpdatePacketContent<'static>| {
+        let mut sink = VecSink::default();
+        PacketContent::GroupStateUpdate(update).encode(suite, &mut sink).map(|()| sink.0)
+    };
+    // The host's own line: one index, one key.
+    assert!(content(update).is_ok());
+    // Another index with the host's key.
+    let mut own = samples.named_line(0, 1);
+    own.line.proof = samples.proof(1, 0);
+    update.group_state.line_count = 2;
+    update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
+    assert!(content(update).is_err());
+    own.line.line.member_key = key_of(samples, 1);
+    update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
+    let bytes = content(update).unwrap();
+    assert!(PacketContent::decode(keep(bytes), suite).is_ok());
 }

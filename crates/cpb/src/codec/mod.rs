@@ -118,16 +118,87 @@ mod proofs {
         let _ = Packet::decode(any_input(&bytes), any_suite());
     }
 
-    #[kani::proof]
-    #[kani::unwind(14)]
-    fn reading_any_line_set_never_panics() {
-        let bytes: [u8; INPUT_LENGTH] = kani::any();
+    /// Bytes of a line set with three empty fields: the three two-byte lengths.
+    const EMPTY_SET_LENGTH: usize = 6;
+
+    /// The bytes a field of a line set holds in the harnesses below: one run or two list indexes.
+    const FIELD_CONTENT: usize = 4;
+
+    /// The bytes of a bitmap in the harness below: up to 16 lines.
+    const BITMAP_CONTENT: usize = 2;
+
+    /// The length of the field the harness fills, at the start of each two-byte length.
+    const FIELD_LENGTH_HIGH: u8 = 0;
+
+    /// A line set with one field of up to [`FIELD_CONTENT`] bytes.
+    const ONE_FIELD_SET: usize = EMPTY_SET_LENGTH + FIELD_CONTENT;
+
+    /// The three fields of a line set, in their order (format 5).
+    const LIST_FIELD: usize = 0;
+    const RUNS_FIELD: usize = 1;
+    const BITMAP_FIELD: usize = 2;
+
+    /// Bytes of the length of a field.
+    const FIELD_LENGTH_BYTES: usize = 2;
+
+    /// The bytes of a line set whose field `field` holds up to `most` bytes and whose other
+    /// fields are empty.
+    fn one_field_set(field: usize, most: usize) -> ([u8; ONE_FIELD_SET], usize) {
+        let content: u8 = kani::any();
+        kani::assume(usize::from(content) <= most);
+        let mut bytes = [0_u8; ONE_FIELD_SET];
+        let mut at = 0;
+        for index in [LIST_FIELD, RUNS_FIELD, BITMAP_FIELD] {
+            if index == field {
+                bytes[at] = FIELD_LENGTH_HIGH;
+                bytes[at + 1] = content;
+                at += FIELD_LENGTH_BYTES;
+                for _ in 0..content {
+                    bytes[at] = kani::any();
+                    at += 1;
+                }
+            } else {
+                at += FIELD_LENGTH_BYTES;
+            }
+        }
+        (bytes, at)
+    }
+
+    fn check_line_set(input: &[u8]) {
         let line_count: u16 = kani::any();
-        if let Ok(set) = LineSet::read(&mut Reader::new(any_input(&bytes))) {
+        if let Ok(set) = LineSet::read(&mut Reader::new(input)) {
             if let Ok(shape) = set.shape(line_count) {
                 let _ = shape.form(line_count);
             }
             let _ = set.contains(kani::any());
         }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(20)]
+    fn reading_any_line_set_never_panics() {
+        let bytes: [u8; INPUT_LENGTH] = kani::any();
+        let _ = LineSet::read(&mut Reader::new(any_input(&bytes)));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn checking_any_list_never_panics() {
+        let (bytes, length) = one_field_set(LIST_FIELD, FIELD_CONTENT);
+        check_line_set(&bytes[..length]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn checking_any_run_never_panics() {
+        let (bytes, length) = one_field_set(RUNS_FIELD, FIELD_CONTENT);
+        check_line_set(&bytes[..length]);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(18)]
+    fn checking_any_bitmap_never_panics() {
+        let (bytes, length) = one_field_set(BITMAP_FIELD, BITMAP_CONTENT);
+        check_line_set(&bytes[..length]);
     }
 }

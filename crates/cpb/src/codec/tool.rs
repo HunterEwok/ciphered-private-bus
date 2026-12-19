@@ -21,19 +21,16 @@ use super::reader::Reader;
 use super::suite::CipherSuite;
 use super::writer::{Sink, put_fixed};
 
-/// Bytes of the length of a list of four-byte width (format 2.2).
-const FOUR_BYTE_LIST_LENGTH: usize = 4;
-
 const OWNER_REQUEST: Place = Place::new("OwnerRequest", "header", "11.3");
 const OWNER_REQUEST_RECIPIENT: Place = Place::new("OwnerRequest", "recipient", "11.3");
 const OWNER_REQUEST_SESSION: Place = Place::new("OwnerRequest", "recipient_session", "11.3");
 const OWNER_REQUEST_ENC: Place = Place::new("OwnerRequest", "enc", "11.3");
 const OWNER_REQUEST_CIPHERTEXT: Place = Place::new("OwnerRequest", "ciphertext", "11.3");
 
-/// The fewest bytes of a ciphertext that seals a content beginning with a list of four-byte
-/// width: the length of that list and the tag (format 11.3, 11.4).
+/// The fewest bytes of a ciphertext: its tag, without which it cannot be opened (format 11.3,
+/// 11.4). A content too short for its own fields is found when it is read after opening.
 fn shortest_ciphertext(suite: CipherSuite) -> usize {
-    suite.lengths().aead_tag.saturating_add(FOUR_BYTE_LIST_LENGTH)
+    suite.lengths().aead_tag
 }
 
 /// `OwnerRequest` (format 11.3): a request of the tool, sealed to a session of the recipient.

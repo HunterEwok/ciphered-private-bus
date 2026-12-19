@@ -218,6 +218,44 @@ impl FullGroupState<'_> {
     }
 }
 
+/// Sorted keys are compared two at a time, each with the next.
+const NEIGHBORING_ENTRIES: usize = 2;
+const FULL_GROUP_STATE_REPEATED_KEY: Place = Place::new("FullGroupState", "lines", "6.2");
+
+impl FullGroupState<'_> {
+    /// No two lines have the same `member_key` (format 6.2). Reading the message does not check
+    /// this, because it takes working memory: `order` gets one entry for each line, and the keys
+    /// are sorted through it. Returns `None` when `order` has fewer entries than there are lines.
+    ///
+    /// The check takes O(n log n) comparisons of keys for n lines and no other memory.
+    pub fn check_distinct_member_keys(&self, suite: CipherSuite, order: &mut [u32]) -> Option<Result<(), DecodeError>> {
+        let encoded = self.lines.encoded();
+        let key_length = suite.lengths().device_key;
+        let order = order.get_mut(..self.lines.len())?;
+        // Each entry is where the line starts in the encoded list: a line begins with its key.
+        let mut reader = Reader::new(encoded);
+        for entry in order.iter_mut() {
+            let start = encoded.len().saturating_sub(reader.peek_rest().len());
+            if let Err(error) = GroupStateLine::read(&mut reader, suite) {
+                return Some(Err(error));
+            }
+            *entry = u32::try_from(start).ok()?;
+        }
+        let key = |start: u32| -> &[u8] {
+            usize::try_from(start)
+                .ok()
+                .and_then(|start| encoded.get(start..start.saturating_add(key_length)))
+                .unwrap_or_default()
+        };
+        order.sort_unstable_by(|first, second| key(*first).cmp(key(*second)));
+        let repeated = order.windows(NEIGHBORING_ENTRIES).any(|pair| match pair {
+            [first, second] => key(*first) == key(*second),
+            _ => false,
+        });
+        Some(if repeated { Err(DecodeError::malformed(FULL_GROUP_STATE_REPEATED_KEY)) } else { Ok(()) })
+    }
+}
+
 impl<'a> Element<'a> for FullGroupState<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let frame = read_frame(reader, MessageKind::FullGroupState, FULL_GROUP_STATE)?;

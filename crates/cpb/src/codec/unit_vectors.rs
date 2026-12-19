@@ -440,13 +440,28 @@ fn read_element<T: Element<'static> + Json>(bytes: &'static [u8], suite: CipherS
     reading(read_whole::<T>(bytes, suite), suite, |value, sink| value.write(suite, sink).unwrap())
 }
 
+/// The checks of a message that the core makes with working memory of its own, after reading it
+/// (format 6.2: no two lines of a `FullGroupState` with one key).
+fn with_checks_of_the_core(
+    message: &AnyMessage<'static>,
+    suite: CipherSuite,
+) -> Result<AnyMessage<'static>, DecodeError> {
+    if let AnyMessage::FullGroupState(full) = message {
+        let mut order = vec![0; full.lines.len()];
+        full.check_distinct_member_keys(suite, &mut order).unwrap()?;
+    }
+    Ok(*message)
+}
+
 /// Reads the bytes of a vector the way its `read_as` says.
 fn read(vector: &Vector<'_>, suite: CipherSuite) -> Option<Reading> {
     let bytes = vector.bytes;
     Some(match (vector.read_as, vector.structure) {
-        ("message", _) => {
-            reading(AnyMessage::decode(bytes, suite), suite, |message, sink| message.encode(suite, sink).unwrap())
-        }
+        ("message", _) => reading(
+            AnyMessage::decode(bytes, suite).and_then(|message| with_checks_of_the_core(&message, suite)),
+            suite,
+            |message, sink| message.encode(suite, sink).unwrap(),
+        ),
         ("packet_content", _) => {
             reading(PacketContent::decode(bytes, suite), suite, |content, sink| content.encode(suite, sink).unwrap())
         }
@@ -613,30 +628,6 @@ fn build(name: &str, value: &Value, suite: CipherSuite) -> Option<Vec<u8>> {
     Some(sink.0)
 }
 
-/// Vectors whose outcome differs from this reading of the text. Each is an entry in the list of
-/// forks of the implementation report: the code is not changed to fit the vector until the text
-/// is settled.
-const KNOWN_DISAGREEMENTS: &[(&str, &str)] = &[
-    (
-        "Packet/well-formed",
-        "sealed holds only the tag: the plaintext is at least 1 byte (format 9.1), so a sealed shorter \
-         than Nt + 1 is discarded before AEAD-Open",
-    ),
-    (
-        "OwnerRequest/well-formed",
-        "ciphertext shorter than Nt + 4 cannot hold the 4-byte length of OwnerRequestContent (format 11.3)",
-    ),
-    (
-        "HostResponse/well-formed",
-        "ciphertext shorter than Nt + 4 cannot hold the 4-byte length of HostResponseContent (format 11.4)",
-    ),
-    (
-        "FullGroupState/two-lines-same-key",
-        "two lines with one member_key (format 6.2) are found by the core, which has memory to sort the \
-         keys; the codec reads one message without memory of its own",
-    ),
-];
-
 /// What one file showed: the vectors that disagree with the codec, and for each discard without a
 /// check named by the text, the check the codec named.
 #[derive(Default)]
@@ -696,16 +687,9 @@ fn run_file(name: &str) -> Outcome {
     for raw in file["vectors"].as_array().unwrap() {
         let vector = Vector::new(raw);
         outcome.vectors = add(outcome.vectors, 1);
-        let known = KNOWN_DISAGREEMENTS.iter().any(|(id, _)| *id == vector.id);
-        match (run_vector(&vector, suite, &mut outcome), known) {
-            (Ok(()), false) | (Err(_), true) => {}
-            (Ok(()), true) => {
-                outcome.disagreements.push(format!("{name} {}: agrees now, drop it from the known list", vector.id));
-            }
-            (Err(problem), false) => {
-                let shown: String = problem.chars().take(SHOWN_CHARACTERS).collect();
-                outcome.disagreements.push(format!("{name} {}: {shown}", vector.id));
-            }
+        if let Err(problem) = run_vector(&vector, suite, &mut outcome) {
+            let shown: String = problem.chars().take(SHOWN_CHARACTERS).collect();
+            outcome.disagreements.push(format!("{name} {}: {shown}", vector.id));
         }
     }
     outcome

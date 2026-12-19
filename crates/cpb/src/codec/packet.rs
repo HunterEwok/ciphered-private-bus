@@ -17,8 +17,7 @@ use super::kinds::{MessageKind, PacketKind};
 use super::list::{Element, LengthWidth, List};
 use super::numbers::{
     END_OF_TRANSFER, KEY_POINTER_LENGTH, MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS, MAX_PAYLOAD_LENGTH,
-    MIN_PACKET_NUMBER, MIN_PACKET_PLAINTEXT_LENGTH, MIN_TRANSFER_LENGTH, MIN_TRANSFER_NUMBER, NOT_END_OF_TRANSFER,
-    OWN_MAJOR_VERSION,
+    MIN_PACKET_NUMBER, MIN_TRANSFER_LENGTH, MIN_TRANSFER_NUMBER, NOT_END_OF_TRANSFER, OWN_MAJOR_VERSION,
 };
 use super::reader::Reader;
 use super::session::{CopiedKeyEvidence, check_own_line_and_absence};
@@ -92,8 +91,10 @@ impl<'a> Packet<'a> {
         let key_pointer = reader.array::<KEY_POINTER_LENGTH>(PACKET_KEY_POINTER).map_err(as_length)?;
         let sequence_number = reader.u64(PACKET_SEQUENCE).map_err(as_length)?;
         let sealed = reader.take_rest();
-        let shortest = suite.lengths().aead_tag.saturating_add(MIN_PACKET_PLAINTEXT_LENGTH);
-        if sealed.len() < shortest {
+        // A sealed shorter than the tag cannot be opened (format 9.1: the ciphertext followed by
+        // the tag). One that holds only the tag is opened: the empty plaintext it may give names
+        // no packet kind and is discarded then (format 9.4).
+        if sealed.len() < suite.lengths().aead_tag {
             return Err(DecodeError::new(Check::Length, PACKET_SEALED));
         }
         Ok(Self { header: PacketHeader { minor_version: header.minor_version, key_pointer, sequence_number }, sealed })
@@ -381,6 +382,8 @@ pub struct GroupStateUpdatePacketContent<'a> {
     pub group_state_certificate: GroupStateCertificate<'a>,
 }
 
+const UPDATE_REPEATED_KEY: Place = Place::new("GroupStateUpdatePacketContent", "own_line", "6.2");
+
 impl<'a> GroupStateUpdatePacketContent<'a> {
     fn read_fields(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let content = Self {
@@ -410,6 +413,15 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         let line_count = self.group_state.line_count;
         check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, line_count)?;
         self.host_line.line.check_host_line()?;
+        // Two lines of the packet, the host's and the receiver's, have one key (format 6.2).
+        for own in &self.own_line {
+            let own = own?;
+            if own.line.proof.line_index != self.host_line.proof.line_index
+                && own.line.line.member_key == self.host_line.line.member_key
+            {
+                return Err(DecodeError::malformed(UPDATE_REPEATED_KEY));
+            }
+        }
         self.group_state_certificate.check_against(line_count)
     }
 

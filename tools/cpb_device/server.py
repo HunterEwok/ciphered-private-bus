@@ -34,6 +34,8 @@ SETTABLE = frozenset(
         "send_certificates",
         "send_updates",
         "send_bootstrap",
+        "send_bootstrap_ack",
+        "message_changes",
     )
 )
 

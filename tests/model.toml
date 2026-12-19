@@ -2011,19 +2011,19 @@ tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_
 name = "BOOTSTRAP_TAG_ONLY"
 falsifies = "bootstrapping_device"
 says = "the code secret is in the tag, not in the key"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_TAG_ONLY"
 falsifies = "bootstrapping_host"
 says = "the same defect, seen from the host"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_FIRST_UNSIGNED"
 falsifies = "bootstrapping_key_holder"
 says = "the host takes a first announcement without signature"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
 
 [[keys_variant]]
 name = "SHORT_CONFIRM_UNCHECKED"
@@ -2035,7 +2035,7 @@ tests = ["tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_co
 name = "BOOTSTRAP_NUMBER_SECRET"
 falsifies = "code_secret"
 says = "the code number is the secret itself"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_REUSE"
@@ -2071,19 +2071,19 @@ tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_
 name = "BOOTSTRAP_HOST_UNSIGNED"
 falsifies = "bootstrapping_named_host"
 says = "the new device takes a host without a signature"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_ANY_GROUP"
 falsifies = "code_named_group"
 says = "the new device does not compare the group named"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_NO_STATE"
 falsifies = "bootstrapping_host_in_state"
 says = "the new device takes a group without a group state"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
 name = "CLOSED_ACTS"
@@ -2167,7 +2167,7 @@ awaits = "a message that differs from an honest one only in what the variant lea
 name = "BOOTSTRAP_SECOND_UNSIGNED"
 falsifies = "announcement_agreement"
 says = "the host takes an addressed announcement unsigned"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
 
 [[keys_variant]]
 name = "CLEAR_PACKET"

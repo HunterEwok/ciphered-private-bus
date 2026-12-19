@@ -46,6 +46,9 @@ SENDER_ONLY = "sender_only"
 OTHER_GROUP = "other_group"
 HEADER_OPEN = "header_open"
 SIGNED_BY_SENDER = "signed_by_sender"
+# The keys of a bootstrapping exchange derived without the code secret, which only the tag of the
+# new device's announcement then binds (format.md, Sections 8.2 and 10.2).
+TAG_ONLY_KEYS = "tag_only_keys"
 # What a test asks of copied key evidence about the device's own key, where the keys model has a
 # variant that leaves out a check (format.md, Section 7.3): the second signature broken, the two boot
 # counts apart, the same session public key twice, the second announcement signed by another device.
@@ -228,6 +231,12 @@ class Device:
         # when a bootstrapping exchange is ready; a test turns these off to send its own.
         self.send_updates = True
         self.send_bootstrap = True
+        # As a new device, acknowledge the bootstrap packet at once; a test turns this off to send
+        # the acknowledgment itself.
+        self.send_bootstrap_ack = True
+        # Changes a test makes to the announcements of bootstrapping it signs, by message type:
+        # "changes" before the signature, "signed_changes" after it.
+        self.message_changes: dict[str, dict[str, Any]] = {}
         # The group states it hosted before the one it hosts, by number.
         self.hosted: dict[int, HostState] = {}
         # Every message of the group owner it took, as the reader of the format reads it.
@@ -456,7 +465,8 @@ class Device:
             }
         )
         secrets = sender["secret"] if variant == SENDER_ONLY else sender["secret"] + receiver["secret"]
-        keys = self.wire.direction_keys(secrets + pipe.third, context)
+        third = b"" if variant == TAG_ONLY_KEYS else pipe.third
+        keys = self.wire.direction_keys(secrets + third, context)
         return Direction(keys["key"], keys["iv"], keys["key_pointer"])
 
     def on_pipe_ready(self, pipe: Pipe) -> None:
@@ -598,16 +608,25 @@ class Device:
             "binder": self.wire.binder(secret, self.public_key, session.public_key, session.boot_count),
             "device_signature": b"",
         }
-        data = self.wire.signed(
-            "NewDeviceAnnouncement",
-            announcement,
-            self.private_key,
-            value.get("group", {}),
-            code_kind=self.code["kind"],
+        data = self.signed_message(
+            "NewDeviceAnnouncement", announcement, value.get("group", {}), code_kind=self.code["kind"]
         )
         destination = device_for(value["host"]) if "host" in value else ALL_DEVICES
         self.send(destination, data)
         self.tell("new_device_announced")
+
+    def signed_message(self, type_name: str, value: dict[str, Any], group: dict[str, Any], **signing: Any) -> bytes:
+        """A message of bootstrapping signed with its device key over `group`, with the changes a
+        test asked for that type (`message_changes`): a Group changed before the signature is the
+        one it signs over."""
+        changes = self.message_changes.get(type_name, {})
+        value = merge(value, changes.get("changes", {}))
+        if "group" in changes.get("changes", {}):
+            group = value["group"]
+        data = self.wire.signed(type_name, value, self.private_key, group, **signing)
+        if changes.get("signed_changes"):
+            data = self.wire.write(type_name, merge(self.wire.read(type_name, data), changes["signed_changes"]))
+        return data
 
     def take_bootstrap_host_announcement(self, value: dict[str, Any], from_address: bytes) -> None:
         if self.code is None or self.session is None:
@@ -645,7 +664,7 @@ class Device:
             "encapsulation": pipe.sent_encapsulation,
             "device_signature": b"",
         }
-        data = self.wire.signed("BootstrapDeviceAnnouncement", answer, self.private_key, value["group"])
+        data = self.signed_message("BootstrapDeviceAnnouncement", answer, value["group"])
         self.send(device_for(peer.device, from_address), data)
         self.complete(pipe)
 
@@ -656,7 +675,8 @@ class Device:
         line_index = value["host_line_proof"]["line_index"]
         self.host_line = {"line": value["host_line"], "proof": value["host_line_proof"]}
         ack = {"packet_kind": "bootstrap_ack", "proposed_display_name": self.proposed_name}
-        self.seal_content(pipe, self.wire.write("BootstrapAckPacketContent", ack))
+        if self.send_bootstrap_ack:
+            self.seal_content(pipe, self.wire.write("BootstrapAckPacketContent", ack))
         self.tell("bootstrapped", host_line=line_index)
         # The host and the new device then exchange addressed session announcements (Section 9.9).
         pair = self.pipe_for(pipe.peer, PAIR, pipe.group)
@@ -882,9 +902,7 @@ class Device:
             "encapsulation": pipe.sent_encapsulation,
             "device_signature": b"",
         }
-        self.send(
-            reply_to(from_address), self.wire.signed("BootstrapHostAnnouncement", answer, self.private_key, self.group)
-        )
+        self.send(reply_to(from_address), self.signed_message("BootstrapHostAnnouncement", answer, self.group))
         self.tell("new_device_answered", device=device)
 
     def take_bootstrap_device_announcement(self, data: bytes, value: dict[str, Any]) -> None:
@@ -1256,7 +1274,7 @@ class Device:
             raw = self.wire.write(type_name, merge(base, changes))
         if variant == CLEAR:
             return raw
-        if variant in {SENDER_ONLY, OTHER_GROUP, HEADER_OPEN}:
+        if variant in {SENDER_ONLY, OTHER_GROUP, HEADER_OPEN, TAG_ONLY_KEYS}:
             return self.seal_variant(pipe, raw, variant)
         return self.seal_content(pipe, raw, sequence_number)
 

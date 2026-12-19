@@ -40,6 +40,7 @@ use cpb::status::{ErrorClass, Status};
 
 pub mod core_api;
 pub mod not_built;
+pub mod session_api;
 
 /// `CPB_API_VERSION_MAJOR`.
 pub const API_VERSION_MAJOR: u32 = 0;

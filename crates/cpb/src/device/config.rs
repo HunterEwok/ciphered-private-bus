@@ -19,8 +19,10 @@ use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
 use super::group;
 use super::log::LogRecord;
+use super::messages;
 use super::names::KeyLocation;
 use super::records;
+use super::session;
 use super::store::StoreSlot;
 use crate::codec::{CipherSuite, REGISTERED_SUITES};
 use crate::crypto::{Signer, suite_crypto};
@@ -167,6 +169,11 @@ impl Config {
             own_line: largest(group::longest_own_line_record),
             host_line: largest(group::longest_host_line_record),
             certificate_number: largest(group::certificate_number_record_length),
+            session_private: largest(session_private_length),
+            session_public: largest(|suite| suite.lengths().session_key),
+            session_signature: largest(|suite| suite.lengths().device_signature),
+            signature_content: largest(session::longest_signature_content),
+            message_out: largest(messages::longest_message_sent),
         };
         Ok(MemoryPlan {
             store_slots: count(self.limits.max_queued_outputs)?,
@@ -189,6 +196,13 @@ pub fn device_candidate_length(suite: CipherSuite) -> usize {
 #[must_use]
 pub fn device_private_length(suite: CipherSuite) -> usize {
     suite_crypto(suite).map_or(0, |crypto| crypto.private_lengths().signature(Signer::Device).private_key)
+}
+
+/// Bytes of the private key of a session key pair of `suite`; 0 for a suite this build does not
+/// carry.
+#[must_use]
+pub fn session_private_length(suite: CipherSuite) -> usize {
+    suite_crypto(suite).map_or(0, |crypto| crypto.private_lengths().kem_private_key)
 }
 
 /// The areas of bytes of a core, each as long as the longest value of the configured suites.
@@ -214,6 +228,16 @@ pub struct ByteAreas {
     pub host_line: usize,
     /// The record of the host number and the hash of the last group state certificate.
     pub certificate_number: usize,
+    /// The private key of the session key pair.
+    pub session_private: usize,
+    /// The public key of the session key pair.
+    pub session_public: usize,
+    /// The signature of the own session announcement.
+    pub session_signature: usize,
+    /// The `SignatureContent` of a signature asked of the application.
+    pub signature_content: usize,
+    /// The message the core lends in parts.
+    pub message_out: usize,
 }
 
 impl ByteAreas {
@@ -233,6 +257,11 @@ impl ByteAreas {
             self.own_line,
             self.host_line,
             self.certificate_number,
+            self.session_private,
+            self.session_public,
+            self.session_signature,
+            self.signature_content,
+            self.message_out,
         ]
         .into_iter()
         .try_fold(self.record_in, usize::checked_add)

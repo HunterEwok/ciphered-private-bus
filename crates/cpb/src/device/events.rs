@@ -6,12 +6,16 @@
 
 use super::names::StopReason;
 
+/// `CPB_EVENT_SESSION_STARTED`, the value of `cpb_event_kind` of [`Event::SessionStarted`].
+pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
 /// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
 pub const EVENT_KIND_STOPPED: u32 = 11;
 
 /// What happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
+    /// `CPB_EVENT_SESSION_STARTED`: a new session began and was announced (format 7.1).
+    SessionStarted,
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -24,6 +28,7 @@ impl Event {
     #[must_use]
     pub const fn kind(self) -> u32 {
         match self {
+            Self::SessionStarted => EVENT_KIND_SESSION_STARTED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }

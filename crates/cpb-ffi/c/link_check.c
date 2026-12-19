@@ -53,6 +53,12 @@
 /* The most parts the check polls before it calls a record endless. */
 #define CHECK_MOST_PARTS 64u
 
+/* A session lifetime of the check, in seconds. */
+#define CHECK_SESSION_LIFETIME 60u
+
+/* A request number the core never gave. */
+#define CHECK_NO_SUCH_REQUEST 0xFFFFu
+
 /* A pointer to any function; void (*)(void) converts to and from every function pointer type. */
 typedef void (*generic_function)(void);
 
@@ -242,6 +248,9 @@ static void check_life_with_external_key(void)
     cpb_core_state state;
     cpb_log_record record;
     cpb_event event;
+    cpb_transmit transmit;
+    cpb_signature_request request;
+    uint64_t deadline = 0u;
     cpb_record_kind kind = CPB_RECORD_DEVICE_KEY;
     bool secret = true;
     uint8_t key[CHECK_KEY_CAPACITY];
@@ -299,6 +308,24 @@ static void check_life_with_external_key(void)
     memset(&event, 0, sizeof event);
     event.struct_size = (uint32_t)sizeof event;
     expect(cpb_core_poll_event(core, &event) == CPB_STATUS_EMPTY, "a session that goes on has no event yet");
+
+    memset(&transmit, 0, sizeof transmit);
+    transmit.struct_size = (uint32_t)sizeof transmit;
+    expect(cpb_core_poll_transmit(core, &transmit) == CPB_STATUS_EMPTY, "a device outside any group sends nothing");
+    memset(&request, 0, sizeof request);
+    request.struct_size = (uint32_t)sizeof request;
+    expect(cpb_core_poll_signature_request(core, &request) == CPB_STATUS_EMPTY,
+           "a device outside any group asks for no signature");
+    expect(cpb_core_poll_deadline(core, &deadline) == CPB_STATUS_EMPTY, "a session outside any group has no deadline");
+    expect(cpb_core_set_session_lifetime(core, 0u) == CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_set_session_lifetime refuses no time");
+    expect(cpb_core_set_session_lifetime(core, CHECK_SESSION_LIFETIME) == CPB_STATUS_OK,
+           "cpb_core_set_session_lifetime takes a lifetime");
+    expect(cpb_core_handle_timeout(core, CHECK_START_TIME) == CPB_STATUS_OK, "cpb_core_handle_timeout takes the time");
+    expect(cpb_core_cancel_signature_request(core, CHECK_NO_SUCH_REQUEST) == CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_cancel_signature_request refuses a request never given");
+    expect(cpb_core_supply_signature(core, CHECK_NO_SUCH_REQUEST, NULL, 0u) == CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_supply_signature refuses a request never given");
 
     expect(cpb_core_confirm_store(core, CHECK_NO_SUCH_STORE, CPB_STATUS_OK, 0) == CPB_STATUS_INVALID_ARGUMENT,
            "cpb_core_confirm_store refuses a store that names no record");

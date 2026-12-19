@@ -28,10 +28,13 @@ pub mod events;
 pub mod failure;
 pub mod group;
 pub mod log;
+pub mod messages;
 pub mod names;
 pub mod random;
 pub mod records;
+pub mod session;
 pub mod store;
+pub mod transmit;
 
 // The tests of the core need a cipher suite and are built only with one (each file says so);
 // `unit_no_suite` runs in every build.
@@ -45,6 +48,10 @@ mod unit_group_support;
 mod unit_no_suite;
 #[cfg(test)]
 mod unit_records;
+#[cfg(test)]
+mod unit_session;
+#[cfg(test)]
+mod unit_session_support;
 #[cfg(test)]
 mod unit_support;
 
@@ -61,7 +68,9 @@ use self::log::{KeyReference, LogQueue, LogRecord};
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
 use self::random::{NotReady, RandomSource};
 use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
+use self::session::{Announcing, OwnSession};
 use self::store::{StoreContent, StoreQueue, StoreSlot};
+use self::transmit::Lending;
 use crate::codec::{CipherSuite, Label, RefHashInput, RefHashValue, label};
 use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::status::Status;
@@ -92,6 +101,11 @@ struct Areas<'m> {
     own_line: &'m mut [u8],
     host_line: &'m mut [u8],
     certificate_number: &'m mut [u8],
+    session_private: &'m mut [u8],
+    session_public: &'m mut [u8],
+    session_signature: &'m mut [u8],
+    signature_content: &'m mut [u8],
+    message_out: &'m mut [u8],
 }
 
 impl<'m> Areas<'m> {
@@ -108,6 +122,11 @@ impl<'m> Areas<'m> {
         let (own_line, rest) = rest.split_at_mut_checked(areas.own_line)?;
         let (host_line, rest) = rest.split_at_mut_checked(areas.host_line)?;
         let (certificate_number, rest) = rest.split_at_mut_checked(areas.certificate_number)?;
+        let (session_private, rest) = rest.split_at_mut_checked(areas.session_private)?;
+        let (session_public, rest) = rest.split_at_mut_checked(areas.session_public)?;
+        let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
+        let (signature_content, rest) = rest.split_at_mut_checked(areas.signature_content)?;
+        let (message_out, rest) = rest.split_at_mut_checked(areas.message_out)?;
         rest.is_empty().then_some(Self {
             record_in,
             record_out,
@@ -119,6 +138,11 @@ impl<'m> Areas<'m> {
             own_line,
             host_line,
             certificate_number,
+            session_private,
+            session_public,
+            session_signature,
+            signature_content,
+            message_out,
         })
     }
 
@@ -127,6 +151,11 @@ impl<'m> Areas<'m> {
         self.record_out.zeroize();
         self.erase_device_key();
         self.erase_group();
+        self.session_private.zeroize();
+        self.session_public.zeroize();
+        self.session_signature.zeroize();
+        self.signature_content.zeroize();
+        self.message_out.zeroize();
     }
 
     fn erase_device_key(&mut self) {
@@ -205,14 +234,6 @@ enum Phase {
 struct DeviceKey {
     suite: CipherSuite,
     location: KeyLocation,
-    stored: bool,
-}
-
-/// A session begun with [`Core::start_session`]: its boot count and the record that holds it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SessionStart {
-    boot_count: u32,
-    store_id: u32,
     stored: bool,
 }
 
@@ -298,7 +319,10 @@ pub struct Core<'m> {
     boot_record_loaded: bool,
     group_records: GroupRecordLengths,
     group: Option<HeldGroup>,
-    session: Option<SessionStart>,
+    session: Option<OwnSession>,
+    transmit: Option<Lending>,
+    last_request_id: u32,
+    session_lifetime: Option<u32>,
     loading: Option<Loading>,
     store: StoreQueue,
     events: EventQueue,
@@ -352,6 +376,9 @@ impl<'m> Core<'m> {
             group_records: GroupRecordLengths::default(),
             group: None,
             session: None,
+            transmit: None,
+            last_request_id: 0,
+            session_lifetime: None,
             loading: None,
             store: StoreQueue::default(),
             events: EventQueue::default(),
@@ -876,9 +903,12 @@ impl<'m> Core<'m> {
         } else {
             self.make_startup_seed(boot_count)?
         };
+        // The session that was on ends here, once nothing can fail (format 7.1).
+        self.end_own_session();
+        self.transmit = None;
         self.boot_count = boot_count;
         self.group = group;
-        self.session = Some(SessionStart { boot_count, store_id, stored: false });
+        self.session = Some(OwnSession::new(boot_count, store_id, self.time));
         self.phase = Phase::Started;
         self.step(SECTION_START, here!());
         Ok(())
@@ -895,7 +925,8 @@ impl<'m> Core<'m> {
         }
         self.state_version = state_version;
         self.phase = Phase::Stopped(reason);
-        self.session = None;
+        self.end_own_session();
+        self.transmit = None;
         Ok(())
     }
 
@@ -1038,6 +1069,7 @@ impl<'m> Core<'m> {
                 self.random.seed_stored(seed_number);
                 if let Some(session) = self.session.as_mut().filter(|session| session.store_id == store_id) {
                     session.stored = true;
+                    session.announcing = Announcing::KeysNeeded;
                 }
             }
             (StoreContent::BootCountAndSeed { seed_number, .. }, false) => {
@@ -1055,6 +1087,7 @@ impl<'m> Core<'m> {
             let record = LogRecord::of_failure(&failure, LogLevel::Warning, self.time, self.effective_diagnostics());
             self.log.push(self.log_table, record);
         }
+        self.advance_and_log();
         Ok(())
     }
 
@@ -1066,6 +1099,7 @@ impl<'m> Core<'m> {
     pub fn poll_event(&mut self) -> Result<Option<(Event, u64)>, Status> {
         let result = self.check_not_wiped();
         self.finish(result)?;
+        self.advance_and_log();
         Ok(self.events.pop(self.event_table))
     }
 
@@ -1158,6 +1192,9 @@ impl<'m> Core<'m> {
         self.group_records = GroupRecordLengths::default();
         self.group = None;
         self.session = None;
+        self.transmit = None;
+        self.last_request_id = 0;
+        self.session_lifetime = None;
         self.loading = None;
         self.store = StoreQueue::default();
         self.events = EventQueue::default();

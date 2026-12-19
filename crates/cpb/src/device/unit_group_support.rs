@@ -50,16 +50,25 @@ impl Sink for Bytes {
     }
 }
 
-/// A key pair of the group owner, from the first candidate that is a key.
-fn owner_key_pair(crypto: &dyn SuiteCrypto) -> (Vec<u8>, Vec<u8>) {
-    let lengths = crypto.private_lengths().signature(Signer::Owner);
+/// A key pair of `signer`, from the first candidate that is a key: (private, public).
+pub(super) fn key_pair(crypto: &dyn SuiteCrypto, signer: Signer) -> (Vec<u8>, Vec<u8>) {
+    let lengths = crypto.private_lengths().signature(signer);
     let mut private = vec![0; lengths.private_key];
-    let mut public = vec![0; crypto.suite().lengths().owner_key];
+    let public_length = match signer {
+        Signer::Owner => crypto.suite().lengths().owner_key,
+        Signer::Device => crypto.suite().lengths().device_key,
+    };
+    let mut public = vec![0; public_length];
     let made = (1..=u8::MAX).any(|byte| {
-        crypto.signature_key_pair(Signer::Owner, &vec![byte; lengths.candidate], &mut private, &mut public).is_ok()
+        crypto.signature_key_pair(signer, &vec![byte; lengths.candidate], &mut private, &mut public).is_ok()
     });
     assert!(made, "no candidate is a key");
     (private, public)
+}
+
+/// A key pair of the group owner.
+fn owner_key_pair(crypto: &dyn SuiteCrypto) -> (Vec<u8>, Vec<u8>) {
+    key_pair(crypto, Signer::Owner)
 }
 
 /// One line of the test group.

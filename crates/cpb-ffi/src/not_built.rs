@@ -18,13 +18,6 @@ pub extern "C" fn cpb_core_bind_group(_core: *mut c_void, _group: *const c_void)
     Status::NotBuilt.value()
 }
 
-/// `cpb_core_set_session_lifetime`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_set_session_lifetime(_core: *mut c_void, _seconds: u32) -> u32 {
-    Status::NotBuilt.value()
-}
-
 /// `cpb_core_receive`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
@@ -37,53 +30,6 @@ pub extern "C" fn cpb_core_receive(
     _bytes: *const u8,
     _length: usize,
 ) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_handle_timeout`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_handle_timeout(_core: *mut c_void, _now: u64) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_poll_deadline`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_poll_deadline(_core: *const c_void, _deadline: *mut u64) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_poll_transmit`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_poll_transmit(_core: *mut c_void, _transmit: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_poll_signature_request`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_poll_signature_request(_core: *mut c_void, _request: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_supply_signature`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_supply_signature(
-    _core: *mut c_void,
-    _request_id: u32,
-    _signature: *const u8,
-    _length: usize,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_cancel_signature_request`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_cancel_signature_request(_core: *mut c_void, _request_id: u32) -> u32 {
     Status::NotBuilt.value()
 }
 

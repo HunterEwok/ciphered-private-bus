@@ -417,7 +417,7 @@ pub struct EventFields {
 }
 
 /// Where a failure at the boundary is found, for its log record.
-const fn boundary(status: Status, location: &'static CStr) -> Failure {
+pub(crate) const fn boundary(status: Status, location: &'static CStr) -> Failure {
     Failure::new(status, SECTION_STRUCTURE_SIZES, location)
 }
 
@@ -439,7 +439,7 @@ macro_rules! here {
 ///
 /// `bytes` is null or points to `length` bytes that stay valid and unchanged during the call.
 #[allow(unsafe_code, reason = "makes a slice of the bytes the caller passes")]
-unsafe fn given_bytes<'a>(bytes: *const u8, length: usize) -> Result<&'a [u8], Status> {
+pub(crate) unsafe fn given_bytes<'a>(bytes: *const u8, length: usize) -> Result<&'a [u8], Status> {
     if bytes.is_null() {
         return if length == 0 { Ok(&[]) } else { Err(Status::InvalidArgument) };
     }
@@ -455,7 +455,7 @@ unsafe fn given_bytes<'a>(bytes: *const u8, length: usize) -> Result<&'a [u8], S
 /// `target` is null, or points to a structure of the header whose first field `struct_size` is
 /// set and which has at least `struct_size` bytes.
 #[allow(unsafe_code, reason = "reads the first field of a structure the caller passes")]
-unsafe fn struct_size_of<T>(target: *mut T) -> Result<u32, Status> {
+pub(crate) unsafe fn struct_size_of<T>(target: *mut T) -> Result<u32, Status> {
     if target.is_null() || !target.is_aligned() {
         return Err(Status::InvalidArgument);
     }
@@ -659,7 +659,10 @@ unsafe fn live_object(handle: *const CoreHandle) -> Result<*mut CoreObject, Stat
 ///
 /// As [`live_object`]; no other call uses the core meanwhile (`api.md` 2.4).
 #[allow(unsafe_code, reason = "borrows the core behind a handle for one call")]
-unsafe fn with_core(handle: *mut CoreHandle, work: impl FnOnce(&mut Core<'static>) -> Result<(), Status>) -> u32 {
+pub(crate) unsafe fn with_core(
+    handle: *mut CoreHandle,
+    work: impl FnOnce(&mut Core<'static>) -> Result<(), Status>,
+) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     match unsafe { live_object(handle) } {
         // SAFETY: a live object holds a core, and no other reference to it exists during the call.
@@ -674,7 +677,10 @@ unsafe fn with_core(handle: *mut CoreHandle, work: impl FnOnce(&mut Core<'static
 ///
 /// As [`with_core`].
 #[allow(unsafe_code, reason = "borrows the core behind a handle for one call")]
-unsafe fn with_core_read(handle: *const CoreHandle, work: impl FnOnce(&Core<'static>) -> Result<(), Status>) -> u32 {
+pub(crate) unsafe fn with_core_read(
+    handle: *const CoreHandle,
+    work: impl FnOnce(&Core<'static>) -> Result<(), Status>,
+) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     match unsafe { live_object(handle) } {
         // SAFETY: a live object holds a core, and nothing changes it during the call.
@@ -909,6 +915,7 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
 fn event_fields(event: Event, state_version: u64, struct_size: u32) -> EventFields {
     let mut detail = EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } };
     match event {
+        Event::SessionStarted => {}
         Event::Stopped { reason } => detail.stopped = EventStopped { reason: reason.value() },
     }
     EventFields { struct_size, kind: event.kind(), state_version, detail }

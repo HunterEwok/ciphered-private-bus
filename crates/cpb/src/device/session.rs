@@ -1,0 +1,514 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The device's own session (format 7.1, 7.5; `api.md` 5.4): its key pair, its announcement and
+//! the signature of the announcement, made in the library or asked of the application, and the
+//! lifetime of the session (`api.md` 4.2).
+//!
+//! A session begins with [`Core::start_session`], which queues the record of its boot count. Once
+//! the application confirms that record (`api.md` 5.2), a group member or host makes the session
+//! key pair from the generator of the core, signs its `SessionAnnouncement` over the Group of the
+//! epoch it holds (format 3.4) and queues it: a group member inside an `AnnouncementWithLine`, the
+//! host alone (format 7.5). The session ends when its lifetime has passed, at the next
+//! [`Core::start_session`], and when the core stops; its private key is erased then (format 7.1).
+
+use core::ffi::CStr;
+
+use zeroize::{Zeroize, Zeroizing};
+
+use super::events::Event;
+use super::failure::{Failure, SECTION_RANDOMNESS, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
+use super::group;
+use super::log::LogRecord;
+use super::names::{KeyLocation, LogLevel};
+use super::{Core, Phase};
+use crate::codec::{
+    CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
+};
+use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
+use crate::status::Status;
+
+/// The most bytes the core draws from its generator at once: the input of a session key pair or
+/// the random input of one signature, in every suite (a test checks each).
+pub const MAX_DRAWN_BYTES: usize = 64;
+
+/// Milliseconds in a second: the session lifetime is in seconds (format 6.1), the time of the
+/// application in milliseconds (`api.md` 4.2).
+pub const MILLISECONDS_PER_SECOND: u64 = 1000;
+
+/// The value of `cpb_signing_key` for the device key (`api.md` 5.4).
+pub const SIGNING_KEY_DEVICE: u32 = 0;
+
+/// The purpose of the signature of a session announcement, in the words of `api.md` 5.4.
+pub const PURPOSE_SESSION_ANNOUNCEMENT: &CStr = c"announce a new session of this device";
+
+/// Bytes of `cipher_suite` and of `epoch` in `SignatureContent` (format 3.4).
+const NUMBER_FIELD: usize = 2;
+
+/// Where the announcement of the own session stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Announcing {
+    /// The record of the boot count is not confirmed yet: nothing is announced before it (`api.md`
+    /// 5.2).
+    WaitsForRecord,
+    /// The record is confirmed: the key pair and the announcement are to be made.
+    KeysNeeded,
+    /// The key pair is made; the signature of the device key, held outside the library, is to be
+    /// asked of the application.
+    SignatureNeeded,
+    /// The signature is asked with this request.
+    SignatureRequested(u32),
+    /// The announcement is signed; `queued` while it waits to be polled.
+    Made {
+        /// Not yet given by [`Core::poll_transmit`].
+        queued: bool,
+    },
+    /// Nothing is announced in this session: the core holds no group, or the application cancelled
+    /// the signature, until the next [`Core::start_session`] (`api.md` 5.4).
+    Unannounced,
+}
+
+/// A session begun with [`Core::start_session`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OwnSession {
+    /// The boot count of the session.
+    pub(super) boot_count: u32,
+    /// The record that holds the boot count.
+    pub(super) store_id: u32,
+    /// Whether that record is confirmed.
+    pub(super) stored: bool,
+    /// The time at which the session began, in milliseconds of the application's clock.
+    pub(super) began: u64,
+    /// Where its announcement stands.
+    pub(super) announcing: Announcing,
+}
+
+impl OwnSession {
+    /// A session begun at `began` whose boot count is queued as `store_id`.
+    pub(super) const fn new(boot_count: u32, store_id: u32, began: u64) -> Self {
+        Self { boot_count, store_id, stored: false, began, announcing: Announcing::WaitsForRecord }
+    }
+}
+
+/// A signature the core asks of the application, for a device key held outside the library
+/// (`cpb_signature_request`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignatureRequest<'a> {
+    /// The number to give the signature back with.
+    pub request_id: u32,
+    /// The suite whose device signature algorithm to use.
+    pub cipher_suite: CipherSuite,
+    /// Which key signs: [`SIGNING_KEY_DEVICE`].
+    pub signing_key: u32,
+    /// The public key that signs.
+    pub public_key: &'a [u8],
+    /// The message the signature is for.
+    pub message_kind: MessageKind,
+    /// The same in short English text.
+    pub purpose: &'static CStr,
+    /// The whole `SignatureContent` to sign (format 3.4).
+    pub signed_content: &'a [u8],
+}
+
+/// Bytes of the longest `SignatureContent` the core signs with the device key in `suite`: that of
+/// an addressed session announcement (format 3.4, 7.2).
+#[must_use]
+pub fn longest_signature_content(suite: CipherSuite) -> usize {
+    let lengths = suite.lengths();
+    [NUMBER_FIELD, lengths.owner_key, NUMBER_FIELD, lengths.hash, super::messages::addressed_announcement_length(suite)]
+        .into_iter()
+        .fold(0, usize::saturating_add)
+}
+
+/// The Group of the record of the group the core holds.
+pub(super) fn held_group<'a>(
+    area: &'a [u8],
+    length: Option<usize>,
+    config: &super::config::Config,
+) -> Result<Group<'a>, Failure> {
+    let internal = || Failure::new(Status::Internal, SECTION_SESSION, here!());
+    let bytes = length.and_then(|length| area.get(..length)).ok_or_else(internal)?;
+    group::decode_group(bytes, config).map(|(_, group)| group).map_err(|_| internal())
+}
+
+/// Writes `SignatureContent` (format 3.4) of `group` and the `to_be_signed` that `write` writes
+/// into the start of `out`; returns its length.
+pub(super) fn write_signature_content(
+    suite: CipherSuite,
+    group: &Group<'_>,
+    write: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
+    out: &mut [u8],
+) -> Result<usize, Failure> {
+    let internal = |_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!());
+    let place = crate::codec::Place::new("SignatureContent", "to_be_signed", "3.4");
+    let mut writer = SliceWriter::new(out);
+    writer.put(&suite.value().to_be_bytes(), place).map_err(internal)?;
+    writer.put(group.owner_key, place).map_err(internal)?;
+    writer.put(&group.epoch.to_be_bytes(), place).map_err(internal)?;
+    writer.put(group.next_owner_key_hash, place).map_err(internal)?;
+    write(&mut writer).map_err(internal)?;
+    Ok(writer.written())
+}
+
+/// Signs `content` with the device key `private` held in the library into `signature`, with random
+/// input of the generator `random`.
+pub(super) fn sign_in_library(
+    crypto: &dyn SuiteCrypto,
+    private: &[u8],
+    content: &[u8],
+    random: &mut super::random::RandomSource,
+    signature: &mut [u8],
+) -> Result<(), Failure> {
+    let lengths = crypto.private_lengths().signature(Signer::Device);
+    let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
+    let randomness = drawn
+        .get_mut(..lengths.randomness)
+        .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
+    random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+    crypto
+        .sign(Signer::Device, private, &[content], randomness, signature)
+        .map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
+}
+
+impl Core<'_> {
+    /// The provider of the suite of the group the core holds.
+    pub(super) fn group_crypto(&self) -> Result<(CipherSuite, &'static dyn SuiteCrypto), Failure> {
+        let suite = self
+            .group
+            .map(|group| group.suite)
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
+        let crypto = suite_crypto(suite).ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
+        Ok((suite, crypto))
+    }
+
+    /// Erases the session key pair and the announcement of the own session, and forgets the
+    /// session (format 7.1: the device erases its session private key when the session ends).
+    pub(super) fn end_own_session(&mut self) {
+        self.areas.session_private.zeroize();
+        self.areas.session_public.zeroize();
+        self.areas.session_signature.zeroize();
+        self.areas.signature_content.zeroize();
+        self.session = None;
+    }
+
+    /// Makes the key pair and the announcement of the own session once its record is confirmed,
+    /// when the table of events has room for `CPB_EVENT_SESSION_STARTED`. Without a group nothing
+    /// is announced.
+    pub(super) fn advance_own_session(&mut self) -> Result<(), Failure> {
+        let Some(session) = self.session.filter(|session| session.announcing == Announcing::KeysNeeded) else {
+            return Ok(());
+        };
+        if self.group.is_none() || !matches!(self.phase, Phase::Started) {
+            self.set_announcing(Announcing::Unannounced);
+            return Ok(());
+        }
+        if !self.events.has_room(self.event_table) {
+            return Ok(());
+        }
+        let key = self.device_key.ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
+        self.make_session_key_pair()?;
+        let content_length = self.write_own_announcement_content(session.boot_count)?;
+        match key.location {
+            KeyLocation::InLibrary => {
+                let (suite, crypto) = self.group_crypto()?;
+                let lengths = crypto.private_lengths().signature(Signer::Device);
+                let internal = || Failure::new(Status::Internal, SECTION_SIGNATURES, here!());
+                let areas = &mut self.areas;
+                let private = areas.device_private.get(..lengths.private_key).ok_or_else(internal)?;
+                let content = areas.signature_content.get(..content_length).ok_or_else(internal)?;
+                let signature =
+                    areas.session_signature.get_mut(..suite.lengths().device_signature).ok_or_else(internal)?;
+                sign_in_library(crypto, private, content, &mut self.random, signature)?;
+                self.areas.signature_content.zeroize();
+                self.announcement_made()
+            }
+            KeyLocation::External => {
+                self.set_announcing(Announcing::SignatureNeeded);
+                Ok(())
+            }
+        }
+    }
+
+    /// Sets where the announcement of the own session stands.
+    fn set_announcing(&mut self, announcing: Announcing) {
+        if let Some(session) = self.session.as_mut() {
+            session.announcing = announcing;
+        }
+    }
+
+    /// Makes the session key pair from `kem_seed` bytes of the generator (format 7.1, RFC 9180
+    /// `DeriveKeyPair`).
+    fn make_session_key_pair(&mut self) -> Result<(), Failure> {
+        let (suite, crypto) = self.group_crypto()?;
+        let private_lengths = crypto.private_lengths();
+        let internal = || Failure::new(Status::Internal, SECTION_SESSION, here!());
+        let mut seed = Zeroizing::new([0; MAX_DRAWN_BYTES]);
+        let seed = seed.get_mut(..private_lengths.kem_seed).ok_or_else(internal)?;
+        self.random.fill(seed).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        let private = self.areas.session_private.get_mut(..private_lengths.kem_private_key).ok_or_else(internal)?;
+        let public = self.areas.session_public.get_mut(..suite.lengths().session_key).ok_or_else(internal)?;
+        if crypto.kem_derive_key_pair(seed, private, public).is_err() {
+            self.areas.session_private.zeroize();
+            self.areas.session_public.zeroize();
+            return Err(internal());
+        }
+        Ok(())
+    }
+
+    /// Writes the `SignatureContent` of the own `SessionAnnouncement` (format 3.4, 7.1) into the
+    /// area of content to sign; returns its length.
+    fn write_own_announcement_content(&mut self, boot_count: u32) -> Result<usize, Failure> {
+        let (suite, _) = self.group_crypto()?;
+        let device = self.device_reference().ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
+        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
+        let session_key = self
+            .areas
+            .session_public
+            .get(..suite.lengths().session_key)
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
+        let announcement = SessionAnnouncement {
+            minor_version: OWN_MINOR_VERSION,
+            epoch: group.epoch,
+            device: device.as_bytes(),
+            session_key,
+            boot_count,
+            tail: &[],
+            device_signature: &[],
+        };
+        write_signature_content(
+            suite,
+            &group,
+            &|sink| announcement.write_to_be_signed(suite, sink),
+            self.areas.signature_content,
+        )
+    }
+
+    /// The announcement is signed: it is queued, and `CPB_EVENT_SESSION_STARTED` reported.
+    fn announcement_made(&mut self) -> Result<(), Failure> {
+        self.set_announcing(Announcing::Made { queued: true });
+        self.report(Event::SessionStarted)?;
+        self.step(SECTION_SESSION, here!());
+        Ok(())
+    }
+
+    /// Queues `event` with the next `state_version`.
+    pub(super) fn report(&mut self, event: Event) -> Result<(), Failure> {
+        let state_version = self.state_version.saturating_add(1);
+        if !self.events.push(self.event_table, event, state_version) {
+            return Err(Failure::new(Status::Capacity, super::failure::SECTION_LIMITS, here!()));
+        }
+        self.state_version = state_version;
+        Ok(())
+    }
+
+    /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
+    /// call that gave the core the chance still did what it was asked.
+    pub(super) fn advance_and_log(&mut self) {
+        if let Err(failure) = self.advance_own_session() {
+            let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
+            self.log.push(self.log_table, record);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Signature requests (`api.md` 5.4).
+
+    /// The next content to sign with a device key held outside the library
+    /// (`cpb_core_poll_signature_request`), or `None`. One request is open at a time; its bytes
+    /// stay valid until the next call into the core.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`]; `CPB_STATUS_INTERNAL` for a defect.
+    pub fn poll_signature_request(&mut self) -> Result<Option<SignatureRequest<'_>>, Status> {
+        let result =
+            self.check_not_wiped().map(|()| self.advance_and_log()).and_then(|()| self.next_signature_request());
+        let Some((request_id, content_length)) = self.finish(result)? else {
+            return Ok(None);
+        };
+        let suite = self.group.map(|group| group.suite).ok_or(Status::Internal)?;
+        let public_key = self.device_public_key().ok_or(Status::Internal)?;
+        let signed_content = self.areas.signature_content.get(..content_length).ok_or(Status::Internal)?;
+        Ok(Some(SignatureRequest {
+            request_id,
+            cipher_suite: suite,
+            signing_key: SIGNING_KEY_DEVICE,
+            public_key,
+            message_kind: MessageKind::SessionAnnouncement,
+            purpose: PURPOSE_SESSION_ANNOUNCEMENT,
+            signed_content,
+        }))
+    }
+
+    /// Opens the next signature request: writes its content and gives its number and length.
+    fn next_signature_request(&mut self) -> Result<Option<(u32, usize)>, Failure> {
+        let Some(session) = self.session.filter(|session| session.announcing == Announcing::SignatureNeeded) else {
+            return Ok(None);
+        };
+        let content_length = self.write_own_announcement_content(session.boot_count)?;
+        self.last_request_id = self.last_request_id.wrapping_add(1);
+        let request_id = self.last_request_id;
+        self.set_announcing(Announcing::SignatureRequested(request_id));
+        self.step(SECTION_SIGNATURES, here!());
+        Ok(Some((request_id, content_length)))
+    }
+
+    /// Takes the signature for request `request_id` (`cpb_core_supply_signature`): the message that
+    /// waited for it is queued.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` for a request that is not open, or a signature that is not Nsd
+    /// bytes or does not verify with the device key over the content asked (`CPB_CHECK_SIGNATURE`);
+    /// the request stays open. `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    pub fn supply_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Status> {
+        let result = self.take_signature(request_id, signature);
+        self.finish(result)
+    }
+
+    fn take_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Failure> {
+        self.check_not_wiped()?;
+        let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, location);
+        let Some(session) =
+            self.session.filter(|session| session.announcing == Announcing::SignatureRequested(request_id))
+        else {
+            return Err(invalid(here!()));
+        };
+        let (suite, crypto) = self.group_crypto()?;
+        if signature.len() != suite.lengths().device_signature {
+            return Err(invalid(here!()));
+        }
+        // The content is written again from what the core holds: the request lent it, and the
+        // application might have written into the bytes it was lent.
+        let content_length = self.write_own_announcement_content(session.boot_count)?;
+        let public =
+            self.device_public_key().ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
+        let content = self
+            .areas
+            .signature_content
+            .get(..content_length)
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
+        if crypto.verify(Signer::Device, public, &[content], signature).is_err() {
+            return Err(invalid(here!()).with_rule(super::names::Rule::Signature));
+        }
+        self.areas
+            .session_signature
+            .get_mut(..signature.len())
+            .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?
+            .copy_from_slice(signature);
+        self.areas.signature_content.zeroize();
+        self.announcement_made()
+    }
+
+    /// Takes the word of the application that the signature for `request_id` will not come
+    /// (`cpb_core_cancel_signature_request`): the announcement that waited for it is dropped, and a
+    /// log record with `CPB_STATUS_SIGNATURE_CANCELLED` is queued. The session stays unannounced
+    /// until [`Core::start_session`].
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` for a request that is not open; `CPB_STATUS_WRONG_STATE` after
+    /// [`Core::wipe`].
+    pub fn cancel_signature_request(&mut self, request_id: u32) -> Result<(), Status> {
+        let result = self.drop_signature_request(request_id);
+        self.finish(result)
+    }
+
+    fn drop_signature_request(&mut self, request_id: u32) -> Result<(), Failure> {
+        self.check_not_wiped()?;
+        if !self.session.is_some_and(|session| session.announcing == Announcing::SignatureRequested(request_id)) {
+            return Err(Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, here!()));
+        }
+        self.set_announcing(Announcing::Unannounced);
+        self.areas.signature_content.zeroize();
+        let failure = Failure::new(Status::SignatureCancelled, SECTION_SIGNATURES, here!());
+        let record = LogRecord::of_failure(&failure, LogLevel::Warning, self.time, self.effective_diagnostics());
+        self.log.push(self.log_table, record);
+        Ok(())
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The lifetime of the session (format 7.1, `api.md` 4.2).
+
+    /// Shortens the session lifetime below `max_session_lifetime` of the group state
+    /// (`cpb_core_set_session_lifetime`); the lower of the two holds, from now on.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_ARGUMENT` for 0 seconds, below `min_session_lifetime` (format 2.4);
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    pub fn set_session_lifetime(&mut self, seconds: u32) -> Result<(), Status> {
+        let result = self.check_not_wiped().and_then(|()| {
+            if seconds < crate::codec::MIN_SESSION_LIFETIME {
+                return Err(Failure::new(Status::InvalidArgument, SECTION_SESSION, here!()));
+            }
+            Ok(())
+        });
+        self.finish(result)?;
+        self.session_lifetime = Some(seconds);
+        self.step(SECTION_SESSION, here!());
+        Ok(())
+    }
+
+    /// The time at which the own session ends, if a session of a group is on.
+    fn session_deadline(&self) -> Option<u64> {
+        let session = self.session?;
+        let group = self.group?;
+        let seconds =
+            self.session_lifetime.map_or(group.max_session_lifetime, |own| own.min(group.max_session_lifetime));
+        Some(session.began.saturating_add(u64::from(seconds).saturating_mul(MILLISECONDS_PER_SECOND)))
+    }
+
+    /// The time at which the application calls [`Core::handle_timeout`] (`cpb_core_poll_deadline`),
+    /// or `None`.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    pub fn poll_deadline(&self) -> Result<Option<u64>, Status> {
+        if self.is_wiped() {
+            return Err(Status::WrongState);
+        }
+        Ok(self.session_deadline())
+    }
+
+    /// Takes the time when a deadline has come (`cpb_core_handle_timeout`): at the end of the
+    /// session lifetime the core ends its session and begins a new one (format 7.1; C.3,
+    /// `session_lifetime_end`).
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`], and the errors of [`Core::start_session`]
+    /// when the new session cannot begin; the old one has ended then.
+    pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
+        let result = self.check_not_wiped().and_then(|()| {
+            self.time = now;
+            match self.session_deadline() {
+                Some(deadline) if deadline <= now => {
+                    self.step(SECTION_TIME, here!());
+                    self.end_own_session();
+                    self.begin_session()
+                }
+                _ => Ok(()),
+            }
+        });
+        self.finish(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codec::REGISTERED_SUITES;
+
+    #[test]
+    fn what_the_core_draws_at_once_fits_its_buffer_in_every_suite() {
+        for suite in REGISTERED_SUITES {
+            let Some(crypto) = suite_crypto(suite) else { continue };
+            let lengths = crypto.private_lengths();
+            assert!(lengths.kem_seed <= MAX_DRAWN_BYTES);
+            assert!(lengths.kem_encapsulation_randomness <= MAX_DRAWN_BYTES);
+            assert!(lengths.signature(Signer::Device).randomness <= MAX_DRAWN_BYTES);
+        }
+    }
+}

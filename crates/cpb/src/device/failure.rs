@@ -37,6 +37,14 @@ pub const SECTION_PARTS: &CStr = c"api 2.6";
 pub const SECTION_START: &CStr = c"api 3.1";
 /// `api.md` 3.4: the end of a core.
 pub const SECTION_END: &CStr = c"api 3.4";
+/// `api.md` 4.2: time.
+pub const SECTION_TIME: &CStr = c"api 4.2";
+/// `api.md` 5.1: messages to send.
+pub const SECTION_TRANSMIT: &CStr = c"api 5.1";
+/// `api.md` 5.4: signature requests.
+pub const SECTION_SIGNATURES: &CStr = c"api 5.4";
+/// Format 7.1: the session announcement and the session.
+pub const SECTION_SESSION: &CStr = c"format 7.1";
 /// `api.md` 5.2: records and their confirmation.
 pub const SECTION_RECORDS: &CStr = c"api 5.2";
 /// `api.md` 9.3: debug and release.

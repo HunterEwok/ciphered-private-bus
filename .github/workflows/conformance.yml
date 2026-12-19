@@ -114,6 +114,11 @@ jobs:
         run: python3 ../tools/make_ffi.py --check
       - name: Build the stub library
         run: sh ../tools/build_stub.sh "$CPB_LIBRARY_DIR"
+      - name: Install the libraries of the captured devices, each pinned by hash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/crypto"
+          "$RUNNER_TEMP/crypto/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r ../tools/requirements.txt
       - name: Formatting
         run: cargo fmt --all --check
       - name: Clippy
@@ -123,6 +128,8 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --no-deps --locked
       - name: Build every test; run those that any library of the header passes
+        env:
+          CPB_PYTHON: ${{ runner.temp }}/crypto/bin/python
         run: cargo test --workspace --locked
 
   change-scope:

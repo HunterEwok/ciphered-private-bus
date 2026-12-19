@@ -1,0 +1,407 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! What a device does with packets and announcements that a device whose keys the attacker holds
+//! makes under its own keys, where no honest device would send them (goals, Outside the Bus): the
+//! captured device of `cpb_conformance::captured` joins a group as any device does and then seals
+//! to the device under test a packet of a kind its key does not carry, an announcement with a
+//! session public key or an encapsulation that the KEM rejects, or an announcement of the device's own key
+//! under the largest boot count.
+//!
+//! Requirement: T-053
+//! Requirement: T-064
+//! Requirement: T-065
+//! Requirement: T-068
+//! Requirement: T-070
+//! Requirement: T-074
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::captured::{
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, PAIR, bootstrap_captured, bootstrap_with_captured_code,
+    bytes_change, bytes_of, captured_host_group, captured_host_with_members, device_with_held_key, join, sealed,
+};
+use cpb_conformance::group::{
+    admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
+    hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
+};
+use cpb_conformance::json::{self, Value};
+use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards};
+use cpb_conformance::{Claim, Failure, SUITES, Strength, fail_if_any, record, supports};
+use cpb_simulator::results::Outcome;
+use cpb_simulator::{DeviceConfig, Participant, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x0043_4150_5455_5245;
+
+/// The packet contents a bootstrapped device discards under any key (format C.3, T-053).
+const NOT_FOR_A_BOOTSTRAPPED_DEVICE: [&str; 8] = [
+    "SetupPacketContent",
+    "DataPacketContent",
+    "CertificatePacketContent",
+    "UpdateUnavailablePacketContent",
+    "StateRequestPacketContent",
+    "EvidencePacketContent",
+    "BootstrapPacketContent",
+    "BootstrapAckPacketContent",
+];
+/// The packet contents a group member discards under the pair key of its host (T-064, T-065).
+const NOT_FOR_A_MEMBER: [&str; 3] =
+    ["BootstrapPacketContent", "BootstrapAckPacketContent", "StateRequestPacketContent"];
+/// The packet contents that go only from the host, which the host discards (T-068, T-074).
+const ONLY_FROM_THE_HOST: [&str; 5] = [
+    "CertificatePacketContent",
+    "GroupStateUpdatePacketContent",
+    "UpdateUnavailablePacketContent",
+    "EvidencePacketContent",
+    "BootstrapPacketContent",
+];
+
+/// The suites the library supports, or a failure if it supports none.
+fn supported_suites(test: &str, failed: &mut Vec<String>) -> Vec<cpb_cipher_suite> {
+    let suites: Vec<cpb_cipher_suite> = SUITES.iter().copied().filter(|suite| supports(*suite).0).collect();
+    if suites.is_empty() {
+        failed.push(format!("{test}: the library supports no cipher suite (format 4.11)"));
+    }
+    suites
+}
+
+/// Seals each content of `type_names` under the key of `exchange` from `sender` to the device and
+/// checks that the device discards it and changes nothing.
+#[expect(clippy::too_many_arguments, reason = "one check of a row: who sends what to whom, under which key")]
+fn each_discarded(
+    world: &mut World,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    device: usize,
+    exchange: &str,
+    type_names: &[&str],
+    claim: Claim<'_>,
+    failed: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let reference = world.key_reference_of(device)?;
+    for type_name in type_names {
+        let packet = sealed(world, captured, sender, &reference, Content::sample(type_name, exchange))?;
+        if !discards(world, claim, device, &sender.address, packet)? {
+            failed.push(format!(
+                "{}: {type_name} under the {exchange} key was not discarded",
+                claim.requirements.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A bootstrapped device takes from its host nothing but the group state update packet that names
+/// it: every other packet, under the key of the bootstrapping exchange or of the pair exchange
+/// that follows it, it discards (format C.3, 9.4, 9.9).
+/// Requirement: F-024
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn bootstrapped_device_discards_every_packet_but_its_group_state_update() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (_, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "bootstrapped device", suite)?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"bootstrapped device")?;
+        let expected = "a bootstrapped device discards setup, data, certificate, update unavailable, state request, \
+                        evidence, bootstrap and bootstrap acknowledgement packets of its host under either key: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["T-053", "F-024"], "format C.3, 9.4, 9.9", expected);
+        for exchange in [BOOTSTRAPPING, PAIR] {
+            each_discarded(
+                &mut world,
+                &captured,
+                &host,
+                device,
+                exchange,
+                &NOT_FOR_A_BOOTSTRAPPED_DEVICE,
+                claim,
+                &mut failed,
+            )?;
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member discards a bootstrap packet, a bootstrap acknowledgement and a state request
+/// under the pair key of its host, with a group state certificate and without one (format C.3,
+/// 9.4).
+/// Requirement: F-024
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_discards_bootstrap_and_state_request_packets_of_its_host() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
+        let member = group.members.first().ok_or("the group has no member")?.device;
+        let expected = "a group member discards a bootstrap packet, a bootstrap acknowledgement and a state request \
+                        of its host: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["T-064", "T-065", "F-024"], "format C.3, 9.4", expected);
+        each_discarded(&mut world, &captured, &host, member, PAIR, &NOT_FOR_A_MEMBER, claim, &mut failed)?;
+        captured.command(
+            &mut world,
+            &host,
+            "set",
+            [("name", Value::Text("send_certificates".to_owned())), ("value", Value::Bool(false))],
+        )?;
+        let call = world.start_session(member)?;
+        step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
+        settle_network(&mut world, TEST)?;
+        let state = state_of(&mut world, member)?;
+        step(
+            &world,
+            TEST,
+            "format 9.5, 9.6; api.md 5.3",
+            "a group member in a new session whose host sends no group state certificate shows CPB_ROLE_MEMBER, not ready",
+            &format!("role {:?}, ready {}", state.role, state.ready),
+            state.role == cpb_role::CPB_ROLE_MEMBER && !state.ready,
+        )?;
+        each_discarded(&mut world, &captured, &host, member, PAIR, &NOT_FOR_A_MEMBER, claim, &mut failed)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host discards the packets that go only from the host to a group member, with a group state
+/// certificate and without one; without one it also discards a state request, since it holds no
+/// group state certificate to answer with (format C.3, 9.4, 6.7).
+/// Requirement: F-024
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_discards_packets_that_only_a_host_sends() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let member = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let expected = "the host discards certificate, group state update, update unavailable, evidence and bootstrap \
+                        packets of a group member: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["T-068", "T-074", "F-024"], "format C.3, 9.4", expected);
+        each_discarded(
+            &mut world,
+            &captured,
+            &member,
+            group.host.device,
+            PAIR,
+            &ONLY_FROM_THE_HOST,
+            claim,
+            &mut failed,
+        )?;
+
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_hosted_members = TOO_FEW_HOSTED_MEMBERS;
+        let mut group = hosted_group_with(&mut world, TEST, config)?;
+        let member = bootstrap_captured(&mut world, TEST, &captured, &group, "captured member")?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        let mark = world.mark();
+        approve_held_devices(&mut world, TEST, &mut group)?;
+        let host = Participant::Device(group.host.device);
+        step(
+            &world,
+            TEST,
+            "api.md 7.1, A.2",
+            "a host whose limits cannot hold the group it is named to host reports CPB_EVENT_HOST_NEEDS_MEMORY",
+            &event_kinds(&world, host, mark),
+            reported(&world, host, mark, cpb_event_kind::CPB_EVENT_HOST_NEEDS_MEMORY),
+        )?;
+        let claim = discard_claim(TEST, &["T-068", "T-074", "F-024"], "format C.3, 9.4", expected);
+        each_discarded(
+            &mut world,
+            &captured,
+            &member,
+            group.host.device,
+            PAIR,
+            &ONLY_FROM_THE_HOST,
+            claim,
+            &mut failed,
+        )?;
+        let expected = "a host without a group state certificate discards a state request: it holds no group state \
+                        certificate to put in a group state update packet";
+        let claim = discard_claim(TEST, &["T-070"], "format C.3, 6.7, 9.7, 9.11", expected);
+        each_discarded(
+            &mut world,
+            &captured,
+            &member,
+            group.host.device,
+            PAIR,
+            &["StateRequestPacketContent"],
+            claim,
+            &mut failed,
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The largest boot count (format 13.2) is reached the one way a run reaches it: a device takes a
+/// session announcement signed with its own device key under the largest boot count, raises its
+/// boot count to it, announces a session with it and stops (format 7.3, C.3). It announces that
+/// session with that count, and after a restart it starts no other session.
+/// Requirement: F-033
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn device_raised_to_the_largest_boot_count_starts_no_other_session() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let (device, holder) = device_with_held_key(&mut world, TEST, &captured, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let binding = world.group_of_tool(group.tool)?;
+        let held_group = json::object([
+            ("owner_key", json::hex(&binding.owner_key)),
+            ("epoch", Value::Number(i128::from(binding.epoch))),
+            ("next_owner_key_hash", json::hex(&binding.next_owner_key_hash)),
+        ]);
+        captured.command(&mut world, &holder, "bind_group", [("group", held_group)])?;
+        let largest = Value::Number(i128::from(u32::MAX - 1));
+        captured.command(
+            &mut world,
+            &holder,
+            "set",
+            [("name", Value::Text("boot_count".to_owned())), ("value", largest)],
+        )?;
+        let (_, sent) = captured.quietly(&mut world, &holder, "start_session", [])?;
+        let announcement = sent.into_iter().next().ok_or("the key holder announced no session")?;
+        let mark = world.mark();
+        let participant = Participant::Device(device);
+        world.inject(participant, &holder.address, announcement)?;
+        settle_network(&mut world, TEST)?;
+        let counts = announced_boot_counts(&mut world, &captured, &holder, participant, mark)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &["F-033"],
+            section: "format 13.2, 7.3",
+            expected: "a device that takes an announcement of its own key under the largest boot count raises its boot \
+                       count to it, announces its session with that count and reports CPB_EVENT_STOPPED",
+            strength: Strength::Required,
+        };
+        let observed = format!("announced boot counts {counts:?}; events: {}", event_kinds(&world, participant, mark));
+        let held = counts.contains(&u32::MAX) && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("F-033 {suite:?}: {observed}"));
+        }
+        world.lose_power(device)?;
+        let mark = world.mark();
+        let call = world.start_device(device, Start::default())?;
+        let counts = announced_boot_counts(&mut world, &captured, &holder, participant, mark)?;
+        let claim = Claim {
+            expected: "after a restart, a device whose session was under the largest boot count starts no other \
+                       session: it sends no session announcement",
+            ..claim
+        };
+        let observed = format!("{} returned {:?}; announced boot counts {counts:?}", call.function, call.status);
+        if record(&world, claim, &observed, counts.is_empty())? == Outcome::Failed {
+            failed.push(format!("F-033 {suite:?} after the restart: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member discards a session announcement whose session public key `Encap` of the suite rejects
+/// (format 4.9: in ML-KEM, a key that fails the check of FIPS 203, 7.2; on a curve, a point that
+/// is not on it), and an addressed session announcement whose encapsulation `Decap` rejects; in
+/// the suites whose `Decap` rejects none of the right length (ML-KEM and X-Wing reject
+/// implicitly), only the first. An honest addressed announcement after them it takes.
+/// Requirement: R-009
+/// Requirement: R-011
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = group_with_members(&mut world, TEST, suite, 1)?;
+        let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let member = group.members.first().ok_or("the group has no member")?.device;
+        let reference = world.key_reference_of(member)?;
+        captured.command(
+            &mut world,
+            &sender,
+            "set",
+            [("name", Value::Text("answer_announcements".to_owned())), ("value", Value::Bool(false))],
+        )?;
+        let call = world.start_session(member)?;
+        step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
+        settle_network(&mut world, TEST)?;
+
+        let rejected = captured.command(&mut world, &sender, "rejected_session_key", [])?;
+        let changes = json::object([("session_key", bytes_change(&bytes_of(&rejected, "key")?))]);
+        let announcement = captured.command(&mut world, &sender, "announcement", [("changes", changes)])?;
+        let expected = "a group member discards a session announcement whose session public key Encap rejects:                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-011"], "format 4.9, 3.5", expected);
+        if !discards(&mut world, claim, member, &sender.address, bytes_of(&announcement, "bytes")?)? {
+            failed.push(format!("R-011 {suite:?}: not discarded, or something changed"));
+        }
+
+        let rejected = captured.command(&mut world, &sender, "rejected_encapsulation", [])?;
+        if rejected.get("encapsulation") != Some(&Value::Null) {
+            let changes = json::object([("encapsulation", bytes_change(&bytes_of(&rejected, "encapsulation")?))]);
+            let members = [("peer", json::hex(&reference)), ("changes", changes)];
+            let announcement = captured.command(&mut world, &sender, "announcement", members)?;
+            let expected = "a group member discards an addressed session announcement whose encapsulation Decap                             rejects: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+            let claim = discard_claim(TEST, &["R-009"], "format 4.9, 3.5", expected);
+            if !discards(&mut world, claim, member, &sender.address, bytes_of(&announcement, "bytes")?)? {
+                failed.push(format!("R-009 {suite:?}: not discarded, or something changed"));
+            }
+        }
+        let members = [("peer", json::hex(&reference)), ("changes", json::object([]))];
+        let announcement = captured.command(&mut world, &sender, "announcement", members)?;
+        let call = world.inject(Participant::Device(member), &sender.address, bytes_of(&announcement, "bytes")?)?;
+        step_ok(&world, TEST, "format 7.2, 10.2", call)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The boot counts of the session announcements a device sent since `mark`, alone or with a line
+/// around them, as the second reader of the format reads them.
+fn announced_boot_counts(
+    world: &mut World,
+    captured: &Captured,
+    reader: &CapturedDevice,
+    participant: Participant,
+    mark: usize,
+) -> Result<Vec<u32>, Failure> {
+    let sent: Vec<Vec<u8>> =
+        world.sent_since(participant, mark).iter().map(|envelope| envelope.bytes.clone()).collect();
+    let mut counts = Vec::new();
+    for bytes in sent {
+        let mut message = captured.read(world, reader, &bytes)?;
+        if message.type_name == "AnnouncementWithLine" {
+            let inner = bytes_of(&message.value, "announcement")?;
+            message = captured.read(world, reader, &inner)?;
+        }
+        if message.type_name == "SessionAnnouncement" || message.type_name == "AddressedSessionAnnouncement" {
+            let count = message
+                .value
+                .get("boot_count")
+                .and_then(Value::as_number)
+                .ok_or("an announcement without a boot count")?;
+            counts.push(u32::try_from(count).map_err(|_| "a boot count beyond its field")?);
+        }
+    }
+    Ok(counts)
+}

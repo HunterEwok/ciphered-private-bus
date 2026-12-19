@@ -18,6 +18,8 @@ pub enum Participant {
     Tool(usize),
     /// The attacker, who sends from any address.
     Attacker,
+    /// The captured device at this position of the world, which the test runs itself.
+    Captured(usize),
 }
 
 /// A message in flight.

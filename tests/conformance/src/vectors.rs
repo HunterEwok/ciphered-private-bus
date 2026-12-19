@@ -66,7 +66,12 @@ pub fn file_of(suite: cpb_cipher_suite) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors/format").join(format!("0x{:04X}.json", suite.0))
 }
 
-fn hex(text: &str) -> Result<Vec<u8>, String> {
+/// The bytes of a string of hexadecimal digits.
+///
+/// # Errors
+///
+/// The text is not pairs of hexadecimal digits.
+pub fn hex(text: &str) -> Result<Vec<u8>, String> {
     if text.len() % DIGITS_PER_BYTE != 0 {
         return Err(format!("an odd number of hexadecimal digits: {}", text.len()));
     }

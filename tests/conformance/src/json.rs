@@ -6,6 +6,7 @@
 //! crates, so it reads the files itself.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 /// A JSON value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,6 +61,81 @@ impl Value {
             _ => None,
         }
     }
+}
+
+impl Value {
+    /// The value written as JSON text, on one line.
+    #[must_use]
+    pub fn to_text(&self) -> String {
+        let mut text = String::new();
+        self.write_to(&mut text);
+        text
+    }
+
+    fn write_to(&self, text: &mut String) {
+        match self {
+            Self::Null => text.push_str("null"),
+            Self::Bool(value) => text.push_str(if *value { "true" } else { "false" }),
+            Self::Number(number) => text.push_str(&number.to_string()),
+            Self::Text(value) => write_text(value, text),
+            Self::Array(items) => {
+                text.push('[');
+                for (position, item) in items.iter().enumerate() {
+                    if position > 0 {
+                        text.push(',');
+                    }
+                    item.write_to(text);
+                }
+                text.push(']');
+            }
+            Self::Object(members) => {
+                text.push('{');
+                for (position, (name, item)) in members.iter().enumerate() {
+                    if position > 0 {
+                        text.push(',');
+                    }
+                    write_text(name, text);
+                    text.push(':');
+                    item.write_to(text);
+                }
+                text.push('}');
+            }
+        }
+    }
+}
+
+/// The first code point that JSON lets a string hold without an escape (RFC 8259, Section 7).
+const FIRST_PLAIN_CHARACTER: char = ' ';
+
+fn write_text(value: &str, text: &mut String) {
+    text.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => text.push_str("\\\""),
+            '\\' => text.push_str("\\\\"),
+            plain if plain >= FIRST_PLAIN_CHARACTER => text.push(plain),
+            control => {
+                let _ = write!(text, "\\u{:04x}", u32::from(control));
+            }
+        }
+    }
+    text.push('"');
+}
+
+/// An object of the members given.
+#[must_use]
+pub fn object<'a>(members: impl IntoIterator<Item = (&'a str, Value)>) -> Value {
+    Value::Object(members.into_iter().map(|(name, value)| (name.to_owned(), value)).collect())
+}
+
+/// Bytes as the captured devices take them: a string of hexadecimal digits.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> Value {
+    let mut text = String::new();
+    for byte in bytes {
+        let _ = write!(text, "{byte:02x}");
+    }
+    Value::Text(text)
 }
 
 /// Where the text stopped being JSON.

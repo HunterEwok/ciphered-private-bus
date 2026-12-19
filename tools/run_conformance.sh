@@ -6,7 +6,8 @@
 # the results file: builds the library without showing its sources (tools/build_core_library.sh),
 # checks that it exports every function of include/cpb.h, runs every test, those that wait for an
 # implementation included, and writes RESULTS_FILE (tools/write_results.py). The long tests, whose
-# names begin with long_, run only with CPB_CONFORMANCE_LONG=1.
+# names begin with long_, run only with CPB_CONFORMANCE_LONG=1. The captured devices run in the
+# Python that CPB_PYTHON names, with the libraries of tools/requirements.txt installed.
 #
 #   sh tools/run_conformance.sh COMMIT RESULTS_FILE
 #   CPB_CONFORMANCE_LONG=1 sh tools/run_conformance.sh COMMIT RESULTS_FILE

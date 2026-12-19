@@ -290,6 +290,15 @@ class SuiteVectors:
         }
 
 
+def same_key_at_another_index(value: dict[str, Any]) -> None:
+    """The group member's own line carries the host's key under a line index other than the host's."""
+    own = value["own_line"][0]["line"]
+    own["line"]["member_key"] = value["host_line"]["line"]["member_key"]
+    other_index = value["host_line"]["proof"]["line_index"] + 1
+    own["proof"]["line_index"] = other_index
+    value["group_state"]["line_count"] = max(value["group_state"]["line_count"], other_index + 1)
+
+
 def read_as_of(type_name: str) -> str:
     if type_name in rules.MESSAGE_KINDS:
         return READ_AS_MESSAGE
@@ -1142,6 +1151,14 @@ class Cases:
             section="6.2",
             requirements=("R-014",),
             description="host_line and own_line with the same member_key",
+        )
+        self.malformed(
+            "GroupStateUpdatePacketContent",
+            "two-lines-same-key-two-indexes",
+            same_key_at_another_index,
+            section="6.2",
+            requirements=("R-014",),
+            description="own_line with the member_key of host_line under another line index",
         )
         self.malformed(
             "GroupStateUpdatePacketContent",

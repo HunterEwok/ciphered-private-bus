@@ -48,6 +48,19 @@ pub struct Group {
     pub host: Member,
     /// The other group members, in the order the tool added them.
     pub members: Vec<Member>,
+    /// The group members that are captured devices (`crate::captured`), each with its position
+    /// among the captured devices of the world.
+    pub captured: Vec<Member>,
+    /// Whether the host is a captured device; then `host.device` is its position among them.
+    pub captured_host: bool,
+}
+
+impl Group {
+    /// The lines of every group member other than the host, captured or not.
+    #[must_use]
+    pub fn member_lines(&self) -> Vec<u16> {
+        self.members.iter().chain(&self.captured).map(|member| member.line).collect()
+    }
 }
 
 /// Fails the test unless the library did what the text says a step of the setup gives.
@@ -180,7 +193,7 @@ pub fn bound_first_host_with(world: &mut World, test: &str, config: DeviceConfig
     let call = world.start_session(host)?;
     step_ok(world, test, "api.md 3.1, format 11.1", call)?;
     let host = Member { device: host, key, reference, line: 0, name: HOST_NAME.to_vec() };
-    Ok(Group { suite, tool, host, members: Vec::new() })
+    Ok(Group { suite, tool, host, members: Vec::new(), captured: Vec::new(), captured_host: false })
 }
 
 /// A group whose host holds the first group state and its first group state certificate: the
@@ -319,15 +332,24 @@ pub fn approve_held_devices(world: &mut World, test: &str, group: &mut Group) ->
         let (call, line) = world.draft_add_member(group.tool, &key, &name)?;
         step_ok(world, test, "api.md 8", call)?;
         let device = (0..world.devices.len())
-            .find(|position| world.key_reference_of(*position).is_ok_and(|own| own == reference))
+            .find(|position| world.key_reference_of(*position).is_ok_and(|own| own == reference));
+        if let Some(device) = device {
+            added.push(Member { device, key, reference, line, name });
+            continue;
+        }
+        let captured = world
+            .captured
+            .iter()
+            .position(|slot| slot.key_reference == reference)
             .ok_or("an admission request names a device that is not in the world")?;
-        added.push(Member { device, key, reference, line, name });
+        group.captured.push(Member { device: captured, key, reference, line, name });
     }
     group.members.extend(added.iter().cloned());
-    let lines = u16::try_from(group.members.len().saturating_add(1)).map_err(|_| "too many members")?;
+    let member_lines = group.member_lines();
+    let lines = u16::try_from(member_lines.len().saturating_add(1)).map_err(|_| "too many members")?;
     // Each group member may send to every other line; the host's line has no permissions and no
     // line holds its own index (format 6.2).
-    for sender in group.members.iter().map(|member| member.line) {
+    for sender in member_lines {
         let after_sender = sender.saturating_add(1);
         for (first, count) in [(0, sender), (after_sender, lines.saturating_sub(after_sender))] {
             if count > 0 {

@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""The captured devices of one test run behind a line protocol: one JSON request a line on the
+standard input, one JSON answer a line on the standard output.
+
+A request names its `command` and the `device` it is for (`new` makes a device, `new_owner` a
+group owner's tool of tools/cpb_device/owner.py whose Group devices can bind); an answer holds `ok`, the `result` of
+the command, the messages the device sends (`outputs`, each with its `destination` and `bytes`)
+and the steps it took (`events`). Bytes travel as hexadecimal strings; inside the `changes` of a
+command, a value that is bytes is written {"hex": "..."}.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable
+from typing import Any, TextIO
+
+from cpb_device import invalid
+from cpb_device.device import PAIR, Device
+from cpb_device.owner import Owner
+
+HEX_FIELD = "hex"
+# What a test may set on a device with the command "set".
+SETTABLE = frozenset(("boot_count", "answer_everyone", "answer_announcements", "send_certificates"))
+
+
+def to_json(value: Any) -> Any:
+    if isinstance(value, bytes):
+        return value.hex()
+    if isinstance(value, dict):
+        return {name: to_json(item) for name, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [to_json(item) for item in value]
+    return value
+
+
+def from_changes(value: Any) -> Any:
+    """Changes as the test writes them: {"hex": "..."} is bytes."""
+    if isinstance(value, dict):
+        if set(value) == {HEX_FIELD}:
+            return bytes.fromhex(value[HEX_FIELD])
+        return {name: from_changes(item) for name, item in value.items()}
+    if isinstance(value, list):
+        return [from_changes(item) for item in value]
+    return value
+
+
+def raw(request: dict[str, Any], name: str) -> bytes:
+    return bytes.fromhex(request[name])
+
+
+class Server:
+    """The devices of the run, by the names the test gives them."""
+
+    def __init__(self) -> None:
+        self.devices: dict[str, Device] = {}
+        self.owners: dict[str, Owner] = {}
+        self.commands: dict[str, Callable[[Device, dict[str, Any]], Any]] = {
+            "set_address": self.set_address,
+            "bind_group": self.bind_group,
+            "start_session": lambda device, _request: device.start_session(),
+            "accept_code": lambda device, request: device.accept_code(
+                raw(request, "code"), raw(request, "proposed_name")
+            ),
+            "issue_code": lambda device, _request: {"code": device.issue_code().hex()},
+            "receive": lambda device, request: device.receive(raw(request, "from_address"), raw(request, "bytes")),
+            "send_content": self.send_content,
+            "answer_everyone": self.answer_everyone,
+            "state": self.state,
+            "set": self.set_value,
+            "sign": lambda device, request: {"signature": device.sign(raw(request, "content")).hex()},
+            "announcement": lambda device, request: {
+                "bytes": device.announcement(
+                    raw(request, "peer") if "peer" in request else None, from_changes(request.get("changes", {}))
+                ).hex()
+            },
+            "rejected_session_key": self.rejected_session_key,
+            "rejected_encapsulation": self.rejected_encapsulation,
+            "read": lambda device, request: self.read(device, raw(request, "bytes")),
+            "certify": lambda device, request: to_json(device.certify_with(from_changes(request.get("changes", {})))),
+        }
+
+    def answer(self, request: dict[str, Any]) -> dict[str, Any]:
+        command = request.get("command")
+        if command == "new":
+            device = Device(request["suite"], raw(request, "seed"), raw(request, "name"))
+            self.devices[request["device"]] = device
+            return {"ok": True, "result": {"key": device.public_key.hex(), "reference": device.reference.hex()}}
+        if command == "new_owner":
+            owner = Owner(request["suite"], raw(request, "seed"))
+            self.owners[request["device"]] = owner
+            result = {"group": to_json(owner.group), "next_owner_key": owner.next_key.hex()}
+            return {"ok": True, "result": result}
+        if command == "new_owner_key":
+            return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
+        if command == "sign_with":
+            signature = self.sign_with(raw(request, "public_key"), raw(request, "content"))
+            if signature is None:
+                return {"ok": False, "error": "no device or owner holds that key"}
+            return {"ok": True, "result": {"signature": signature.hex()}}
+        device = self.devices.get(request.get("device", ""))
+        handler = self.commands.get(command or "")
+        if device is None or handler is None:
+            return {"ok": False, "error": f"no device {request.get('device')!r} or no command {command!r}"}
+        result = handler(device, request)
+        outputs, events = device.take_outputs(), device.take_events()
+        return {
+            "ok": True,
+            "result": to_json(result) if result is not None else {},
+            "outputs": [{"destination": to_json(destination), "bytes": data.hex()} for destination, data in outputs],
+            "events": to_json(events),
+        }
+
+    @staticmethod
+    def set_address(device: Device, request: dict[str, Any]) -> None:
+        device.address = raw(request, "address")
+
+    @staticmethod
+    def bind_group(device: Device, request: dict[str, Any]) -> None:
+        group = request["group"]
+        device.bind_group(
+            {
+                "owner_key": bytes.fromhex(group["owner_key"]),
+                "epoch": group["epoch"],
+                "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
+            }
+        )
+
+    def sign_with(self, public_key: bytes, content: bytes) -> bytes | None:
+        """A signature over `content` by whichever device or owner holds the key of `public_key`."""
+        for device in self.devices.values():
+            if device.public_key == public_key:
+                return device.sign(content)
+        for owner in self.owners.values():
+            signature = owner.sign(public_key, content)
+            if signature is not None:
+                return signature
+        return None
+
+    @staticmethod
+    def rejected_session_key(device: Device, _request: dict[str, Any]) -> dict[str, Any]:
+        """A session public key on which `Encap` of the suite fails, made from its own."""
+        kem = device.wire.suite.kem
+        key = invalid.rejected_public_key(kem, device.require_session().public_key, bytes(kem.randomness_length))
+        return {"key": key.hex()}
+
+    @staticmethod
+    def rejected_encapsulation(device: Device, _request: dict[str, Any]) -> dict[str, Any]:
+        """An encapsulation on which `Decap` of the suite fails, or null where it fails on none."""
+        kem = device.wire.suite.kem
+        _, encapsulation = device.encapsulate(device.require_session().public_key)
+        rejected = invalid.rejected_encapsulation(kem, encapsulation)
+        return {"encapsulation": None if rejected is None else rejected.hex()}
+
+    @staticmethod
+    def set_value(device: Device, request: dict[str, Any]) -> None:
+        name = request["name"]
+        if name not in SETTABLE:
+            raise ValueError(f"{name!r} cannot be set")
+        setattr(device, name, request["value"])
+
+    @staticmethod
+    def read(device: Device, data: bytes) -> dict[str, Any]:
+        """A message as the second reader of the format reads it: its type and its fields."""
+        type_name, value = device.wire.read_any(data)
+        return {"type": type_name, "value": to_json(value)}
+
+    @staticmethod
+    def answer_everyone(device: Device, request: dict[str, Any]) -> None:
+        device.answer_everyone = bool(request.get("value", True))
+
+    @staticmethod
+    def send_content(device: Device, request: dict[str, Any]) -> dict[str, Any]:
+        packet = device.send_content(
+            raw(request, "peer"),
+            request.get("type", ""),
+            from_changes(request.get("changes", {})),
+            request.get("exchange", PAIR),
+            request.get("sequence_number"),
+            raw(request, "raw") if "raw" in request else None,
+            sample=bool(request.get("sample", False)),
+        )
+        return {"packet": packet.hex()}
+
+    @staticmethod
+    def state(device: Device, _request: dict[str, Any]) -> dict[str, Any]:
+        pipes = [
+            {"device": key[0].hex(), "exchange": key[1], "ready": pipe.ready} for key, pipe in device.pipes.items()
+        ]
+        return {
+            "boot_count": device.boot_count,
+            "group_state_number": device.group_state["group_state_number"] if device.group_state else None,
+            "host": device.is_host,
+            "named": device.own_line is not None,
+            "certificate": device.certificate_in_session,
+            "pipes": pipes,
+            "admission_requests": len(device.admission_requests),
+        }
+
+
+def serve(source: TextIO, sink: TextIO) -> None:
+    server = Server()
+    for line in source:
+        if not line.strip():
+            continue
+        try:
+            answer = server.answer(json.loads(line))
+        except Exception as error:
+            answer = {"ok": False, "error": f"{type(error).__name__}: {error}"}
+        sink.write(json.dumps(answer) + "\n")
+        sink.flush()
+
+
+if __name__ == "__main__":
+    serve(sys.stdin, sys.stdout)

@@ -194,6 +194,29 @@ def check_line_set_form(line_set: dict[str, Any], line_count: int) -> None:
         raise _malformed("5", f"a LineSet written as {written}, whose one form is {expected}")
 
 
+def line_set_of(members: list[int], line_count: int) -> dict[str, Any]:
+    """The one encoding of a set of lines of a group state with `line_count` lines (Section 5)."""
+    ordered = sorted(set(members))
+    runs = [
+        {"first": index, "count": next(end for end in range(index, line_count + 1) if end not in ordered) - index}
+        for index in ordered
+        if index - 1 not in ordered
+    ]
+    bitmap_bytes = -(-line_count // BITS_PER_BYTE)
+    list_bytes, runs_bytes = LIST_BYTES_PER_INDEX * len(ordered), RUNS_BYTES_PER_RUN * len(runs)
+    empty: dict[str, Any] = {"list": [], "runs": [], "bitmap": b""}
+    if not ordered:
+        return empty
+    if list_bytes <= runs_bytes and list_bytes <= bitmap_bytes:
+        return empty | {"list": ordered}
+    if runs_bytes < bitmap_bytes:
+        return empty | {"runs": runs}
+    bitmap = bytearray(bitmap_bytes)
+    for index in ordered:
+        bitmap[index // BITS_PER_BYTE] |= 1 << (TOP_BIT - index % BITS_PER_BYTE)
+    return empty | {"bitmap": bytes(bitmap)}
+
+
 def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: int) -> None:
     """The values each field of a structure allows (Section 13.1 and the comments of the structures)."""
     last_group_state_number = schema.numbers[LAST_GROUP_STATE_NUMBER_NAME] - 1

@@ -9,6 +9,7 @@
 //! key store outside the library; and the nonvolatile memory, whose power may fail between a
 //! store request and its confirmation, after which it gives back the old record or the new one.
 
+pub mod captured;
 pub mod commands;
 pub mod device;
 pub mod interface;
@@ -20,6 +21,7 @@ pub mod storage;
 pub mod tool;
 pub mod world;
 
+pub use captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 pub use commands::{GroupBinding, IssuedCode};
 pub use device::{Call, Device, DeviceConfig, Outputs};
 pub use network::{Envelope, Network, Participant};

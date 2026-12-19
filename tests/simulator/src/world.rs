@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_tool_event_kind};
 
+use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest};
 use crate::network::{Envelope, Network, Participant};
@@ -57,6 +58,8 @@ pub enum Happening {
         /// The status `receive` returned.
         call: Call,
     },
+    /// A step a captured device took, as its driver describes it.
+    CapturedEvent(String),
     /// A message dropped by the network.
     Dropped {
         /// Its number.
@@ -209,6 +212,10 @@ pub struct World {
     pub isolated: Vec<Participant>,
     /// The check run after every step, if any (`observe`).
     pub observer: Option<Box<dyn Observer>>,
+    /// The captured devices, which the test runs itself.
+    pub captured: Vec<CapturedSlot>,
+    /// What answers the messages given to the captured devices.
+    pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
 }
 
@@ -231,6 +238,8 @@ impl World {
             seen: Vec::new(),
             isolated: Vec::new(),
             observer: None,
+            captured: Vec::new(),
+            captured_devices: None,
             random: Random::new(seed),
         }
     }
@@ -269,6 +278,41 @@ impl World {
 
     fn log(&mut self, participant: Participant, happening: Happening) {
         self.history.push(Entry { time: self.now, participant, happening });
+    }
+
+    /// Adds a captured device with the key reference of its device key; gives its position. The
+    /// test runs it through `captured_devices`.
+    pub fn add_captured(&mut self, name: &str, key_reference: &[u8]) -> usize {
+        let position = self.captured.len();
+        let address = format!("captured-{position}").into_bytes();
+        self.captured.push(CapturedSlot { name: name.to_owned(), address, key_reference: key_reference.to_vec() });
+        position
+    }
+
+    /// Puts in flight what a captured device sends and keeps the steps it took in the history.
+    pub fn take_captured_outputs(&mut self, position: usize, outputs: CapturedOutputs) {
+        let participant = Participant::Captured(position);
+        let address = self.captured.get(position).map(|slot| slot.address.clone()).unwrap_or_default();
+        for (destination, bytes) in outputs.transmits {
+            self.put_in_flight(participant, &address, destination, bytes);
+        }
+        for event in outputs.events {
+            self.log(participant, Happening::CapturedEvent(event));
+        }
+    }
+
+    /// The steps a captured device took since `mark`, in order.
+    #[must_use]
+    pub fn captured_events_since(&self, position: usize, mark: usize) -> Vec<&str> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == Participant::Captured(position))
+            .filter_map(|entry| match &entry.happening {
+                Happening::CapturedEvent(event) => Some(event.as_str()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Adds a device without power and records; gives its position.
@@ -430,7 +474,7 @@ impl World {
                     }
                     outputs.stores
                 }
-                Participant::Attacker => return Ok(()),
+                Participant::Attacker | Participant::Captured(_) => return Ok(()),
             };
             if stores.is_empty() || self.store_policy.hold {
                 return Ok(());
@@ -529,7 +573,7 @@ impl World {
                 };
                 Call { function: "cpb_tool_supply_signature", status }
             }
-            Participant::Attacker => return Ok(()),
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
         };
         self.called(participant, call);
         self.settle(participant)
@@ -554,7 +598,7 @@ impl World {
                 let status = unsafe { cpb_sys::cpb_tool_cancel_signature_request(tool, request_id) };
                 Call { function: "cpb_tool_cancel_signature_request", status }
             }
-            Participant::Attacker => return Ok(()),
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
         };
         self.called(participant, call);
         self.settle(participant)
@@ -587,7 +631,7 @@ impl World {
                 };
                 tool.confirm_store(store.store_id, written, policy.underlying_code)?
             }
-            Participant::Attacker => return Ok(()),
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
         };
         self.log(participant, Happening::Stored { store_id: store.store_id, written });
         self.called(participant, call);
@@ -712,6 +756,7 @@ impl World {
                         .map(Participant::Tool)
                         .filter(|participant| *participant != envelope.from),
                 )
+                .chain((0..self.captured.len()).map(Participant::Captured).filter(|participant| *participant != envelope.from))
                 .collect(),
             Destination::Device { key_reference, .. } => (0..self.devices.len())
                 .filter(|position| {
@@ -720,11 +765,23 @@ impl World {
                     })
                 })
                 .map(Participant::Device)
+                .chain(
+                    self.captured
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, slot)| &slot.key_reference == key_reference)
+                        .map(|(position, _)| Participant::Captured(position)),
+                )
                 .collect(),
             Destination::Reply { address } => {
                 let devices = self.devices.iter().enumerate().filter(|(_, device)| &device.address == address);
                 let tools = self.tools.iter().enumerate().filter(|(_, tool)| &tool.address == address);
-                devices.map(|(position, _)| Participant::Device(position)).chain(tools.map(|(position, _)| Participant::Tool(position))).collect()
+                let captured = self.captured.iter().enumerate().filter(|(_, slot)| &slot.address == address);
+                devices
+                    .map(|(position, _)| Participant::Device(position))
+                    .chain(tools.map(|(position, _)| Participant::Tool(position)))
+                    .chain(captured.map(|(position, _)| Participant::Captured(position)))
+                    .collect()
             }
         }
     }
@@ -762,6 +819,15 @@ impl World {
             }
             Participant::Tool(position) => self.tool(position)?.receive(&envelope.from_address, &envelope.bytes)?,
             Participant::Attacker => return Ok(Call { function: "none", status: cpb_sys::cpb_status::CPB_STATUS_OK }),
+            Participant::Captured(position) => {
+                let mut driver = self.captured_devices.take().ok_or("no driver runs the captured devices")?;
+                let outputs = driver.receive(position, &envelope.from_address, &envelope.bytes);
+                self.captured_devices = Some(driver);
+                let call = Call { function: "captured device", status: cpb_sys::cpb_status::CPB_STATUS_OK };
+                self.log(recipient, Happening::Delivered { id: envelope.id, call });
+                self.take_captured_outputs(position, outputs?);
+                return Ok(call);
+            }
         };
         self.log(recipient, Happening::Delivered { id: envelope.id, call });
         self.settle(recipient)?;
@@ -778,6 +844,7 @@ impl World {
         let destination = match recipient {
             Participant::Device(position) => self.devices.get(position).map(|device| device.address.clone()),
             Participant::Tool(position) => self.tools.get(position).map(|tool| tool.address.clone()),
+            Participant::Captured(position) => self.captured.get(position).map(|slot| slot.address.clone()),
             Participant::Attacker => None,
         }
         .ok_or_else(|| format!("no participant {recipient:?}"))?;

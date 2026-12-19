@@ -194,8 +194,11 @@ fn host_without_certificate(world: &mut World, test: &str, suite: cpb_cipher_sui
 fn expected_role(state: DeviceState) -> (cpb_sys::cpb_role, Option<bool>) {
     use cpb_sys::cpb_role;
     match state {
-        DeviceState::NewDevice | DeviceState::FirstHostWithoutGroupState => (cpb_role::CPB_ROLE_OUTSIDE, None),
-        DeviceState::Bootstrapped => (cpb_role::CPB_ROLE_NEW_DEVICE, None),
+        DeviceState::NewDevice => (cpb_role::CPB_ROLE_OUTSIDE, None),
+        // The header's words for NEW_DEVICE, "knows the group, but no group state names it yet",
+        // hold for a first host that bound the Group and holds no group state; OUTSIDE is "no group
+        // yet".
+        DeviceState::FirstHostWithoutGroupState | DeviceState::Bootstrapped => (cpb_role::CPB_ROLE_NEW_DEVICE, None),
         DeviceState::MemberWithoutCertificate => (cpb_role::CPB_ROLE_MEMBER, Some(false)),
         DeviceState::Member => (cpb_role::CPB_ROLE_MEMBER, Some(true)),
         DeviceState::HostWithoutCertificate => (cpb_role::CPB_ROLE_HOST, Some(false)),
@@ -214,19 +217,6 @@ fn expect_role(world: &mut World, test: &str, subject: &Subject) -> Result<(), F
     };
     let held = state.role == role && ready.is_none_or(|ready| state.ready == ready);
     let observed = format!("role {:?}, ready {}", state.role, state.ready);
-    if subject.state == DeviceState::FirstHostWithoutGroupState {
-        // `cpb_role` names no role for a device that holds the Group but no group state: OUTSIDE
-        // says "no group yet", NEW_DEVICE "bootstrapped". The reading waits for an answer.
-        let claim = Claim {
-            test,
-            requirements: &[],
-            section: "api.md 5.3, cpb_role; format C.1",
-            expected: &expected,
-            strength: Strength::Unsettled,
-        };
-        record(world, claim, &observed, held)?;
-        return Ok(());
-    }
     step(world, test, "api.md 5.3, format C.1", &expected, &observed, held)
 }
 

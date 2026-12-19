@@ -23,8 +23,8 @@ use cpb_conformance::group::{
     reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::observe::{holds_record, require_suites, required, sent_kinds, supported_suites};
-use cpb_conformance::states::{DeviceState, reach};
-use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, record};
+use cpb_conformance::states::{DeviceState, reach, snapshot};
+use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
@@ -489,9 +489,8 @@ fn receivers_hold_back_packets_beyond_their_limits_and_thresholds() -> Result<()
 
 /// The host suspends a group member, lifts the suspension and certifies its group state again, each
 /// under the next host number: the group member reports the change and cannot open a transfer while
-/// suspended. The host suspends only other group members. A host without a group state certificate
-/// is given the same commands; what it does is read as an open question (the row names the Host as
-/// its next state, while it could not hold the group to issue a certificate).
+/// suspended. The host suspends only other group members. A host without a group state certificate,
+/// which could not hold the group to issue one, refuses the same commands.
 ///
 /// Requirement: T-106
 /// Requirement: F-026
@@ -854,33 +853,38 @@ fn host_certifies_and_spares_itself(world: &mut World, test: &str, group: &Group
     Ok(())
 }
 
-/// What a host without a group state certificate does with `cpb_core_certify_group_state`, read as an
-/// open question.
+/// A host without a group state certificate, which could not hold the group to issue one, refuses
+/// each command that would issue one: `CPB_STATUS_CAPACITY`, nothing sent, nothing written, the
+/// same state (format 6.7; api.md 7.1).
 fn host_without_certificate_certifies(test: &str, suite: cpb_cipher_suite) -> Result<(), Failure> {
     let mut world = World::new(SEED);
+    let codes = donor(&mut world, test, suite)?;
     let subject = reach(&mut world, test, HostWithoutCertificate, suite)?;
-    let mark = world.mark();
-    let call = world.certify_group_state(subject.device)?;
-    let state = state_of(&mut world, subject.device)?;
-    record(
-        &world,
-        Claim {
-            test,
-            requirements: &["T-106"],
-            section: "format C.3, C.1, 6.7; api.md 7.1",
-            expected: "a host without a group state certificate, which could not hold the group, issues a group \
-                       state certificate on cpb_core_certify_group_state and becomes the host",
-            strength: Strength::Unsettled,
-        },
-        &format!(
-            "{:?}; role {:?}, ready {}; sent {:?}",
-            call.status,
-            state.role,
-            state.ready,
-            sent_kinds(&world, subject.device, mark)
-        ),
-        call.is_ok() && state.ready,
-    )?;
+    let given = arguments(&mut world, &subject, &codes)?;
+    let device = subject.device;
+    for command in [Command::SuspendMember, Command::CancelSuspension, Command::CertifyGroupState] {
+        let function = command.function();
+        let before = snapshot(&mut world, device)?;
+        let mark = world.mark();
+        let call = invoke(&mut world, device, command, &given)?;
+        settle_network(&mut world, test)?;
+        let after = snapshot(&mut world, device)?;
+        let sent = sent_kinds(&world, device, mark);
+        check(
+            &world,
+            required(
+                test,
+                &["T-106"],
+                "format 6.7, C.3; api.md 7.1",
+                &format!(
+                    "a host without a group state certificate, which could not hold the group, refuses {function}: \
+                     CPB_STATUS_CAPACITY, nothing sent, nothing written, the same state"
+                ),
+            ),
+            &format!("{:?}; sent {sent:?}; state and records the same {}", call.status, after == before),
+            call.status == cpb_status::CPB_STATUS_CAPACITY && sent.is_empty() && after == before,
+        )?;
+    }
     Ok(())
 }
 

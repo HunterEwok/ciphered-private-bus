@@ -16,10 +16,15 @@
 
 use std::collections::BTreeMap;
 
-use cpb_conformance::group::{Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members};
+use cpb_conformance::catalog::rename_group;
+use cpb_conformance::group::{
+    Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members, settle_network, state_of, step,
+};
 use cpb_conformance::observe::{asks_to_store, require_suites, required, suite_lengths, supported_suites};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_simulator::interface::Destination;
+use cpb_simulator::storage::{AfterPowerLoss, Pending, Record, RecordName};
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{cpb_message_kind, cpb_record_kind};
 
@@ -57,6 +62,12 @@ const TRANSFER_PROTOCOL: u16 = 13;
 const PAYLOAD: &[u8] = b"work";
 /// The kinds of work a round does, in turn.
 const KINDS_OF_WORK: usize = 4;
+/// The record of the last group state certificate the host issued.
+const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
+/// The record of the full group state the host holds.
+const FULL_GROUP_STATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE;
+/// The group name of the next group state.
+const NEW_GROUP_NAME: &[u8] = b"renamed while the host is out of reach";
 
 /// Every packet sent in the run, with its key pointer and sequence number, oldest first.
 fn packets(world: &World) -> Vec<(Vec<u8>, u64, Envelope)> {
@@ -298,4 +309,142 @@ fn reused_numbers(world: &World, lengths: &cpb_sys::cpb_suite_lengths) -> Vec<St
         }
     }
     reused
+}
+
+/// The record of a device of this kind and index 0, if it holds one.
+fn record_of(world: &World, device: usize, kind: cpb_record_kind) -> Option<Record> {
+    world.devices.get(device)?.store.get(RecordName { kind: kind.0, index: 0 }).cloned()
+}
+
+/// Whether a store request names a record of this kind.
+fn names_kind(pending: &Pending, kind: cpb_record_kind) -> bool {
+    pending.name.kind == kind.0
+}
+
+/// The host, out of reach, is given the next group state with its writes held; it has every write
+/// but the group state certificate confirmed when its power fails. Started again, it issues the
+/// group state certificate of that group state before it answers anything: it sends no packet
+/// before the certificate is written, and the group members then take the next group state and
+/// become ready in it.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/power_loss.rs::a_host_restarted_without_its_certificate_issues_it_first";
+    const SECTION: &str = "format 6.7, C.1; api.md 5.2";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let host = group.host.device;
+        let certificate_before = record_of(&world, host, CERTIFICATE);
+        let full_state_before = record_of(&world, host, FULL_GROUP_STATE);
+        world.isolated.push(Participant::Device(host));
+        let mark = world.mark();
+        rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
+        let for_host = messages_to(&world, Participant::Tool(group.tool), mark, &group.host.reference);
+        world.isolated.retain(|isolated| *isolated != Participant::Device(host));
+        world.store_policy.hold = true;
+        for envelope in for_host {
+            let _ = world.inject(Participant::Device(host), &envelope.from_address, envelope.bytes)?;
+        }
+        for _ in 0..SETTLE_STEPS {
+            let others = world
+                .devices
+                .get(host)
+                .is_some_and(|holder| holder.store.pending().iter().any(|pending| !names_kind(pending, CERTIFICATE)));
+            if !others {
+                break;
+            }
+            world.answer_picked_stores(host, |pending| !names_kind(pending, CERTIFICATE))?;
+        }
+        world.lose_power_choosing(host, |_| AfterPowerLoss::Old)?;
+        let full_state_written = record_of(&world, host, FULL_GROUP_STATE) != full_state_before;
+        let certificate_kept = record_of(&world, host, CERTIFICATE) == certificate_before;
+        step(
+            &world,
+            TEST,
+            SECTION,
+            "the host wrote the full group state of the next group state and not yet its group state certificate",
+            &format!("full group state written {full_state_written}, certificate unchanged {certificate_kept}"),
+            full_state_written && certificate_kept,
+        )?;
+        let mark = world.mark();
+        let _ = world.start_device(host, Start::default())?;
+        let mut packets_before_certificate = None;
+        for _ in 0..SETTLE_STEPS {
+            if packets_before_certificate.is_none() && asks_to_store(&world, host, CERTIFICATE) {
+                packets_before_certificate = Some(sent_packets(&world, host, mark));
+            }
+            let pending = world.devices.iter().any(|holder| !holder.store.pending().is_empty());
+            if !pending && world.network.is_empty() {
+                break;
+            }
+            for device in 0..world.devices.len() {
+                if world.devices.get(device).is_some_and(|holder| !holder.store.pending().is_empty()) {
+                    world.answer_picked_stores(device, |_| true)?;
+                }
+            }
+            let _ = world.run_messages(SETTLE_STEPS)?;
+        }
+        world.store_policy.hold = false;
+        settle_network(&mut world, TEST)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                SECTION,
+                "started again with a full group state that names it as host and no group state certificate of it, \
+                 the host asks to write that certificate before it sends any packet",
+            ),
+            &format!("packets sent before the certificate was asked to be written: {packets_before_certificate:?}"),
+            packets_before_certificate == Some(0),
+        )?;
+        let host_state = state_of(&mut world, host)?;
+        let mut members = Vec::new();
+        for member in &group.members {
+            let state = state_of(&mut world, member.device)?;
+            members.push((state.group_state_number, state.ready));
+        }
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                SECTION,
+                "the host is ready in the next group state, and each group member takes it and becomes ready",
+            ),
+            &format!(
+                "host: role {:?}, group state number {}, ready {}; group members (number, ready): {members:?}",
+                host_state.role, host_state.group_state_number, host_state.ready
+            ),
+            host_state.ready
+                && members.iter().all(|(number, ready)| *number == host_state.group_state_number && *ready),
+        )?;
+    }
+    Ok(())
+}
+
+/// Packets the device sent since `mark`.
+fn sent_packets(world: &World, device: usize, mark: usize) -> usize {
+    world
+        .sent_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(PACKET))
+        .count()
+}
+
+/// What `sender` sent since `mark` to the device with `reference`.
+fn messages_to(world: &World, sender: Participant, mark: usize, reference: &[u8]) -> Vec<Envelope> {
+    world
+        .sent_since(sender, mark)
+        .into_iter()
+        .filter(|envelope| {
+            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
+        })
+        .cloned()
+        .collect()
 }

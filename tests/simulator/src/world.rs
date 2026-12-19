@@ -13,7 +13,7 @@ use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest};
 use crate::network::{Envelope, Network, Participant};
 use crate::random::Random;
-use crate::storage::AfterPowerLoss;
+use crate::storage::{AfterPowerLoss, Pending};
 use crate::tool::{Tool, ToolEvent};
 
 /// The part size of messages and records the simulator gives whole.
@@ -568,6 +568,33 @@ impl World {
         settled
     }
 
+    /// Answers the store requests a device holds unconfirmed that `picked` chooses, as
+    /// `store_policy` says, then runs the device on as the policy says: with `hold` set, the
+    /// requests left and the ones that follow stay unconfirmed.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn answer_picked_stores(&mut self, position: usize, picked: impl Fn(&Pending) -> bool) -> Result<(), String> {
+        let participant = Participant::Device(position);
+        let chosen: Vec<StoreRequest> = self
+            .device(position)?
+            .store
+            .pending()
+            .iter()
+            .filter(|pending| picked(pending))
+            .map(|pending| StoreRequest {
+                store_id: pending.store_id,
+                name: pending.name,
+                operation: pending.operation.clone(),
+            })
+            .collect();
+        for store in &chosen {
+            self.answer_store(participant, store)?;
+        }
+        self.settle(participant)
+    }
+
     /// The events a participant gave, in order.
     #[must_use]
     pub fn events_of(&self, participant: Participant) -> Vec<&Event> {
@@ -592,7 +619,21 @@ impl World {
             .map(|_| if self.random.chance(1, 2) { AfterPowerLoss::New } else { AfterPowerLoss::Old })
             .collect();
         let mut chosen = choices.into_iter();
-        self.device(position)?.lose_power(|_| chosen.next().unwrap_or(AfterPowerLoss::Old));
+        self.lose_power_choosing(position, |_| chosen.next().unwrap_or(AfterPowerLoss::Old))
+    }
+
+    /// Takes the power away from a device at this point, as `lose_power` does, with `choose`
+    /// saying for each store request it has not confirmed whether it was lost or written whole.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist.
+    pub fn lose_power_choosing(
+        &mut self,
+        position: usize,
+        choose: impl FnMut(&Pending) -> AfterPowerLoss,
+    ) -> Result<(), String> {
+        self.device(position)?.lose_power(choose);
         if let Some(slot) = self.deadlines.get_mut(position) {
             *slot = None;
         }

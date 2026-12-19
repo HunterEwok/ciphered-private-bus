@@ -73,8 +73,9 @@ python3 -m venv /tmp/cpb-crypto
 /tmp/cpb-crypto/bin/python -m unittest discover -s tools/crypto_tests
 ```
 
-The fetched files are kept in `target/vector-sources/`, outside the repository. A file that cannot
-be fetched skips its test with "source unavailable"; a file that is not the one pinned fails.
+The fetched files are kept outside the repository, in the folder vector-sources of the build output.
+A file that cannot be fetched skips its test with "source unavailable"; a file that is not the one
+pinned fails.
 
 ## Cryptographic Vectors of the Bus
 

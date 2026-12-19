@@ -13,6 +13,9 @@ const ADDRESSED_SIZES: [usize; 6] = [303, 4865, 5754, 7920, 301, 303];
 /// `AnnouncementWithLine` with a `SessionAnnouncement`, without permissions and path hashes
 /// (format 13.4).
 const WITH_LINE_BASE: [usize; 6] = [292, 5046, 6575, 8917, 290, 292];
+/// `AnnouncementWithState` with a `SessionAnnouncement`, without permissions and path hashes
+/// (format 13.4).
+const WITH_STATE_BASE: [usize; 6] = [568, 21_465, 13_941, 16_347, 693, 568];
 /// `GroupStateCertificate` with empty sets (format 13.4).
 const CERTIFICATE_SIZES: [usize; 6] = [194, 2533, 5966, 7300, 257, 194];
 /// Bytes of an empty line set: its three lengths.
@@ -40,6 +43,10 @@ fn the_lengths_are_those_of_13_4() {
                 .unwrap()
                 .checked_add(extra_announcement)
                 .unwrap()
+        );
+        assert_eq!(
+            longest_announcement_with_state(suite),
+            WITH_STATE_BASE[position].checked_add(extra_set).unwrap().checked_add(extra_path).unwrap()
         );
         let extra_sets = extra_set.checked_mul(2).unwrap();
         assert_eq!(longest_certificate(suite), CERTIFICATE_SIZES[position].checked_add(extra_sets).unwrap());

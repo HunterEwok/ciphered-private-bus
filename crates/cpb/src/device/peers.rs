@@ -15,7 +15,9 @@
 
 use zeroize::Zeroize;
 
+use super::group::TAIL_ALLOWANCE;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
+use super::messages::{addressed_announcement_length, session_announcement_length};
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{CipherSuite, MAX_DISPLAY_NAME_LENGTH, PacketKind};
@@ -28,13 +30,29 @@ pub const MAX_SHARED_SECRET_LENGTH: usize = 64;
 
 /// Bytes the core keeps for one peer in `suite`, apart from its slot: the session public key of
 /// the other device (Nks), the secret each side encapsulated (Nss each), the own encapsulation until it is
-/// sent (Nenc) and the display name (format 5, 7.2, 10.2).
+/// sent (Nenc), the display name and the announcement of the session held, which it may send back
+/// (format 5, 7.2, 7.3, 10.2).
 #[must_use]
 pub fn peer_bytes_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
-    [lengths.session_key, lengths.shared_secret, lengths.shared_secret, lengths.encapsulation, MAX_DISPLAY_NAME_LENGTH]
-        .into_iter()
-        .fold(0, usize::saturating_add)
+    [
+        lengths.session_key,
+        lengths.shared_secret,
+        lengths.shared_secret,
+        lengths.encapsulation,
+        MAX_DISPLAY_NAME_LENGTH,
+        held_announcement_room(suite),
+    ]
+    .into_iter()
+    .fold(0, usize::saturating_add)
+}
+
+/// Bytes the core keeps for the announcement of a session it holds, as it came: the longer of
+/// the two announcements of this minor version and [`TAIL_ALLOWANCE`] more (format 3.3, 7.3). A
+/// longer one is not taken, and its log record names `CPB_CHECK_CAPACITY`.
+#[must_use]
+pub fn held_announcement_room(suite: CipherSuite) -> usize {
+    addressed_announcement_length(suite).max(session_announcement_length(suite)).saturating_add(TAIL_ALLOWANCE)
 }
 
 /// The bytes of one peer, split by use.
@@ -49,6 +67,8 @@ pub(super) struct PeerBytes<'a> {
     pub(super) own_encapsulation: &'a mut [u8],
     /// The display name, once checked.
     pub(super) display_name: &'a mut [u8],
+    /// The announcement of the session held, as it came.
+    pub(super) announcement: &'a mut [u8],
 }
 
 /// The bytes of the peer in slot `slot` of the area `area`, for the group suite `suite`; `None`
@@ -61,8 +81,9 @@ pub(super) fn peer_bytes(area: &mut [u8], suite: CipherSuite, slot: usize) -> Op
     let (session_key, rest) = bytes.split_at_mut_checked(lengths.session_key)?;
     let (own_secret, rest) = rest.split_at_mut_checked(lengths.shared_secret)?;
     let (their_secret, rest) = rest.split_at_mut_checked(lengths.shared_secret)?;
-    let (own_encapsulation, display_name) = rest.split_at_mut_checked(lengths.encapsulation)?;
-    Some(PeerBytes { session_key, own_secret, their_secret, own_encapsulation, display_name })
+    let (own_encapsulation, rest) = rest.split_at_mut_checked(lengths.encapsulation)?;
+    let (display_name, announcement) = rest.split_at_mut_checked(MAX_DISPLAY_NAME_LENGTH)?;
+    Some(PeerBytes { session_key, own_secret, their_secret, own_encapsulation, display_name, announcement })
 }
 
 /// One part of the bytes of a peer.
@@ -77,6 +98,11 @@ pub(super) enum PeerPart {
     /// The display name, its first `length` bytes.
     DisplayName {
         /// The length of the name.
+        length: usize,
+    },
+    /// The announcement of the session held, its first `length` bytes.
+    Announcement {
+        /// The length of the announcement.
         length: usize,
     },
 }
@@ -96,6 +122,7 @@ pub(super) fn peer_part(area: &[u8], suite: CipherSuite, slot: usize, part: Peer
         PeerPart::TheirSecret => (2, lengths.shared_secret),
         PeerPart::OwnEncapsulation => (3, lengths.encapsulation),
         PeerPart::DisplayName { length } => (4, length.min(MAX_DISPLAY_NAME_LENGTH)),
+        PeerPart::Announcement { length } => (5, length.min(held_announcement_room(suite))),
     };
     let before = fields.get(..index)?.iter().try_fold(0_usize, |sum, field| sum.checked_add(*field))?;
     let start = peer_bytes_length(suite).checked_mul(slot)?.checked_add(before)?;
@@ -228,6 +255,8 @@ pub(super) struct Peer {
     pub(super) address_count: usize,
     /// The length of its display name in its bytes, once checked.
     pub(super) display_name: Option<usize>,
+    /// The length of the announcement of its session in its bytes (format 7.3).
+    pub(super) announcement_length: usize,
     /// Its line in the group state held came in a line packet of this session (format 9.13).
     pub(super) line_held: bool,
     /// The own line packets owed to it in this pipe (format 9.13).
@@ -375,6 +404,7 @@ impl Core<'_> {
         {
             bytes.session_key.zeroize();
             bytes.display_name.zeroize();
+            bytes.announcement.zeroize();
         }
         if let Some(addresses) = self.addresses_of(slot) {
             addresses.fill(AddressSlot::default());

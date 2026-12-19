@@ -27,7 +27,7 @@ use super::session::held_group;
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Check, DecodeError, Group,
+    AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Check, DecodeError, Element, Group,
     MESSAGE_HEADER_LENGTH, MessageKind, SliceWriter, label, named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
@@ -38,6 +38,8 @@ use crate::status::Status;
 const SECTION_ANNOUNCEMENT: &core::ffi::CStr = c"format 7.5";
 /// The section of the rules of addressed session announcements.
 const SECTION_ADDRESSED: &core::ffi::CStr = c"format 7.2";
+/// The section of the announcement sent back.
+const SECTION_SEND_BACK: &core::ffi::CStr = c"format 7.3";
 /// The section of the rules every message is read by.
 pub(super) const SECTION_READING: &core::ffi::CStr = c"format 3.5";
 /// The section of the messages this version of the library does not take yet.
@@ -419,6 +421,26 @@ impl Core<'_> {
             return self.take_hosted_announcement(from, &message.announcement, device);
         }
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_ANNOUNCEMENT, location).of(device));
+        // An announcement of a session before the one held is answered with the one held, whatever
+        // group state its line is of and whatever the certificate says of its key: the session held
+        // outlives the line (format 7.3, 7.5, 6.7).
+        if let Some(slot) = self.peer_slot(device.as_bytes())
+            && self
+                .held_boot_count(slot)
+                .is_some_and(|held_boot_count| held_boot_count > message.announcement.boot_count())
+        {
+            let member_key = message.line.line.member_key;
+            if self.reference(label::KEY_REFERENCE, member_key)? != device {
+                return Err(discard(Rule::LineNotHeld, here!()));
+            }
+            if message.announcement.epoch() != held.epoch {
+                return Err(discard(Rule::Epoch, here!()));
+            }
+            if !self.announcement_verifies(&message.announcement, MemberKey::Given(member_key))? {
+                return Err(discard(Rule::Signature, here!()));
+            }
+            return Err(self.send_back(from, slot, device));
+        }
         // 1. The group state number: a later one is asked of the host (format 9.11).
         if message.group_state_number > held.group_state_number {
             self.state_request_owed = true;
@@ -511,18 +533,27 @@ impl Core<'_> {
                     .ok_or_else(|| internal(here!()))?;
                 match boot_count.cmp(&held_boot_count) {
                     core::cmp::Ordering::Equal if held_session == session => (slot, false),
-                    // Another key with the same boot count is copied key evidence, and a lower
-                    // boot count is answered by sending back the one held (format 7.3): a later
-                    // step of this library does both; the message is discarded now.
-                    core::cmp::Ordering::Equal | core::cmp::Ordering::Less => {
+                    // Another key with the same boot count is copied key evidence (format 7.3),
+                    // which this version of the library does not make yet.
+                    core::cmp::Ordering::Equal => {
                         return Err(discard(Rule::Session, SECTION_ANNOUNCEMENT, here!()));
                     }
+                    // A lower boot count is answered with the announcement held (format 7.3).
+                    core::cmp::Ordering::Less => return Err(self.send_back(from, slot, device)),
                     // A later session replaces the one held and ends its pipe (format 7.5).
                     core::cmp::Ordering::Greater => (slot, true),
                 }
             }
             None => (self.free_peer_slot().ok_or_else(|| discard(Rule::Capacity, c"api 10", here!()))?, true),
         };
+        // The announcement is kept as it came, to be sent back (format 7.3); one too long for its
+        // place is not taken.
+        let mut counter = crate::codec::Counter::new();
+        announcement.write(held.suite, &mut counter).map_err(|_| internal(here!()))?;
+        let announcement_length = counter.total();
+        if new_session && announcement_length > super::peers::held_announcement_room(held.suite) {
+            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
+        }
         // The encapsulation of an addressed announcement, before anything is kept: a rejected
         // one changes nothing.
         let mut their_secret = zeroize::Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
@@ -548,6 +579,7 @@ impl Core<'_> {
             self.end_transfers(Some(device), super::transfers::EndReason::PeerRestarted);
             self.end_pipe(slot);
             self.keep_peer_session(slot, device, facts, boot_count, session, announcement.session_key())?;
+            self.keep_announcement(slot, announcement, announcement_length)?;
         }
         if decapsulated {
             let length = held.suite.lengths().shared_secret;
@@ -605,6 +637,7 @@ impl Core<'_> {
             last_received,
             address_count,
             display_name,
+            announcement_length: 0,
             line_held: false,
             lines_owed: 0,
             lines_sent: 0,
@@ -614,6 +647,48 @@ impl Core<'_> {
             pipe: Pipe::new(),
         });
         Ok(())
+    }
+
+    /// The boot count of the session held in slot `slot`.
+    fn held_boot_count(&self, slot: usize) -> Option<u32> {
+        self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).map(|peer| peer.boot_count)
+    }
+
+    /// Keeps `announcement`, of `length` bytes, as the announcement of the session of slot `slot`.
+    fn keep_announcement(
+        &mut self,
+        slot: usize,
+        announcement: &Announcement<'_>,
+        length: usize,
+    ) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let bytes = peer_bytes(self.areas.peer_bytes, held.suite, slot).ok_or_else(|| internal(here!()))?;
+        let place = bytes.announcement.get_mut(..length).ok_or_else(|| internal(here!()))?;
+        let mut writer = SliceWriter::new(place);
+        announcement.write(held.suite, &mut writer).map_err(|_| internal(here!()))?;
+        let peer =
+            self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
+        peer.announcement_length = length;
+        Ok(())
+    }
+
+    /// The answer to an announcement from `from` of a session of `device` before the one held in
+    /// slot `slot`: the announcement held is sent back to that device as it is, unless the core
+    /// keeps its key as copied, and the one that came is not taken (format 7.3). One message of
+    /// this kind waits at a time.
+    pub(super) fn send_back(&mut self, from: &TransportAddress, slot: usize, device: KeyReference) -> Refusal {
+        let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SEND_BACK, location).of(device));
+        let copied =
+            self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| peer.marks.key_copied);
+        if copied {
+            return discard(Rule::CopiedKey, here!());
+        }
+        if self.clear_reply.is_some() {
+            return discard(Rule::Capacity, here!());
+        }
+        self.clear_reply = Some(super::removal::ClearReply::HeldAnnouncement { address: *from, device });
+        discard(Rule::Session, here!())
     }
 
     /// `RefHash(label, value)` in the suite of the group held (format 10.4).

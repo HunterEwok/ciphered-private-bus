@@ -212,6 +212,35 @@ fn the_announcement_of_a_revoked_device_is_not_taken() {
 }
 
 #[test]
+fn the_announcement_held_of_a_revoked_device_goes_back_to_an_earlier_session() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, test_config());
+    let first_round = announcements(&mut nodes);
+    for message in &first_round {
+        for to in 0..DEVICES {
+            if reaches(&nodes, message, to) {
+                give_to(&mut nodes, to, message.from, &message.bytes).unwrap();
+            }
+        }
+    }
+    assert!(settle(&mut nodes).is_empty());
+    let boot_count = nodes[SECOND].core.state().boot_count;
+    nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
+    super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
+    assert!(settle(&mut nodes).is_empty());
+    let mut revoking = CertificateFields::of(&group, FIRST_HOST_NUMBER);
+    revoking.revoked = vec![SECOND_LINE];
+    certify(&mut nodes, &group, &revoking, FIRST).unwrap();
+    settle(&mut nodes);
+    // The member exchanges no packets with the revoked device, but sends back the announcement it
+    // holds as it would to any device (format 6.7, 7.3).
+    let earlier = from_node(&first_round, SECOND);
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, FIRST), Rule::Session);
+    assert_sent_back(&mut nodes, FIRST, SECOND, boot_count + 1);
+}
+
+#[test]
 fn a_certificate_suspends_and_revokes_and_a_later_one_lifts_both() {
     let mut memories = memories(&test_config(), DEVICES);
     let (mut nodes, group) = settled(&mut memories);

@@ -60,6 +60,15 @@ pub fn longest_announcement_with_line(suite: CipherSuite) -> usize {
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
+/// Bytes of the longest `AnnouncementWithState` of `suite`: the longest group state of this minor
+/// version, the longest line and proof and a session announcement (format 7.6, 13.4).
+#[must_use]
+pub fn longest_announcement_with_state(suite: CipherSuite) -> usize {
+    [group_state_length(suite), longest_line(suite), longest_proof(suite), session_announcement_length(suite)]
+        .into_iter()
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+}
+
 /// Bytes of the longest `GroupStateCertificate` of `suite`: two of the longest line sets (format
 /// 6.7, 13.4).
 #[must_use]
@@ -159,10 +168,15 @@ pub fn longest_host_line(suite: CipherSuite) -> usize {
 /// Bytes of the longest message the core makes with `suite`.
 #[must_use]
 pub fn longest_message_sent(suite: CipherSuite) -> usize {
-    [longest_announcement_with_line(suite), longest_line_packet(suite), longest_data_packet(suite)]
-        .into_iter()
-        .max()
-        .unwrap_or(0)
+    [
+        longest_announcement_with_line(suite),
+        longest_announcement_with_state(suite),
+        longest_line_packet(suite),
+        longest_data_packet(suite),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(0)
 }
 
 /// Bytes of the longest message the host makes with `suite` beyond those of any device: the
@@ -184,6 +198,7 @@ pub fn longest_host_message_sent(suite: CipherSuite, hosted_members: u16) -> usi
 pub fn longest_message_taken(suite: CipherSuite) -> usize {
     [
         longest_announcement_with_line(suite),
+        longest_announcement_with_state(suite),
         longest_line_packet(suite),
         longest_data_packet(suite),
         longest_certificate_packet(suite),

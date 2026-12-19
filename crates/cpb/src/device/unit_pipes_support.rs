@@ -242,3 +242,20 @@ pub(super) fn give_to(nodes: &mut [Node<'_>], to: usize, from: usize, bytes: &[u
     let address = nodes[from].address;
     give(&mut nodes[to].core, &address, bytes)
 }
+
+/// Checks that node `from` sends one message now: the announcement it holds of the session of
+/// node `to` with `boot_count`, as it came, to that node at its address (format 7.3).
+pub(super) fn assert_sent_back(nodes: &mut [Node<'_>], from: usize, to: usize, boot_count: u32) {
+    let sent = poll_message(&mut nodes[from].core).unwrap();
+    assert!(poll_message(&mut nodes[from].core).is_none());
+    assert_eq!(sent.destination, Destination::Device { device: nodes[to].device(), address: nodes[to].address });
+    let announcement = match crate::codec::AnyMessage::decode(&sent.bytes, first_suite()).unwrap() {
+        crate::codec::AnyMessage::SessionAnnouncement(message) => crate::codec::Announcement::Session(message),
+        crate::codec::AnyMessage::AddressedSessionAnnouncement(message) => {
+            crate::codec::Announcement::Addressed(message)
+        }
+        other => panic!("not an announcement: {other:?}"),
+    };
+    assert_eq!(announcement.device(), nodes[to].device().as_bytes());
+    assert_eq!(announcement.boot_count(), boot_count);
+}

@@ -23,6 +23,7 @@ use super::group;
 use super::host::{LONGEST_PATH, LinePath, proven_line_at};
 use super::log::KeyReference;
 use super::names::Rule;
+use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, Refusal};
 use super::session::{Announcing, held_group};
 use super::transmit::{Destination, TransportAddress};
@@ -52,7 +53,8 @@ pub(super) struct AnsweredKey {
     absence: bool,
 }
 
-/// A message of the removal notice waiting to be sent, in the clear.
+/// A message sent in the clear in answer to one the device does not take, waiting to be sent:
+/// those of the removal notice and the announcement sent back (format 3.5, 7.3, 7.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClearReply {
     /// Host: a `KeyNotInGroup` naming `device` and `session`, to the address of the announcement.
@@ -68,6 +70,14 @@ pub(super) enum ClearReply {
     /// `AnnouncementWithState`.
     Absence {
         /// The address of the `AnnouncementWithState`.
+        address: TransportAddress,
+        /// The device.
+        device: KeyReference,
+    },
+    /// The announcement held of the session of `device`, as it came, to the address of an
+    /// announcement of an earlier session of that device (format 7.3).
+    HeldAnnouncement {
+        /// The address of the earlier announcement.
         address: TransportAddress,
         /// The device.
         device: KeyReference,
@@ -286,6 +296,11 @@ impl Core<'_> {
             ClearReply::WithState { host, address } => {
                 (Destination::Device { device: host, address }, self.write_with_state()?)
             }
+            ClearReply::HeldAnnouncement { address, device } => match self.write_held_announcement(device)? {
+                Some(length) => (Destination::Device { device, address }, length),
+                // The session held is no longer there: nothing to send back.
+                None => return Ok(None),
+            },
         };
         self.step(SECTION_REMOVAL_NOTICE, here!());
         Ok(Some(written))
@@ -352,6 +367,24 @@ impl Core<'_> {
         let mut writer = SliceWriter::new(self.areas.message_out);
         message.encode_with_absence(neighbors, suite, &mut writer).map_err(|_| internal(here!()))?;
         Ok(writer.written())
+    }
+
+    /// Writes the announcement held of the session of `device`, as it came, into the area of
+    /// messages lent: its length; none if the core no longer holds a session of that device.
+    fn write_held_announcement(&mut self, device: KeyReference) -> Result<Option<usize>, Failure> {
+        let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+        let Some(slot) = self.peer_slot(device.as_bytes()) else { return Ok(None) };
+        let length = self
+            .peer_table
+            .get(slot)
+            .and_then(|entry| entry.peer.as_ref())
+            .map(|peer| peer.announcement_length)
+            .ok_or_else(|| internal(here!()))?;
+        let held = peer_part(self.areas.peer_bytes, suite, slot, PeerPart::Announcement { length })
+            .filter(|held| held.len() == length)
+            .ok_or_else(|| internal(here!()))?;
+        self.areas.message_out.get_mut(..length).ok_or_else(|| internal(here!()))?.copy_from_slice(held);
+        Ok(Some(length))
     }
 
     /// Group member: writes an `AnnouncementWithState` with the group state it holds, its line in

@@ -25,8 +25,8 @@ use super::unit_session_support::{START, confirm_records, external_core};
 use super::unit_support::*;
 use super::{Core, Phase};
 use crate::codec::{
-    Announcement, AnyMessage, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, SliceWriter,
-    read_message_header,
+    Announcement, AnnouncementWithLine, AnyMessage, Element, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION,
+    OWN_MINOR_VERSION, SliceWriter, read_message_header,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -182,7 +182,7 @@ fn each_answer_goes_to_its_device_and_is_made_once_for_each_pipe() {
 }
 
 #[test]
-fn a_later_session_replaces_the_one_held_and_an_earlier_is_discarded() {
+fn a_later_session_replaces_the_one_held_and_an_earlier_is_answered_with_it() {
     let config = test_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, _) = started_group(&mut memories, config);
@@ -213,7 +213,8 @@ fn a_later_session_replaces_the_one_held_and_an_earlier_is_discarded() {
     assert_pipes_match(&nodes);
     assert!(nodes[FIRST].event_kinds().contains(&EVENT_KIND_PEER_SESSION_STARTED));
     assert_eq!(nodes[FIRST].core.state().peer_count, 2);
-    // The announcement of the earlier session is discarded and changes nothing (format 7.5).
+    // The announcement of the earlier session is not taken and changes nothing (format 7.5); the
+    // one held goes back to the device as it is (format 7.3).
     let earlier = from_node(&first_round, SECOND);
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Session);
@@ -222,7 +223,22 @@ fn a_later_session_replaces_the_one_held_and_an_earlier_is_discarded() {
         nodes[FIRST].core.last_error().unwrap().message_kind,
         u32::from(MessageKind::AnnouncementWithLine.value())
     );
+    // One answer waits at a time; another earlier announcement meanwhile gets none.
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
+    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot + 1);
     assert_eq!(pipe_key(&nodes[FIRST].core, &second, true).unwrap(), new_keys);
+    // Its line may be of another group state: the session held outlives the line (format 7.3).
+    let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(&earlier, first_suite()) else {
+        panic!("not an announcement with a line")
+    };
+    let other_state = AnnouncementWithLine { group_state_number: message.group_state_number + 1, ..message };
+    let mut other_bytes = super::unit_group_support::Bytes::default();
+    other_state.write(first_suite(), &mut other_bytes).unwrap();
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &other_bytes.0), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Session);
+    assert_sent_back(&mut nodes, FIRST, SECOND, old_boot + 1);
+    assert_eq!(nodes[FIRST].core.state().peer_count, 2);
 }
 
 #[test]
@@ -248,7 +264,7 @@ fn the_own_session_that_ends_ends_its_pipes() {
 
 /// The announcement with line of the second member, changed by `change`, given to the first; the
 /// check that discards it.
-fn discard_of_changed(change: impl Fn(&mut crate::codec::AnnouncementWithLine<'_>, &[u8])) -> (Rule, bool) {
+fn discard_of_changed(change: impl Fn(&mut AnnouncementWithLine<'_>, &[u8])) -> (Rule, bool) {
     let config = test_config();
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, _) = started_group(&mut memories, config);

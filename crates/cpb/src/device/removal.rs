@@ -20,7 +20,7 @@
 use super::Core;
 use super::failure::{Failure, here};
 use super::group;
-use super::host::{LONGEST_PATH, LinePath, proven_line_at};
+use super::host::{KeyIndex, LONGEST_PATH, LinePath, proven_line_at};
 use super::log::KeyReference;
 use super::names::Rule;
 use super::peers::{PeerPart, peer_part};
@@ -32,7 +32,7 @@ use crate::codec::{
     MAX_ABSENCE_NEIGHBORS, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, ProvenKey, SessionAnnouncement, SliceWriter,
     label, split_signature,
 };
-use crate::crypto::Signer;
+use crate::crypto::{Signer, SuiteCrypto};
 use crate::signed::verify_signed;
 use crate::status::Status;
 
@@ -316,41 +316,9 @@ impl Core<'_> {
         let full_record = self.areas.full_group_state.get(..hosted.record_length).ok_or_else(|| internal(here!()))?;
         let (_, full, _) =
             super::host::decode_full_group_state(full_record, &self.config).map_err(|_| internal(here!()))?;
-        let index = super::host::KeyIndex::new(self.areas.hosted_keys, hash, held.line_count)
-            .ok_or_else(|| internal(here!()))?;
-        let Err(above) = index.find(device.as_bytes()) else {
-            return Err(internal(here!()));
-        };
-        // The leaves around the key: below and above it, or the one leaf at the end it lies
-        // beyond (format 6.8).
-        let count = index.count();
-        let positions = match above.checked_sub(1) {
-            None => [Some(above), None],
-            Some(below) if above == count => [Some(below), None],
-            Some(below) => [Some(below), Some(above)],
-        };
+        let index = KeyIndex::new(self.areas.hosted_keys, hash, held.line_count).ok_or_else(|| internal(here!()))?;
         let mut paths: [LinePath; MAX_ABSENCE_NEIGHBORS] = [[0; LONGEST_PATH]; MAX_ABSENCE_NEIGHBORS];
-        let mut lengths = [0_usize; MAX_ABSENCE_NEIGHBORS];
-        for ((position, path), length) in positions.iter().zip(paths.iter_mut()).zip(lengths.iter_mut()) {
-            if let Some(position) = position {
-                *length = index.path(crypto, *position, path).map_err(|_| internal(here!()))?;
-            }
-        }
-        let mut neighbors =
-            [ProvenKey { key: &[], proof: InclusionProof { line_index: 0, path: &[] } }; MAX_ABSENCE_NEIGHBORS];
-        let mut taken: usize = 0;
-        for ((position, path), length) in positions.iter().zip(paths.iter()).zip(lengths.iter()) {
-            let Some(position) = position else { continue };
-            let neighbor = neighbors.get_mut(taken).ok_or_else(|| internal(here!()))?;
-            *neighbor = ProvenKey {
-                key: index.key_at_position(*position).ok_or_else(|| internal(here!()))?,
-                proof: InclusionProof {
-                    line_index: u16::try_from(*position).map_err(|_| internal(here!()))?,
-                    path: path.get(..*length).ok_or_else(|| internal(here!()))?,
-                },
-            };
-            taken = taken.saturating_add(1);
-        }
+        let (neighbors, taken) = absence_neighbors(crypto, &index, device.as_bytes(), &mut paths)?;
         let neighbors = neighbors.get(..taken).ok_or_else(|| internal(here!()))?;
         let mut host_path: LinePath = [0; LONGEST_PATH];
         let host_line = proven_line_at(crypto, &full, held.host, &mut host_path)?;
@@ -425,6 +393,50 @@ impl Core<'_> {
         message.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         Ok(writer.written())
     }
+}
+
+/// The neighbors of the proof that the key reference `device` is absent from the key tree of
+/// `index`, with their paths written into `paths`, and how many there are: the leaves below and
+/// above it, or the one leaf at the end it lies beyond (format 6.8). `CPB_STATUS_INTERNAL` if the
+/// key is in the tree.
+pub(super) fn absence_neighbors<'p>(
+    crypto: &dyn SuiteCrypto,
+    index: &KeyIndex<'p>,
+    device: &[u8],
+    paths: &'p mut [LinePath; MAX_ABSENCE_NEIGHBORS],
+) -> Result<([ProvenKey<'p>; MAX_ABSENCE_NEIGHBORS], usize), Failure> {
+    let Err(above) = index.find(device) else {
+        return Err(internal(here!()));
+    };
+    let count = index.count();
+    let positions = match above.checked_sub(1) {
+        None => [Some(above), None],
+        Some(below) if above == count => [Some(below), None],
+        Some(below) => [Some(below), Some(above)],
+    };
+    let mut lengths = [0_usize; MAX_ABSENCE_NEIGHBORS];
+    for ((position, path), length) in positions.iter().zip(paths.iter_mut()).zip(lengths.iter_mut()) {
+        if let Some(position) = position {
+            *length = index.path(crypto, *position, path).map_err(|_| internal(here!()))?;
+        }
+    }
+    let paths: &'p [LinePath; MAX_ABSENCE_NEIGHBORS] = paths;
+    let mut neighbors =
+        [ProvenKey { key: &[], proof: InclusionProof { line_index: 0, path: &[] } }; MAX_ABSENCE_NEIGHBORS];
+    let mut taken: usize = 0;
+    for ((position, path), length) in positions.iter().zip(paths.iter()).zip(lengths.iter()) {
+        let Some(position) = position else { continue };
+        let neighbor = neighbors.get_mut(taken).ok_or_else(|| internal(here!()))?;
+        *neighbor = ProvenKey {
+            key: index.key_at_position(*position).ok_or_else(|| internal(here!()))?,
+            proof: InclusionProof {
+                line_index: u16::try_from(*position).map_err(|_| internal(here!()))?,
+                path: path.get(..*length).ok_or_else(|| internal(here!()))?,
+            },
+        };
+        taken = taken.saturating_add(1);
+    }
+    Ok((neighbors, taken))
 }
 
 /// A defect of the core.

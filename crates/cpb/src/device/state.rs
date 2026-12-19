@@ -30,6 +30,7 @@ use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::{CertificateHeld, seal_written};
 use super::receive::{Discard, Refusal};
+use super::removal::absence_neighbors;
 use super::session::held_group;
 use super::store::StoreContent;
 use super::transfers::EndReason;
@@ -164,10 +165,10 @@ impl Core<'_> {
             core::cmp::Ordering::Greater if offered.own_line.is_none() => Offer::Removed,
             core::cmp::Ordering::Greater => Offer::Later,
             core::cmp::Ordering::Equal => {
-                // One number, one group state: the owner signs no other under it.
+                // One number, one group state: another under the number held conflicts (goal 2).
                 let hash = self.reference(label::GROUP_STATE, to_be_signed).map_err(|_| Rule::None)?;
                 if held.group_state_hash.get(..suite.lengths().hash) != Some(hash.as_bytes()) {
-                    return Err(Rule::GroupStateNumber);
+                    return Err(Rule::ConflictingGroupState);
                 }
                 Offer::Same
             }
@@ -399,7 +400,8 @@ impl Core<'_> {
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it
     /// owes that session a group state update packet from the number named to the group state it
-    /// hosts, also when the two are the same (format 9.7, 9.11).
+    /// hosts, also when the two are the same, and also when that group state no longer names the
+    /// device (format 9.7, 9.11).
     pub(super) fn take_state_request(
         &mut self,
         slot: usize,
@@ -412,12 +414,13 @@ impl Core<'_> {
         if request.group_state_number > held.group_state_number {
             return Err(discard(Rule::GroupStateNumber, SECTION_STATE_REQUEST, here!()));
         }
-        // The proof that a device's key is absent from the group state hosted comes with the
-        // removal of group members; until then a request from a device the group state does not
-        // name is not answered.
-        if self.hosted_line_of(device.as_bytes()).is_none() {
+        // A core its group state names host that holds no full group state to host has nothing to
+        // answer from: in this version of the library that state comes only with its records.
+        if self.hosted_key_index().is_none() {
             return Err(discard(Rule::None, SECTION_LATER, here!()));
         }
+        // A device the group state hosted no longer names is answered too: its update carries the
+        // proof that its key is absent, by which it learns of its removal (format 9.7).
         let peer = self
             .peer_table
             .get_mut(slot)
@@ -450,7 +453,6 @@ impl Core<'_> {
         let (_, full, _) = decode_full_group_state(full_record, &self.config).map_err(|_| internal(here!()))?;
         let index = KeyIndex::new(self.areas.hosted_keys, suite.lengths().hash, held.line_count)
             .ok_or_else(|| internal(here!()))?;
-        let own_index = index.find(device.as_bytes()).map_err(|_| internal(here!()))?;
         let certificate_record =
             self.areas.issued_certificate.get(..issued.record_length).ok_or_else(|| internal(here!()))?;
         let certificate_message = certificate_record.get(with_header(0)..).ok_or_else(|| internal(here!()))?;
@@ -459,8 +461,18 @@ impl Core<'_> {
         };
         let mut host_path: LinePath = [0; LONGEST_PATH];
         let mut own_path: LinePath = [0; LONGEST_PATH];
+        let mut absence_paths: [LinePath; MAX_ABSENCE_NEIGHBORS] = [[0; LONGEST_PATH]; MAX_ABSENCE_NEIGHBORS];
         let host_line = proven_line_at(crypto, &full, held.host, &mut host_path)?;
-        let own_line = named_line_at(crypto, &full, own_index, &mut own_path)?;
+        // The receiver's line, or, for a device the group state no longer names, the proof that
+        // its key is absent (format 6.8, 9.7).
+        let (own_line, absence) = match index.find(device.as_bytes()) {
+            Ok(own_index) => (Some(named_line_at(crypto, &full, own_index, &mut own_path)?), None),
+            Err(_) => (None, Some(absence_neighbors(crypto, &index, device.as_bytes(), &mut absence_paths)?)),
+        };
+        let neighbors = match &absence {
+            Some((neighbors, taken)) => neighbors.get(..*taken).ok_or_else(|| internal(here!()))?,
+            None => &[],
+        };
         let content = GroupStateUpdatePacketContent {
             group_state_number,
             // Within one epoch the list is empty (format 9.7).
@@ -476,7 +488,10 @@ impl Core<'_> {
             crypto,
             suite,
             keys,
-            |writer| content.encode_with_own_line(Some(&own_line), suite, writer),
+            |writer| match &own_line {
+                Some(own) => content.encode_with_own_line(Some(own), suite, writer),
+                None => content.encode_with_absence(neighbors, suite, writer),
+            },
             self.areas.message_out,
         )
         .map_err(|_| internal(here!()))?;

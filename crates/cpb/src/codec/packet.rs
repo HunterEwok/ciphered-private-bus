@@ -9,7 +9,9 @@
 //! a new major version, so bytes beyond the last field of a content are malformed in any minor
 //! version (format 3.5).
 
-use super::common::{DisplayName, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, ProvenLine, SaltedName};
+use super::common::{
+    DisplayName, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, ProvenKey, ProvenLine, SaltedName,
+};
 use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{INVARIANT_HEADER_LENGTH, finish_without_tail, read_message_header};
 use super::group_state::{GroupState, GroupStateCertificate, OwnerKeyUpdate};
@@ -505,6 +507,40 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         let own: &[NamedLine<'_>] = own_line.map_or(&[], core::slice::from_ref);
         write_elements(sink, suite, own, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, UPDATE_OWN_LINE)?;
         self.own_absence.write(suite, sink)?;
+        self.group_state_certificate.write(suite, sink)
+    }
+
+    /// Writes the content with its kind, as [`PacketContent::encode`] writes it, to a receiver
+    /// that `group_state` does not name, with the proof of absence whose neighbors are `neighbors`,
+    /// written from a slice rather than read as a list (format 6.8, 9.7). The fields `own_line` and
+    /// `own_absence` of `self` are empty.
+    ///
+    /// # Errors
+    ///
+    /// `self.own_line` or `self.own_absence` is not empty, the neighbors do not have the shape of
+    /// a proof of absence, a field has no encoding, or the sink is full.
+    pub fn encode_with_absence<S: Sink + ?Sized>(
+        &self,
+        neighbors: &[ProvenKey<'_>],
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
+        if !self.own_line.is_empty() || !self.own_absence.neighbors.is_empty() {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, UPDATE_OWN_LINE));
+        }
+        let out_of_range = |error: DecodeError| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place);
+        let line_count = self.group_state.line_count;
+        self.host_line.line.check_host_line().map_err(out_of_range)?;
+        self.host_line.check_permissions(Some(line_count)).map_err(out_of_range)?;
+        self.group_state_certificate.check_against(line_count).map_err(out_of_range)?;
+        put_u8(sink, PacketKind::GroupStateUpdate.value(), CONTENT_KIND)?;
+        put_u32(sink, self.group_state_number, UPDATE_NUMBER)?;
+        self.owner_key_updates.write(sink, suite, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;
+        self.group_state.write(suite, sink)?;
+        self.group_name.write(suite, sink)?;
+        self.host_line.write(suite, sink)?;
+        self.own_line.write(sink, suite, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, UPDATE_OWN_LINE)?;
+        KeyAbsenceProof::write_neighbors(neighbors, line_count, suite, sink)?;
         self.group_state_certificate.write(suite, sink)
     }
 

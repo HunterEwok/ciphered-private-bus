@@ -296,3 +296,46 @@ fn a_member_the_host_no_longer_names_learns_from_the_host_that_it_is_removed() {
     give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
     assert_removed(&mut nodes[FIRST]);
 }
+
+/// The host `core` goes on with the full group state of `group` in place of the one it hosts,
+/// with its pipes as they are, as when the group owner gives it a later group state.
+fn host_moves_to(core: &mut super::Core<'_>, group: &TestGroup) {
+    let record = group.full_group_state_record();
+    core.areas.full_group_state[..record.len()].copy_from_slice(&record);
+    core.group_records.full_group_state = Some(record.len());
+    core.group_records.issued_certificate = None;
+    let key = core.device_key.unwrap();
+    let held = core.take_group_set(key).unwrap().unwrap();
+    core.group = Some(held);
+    core.advance_and_log();
+}
+
+#[test]
+fn a_member_with_a_pipe_to_the_host_learns_of_its_removal_from_the_update_it_asks_for() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, host_config());
+    let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
+    for member in [FIRST, SECOND] {
+        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+    }
+    host_joins(&mut nodes[HOST].core, &earlier);
+    settle(&mut nodes);
+    for member in [FIRST, SECOND] {
+        confirm_with(&mut nodes[member].core, Status::Ok);
+    }
+    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
+
+    // The host takes a group state that no longer names the first member, and certifies it.
+    let removing = without_first(&nodes, REMOVING);
+    host_moves_to(&mut nodes[HOST].core, &removing);
+    confirm_with(&mut nodes[HOST].core, Status::Ok);
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    // The members discard its certificate of a later group state and ask for it; the host answers
+    // the first with the proof that its key is absent.
+    settle_apart(&mut nodes);
+    assert_removed(&mut nodes[FIRST]);
+    // The second member is still named: it writes the later group state.
+    let written = confirm_with(&mut nodes[SECOND].core, Status::Ok);
+    assert!(written.iter().any(|(kind, _)| *kind == RecordKind::GroupState), "{written:?}");
+}

@@ -11,7 +11,7 @@
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::CryptoError;
 
@@ -66,13 +66,11 @@ const BLOCK_LENGTH: usize = 64;
 
 /// An HMAC-SHA256 keyed with `key`, padded with zeros to a block as RFC 2104, Section 2, does.
 fn keyed(key: &[u8; OUTPUT_LENGTH]) -> HmacSha256 {
-    let mut block = [0; BLOCK_LENGTH];
+    let mut block = Zeroizing::new([0; BLOCK_LENGTH]);
     if let Some(start) = block.get_mut(..OUTPUT_LENGTH) {
         start.copy_from_slice(key);
     }
-    let mac = <HmacSha256 as KeyInit>::new(&block.into());
-    block.zeroize();
-    mac
+    <HmacSha256 as KeyInit>::new(&(*block).into())
 }
 
 /// `HMAC(key, parts...)` into `out`.

@@ -20,7 +20,7 @@ use p256::ecdsa::{Signature, VerifyingKey};
 use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{NonZeroScalar, PublicKey};
 use sha2::{Digest, Sha256};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
 use super::{CryptoError, HpkeIds, PrivateLengths, Signer, SuiteCrypto};
@@ -83,13 +83,13 @@ fn public_key(bytes: &[u8]) -> Result<PublicKey, CryptoError> {
 }
 
 /// The scalar of a private key: 32 bytes, from 1 to n - 1.
-fn private_scalar(bytes: &[u8]) -> Result<NonZeroScalar, CryptoError> {
+///
+/// The scalar is erased when it is dropped, on every path out of its user.
+fn private_scalar(bytes: &[u8]) -> Result<Zeroizing<NonZeroScalar>, CryptoError> {
     check_length(bytes, SCALAR_LENGTH)?;
-    let mut repr = p256::FieldBytes::default();
+    let mut repr = Zeroizing::new(p256::FieldBytes::default());
     repr.copy_from_slice(bytes);
-    let scalar = NonZeroScalar::from_repr(repr).into_option().ok_or(CryptoError::NotAKey);
-    repr.zeroize();
-    scalar
+    NonZeroScalar::from_repr(*repr).into_option().map(Zeroizing::new).ok_or(CryptoError::NotAKey)
 }
 
 /// Writes the uncompressed point of `public` into `out`.
@@ -104,7 +104,7 @@ pub(super) fn diffie_hellman(private: &[u8], public: &[u8], out: &mut [u8]) -> R
     check_length(out, SCALAR_LENGTH)?;
     let scalar = private_scalar(private).map_err(|_| CryptoError::Encoding)?;
     let point = public_key(public)?;
-    let shared = p256::ecdh::diffie_hellman(scalar, point.as_affine());
+    let shared = p256::ecdh::diffie_hellman(&*scalar, point.as_affine());
     out.copy_from_slice(shared.raw_secret_bytes());
     Ok(())
 }
@@ -123,11 +123,9 @@ impl P256ChaCha20Poly1305 {
     fn extract_and_expand(&self, dh: &[u8], enc: &[u8], public: &[u8], shared: &mut [u8]) -> Result<(), CryptoError> {
         check_length(shared, HASH_LENGTH)?;
         let suite_id = kem_suite_id(KEM_ID);
-        let mut prk = [0; HASH_LENGTH];
-        let result = labeled_extract(self, &suite_id, &[], b"eae_prk", &[dh], &mut prk)
-            .and_then(|()| labeled_expand(self, &suite_id, &prk, b"shared_secret", &[enc, public], shared));
-        prk.zeroize();
-        result
+        let mut prk = Zeroizing::new([0; HASH_LENGTH]);
+        labeled_extract(self, &suite_id, &[], b"eae_prk", &[dh], &mut *prk)?;
+        labeled_expand(self, &suite_id, &*prk, b"shared_secret", &[enc, public], shared)
     }
 }
 
@@ -216,20 +214,20 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         check_length(private, SCALAR_LENGTH)?;
         check_length(public, POINT_LENGTH)?;
         let suite_id = kem_suite_id(KEM_ID);
-        let mut prk = [0; HASH_LENGTH];
-        labeled_extract(self, &suite_id, &[], b"dkp_prk", &[ikm], &mut prk)?;
-        let mut found = Err(CryptoError::NotAKey);
-        for counter in 0..=LAST_CANDIDATE {
-            labeled_expand(self, &suite_id, &prk, b"candidate", &[&[counter]], private)?;
-            if let Some(byte) = private.first_mut() {
-                *byte &= CANDIDATE_BITMASK;
+        let mut prk = Zeroizing::new([0; HASH_LENGTH]);
+        let found = labeled_extract(self, &suite_id, &[], b"dkp_prk", &[ikm], &mut *prk).and_then(|()| {
+            for counter in 0..=LAST_CANDIDATE {
+                labeled_expand(self, &suite_id, &*prk, b"candidate", &[&[counter]], private)?;
+                if let Some(byte) = private.first_mut() {
+                    *byte &= CANDIDATE_BITMASK;
+                }
+                if let Ok(scalar) = private_scalar(private) {
+                    return write_point(&PublicKey::from_secret_scalar(&scalar), public);
+                }
             }
-            if let Ok(scalar) = private_scalar(private) {
-                found = write_point(&PublicKey::from_secret_scalar(&scalar), public);
-                break;
-            }
-        }
-        prk.zeroize();
+            Err(CryptoError::NotAKey)
+        });
+        // A key pair that could not be made leaves no candidate behind.
         if found.is_err() {
             private.zeroize();
         }
@@ -239,27 +237,20 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
     fn kem_encap(&self, public: &[u8], ikm: &[u8], shared: &mut [u8], enc: &mut [u8]) -> Result<(), CryptoError> {
         public_key(public)?;
         check_length(enc, POINT_LENGTH)?;
-        let mut ephemeral = [0; SCALAR_LENGTH];
-        let mut dh = [0; SCALAR_LENGTH];
-        let result = self
-            .kem_derive_key_pair(ikm, &mut ephemeral, enc)
-            .and_then(|()| diffie_hellman(&ephemeral, public, &mut dh))
-            .and_then(|()| self.extract_and_expand(&dh, enc, public, shared));
-        ephemeral.zeroize();
-        dh.zeroize();
-        result
+        let mut ephemeral = Zeroizing::new([0; SCALAR_LENGTH]);
+        let mut dh = Zeroizing::new([0; SCALAR_LENGTH]);
+        self.kem_derive_key_pair(ikm, &mut *ephemeral, enc)?;
+        diffie_hellman(&*ephemeral, public, &mut *dh)?;
+        self.extract_and_expand(&*dh, enc, public, shared)
     }
 
     fn kem_decap(&self, enc: &[u8], private: &[u8], public: &[u8], shared: &mut [u8]) -> Result<(), CryptoError> {
         check_length(enc, POINT_LENGTH)?;
         check_length(private, SCALAR_LENGTH)?;
         check_length(public, POINT_LENGTH)?;
-        let mut dh = [0; SCALAR_LENGTH];
-        let result = diffie_hellman(private, enc, &mut dh)
-            .map_err(|_| CryptoError::Decap)
-            .and_then(|()| self.extract_and_expand(&dh, enc, public, shared));
-        dh.zeroize();
-        result
+        let mut dh = Zeroizing::new([0; SCALAR_LENGTH]);
+        diffie_hellman(private, enc, &mut *dh).map_err(|_| CryptoError::Decap)?;
+        self.extract_and_expand(&*dh, enc, public, shared)
     }
 
     fn signature_key_pair(

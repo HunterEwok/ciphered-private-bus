@@ -9,7 +9,7 @@
 //! the context still counts its sequence number as Section 5.2 asks, so that the vectors of
 //! RFC 9180 with several messages check it.
 
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{CryptoError, HpkeIds, SuiteCrypto};
 use crate::codec::CipherSuite;
@@ -160,7 +160,7 @@ impl HpkeContext {
         let mode = [MODE_BASE];
         let psk_id_hash = first(&psk_id_hash, hash)?;
         let info_hash = first(&info_hash, hash)?;
-        let mut secret = [0; MAX_HASH_LENGTH];
+        let mut secret = Zeroizing::new([0; MAX_HASH_LENGTH]);
         let secret_length = hash;
         labeled_extract(crypto, &suite_id, shared_secret, b"secret", &[], first_mut(&mut secret, secret_length)?)?;
         let mut context = Self {
@@ -192,7 +192,6 @@ impl HpkeContext {
             schedule(b"base_nonce", first_mut(&mut context.base_nonce, lengths.aead_nonce)?)?;
             schedule(b"exp", first_mut(&mut context.exporter_secret, hash)?)
         })();
-        secret.zeroize();
         result.map(|()| context)
     }
 
@@ -210,12 +209,9 @@ impl HpkeContext {
         enc: &mut [u8],
     ) -> Result<Self, CryptoError> {
         let shared_length = crypto.suite().lengths().shared_secret;
-        let mut shared = [0; MAX_HASH_LENGTH];
-        let result = crypto
-            .kem_encap(recipient_public, ikm, first_mut(&mut shared, shared_length)?, enc)
-            .and_then(|()| Self::key_schedule(crypto, first(&shared, shared_length)?, info));
-        shared.zeroize();
-        result
+        let mut shared = Zeroizing::new([0; MAX_HASH_LENGTH]);
+        crypto.kem_encap(recipient_public, ikm, first_mut(&mut shared, shared_length)?, enc)?;
+        Self::key_schedule(crypto, first(&shared, shared_length)?, info)
     }
 
     /// `SetupBaseR(enc, skR, info)` (RFC 9180, Section 5.1.1), `recipient_public` being the
@@ -232,12 +228,9 @@ impl HpkeContext {
         info: &[u8],
     ) -> Result<Self, CryptoError> {
         let shared_length = crypto.suite().lengths().shared_secret;
-        let mut shared = [0; MAX_HASH_LENGTH];
-        let result = crypto
-            .kem_decap(enc, recipient_private, recipient_public, first_mut(&mut shared, shared_length)?)
-            .and_then(|()| Self::key_schedule(crypto, first(&shared, shared_length)?, info));
-        shared.zeroize();
-        result
+        let mut shared = Zeroizing::new([0; MAX_HASH_LENGTH]);
+        crypto.kem_decap(enc, recipient_private, recipient_public, first_mut(&mut shared, shared_length)?)?;
+        Self::key_schedule(crypto, first(&shared, shared_length)?, info)
     }
 
     /// `ComputeNonce(seq)`: the base nonce XOR the sequence number (RFC 9180, Section 5.2).

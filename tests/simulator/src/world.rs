@@ -788,6 +788,22 @@ impl World {
             .collect()
     }
 
+    /// The time of the first event of a core since `mark` that `matches`, if there is one.
+    #[must_use]
+    pub fn time_of_event(
+        &self,
+        participant: Participant,
+        mark: usize,
+        matches: impl Fn(&Event) -> bool,
+    ) -> Option<u64> {
+        self.history.iter().skip(mark).filter(|entry| entry.participant == participant).find_map(|entry| {
+            match &entry.happening {
+                Happening::Event(event) if matches(event) => Some(entry.time),
+                _ => None,
+            }
+        })
+    }
+
     /// The events of a tool since `mark`, in order.
     #[must_use]
     pub fn tool_events_since(&self, participant: Participant, mark: usize) -> Vec<&ToolEvent> {

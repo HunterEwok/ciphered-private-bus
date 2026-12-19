@@ -1378,91 +1378,92 @@ tests = []
 id = "T-076"
 state = "New device"
 input = "`startup`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
 
 [[transition]]
 id = "T-077"
 state = "First host without a group state"
 input = "`startup`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
 
 [[transition]]
 id = "T-078"
 state = "Bootstrapped, Host after the group closure"
 input = "`startup`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
 
 [[transition]]
 id = "T-079"
 state = "Group member without a group state certificate, Group member"
 input = "`startup`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
 
 [[transition]]
 id = "T-080"
 state = "Host without a group state certificate, Host"
 input = "`startup`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
 
 [[transition]]
 id = "T-081"
 state = "Stopped"
 input = "`startup`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
 
 [[transition]]
 id = "T-082"
 state = "New device, First host without a group state"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 
 [[transition]]
 id = "T-083"
 state = "Bootstrapped, Host without a group state certificate, Host, Host after the group closure"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 
 [[transition]]
 id = "T-084"
 state = "Group member without a group state certificate, Group member"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 
 [[transition]]
 id = "T-085"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`failed_packet_limit`"
 tests = []
+outside = "the limit of failed packets of a key (format 4.2, 9.10) is 2^46 blocks or more, or 2^21 packets in suite 0x0005; no run of the tests reaches it through the interface"
 
 [[transition]]
 id = "T-086"
 state = "New device"
 input = "`short_code_window_end`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::short_code_window_closes_at_its_end"]
 
 [[transition]]
 id = "T-087"
 state = "First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`short_code_window_end`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::only_their_keepers_close_codes_and_windows"]
 
 [[transition]]
 id = "T-088"
 state = "Host without a group state certificate, Host, Host after the group closure"
 input = "`bootstrapping_code_end`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::hosts_close_codes_at_their_time"]
 
 [[transition]]
 id = "T-089"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member"
 input = "`bootstrapping_code_end`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::only_their_keepers_close_codes_and_windows"]
 
 [[transition]]
 id = "T-090"
 state = "Stopped"
 input = "`session_lifetime_end`, `packet_key_limit`, `failed_packet_limit`, `short_code_window_end`, `bootstrapping_code_end`"
-tests = []
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 
 [[transition]]
 id = "T-091"

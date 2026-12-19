@@ -1662,13 +1662,13 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 name = "STATE_UNSIGNED"
 falsifies = "state_authentic"
 says = "a group state is taken without the group owner's signature"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
 name = "EPOCH_UNSIGNED"
 falsifies = "state_authentic"
 says = "the signature on a state leaves out the epoch and the next key hash"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
 name = "UPDATE_UNSIGNED"
@@ -1728,13 +1728,13 @@ awaits = "a message that differs from an honest one only in what the variant lea
 name = "LINE_NOT_INCLUDED"
 falsifies = "state_authentic"
 says = "a line is taken without its proof under the root"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
 name = "TREE_EXTENDED"
 falsifies = "state_authentic"
 says = "the adversary adds a line to a tree of the group owner"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails"]
 
 [[keys_variant]]
 name = "CLOSURE_UNSIGNED"
@@ -1782,73 +1782,73 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_th
 name = "CSTATE_ANY_MEMBER"
 falsifies = "cstate_authentic"
 says = "an entry signed by the member it names is taken"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
 name = "CSTATE_UNSIGNED"
 falsifies = "cstate_authentic"
 says = "an entry is taken without a signature"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 
 [[keys_variant]]
 name = "CSTATE_NUMBER_OPEN"
 falsifies = "cstate_authentic"
 says = "the signature on a certified group state does not cover its number"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 
 [[keys_variant]]
 name = "NAME_UNCHECKED"
 falsifies = "name_authentic"
 says = "a display name and the group name are taken without their hashes"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[keys_variant]]
 name = "GROUP_NAME_UNCHECKED"
 falsifies = "name_authentic"
 says = "the name of the group is taken without comparing it with its hash"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[keys_variant]]
 name = "LINE_TWICE"
 falsifies = "name_unique"
 says = "the group owner puts two lines of one key into a tree"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match"]
 
 [[keys_variant]]
 name = "ROOT_TWICE"
 falsifies = "name_unique"
 says = "the group owner signs two roots under one number"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
 
 [[keys_variant]]
 name = "LINE_NAMES_GROUP"
 falsifies = "name_unique"
 says = "a line names the value that stands for the group"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
 
 [[keys_variant]]
 name = "STATE_PACKET_OPEN"
 falsifies = "state_packet_authentic"
 says = "a state packet is taken in the clear, with no exchange"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
 name = "STATE_PACKET_ANY_SENDER"
 falsifies = "state_packet_from_host"
 says = "a state packet is taken from the session of any member"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
 name = "UNAVAILABLE_OPEN"
 falsifies = "state_packet_authentic"
 says = "an update unavailable packet is taken in the clear, with no exchange"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
 name = "UNAVAILABLE_ANY_SENDER"
 falsifies = "state_packet_from_host"
 says = "an update unavailable packet is taken from the session of any member"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
 name = "ANNOUNCEMENT_UNSIGNED"
@@ -1938,31 +1938,31 @@ tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discar
 name = "ONE_SECRET"
 falsifies = "packet_authentic"
 says = "the packet key uses the sender's secret only"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_than_the_format_says_are_discarded"]
 
 [[keys_variant]]
 name = "HEADER_OPEN"
 falsifies = "packet_authentic"
 says = "the packet authentication leaves out the header"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_than_the_format_says_are_discarded"]
 
 [[keys_variant]]
 name = "SAME_KIND"
 falsifies = "packet_authentic"
 says = "a setup packet and a data packet carry one kind label"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 
 [[keys_variant]]
 name = "GROUP_UNBOUND"
 falsifies = "packet_authentic"
 says = "neither announcements nor the key name the group and the suite"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_than_the_format_says_are_discarded"]
 
 [[keys_variant]]
 name = "CLEAR_PACKET"
 falsifies = "packet_secret"
 says = "the body of a packet is sent beside the packet"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 
 [[keys_variant]]
 name = "SELF_EXCHANGE"
@@ -1974,7 +1974,7 @@ tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_noth
 name = "PACKET_ANY_EXCHANGE"
 falsifies = "members_only"
 says = "a packet is taken under the key of a bootstrapping exchange"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update"]
 
 [[keys_variant]]
 name = "PEER_UNCHECKED"
@@ -1986,13 +1986,13 @@ tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permissi
 name = "PIPE_KEPT"
 falsifies = "accepted_under_current_pipe"
 says = "the keys of an ended pipe are kept and used"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[keys_variant]]
 name = "ENDED_CAPTURED"
 falsifies = "ended_session_not_captured"
 says = "a session that has ended is captured"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_NO_BINDER"
@@ -2166,10 +2166,10 @@ awaits = "a message that differs from an honest one only in what the variant lea
 name = "CLEAR_PACKET"
 falsifies = "state_packet_secret"
 says = "the same defect, seen from a state packet"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
 name = "PROPOSED_NAME_OPEN"
 falsifies = "proposed_name_secret"
 says = "the name a new device proposes is sent beside its acknowledgment"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]

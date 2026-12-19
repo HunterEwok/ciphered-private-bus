@@ -18,7 +18,18 @@ from io import StringIO
 from typing import Any
 
 from cpb_device import tree
-from cpb_device.device import ALL_DEVICES, ENDED, FLIP, Device, split_messages
+from cpb_device.device import (
+    ALL_DEVICES,
+    CLEAR,
+    ENDED,
+    FLIP,
+    HEADER_OPEN,
+    OTHER_GROUP,
+    SENDER_ONLY,
+    SIGNED_BY_SENDER,
+    Device,
+    split_messages,
+)
 from cpb_device.owner import Owner
 from cpb_device.server import serve
 from cpb_device.wire import CODE_NUMBER, Wire
@@ -171,6 +182,15 @@ class GroupLifeTest(unittest.TestCase):
             self.assertNotEqual(changed, honest_update)
         self.assertTrue(host.certificate_to(member.reference, {"host_number": FIRST_STATE}, {"host_signature": FLIP}))
         self.assertTrue(member.send_content(host.reference, "SetupPacketContent", {}, ENDED))
+        for variant in (SENDER_ONLY, OTHER_GROUP, HEADER_OPEN):
+            with self.subTest(variant=variant):
+                packet = member.send_content(host.reference, "SetupPacketContent", {}, variant=variant)
+                host.receive(MEMBER_ADDRESS, packet)
+                self.assertEqual(kinds(host)[-1], "packet_not_opened")
+        clear = member.send_content(host.reference, "UpdateUnavailablePacketContent", {}, variant=CLEAR)
+        self.assertEqual(member.wire.read_packet_content(clear)[0], "UpdateUnavailablePacketContent")
+        resigned = host.send_content(member.reference, "CertificatePacketContent", {}, variant=SIGNED_BY_SENDER)
+        self.assertTrue(resigned)
         self.assertIn("FullGroupState", [type_name for type_name, _ in host.owner_messages])
         for changes in ({"host_line": {"proof": {"line_index": 1}}}, {"host_line": {"proof": {"path": [FLIP]}}}):
             changed = member.wire.read("HostLine", host.host_line_message(member.reference, changes))

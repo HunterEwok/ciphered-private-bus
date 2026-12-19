@@ -37,6 +37,15 @@ PAIR = "pair"
 # The pair keys of the sessions before the current one, which an honest device erases and the
 # attacker who holds the device still has (format.md, Section 7.1).
 ENDED = "ended"
+# What a test asks of the sealing of a content, where the keys model has a variant that leaves out a
+# check (models/keys/keys.spthy): the content in the clear; the packet key of the sender's secret
+# alone, or of a context with another group; the header left out of the associated data; a group
+# state certificate signed by the device itself.
+CLEAR = "clear"
+SENDER_ONLY = "sender_only"
+OTHER_GROUP = "other_group"
+HEADER_OPEN = "header_open"
+SIGNED_BY_SENDER = "signed_by_sender"
 # The change that flips the last bit of bytes (`merge`).
 FLIP = {"flip": True}
 LAST_BIT = 0x01
@@ -406,7 +415,7 @@ class Device:
         self.tell("pipe_ready", device=pipe.peer.device, exchange=pipe.exchange)
         self.on_pipe_ready(pipe)
 
-    def direction(self, pipe: Pipe, *, sending: bool) -> Direction:
+    def direction(self, pipe: Pipe, *, sending: bool, variant: str = "") -> Direction:
         session = self.require_session()
         own = {
             "device": self.reference,
@@ -423,11 +432,12 @@ class Device:
             "secret": pipe.taken_secret or b"",
         }
         sender, receiver = (own, other) if sending else (other, own)
+        group = {**pipe.group, "epoch": pipe.group["epoch"] + 1} if variant == OTHER_GROUP else pipe.group
         context = self.wire.key_context(
             {
                 "exchange": pipe.exchange,
                 "cipher_suite": self.wire.suite_number,
-                "group": pipe.group,
+                "group": group,
                 "sender": sender["device"],
                 "sender_session": sender["session"],
                 "sender_boot_count": sender["boot_count"],
@@ -438,7 +448,8 @@ class Device:
                 "receiver_encapsulation": receiver["encapsulation"],
             }
         )
-        keys = self.wire.direction_keys(sender["secret"] + receiver["secret"] + pipe.third, context)
+        secrets = sender["secret"] if variant == SENDER_ONLY else sender["secret"] + receiver["secret"]
+        keys = self.wire.direction_keys(secrets + pipe.third, context)
         return Direction(keys["key"], keys["iv"], keys["key_pointer"])
 
     def on_pipe_ready(self, pipe: Pipe) -> None:
@@ -1166,15 +1177,45 @@ class Device:
         raw: bytes | None = None,
         *,
         sample: bool = False,
+        variant: str = "",
     ) -> bytes:
         """Seals to the session of `device` a content of `type_name` with `changes`, or `raw`
         bytes as they are, whatever its kind and its key (Section 9.4). With `sample`, the content
         is a well-formed sample of its structure (tools/cpb_format/samples.py) in place of what an
-        honest device would send: for a test of a kind that a key does not carry."""
+        honest device would send: for a test of a kind that a key does not carry. `variant` names one
+        of the changes to the sealing above (CLEAR, SENDER_ONLY, ...)."""
         pipe = self.pipe_with(device, exchange)
         if raw is None:
             base = (
                 samples.sample(type_name, self.wire.suite_number) if sample else self.honest_content(type_name, device)
             )
+            if variant == SIGNED_BY_SENDER:
+                base = {**base, "group_state_certificate": self.signed_by_self(base["group_state_certificate"])}
             raw = self.wire.write(type_name, merge(base, changes))
+        if variant == CLEAR:
+            return raw
+        if variant in {SENDER_ONLY, OTHER_GROUP, HEADER_OPEN}:
+            return self.seal_variant(pipe, raw, variant)
         return self.seal_content(pipe, raw, sequence_number)
+
+    def signed_by_self(self, certificate: dict[str, Any]) -> dict[str, Any]:
+        """A group state certificate as `certificate`, signed with this device's own key."""
+        data = self.wire.signed("GroupStateCertificate", certificate, self.private_key, certificate["group"])
+        return self.wire.read("GroupStateCertificate", data)
+
+    def seal_variant(self, pipe: Pipe, content: bytes, variant: str) -> bytes:
+        """Seals a content as a variant of the keys model would: under the key it derives, or with
+        the header left out of the associated data; sends it as `seal_content` does."""
+        if pipe.send is None:
+            raise ValueError("the pipe has no keys yet")
+        number = pipe.send.next_sequence_number
+        pipe.send.next_sequence_number += 1
+        if variant == HEADER_OPEN:
+            header = self.wire.packet_header(pipe.send.pointer, number)
+            sealed = self.wire.suite.packet_aead.seal(pipe.send.key, pipe.send.iv, number, b"", content)
+            packet = header + sealed
+        else:
+            keys = self.direction(pipe, sending=True, variant=variant)
+            packet = self.wire.seal(keys.key, keys.iv, keys.pointer, number, content)
+        self.send(device_for(pipe.peer.device, pipe.peer.address), packet)
+        return packet

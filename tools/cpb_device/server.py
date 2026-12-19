@@ -245,6 +245,7 @@ class Server:
             request.get("sequence_number"),
             raw(request, "raw") if "raw" in request else None,
             sample=bool(request.get("sample", False)),
+            variant=request.get("variant", ""),
         )
         return {"packet": packet.hex()}
 

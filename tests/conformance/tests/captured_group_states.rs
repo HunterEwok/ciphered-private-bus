@@ -19,9 +19,9 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, OwnerKeys, PAIR, bootstrap_with_captured_code, bytes_change,
-    bytes_of, captured_host_group, captured_host_with_members, flip, join, latest_announcement, owner_held_group,
-    sealed, supported_suites,
+    BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER,
+    bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip, join,
+    latest_announcement, owner_held_group, sealed, supported_suites,
 };
 use cpb_conformance::group::{
     Group, HOST_NAME, approve_held_devices, event_kinds, group_with_members, new_device, reported, settle_network,
@@ -52,6 +52,8 @@ const ONE_AUTHORIZATION: i128 = 1;
 const LINE_BEYOND_THE_GROUP: i128 = 7;
 /// A value of `end_of_transfer` other than 0 or 1 (format 9.5).
 const END_OF_TRANSFER_BEYOND_ITS_VALUES: i128 = 2;
+/// The name a new device of a test proposes.
+const NEW_DEVICE_NAME: &[u8] = b"new device";
 /// Two group members: one takes the certificates, the other is suspended in one.
 const TWO_MEMBERS: usize = 2;
 /// The line index of a group member's line in a group of a host and one group member, which is not
@@ -60,7 +62,9 @@ const LINE_OF_THE_FIRST_MEMBER: i128 = 1;
 
 /// The host takes a full group state only with display names whose hashes match: a group name or a
 /// member's name under another salt than the one the owner signed the hash of makes it take
-/// nothing of the full group state; the honest one after them it takes (format 6.3, 6.4).
+/// nothing of the full group state, nor of one with two lines of one key; the honest one after them it
+/// takes (format 6.2, 6.3, 6.4).
+/// Requirement: R-014
 /// Requirement: R-015
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -104,6 +108,20 @@ fn host_takes_no_full_group_state_whose_display_names_do_not_match() -> Result<(
             if record(&world, claim, &observed, held_state)? == Outcome::Failed {
                 failed.push(format!("R-015 {suite:?}: {observed}"));
             }
+        }
+        let host_line = json::object([("key", json::hex(&group.host.key)), ("name", json::hex(HOST_NAME))]);
+        let twice = Value::Array(vec![host_line.clone(), host_line]);
+        let full = full_group_state(&captured, &owner, &twice, next, json::object([]))?;
+        let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
+        let claim = discard_claim(
+            TEST,
+            &["R-014"],
+            "format 6.2, 6.4",
+            "the host takes no full group state with two lines of one key: no CPB_EVENT_GROUP_STATE_ACCEPTED, its \
+             group state stays",
+        );
+        if !takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
+            failed.push(format!("R-014 {suite:?}: a full group state with two lines of one key changed something"));
         }
         let full = full_group_state(&captured, &owner, &members, next, json::object([]))?;
         let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
@@ -352,7 +370,7 @@ fn new_device_discards_update_packets_that_are_malformed_or_do_not_match() -> Re
         let captured = Captured::attach(&mut world)?;
         let (mut group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
         let device = new_device(&mut world, TEST, "new device", suite)?;
-        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"new device")?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, NEW_DEVICE_NAME)?;
         captured.set(&mut world, &host, "send_updates", Value::Bool(false))?;
         approve_held_devices(&mut world, TEST, &mut group)?;
         let reference = world.key_reference_of(device)?;
@@ -474,7 +492,9 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
 }
 
 /// A group member takes an update unavailable packet only from the host of the group state it
-/// holds: from another group member, under the key of their pipe, it discards it (format 9.8).
+/// holds: from another group member, under the key of their pipe, it discards it (format 9.8); so
+/// too a certificate packet or a group state update packet of another group member, a group state
+/// certificate signed by a group member, and a state packet's content in the clear.
 /// Requirement: R-057
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -498,11 +518,30 @@ fn member_discards_update_unavailable_packets_of_another_member() -> Result<(), 
         if !discards(&mut world, claim, device, &sender.address, packet)? {
             failed.push(format!("R-057 {suite:?}: an update unavailable packet of a group member was not discarded"));
         }
+        let expected = "a group member discards a state packet that does not come under the key of its host's \
+                        session: from another group member, with the certificate it holds or one it signed itself, \
+                        and in the clear: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 9.4, 9.6, 9.7, 9.8, 6.7", expected);
+        let contents = [
+            Content::honest("CertificatePacketContent", json::object([])),
+            Content::honest("CertificatePacketContent", json::object([])).with_variant(SIGNED_BY_SENDER),
+            Content::sample("GroupStateUpdatePacketContent", PAIR),
+            Content::honest("UpdateUnavailablePacketContent", json::object([])).with_variant(CLEAR),
+            Content::honest("CertificatePacketContent", json::object([])).with_variant(CLEAR),
+        ];
+        for content in contents {
+            let what = format!("{} {}", content.type_name, content.variant);
+            let bytes = sealed(&mut world, &captured, &sender, &reference, content)?;
+            if !discards(&mut world, claim, device, &sender.address, bytes)? {
+                failed.push(format!("{suite:?}: {what} of a group member was not discarded"));
+            }
+        }
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A new device takes a bootstrap packet only if the owner signature of its group state verifies,
+/// A new device takes a bootstrap packet only if the owner signature of its group state verifies
+/// over the Group it names (a Group changed after the signature fails it),
 /// the host line proof is at the host's index and the host line carries the device key of the
 /// bootstrap host announcement; the honest bootstrap packet after them it takes (format 9.9).
 /// Requirement: R-058
@@ -518,7 +557,7 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
         captured.set(&mut world, &host, "send_bootstrap", Value::Bool(false))?;
         let device = new_device(&mut world, TEST, "new device", suite)?;
         let issued = captured.command(&mut world, &host, "issue_code", [])?;
-        let call = world.start_bootstrapping(device, &bytes_of(&issued, "code")?, b"new device")?;
+        let call = world.start_bootstrapping(device, &bytes_of(&issued, "code")?, NEW_DEVICE_NAME)?;
         step_ok(&world, TEST, "api.md 7.2, format 8.2", call)?;
         settle_network(&mut world, TEST)?;
         let reference = world.key_reference_of(device)?;
@@ -533,25 +572,16 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
                 json::object([("line_index", Value::Number(LINE_OF_THE_FIRST_MEMBER))]),
             )]),
             json::object([("host_line", json::object([("member_key", flip())]))]),
+            json::object([("group_state", json::object([("group", json::object([("next_owner_key_hash", flip())]))]))]),
         ];
         for change in changes {
-            let content = Content {
-                type_name: "BootstrapPacketContent",
-                exchange: BOOTSTRAPPING,
-                changes: change,
-                sample: false,
-            };
+            let content = Content::under("BootstrapPacketContent", BOOTSTRAPPING, change);
             let packet = sealed(&mut world, &captured, &host, &reference, content)?;
             if !discards(&mut world, claim, device, &host.address, packet)? {
                 failed.push(format!("R-058 {suite:?}: a changed bootstrap packet was not discarded"));
             }
         }
-        let content = Content {
-            type_name: "BootstrapPacketContent",
-            exchange: BOOTSTRAPPING,
-            changes: json::object([]),
-            sample: false,
-        };
+        let content = Content::under("BootstrapPacketContent", BOOTSTRAPPING, json::object([]));
         let packet = sealed(&mut world, &captured, &host, &reference, content)?;
         let mark = world.mark();
         world.inject(Participant::Device(device), &host.address, packet)?;
@@ -564,6 +594,18 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
             &event_kinds(&world, Participant::Device(device), mark),
             reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED),
         )?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 9.9, 10.2",
+            expected: "the display name a new device proposes travels only inside its sealed bootstrap \
+                       acknowledgement: no message on the network carries it in the clear",
+            strength: Strength::Required,
+        };
+        let open = in_the_clear(&world, NEW_DEVICE_NAME);
+        if record(&world, claim, &format!("in the clear: {open}"), !open)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: the proposed display name went in the clear"));
+        }
     }
     fail_if_any(TEST, SEED, &failed)
 }
@@ -592,6 +634,11 @@ fn restart_without_certificate(
         &format!("role {:?}, ready {}", state.role, state.ready),
         state.role == cpb_role::CPB_ROLE_MEMBER && !state.ready,
     )
+}
+
+/// Whether any message the network carried holds `bytes` as they are.
+fn in_the_clear(world: &World, bytes: &[u8]) -> bool {
+    world.seen.iter().any(|envelope| envelope.bytes.windows(bytes.len()).any(|window| window == bytes))
 }
 
 /// Seals to a group member certificate packets it must not take: under `host_number` with the

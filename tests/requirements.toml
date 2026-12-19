@@ -603,7 +603,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-014"
 section = "6.2"
 phrase = "No two lines of a group state have the same `member_key`: the group owner's tool does not approve such a group state, and a device discards a FullGroupState or a group state update packet in which two lines have the same key."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
+tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
 
 [[receiver_check]]
 id = "R-015"

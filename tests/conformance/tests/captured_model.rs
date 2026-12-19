@@ -16,12 +16,12 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, Content, bootstrap_with_captured_code, bytes_of, captured_host_group,
-    captured_host_with_members, flip, join, sealed, supported_suites,
+    Captured, CapturedDevice, Content, HEADER_OPEN, OTHER_GROUP, SENDER_ONLY, bootstrap_with_captured_code, bytes_of,
+    captured_host_group, captured_host_with_members, flip, join, sealed, supported_suites,
 };
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members, hosted_group,
-    new_device, reported, settle_network, state_of, step, step_ok,
+    GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members,
+    hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
@@ -57,9 +57,11 @@ const LAST_BIT: u8 = 0x01;
 const FIRST_HOST_LINE: i128 = 0;
 
 /// Every full group state the group owner's tool writes names as host one of its lines, gives that
-/// line no permissions, since the host sends to every member without them, and is numbered below
-/// the group closure, which the tool writes last and which has no lines (format 6.1, 6.2, 6.4,
-/// 6.6): the captured host reads each one as the second reader of the format reads it.
+/// line no permissions, since the host sends to every member without them, is numbered above the
+/// one before it and below the group closure, which the tool writes last and which has no lines,
+/// and names no line by the value that stands for the group, though a device is named as the group
+/// (format 6.1, 6.2, 6.4, 6.6): the captured host reads each one as the second reader of the format
+/// reads it.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
@@ -70,7 +72,7 @@ fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
         let captured = Captured::attach(&mut world)?;
         let (mut group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
         let device = new_device(&mut world, TEST, "member", suite)?;
-        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"member")?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, GROUP_NAME)?;
         admit_held_devices(&mut world, TEST, &mut group)?;
         next_group_state(&mut world, TEST, &group)?;
         let call = world.close_group(group.tool)?;
@@ -80,12 +82,21 @@ fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
         let messages = taken.get("messages").and_then(Value::as_array).unwrap_or_default();
         let mut findings = Vec::new();
         let mut full_group_states = 0usize;
+        let mut last_number: Option<i128> = None;
         for message in messages {
             let type_name = message.get("type").and_then(Value::as_text).unwrap_or_default();
             let value = message.get("value").ok_or("an owner message without a value")?;
             if type_name == "FullGroupState" {
                 full_group_states = full_group_states.saturating_add(1);
                 findings.extend(unlike_the_format(value));
+                let number = value
+                    .get("group_state")
+                    .and_then(|state| state.get("group_state_number"))
+                    .and_then(Value::as_number);
+                if number.is_none_or(|number| last_number.is_some_and(|last| number <= last)) {
+                    findings.push(format!("group state number {number:?} after {last_number:?}"));
+                }
+                last_number = number;
             }
         }
         let last = messages.last().and_then(|message| message.get("type")).and_then(Value::as_text);
@@ -96,8 +107,10 @@ fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
             test: TEST,
             requirements: &[],
             section: "format 6.1, 6.2, 6.4, 6.6",
-            expected: "every full group state the tool writes is numbered below 2^32 - 1, names as host a line it has \
-                       and gives that line no permissions; the group closure comes last",
+            expected: "every full group state the tool writes is numbered above the one before and below 2^32 - 1, \
+                       names as host a line it has and gives that line no permissions, and no line's display name \
+                       hash is the group name hash, though a device is named as the group; the group closure comes \
+                       last",
             strength: Strength::Required,
         };
         let observed = format!("{full_group_states} full group states; {}", findings.join("; "));
@@ -133,6 +146,10 @@ fn unlike_the_format(full: &Value) -> Vec<String> {
         findings
             .push(format!("permissions of the host's line {}", permissions.map(Value::to_text).unwrap_or_default()));
     }
+    let group_name_hash = state.and_then(|state| state.get("group_name_hash"));
+    if lines.iter().any(|line| group_name_hash.is_some() && line.get("display_name_hash") == group_name_hash) {
+        findings.push("a line's display name hash is the group name hash".to_owned());
+    }
     findings
 }
 
@@ -156,6 +173,11 @@ fn member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host() 
                 "a signature that is not its host's",
                 json::object([("host_number", Value::Number(next))]),
                 json::object([("host_signature", flip())]),
+            ),
+            (
+                "a host number changed after the signature",
+                json::object([("host_number", Value::Number(next))]),
+                json::object([("host_number", Value::Number(next.saturating_add(1)))]),
             ),
             (
                 "the key of its host revoked",
@@ -240,7 +262,7 @@ fn packets_under_the_keys_of_an_ended_session_give_nothing() -> Result<(), Failu
             ("DataPacketContent", json::object([("end_of_transfer", Value::Number(0))])),
             ("DataPacketContent", end),
         ] {
-            let content = Content { type_name, exchange: ENDED, changes, sample: false };
+            let content = Content::under(type_name, ENDED, changes);
             let packet = sealed(&mut world, &captured, &sender, &reference, content)?;
             if !discards(&mut world, claim, device, &sender.address, packet)? {
                 failed.push(format!("{suite:?}: {type_name} under the keys of an ended session was taken ({ended})"));
@@ -265,12 +287,7 @@ fn packets_under_the_keys_of_an_ended_session_give_nothing() -> Result<(), Failu
             opened_from(&world, device, mark, &host.reference),
         )?;
         ended_session(&mut world, TEST, &captured, &host)?;
-        let content = Content {
-            type_name: "CertificatePacketContent",
-            exchange: ENDED,
-            changes: json::object([]),
-            sample: false,
-        };
+        let content = Content::under("CertificatePacketContent", ENDED, json::object([]));
         let packet = sealed(&mut world, &captured, &host, &reference, content)?;
         let expected = "a group member that holds the newer session of its host discards a certificate packet under \
                         the keys of the host's ended session: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
@@ -449,6 +466,62 @@ fn packets_of_an_uncaptured_sender_changed_in_flight_are_discarded() -> Result<(
             &event_kinds(&world, Participant::Device(receiver.device), mark),
             opened_from(&world, receiver.device, mark, &sender.reference) && ended,
         )?;
+        let open: Vec<&str> =
+            [("the payload", PAYLOAD), ("the group name", GROUP_NAME), ("the host's name", HOST_NAME)]
+                .into_iter()
+                .filter(|(_, bytes)| in_the_clear(&world, bytes))
+                .map(|(what, _)| what)
+                .collect();
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 3.5, 9.5",
+            expected: "no message on the network carries a payload, the group name or a display name in the clear",
+            strength: Strength::Required,
+        };
+        if record(&world, claim, &format!("in the clear: {open:?}"), open.is_empty())? == Outcome::Failed {
+            failed.push(format!("{suite:?}: in the clear: {open:?}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A setup packet of a captured group member sealed otherwise than the format says gives the
+/// receiver nothing: under a key from the sender's secret alone, under the keys of another group
+/// state, with the header left out of the authentication; the honest one opens the transfer
+/// (format 7.4, 7.5, 9.4).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn packets_sealed_otherwise_than_the_format_says_are_discarded() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_than_the_format_says_are_discarded";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        let expected = "a group member discards a setup packet whose key is derived from the sender's secret alone, \
+                        whose keys are of another group state, or whose authentication leaves out the header: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.4, 7.5, 9.4", expected);
+        for variant in [SENDER_ONLY, OTHER_GROUP, HEADER_OPEN] {
+            let setup = Content::honest("SetupPacketContent", json::object([])).with_variant(variant);
+            let packet = sealed(&mut world, &captured, &sender, &reference, setup)?;
+            if !discards(&mut world, claim, device, &sender.address, packet)? {
+                failed.push(format!("{suite:?}: a setup packet sealed as {variant} was taken"));
+            }
+        }
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let mark = world.mark();
+        let taken = setup_taken(&mut world, &captured, &sender, &member)?;
+        step(
+            &world,
+            TEST,
+            "format 9.5; api.md A.2",
+            "the group member takes the honest setup packet: CPB_EVENT_TRANSFER_OPENED",
+            &event_kinds(&world, Participant::Device(member.device), mark),
+            taken,
+        )?;
     }
     fail_if_any(TEST, SEED, &failed)
 }
@@ -489,6 +562,11 @@ fn devices_discard_setup_packets_of_a_suspended_captured_member() -> Result<(), 
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// Whether any message the network carried holds `bytes` as they are.
+fn in_the_clear(world: &World, bytes: &[u8]) -> bool {
+    world.seen.iter().any(|envelope| envelope.bytes.windows(bytes.len()).any(|window| window == bytes))
 }
 
 /// Whether `device` reported a transfer opened by `sender` since `mark`.

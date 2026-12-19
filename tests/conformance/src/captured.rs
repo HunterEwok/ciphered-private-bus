@@ -12,9 +12,10 @@
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
+use std::thread::{self, JoinHandle};
 
 use cpb_simulator::interface::{Destination, SignatureRequest};
 use cpb_simulator::world::{Answer as SignerAnswer, Signer};
@@ -43,6 +44,9 @@ pub const PYTHON_VARIABLE: &str = "CPB_PYTHON";
 /// The Python run when the variable is not set.
 const DEFAULT_PYTHON: &str = "python3";
 
+/// The most bytes of the error output of the process a failure quotes, from its end.
+const QUOTED_ERROR_OUTPUT: usize = 4096;
+
 /// The process that runs the captured devices.
 #[derive(Debug)]
 struct Process {
@@ -51,6 +55,27 @@ struct Process {
     output: BufReader<ChildStdout>,
     /// The names of the devices by their positions in the world.
     names: Vec<String>,
+    /// The Python the process runs with, and how it was chosen.
+    python: String,
+    /// Reads the error output of the process until it ends, so that it never fills.
+    errors: Option<JoinHandle<Vec<u8>>>,
+}
+
+impl Process {
+    /// Why the process stopped, for a failure: the Python it ran with and how it was chosen, its
+    /// exit status and the end of its error output.
+    fn why_stopped(&mut self) -> String {
+        let _ = self.child.kill();
+        let status = self.child.wait().map_or_else(|error| error.to_string(), |status| status.to_string());
+        let errors = self.errors.take().and_then(|reader| reader.join().ok()).unwrap_or_default();
+        let tail = errors.get(errors.len().saturating_sub(QUOTED_ERROR_OUTPUT)..).unwrap_or_default();
+        format!(
+            "the captured device stopped ({status}); it runs {SCRIPT} with {}, which needs the libraries of \
+             tools/requirements.txt; its error output: {:?}",
+            self.python,
+            String::from_utf8_lossy(tail),
+        )
+    }
 }
 
 impl Drop for Process {
@@ -99,17 +124,27 @@ impl Captured {
     ///
     /// The process cannot be started.
     pub fn attach(world: &mut World) -> Result<Self, Failure> {
-        let python = std::env::var(PYTHON_VARIABLE).unwrap_or_else(|_| DEFAULT_PYTHON.to_owned());
+        let (python, chosen) = std::env::var(PYTHON_VARIABLE).map_or_else(
+            |_| (DEFAULT_PYTHON.to_owned(), format!("{DEFAULT_PYTHON}, since {PYTHON_VARIABLE} is not set")),
+            |python| (python.clone(), format!("{python}, named by {PYTHON_VARIABLE}")),
+        );
         let mut child = Command::new(&python)
             .arg(SCRIPT)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| Failure::from(format!("cannot start {SCRIPT} with {python}: {error}")))?;
+            .map_err(|error| Failure::from(format!("cannot start {SCRIPT} with {chosen}: {error}")))?;
         let input = child.stdin.take().ok_or("the captured device has no input")?;
         let output = BufReader::new(child.stdout.take().ok_or("the captured device has no output")?);
-        let captured = Self { process: Rc::new(RefCell::new(Process { child, input, output, names: Vec::new() })) };
+        let mut error_output = child.stderr.take().ok_or("the captured device has no error output")?;
+        let errors = thread::spawn(move || {
+            let mut errors = Vec::new();
+            let _ = error_output.read_to_end(&mut errors);
+            errors
+        });
+        let process = Process { child, input, output, names: Vec::new(), python: chosen, errors: Some(errors) };
+        let captured = Self { process: Rc::new(RefCell::new(process)) };
         world.captured_devices = Some(Box::new(captured.clone()));
         Ok(captured)
     }
@@ -301,13 +336,15 @@ impl Captured {
     fn request(&self, request: &Value) -> Result<Answer, String> {
         let mut process = self.process.borrow_mut();
         let line = request.to_text();
-        writeln!(process.input, "{line}").map_err(|error| format!("cannot write to the captured device: {error}"))?;
-        process.input.flush().map_err(|error| format!("cannot write to the captured device: {error}"))?;
+        let written = writeln!(process.input, "{line}").and_then(|()| process.input.flush());
+        if let Err(error) = written {
+            return Err(format!("cannot write to the captured device ({error}); {}", process.why_stopped()));
+        }
         let mut text = String::new();
         let read =
             process.output.read_line(&mut text).map_err(|error| format!("cannot read the captured device: {error}"))?;
         if read == 0 {
-            return Err("the captured device stopped".to_owned());
+            return Err(process.why_stopped());
         }
         let answer = json::parse(&text).map_err(|error| format!("the captured device answered {text:?}: {error:?}"))?;
         if answer.get("ok") != Some(&Value::Bool(true)) {
@@ -651,6 +688,19 @@ impl Captured {
     }
 }
 
+/// The sealing variants of `tools/cpb_device/device.py`: the content in the clear; the packet key of
+/// the sender's secret alone, or of a context with another group; the header left out of the
+/// associated data; a group state certificate signed by the device itself.
+pub const CLEAR: &str = "clear";
+/// See `CLEAR`.
+pub const SENDER_ONLY: &str = "sender_only";
+/// See `CLEAR`.
+pub const OTHER_GROUP: &str = "other_group";
+/// See `CLEAR`.
+pub const HEADER_OPEN: &str = "header_open";
+/// See `CLEAR`.
+pub const SIGNED_BY_SENDER: &str = "signed_by_sender";
+
 /// The exchange of the keys between two group members, or a group member and its host.
 pub const PAIR: &str = "pair";
 /// The exchange of the keys of a bootstrapping (format 9.9).
@@ -680,6 +730,7 @@ pub fn sealed(
             ("exchange", Value::Text(content.exchange.to_owned())),
             ("changes", content.changes),
             ("sample", Value::Bool(content.sample)),
+            ("variant", Value::Text(content.variant.to_owned())),
         ],
     )?;
     Ok(bytes_of(&result, "packet")?)
@@ -696,19 +747,34 @@ pub struct Content<'a> {
     pub changes: Value,
     /// Whether it is a sample of the structure in place of an honest content.
     pub sample: bool,
+    /// A change to the sealing that a variant of the keys model makes (`tools/cpb_device/device.py`):
+    /// empty for the sealing of the format.
+    pub variant: &'a str,
 }
 
 impl<'a> Content<'a> {
     /// A well-formed sample of `type_name` under the key of `exchange`.
     #[must_use]
     pub fn sample(type_name: &'a str, exchange: &'a str) -> Self {
-        Self { type_name, exchange, changes: json::object([]), sample: true }
+        Self { type_name, exchange, changes: json::object([]), sample: true, variant: "" }
+    }
+
+    /// What an honest device would seal under the key of `exchange`, with `changes`.
+    #[must_use]
+    pub fn under(type_name: &'a str, exchange: &'a str, changes: Value) -> Self {
+        Self { type_name, exchange, changes, sample: false, variant: "" }
+    }
+
+    /// The same content with the sealing of a variant of the keys model.
+    #[must_use]
+    pub fn with_variant(self, variant: &'a str) -> Self {
+        Self { variant, ..self }
     }
 
     /// What an honest device would seal under the pair key, with `changes`.
     #[must_use]
     pub fn honest(type_name: &'a str, changes: Value) -> Self {
-        Self { type_name, exchange: PAIR, changes, sample: false }
+        Self { type_name, exchange: PAIR, changes, sample: false, variant: "" }
     }
 }
 

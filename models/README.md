@@ -1,14 +1,17 @@
 <!-- SPDX-License-Identifier: MPL-2.0 -->
 # Models of the bus
 
-| Directory | Model | Tool | Check |
-|---|---|---|---|
-| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3; the proof also with CVC4 | `sh check_bus.sh` |
-| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, bootstrapping of a new device by a bootstrapping code, and the sealed exchange of the group owner's tool with the host. | Tamarin | `sh check_keys.sh` |
+| Directory | Model | Tool | Check | Status |
+|---|---|---|---|---|
+| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3; the proof also with CVC4 | `sh check_bus.sh` | checked |
+| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, bootstrapping of a new device by a bootstrapping code, and the sealed exchange of the group owner's tool with the host. | Tamarin | `sh check_keys.sh` | checked |
+| [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. | Ivy | `ivy_check bus.ivy` reads the skeleton | in development |
+| [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |
 
 The bus model takes the origin of messages as assumptions on the environment; the keys model
-proves them as lemmas. Each check prints one `PASS` or `FAIL` line per check and ends with
-`ALL PASS`.
+proves them as lemmas. Each check of these two models prints one `PASS` or `FAIL` line per check
+and ends with `ALL PASS`. The two models in development prove nothing yet: their tools only read
+the skeletons.
 
 ## The goals and the properties
 
@@ -47,6 +50,8 @@ files stay as they were checked:
 | CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
+| Ivy [8] | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
+| ProVerif [17] | 2.05 | Reads the skeleton of `keys-proverif/keys.pv`; the model is in development. |
 
 ### Methods
 
@@ -136,3 +141,6 @@ The keys model:
     2001. doi:10.1016/S0004-3702(00)00081-3
 16. R. L. Graham. Bounds on Multiprocessing Timing Anomalies. SIAM Journal on Applied Mathematics
     17(2), pp. 416-429, 1969. doi:10.1137/0117039
+17. B. Blanchet. Modeling and Verifying Security Protocols with the Applied Pi Calculus and
+    ProVerif. Foundations and Trends in Privacy and Security 1(1-2), pp. 1-135, 2016.
+    doi:10.1561/3300000004

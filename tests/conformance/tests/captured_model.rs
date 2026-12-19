@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Runs and properties of the bus model (`models/bus/`) in which the attacker holds a device, a
+//! host or the network, played on the core through the interface: what the group owner's tool
+//! writes, read by a captured host; group state certificates its host did not sign; packets under
+//! the keys of a session its sender has ended; transfer numbers again after a new group state; an
+//! update unavailable packet of a captured host; packets of an uncaptured sender changed in flight.
+//! `tests/model.toml` names the runs and properties each test checks.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::captured::{
+    Captured, CapturedDevice, Content, bootstrap_with_captured_code, bytes_of, captured_host_group,
+    captured_host_with_members, flip, join, sealed, supported_suites,
+};
+use cpb_conformance::group::{
+    Group, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members, hosted_group,
+    new_device, reported, settle_network, state_of, step, step_ok,
+};
+use cpb_conformance::json::{self, Value};
+use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_simulator::interface::EventDetail;
+use cpb_simulator::results::Outcome;
+use cpb_simulator::{Participant, World};
+use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x004d_4f44_454c_4341;
+/// The exchange of the keys of a session its sender has ended, which the captured device keeps
+/// (`tools/cpb_device/device.py`).
+const ENDED: &str = "ended";
+/// The maximum session lifetime of the next group state, in seconds: any value above
+/// `min_session_lifetime` that differs from the first.
+const NEXT_SESSION_LIFETIME: u32 = 1800;
+/// The most group members the new host of a group state may hold, above the members of the test.
+const NEW_HOST_MAX_MEMBERS: u32 = 8;
+/// The transfer number the captured member uses again.
+const FIRST_TRANSFER: u32 = 1;
+/// The length of a transfer of the tests, in data packets.
+const TRANSFER_LENGTH: u32 = 1;
+/// The application protocol of a transfer of the tests.
+const TRANSFER_PROTOCOL: u16 = 7;
+/// The payload of a data packet of the tests.
+const PAYLOAD: &[u8] = b"model";
+/// The first data packet of a transfer.
+const FIRST_DATA_PACKET: u32 = 1;
+/// The bit a test flips in a packet in flight.
+const LAST_BIT: u8 = 0x01;
+/// The line index of the host of a group state the tool writes first (format 11.1).
+const FIRST_HOST_LINE: i128 = 0;
+
+/// Every full group state the group owner's tool writes names as host one of its lines, gives that
+/// line no permissions, since the host sends to every member without them, and is numbered below
+/// the group closure, which the tool writes last and which has no lines (format 6.1, 6.2, 6.4,
+/// 6.6): the captured host reads each one as the second reader of the format reads it.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        next_group_state(&mut world, TEST, &group)?;
+        let call = world.close_group(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
+        settle_network(&mut world, TEST)?;
+        let taken = captured.command(&mut world, &host, "owner_messages", [])?;
+        let messages = taken.get("messages").and_then(Value::as_array).unwrap_or_default();
+        let mut findings = Vec::new();
+        let mut full_group_states = 0usize;
+        for message in messages {
+            let type_name = message.get("type").and_then(Value::as_text).unwrap_or_default();
+            let value = message.get("value").ok_or("an owner message without a value")?;
+            if type_name == "FullGroupState" {
+                full_group_states = full_group_states.saturating_add(1);
+                findings.extend(unlike_the_format(value));
+            }
+        }
+        let last = messages.last().and_then(|message| message.get("type")).and_then(Value::as_text);
+        if last != Some("GroupClosure") {
+            findings.push(format!("the last message of the tool is {last:?}, not the group closure"));
+        }
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 6.1, 6.2, 6.4, 6.6",
+            expected: "every full group state the tool writes is numbered below 2^32 - 1, names as host a line it has \
+                       and gives that line no permissions; the group closure comes last",
+            strength: Strength::Required,
+        };
+        let observed = format!("{full_group_states} full group states; {}", findings.join("; "));
+        if record(&world, claim, &observed, findings.is_empty() && full_group_states > 0)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// What a full group state, as the second reader reads it, has that format 6.1 and 6.2 do not
+/// allow the tool to write.
+fn unlike_the_format(full: &Value) -> Vec<String> {
+    let state = full.get("group_state");
+    let number = state.and_then(|state| state.get("group_state_number")).and_then(Value::as_number);
+    let host = state.and_then(|state| state.get("host")).and_then(Value::as_number);
+    let line_count = state.and_then(|state| state.get("line_count")).and_then(Value::as_number);
+    let lines = full.get("lines").and_then(Value::as_array).unwrap_or_default();
+    let mut findings = Vec::new();
+    if number.is_none_or(|number| number >= i128::from(u32::MAX)) {
+        findings.push(format!("group state number {number:?}"));
+    }
+    let host_line = host.and_then(|host| usize::try_from(host).ok()).and_then(|host| lines.get(host));
+    if host.is_none_or(|host| line_count.is_none_or(|count| host >= count)) || host_line.is_none() {
+        findings.push(format!("host {host:?} of {line_count:?} lines"));
+    }
+    let permissions = host_line.and_then(|line| line.get("permissions"));
+    let empty = permissions.is_some_and(|set| {
+        ["list", "runs"].iter().all(|name| set.get(name).and_then(Value::as_array).is_some_and(<[Value]>::is_empty))
+            && set.get("bitmap").and_then(Value::as_text).is_some_and(str::is_empty)
+    });
+    if !empty {
+        findings
+            .push(format!("permissions of the host's line {}", permissions.map(Value::to_text).unwrap_or_default()));
+    }
+    findings
+}
+
+/// A group member takes a group state certificate only under the signature of its host, and none
+/// that revokes the key of its host; the next certificate the host signs it then takes (format 6.7).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
+        let member = group.members.first().ok_or("the group has no member")?;
+        let (device, reference) = (member.device, member.reference.clone());
+        let next = i128::from(state_of(&mut world, device)?.host_number).saturating_add(1);
+        let revoked_host = json::object([("lines", Value::Array(vec![Value::Number(FIRST_HOST_LINE)]))]);
+        let cases = [
+            (
+                "a signature that is not its host's",
+                json::object([("host_number", Value::Number(next))]),
+                json::object([("host_signature", flip())]),
+            ),
+            (
+                "the key of its host revoked",
+                json::object([("host_number", Value::Number(next)), ("revoked", revoked_host)]),
+                json::object([]),
+            ),
+        ];
+        for (what, changes, signed_changes) in cases {
+            let (result, _) = captured.quietly(
+                &mut world,
+                &host,
+                "certificate_to",
+                [("peer", json::hex(&reference)), ("changes", changes), ("signed_changes", signed_changes)],
+            )?;
+            let expected = "a group member takes no group state certificate whose host signature does not verify \
+                            with the key of its host, or that revokes the key of its host: nothing sent, stored or \
+                            reported";
+            let claim = discard_claim(TEST, &[], "format 6.7, 9.6", expected);
+            if !takes_nothing(&mut world, claim, device, &host.address, bytes_of(&result, "packet")?)? {
+                failed.push(format!("{suite:?}: a certificate with {what} changed something"));
+            }
+        }
+        let mark = world.mark();
+        captured.command(&mut world, &host, "certify", [("changes", json::object([]))])?;
+        settle_network(&mut world, TEST)?;
+        let number = i128::from(state_of(&mut world, device)?.host_number);
+        step(
+            &world,
+            TEST,
+            "format 6.7, 9.6",
+            "a group member takes the next group state certificate its host signs",
+            &format!(
+                "host number {number}, expected {next}; events: {}",
+                event_kinds(&world, Participant::Device(device), mark)
+            ),
+            number == next,
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Packets sealed under the keys of a session its sender has ended give the receiver nothing once it
+/// holds the sender's newer session, though the attacker who holds the sender kept those keys: from
+/// a captured group member a setup packet, a data packet and the end of a transfer, from a captured
+/// host a certificate packet (format 7.1, 7.5, 9.4). Before that, what the captured device sends in
+/// its current session is taken, as from the device it is (format 9.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn packets_under_the_keys_of_an_ended_session_give_nothing() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (_, sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        let mark = world.mark();
+        let setup = sealed(
+            &mut world,
+            &captured,
+            &sender,
+            &reference,
+            Content::honest("SetupPacketContent", json::object([])),
+        )?;
+        world.inject(Participant::Device(device), &sender.address, setup)?;
+        step(
+            &world,
+            TEST,
+            "format 9.5; api.md A.2",
+            "a group member takes the setup packet of a captured group member as from that member: it reports \
+             CPB_EVENT_TRANSFER_OPENED naming its key reference",
+            &event_kinds(&world, Participant::Device(device), mark),
+            opened_from(&world, device, mark, &sender.reference),
+        )?;
+        let ended = ended_session(&mut world, TEST, &captured, &sender)?;
+        let expected = "a group member that holds the newer session of a sender discards packets under the keys of \
+                        its ended session: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.1, 7.5, 9.4", expected);
+        let end = json::object([("end_of_transfer", Value::Number(1))]);
+        for (type_name, changes) in [
+            ("SetupPacketContent", json::object([])),
+            ("DataPacketContent", json::object([("end_of_transfer", Value::Number(0))])),
+            ("DataPacketContent", end),
+        ] {
+            let content = Content { type_name, exchange: ENDED, changes, sample: false };
+            let packet = sealed(&mut world, &captured, &sender, &reference, content)?;
+            if !discards(&mut world, claim, device, &sender.address, packet)? {
+                failed.push(format!("{suite:?}: {type_name} under the keys of an ended session was taken ({ended})"));
+            }
+        }
+
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
+        let member = group.members.first().ok_or("the group has no member")?;
+        let (device, reference) = (member.device, member.reference.clone());
+        let mark = world.mark();
+        let setup =
+            sealed(&mut world, &captured, &host, &reference, Content::honest("SetupPacketContent", json::object([])))?;
+        world.inject(Participant::Device(device), &host.address, setup)?;
+        step(
+            &world,
+            TEST,
+            "format 9.5; api.md A.2",
+            "a group member takes the setup packet of its captured host: it reports CPB_EVENT_TRANSFER_OPENED",
+            &event_kinds(&world, Participant::Device(device), mark),
+            opened_from(&world, device, mark, &host.reference),
+        )?;
+        ended_session(&mut world, TEST, &captured, &host)?;
+        let content = Content {
+            type_name: "CertificatePacketContent",
+            exchange: ENDED,
+            changes: json::object([]),
+            sample: false,
+        };
+        let packet = sealed(&mut world, &captured, &host, &reference, content)?;
+        let expected = "a group member that holds the newer session of its host discards a certificate packet under \
+                        the keys of the host's ended session: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 7.1, 7.5, 9.6", expected);
+        if !discards(&mut world, claim, device, &host.address, packet)? {
+            failed
+                .push(format!("{suite:?}: a certificate packet under the keys of the host's ended session was taken"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A device that has forgotten a transfer of a sender takes a transfer under a number not above the
+/// forgotten one once a new group state begins: after the next group state of the same host, and,
+/// as the former host, from the new host after a group state that names it (format 9.5, 9.12;
+/// api.md 6).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::a_forgotten_transfer_number_is_taken_again_in_a_new_group_state";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let host = group.host.clone();
+        start_and_pair(&mut world, TEST, &captured, &sender, &host.reference)?;
+        let first = setup_taken(&mut world, &captured, &sender, &host)?;
+        let call = world.forget_transfers(host.device, &sender.reference, FIRST_TRANSFER)?;
+        step_ok(&world, TEST, "api.md 6", call)?;
+        next_group_state(&mut world, TEST, &group)?;
+        let again = setup_taken(&mut world, &captured, &sender, &host)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 9.5, 9.12; api.md 6",
+            expected: "the host that forgot a transfer of a group member takes a setup packet under the same number \
+                       in the next group state: CPB_EVENT_TRANSFER_OPENED",
+            strength: Strength::Required,
+        };
+        let observed = format!("first: {first}; in the next group state: {again}");
+        if record(&world, claim, &observed, first && again)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+
+        let call = world.forget_transfers(host.device, &sender.reference, FIRST_TRANSFER)?;
+        step_ok(&world, TEST, "api.md 6", call)?;
+        let line = group.captured.first().ok_or("the captured member has no line")?.line;
+        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.draft_set_host(group.tool, line, NEW_HOST_MAX_MEMBERS)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.approve_draft(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let state = state_of(&mut world, host.device)?;
+        step(
+            &world,
+            TEST,
+            "format 6.1, 9.6, 11",
+            "the former host takes the group state that names the captured member as host and its certificate: \
+             CPB_ROLE_MEMBER, ready",
+            &format!("role {:?}, ready {}", state.role, state.ready),
+            state.role == cpb_role::CPB_ROLE_MEMBER && state.ready,
+        )?;
+        let from_new_host = setup_taken(&mut world, &captured, &sender, &host)?;
+        let claim = Claim {
+            expected: "the former host takes a setup packet of the new host under a number not above the one it \
+                       forgot: CPB_EVENT_TRANSFER_OPENED",
+            ..claim
+        };
+        if record(&world, claim, &format!("taken: {from_new_host}"), from_new_host)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: the former host did not take the transfer of the new host"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member takes an update unavailable packet from the host of the group state it holds in
+/// the host's current session, here a captured host, and stops: it cannot be brought forward
+/// (format 9.8, 15).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_stops_on_an_update_unavailable_packet_of_its_host() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::member_stops_on_an_update_unavailable_packet_of_its_host";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
+        let member = group.members.first().ok_or("the group has no member")?;
+        let (device, reference) = (member.device, member.reference.clone());
+        let packet = sealed(
+            &mut world,
+            &captured,
+            &host,
+            &reference,
+            Content::honest("UpdateUnavailablePacketContent", json::object([])),
+        )?;
+        let mark = world.mark();
+        world.inject(Participant::Device(device), &host.address, packet)?;
+        let state = state_of(&mut world, device)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 9.8, 15",
+            expected: "a group member takes an update unavailable packet of the host of its group state and stops: \
+                       CPB_EVENT_STOPPED, CPB_ROLE_STOPPED",
+            strength: Strength::Required,
+        };
+        let observed =
+            format!("role {:?}; events: {}", state.role, event_kinds(&world, Participant::Device(device), mark));
+        let held = state.role == cpb_role::CPB_ROLE_STOPPED
+            && reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_STOPPED);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A setup packet and a data packet with the end of the transfer, sent by an uncaptured group
+/// member and changed by one bit in flight, are discarded; the packets as sent are then taken,
+/// the end of the transfer with them (format 3.5, 9.4, 9.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn packets_of_an_uncaptured_sender_changed_in_flight_are_discarded() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(sender), Some(receiver)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let mark = world.mark();
+        let (call, transfer) =
+            world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+        step_ok(&world, TEST, "api.md 4.4, format 9.5", call)?;
+        let call = world.send_data(sender.device, &receiver.reference, transfer, FIRST_DATA_PACKET, true, PAYLOAD)?;
+        step_ok(&world, TEST, "api.md 4.4, format 9.5", call)?;
+        let packets: Vec<(Vec<u8>, Vec<u8>)> = world
+            .sent_since(Participant::Device(sender.device), mark)
+            .iter()
+            .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))
+            .map(|envelope| (envelope.from_address.clone(), envelope.bytes.clone()))
+            .collect();
+        let _ = world.take_in_flight();
+        let expected = "a group member discards a packet of an uncaptured sender changed by one bit in flight: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 3.5, 9.4", expected);
+        let mark = world.mark();
+        for (from_address, bytes) in packets.iter().cloned() {
+            let mut changed = bytes.clone();
+            if let Some(last) = changed.last_mut() {
+                *last ^= LAST_BIT;
+            }
+            if !discards(&mut world, claim, receiver.device, &from_address, changed)? {
+                failed.push(format!("{suite:?}: a packet changed in flight was taken"));
+            }
+            world.inject(Participant::Device(receiver.device), &from_address, bytes)?;
+        }
+        let ended =
+            reported(&world, Participant::Device(receiver.device), mark, cpb_event_kind::CPB_EVENT_TRANSFER_ENDED);
+        step(
+            &world,
+            TEST,
+            "format 9.5; api.md A.2",
+            "the group member takes the packets as sent: CPB_EVENT_TRANSFER_OPENED, CPB_EVENT_PACKET_ACCEPTED and the \
+             end of the transfer",
+            &event_kinds(&world, Participant::Device(receiver.device), mark),
+            opened_from(&world, receiver.device, mark, &sender.reference) && ended,
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Once the host suspends a captured group member, the host and a group member that holds the
+/// group state certificate with the suspension discard its setup packets (format 6.7, 9.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn devices_discard_setup_packets_of_a_suspended_captured_member() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::devices_discard_setup_packets_of_a_suspended_captured_member";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        let mark = world.mark();
+        let call = world.suspend_member(group.host.device, &sender.reference)?;
+        step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        settle_network(&mut world, TEST)?;
+        step(
+            &world,
+            TEST,
+            "format 6.7, 9.6; api.md A.2",
+            "the group member takes the certificate with the suspension: CPB_EVENT_SUSPENSION_CHANGED",
+            &event_kinds(&world, Participant::Device(device), mark),
+            reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED),
+        )?;
+        let expected = "the host that suspended a group member, and a group member whose certificate suspends it, \
+                        discard its setup packet: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 6.7, 9.5", expected);
+        for (receiver, receiver_reference) in [(device, reference), (group.host.device, group.host.reference.clone())] {
+            let setup = Content::honest("SetupPacketContent", json::object([]));
+            let packet = sealed(&mut world, &captured, &sender, &receiver_reference, setup)?;
+            if !discards(&mut world, claim, receiver, &sender.address, packet)? {
+                failed.push(format!("{suite:?}: a setup packet of the suspended member was taken"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Whether `device` reported a transfer opened by `sender` since `mark`.
+fn opened_from(world: &World, device: usize, mark: usize, sender: &[u8]) -> bool {
+    world.events_since(Participant::Device(device), mark).iter().any(|event| {
+        event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_OPENED
+            && matches!(&event.detail, EventDetail::Transfer { peer, .. } if peer.as_slice() == sender)
+    })
+}
+
+/// The captured device begins a new session, which the network carries to every device; gives the
+/// boot count it announced.
+fn ended_session(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    device: &CapturedDevice,
+) -> Result<String, Failure> {
+    captured.command(world, device, "start_session", [])?;
+    settle_network(world, test)?;
+    let state = captured.command(world, device, "state", [])?;
+    Ok(format!("boot count {}", state.get("boot_count").map(Value::to_text).unwrap_or_default()))
+}
+
+/// The captured member seals to `receiver` a setup packet under the first transfer number and gives
+/// it; gives whether the receiver reported the transfer opened.
+fn setup_taken(
+    world: &mut World,
+    captured: &Captured,
+    sender: &CapturedDevice,
+    receiver: &Member,
+) -> Result<bool, Failure> {
+    let changes = json::object([("transfer_number", Value::Number(i128::from(FIRST_TRANSFER)))]);
+    let packet = sealed(world, captured, sender, &receiver.reference, Content::honest("SetupPacketContent", changes))?;
+    let mark = world.mark();
+    world.inject(Participant::Device(receiver.device), &sender.address, packet)?;
+    Ok(opened_from(world, receiver.device, mark, &sender.reference))
+}
+
+/// The tool approves the next group state of `group`, with another session lifetime, and the
+/// network settles.
+fn next_group_state(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_set_session_lifetime(group.tool, NEXT_SESSION_LIFETIME)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(world, test, "api.md 8, format 6.1", call)?;
+    settle_network(world, test)
+}
+
+/// The captured device begins a session and checks that it then holds a pipe with the device of
+/// `peer`.
+fn start_and_pair(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    device: &CapturedDevice,
+    peer: &[u8],
+) -> Result<(), Failure> {
+    captured.command(world, device, "start_session", [])?;
+    settle_network(world, test)?;
+    let state = captured.command(world, device, "state", [])?;
+    let wanted = json::hex(peer);
+    let paired = state.get("pipes").and_then(Value::as_array).unwrap_or_default().iter().any(|pipe| {
+        pipe.get("device") == Some(&wanted)
+            && pipe.get("exchange").and_then(Value::as_text) == Some("pair")
+            && pipe.get("ready") == Some(&Value::Bool(true))
+    });
+    step(
+        world,
+        test,
+        "format 7.2, 7.5",
+        "a device that begins a session holds a pipe with each device its group state links it with",
+        &state.to_text(),
+        paired,
+    )
+}
+
+/// A captured group member and a core group member that hold a pipe, each allowed to send to the
+/// other: gives the group, the captured member, the core member and its key reference.
+fn member_pair(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_sys::cpb_cipher_suite,
+) -> Result<(Group, CapturedDevice, usize, Vec<u8>), Failure> {
+    let mut group = group_with_members(world, test, suite, 1)?;
+    let sender = join(world, test, captured, &mut group, "captured member")?;
+    let device = group.members.first().ok_or("the group has no member")?.device;
+    let reference = world.key_reference_of(device)?;
+    start_and_pair(world, test, captured, &sender, &reference)?;
+    Ok((group, sender, device, reference))
+}

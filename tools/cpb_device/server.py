@@ -84,7 +84,11 @@ class Server:
             "set": self.set_value,
             "sign": lambda device, request: {"signature": device.sign(raw(request, "content")).hex()},
             "certificate_to": lambda device, request: {
-                "packet": device.certificate_to(raw(request, "peer"), from_changes(request.get("changes", {}))).hex()
+                "packet": device.certificate_to(
+                    raw(request, "peer"),
+                    from_changes(request.get("changes", {})),
+                    from_changes(request.get("signed_changes", {})),
+                ).hex()
             },
             "update_to": lambda device, request: {
                 "packet": device.update_to(
@@ -108,6 +112,9 @@ class Server:
             "rejected_session_key": self.rejected_session_key,
             "rejected_encapsulation": self.rejected_encapsulation,
             "read": lambda device, request: self.read(device, raw(request, "bytes")),
+            "owner_messages": lambda device, _request: {
+                "messages": [{"type": type_name, "value": to_json(value)} for type_name, value in device.owner_messages]
+            },
             "certify": lambda device, request: to_json(device.certify_with(from_changes(request.get("changes", {})))),
         }
 

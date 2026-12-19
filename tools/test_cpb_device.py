@@ -18,7 +18,7 @@ from io import StringIO
 from typing import Any
 
 from cpb_device import tree
-from cpb_device.device import ALL_DEVICES, FLIP, Device, split_messages
+from cpb_device.device import ALL_DEVICES, ENDED, FLIP, Device, split_messages
 from cpb_device.owner import Owner
 from cpb_device.server import serve
 from cpb_device.wire import CODE_NUMBER, Wire
@@ -169,7 +169,9 @@ class GroupLifeTest(unittest.TestCase):
         for changes, certificate_changes in changed_updates:
             changed = host.update_to(member.reference, changes, certificate_changes, held)
             self.assertNotEqual(changed, honest_update)
-        self.assertTrue(host.certificate_to(member.reference, {"host_number": FIRST_STATE}))
+        self.assertTrue(host.certificate_to(member.reference, {"host_number": FIRST_STATE}, {"host_signature": FLIP}))
+        self.assertTrue(member.send_content(host.reference, "SetupPacketContent", {}, ENDED))
+        self.assertIn("FullGroupState", [type_name for type_name, _ in host.owner_messages])
         for changes in ({"host_line": {"proof": {"line_index": 1}}}, {"host_line": {"proof": {"path": [FLIP]}}}):
             changed = member.wire.read("HostLine", host.host_line_message(member.reference, changes))
             self.assertNotEqual(changed["host_line"], host.proven_line(host.group_state["host"]))

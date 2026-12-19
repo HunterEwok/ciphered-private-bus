@@ -34,6 +34,9 @@ from cpb_device.wire import (
 )
 
 PAIR = "pair"
+# The pair keys of the sessions before the current one, which an honest device erases and the
+# attacker who holds the device still has (format.md, Section 7.1).
+ENDED = "ended"
 # The change that flips the last bit of bytes (`merge`).
 FLIP = {"flip": True}
 LAST_BIT = 0x01
@@ -52,6 +55,8 @@ MOST_LINE_PACKETS = 2
 SALT_LENGTH_NAME = "Nsalt"
 CODE_LENGTH_NAME = "Ncode"
 # Packet kinds that come only from the host (Section 9.4).
+# The messages of the group owner that anyone may deliver in the clear (format.md, Sections 6.5 and 6.6).
+OWNER_MESSAGES_IN_THE_CLEAR = frozenset({"GroupClosure", "OwnerKeyUpdate"})
 FROM_HOST = frozenset({"certificate", "group_state_update", "update_unavailable", "evidence"})
 
 
@@ -186,6 +191,7 @@ class Device:
         self.host: HostState | None = None
         self.peers: dict[bytes, PeerSession] = {}
         self.pipes: dict[tuple[bytes, str], Pipe] = {}
+        self.ended_pipes: dict[tuple[bytes, str], Pipe] = {}
         # As a new device: the code it took and what the bootstrap packet gave.
         self.code: dict[str, Any] | None = None
         self.proposed_name = name
@@ -208,6 +214,8 @@ class Device:
         self.send_bootstrap = True
         # The group states it hosted before the one it hosts, by number.
         self.hosted: dict[int, HostState] = {}
+        # Every message of the group owner it took, as the reader of the format reads it.
+        self.owner_messages: list[tuple[str, dict[str, Any]]] = []
         self.transfer_number = FIRST_TRANSFER_NUMBER - 1
         self.outputs: list[tuple[dict[str, Any], bytes]] = []
         self.events: list[dict[str, Any]] = []
@@ -241,6 +249,7 @@ class Device:
         kem = self.wire.suite.kem
         private_key, public_key = kem.key_pair(self.random.take("session key pair", kem.seed_length))
         self.session = OwnSession(private_key, public_key, self.boot_count, self.wire.session_reference(public_key))
+        self.ended_pipes.update(self.pipes)
         self.pipes.clear()
         self.certificate_in_session = False
         return self.session
@@ -936,6 +945,7 @@ class Device:
         for message in messages:
             kind = codec.read_header(message, self.wire.schema)["kind"]
             self.tell("owner_message", kind=kind)
+            self.owner_messages.append(self.wire.read_any(message))
             if kind == "full_group_state":
                 self.take_full_group_state(message)
             elif kind == "owner_request_authorization":
@@ -993,6 +1003,9 @@ class Device:
             self.take_bootstrap_device_announcement(data, value)
         elif type_name == "OwnerRequest":
             self.take_owner_request(data, value, from_address)
+        elif type_name in OWNER_MESSAGES_IN_THE_CLEAR:
+            self.owner_messages.append((type_name, value))
+            self.tell("message_ignored", type=type_name)
         else:
             self.tell("message_ignored", type=type_name)
 
@@ -1025,10 +1038,14 @@ class Device:
             type_name = "AddressedSessionAnnouncement"
         return self.with_line(self.wire.signed(type_name, merge(value, changes), self.private_key, group))
 
-    def certificate_to(self, device: bytes, changes: dict[str, Any]) -> bytes:
+    def certificate_to(
+        self, device: bytes, changes: dict[str, Any], signed_changes: dict[str, Any] | None = None
+    ) -> bytes:
         """Seals to `device` a certificate packet with a group state certificate of the group state
-        it hosts with `changes`, signed with its device key, without keeping it."""
-        content = {"packet_kind": "certificate", "group_state_certificate": self.make_certificate(changes)}
+        it hosts with `changes`, signed with its device key, and with `signed_changes` made after
+        the signature, without keeping it."""
+        certificate = merge(self.make_certificate(changes), signed_changes or {})
+        content = {"packet_kind": "certificate", "group_state_certificate": certificate}
         return self.seal_content(self.pipe_with(device), self.wire.write("CertificatePacketContent", content))
 
     def update_to(
@@ -1092,7 +1109,7 @@ class Device:
         return self.host.certificate
 
     def pipe_with(self, device: bytes, exchange: str = PAIR) -> Pipe:
-        pipe = self.pipes.get((device, exchange))
+        pipe = self.ended_pipes.get((device, PAIR)) if exchange == ENDED else self.pipes.get((device, exchange))
         if pipe is None or not pipe.ready:
             raise ValueError(f"no {exchange} pipe with {device.hex()}")
         return pipe

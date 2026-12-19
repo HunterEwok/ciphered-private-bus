@@ -31,7 +31,7 @@ use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{discard_claim, discards, takes_nothing};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_role};
 
 /// The seed of every run in this file.
@@ -52,6 +52,8 @@ const ONE_AUTHORIZATION: i128 = 1;
 const LINE_BEYOND_THE_GROUP: i128 = 7;
 /// A value of `end_of_transfer` other than 0 or 1 (format 9.5).
 const END_OF_TRANSFER_BEYOND_ITS_VALUES: i128 = 2;
+/// Two group members: one takes the certificates, the other is suspended in one.
+const TWO_MEMBERS: usize = 2;
 /// The line index of a group member's line in a group of a host and one group member, which is not
 /// the host's (format 6.1).
 const LINE_OF_THE_FIRST_MEMBER: i128 = 1;
@@ -169,9 +171,10 @@ fn host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizat
 /// A group member takes a group state certificate of the group state it holds only under a higher
 /// host number, or under the same one with the same hash while it has taken none in its session: a
 /// certificate that would swap the one it took under the same number, or one under a lower
-/// number, it does not take, nor its suspensions, in the session that took one and in a new one;
+/// number, it does not take, nor its suspensions, in the session that took one and after a restart;
 /// in a group state update packet such a certificate is neither an error nor a second acceptance.
-/// In the new session the certificate the host issued it then takes (format 6.7, 9.6, 9.7).
+/// A captured host's next certificate, which suspends another group member, it takes; after the
+/// restart, the certificate the host issued last it takes again (format 6.7, 9.6, 9.7).
 /// Requirement: R-018
 /// Requirement: R-019
 /// Requirement: R-055
@@ -183,10 +186,13 @@ fn member_takes_no_certificate_that_swaps_another_under_its_host_number() -> Res
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
-        let member = group.members.first().ok_or("the group has no member")?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, TWO_MEMBERS)?;
+        let (Some(member), Some(other)) = (group.members.first(), group.members.get(1)) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
         let (device, reference) = (member.device, member.reference.clone());
         let suspended = json::object([("lines", Value::Array(vec![Value::Number(i128::from(member.line))]))]);
+        let other_suspended = json::object([("lines", Value::Array(vec![Value::Number(i128::from(other.line))]))]);
         let host_number = state_of(&mut world, device)?.host_number;
         let expected = "a group member takes no group state certificate under the host number of the one it took with \
                         another hash, nor one under a lower number, nor applies its suspensions: nothing sent, \
@@ -216,21 +222,29 @@ fn member_takes_no_certificate_that_swaps_another_under_its_host_number() -> Res
         }
 
         let mark = world.mark();
-        captured.command(&mut world, &host, "certify", [("changes", json::object([]))])?;
+        captured.command(
+            &mut world,
+            &host,
+            "certify",
+            [("changes", json::object([("suspended", other_suspended)]))],
+        )?;
         settle_network(&mut world, TEST)?;
         let next_number = state_of(&mut world, device)?.host_number;
+        let participant = Participant::Device(device);
         step(
             &world,
             TEST,
-            "format 6.7, 9.6",
-            "a group member takes the next group state certificate of its host, under a higher host number",
+            "format 6.7, 9.6; api.md A.2",
+            "a group member takes the next group state certificate of its host, under a higher host number, with the \
+             suspension of another group member in it: CPB_EVENT_SUSPENSION_CHANGED",
             &format!(
                 "host number {next_number}, before {host_number}; events: {}",
-                event_kinds(&world, Participant::Device(device), mark)
+                event_kinds(&world, participant, mark)
             ),
-            next_number > host_number,
+            next_number > host_number
+                && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED),
         )?;
-        session_without_certificate(&mut world, TEST, &captured, &host, device)?;
+        restart_without_certificate(&mut world, TEST, &captured, &host, device)?;
         let claim = Claim {
             expected: "in a session that has taken no group state certificate, a group member takes none \
                                        under the host number of the one it holds with another hash, nor one under a \
@@ -554,9 +568,9 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The captured host stops sending group state certificates and the group member begins a new
-/// session: afterwards it is a group member that is not ready.
-fn session_without_certificate(
+/// The captured host stops sending group state certificates and the group member loses power and
+/// starts again, in a new session: afterwards it is a group member that is not ready.
+fn restart_without_certificate(
     world: &mut World,
     test: &str,
     captured: &Captured,
@@ -564,15 +578,17 @@ fn session_without_certificate(
     device: usize,
 ) -> Result<(), Failure> {
     captured.set(world, host, "send_certificates", Value::Bool(false))?;
-    let call = world.start_session(device)?;
-    step_ok(world, test, "api.md 3.1, 4.3", call)?;
+    world.lose_power(device)?;
+    let call = world.start_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
     settle_network(world, test)?;
     let state = state_of(world, device)?;
     step(
         world,
         test,
         "format 9.5, 9.6; api.md 5.3",
-        "a group member in a new session whose host sends no group state certificate shows CPB_ROLE_MEMBER, not ready",
+        "a group member restarted in a new session whose host sends no group state certificate shows CPB_ROLE_MEMBER, \
+             not ready",
         &format!("role {:?}, ready {}", state.role, state.ready),
         state.role == cpb_role::CPB_ROLE_MEMBER && !state.ready,
     )

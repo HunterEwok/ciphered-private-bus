@@ -39,6 +39,7 @@ use cpb::codec::CipherSuite;
 use cpb::status::{ErrorClass, Status};
 
 pub mod core_api;
+pub mod not_built;
 
 /// `CPB_API_VERSION_MAJOR`.
 pub const API_VERSION_MAJOR: u32 = 0;

@@ -21,3 +21,7 @@ A core lives in the memory the application gives to `cpb_core_init`, aligned to
 `CPB_MEMORY_ALIGNMENT`; the library allocates nothing. After `cpb_core_wipe` every byte of that
 memory is zero but a four-byte mark at its start, by which every later call on the core returns
 `CPB_STATUS_WRONG_STATE`.
+
+Every function of the header is defined, so a program written against the whole header links.
+A function this version of the library does not yet carry reads none of its arguments and
+returns `CPB_STATUS_NOT_BUILT`.

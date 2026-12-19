@@ -53,6 +53,100 @@
 /* The most parts the check polls before it calls a record endless. */
 #define CHECK_MOST_PARTS 64u
 
+/* A pointer to any function; void (*)(void) converts to and from every function pointer type. */
+typedef void (*generic_function)(void);
+
+/* Every function of the header: the program links only against a library that defines each. */
+static const generic_function every_function[] = {
+    (generic_function)&cpb_api_version,
+    (generic_function)&cpb_build_features,
+    (generic_function)&cpb_get_suite_lengths,
+    (generic_function)&cpb_status_class,
+    (generic_function)&cpb_status_text,
+    (generic_function)&cpb_describe_log_record,
+    (generic_function)&cpb_core_memory_size,
+    (generic_function)&cpb_core_init,
+    (generic_function)&cpb_core_wipe,
+    (generic_function)&cpb_core_set_diagnostics_mode,
+    (generic_function)&cpb_core_add_entropy,
+    (generic_function)&cpb_core_load_record,
+    (generic_function)&cpb_core_generate_device_key,
+    (generic_function)&cpb_core_set_external_device_key,
+    (generic_function)&cpb_core_get_device_key,
+    (generic_function)&cpb_core_bind_group,
+    (generic_function)&cpb_core_start_session,
+    (generic_function)&cpb_core_set_session_lifetime,
+    (generic_function)&cpb_core_receive,
+    (generic_function)&cpb_core_handle_timeout,
+    (generic_function)&cpb_core_poll_deadline,
+    (generic_function)&cpb_core_poll_transmit,
+    (generic_function)&cpb_core_poll_store,
+    (generic_function)&cpb_core_confirm_store,
+    (generic_function)&cpb_core_poll_event,
+    (generic_function)&cpb_core_poll_log,
+    (generic_function)&cpb_core_last_error,
+    (generic_function)&cpb_core_poll_signature_request,
+    (generic_function)&cpb_core_supply_signature,
+    (generic_function)&cpb_core_cancel_signature_request,
+    (generic_function)&cpb_core_get_state,
+    (generic_function)&cpb_core_get_peer,
+    (generic_function)&cpb_core_get_peer_address,
+    (generic_function)&cpb_core_open_transfer,
+    (generic_function)&cpb_core_send_data,
+    (generic_function)&cpb_core_cancel_transfer,
+    (generic_function)&cpb_core_set_receive_limit,
+    (generic_function)&cpb_core_forget_transfers,
+    (generic_function)&cpb_core_forget_packets,
+    (generic_function)&cpb_core_suspend_member,
+    (generic_function)&cpb_core_cancel_suspension,
+    (generic_function)&cpb_core_certify_group_state,
+    (generic_function)&cpb_core_issue_bootstrapping_code,
+    (generic_function)&cpb_core_accept_bootstrapping_code,
+    (generic_function)&cpb_core_issue_device_bootstrapping_code,
+    (generic_function)&cpb_core_start_bootstrapping,
+    (generic_function)&cpb_core_issue_short_code,
+    (generic_function)&cpb_core_open_short_code_window,
+    (generic_function)&cpb_core_close_short_code_window,
+    (generic_function)&cpb_core_enter_short_code,
+    (generic_function)&cpb_core_revoke_bootstrapping_code,
+    (generic_function)&cpb_tool_memory_size,
+    (generic_function)&cpb_tool_init,
+    (generic_function)&cpb_tool_wipe,
+    (generic_function)&cpb_tool_set_diagnostics_mode,
+    (generic_function)&cpb_tool_add_entropy,
+    (generic_function)&cpb_tool_load_record,
+    (generic_function)&cpb_tool_set_external_owner_keys,
+    (generic_function)&cpb_tool_set_external_next_owner_key,
+    (generic_function)&cpb_tool_poll_signature_request,
+    (generic_function)&cpb_tool_supply_signature,
+    (generic_function)&cpb_tool_cancel_signature_request,
+    (generic_function)&cpb_tool_poll_key_erasure,
+    (generic_function)&cpb_tool_confirm_key_erasure,
+    (generic_function)&cpb_tool_create_group,
+    (generic_function)&cpb_tool_get_group,
+    (generic_function)&cpb_tool_draft_begin,
+    (generic_function)&cpb_tool_draft_add_member,
+    (generic_function)&cpb_tool_draft_remove_member,
+    (generic_function)&cpb_tool_draft_find_member,
+    (generic_function)&cpb_tool_draft_set_permissions,
+    (generic_function)&cpb_tool_draft_set_host,
+    (generic_function)&cpb_tool_draft_set_session_lifetime,
+    (generic_function)&cpb_tool_draft_set_group_name,
+    (generic_function)&cpb_tool_approve_draft,
+    (generic_function)&cpb_tool_update_owner_key,
+    (generic_function)&cpb_tool_close_group,
+    (generic_function)&cpb_tool_release_alternate_group_state,
+    (generic_function)&cpb_tool_give_owner_key_update,
+    (generic_function)&cpb_tool_request_admission_requests,
+    (generic_function)&cpb_tool_receive,
+    (generic_function)&cpb_tool_poll_transmit,
+    (generic_function)&cpb_tool_poll_store,
+    (generic_function)&cpb_tool_confirm_store,
+    (generic_function)&cpb_tool_poll_event,
+    (generic_function)&cpb_tool_poll_log,
+    (generic_function)&cpb_tool_last_error,
+};
+
 static int failures = 0;
 
 static void expect(int condition, const char *what)
@@ -259,6 +353,12 @@ int main(void)
     expect(text != NULL && text[0] != '\0', "cpb_status_text has a text for CPB_STATUS_OK");
     text = cpb_status_text(NOT_A_STATUS);
     expect(text != NULL && text[0] != '\0', "cpb_status_text has a text for a value that is not a status");
+
+    for (size_t index = 0; index < sizeof every_function / sizeof every_function[0]; index++) {
+        expect(every_function[index] != NULL, "every function of the header is defined");
+    }
+    expect(cpb_tool_wipe(NULL) == CPB_STATUS_NOT_BUILT,
+           "a function this version does not carry returns CPB_STATUS_NOT_BUILT");
 
     check_life_with_external_key();
 

@@ -8163,6 +8163,1014 @@
    "description": "the same ShortCodeDeviceConfirmation with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
   },
   {
+   "id": "DisplayNames/length-of-display-name-at-39-beyond-input",
+   "read_as": "message",
+   "type": "DisplayNames",
+   "receiver_minor_version": 0,
+   "bytes": "01000300000062b9ec6c80491868c632b1a7cd5a17858d1350ed021f7c1c196ed945d2db9c79b5424b69746368656e2073656e736f720000002f03c356f65cf19325a99f9eccfa23cb32efd35ffd3b2bdf90d27ac9171f1a89ef0e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 66, with 65 bytes after it"
+  },
+  {
+   "id": "DisplayNames/length-of-display-name-at-39-at-type-maximum",
+   "read_as": "message",
+   "type": "DisplayNames",
+   "receiver_minor_version": 0,
+   "bytes": "01000300000062b9ec6c80491868c632b1a7cd5a17858d1350ed021f7c1c196ed945d2db9c79b5ff4b69746368656e2073656e736f720000002f03c356f65cf19325a99f9eccfa23cb32efd35ffd3b2bdf90d27ac9171f1a89ef0e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 255, with 65 bytes after it"
+  },
+  {
+   "id": "DisplayNames/length-of-member-names-at-54-beyond-input",
+   "read_as": "message",
+   "type": "DisplayNames",
+   "receiver_minor_version": 0,
+   "bytes": "01000300000062b9ec6c80491868c632b1a7cd5a17858d1350ed021f7c1c196ed945d2db9c79b50e4b69746368656e2073656e736f720000003003c356f65cf19325a99f9eccfa23cb32efd35ffd3b2bdf90d27ac9171f1a89ef0e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of member_names set to 48, with 47 bytes after it"
+  },
+  {
+   "id": "DisplayNames/length-of-member-names-at-54-at-type-maximum",
+   "read_as": "message",
+   "type": "DisplayNames",
+   "receiver_minor_version": 0,
+   "bytes": "01000300000062b9ec6c80491868c632b1a7cd5a17858d1350ed021f7c1c196ed945d2db9c79b50e4b69746368656e2073656e736f72ffffffff03c356f65cf19325a99f9eccfa23cb32efd35ffd3b2bdf90d27ac9171f1a89ef0e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of member_names set to 4294967295, with 47 bytes after it"
+  },
+  {
+   "id": "DisplayNames/length-of-display-name-at-90-beyond-input",
+   "read_as": "message",
+   "type": "DisplayNames",
+   "receiver_minor_version": 0,
+   "bytes": "01000300000062b9ec6c80491868c632b1a7cd5a17858d1350ed021f7c1c196ed945d2db9c79b50e4b69746368656e2073656e736f720000002f03c356f65cf19325a99f9eccfa23cb32efd35ffd3b2bdf90d27ac9171f1a89ef0f4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 15, with 14 bytes after it"
+  },
+  {
+   "id": "DisplayNames/length-of-display-name-at-90-at-type-maximum",
+   "read_as": "message",
+   "type": "DisplayNames",
+   "receiver_minor_version": 0,
+   "bytes": "01000300000062b9ec6c80491868c632b1a7cd5a17858d1350ed021f7c1c196ed945d2db9c79b50e4b69746368656e2073656e736f720000002f03c356f65cf19325a99f9eccfa23cb32efd35ffd3b2bdf90d27ac9171f1a89efff4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 255, with 14 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-lines-at-287-beyond-input",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a3279567000000d104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of lines set to 209, with 208 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-lines-at-287-at-type-maximum",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a3279567ffffffff04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of lines set to 4294967295, with 208 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-list-at-356-beyond-input",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50008e00000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 142, with 141 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-list-at-356-at-type-maximum",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50ffff00000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 65535, with 141 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-runs-at-358-beyond-input",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000008c0000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 140, with 139 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-runs-at-358-at-type-maximum",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000ffff0000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 65535, with 139 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-bitmap-at-360-beyond-input",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5000000000008af7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 138, with 137 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-bitmap-at-360-at-type-maximum",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5000000000fffff7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65535, with 137 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-display-name-at-433-beyond-input",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec424b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 66, with 65 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-display-name-at-433-at-type-maximum",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771decff4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 255, with 65 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-member-names-at-448-beyond-input",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f7200000030e3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of member_names set to 48, with 47 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-member-names-at-448-at-type-maximum",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f72ffffffffe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of member_names set to 4294967295, with 47 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-display-name-at-484-beyond-input",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad42730f4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 15, with 14 bytes after it"
+  },
+  {
+   "id": "FullGroupState/length-of-display-name-at-484-at-type-maximum",
+   "read_as": "message",
+   "type": "FullGroupState",
+   "receiver_minor_version": 0,
+   "bytes": "010002000001ec01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000126ffb44adcb160245bf63552a35a2647e9ef0f903c9205078f35b7225afee7bc00011f4db8abe31994b17d54e98ce5c7884016486a65ed4ca6416b516e984dc570dfdbe7547525e2f2d242f31547b2b3c978b115e4c3ccfb2db28ce0e2209e852da5e523a8561f70daca70c765e63f7d60ab79cb49d689f02873f5b64cc42e06d2e40677acbcc38afc6845c6e0735b68285ebdde96c5d56a236b90752e04a32795670000006704bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f7b07bf0b2001eb0938bdb5e89d080313c590949f8389d72af057614908149d801000300000062341e47f9b16bf03e2f83060b7c4483c1b8b26e4de917c6883cd1d79d2f771dec0e4b69746368656e2073656e736f720000002fe3d0358add45b952f4157dc80c7d8a42d90b77e5f952d1d3bb61f57540ad4273ff4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 255, with 14 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-list-at-118-beyond-input",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001004b0000000000000000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 75, with 74 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-list-at-118-at-type-maximum",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001ffff0000000000000000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 65535, with 74 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-runs-at-120-beyond-input",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000100000049000000000000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 73, with 72 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-runs-at-120-at-type-maximum",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c000000010000000000010000ffff000000000000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 65535, with 72 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-bitmap-at-122-beyond-input",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000100000000004700000000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 71, with 70 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-bitmap-at-122-at-type-maximum",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000100000000ffff00000000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65535, with 70 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-list-at-124-beyond-input",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000100000000000000450000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 69, with 68 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-list-at-124-at-type-maximum",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001000000000000ffff0000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 65535, with 68 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-runs-at-126-beyond-input",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000100000000000000000043000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 67, with 66 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-runs-at-126-at-type-maximum",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c000000010000000000010000000000000000ffff000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 65535, with 66 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-bitmap-at-128-beyond-input",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000100000000000000000000004102a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65, with 64 bytes after it"
+  },
+  {
+   "id": "GroupStateCertificate/length-of-bitmap-at-128-at-type-maximum",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000100000000000000000000ffff02a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65535, with 64 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-owner-key-updates-at-7-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000034201000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of owner_key_updates set to 834, with 833 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-owner-key-updates-at-7-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "01001700000345ffffffff01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of owner_key_updates set to 4294967295, with 833 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-list-at-627-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d81400d800000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 216, with 215 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-list-at-627-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814ffff00000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 65535, with 215 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-runs-at-629-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000d60000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 214, with 213 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-runs-at-629-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d8140000ffff0000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 65535, with 213 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-bitmap-at-631-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d8140000000000d4ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 212, with 211 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-bitmap-at-631-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d81400000000ffffba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65535, with 211 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-path-at-667-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe524726000000b0a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 176, with 175 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-path-at-667-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe5247260000ffffa7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 65535, with 175 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-own-line-at-701-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008e04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of own_line set to 142, with 141 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-own-line-at-701-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55fffff04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of own_line set to 65535, with 141 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-list-at-768-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50004b00000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 75, with 74 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-list-at-768-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50ffff00000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 65535, with 74 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-runs-at-770-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000490000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 73, with 72 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-runs-at-770-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000ffff0000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 65535, with 72 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-bitmap-at-772-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000047f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 71, with 70 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-bitmap-at-772-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5000000000fffff5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65535, with 70 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-path-at-808-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000023dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 35, with 34 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-path-at-808-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a00000ffffdbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 65535, with 34 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-neighbors-at-842-beyond-input",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a844920001",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of neighbors set to 1, with 0 bytes after it"
+  },
+  {
+   "id": "HostLine/length-of-neighbors-at-842-at-type-maximum",
+   "read_as": "message",
+   "type": "HostLine",
+   "receiver_minor_version": 0,
+   "bytes": "010017000003450000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855ca9f123103afb2f66d37434250e99210fc5ac0d38d319296c4b8083405e0970854d73c8b8bc5ae040fae7303cf2598fb4f49184a6444c0715f483a8e2cab730cdc4a8d4f7aedd575ced21b17ebb490ee979b0f2cf157f77f21e3dc319f27f49e01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00000001000000000001da1727bac9588104ac266b33bc107895f4982fa58d5352883fc64c254aa8bb3c0001056c510becf970734c2489ec48fac3adc6a57b7b52e9527f785fbd5ccfbde2a97a6621d0c334e5d9a522052d32ea707750fb64ce879d2f7cd591d7fef109fd379013d2fae516ae5895d9354780a50b3bab4b0668befd22a68cf757be85d0783010a12e9a113eafc7596cf594e261c181049ffe20dc4bcd5630773d5d3ea218f27576d2152fd3fa3fc763ff2bb7dd840a3f96812f4a9bcc8d11c5193fbe1f07228056379ed8396e0c1442f749c445c5388ae2bf4b2259cb6a908ee6d84d4cd4d814000000000000ba882f968ac02ba033df3b46ec9853580b0d5ddcb21cf9c795dea58cfe52472600000020a7fc05639db1bb3c8c648021c7c8e8850861d964147325788fac4cdd56e0a55f008b04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000f5cb6f048ebbfd4f4bd7d34fb3980f4016599d875a155bbe9f14a42f3da9d4a000000020dbf9ba9a0c14de37dd0d546a7e6e57b21b98e507c9888156356d5c6a81a84492ffff",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of neighbors set to 65535, with 0 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-list-at-76-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5000f7000000000232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a46500000020fa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 247, with 246 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-list-at-76-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50ffff000000000232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a46500000020fa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 65535, with 246 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-runs-at-78-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000f500000232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a46500000020fa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 245, with 244 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-runs-at-78-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000ffff00000232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a46500000020fa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 65535, with 244 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-bitmap-at-80-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000000000f30232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a46500000020fa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 243, with 242 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-bitmap-at-80-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5000000000ffff0232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a46500000020fa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65535, with 242 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-path-at-116-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000000000000232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a465000000cffa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 207, with 206 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithLine/length-of-path-at-116-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000104bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000000000000232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a4650000fffffa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 65535, with 206 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-list-at-352-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5000f700000000bbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc00000020cefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 247, with 246 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-list-at-352-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50ffff00000000bbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc00000020cefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of list set to 65535, with 246 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-runs-at-354-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000f50000bbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc00000020cefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 245, with 244 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-runs-at-354-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000ffff0000bbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc00000020cefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of runs set to 65535, with 244 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-bitmap-at-356-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000000000f3bbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc00000020cefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 243, with 242 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-bitmap-at-356-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b5000000000ffffbbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc00000020cefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of bitmap set to 65535, with 242 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-path-at-392-beyond-input",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000bbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc000000cfcefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 207, with 206 bytes after it"
+  },
+  {
+   "id": "AnnouncementWithState/length-of-path-at-392-at-type-maximum",
+   "read_as": "message",
+   "type": "AnnouncementWithState",
+   "receiver_minor_version": 0,
+   "bytes": "01001e0000025101000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000100000000000123756d3e175623804d89d62e47bdc4ee2c8ccada42549fa8ab1f12a4857a550a0001a0ddf1f2ba343f36f8e0d77d3528edc743ee6c2683f8009eede1607e7c3e6aa78b952c54be098cbd20b98d1d12ff4f3cfcd319377e452c3e47bed7031309deb1c53350425211d2992d4a5782f9655a9a4f3cad509c628ee9cc57b56dbac3405acdaca2873f5c1bed72e1f6f21c7e93477ca9bda8907ac3fb40ae32093eab0f5304bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000bbfad6ae6da3d8d313a28072969cd7563f7b02c806c2a4e1202508f55bd727fc0000ffffcefc6f45a3608f1e9949fcde6c1dd57247e87e62b36ff06de47fba60e9b2e0cf010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff548fca825210545a2fcde5b23089cc3cb82f48382c2964c8cd456fd15c2e936d5f3a010721f893fee7955e5a25f49de3609d5fb52d823f946e73d0618b7ff3e5cf21800000001afb282e2979e93967c937f268b199cb4882bca1bb58ff0288c82ca9540f0d383917c2439a7e70519e17d92a11ae794bfae978c5c74893b87ec23297755f8e2e6",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of path set to 65535, with 206 bytes after it"
+  },
+  {
+   "id": "AdmissionRequest/length-of-display-name-at-237-beyond-input",
+   "read_as": "message",
+   "type": "AdmissionRequest",
+   "receiver_minor_version": 0,
+   "bytes": "01001100000135000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c56a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff5484a12dc09b67ea5246526cb259d943d75b93423ca8906274dcfdf7b1c8b85a6b1366d401e56687f81e8d0180fa8ac6efbcc577b2b2516327e772f05340b21b6f6b7b6121e150df97298a608044d82c7067ed235556abf5eab7dc6cbea6cda68590f4f4b69746368656e2073656e736f72709e2ca058e21cfa2b591c3fea66f6776c4a48885ddc198aec0e2df7e530f940f262903357611fdc0418934c39633eae62e890443cb5d251cc6aa606786ba52c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 79, with 78 bytes after it"
+  },
+  {
+   "id": "AdmissionRequest/length-of-display-name-at-237-at-type-maximum",
+   "read_as": "message",
+   "type": "AdmissionRequest",
+   "receiver_minor_version": 0,
+   "bytes": "01001100000135000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c56a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff5484a12dc09b67ea5246526cb259d943d75b93423ca8906274dcfdf7b1c8b85a6b1366d401e56687f81e8d0180fa8ac6efbcc577b2b2516327e772f05340b21b6f6b7b6121e150df97298a608044d82c7067ed235556abf5eab7dc6cbea6cda68590fff4b69746368656e2073656e736f72709e2ca058e21cfa2b591c3fea66f6776c4a48885ddc198aec0e2df7e530f940f262903357611fdc0418934c39633eae62e890443cb5d251cc6aa606786ba52c",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "2.2",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "the length of DisplayName set to 255, with 78 bytes after it"
+  },
+  {
    "id": "GroupState/group-state-number-of-closure",
    "read_as": "message",
    "type": "GroupState",

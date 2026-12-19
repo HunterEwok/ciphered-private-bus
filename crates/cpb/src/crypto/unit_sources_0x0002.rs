@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0002 against the vectors of its primary sources: Appendix C of the
-//! X-Wing draft (`crates/cpb/testdata/vectors-4a6dea7/sources/xwing.json`), and, built with the
+//! X-Wing draft (`crates/cpb/testdata/vectors-37462d2/sources/xwing.json`), and, built with the
 //! cfg `cpb_published_vectors`, ACVP of NIST for ML-DSA-44 and SLH-DSA-SHA2-192s and Project
 //! Wycheproof for ML-DSA-44 and for the check of the ML-KEM-768 encapsulation key inside X-Wing
 //! (`crates/cpb/testdata/sources.txt`).
@@ -43,7 +43,7 @@ fn crypto() -> &'static dyn SuiteCrypto {
 
 #[test]
 fn xwing_of_the_draft() {
-    let cases = source(include_str!("../../testdata/vectors-4a6dea7/sources/xwing.json"));
+    let cases = source(include_str!("../../testdata/vectors-37462d2/sources/xwing.json"));
     let cases = cases["cases"].as_array().unwrap();
     assert_eq!(cases.len(), XWING_CASES);
     let crypto = crypto();

@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The removal notice (format 7.6; `api.md` 7.4): the host shows a device that its group state no
+//! longer names that the group owner has removed it, in two steps in the clear.
+//!
+//! 1. The host answers a session announcement of its epoch from a device that no line of its group
+//!    state names with a `KeyNotInGroup` naming the device and the session.
+//! 2. The device answers a `KeyNotInGroup` that names its key and its current session, once in a
+//!    session, with an `AnnouncementWithState`: its group state, its line in it and its session
+//!    announcement.
+//! 3. The host checks it and answers with a `HostLine` of its group state with the proof that the
+//!    device's key is absent, which the device takes as format 7.4 says (see [`super::state`]).
+//!
+//! The host answers each key at most once in each of its sessions, in both steps, and keeps for
+//! that only the key references it answered, in volatile memory: at most [`ANSWERED_KEYS`] in a
+//! session. The messages go out one at a time; while one waits, another that would be answered is
+//! discarded with `CPB_CHECK_CAPACITY`, and its sender asks again.
+
+use super::Core;
+use super::failure::{Failure, here};
+use super::group;
+use super::host::{LONGEST_PATH, LinePath, proven_line_at};
+use super::log::KeyReference;
+use super::names::Rule;
+use super::receive::{Discard, Refusal};
+use super::session::{Announcing, held_group};
+use super::transmit::{Destination, TransportAddress};
+use crate::codec::{
+    AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, List,
+    MAX_ABSENCE_NEIGHBORS, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, ProvenKey, SessionAnnouncement, SliceWriter,
+    label, split_signature,
+};
+use crate::crypto::Signer;
+use crate::signed::verify_signed;
+use crate::status::Status;
+
+/// The section of the removal notice.
+const SECTION_REMOVAL_NOTICE: &core::ffi::CStr = c"format 7.6";
+
+/// The keys a host answers in one of its sessions, in both steps (format 7.6).
+pub(super) const ANSWERED_KEYS: usize = 4;
+
+/// A key the host answered in its session, and in which steps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct AnsweredKey {
+    /// The key reference; none in a free entry.
+    device: KeyReference,
+    /// Whether the host sent it a `KeyNotInGroup`.
+    not_in_group: bool,
+    /// Whether the host sent it a `HostLine` with the proof that its key is absent.
+    absence: bool,
+}
+
+/// A message of the removal notice waiting to be sent, in the clear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ClearReply {
+    /// Host: a `KeyNotInGroup` naming `device` and `session`, to the address of the announcement.
+    NotInGroup {
+        /// The address of the announcement.
+        address: TransportAddress,
+        /// The device.
+        device: KeyReference,
+        /// The reference of its session.
+        session: KeyReference,
+    },
+    /// Host: a `HostLine` with the proof that the key of `device` is absent, to the address of the
+    /// `AnnouncementWithState`.
+    Absence {
+        /// The address of the `AnnouncementWithState`.
+        address: TransportAddress,
+        /// The device.
+        device: KeyReference,
+    },
+    /// Group member: an `AnnouncementWithState` to the host of its group state.
+    WithState {
+        /// The host's key reference.
+        host: KeyReference,
+        /// The address to send it to.
+        address: TransportAddress,
+    },
+}
+
+/// Which step of the removal notice a host answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The `KeyNotInGroup`.
+    NotInGroup,
+    /// The `HostLine` with the proof of absence.
+    Absence,
+}
+
+impl Core<'_> {
+    /// Host: the answer to a session announcement from `from` of a device that no line of the
+    /// group state it hosts names: a `KeyNotInGroup`, once for the key in this session (format
+    /// 7.6, item 1). `epoch` and `session_key` are those of the announcement, which the host
+    /// cannot check: it has no key to check it with.
+    pub(super) fn answer_not_in_group(
+        &mut self,
+        from: &TransportAddress,
+        device: KeyReference,
+        epoch: u16,
+        session_key: &[u8],
+    ) -> Result<(), Refusal> {
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let discard =
+            |rule, location| Refusal::Discard(Discard::new(rule, SECTION_REMOVAL_NOTICE, location).of(device));
+        if self.hosted.is_none() {
+            return Err(discard(Rule::LineNotHeld, here!()));
+        }
+        if epoch != held.epoch {
+            return Err(discard(Rule::Epoch, here!()));
+        }
+        self.check_answer_owed(device, Step::NotInGroup).map_err(|rule| discard(rule, here!()))?;
+        let session = self.reference(label::SESSION_REFERENCE, session_key)?;
+        self.clear_reply = Some(ClearReply::NotInGroup { address: *from, device, session });
+        self.mark_answered(device, Step::NotInGroup);
+        self.step(SECTION_REMOVAL_NOTICE, here!());
+        Ok(())
+    }
+
+    /// Whether the host owes `device` an answer of `step`: not answered in this session, a place
+    /// for it among the keys answered, and no message of the notice waiting.
+    fn check_answer_owed(&self, device: KeyReference, step: Step) -> Result<(), Rule> {
+        let entry = self.answered.iter().find(|entry| entry.device == device);
+        let answered = entry.is_some_and(|entry| match step {
+            Step::NotInGroup => entry.not_in_group,
+            Step::Absence => entry.absence,
+        });
+        if answered {
+            return Err(Rule::Once);
+        }
+        let room = entry.is_some() || self.answered.iter().any(|entry| entry.device == KeyReference::NONE);
+        if !room || self.clear_reply.is_some() {
+            return Err(Rule::Capacity);
+        }
+        Ok(())
+    }
+
+    /// Notes that `device` was answered in `step` in this session.
+    fn mark_answered(&mut self, device: KeyReference, step: Step) {
+        let place = match self.answered.iter().position(|entry| entry.device == device) {
+            Some(place) => Some(place),
+            None => self.answered.iter().position(|entry| entry.device == KeyReference::NONE),
+        };
+        if let Some(entry) = place.and_then(|place| self.answered.get_mut(place)) {
+            entry.device = device;
+            match step {
+                Step::NotInGroup => entry.not_in_group = true,
+                Step::Absence => entry.absence = true,
+            }
+        }
+    }
+
+    /// Group member: takes a `KeyNotInGroup` from `from`; one that names its key and its current
+    /// session it answers, once in a session, with an `AnnouncementWithState` to the host of its
+    /// group state (format 7.6, item 2). The host of the group state it holds discards it: it
+    /// learns of its own removal from the group state that removes it.
+    pub(super) fn take_key_not_in_group(
+        &mut self,
+        from: &TransportAddress,
+        message: &KeyNotInGroup<'_>,
+    ) -> Result<(), Refusal> {
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_REMOVAL_NOTICE, location));
+        if held.is_host() {
+            return Err(discard(Rule::Host, here!()));
+        }
+        let own = self.device_reference().ok_or_else(|| internal(here!()))?;
+        let session = self.session.ok_or_else(|| internal(here!()))?;
+        let announced = matches!(session.announcing, Announcing::Made { .. });
+        if own.as_bytes() != message.device || !announced || session.reference.as_bytes() != message.session {
+            return Err(discard(Rule::Addressee, here!()));
+        }
+        if session.state_shown {
+            return Err(discard(Rule::Once, here!()));
+        }
+        if self.clear_reply.is_some() {
+            return Err(discard(Rule::Capacity, here!()));
+        }
+        let host = self.held_host_reference()?;
+        // The host's address as its last message gave it, or that of this message.
+        let address = match self.peer_slot(host.as_bytes()) {
+            Some(slot) => Some(self.latest_address(slot)).filter(|address| address.length() > 0).unwrap_or(*from),
+            None => *from,
+        };
+        self.clear_reply = Some(ClearReply::WithState { host, address });
+        if let Some(own_session) = self.session.as_mut() {
+            own_session.state_shown = true;
+        }
+        self.step(SECTION_REMOVAL_NOTICE, here!());
+        Ok(())
+    }
+
+    /// The key reference of the host of the group state held.
+    fn held_host_reference(&self) -> Result<KeyReference, Failure> {
+        let bytes = self
+            .group_records
+            .host_line
+            .and_then(|length| self.areas.host_line.get(..length))
+            .ok_or_else(|| internal(here!()))?;
+        let host = group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.line;
+        self.reference(label::KEY_REFERENCE, host.line.line.member_key)
+    }
+
+    /// Host: takes an `AnnouncementWithState` from `from`, whose whole bytes are `bytes`, after the
+    /// checks of format 7.6, item 3, and answers it with a `HostLine` with the proof that the
+    /// device's key is absent from the group state it hosts.
+    pub(super) fn take_announcement_with_state(
+        &mut self,
+        from: &TransportAddress,
+        message: &AnnouncementWithState<'_>,
+        bytes: &[u8],
+    ) -> Result<(), Refusal> {
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let device = KeyReference::new(message.announcement.device).ok_or_else(|| internal(here!()))?;
+        let discard =
+            |rule, location| Refusal::Discard(Discard::new(rule, SECTION_REMOVAL_NOTICE, location).of(device));
+        if self.hosted.is_none() {
+            return Err(discard(Rule::Host, here!()));
+        }
+        let (suite, crypto) = self.group_crypto()?;
+        // The epoch of its group state is the one the host serves: this version of the library
+        // keeps no owner key update, so it is the epoch the host holds.
+        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
+        if message.group_state.group != group || message.announcement.epoch != held.epoch {
+            return Err(discard(Rule::Epoch, here!()));
+        }
+        if message.group_state.group_state_number > held.group_state_number {
+            return Err(discard(Rule::GroupStateNumber, here!()));
+        }
+        // The device of the announcement is that of the line, and no line of the host's group state.
+        let line_key = self.reference(label::KEY_REFERENCE, message.line.line.member_key)?;
+        if line_key != device {
+            return Err(discard(Rule::LineNotHeld, here!()));
+        }
+        if self.hosted_line_of(device.as_bytes()).is_some() {
+            return Err(discard(Rule::LineNotHeld, here!()));
+        }
+        self.check_answer_owed(device, Step::Absence).map_err(|rule| discard(rule, here!()))?;
+        // The owner signature of its group state, read where it stands in the message: after the
+        // header, in its one encoding.
+        let mut counter = crate::codec::Counter::new();
+        message.group_state.write(suite, &mut counter).map_err(|_| internal(here!()))?;
+        let state_end = MESSAGE_HEADER_LENGTH.checked_add(counter.total()).ok_or_else(|| internal(here!()))?;
+        let state_bytes = bytes.get(MESSAGE_HEADER_LENGTH..state_end).ok_or_else(|| internal(here!()))?;
+        let (to_be_signed, signature) = split_signature(state_bytes, suite.lengths().owner_signature)
+            .map_err(|_| discard(Rule::Malformed, here!()))?;
+        if verify_signed(crypto, Signer::Owner, group.owner_key, &group, to_be_signed, signature).is_err() {
+            return Err(discard(Rule::Signature, here!()));
+        }
+        if !group::proven_line_leads_to_root(crypto, &message.line, &message.group_state)
+            .map_err(|_| internal(here!()))?
+        {
+            return Err(discard(Rule::InclusionProof, here!()));
+        }
+        // The signature of the announcement, the costliest check, last.
+        let announcement = crate::codec::Announcement::Session(message.announcement);
+        if !self.announcement_verifies(&announcement, super::receive::MemberKey::Given(message.line.line.member_key))? {
+            return Err(discard(Rule::Signature, here!()));
+        }
+        self.clear_reply = Some(ClearReply::Absence { address: *from, device });
+        self.mark_answered(device, Step::Absence);
+        self.step(SECTION_REMOVAL_NOTICE, here!());
+        Ok(())
+    }
+
+    /// Writes the message of the removal notice waiting into the area of messages lent: its
+    /// destination and length.
+    pub(super) fn write_clear_reply(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+        let Some(reply) = self.clear_reply.take() else { return Ok(None) };
+        let written = match reply {
+            ClearReply::NotInGroup { address, device, session } => {
+                let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+                let message = KeyNotInGroup {
+                    minor_version: OWN_MINOR_VERSION,
+                    device: device.as_bytes(),
+                    session: session.as_bytes(),
+                    tail: &[],
+                };
+                let mut writer = SliceWriter::new(self.areas.message_out);
+                message.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+                (Destination::Reply { address }, writer.written())
+            }
+            ClearReply::Absence { address, device } => (Destination::Reply { address }, self.write_absence(device)?),
+            ClearReply::WithState { host, address } => {
+                (Destination::Device { device: host, address }, self.write_with_state()?)
+            }
+        };
+        self.step(SECTION_REMOVAL_NOTICE, here!());
+        Ok(Some(written))
+    }
+
+    /// Host: writes a `HostLine` of the group state it hosts with the proof that the key of
+    /// `device` is absent (format 6.8, 7.6).
+    fn write_absence(&mut self, device: KeyReference) -> Result<usize, Failure> {
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let hosted = self.hosted.ok_or_else(|| internal(here!()))?;
+        let (suite, crypto) = self.group_crypto()?;
+        let hash = suite.lengths().hash;
+        let full_record = self.areas.full_group_state.get(..hosted.record_length).ok_or_else(|| internal(here!()))?;
+        let (_, full, _) =
+            super::host::decode_full_group_state(full_record, &self.config).map_err(|_| internal(here!()))?;
+        let index = super::host::KeyIndex::new(self.areas.hosted_keys, hash, held.line_count)
+            .ok_or_else(|| internal(here!()))?;
+        let Err(above) = index.find(device.as_bytes()) else {
+            return Err(internal(here!()));
+        };
+        // The leaves around the key: below and above it, or the one leaf at the end it lies
+        // beyond (format 6.8).
+        let count = index.count();
+        let positions = match above.checked_sub(1) {
+            None => [Some(above), None],
+            Some(below) if above == count => [Some(below), None],
+            Some(below) => [Some(below), Some(above)],
+        };
+        let mut paths: [LinePath; MAX_ABSENCE_NEIGHBORS] = [[0; LONGEST_PATH]; MAX_ABSENCE_NEIGHBORS];
+        let mut lengths = [0_usize; MAX_ABSENCE_NEIGHBORS];
+        for ((position, path), length) in positions.iter().zip(paths.iter_mut()).zip(lengths.iter_mut()) {
+            if let Some(position) = position {
+                *length = index.path(crypto, *position, path).map_err(|_| internal(here!()))?;
+            }
+        }
+        let mut neighbors =
+            [ProvenKey { key: &[], proof: InclusionProof { line_index: 0, path: &[] } }; MAX_ABSENCE_NEIGHBORS];
+        let mut taken: usize = 0;
+        for ((position, path), length) in positions.iter().zip(paths.iter()).zip(lengths.iter()) {
+            let Some(position) = position else { continue };
+            let neighbor = neighbors.get_mut(taken).ok_or_else(|| internal(here!()))?;
+            *neighbor = ProvenKey {
+                key: index.key_at_position(*position).ok_or_else(|| internal(here!()))?,
+                proof: InclusionProof {
+                    line_index: u16::try_from(*position).map_err(|_| internal(here!()))?,
+                    path: path.get(..*length).ok_or_else(|| internal(here!()))?,
+                },
+            };
+            taken = taken.saturating_add(1);
+        }
+        let neighbors = neighbors.get(..taken).ok_or_else(|| internal(here!()))?;
+        let mut host_path: LinePath = [0; LONGEST_PATH];
+        let host_line = proven_line_at(crypto, &full, held.host, &mut host_path)?;
+        let message = HostLine {
+            minor_version: OWN_MINOR_VERSION,
+            // Within one epoch the list is empty (format 7.6).
+            owner_key_updates: List::empty(suite),
+            group_state: full.group_state,
+            host_line,
+            own_line: List::empty(suite),
+            own_absence: KeyAbsenceProof { neighbors: List::empty(suite) },
+            tail: &[],
+        };
+        let mut writer = SliceWriter::new(self.areas.message_out);
+        message.encode_with_absence(neighbors, suite, &mut writer).map_err(|_| internal(here!()))?;
+        Ok(writer.written())
+    }
+
+    /// Group member: writes an `AnnouncementWithState` with the group state it holds, its line in
+    /// it and its session announcement (format 7.6).
+    fn write_with_state(&mut self) -> Result<usize, Failure> {
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let suite = held.suite;
+        let lengths = suite.lengths();
+        let device = self.device_reference().ok_or_else(|| internal(here!()))?;
+        let session = self.session.ok_or_else(|| internal(here!()))?;
+        let areas = &mut self.areas;
+        let records = self.group_records;
+        let state_record =
+            records.group_state.and_then(|length| areas.group_state.get(..length)).ok_or_else(|| internal(here!()))?;
+        let state = group::decode_group_state(state_record, &self.config).map_err(|_| internal(here!()))?.state;
+        let own_record =
+            records.own_line.and_then(|length| areas.own_line.get(..length)).ok_or_else(|| internal(here!()))?;
+        let line = group::decode_own_line(own_record, &self.config).map_err(|_| internal(here!()))?.line.line;
+        let message = AnnouncementWithState {
+            minor_version: OWN_MINOR_VERSION,
+            group_state: state,
+            line,
+            announcement: SessionAnnouncement {
+                minor_version: OWN_MINOR_VERSION,
+                epoch: held.epoch,
+                device: device.as_bytes(),
+                session_key: areas.session_public.get(..lengths.session_key).ok_or_else(|| internal(here!()))?,
+                boot_count: session.boot_count,
+                tail: &[],
+                device_signature: areas
+                    .session_signature
+                    .get(..lengths.device_signature)
+                    .ok_or_else(|| internal(here!()))?,
+            },
+            tail: &[],
+        };
+        let mut writer = SliceWriter::new(areas.message_out);
+        message.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+        Ok(writer.written())
+    }
+}
+
+/// A defect of the core.
+fn internal(location: &'static core::ffi::CStr) -> Failure {
+    Failure::new(Status::Internal, SECTION_REMOVAL_NOTICE, location)
+}
+
+/// A free entry of the keys answered.
+pub(super) const NO_ANSWER: AnsweredKey =
+    AnsweredKey { device: KeyReference::NONE, not_in_group: false, absence: false };

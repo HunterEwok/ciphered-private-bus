@@ -441,7 +441,7 @@ fn the_host_checks_an_announcement_with_the_line_it_holds_whatever_line_comes_be
 }
 
 #[test]
-fn the_host_discards_the_announcement_of_a_key_of_no_line() {
+fn the_host_answers_the_announcement_of_a_key_of_no_line_with_a_key_not_in_group() {
     let mut memories = memories(&host_config(), DEVICES + 1);
     let (group_memories, outsider) = memories.split_at_mut(DEVICES);
     let (mut nodes, _) = hosted_nodes(group_memories);
@@ -452,7 +452,17 @@ fn the_host_discards_the_announcement_of_a_key_of_no_line() {
     join(&mut stranger.core, &strangers_group, 0);
     let lone = alone(&poll_message(&mut stranger.core).unwrap().bytes);
     let address = stranger.address;
+    announcements(&mut nodes);
     let host = &mut nodes[HOST].core;
-    assert_eq!(give(host, &address, &lone), Err(Status::Discarded));
-    assert_eq!(discarded_by(host), Rule::LineNotHeld);
+    give(host, &address, &lone).unwrap();
+    // It answers the address of the announcement with a KeyNotInGroup naming the key (format 7.6),
+    // and keeps no session of it.
+    let answer = poll_message(host).unwrap();
+    assert_eq!(answer.destination, Destination::Reply { address });
+    let AnyMessage::KeyNotInGroup(notice) = AnyMessage::decode(&answer.bytes, suite).unwrap() else {
+        panic!("not a KeyNotInGroup");
+    };
+    assert_eq!(notice.device, stranger.device().as_bytes());
+    assert!(poll_message(host).is_none());
+    assert_eq!(host.peer_slot(stranger.device().as_bytes()), None);
 }

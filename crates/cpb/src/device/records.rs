@@ -13,12 +13,13 @@
 //! | `CPB_RECORD_DEVICE_KEY` (1) | 0 | 1 | `cipher_suite` (u16); `location` (u8): 0 when the core holds the private key, 1 when a key store outside holds it; with 0, `candidate`, the bytes from which the key pair is made (FIPS 186-5, Appendix A.2.2; FIPS 204, Algorithm 6; RFC 7091, Section 6.1), as many as the suite's device signature takes; `public_key`, Nkd bytes | 7 + candidate + Nkd, or 7 + Nkd | with 0 only |
 //! | `CPB_RECORD_BOOT_COUNT_AND_SEED` (2) | 0 | 1 | `boot_count` (u32); `value` and `key`, `V` and `Key` of `HMAC_DRBG` with SHA-256, 32 bytes each; `reseed_counter` (u64), from 1 to 2^48 + 1 (NIST SP 800-90A, Section 10.1.2) | 80 | yes |
 //! | `CPB_RECORD_GROUP` (3) | 0 | 1 | `cipher_suite` (u16); `Group` (format 5) | 6 + Nko + 2 + Nh | no |
-//! | `CPB_RECORD_GROUP_STATE` (4) | 0 | 1 | `cipher_suite` (u16); the `GroupState` (format 6.1) as it came, its tail included | 6 + the group state | no |
-//! | `CPB_RECORD_OWN_LINE` (5) | 0 | 1 | `cipher_suite` (u16); `ProvenLine` (format 6.2): the device's line and its proof; `SaltedName` (format 5): its display name | 6 + the three | no |
-//! | `CPB_RECORD_HOST_LINE` (6) | 0 | 1 | `cipher_suite` (u16); `ProvenLine`: the host's line and its proof | 6 + the two | no |
+//! | `CPB_RECORD_GROUP_STATE` (4) | 0 or 1 | 1 | as [`super::group`] says: `cipher_suite` (u16); `generation` (u32); the group name if the core holds it; the `GroupState` (format 6.1) as it came, its tail included | see [`super::group`] | no |
+//! | `CPB_RECORD_OWN_LINE` (5) | 0 or 1 | 1 | as [`super::group`] says: `cipher_suite` (u16); `generation` (u32); `ProvenLine` (format 6.2): the device's line and its proof; its display name if the core holds it | see [`super::group`] | no |
+//! | `CPB_RECORD_HOST_LINE` (6) | 0 or 1 | 1 | `cipher_suite` (u16); `generation` (u32); `ProvenLine`: the host's line and its proof | 10 + the two | no |
 //! | `CPB_RECORD_CERTIFICATE_NUMBER` (7) | 0 | 1 | `cipher_suite` (u16); `group_state_hash`, Nh bytes, `RefHash("CPB group state", to_be_signed)` of the group state certified; `host_number` (u32); `certificate_hash`, Nh bytes, `RefHash("CPB group state certificate", to_be_signed)` (format 6.7, 10.4) | 10 + 2 Nh | no |
 //! | `CPB_RECORD_FULL_GROUP_STATE` (13) | 0 | 1 | `cipher_suite` (u16); the `FullGroupState` (format 6.4) as the host took it, its tails included | 6 + the full group state | no |
 //! | `CPB_RECORD_GROUP_STATE_CERTIFICATE` (15) | 0 | 1 | `cipher_suite` (u16); the `GroupStateCertificate` (format 6.7) the host last issued, signed | 6 + the group state certificate | no |
+//! | `CPB_RECORD_REMOVED` (26) | 0 | 1 | `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7) | 8 | no |
 //!
 //! A record the application gives back is untrusted input: the application must keep it, but
 //! seals it only where it should (`api.md` 5.2), so its bytes may have been changed or cut. It is
@@ -45,6 +46,15 @@ pub const DEVICE_KEY_FORM: u16 = 1;
 
 /// The form of `CPB_RECORD_BOOT_COUNT_AND_SEED` that this library writes.
 pub const BOOT_COUNT_AND_SEED_FORM: u16 = 1;
+
+/// The form of `CPB_RECORD_REMOVED` that this library writes.
+pub const REMOVED_FORM: u16 = 1;
+
+/// Bytes of the record of the removal in its form 1: the header and `group_state_number`.
+pub const REMOVED_LENGTH: usize = RECORD_HEADER_LENGTH + GROUP_STATE_NUMBER_LENGTH;
+
+/// Bytes of a group state number.
+const GROUP_STATE_NUMBER_LENGTH: usize = 4;
 
 /// The index of a record of which the core keeps one.
 pub const ONLY_INDEX: u32 = 0;
@@ -81,6 +91,9 @@ const DEVICE_KEY_RECORD: &str = "DeviceKeyRecord";
 /// The name of the record of the boot count and the random seed in the places of its fields.
 const BOOT_COUNT_AND_SEED_RECORD: &str = "BootCountAndSeedRecord";
 
+/// The name of the record of the removal in the places of its fields.
+const REMOVED_RECORD: &str = "RemovedRecord";
+
 /// The section that states the records.
 const RECORDS_SECTION: &str = "api 5.2";
 
@@ -115,6 +128,7 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::CertificateNumber => Some(group::CERTIFICATE_NUMBER_FORM),
         RecordKind::FullGroupState => Some(host::FULL_GROUP_STATE_FORM),
         RecordKind::GroupStateCertificate => Some(host::ISSUED_CERTIFICATE_FORM),
+        RecordKind::Removed => Some(REMOVED_FORM),
         _ => None,
     }
 }
@@ -218,6 +232,48 @@ const fn device_key_place(field: &'static str) -> Place {
 /// The place of a field of the record of the boot count and the random seed.
 const fn seed_place(field: &'static str) -> Place {
     Place::new(BOOT_COUNT_AND_SEED_RECORD, field, RECORDS_SECTION)
+}
+
+/// The place of a field of the record of the removal.
+const fn removed_place(field: &'static str) -> Place {
+    Place::new(REMOVED_RECORD, field, RECORDS_SECTION)
+}
+
+/// Reads a record of the removal whose header is checked: the number of the group state that
+/// removed the device.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
+pub fn decode_removed(bytes: &[u8]) -> Result<u32, RecordRefusal> {
+    let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
+    let mut reader = Reader::new(bytes);
+    reader.bytes(RECORD_HEADER_LENGTH, removed_place("header")).map_err(refused)?;
+    let number = reader.u32(removed_place("group_state_number")).map_err(refused)?;
+    if !reader.is_empty() {
+        return Err(RecordRefusal::invalid("end"));
+    }
+    Ok(number)
+}
+
+/// Writes a record of the removal by the group state numbered `group_state_number` in its current
+/// form into the start of `out`, and returns its length.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
+pub fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
+    let kind = u16::try_from(RecordKind::Removed.value()).map_err(|_| Status::Internal)?;
+    let mut writer = SliceWriter::new(out);
+    let parts: [(&[u8], &'static str); 3] = [
+        (&kind.to_be_bytes(), "kind"),
+        (&REMOVED_FORM.to_be_bytes(), "form"),
+        (&group_state_number.to_be_bytes(), "group_state_number"),
+    ];
+    for (bytes, field) in parts {
+        writer.put(bytes, removed_place(field)).map_err(|_| Status::Internal)?;
+    }
+    Ok(writer.written())
 }
 
 /// Reads a device key record whose header is checked, against `config`.

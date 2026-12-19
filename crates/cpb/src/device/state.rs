@@ -27,7 +27,7 @@ use super::group::{
 };
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
-use super::names::{RecordKind, Role, Rule};
+use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::{CertificateHeld, seal_written};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
@@ -35,8 +35,8 @@ use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::Destination;
 use crate::codec::{
-    AnyMessage, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List, ProvenLine,
-    SaltedName, SliceWriter, StateRequestPacketContent, label, split_signature,
+    AnyMessage, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
+    MAX_ABSENCE_NEIGHBORS, ProvenLine, SaltedName, SliceWriter, StateRequestPacketContent, label, split_signature,
 };
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::signed::verify_signed;
@@ -61,6 +61,12 @@ const GENERATION_RECORDS: u8 = 3;
 /// table of events has room.
 const COMMIT_EVENTS: usize = 2;
 
+/// The records a removal writes: `CPB_RECORD_REMOVED`.
+const REMOVAL_RECORDS: usize = 1;
+
+/// A proof of absence at either end of the key tree has one neighbor (format 6.8).
+const ONE_NEIGHBOR: usize = 1;
+
 /// A group state whose records are being written: they are in the areas of the next generation,
 /// and the group state certificate that came with it in the area of the next certificate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +82,16 @@ pub(super) struct PendingState {
     /// It is the group state held, written again with the names that came for it (format 9.7):
     /// taking it changes nothing else.
     pub(super) names_only: bool,
+}
+
+/// A removal of the device whose record is being written: the core acts on it once the record is
+/// stored (`api.md` 5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingRemoval {
+    /// The number of the group state that removes the device.
+    pub(super) group_state_number: u32,
+    /// Whether its record is written.
+    pub(super) stored: bool,
 }
 
 /// What an offered group state is to the group state the core holds.
@@ -186,7 +202,7 @@ impl Core<'_> {
         } else {
             let own = self.device_reference().ok_or(Rule::None)?;
             if !proves_absence(crypto, offered.own_absence, own.as_bytes(), state).map_err(|_| Rule::None)? {
-                return Err(Rule::InclusionProof);
+                return Err(Rule::AbsenceProof);
             }
         }
         Ok(())
@@ -210,7 +226,7 @@ impl Core<'_> {
         // confirmation, which must not count for the next.
         let generation_held =
             self.store.holds(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
-        if self.pending_state.is_some() || generation_held {
+        if self.pending_state.is_some() || self.pending_removal.is_some() || generation_held {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = content
@@ -248,10 +264,7 @@ impl Core<'_> {
                 self.drop_next_generation();
                 Err(discard(Rule::GroupStateNumber, SECTION_UPDATE, here!()))
             }
-            Offer::Removed => {
-                self.drop_next_generation();
-                Err(discard(Rule::None, SECTION_LATER, here!()))
-            }
+            Offer::Removed => self.take_removal(content.group_state.group_state_number, Some(device)),
             Offer::Same if held.names => {
                 // The certificate that came with the group state held is taken; nothing else is.
                 self.areas.erase_next_generation();
@@ -294,7 +307,7 @@ impl Core<'_> {
         }
         let generation_held =
             self.store.holds(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
-        if self.pending_state.is_some() || generation_held {
+        if self.pending_state.is_some() || self.pending_removal.is_some() || generation_held {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = message
@@ -322,7 +335,7 @@ impl Core<'_> {
             Err(rule) => refused(self, rule, here!()),
             // A group state not later than the one held changes nothing.
             Ok((Offer::Earlier | Offer::Same, _)) => refused(self, Rule::GroupStateNumber, here!()),
-            Ok((Offer::Removed, _)) => refused(self, Rule::None, here!()),
+            Ok((Offer::Removed, _)) => self.take_removal(message.group_state.group_state_number, None),
             Ok((Offer::Later, state_length)) => {
                 let own = own_line.ok_or_else(|| Failure::new(Status::Internal, SECTION_HOST_LINE, here!()))?;
                 self.write_offered_lines(&own, None, &message.host_line, state_length)
@@ -331,6 +344,50 @@ impl Core<'_> {
                 Ok(())
             }
         }
+    }
+
+    /// Takes the removal of the device by the later group state numbered `number`, whose proof of
+    /// absence was checked, from the session of `device` or from anyone: the core stores
+    /// `CPB_RECORD_REMOVED` and, once it is written, reports `CPB_EVENT_STOPPED` with
+    /// `CPB_STOP_REMOVED` and takes no further step in the group (format 7.4, 7.6, 9.7; `api.md`
+    /// 5.2, 7.4). It keeps no record of that group state: the removal is all it holds of it.
+    fn take_removal(&mut self, number: u32, device: Option<KeyReference>) -> Result<(), Refusal> {
+        self.drop_next_generation();
+        if !self.store.has_room(self.store_table, REMOVAL_RECORDS) {
+            let discard = Discard::new(Rule::Capacity, SECTION_STORE, here!());
+            return Err(Refusal::Discard(match device {
+                Some(device) => discard.of(device),
+                None => discard,
+            }));
+        }
+        self.queue_record(StoreContent::Removed { group_state_number: number })?;
+        self.pending_removal = Some(PendingRemoval { group_state_number: number, stored: false });
+        self.step(SECTION_HOST_LINE, here!());
+        Ok(())
+    }
+
+    /// Takes the confirmation of the record of the removal by the group state numbered `number`: a
+    /// record written makes the core stop at the next chance; one that failed drops the removal,
+    /// which the host shows again (format 7.6).
+    pub(super) fn removal_record_stored(&mut self, number: u32, written: bool) {
+        let Some(pending) = self.pending_removal.as_mut().filter(|pending| pending.group_state_number == number) else {
+            return;
+        };
+        if written {
+            pending.stored = true;
+        } else {
+            self.pending_removal = None;
+        }
+    }
+
+    /// Stops the core after a removal whose record is written, once the table of events has room
+    /// for `CPB_EVENT_STOPPED`.
+    pub(super) fn advance_removal(&mut self) -> Result<(), Failure> {
+        if !self.pending_removal.is_some_and(|pending| pending.stored) || !self.events.has_room(self.event_table) {
+            return Ok(());
+        }
+        self.pending_removal = None;
+        self.stop(StopReason::Removed)
     }
 
     /// Host: whether line `host` of the group state it hosts is its own.
@@ -695,8 +752,9 @@ fn names_hash_to(
 }
 
 /// Whether `proof` shows that the key reference `key` is not a leaf of the key tree of `state`
-/// (format 6.8): each neighbor leads to `key_root`, and the neighbors stand around `key`. The shape
-/// was checked when the message was read.
+/// (format 6.8): each neighbor leads to `key_root`, and the neighbors stand around `key` in one of
+/// the three shapes: two leaves at positions i and i + 1 below and above it, the first leaf alone
+/// above it, or the last leaf alone below it. The positions were checked when the message was read.
 fn proves_absence(
     crypto: &dyn SuiteCrypto,
     proof: &KeyAbsenceProof<'_>,
@@ -704,9 +762,8 @@ fn proves_absence(
     state: &GroupState<'_>,
 ) -> Result<bool, crate::crypto::CryptoError> {
     let count = u64::from(state.line_count);
-    let last = state.line_count.checked_sub(1);
-    let mut below = None;
-    let mut above = None;
+    let mut sides = [(0_u16, core::cmp::Ordering::Equal); MAX_ABSENCE_NEIGHBORS];
+    let mut taken: usize = 0;
     for neighbor in &proof.neighbors {
         let Ok(neighbor) = neighbor else { return Ok(false) };
         let leaf = leaf_hash(crypto, neighbor.key)?;
@@ -714,16 +771,18 @@ fn proves_absence(
         if !proves_inclusion(crypto, &leaf, u64::from(position), count, neighbor.proof.path, state.key_root)? {
             return Ok(false);
         }
-        match neighbor.key.cmp(key) {
-            core::cmp::Ordering::Less => below = Some(position),
-            core::cmp::Ordering::Greater => above = Some(position),
-            core::cmp::Ordering::Equal => return Ok(false),
-        }
+        let Some(side) = sides.get_mut(taken) else { return Ok(false) };
+        *side = (position, neighbor.key.cmp(key));
+        taken = taken.saturating_add(1);
     }
-    Ok(match (below, above) {
-        (Some(low), Some(high)) => low.checked_add(1) == Some(high),
-        (None, Some(high)) => high == 0,
-        (Some(low), None) => Some(low) == last,
-        (None, None) => false,
+    let last = state.line_count.checked_sub(1);
+    let below = core::cmp::Ordering::Less;
+    let above = core::cmp::Ordering::Greater;
+    Ok(match (taken, sides) {
+        (MAX_ABSENCE_NEIGHBORS, [(low, low_side), (high, high_side)]) => {
+            low.checked_add(1) == Some(high) && low_side == below && high_side == above
+        }
+        (ONE_NEIGHBOR, [(only, side), _]) => (only == 0 && side == above) || (Some(only) == last && side == below),
+        _ => false,
     })
 }

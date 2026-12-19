@@ -299,6 +299,8 @@ impl Core<'_> {
             }
             AnyMessage::AnnouncementWithLine(message) => self.take_announcement_with_line(from, &message),
             AnyMessage::HostLine(message) => self.take_host_line(&message),
+            AnyMessage::KeyNotInGroup(message) => self.take_key_not_in_group(from, &message),
+            AnyMessage::AnnouncementWithState(message) => self.take_announcement_with_state(from, &message, bytes),
             _ => Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into()),
         }
     }
@@ -384,7 +386,9 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let Some(line_index) = self.hosted_line_of(device.as_bytes()) else {
-            return Err(Discard::new(Rule::LineNotHeld, SECTION_ANNOUNCEMENT, here!()).of(device).into());
+            // A device the group state does not name learns from the host that the group owner
+            // removed it (format 7.6).
+            return self.answer_not_in_group(from, device, announcement.epoch(), announcement.session_key());
         };
         let full = self.hosted_full_group_state()?.ok_or_else(|| internal(here!()))?;
         let line = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
@@ -639,7 +643,7 @@ impl Core<'_> {
     /// Whether the signature of `announcement` verifies with `member_key` over the Group held
     /// (format 3.4, 7.1). The area of content to sign holds `to_be_signed` meanwhile: a request
     /// open for a signature writes its content again when the signature comes.
-    fn announcement_verifies(
+    pub(super) fn announcement_verifies(
         &mut self,
         announcement: &Announcement<'_>,
         member_key: MemberKey<'_>,
@@ -705,7 +709,7 @@ impl Core<'_> {
 
 /// The key that signs an announcement.
 #[derive(Clone, Copy, Debug)]
-enum MemberKey<'k> {
+pub(super) enum MemberKey<'k> {
     /// The key of the host's line the core holds.
     HostLine,
     /// The key of the line that came with the announcement.

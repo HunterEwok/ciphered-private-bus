@@ -57,6 +57,8 @@ pub const SECTION_SUITES: &CStr = c"format 4.11";
 pub const SECTION_NUMBERS: &CStr = c"format 13.2";
 /// Format 15: the random seed.
 pub const SECTION_SEED: &CStr = c"format 15";
+/// `api.md` 7.4: the removal of a device from the group.
+pub const SECTION_REMOVAL: &CStr = c"api 7.4";
 
 /// Why a call of the core did not do what it was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

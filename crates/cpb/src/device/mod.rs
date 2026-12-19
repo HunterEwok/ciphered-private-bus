@@ -38,6 +38,7 @@ pub mod pipes;
 pub mod random;
 mod receive;
 pub mod records;
+mod removal;
 pub mod session;
 mod state;
 pub mod store;
@@ -70,6 +71,8 @@ mod unit_pipes_support;
 #[cfg(test)]
 mod unit_records;
 #[cfg(test)]
+mod unit_removal;
+#[cfg(test)]
 mod unit_session;
 #[cfg(test)]
 mod unit_session_support;
@@ -88,7 +91,7 @@ use self::config::{Config, MemoryPlan};
 use self::events::{Event, EventQueue, EventSlot};
 use self::failure::{
     Failure, SECTION_DIAGNOSTICS, SECTION_END, SECTION_NUMBERS, SECTION_PARTS, SECTION_RANDOMNESS, SECTION_RECORDS,
-    SECTION_START, SECTION_SUITES, here,
+    SECTION_REMOVAL, SECTION_START, SECTION_SUITES, here,
 };
 use self::group::HeldGroup;
 use self::group::NEXT_INDEX;
@@ -498,6 +501,9 @@ pub struct Core<'m> {
     device_key: Option<DeviceKey>,
     boot_count: u32,
     boot_record_loaded: bool,
+    /// The number of the group state that removed the device, from its record given back
+    /// (format 7.6).
+    removed_by: Option<u32>,
     group_records: GroupRecordLengths,
     /// The record index under which the records of the group state held and its lines are
     /// written; the next generation goes under the other one (see [`group`]).
@@ -514,6 +520,12 @@ pub struct Core<'m> {
     state_request_owed: bool,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
+    /// A removal whose record is being written (format 7.6).
+    pending_removal: Option<state::PendingRemoval>,
+    /// The message of the removal notice waiting to be sent (format 7.6).
+    clear_reply: Option<removal::ClearReply>,
+    /// Host: the keys it answered in the removal notice in its session (format 7.6).
+    answered: [removal::AnsweredKey; removal::ANSWERED_KEYS],
     /// The length of the group state certificate in the area of the next certificate.
     next_certificate_length: Option<usize>,
     certificate: packets::CertificateHeld,
@@ -576,6 +588,7 @@ impl<'m> Core<'m> {
             device_key: None,
             boot_count: 0,
             boot_record_loaded: false,
+            removed_by: None,
             group_records: GroupRecordLengths::default(),
             held_index: ONLY_INDEX,
             group: None,
@@ -589,6 +602,9 @@ impl<'m> Core<'m> {
             receiving_kind: None,
             state_request_owed: false,
             pending_state: None,
+            pending_removal: None,
+            clear_reply: None,
+            answered: [removal::NO_ANSWER; removal::ANSWERED_KEYS],
             next_certificate_length: None,
             certificate: packets::CertificateHeld::default(),
             loading: None,
@@ -809,6 +825,7 @@ impl<'m> Core<'m> {
                 let loaded_before = match kind {
                     RecordKind::DeviceKey => self.device_key.is_some() || record_index != ONLY_INDEX,
                     RecordKind::BootCountAndSeed => self.boot_record_loaded || record_index != ONLY_INDEX,
+                    RecordKind::Removed => self.removed_by.is_some() || record_index != ONLY_INDEX,
                     _ => self.group_records.of(kind, record_index).is_none_or(|length| length.is_some()),
                 };
                 if loaded_before || length < RECORD_HEADER_LENGTH {
@@ -892,6 +909,11 @@ impl<'m> Core<'m> {
                 self.random.load(persistent);
                 self.boot_count = boot_count;
                 self.boot_record_loaded = true;
+                Ok(())
+            }
+            RecordKind::Removed => {
+                let number = records::decode_removed(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
+                self.removed_by = Some(number);
                 Ok(())
             }
             RecordKind::Group
@@ -1220,6 +1242,12 @@ impl<'m> Core<'m> {
         let Some(key) = self.device_key.filter(|_| self.loading.is_none()) else {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         };
+        // A device the group owner removed takes no further step in the group, also after a
+        // restart (format 7.6; `api.md` 7.4).
+        if self.removed_by.is_some() {
+            self.stop(StopReason::Removed)?;
+            return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
+        }
         // The records are all given back before the first session (`api.md` 3.1).
         let group = if self.phase == Phase::Loading { self.take_group_records(key)? } else { self.group };
         let Some(boot_count) = self.boot_count.checked_add(1) else {
@@ -1238,13 +1266,16 @@ impl<'m> Core<'m> {
         self.boot_count = boot_count;
         self.group = group;
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
+        // The keys answered and the message waiting belong to the session that ended.
+        self.clear_reply = None;
+        self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.phase = Phase::Started;
         self.step(SECTION_START, here!());
         Ok(())
     }
 
     /// Stops the core in its group (`api.md` 3.3) and queues `CPB_EVENT_STOPPED`.
-    fn stop(&mut self, reason: StopReason) -> Result<(), Failure> {
+    pub(super) fn stop(&mut self, reason: StopReason) -> Result<(), Failure> {
         if !self.events.has_room(self.event_table) {
             return Err(Failure::new(Status::Capacity, failure::SECTION_LIMITS, here!()));
         }
@@ -1295,6 +1326,7 @@ impl<'m> Core<'m> {
                     StoreContent::IssuedCertificate { .. } => {
                         (RecordKind::GroupStateCertificate, host::ISSUED_CERTIFICATE_FORM, false)
                     }
+                    StoreContent::Removed { .. } => (RecordKind::Removed, records::REMOVED_FORM, false),
                     StoreContent::Generation { kind, .. } => {
                         (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
                     }
@@ -1383,6 +1415,10 @@ impl<'m> Core<'m> {
                 let (host_number, length) = self.write_issued_record()?;
                 Ok((StoreContent::IssuedCertificate { host_number }, length))
             }
+            StoreContent::Removed { group_state_number } => {
+                let length = records::encode_removed(group_state_number, self.areas.record_out)?;
+                Ok((content, length))
+            }
             StoreContent::Generation { kind, .. } => {
                 // Made when the group state was offered; unchanged while it is being written.
                 let areas = &mut self.areas;
@@ -1463,6 +1499,9 @@ impl<'m> Core<'m> {
             // certificate the host issued and could not store is not sent: the host certifies
             // again with `cpb_core_certify_group_state`, under a higher number (format 6.7).
             (StoreContent::CertificateNumber | StoreContent::IssuedCertificate { .. }, _) => {}
+            (StoreContent::Removed { group_state_number }, written) => {
+                self.removal_record_stored(group_state_number, written);
+            }
         }
         if written {
             self.step(SECTION_RECORDS, here!());
@@ -1587,6 +1626,7 @@ impl<'m> Core<'m> {
         self.device_key = None;
         self.boot_count = 0;
         self.boot_record_loaded = false;
+        self.removed_by = None;
         self.group_records = GroupRecordLengths::default();
         self.held_index = ONLY_INDEX;
         self.group = None;
@@ -1600,6 +1640,9 @@ impl<'m> Core<'m> {
         self.receiving_kind = None;
         self.state_request_owed = false;
         self.pending_state = None;
+        self.pending_removal = None;
+        self.clear_reply = None;
+        self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.next_certificate_length = None;
         self.certificate = packets::CertificateHeld::default();
         self.loading = None;

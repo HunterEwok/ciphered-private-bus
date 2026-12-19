@@ -42,6 +42,8 @@ const GROUP_NAME: &[u8] = b"test group";
 const RECORD_BUFFER: usize = 1 << 16;
 /// The factor between the sizes of two levels of the tree.
 const BRANCHES: usize = 2;
+/// The position of the first leaf of a tree.
+const FIRST_LEAF: u16 = 0;
 
 /// A sink into a vector.
 #[derive(Default)]
@@ -228,15 +230,44 @@ impl TestGroup {
 
     /// The path of the inclusion proof of line `index`, the hashes one after another.
     pub(super) fn path(&self, index: u16) -> Vec<u8> {
-        let mut path = Vec::new();
-        let mut position = usize::from(index);
-        for level in self.levels().iter().take_while(|level| level.len() > 1) {
-            if let Some(sibling) = level.get(position ^ 1) {
-                path.extend_from_slice(sibling.as_bytes());
-            }
-            position /= BRANCHES;
+        path_in(&self.levels(), index)
+    }
+
+    /// The levels of the key tree, leaves first (format 6.8).
+    fn key_levels(&self) -> Vec<Vec<TreeHash>> {
+        let crypto = self.crypto();
+        tree_levels(crypto, self.sorted_key_references().iter().map(|key| leaf_hash(crypto, key).unwrap()).collect())
+    }
+
+    /// The encoded `KeyAbsenceProof` whose neighbors are the leaves of the key tree at `positions`,
+    /// each with its inclusion proof.
+    pub(super) fn absence_proof_at(&self, positions: &[u16]) -> Vec<u8> {
+        let keys = self.sorted_key_references();
+        let levels = self.key_levels();
+        let mut neighbors = Vec::new();
+        for position in positions {
+            let path = path_in(&levels, *position);
+            neighbors.extend_from_slice(&keys[usize::from(*position)]);
+            neighbors.extend_from_slice(&position.to_be_bytes());
+            neighbors.extend_from_slice(&u16::try_from(path.len()).unwrap().to_be_bytes());
+            neighbors.extend_from_slice(&path);
         }
-        path
+        let mut bytes = u16::try_from(neighbors.len()).unwrap().to_be_bytes().to_vec();
+        bytes.extend_from_slice(&neighbors);
+        bytes
+    }
+
+    /// The positions in the key tree of the neighbors that show the key `key` absent: the leaves
+    /// below and above it, or the one leaf at the end it lies beyond (format 6.8).
+    pub(super) fn absence_positions(&self, key: &[u8]) -> Vec<u16> {
+        let reference = self.key_reference(key);
+        let keys = self.sorted_key_references();
+        let above = u16::try_from(keys.iter().filter(|leaf| **leaf < reference).count()).unwrap();
+        match above {
+            FIRST_LEAF => vec![FIRST_LEAF],
+            above if above == self.line_count() => vec![above.checked_sub(1).unwrap()],
+            above => vec![above.checked_sub(1).unwrap(), above],
+        }
     }
 
     /// The encoded `ProvenLine` of line `index`.
@@ -436,6 +467,20 @@ impl TestGroup {
         }
         records
     }
+}
+
+/// The path of the inclusion proof of leaf `index` in the tree of `levels`, the hashes one after
+/// another (RFC 9162, Section 2.1.3.1).
+fn path_in(levels: &[Vec<TreeHash>], index: u16) -> Vec<u8> {
+    let mut path = Vec::new();
+    let mut position = usize::from(index);
+    for level in levels.iter().take_while(|level| level.len() > 1) {
+        if let Some(sibling) = level.get(position ^ 1) {
+            path.extend_from_slice(sibling.as_bytes());
+        }
+        position /= BRANCHES;
+    }
+    path
 }
 
 /// The levels of the tree of RFC 9162, Section 2.1.1 over `leaves`, leaves first: a node without a

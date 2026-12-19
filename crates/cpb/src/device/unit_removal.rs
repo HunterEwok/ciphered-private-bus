@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Unit tests of the removal of a group member (format 6.8, 7.4, 7.6, 9.7; `api.md` 7.4): a later
+//! group state that does not name the device, with the proof that its key is absent from the key
+//! tree, makes it store `CPB_RECORD_REMOVED`, report `CPB_EVENT_STOPPED` with `CPB_STOP_REMOVED`
+//! and take no further step, also after a restart; a proof of any other shape changes nothing.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::events::Event;
+use super::names::{RecordKind, Role, Rule, StopReason};
+use super::records::{ONLY_INDEX, REMOVED_FORM, REMOVED_LENGTH};
+use super::transmit::Destination;
+use super::unit_group_support::*;
+use super::unit_packets_support::{certificate, device_private};
+use super::unit_pipes_support::*;
+use super::unit_session_support::{SESSION_LOAD_PART, START, join, keyed_core, poll_message};
+use super::unit_state::{
+    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, members_behind, number_and_ready, numbered,
+    sealed_between, settle_apart,
+};
+use super::unit_support::*;
+use crate::codec::{
+    Element, GroupState, HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, PacketKind, ProvenLine, Reader,
+};
+use crate::status::Status;
+
+/// The number of the group state that removes the first group member.
+const REMOVING: u32 = LATER + 1;
+/// The line of the host in a group state of the second group member and the host.
+const HOST_LINE_WITHOUT_FIRST: u16 = 1;
+
+/// The group state numbered `number` of the second group member and the host, without the first.
+fn without_first(nodes: &[Node<'_>], number: u32) -> TestGroup {
+    let members = [nodes[SECOND].public.clone(), nodes[HOST].public.clone()];
+    numbered(TestGroup::new(first_suite(), &members, HOST_LINE_WITHOUT_FIRST), number)
+}
+
+/// A `HostLine` of `group` without an own line, with the neighbors at `positions` of its key tree.
+fn absence_host_line(group: &TestGroup, positions: &[u16]) -> Vec<u8> {
+    let suite = group.suite;
+    let host_bytes = group.proven_line(group.host);
+    let proof = group.absence_proof_at(positions);
+    let message = HostLine {
+        minor_version: OWN_MINOR_VERSION,
+        owner_key_updates: List::empty(suite),
+        group_state: GroupState::read(&mut Reader::new(&group.state), suite).unwrap(),
+        host_line: ProvenLine::read(&mut Reader::new(&host_bytes), suite).unwrap(),
+        own_line: List::empty(suite),
+        own_absence: KeyAbsenceProof::read(&mut Reader::new(&proof), suite).unwrap(),
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    message.write(suite, &mut bytes).unwrap();
+    bytes.0
+}
+
+/// Every shape of neighbors a proof of absence may have in a key tree of `count` leaves.
+fn every_shape(count: u16) -> Vec<Vec<u16>> {
+    let last = count.checked_sub(1).unwrap();
+    let mut shapes = vec![vec![0], vec![last]];
+    shapes.extend((0..last).map(|low| vec![low, low.checked_add(1).unwrap()]));
+    shapes.dedup();
+    shapes
+}
+
+/// The reasons of the `CPB_EVENT_STOPPED` events `node` reported.
+fn stop_reasons(node: &mut Node<'_>) -> Vec<StopReason> {
+    node.take_events();
+    node.events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Stopped { reason } => Some(*reason),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Checks that `node` writes the record of the removal and stops once it is written, and returns
+/// the record.
+fn assert_removed(node: &mut Node<'_>) -> Vec<u8> {
+    let polled = poll_record(&mut node.core).unwrap();
+    assert_eq!((polled.kind, polled.index, polled.bytes.len()), (RecordKind::Removed, ONLY_INDEX, REMOVED_LENGTH));
+    assert!(polled.bytes.ends_with(&REMOVING.to_be_bytes()));
+    assert!(poll_record(&mut node.core).is_none(), "nothing of the removing group state is kept but the removal");
+    assert_eq!(node.core.state().role, Role::Member, "nothing is acted on before it is stored");
+    assert_eq!(stop_reasons(node), []);
+    node.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+    let state = node.core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::Removed));
+    assert_eq!(stop_reasons(node), [StopReason::Removed]);
+    assert_eq!(node.core.start_session(MESSAGE_TIME), Err(Status::Stopped));
+    polled.bytes
+}
+
+#[test]
+fn a_member_shown_absent_by_a_later_host_line_stores_its_removal_and_stops() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    let removing = without_first(&nodes, REMOVING);
+    let positions = removing.absence_positions(&nodes[FIRST].public);
+    let message = absence_host_line(&removing, &positions);
+    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+    let record = assert_removed(&mut nodes[FIRST]);
+
+    // After a restart the record alone stops it before its session starts.
+    let mut memory = Memory::new(&host_config(), SESSION_FILL_BYTE_OF_RESTART);
+    let (mut restarted, _) = keyed_core(&mut memory, host_config());
+    load(&mut restarted, RecordKind::Removed, &record, SESSION_LOAD_PART).unwrap();
+    assert_eq!(restarted.start_session(START), Err(Status::Stopped));
+    let state = restarted.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::Removed));
+    let stopped = core::iter::from_fn(|| restarted.poll_event().unwrap())
+        .any(|(event, _)| matches!(event, Event::Stopped { reason: StopReason::Removed }));
+    assert!(stopped);
+}
+
+/// A byte after the last field of a record.
+const EXTRA_BYTE: u8 = 0;
+/// The byte the memory of a restarted core is filled with.
+const SESSION_FILL_BYTE_OF_RESTART: u8 = 0x6D;
+
+#[test]
+fn a_removal_whose_record_fails_is_dropped_and_taken_again_when_shown_again() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    let removing = without_first(&nodes, REMOVING);
+    let message = absence_host_line(&removing, &removing.absence_positions(&nodes[FIRST].public));
+    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+    // While its record waits, the member takes no other offer.
+    assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &message), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
+    assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::StorageFailed), [(RecordKind::Removed, ONLY_INDEX)]);
+    assert_eq!(nodes[FIRST].core.state().role, Role::Member);
+    assert_eq!(stop_reasons(&mut nodes[FIRST]), []);
+    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+}
+
+#[test]
+fn a_record_of_the_removal_is_read_as_strictly_as_a_message() {
+    let kind = u16::try_from(RecordKind::Removed.value()).unwrap();
+    let removal = [&kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.to_be_bytes()].concat();
+    let longer = [removal.as_slice(), &[EXTRA_BYTE]].concat();
+    for (bytes, index) in
+        [(&removal[..removal.len() - 1], ONLY_INDEX), (&longer[..], ONLY_INDEX), (&removal[..], ONLY_INDEX + 1)]
+    {
+        let mut memory = Memory::new(&host_config(), SESSION_FILL_BYTE_OF_RESTART);
+        let (mut core, _) = keyed_core(&mut memory, host_config());
+        assert_eq!(
+            load_at(&mut core, RecordKind::Removed, index, bytes, SESSION_LOAD_PART),
+            Err(Status::InvalidRecord)
+        );
+    }
+    let mut memory = Memory::new(&host_config(), SESSION_FILL_BYTE_OF_RESTART);
+    let (mut core, _) = keyed_core(&mut memory, host_config());
+    load(&mut core, RecordKind::Removed, &removal, SESSION_LOAD_PART).unwrap();
+    assert_eq!(load(&mut core, RecordKind::Removed, &removal, SESSION_LOAD_PART), Err(Status::InvalidRecord));
+}
+
+#[test]
+fn a_proof_of_absence_of_any_other_shape_changes_nothing() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    let removing = without_first(&nodes, REMOVING);
+    let right = removing.absence_positions(&nodes[FIRST].public);
+    for shape in every_shape(removing.line_count()).into_iter().filter(|shape| *shape != right) {
+        let message = absence_host_line(&removing, &shape);
+        assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &message), Err(Status::Discarded), "{shape:?}");
+        assert_eq!(discarded_by(&nodes[FIRST].core), Rule::AbsenceProof);
+    }
+    // A key the group state names is not absent from it, whatever neighbors are shown.
+    let naming = numbered(group_of(&nodes, HOST_LINE), REMOVING);
+    for shape in every_shape(naming.line_count()) {
+        let message = absence_host_line(&naming, &shape);
+        assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &message), Err(Status::Discarded), "{shape:?}");
+        assert_eq!(discarded_by(&nodes[FIRST].core), Rule::AbsenceProof);
+    }
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    assert_eq!(nodes[FIRST].core.state().role, Role::Member);
+    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, false));
+}
+
+/// The content of a group state update packet of `group` to a receiver it does not name, which
+/// names `number` as its group state, with the proof that `receiver`'s key is absent: encoded, its
+/// kind first.
+fn removal_update(host_private: &[u8], group: &TestGroup, receiver: &[u8], number: u32) -> Vec<u8> {
+    let issued = certificate(group, &fields_of(group), host_private);
+    let mut bytes = vec![PacketKind::GroupStateUpdate.value()];
+    bytes.extend_from_slice(&number.to_be_bytes());
+    // No owner key update within one epoch: a list of four length bytes.
+    bytes.extend_from_slice(&0_u32.to_be_bytes());
+    bytes.extend_from_slice(&group.state);
+    bytes.extend_from_slice(&TestGroup::group_name());
+    bytes.extend_from_slice(&group.proven_line(group.host));
+    // No own line: a list of two length bytes.
+    bytes.extend_from_slice(&0_u16.to_be_bytes());
+    bytes.extend_from_slice(&group.absence_proof_at(&group.absence_positions(receiver)));
+    bytes.extend_from_slice(&issued);
+    bytes
+}
+
+#[test]
+fn a_member_shown_absent_by_an_update_of_its_host_stores_its_removal_and_stops() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    settle_apart(&mut nodes);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    let removing = without_first(&nodes, REMOVING);
+    let update = removal_update(&device_private(&nodes[HOST].core), &removing, &nodes[FIRST].public, LATER);
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+    assert_eq!(nodes[FIRST].core.state().peer_count, 0, "a stopped device keeps no pipe");
+}
+
+/// A bit flipped in a byte of a message.
+const FLIPPED_BIT: u8 = 1;
+
+/// Two group members on the group state [`EARLIER`] of every line and the host on [`REMOVING`],
+/// which no longer names the first; their sessions started.
+fn host_without_first(memories: &mut [Memory]) -> Vec<Node<'_>> {
+    let mut nodes = nodes_in(memories, host_config());
+    let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
+    for member in [FIRST, SECOND] {
+        join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
+    }
+    let removing = without_first(&nodes, REMOVING);
+    host_joins(&mut nodes[HOST].core, &removing);
+    nodes
+}
+
+/// The one message node `from` sends now, which must go to `destination`.
+fn the_message(nodes: &mut [Node<'_>], from: usize, destination: Destination) -> Vec<u8> {
+    let sent = poll_message(&mut nodes[from].core).unwrap();
+    assert_eq!(sent.destination, destination);
+    assert!(poll_message(&mut nodes[from].core).is_none());
+    sent.bytes
+}
+
+/// `bytes` with a bit of its last byte flipped.
+fn last_flipped(bytes: &[u8]) -> Vec<u8> {
+    let mut flipped = bytes.to_vec();
+    *flipped.last_mut().unwrap() ^= FLIPPED_BIT;
+    flipped
+}
+
+/// Gives `bytes` to node `to` from node `from` and checks it is discarded by `rule`, and that
+/// nothing is sent for it.
+fn assert_refused(nodes: &mut [Node<'_>], to: usize, from: usize, bytes: &[u8], rule: Rule) {
+    assert_eq!(give_to(nodes, to, from, bytes), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[to].core), rule);
+    assert!(poll_message(&mut nodes[to].core).is_none());
+}
+
+#[test]
+fn a_member_the_host_no_longer_names_learns_from_the_host_that_it_is_removed() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let mut nodes = host_without_first(&mut memories);
+    let announcement = from_node(&announcements(&mut nodes), FIRST);
+    let (first_address, host_address) = (nodes[FIRST].address, nodes[HOST].address);
+
+    // The host answers the announcement of a key it does not name, once in its session.
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    let not_in_group = the_message(&mut nodes, HOST, Destination::Reply { address: first_address });
+    assert_refused(&mut nodes, HOST, FIRST, &announcement, Rule::Once);
+
+    // The member answers a notice naming its key and its session, once in its session; one
+    // naming another session it does not answer.
+    assert_refused(&mut nodes, FIRST, HOST, &last_flipped(&not_in_group), Rule::Addressee);
+    give_to(&mut nodes, FIRST, HOST, &not_in_group).unwrap();
+    let host = Destination::Device { device: nodes[HOST].device(), address: host_address };
+    let with_state = the_message(&mut nodes, FIRST, host);
+    assert_refused(&mut nodes, FIRST, HOST, &not_in_group, Rule::Once);
+    assert_eq!(nodes[FIRST].core.state().role, Role::Member);
+
+    // The host answers the group state it is shown with the proof that the key is absent, once
+    // in its session; one whose announcement does not verify it does not answer.
+    assert_refused(&mut nodes, HOST, FIRST, &last_flipped(&with_state), Rule::Signature);
+    give_to(&mut nodes, HOST, FIRST, &with_state).unwrap();
+    let host_line = the_message(&mut nodes, HOST, Destination::Reply { address: first_address });
+    assert_refused(&mut nodes, HOST, FIRST, &with_state, Rule::Once);
+
+    give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+}

@@ -3,10 +3,10 @@
 
 //! Structures shared by many messages (format 5, 6.2, 6.5, 6.8).
 
-use super::error::{DecodeError, EncodeError, Place};
+use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{check_suite_for, read_suite, write_suite};
 use super::line_set::LineSet;
-use super::list::{Element, LengthWidth, List, read_opaque_list, write_opaque_list};
+use super::list::{Element, LengthWidth, List, read_opaque_list, write_elements, write_opaque_list};
 use super::numbers::{
     MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, MAX_PATH_HASHES, MIN_DISPLAY_NAME_LENGTH, SALT_LENGTH,
 };
@@ -215,7 +215,7 @@ impl<'a> Element<'a> for InclusionProof<'a> {
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         let hash = suite.lengths().hash;
         if self.path.len().checked_rem(hash) != Some(0) {
-            return Err(EncodeError::new(super::error::EncodeProblem::FieldLength, PROOF_PATH));
+            return Err(EncodeError::new(EncodeProblem::FieldLength, PROOF_PATH));
         }
         put_u16(sink, self.line_index, PROOF_INDEX)?;
         write_opaque_list(sink, self.path, LengthWidth::Two, 0, MAX_PATH_HASHES.saturating_mul(hash), PROOF_PATH)
@@ -316,22 +316,15 @@ impl KeyAbsenceProof<'_> {
     ///
     /// The proof has another shape.
     pub fn check_absence_shape(&self, line_count: u16) -> Result<(), DecodeError> {
-        let malformed = DecodeError::malformed(NEIGHBORS);
         let mut positions = [0_u16; MAX_ABSENCE_NEIGHBORS];
         let mut count: usize = 0;
         for neighbor in &self.neighbors {
             let neighbor = neighbor?;
-            let slot = positions.get_mut(count).ok_or(malformed)?;
+            let slot = positions.get_mut(count).ok_or(DecodeError::malformed(NEIGHBORS))?;
             *slot = neighbor.proof.line_index;
-            count = count.checked_add(1).ok_or(malformed)?;
+            count = count.checked_add(1).ok_or(DecodeError::malformed(NEIGHBORS))?;
         }
-        let last = line_count.checked_sub(1).ok_or(malformed)?;
-        let shaped = match (count, positions) {
-            (SINGLE_NEIGHBOR, [only, _]) => only == 0 || only == last,
-            (MAX_ABSENCE_NEIGHBORS, [first, second]) => first.checked_add(1) == Some(second) && second <= last,
-            _ => false,
-        };
-        if shaped { Ok(()) } else { Err(malformed) }
+        check_neighbor_positions(count, positions, line_count)
     }
 
     /// Checks that a proof standing beside a line the message carries has no neighbors
@@ -343,6 +336,44 @@ impl KeyAbsenceProof<'_> {
     pub const fn check_beside_line(&self) -> Result<(), DecodeError> {
         if self.neighbors.is_empty() { Ok(()) } else { Err(DecodeError::malformed(NEIGHBORS)) }
     }
+
+    /// Writes a proof whose neighbors are `neighbors`, after the check of its shape in a key tree
+    /// of `line_count` leaves (format 6.8).
+    ///
+    /// # Errors
+    ///
+    /// The neighbors have another shape, or the sink is full.
+    pub fn write_neighbors<S: Sink + ?Sized>(
+        neighbors: &[ProvenKey<'_>],
+        line_count: u16,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
+        let mut positions = [0_u16; MAX_ABSENCE_NEIGHBORS];
+        for (slot, neighbor) in positions.iter_mut().zip(neighbors) {
+            *slot = neighbor.proof.line_index;
+        }
+        check_neighbor_positions(neighbors.len(), positions, line_count)
+            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
+        write_elements(sink, suite, neighbors, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, NEIGHBORS)
+    }
+}
+
+/// Checks the positions of the `count` neighbors of a proof of absence in a key tree of
+/// `line_count` leaves: two at i and i + 1, one at 0, or one at `line_count` - 1 (format 6.8).
+fn check_neighbor_positions(
+    count: usize,
+    positions: [u16; MAX_ABSENCE_NEIGHBORS],
+    line_count: u16,
+) -> Result<(), DecodeError> {
+    let malformed = DecodeError::malformed(NEIGHBORS);
+    let last = line_count.checked_sub(1).ok_or(malformed)?;
+    let shaped = match (count, positions) {
+        (SINGLE_NEIGHBOR, [only, _]) => only == 0 || only == last,
+        (MAX_ABSENCE_NEIGHBORS, [first, second]) => first.checked_add(1) == Some(second) && second <= last,
+        _ => false,
+    };
+    if shaped { Ok(()) } else { Err(malformed) }
 }
 
 impl<'a> Element<'a> for KeyAbsenceProof<'a> {

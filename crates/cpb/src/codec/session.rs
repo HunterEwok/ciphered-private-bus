@@ -4,7 +4,7 @@
 //! Session messages (format 7): announcements, copied key evidence, the `HostLine`, the
 //! announcement with its line and the two steps of a removal notice.
 
-use super::common::{Group, KeyAbsenceProof, ProvenLine};
+use super::common::{Group, KeyAbsenceProof, ProvenKey, ProvenLine};
 use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{
     Extent, SignatureField, check_suite_for, read_frame, read_message_header, read_suite, read_tail, write_message,
@@ -416,6 +416,47 @@ impl HostLine<'_> {
             own?.check_permissions(Some(line_count))?;
         }
         Ok(())
+    }
+}
+
+impl HostLine<'_> {
+    /// Writes the message with the proof of absence whose neighbors are `neighbors`, written from
+    /// a slice rather than read as a list (format 7.4, 7.6). The fields `own_line` and
+    /// `own_absence` of `self` are empty.
+    ///
+    /// # Errors
+    ///
+    /// `self.own_line` or `self.own_absence` is not empty, the neighbors do not have the shape of
+    /// a proof of absence, a field has no encoding, or the sink is full.
+    pub fn encode_with_absence<S: Sink + ?Sized>(
+        &self,
+        neighbors: &[ProvenKey<'_>],
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
+        if !self.own_line.is_empty() || !self.own_absence.neighbors.is_empty() {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, HOST_LINE_OWN_LINE));
+        }
+        self.host_line
+            .line
+            .check_host_line()
+            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
+        self.host_line
+            .check_permissions(Some(self.group_state.line_count))
+            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
+        write_message(sink, MessageKind::HostLine, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
+            self.owner_key_updates.write(
+                sink,
+                suite,
+                LengthWidth::Four,
+                MAX_OWNER_KEY_UPDATE_ELEMENTS,
+                HOST_LINE_UPDATES,
+            )?;
+            self.group_state.write(suite, sink)?;
+            self.host_line.write(suite, sink)?;
+            self.own_line.write(sink, suite, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, HOST_LINE_OWN_LINE)?;
+            KeyAbsenceProof::write_neighbors(neighbors, self.group_state.line_count, suite, sink)
+        })
     }
 }
 

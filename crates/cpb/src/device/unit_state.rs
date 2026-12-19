@@ -37,9 +37,9 @@ use crate::codec::{
 use crate::status::Status;
 
 /// The group state number the group members start from.
-const EARLIER: u32 = 1;
+pub(super) const EARLIER: u32 = 1;
 /// The group state number the host holds.
-const LATER: u32 = EARLIER + 1;
+pub(super) const LATER: u32 = EARLIER + 1;
 /// The length of a transfer the tests open.
 const TRANSFER_LENGTH: u32 = 64;
 /// The application protocol of the transfers of the tests.
@@ -55,7 +55,7 @@ const QUEUED_PACKETS: u32 = 2;
 const RECEIVE_WINDOW: u32 = 8;
 
 /// The configuration of a core that can host the group of the tests and hold transfers.
-fn state_config() -> Config {
+pub(super) fn state_config() -> Config {
     let limits = Limits {
         max_hosted_members: TEST_HOSTED_MEMBERS,
         max_open_transfers: OPEN_TRANSFERS,
@@ -67,14 +67,14 @@ fn state_config() -> Config {
 }
 
 /// `group` with the group state number `number`, signed again.
-fn numbered(mut group: TestGroup, number: u32) -> TestGroup {
+pub(super) fn numbered(mut group: TestGroup, number: u32) -> TestGroup {
     group.group_state_number = number;
     group.sign();
     group
 }
 
 /// The host of `group` starts from its records and confirms those waiting.
-fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
+pub(super) fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
     for (kind, bytes) in group.host_records() {
         load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
@@ -86,7 +86,7 @@ fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
 
 /// Two group members on the group state [`EARLIER`] and the host on [`LATER`] of the same lines,
 /// their sessions started; and the group of the host.
-fn members_behind(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+pub(super) fn members_behind(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
     let mut nodes = nodes_in(memories, host_config());
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
@@ -99,14 +99,14 @@ fn members_behind(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
 
 /// Passes messages among nodes on two group states until none sends: the certificate packet and
 /// the line packets of the other group state are discarded (format 9.6, 9.13), and nothing else.
-fn settle_apart(nodes: &mut [Node<'_>]) {
+pub(super) fn settle_apart(nodes: &mut [Node<'_>]) {
     let discarded = settle(nodes);
     assert!(!discarded.is_empty());
     assert!(discarded.iter().all(|(_, rule)| *rule == Rule::GroupStateNumber), "{discarded:?}");
 }
 
 /// The records waiting in `core`, polled and confirmed with `result`: their kinds and indexes.
-fn confirm_with(core: &mut Core<'_>, result: Status) -> Vec<(RecordKind, u32)> {
+pub(super) fn confirm_with(core: &mut Core<'_>, result: Status) -> Vec<(RecordKind, u32)> {
     core::iter::from_fn(|| {
         let polled = poll_record(core)?;
         core.confirm_store(polled.store_id, result.value(), 0).unwrap();
@@ -121,7 +121,7 @@ fn next_generation() -> Vec<(RecordKind, u32)> {
 }
 
 /// The group state number and readiness of node `node`.
-fn number_and_ready(nodes: &[Node<'_>], node: usize) -> (u32, bool) {
+pub(super) fn number_and_ready(nodes: &[Node<'_>], node: usize) -> (u32, bool) {
     let state = nodes[node].core.state();
     (state.group_state_number, state.ready)
 }
@@ -280,7 +280,7 @@ fn the_host_answers_a_state_request_only_from_a_number_it_does_not_pass() {
 }
 
 /// The fields of the first certificate of the group state of `group`.
-fn fields_of(group: &TestGroup) -> CertificateFields {
+pub(super) fn fields_of(group: &TestGroup) -> CertificateFields {
     CertificateFields {
         group_state_number: group.group_state_number,
         ..CertificateFields::of(group, FIRST_HOST_NUMBER)
@@ -337,13 +337,13 @@ fn update_with(host_private: &[u8], group: &TestGroup, to: usize, change: impl F
 }
 
 /// `content` sealed by node `from` for node `to`.
-fn sealed_between(nodes: &mut [Node<'_>], from: usize, to: usize, content: &[u8]) -> Vec<u8> {
+pub(super) fn sealed_between(nodes: &mut [Node<'_>], from: usize, to: usize, content: &[u8]) -> Vec<u8> {
     let receiver = nodes[to].device();
     sealed_by(&mut nodes[from].core, &receiver, &decoded(content))
 }
 
 /// `content` read as a packet content of the suite of the tests.
-fn decoded(content: &[u8]) -> PacketContent<'_> {
+pub(super) fn decoded(content: &[u8]) -> PacketContent<'_> {
     PacketContent::decode(content, first_suite()).unwrap()
 }
 
@@ -406,7 +406,7 @@ fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
 }
 
 /// An address from which anyone delivers a `HostLine`.
-fn anyone() -> TransportAddress {
+pub(super) fn anyone() -> TransportAddress {
     TransportAddress::new(b"anyone").unwrap()
 }
 

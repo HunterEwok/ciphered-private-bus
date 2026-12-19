@@ -23,32 +23,4 @@ const _: () = {
 };
 
 #[cfg(test)]
-mod tests {
-    use super::super::drbg::OUTPUT_LENGTH;
-    use super::*;
-
-    /// A byte that the secrets below are filled with, to be looked for in their `Debug`.
-    const MARK: u8 = 0xA7;
-
-    fn shows_no_secret(debug: &str) {
-        let mark = format!("{MARK}");
-        let mark_hex = format!("{MARK:x}");
-        assert!(!debug.contains(&mark) && !debug.to_lowercase().contains(&mark_hex), "{debug}");
-    }
-
-    #[test]
-    fn debug_of_every_secret_type_shows_only_its_name() {
-        let drbg = HmacDrbg::from_state([MARK; OUTPUT_LENGTH], [MARK; OUTPUT_LENGTH], 1);
-        shows_no_secret(&format!("{drbg:?}"));
-        assert_eq!(format!("{drbg:?}"), "HmacDrbg");
-        let context = HpkeContext::filled_for_tests(MARK);
-        shows_no_secret(&format!("{context:?}"));
-        assert_eq!(format!("{context:?}"), "HpkeContext");
-        let keys = PacketKeys::filled_for_tests(MARK);
-        shows_no_secret(&format!("{keys:?}"));
-        assert_eq!(format!("{keys:?}"), "PacketKeys");
-        let response = HostResponseKeys::filled_for_tests(MARK);
-        shows_no_secret(&format!("{response:?}"));
-        assert_eq!(format!("{response:?}"), "HostResponseKeys");
-    }
-}
+mod tests;

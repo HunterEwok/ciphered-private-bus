@@ -187,13 +187,4 @@ pub(super) fn decapsulate(enc: &[u8], private: &[u8], public: &[u8], shared: &mu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_lengths_add_up_as_in_the_draft() {
-        assert_eq!(MLKEM_PUBLIC_KEY_LENGTH.checked_add(X25519_LENGTH), Some(PUBLIC_KEY_LENGTH));
-        assert_eq!(MLKEM_CIPHERTEXT_LENGTH.checked_add(X25519_LENGTH), Some(ENCAPSULATION_LENGTH));
-        assert_eq!(MLKEM_RANDOMNESS_LENGTH.checked_add(X25519_LENGTH), Some(ENCAPSULATION_RANDOMNESS_LENGTH));
-    }
-}
+mod tests;

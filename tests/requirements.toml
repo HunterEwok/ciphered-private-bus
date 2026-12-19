@@ -153,7 +153,7 @@ document = "format"
 section = "7.3"
 phrase = "A group member that receives a session announcement of a device with a lower `boot_count` than an announcement of that device it already holds MUST send the announcement it holds, as it is, to that device ([GOALS], goal 8), unless it keeps that device's key as copied, in which case it sends the device nothing: the announcement keeps the device's own signature, and nothing new is signed."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
 
 [[keyword]]
 id = "F-018"
@@ -519,13 +519,13 @@ outside = "a requirement on the application, not on the core: the simulator, whi
 id = "R-001"
 section = "3.2"
 phrase = "A CPB logical device discards a message whose `major_version` differs from its own."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-002"
 section = "3.3"
 phrase = "If the message's `minor_version` is equal to or less than the receiver's, the receiver knows every field, and a message with bytes beyond them is malformed."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-003"
@@ -555,13 +555,13 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-007"
 section = "3.5"
 phrase = "has a signature that does not verify, or an encapsulation that `Decap` rejects (Section 4.9)."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-008"
 section = "3.5"
 phrase = "The bus has no error messages: a device that discards a message sends nothing in answer, and the sender learns of the discard only through its application, if at all ([GOALS], Outside the Bus)."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-009"
@@ -711,7 +711,7 @@ tests = []
 id = "R-033"
 section = "7.5"
 phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; with the same `boot_count` and another `session_key` the two are copied key evidence, and with a lower `boot_count` the device sends back the one it holds (Section 7.3)."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
 
 [[receiver_check]]
 id = "R-034"
@@ -922,7 +922,7 @@ tests = []
 id = "R-068"
 section = "12"
 phrase = "For a message other than a packet, the delivered length is 7 + `length`; a message where it is not is discarded (Section 3.5)."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[transition]]
 id = "T-001"

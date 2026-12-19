@@ -1414,7 +1414,7 @@ tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"
 id = "T-082"
 state = "New device, First host without a group state"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
 
 [[transition]]
 id = "T-083"
@@ -1451,7 +1451,7 @@ tests = ["tests/conformance/tests/events.rs::only_their_keepers_close_codes_and_
 id = "T-088"
 state = "Host without a group state certificate, Host, Host after the group closure"
 input = "`bootstrapping_code_end`"
-tests = ["tests/conformance/tests/events.rs::hosts_close_codes_at_their_time"]
+tests = ["tests/conformance/tests/events.rs::hosts_close_codes_at_their_time", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes"]
 
 [[transition]]
 id = "T-089"

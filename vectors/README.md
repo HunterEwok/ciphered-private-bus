@@ -29,6 +29,18 @@ Section 4.2), the cipher suite, the length, a malformed list, a number outside i
 tail; then the checks that need the state of the receiver; and the signature and `Decap` last. The
 vectors read each case with no state, so none of them fails at a check of state.
 
+A vector too long to write out, a packet of suite 0x0005 of about 30 MB, gives its first bytes in
+`bytes` and the rest in `then_repeated`: the receiver is given `bytes` followed by `count` copies of
+`byte`.
+
+A few cases follow from sentences of the format that the structures alone do not show: the permissions of
+a line beside a GroupState in the same structure are checked against its `line_count` (Section 5),
+and hold no index of the line itself (Section 6.2); a DisplayNames has at least one member name
+(Sections 6.1 and 6.3); a message of a kind that Section 11.3 does not allow in an
+OwnerRequestContent, known or not, makes it malformed, and the log record of the discarded request
+names `CPB_CHECK_OWNER_REQUEST`; in suite 0x0005 a packet heavier than P, the weight of the longest
+packet of the suite (Section 9.2), is malformed before any key is looked up.
+
 Every signature in an accepted vector verifies under one of the three keys in `signing_keys`, and an
 accepted signed structure names its `signer` and the `signature_content` its signature covers. The
 other byte strings, such as hashes, do not match what they name.

@@ -104,6 +104,12 @@ FIRST_NUMBER = 1
 END_OF_TRANSFER_VALUES = (0, 1)
 # SESPAKE fixes the iterations of F (format 8.6 and 13.1; RFC 8133, Section 4.1).
 SESPAKE_SUITE = 0x0005
+# The weight of a packet: 2 + ceil((length of sealed - Nt) / 16) blocks (Section 9.10).
+WEIGHT_BEYOND_PLAINTEXT = 2
+WEIGHT_BLOCK_LENGTH = 16
+# P, the weight of the longest packet in suite 0x0005, a group state update packet (Section 9.2): a
+# heavier packet of that suite is malformed and is not opened (Sections 9.1 and 9.10).
+LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_921
 SESPAKE_ITERATIONS = 2000
 # A proof of absence between two leaves (Section 6.8).
 TWO_NEIGHBORS = 2
@@ -203,11 +209,14 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
             raise _malformed("13.1", f"{type_name}.{name} is 0")
     checks = {
         "GroupState": _check_group_state,
+        PACKET_TYPE: _check_packet,
         "LineSet": lambda: check_line_set_alone(value),
         "GroupStateCertificate": _check_certificate,
         "DataPacketContent": _check_data_packet,
         "ShortCodeAnnouncement": _check_short_code_announcement,
         "HostLine": _check_host_line,
+        "AnnouncementWithState": _check_announcement_with_state,
+        "DisplayNames": _check_display_names,
         "GroupStateUpdatePacketContent": _check_group_state_update,
         "BootstrapPacketContent": _check_bootstrap_packet,
         "FullGroupState": _check_full_group_state,
@@ -221,6 +230,19 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
         check()
     else:
         check(schema, value, suite)
+
+
+def packet_weight(sealed_length: int, tag_length: int) -> int:
+    """The blocks a packet weighs (Section 9.10)."""
+    return WEIGHT_BEYOND_PLAINTEXT + -(-(sealed_length - tag_length) // WEIGHT_BLOCK_LENGTH)
+
+
+def _check_packet(schema: Schema, value: dict[str, Any], suite: int) -> None:
+    if suite != SESPAKE_SUITE:
+        return
+    weight = packet_weight(len(value["sealed"]), int(schema.suites[suite]["Nt"] or 0))
+    if weight > LONGEST_PACKET_WEIGHT_SESPAKE:
+        raise _malformed("9.1", f"a packet of weight {weight}, above the longest of the suite")
 
 
 def _check_group_state(schema: Schema, value: dict[str, Any], _suite: int) -> None:
@@ -279,12 +301,34 @@ def _check_host_permissions(permissions: dict[str, Any]) -> None:
         raise _discarded("6.2", "the host's line has permissions")
 
 
+def check_permissions_of_line(permissions: dict[str, Any], own_index: int, line_count: int) -> None:
+    """The permissions of a line beside the GroupState of the same structure: the one encoding of a
+    set of lines below its `line_count` (Section 5), without the line's own index (Section 6.2)."""
+    check_line_set_form(permissions, line_count)
+    if own_index in line_set_members(permissions):
+        raise _malformed("6.2", f"the permissions of line {own_index} contain its own index")
+
+
+def _check_proven_line(proven: dict[str, Any], line_count: int) -> None:
+    check_permissions_of_line(proven["line"]["permissions"], proven["proof"]["line_index"], line_count)
+
+
 def _check_host_line(schema: Schema, value: dict[str, Any], suite: int) -> None:
     _check_own_line(schema, value, suite)
     _check_host_permissions(value["host_line"]["line"]["permissions"])
     line_count = value["group_state"]["line_count"]
     for proven in value["own_line"]:
-        check_line_set_form(proven["line"]["permissions"], line_count)
+        _check_proven_line(proven, line_count)
+
+
+def _check_announcement_with_state(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
+    _check_proven_line(value["line"], value["group_state"]["line_count"])
+
+
+def _check_display_names(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
+    """`member_names` has `line_count` entries, and `line_count` is at least 1 (Sections 6.1, 6.3)."""
+    if not value["member_names"]:
+        raise _malformed("6.3", "member_names is empty")
 
 
 def _check_group_state_update(schema: Schema, value: dict[str, Any], suite: int) -> None:
@@ -292,7 +336,7 @@ def _check_group_state_update(schema: Schema, value: dict[str, Any], suite: int)
     _check_host_permissions(value["host_line"]["line"]["permissions"])
     line_count = value["group_state"]["line_count"]
     for named in value["own_line"]:
-        check_line_set_form(named["line"]["line"]["permissions"], line_count)
+        _check_proven_line(named["line"], line_count)
     certificate = value["group_state_certificate"]
     if certificate["host"] >= line_count:
         raise _malformed("9.6", "the host of group_state_certificate is not below line_count")
@@ -323,6 +367,6 @@ def _check_full_group_state(_schema: Schema, value: dict[str, Any], _suite: int)
     keys = [line["member_key"] for line in value["lines"]]
     if len(set(keys)) != len(keys):
         raise _discarded("6.2", "two lines have the same member_key")
-    for line in value["lines"]:
-        check_line_set_form(line["permissions"], line_count)
     _check_host_permissions(value["lines"][value["group_state"]["host"]]["permissions"])
+    for index, line in enumerate(value["lines"]):
+        check_permissions_of_line(line["permissions"], index, line_count)

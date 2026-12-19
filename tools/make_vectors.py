@@ -82,7 +82,12 @@ LINES_FOR_LIST_AND_RUNS = 64
 LINES_FOR_BITMAP = 16
 LINES_WITH_SPARE_BITS = 12
 HOST_LINE = 0
+MEMBER_LINE = 1
 TWO_LINES = 2
+# Where `kind` stands in a message header (Section 3.1).
+KIND_OFFSET = codec.KIND_OFFSET
+# The byte that fills the sealed part of a packet too long to write out.
+FILLER_BYTE = 0
 SET_FOR_LIST = (5,)
 RUN_FIRST_LINE = 1
 RUN_LINES = 10
@@ -112,6 +117,14 @@ def structure_sections() -> dict[str, str]:
     return sections
 
 
+@dataclass(frozen=True)
+class Repeated:
+    """Bytes too many to write out: `count` copies of `byte` after the written bytes of a vector."""
+
+    byte: int
+    count: int
+
+
 @dataclass
 class Vector:
     """One case: the bytes, how they are read, and what the receiver does."""
@@ -129,6 +142,13 @@ class Vector:
     value: Any = None
     signer: str | None = None
     signature_content: bytes | None = None
+    repeated: Repeated | None = None
+
+    def whole(self) -> bytes:
+        """The bytes a receiver is given: `data`, then the repeated bytes, if any."""
+        if self.repeated is None:
+            return self.data
+        return self.data + bytes([self.repeated.byte]) * self.repeated.count
 
     def as_json(self) -> dict[str, Any]:
         entry: dict[str, Any] = {
@@ -137,8 +157,10 @@ class Vector:
             "type": self.type_name,
             "receiver_minor_version": self.minor_version,
             "bytes": self.data.hex(),
-            "outcome": self.outcome,
         }
+        if self.repeated is not None:
+            entry["then_repeated"] = {"byte": bytes([self.repeated.byte]).hex(), "count": self.repeated.count}
+        entry["outcome"] = self.outcome
         if self.outcome == ACCEPT:
             entry["value"] = to_json(self.value)
             if self.signature_content is not None:
@@ -225,7 +247,7 @@ class SuiteVectors:
         if vector.outcome == ACCEPT and vector.type_name and samples.is_signed(self.schema, vector.type_name):
             self.sign(vector, context)
         try:
-            value = read(vector.read_as, vector.type_name, vector.data, context, self.schema)
+            value = read(vector.read_as, vector.type_name, vector.whole(), context, self.schema)
         except FormatError as error:
             if vector.outcome != DISCARD or (error.check, error.section) != (vector.check, vector.section):
                 raise ValueError(
@@ -359,6 +381,9 @@ class Cases:
         if self.suite == FIRST_SUITE:
             self.value_cases()
             self.line_set_cases()
+            self.reading_cases()
+        if self.suite == rules.SESPAKE_SUITE:
+            self.heavier_packet_case()
         return self.out
 
     def well_formed(self, type_name: str) -> None:
@@ -645,7 +670,9 @@ class Cases:
         )
 
     def full_group_state(self, line_count: int, permissions: dict[str, Any] | None = None) -> dict[str, Any]:
-        """A FullGroupState of `line_count` lines; line 1 gets `permissions` and the host line 0 none."""
+        """A FullGroupState of `line_count` lines; the last line gets `permissions` and the host line 0
+        none. The sets of these cases do not hold the last line, whose own index its permissions
+        never hold (Section 6.2)."""
         value = self.sample("FullGroupState")
         value["group_state"]["line_count"] = line_count
         line = value["lines"][0]
@@ -656,7 +683,7 @@ class Cases:
         ]
         value["display_names"]["member_names"] = [copy.deepcopy(name) for _ in range(line_count)]
         if permissions is not None:
-            value["lines"][HOST_LINE + 1]["permissions"] = permissions
+            value["lines"][line_count - 1]["permissions"] = permissions
         return value
 
     def full_group_state_case(self, name: str, value: dict[str, Any], **details: Any) -> None:
@@ -755,6 +782,122 @@ class Cases:
             requirements=("R-012",),
             description="a bitmap with a bit set at or above line_count",
         )
+
+    def member_line_cases(self, type_name: str, proven_of: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+        """The permissions of a group member's line beside the GroupState of the same structure: a set
+        without its own index is taken; its own index, or a line at `line_count`, is malformed."""
+
+        def with_permissions(indexes: tuple[int, ...]) -> Callable[[dict[str, Any]], None]:
+            def change(value: dict[str, Any]) -> None:
+                value["group_state"]["line_count"] = TWO_LINES
+                proven = proven_of(value)
+                proven["proof"]["line_index"] = MEMBER_LINE
+                proven["line"]["permissions"] = {"list": [], "runs": [], "bitmap": bitmap_of(indexes, TWO_LINES)}
+
+            return change
+
+        accepted = self.changed(type_name, with_permissions((HOST_LINE,)))
+        self.out.add(
+            Vector(
+                f"{type_name}/member-line-permission-for-another-line",
+                read_as_of(type_name),
+                type_name,
+                accepted,
+                ACCEPT,
+                section="6.2",
+                requirements=(),
+                description="the group member's line has a permission for another line, below line_count",
+            )
+        )
+        self.malformed(
+            type_name,
+            "member-line-permission-for-itself",
+            with_permissions((MEMBER_LINE,)),
+            section="6.2",
+            requirements=("F-011",),
+            description="the permissions of the group member's line hold its own index, proof.line_index",
+        )
+        self.malformed(
+            type_name,
+            "member-line-permission-at-line-count",
+            with_permissions((TWO_LINES,)),
+            section="5",
+            requirements=("R-012",),
+            description="the permissions of the group member's line name a line at line_count of the group state "
+            "beside it",
+        )
+
+    def reading_cases(self) -> None:
+        """Values the text rules out by its sentences, not by its structures: the permissions of a line
+        outside a FullGroupState against the line_count beside it, a line's own index in its
+        permissions, a DisplayNames without member names, and a message of a kind Section 11.3 does
+        not allow in an OwnerRequestContent."""
+        self.member_line_cases("HostLine", lambda value: value["own_line"][0])
+        self.member_line_cases("AnnouncementWithState", lambda value: value["line"])
+        self.member_line_cases("GroupStateUpdatePacketContent", lambda value: value["own_line"][0]["line"])
+        own = self.full_group_state(TWO_LINES, {"list": [], "runs": [], "bitmap": bitmap_of((MEMBER_LINE,), TWO_LINES)})
+        self.full_group_state_case(
+            "permission-for-own-line",
+            own,
+            section="6.2",
+            requirements=("F-011",),
+            description="the permissions of line 1 hold its own index",
+        )
+        self.malformed(
+            "DisplayNames",
+            "no-member-names",
+            lambda value: value.update(member_names=[]),
+            section="6.3",
+            requirements=("R-006",),
+            description="member_names is empty, while line_count of a group state is at least 1",
+        )
+        announcement = self.write("SessionAnnouncement", self.sample("SessionAnnouncement"))
+        names = self.write("DisplayNames", self.sample("DisplayNames"))
+        for name, message, what in (
+            ("message-of-known-kind", announcement, "a SessionAnnouncement, a known kind Section 11.3 does not allow"),
+            (
+                "message-of-unknown-kind",
+                with_byte(names, KIND_OFFSET, RESERVED_KINDS[-1]),
+                "a message of a reserved kind",
+            ),
+        ):
+            self.malformed(
+                codec.OWNER_REQUEST_CONTENT,
+                name,
+                lambda value, message=message: value.update(messages=message),
+                section="11.3",
+                requirements=("R-065",),
+                description=f"messages holds {what}; at the interface the log record of the discarded "
+                "request names CPB_CHECK_OWNER_REQUEST",
+            )
+
+    def heavier_packet_case(self) -> None:
+        """In suite 0x0005 a packet one block heavier than the longest, P, is malformed before any key is
+        looked up; one of weight P is read (Sections 9.1 and 9.10)."""
+        packet = self.write(rules.PACKET_TYPE, self.sample(rules.PACKET_TYPE))
+        header = packet[: len(packet) - len(self.sample(rules.PACKET_TYPE)["sealed"])]
+        tag = int(self.schema.suites[self.suite]["Nt"] or 0)
+        longest = rules.WEIGHT_BLOCK_LENGTH * (rules.LONGEST_PACKET_WEIGHT_SESPAKE - rules.WEIGHT_BEYOND_PLAINTEXT)
+        for name, plaintext, outcome in (
+            ("weight-of-the-longest", longest, ACCEPT),
+            ("one-block-heavier-than-the-longest", longest + 1, DISCARD),
+        ):
+            self.out.add(
+                Vector(
+                    f"Packet/{name}",
+                    READ_AS_MESSAGE,
+                    rules.PACKET_TYPE,
+                    header,
+                    outcome,
+                    section="9.1",
+                    requirements=(),
+                    description=f"a packet whose sealed part holds {plaintext} bytes before its tag, all zero: "
+                    "weight "
+                    f"{rules.packet_weight(plaintext + tag, tag)}, P = {rules.LONGEST_PACKET_WEIGHT_SESPAKE}",
+                    check=rules.CHECK_MALFORMED if outcome == DISCARD else None,
+                    repeated=Repeated(FILLER_BYTE, plaintext + tag),
+                )
+            )
 
     def host_line_cases(self) -> None:
         self.malformed(

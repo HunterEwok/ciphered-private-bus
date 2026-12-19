@@ -43,7 +43,7 @@ pub struct Vector {
     pub type_name: Option<String>,
     /// How it is read.
     pub read_as: ReadAs,
-    /// Its bytes.
+    /// Its bytes, the repeated bytes of `then_repeated` included.
     pub bytes: Vec<u8>,
     /// What the receiver does.
     pub outcome: Outcome,
@@ -104,10 +104,23 @@ fn vector(value: &Value) -> Result<Vector, String> {
         .filter_map(Value::as_text)
         .map(str::to_owned)
         .collect();
+    let mut bytes = hex(text_of(value, "bytes")?).map_err(|error| format!("{id}: {error}"))?;
+    if let Some(repeated) = value.get("then_repeated") {
+        let byte = hex(text_of(repeated, "byte")?).map_err(|error| format!("{id}: {error}"))?;
+        let count = repeated
+            .get("count")
+            .and_then(Value::as_number)
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or_else(|| format!("{id}: then_repeated without a count"))?;
+        let [byte] = byte.as_slice() else {
+            return Err(format!("{id}: then_repeated.byte is not one byte"));
+        };
+        bytes.resize(bytes.len().saturating_add(count), *byte);
+    }
     Ok(Vector {
         type_name: value.get("type").and_then(Value::as_text).map(str::to_owned),
         read_as,
-        bytes: hex(text_of(value, "bytes")?).map_err(|error| format!("{id}: {error}"))?,
+        bytes,
         outcome,
         section: text_of(value, "section").unwrap_or_default().to_owned(),
         requirements,

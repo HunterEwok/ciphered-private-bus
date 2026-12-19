@@ -175,6 +175,9 @@ class VectorFileTest(unittest.TestCase):
     def check_vector(self, vector: dict[str, object], suite: int, schema: object) -> None:
         context = codec.Context(suite, int(vector["receiver_minor_version"]))
         data = bytes.fromhex(str(vector["bytes"]))
+        repeated = vector.get("then_repeated")
+        if isinstance(repeated, dict):
+            data += bytes.fromhex(str(repeated["byte"])) * int(repeated["count"])
         if vector["outcome"] == make_vectors.ACCEPT:
             value = make_vectors.read(str(vector["read_as"]), vector["type"], data, context, schema)
             self.assertEqual(make_vectors.to_json(value), vector["value"])

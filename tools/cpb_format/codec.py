@@ -34,6 +34,8 @@ PACKET_KIND_TYPE = "PacketKind"
 OWNER_REQUEST_CONTENT = "OwnerRequestContent"
 # The bytes of a message header before `length`: major_version, minor_version and kind.
 HEADER_PREFIX_LENGTH = 3
+# Where `kind` stands in the header (Section 3.1).
+KIND_OFFSET = 2
 LENGTH_FIELD_WIDTH = 4
 HEADER_LENGTH = HEADER_PREFIX_LENGTH + LENGTH_FIELD_WIDTH
 # The specification version this implementation reads (format.md, Section 1).
@@ -204,11 +206,15 @@ class Reader:
         """`messages` of an OwnerRequestContent: whole messages of four kinds, each by its own header (11.3)."""
         cursor = Cursor(data)
         authorizations = 0
+        kinds = self.schema.enum_names(MESSAGE_KIND_TYPE)
         while cursor.remaining():
-            header = read_header(cursor.data[cursor.position : cursor.position + HEADER_LENGTH], self.schema)
-            inner = next((name for name in rules.REQUEST_MESSAGES if rules.MESSAGE_KINDS[name] == header["kind"]), None)
+            # A message of a kind 11.3 does not allow is malformed, whether the kind is known or not.
+            kind_byte = cursor.data[cursor.position + KIND_OFFSET : cursor.position + KIND_OFFSET + 1]
+            kind = kinds.get(kind_byte[0]) if kind_byte else None
+            inner = next((name for name in rules.REQUEST_MESSAGES if rules.MESSAGE_KINDS[name] == kind), None)
             if inner is None:
-                raise FormatError(rules.CHECK_MALFORMED, "11.3", f"messages holds a message of kind {header['kind']}")
+                raise FormatError(rules.CHECK_MALFORMED, "11.3", f"messages holds a message of kind {kind_byte.hex()}")
+            read_header(cursor.data[cursor.position : cursor.position + HEADER_LENGTH], self.schema)
             authorizations += inner == rules.REQUEST_AUTHORIZATION
             if authorizations > 1:
                 raise FormatError(rules.CHECK_MALFORMED, "11.3", "messages holds more than one authorization")

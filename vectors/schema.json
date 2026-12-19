@@ -60,6 +60,16 @@
           "minimum": 0
         },
         "bytes": {"$ref": "#/$defs/hex"},
+        "then_repeated": {
+          "description": "For bytes too many to write out: the receiver is given bytes, then count copies of byte.",
+          "type": "object",
+          "required": ["byte", "count"],
+          "additionalProperties": false,
+          "properties": {
+            "byte": {"type": "string", "pattern": "^[0-9a-f]{2}$"},
+            "count": {"type": "integer", "minimum": 1}
+          }
+        },
         "outcome": {"enum": ["accept", "discard"]},
         "value": {
           "description": "What the receiver reads: field names as in format.md; numbers as integers; enumerations by the name of their value, or as an integer where the field takes every value; byte strings and opaque lists as lowercase hexadecimal; lists of structures as arrays; a field that holds a whole message as the object of that message, or as hexadecimal where the field is a byte string (Section 2.2)."

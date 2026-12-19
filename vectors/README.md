@@ -53,6 +53,7 @@ Each section of a file of `crypto/` is a list of cases of one operation of the s
 | `key_encapsulation` | `Decap(encapsulation, private_key)`, or `Encap(public_key)` where `operation` is `Encap` | as `result` says; a valid `Decap` gives `shared_secret` |
 | `packets` | `AEAD-Open(record_key, nonce, header, ciphertext)` of Section 9.2 | as `result` says; a valid case gives `content`. `nonce` and `record_key` come from `key`, `iv` and `sequence_number` (in suite 0x0005 `record_key` is `TLSTREE(key, sequence_number)`) |
 | `owner_requests` | the recipient's side of Sections 11.3 and 11.4 | as `result` says; a valid case opens to `content`, and `host_response` opens with the key the request exports |
+| `short_code` | the exchange of the short bootstrapping code, Section 8.6: SPAKE2+ in suites 0x0001 to 0x0004, SESPAKE in suite 0x0005, with the host as device A and the new device as device B; absent in suite 0x0006 | `run` gives every value of one exchange by its name in RFC 9383 or RFC 8133, from the code, `pbkdf_salt` and `pbkdf_iterations` to `K_shared`, which is the third part of `ikm` of the `short_code` exchange in `packet_keys`; each case of `refused` changes the run, and the side it names refuses it |
 
 `result` is `valid` where the operation succeeds with the values the case gives, `invalid` where it
 fails, and `acceptable` where the format allows either. The private keys are in the form that

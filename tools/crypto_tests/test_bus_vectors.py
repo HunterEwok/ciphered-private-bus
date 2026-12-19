@@ -11,6 +11,7 @@ verified or opened as a receiver would.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import sys
@@ -20,10 +21,11 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cpb_crypto import hpke, suites
+from cpb_crypto import hpke, pake, suites
+from cpb_crypto.curves import PointError
 from cpb_format import codec
 from cpb_format.schema import load, parse_suite_name, suite_name
-from gostcrypto import gosthash, gosthmac
+from gostcrypto import gosthash, gosthmac, gostpbkdf
 
 VECTOR_DIRECTORY = Path(__file__).resolve().parents[2] / "vectors" / "crypto"
 VALID = "valid"
@@ -33,6 +35,14 @@ KDF_LABEL_PREFIX = b"CPB "
 OWNER_REQUEST_LABEL = b"CPB owner request"
 ENCAPSULATION_REFERENCE_LABEL = b"CPB encapsulation reference"
 DIRECTION_SEPARATOR = " to "
+# format.md, Section 8.6: the hash of SPAKE2+ in each suite, by its name in Python's hashlib.
+SPAKE2PLUS_HASH_NAMES = {
+    "P256-SHA256-HKDF-SHA256-HMAC-SHA256": "sha256",
+    "P384-SHA512-HKDF-SHA512-HMAC-SHA512": "sha512",
+}
+SPAKE2PLUS_EXCHANGES = {exchange.name: exchange for exchange in (pake.P256_SHA256, pake.P384_SHA512)}
+LENGTH_PREFIX_BYTES = 8
+GOST_MAC_NAME = "HMAC_GOSTR3411_2012_256"
 # The name of each hash in Python's hmac, which takes it from OpenSSL; GOST R 34.11-2012 is not there.
 OPENSSL_HASH_NAMES = {
     suites.SUITE_0X0001: "sha256",
@@ -281,6 +291,125 @@ class BusVectors(unittest.TestCase):
         self.assertEqual((prk.hex(), key.hex(), nonce.hex()), (response["prk"], response["key"], response["nonce"]))
         opened = suite.aead.open(key, nonce, raw(response["aad"]), fields["ciphertext"])
         self.assertEqual(opened.hex(), response["content"])
+
+
+class ShortCodeVectors(unittest.TestCase):
+    """The exchange of the short bootstrapping code: every hash, KDF, MAC and PBKDF2 value computed
+    again by Python's hashlib and hmac, or by gostcrypto, and each refused case refused."""
+
+    def test_short_code_runs(self) -> None:
+        for number, document in vector_files():
+            if "short_code" not in document:
+                self.assertEqual(number, suites.SUITE_0X0006)
+                continue
+            run = document["short_code"]["run"]
+            with self.subTest(suite=suite_name(number)):
+                self.assertEqual(run["result"], VALID)
+                third = {case["exchange"]: case["third_part"] for case in document["packet_keys"]}
+                self.assertEqual(third["short_code"], run["K_shared"])
+                if number == suites.SUITE_0X0005:
+                    self.check_sespake(run)
+                else:
+                    self.check_spake2plus(run)
+
+    def check_spake2plus(self, run: dict[str, Any]) -> None:
+        exchange = SPAKE2PLUS_EXCHANGES[run["exchange"]]
+        name = SPAKE2PLUS_HASH_NAMES[run["exchange"]]
+        prefix = b"".join(
+            len(part).to_bytes(LENGTH_PREFIX_BYTES, "little") + part for part in (run["code"].encode(), b"", b"")
+        )
+        output = hashlib.pbkdf2_hmac(
+            name, prefix, raw(run["pbkdf_salt"]), run["pbkdf_iterations"], exchange.registration_length
+        )
+        half = len(output) // 2
+        order = exchange.curve.order
+        w0 = int.from_bytes(output[:half], "big") % order
+        w1 = int.from_bytes(output[half:], "big") % order
+        self.assertEqual((exchange.scalar_bytes(w0).hex(), exchange.scalar_bytes(w1).hex()), (run["w0"], run["w1"]))
+        transcript = raw(run["TT"])
+        head = b"".join(
+            len(part).to_bytes(LENGTH_PREFIX_BYTES, "little") + part
+            for part in (raw(run["context"]), raw(run["host_key_ref"]), raw(run["new_device_key_ref"]))
+        )
+        self.assertTrue(transcript.startswith(head))
+        self.assertTrue(
+            transcript.endswith(len(raw(run["w0"])).to_bytes(LENGTH_PREFIX_BYTES, "little") + raw(run["w0"]))
+        )
+        main = hashlib.new(name, transcript).digest()
+        self.assertEqual(main.hex(), run["K_main"])
+        prk = hmac.new(bytes(len(main)), main, name).digest()
+        confirmation = b""
+        block = b""
+        for counter in (1, 2):
+            block = hmac.new(prk, block + b"ConfirmationKeys" + bytes([counter]), name).digest()
+            confirmation += block
+        self.assertEqual(confirmation.hex(), run["K_confirmP"] + run["K_confirmV"])
+        shared = hmac.new(prk, b"SharedKey" + b"\x01", name).digest()
+        self.assertEqual(shared.hex(), run["K_shared"])
+        self.assertEqual(hmac.new(raw(run["K_confirmV"]), raw(run["share_p"]), name).hexdigest(), run["confirm_v"])
+        self.assertEqual(hmac.new(raw(run["K_confirmP"]), raw(run["share_v"]), name).hexdigest(), run["confirm_p"])
+
+    def check_sespake(self, run: dict[str, Any]) -> None:
+        exchange = pake.SESPAKE_GC256A
+        salt = raw(run["pbkdf_salt"])
+        derived = gostpbkdf.new(bytearray(run["code"].encode()), salt=bytearray(salt), counter=run["pbkdf_iterations"])
+        point = exchange.curve.multiply(
+            int.from_bytes(bytes(derived.derive(pake.SESPAKE_F_LENGTH)), "little"), exchange.point_q1
+        )
+        self.assertEqual(exchange.encode(point).hex(), run["Q_PW"])
+        self.assertEqual(run["K_A"], run["K_B"])
+        shares = raw(run["u_1"]) + raw(run["u_2"])
+        tail = raw(run["ind"]) + salt + shares + raw(run["context"])
+        key = bytearray(raw(run["K_A"]))
+        mac_a = gosthmac.new(GOST_MAC_NAME, key, data=bytearray(b"\x01" + raw(run["host_key_ref"]) + tail)).digest()
+        mac_b = gosthmac.new(
+            GOST_MAC_NAME, key, data=bytearray(b"\x02" + raw(run["new_device_key_ref"]) + tail)
+        ).digest()
+        self.assertEqual((bytes(mac_a).hex(), bytes(mac_b).hex()), (run["MAC_A"], run["MAC_B"]))
+
+    def test_refused_cases(self) -> None:
+        for number, document in vector_files():
+            if "short_code" not in document:
+                continue
+            run = document["short_code"]["run"]
+            for case in document["short_code"]["refused"]:
+                with self.subTest(suite=suite_name(number), case=case["description"]):
+                    self.assertTrue(self.refused(number, run, case["case"]))
+
+    def refused(self, number: int, run: dict[str, Any], case: dict[str, str]) -> bool:
+        """Whether the side the case names refuses it, by the implementation of tools/cpb_crypto."""
+        if number == suites.SUITE_0X0005:
+            exchange = pake.SESPAKE_GC256A
+            if "MAC_A" in case:
+                return case["MAC_A"] != run["MAC_A"]
+            try:
+                point = exchange.decode(raw(case["u_1"]))
+            except pake.PakeError:
+                return True
+            return (
+                exchange.curve.multiply(
+                    exchange.curve.cofactor, exchange.curve.add(point, exchange.decode(raw(run["Q_PW"])))
+                )
+                is None
+            )
+        spake = SPAKE2PLUS_EXCHANGES[run["exchange"]]
+        if "confirm_v" in case:
+            w0, w1 = spake.registration(
+                case["code_typed_on_host"].encode(), raw(run["pbkdf_salt"]), run["pbkdf_iterations"]
+            )
+            x = int.from_bytes(raw(run["x"]), "big")
+            values = spake.prover_values(w0, w1, x, raw(case["share_v"]))
+            identities = (raw(run["context"]), raw(run["host_key_ref"]), raw(run["new_device_key_ref"]))
+            keys = spake.key_schedule(
+                spake.transcript(*identities, (raw(case["share_p"]), raw(case["share_v"])), values, w0)
+            )
+            return spake.confirmation(keys.confirm_v, raw(case["share_p"])).hex() != case["confirm_v"]
+        share = case.get("share_p") or case["share_v"]
+        try:
+            spake.decode_share(raw(share))
+        except (pake.PakeError, PointError):
+            return True
+        return False
 
 
 if __name__ == "__main__":

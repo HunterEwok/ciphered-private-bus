@@ -10,6 +10,37 @@
   ],
   "additionalProperties": false,
   "properties": {
+    "short_code": {
+      "description": "The exchange of the short bootstrapping code of docs/spec/format.md, Section 8.6, in a suite that has one: run is one whole exchange between the host (device A) and the new device (device B), with every value of SPAKE2+ (RFC 9383) or SESPAKE (RFC 8133) by its name in that text; its K_shared is the third part of ikm of the short_code exchange in packet_keys. Each case of refused is a change to the run that the side named refuses.",
+      "type": "object",
+      "required": ["section", "run", "refused"],
+      "additionalProperties": false,
+      "properties": {
+        "section": {"$ref": "#/$defs/section"},
+        "run": {
+          "type": "object",
+          "required": [
+            "code", "code_typed_on_host", "pbkdf_salt", "pbkdf_iterations", "context", "host_key_ref",
+            "new_device_key_ref", "exchange", "K_shared", "result"
+          ],
+          "additionalProperties": {"oneOf": [{"type": "string"}, {"type": "integer"}]}
+        },
+        "refused": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["description", "refused_by", "case", "result"],
+            "additionalProperties": false,
+            "properties": {
+              "description": {"type": "string"},
+              "refused_by": {"enum": ["host", "new device"]},
+              "case": {"type": "object", "additionalProperties": {"type": "string"}},
+              "result": {"const": "invalid"}
+            }
+          }
+        }
+      }
+    },
     "$schema": {"const": "../crypto-schema.json"},
     "specification_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
     "cipher_suite": {"type": "string", "pattern": "^0x[0-9A-F]{4}$"},

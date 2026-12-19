@@ -82,7 +82,8 @@ in the places where the [message format](../docs/spec/format.md) uses them: `Exp
 key schedule of each key exchange in both directions (Sections 10.1 and 10.2), every `RefHash` label
 (Section 10.4), the binder (Section 10.3), signatures over `SignatureContent` (Section 3.4),
 `Encap` and `Decap` to the session key pairs (Section 4.9), packets sealed at chosen sequence numbers
-(Section 9.2), and the owner request with its host response (Sections 11.3 and 11.4). Every input
+(Section 9.2), the owner request with its host response (Sections 11.3 and 11.4), and the exchange
+of the short bootstrapping code with the cases each side refuses (Section 8.6). Every input
 comes from SHAKE256 of a label, so the files are the same on every run, and
 `tools/make_crypto_vectors.py --check` fails if a file differs from what the generator writes.
 

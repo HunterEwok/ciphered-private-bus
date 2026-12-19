@@ -22,12 +22,13 @@ the bytes of a signature made by another implementation are not compared with th
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import sys
 from typing import Any
 
-from cpb_crypto import kem, suites
+from cpb_crypto import curves, kem, pake, suites
 from cpb_crypto.curves import P256_ORDER
 from cpb_crypto.suites import CipherSuite
 from cpb_format import codec
@@ -143,7 +144,7 @@ class SuiteVectors:
             "key_encapsulation": self.key_encapsulation(),
             "packets": self.packets(),
             "owner_requests": self.owner_requests(),
-        }
+        } | ({"short_code": self.short_code()} if self.suite.number in SHORT_CODE_SUITES else {})
 
     def key_forms(self) -> dict[str, Any]:
         """The keys of the vectors: public keys as the format writes them, private keys in the form
@@ -209,9 +210,7 @@ class SuiteVectors:
             ("bootstrapping", material(self.label("code secret"), CODE_SECRET_LENGTH)),
         ]
         if self.suite.number in SHORT_CODE_SUITES:
-            exchanges.append(
-                ("short_code", material(self.label("K_shared"), SHORT_CODE_SHARED_LENGTH[self.suite.number]))
-            )
+            exchanges.append(("short_code", bytes.fromhex(self.short_code_run()["K_shared"])))
         return exchanges
 
     def exchange_encapsulations(self, exchange: str) -> dict[str, tuple[bytes, bytes]]:
@@ -275,6 +274,188 @@ class SuiteVectors:
             cases.append(self.direction_keys(exchange, third, encapsulations, "A", "B"))
             cases.append(self.direction_keys(exchange, third, encapsulations, "B", "A"))
         return cases
+
+    def short_code_context(self) -> bytes:
+        """The encoded ShortCodeContext of format.md, Section 8.6."""
+        value = {"label": SHORT_CODE_CONTEXT_LABEL, "cipher_suite": self.suite.number, "group": self.group}
+        return self.write("ShortCodeContext", value)
+
+    def scalar(self, label: str, order: int) -> int:
+        return int.from_bytes(material(self.label(label), self.lengths["Nh"] * 2), "big") % (order - 1) + 1
+
+    def short_code(self) -> dict[str, Any]:
+        """The exchange of the short bootstrapping code (Section 8.6), with the host as device A and
+        the new device as device B, and the cases each side refuses."""
+        run = self.short_code_run()
+        if self.suite.number == SESPAKE_SUITE:
+            return {"section": "8.6", "run": run, "refused": self.sespake_refusals(run)}
+        return {"section": "8.6", "run": run, "refused": self.spake2plus_refusals(run)}
+
+    @functools.cache  # noqa: B019 - one object for each suite lives as long as the run
+    def short_code_run(self) -> dict[str, Any]:
+        if self.suite.number == SESPAKE_SUITE:
+            return self.sespake_run(SESPAKE_CODE)
+        return self.spake2plus_run(SHORT_CODE, SHORT_CODE)
+
+    def short_code_common(self, code: bytes) -> dict[str, Any]:
+        salt_length = self.schema.suite_length(self.suite.number, "Ncs") or 0
+        return {
+            "code": code.decode(),
+            "pbkdf_salt": material(self.label("short code salt"), salt_length).hex(),
+            "context": self.short_code_context().hex(),
+            "host_key_ref": self.devices[HOST]["key_ref"].hex(),
+            "new_device_key_ref": self.devices[NEW_DEVICE]["key_ref"].hex(),
+        }
+
+    def spake2plus_run(self, code_of_device: bytes, code_of_host: bytes) -> dict[str, Any]:
+        """SPAKE2+ ([RFC9383]) as Section 8.6 uses it: the new device registers its code, the host
+        is the Prover with the code a person typed, the new device the Verifier with its record."""
+        exchange = SPAKE2PLUS_OF_SUITE[self.suite.number]
+        common = self.short_code_common(code_of_device)
+        salt = bytes.fromhex(common["pbkdf_salt"])
+        iterations = self.schema.numbers["min_pbkdf_iterations"]
+        w0, w1 = exchange.registration(code_of_device, salt, iterations)
+        record = exchange.verifier_record(w1)
+        host_w0, host_w1 = exchange.registration(code_of_host, salt, iterations)
+        x = self.scalar("SPAKE2+ x", exchange.curve.order)
+        y = self.scalar("SPAKE2+ y", exchange.curve.order)
+        share_p = exchange.share_p(host_w0, x)
+        share_v = exchange.share_v(w0, y)
+        verifier = exchange.verifier_values(w0, record, y, share_p)
+        prover = exchange.prover_values(host_w0, host_w1, x, share_v)
+        identities = (self.short_code_context(), self.devices[HOST]["key_ref"], self.devices[NEW_DEVICE]["key_ref"])
+        verifier_keys = exchange.key_schedule(exchange.transcript(*identities, (share_p, share_v), verifier, w0))
+        prover_transcript = exchange.transcript(*identities, (share_p, share_v), prover, host_w0)
+        prover_keys = exchange.key_schedule(prover_transcript)
+        return common | {
+            "exchange": exchange.name,
+            "code_typed_on_host": code_of_host.decode(),
+            "pbkdf_iterations": iterations,
+            "w0": exchange.scalar_bytes(w0).hex(),
+            "w1": exchange.scalar_bytes(w1).hex(),
+            "L": record.hex(),
+            "x": exchange.scalar_bytes(x).hex(),
+            "y": exchange.scalar_bytes(y).hex(),
+            "share_p": share_p.hex(),
+            "share_v": share_v.hex(),
+            "Z": prover[0].hex(),
+            "V": prover[1].hex(),
+            "TT": prover_transcript.hex(),
+            "K_main": prover_keys.main.hex(),
+            "K_confirmP": prover_keys.confirm_p.hex(),
+            "K_confirmV": prover_keys.confirm_v.hex(),
+            "confirm_v": exchange.confirmation(verifier_keys.confirm_v, share_p).hex(),
+            "confirm_p": exchange.confirmation(prover_keys.confirm_p, share_v).hex(),
+            "K_shared": prover_keys.shared.hex(),
+            "result": VALID if verifier_keys == prover_keys else INVALID,
+        }
+
+    def spake2plus_refusals(self, run: dict[str, Any]) -> list[dict[str, Any]]:
+        wrong = self.spake2plus_run(SHORT_CODE, OTHER_SHORT_CODE)
+        if wrong["result"] != INVALID:
+            raise AssertionError("SPAKE2+: another code gave the same keys")
+        return [
+            {
+                "description": "the host was given another code: the confirmV of the new device does not verify",
+                "refused_by": "host",
+                "case": {key: wrong[key] for key in ("code", "code_typed_on_host", "share_p", "share_v", "confirm_v")},
+                "result": INVALID,
+            },
+            {
+                "description": "shareP is not a point of the curve: the new device refuses it",
+                "refused_by": "new device",
+                "case": {"share_p": flip(bytes.fromhex(run["share_p"]), -1).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "shareV is not a point of the curve: the host refuses it",
+                "refused_by": "host",
+                "case": {"share_v": flip(bytes.fromhex(run["share_v"]), -1).hex()},
+                "result": INVALID,
+            },
+        ]
+
+    def sespake_run(self, code_of_host: bytes) -> dict[str, Any]:
+        """SESPAKE ([RFC8133]) as Section 8.6 uses it in suite 0x0005: the host is subject A with
+        the code a person typed, the new device subject B with Q_PW of its own code."""
+        exchange = pake.SESPAKE_GC256A
+        common = self.short_code_common(SESPAKE_CODE)
+        salt = bytes.fromhex(common["pbkdf_salt"])
+        password_point = exchange.password_point(SESPAKE_CODE, salt)
+        host_point = exchange.password_point(code_of_host, salt)
+        alpha = self.scalar("SESPAKE alpha", exchange.curve.order)
+        beta = self.scalar("SESPAKE beta", exchange.curve.order)
+        share_a = exchange.share_a(host_point, alpha)
+        share_b = exchange.share_b(password_point, beta)
+        key_b, _ = exchange.key_of_b(password_point, share_a, beta)
+        key_a, _ = exchange.key_of_a(host_point, share_b, alpha)
+        host, new_device = self.devices[HOST]["key_ref"], self.devices[NEW_DEVICE]["key_ref"]
+        context = self.short_code_context()
+        shares = (share_a, share_b)
+        return common | {
+            "exchange": "SESPAKE id-tc26-gost-3410-2012-256-paramSetA",
+            "code_typed_on_host": code_of_host.decode(),
+            "pbkdf_iterations": pake.SESPAKE_ITERATIONS,
+            "ind": SESPAKE_INDEX.hex(),
+            "Q_PW": exchange.encode(password_point).hex(),
+            "alpha": alpha.to_bytes(exchange.curve.element_length, "little").hex(),
+            "beta": beta.to_bytes(exchange.curve.element_length, "little").hex(),
+            "u_1": share_a.hex(),
+            "u_2": share_b.hex(),
+            "K_A": key_a.hex(),
+            "K_B": key_b.hex(),
+            "MAC_A": exchange.mac_a(key_a, host, SESPAKE_INDEX, salt, shares, context).hex(),
+            "MAC_B": exchange.mac_b(key_b, new_device, SESPAKE_INDEX, salt, shares, context).hex(),
+            "K_shared": key_a.hex(),
+            "result": VALID if key_a == key_b else INVALID,
+        }
+
+    def sespake_refusals(self, run: dict[str, Any]) -> list[dict[str, Any]]:
+        exchange = pake.SESPAKE_GC256A
+        wrong = self.sespake_run(OTHER_SESPAKE_CODE)
+        if wrong["result"] != INVALID:
+            raise AssertionError("SESPAKE: another code gave the same key")
+        salt = bytes.fromhex(run["pbkdf_salt"])
+        password_point = exchange.password_point(SESPAKE_CODE, salt)
+        small = self.small_order_point(exchange.curve)
+        share_a = exchange.encode(exchange.curve.add(small, exchange.curve.negate(password_point)))
+        beta = int.from_bytes(bytes.fromhex(run["beta"]), "little")
+        key_b, small_case = exchange.key_of_b(password_point, share_a, beta)
+        if not small_case:
+            raise AssertionError("SESPAKE: the small-order case was not reached")
+        return [
+            {
+                "description": "the host was given another code: MAC_A does not verify at the new device",
+                "refused_by": "new device",
+                "case": {key: wrong[key] for key in ("code", "code_typed_on_host", "u_1", "u_2", "MAC_A")},
+                "result": INVALID,
+            },
+            {
+                "description": "u_1 is not a point of the curve: the new device refuses it (Step 10)",
+                "refused_by": "new device",
+                "case": {"u_1": flip(bytes.fromhex(run["u_1"]), 0).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "u_1 + Q_PW has small order: the new device takes z_B = 1 and refuses at Step 24",
+                "refused_by": "new device",
+                "case": {"u_1": share_a.hex(), "K_B": key_b.hex()},
+                "result": INVALID,
+            },
+        ]
+
+    @staticmethod
+    def small_order_point(curve: Any) -> Any:
+        """A point whose order divides the cofactor: q times a point of the curve."""
+        for candidate in range(1, curve.p):
+            right = (candidate * candidate * candidate + curve.a * candidate + curve.b) % curve.p
+            root = pow(right, (curve.p + 1) // curves.SQUARE_ROOT_MODULUS, curve.p)
+            if root * root % curve.p != right:
+                continue
+            point = curve.multiply(curve.order, (candidate, root))
+            if point is not None:
+                return point
+        raise AssertionError("no point of small order")
 
     def binders(self) -> list[dict[str, Any]]:
         code_secret = material(self.label("code secret"), CODE_SECRET_LENGTH)
@@ -646,15 +827,24 @@ KEY_FORMS = {
     suites.SUITE_0X0005: "GC256A scalar, 32 bytes little-endian, as RFC 9367, Appendix A, prints private keys",
     suites.SUITE_0X0006: "curveSM2 scalar, 32 bytes big-endian (GB/T 32918.1)",
 }
-# The length of K_shared, the third part of ikm of the short code exchange: Npc (format.md, Section 4.2).
-SHORT_CODE_SHARED_LENGTH = {
-    suites.SUITE_0X0001: 32,
-    suites.SUITE_0X0002: 32,
-    suites.SUITE_0X0003: 32,
-    suites.SUITE_0X0004: 64,
-    suites.SUITE_0X0005: 32,
-}
 MLKEM_COEFFICIENT_ABOVE_Q = b"\xff\x0f"
+# format.md, Section 8.6: the exchange of the short bootstrapping code in each suite that has one.
+SPAKE2PLUS_OF_SUITE = {
+    suites.SUITE_0X0001: pake.P256_SHA256,
+    suites.SUITE_0X0002: pake.P256_SHA256,
+    suites.SUITE_0X0003: pake.P256_SHA256,
+    suites.SUITE_0X0004: pake.P384_SHA512,
+}
+SESPAKE_SUITE = suites.SUITE_0X0005
+SHORT_CODE_CONTEXT_LABEL = b"CPB short code"
+# A valid code of eight digits, and of eleven in suite 0x0005, and another the host may type.
+SHORT_CODE = b"20202021"
+OTHER_SHORT_CODE = b"20202022"
+SESPAKE_CODE = b"20202021202"
+OTHER_SESPAKE_CODE = b"20202021203"
+SESPAKE_INDEX = b"\x01"
+HOST = "A"
+NEW_DEVICE = "B"
 
 
 def file_text(suite: CipherSuite, schema: Schema) -> str:

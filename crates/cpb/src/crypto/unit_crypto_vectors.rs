@@ -6,7 +6,7 @@
 //! signatures, key encapsulation, packets and the owner exchange, through the provider and
 //! [`super::schedule`]. The short code is a later part of the core and is not read here.
 
-#![cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003"))]
+#![cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 
 use serde_json::Value;
 
@@ -402,6 +402,15 @@ fn crypto_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
         include_str!("../../testdata/vectors-3109c2f/crypto/0x0003.json"),
+    );
+}
+
+#[cfg(feature = "suite-0x0004")]
+#[test]
+fn crypto_vectors_of_suite_0x0004() {
+    check_suite(
+        CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
+        include_str!("../../testdata/vectors-3109c2f/crypto/0x0004.json"),
     );
 }
 

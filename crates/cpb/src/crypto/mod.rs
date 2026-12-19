@@ -19,13 +19,17 @@
 
 pub mod drbg;
 pub mod hpke;
-#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
+#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 mod mldsa;
 #[cfg(feature = "suite-0x0002")]
 mod mldsa44_slhdsa192s_xwing;
 #[cfg(feature = "suite-0x0003")]
 mod mldsa65_mldsa87_xwing;
-#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
+#[cfg(feature = "suite-0x0004")]
+mod mldsa87_mlkem1024;
+#[cfg(feature = "suite-0x0004")]
+mod mlkem1024;
+#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 mod one_shot_random;
 #[cfg(feature = "suite-0x0001")]
 mod p256_chacha20poly1305;
@@ -33,6 +37,8 @@ pub mod schedule;
 mod secrets;
 #[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003"))]
 mod sha256_chacha20poly1305;
+#[cfg(feature = "suite-0x0004")]
+mod sha384_aes256gcm;
 #[cfg(feature = "suite-0x0002")]
 mod slhdsa;
 #[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
@@ -48,6 +54,8 @@ mod unit_sources;
 mod unit_sources_0x0002;
 #[cfg(test)]
 mod unit_sources_0x0003;
+#[cfg(test)]
+mod unit_sources_0x0004;
 #[cfg(test)]
 mod unit_support;
 
@@ -147,7 +155,7 @@ impl PrivateLengths {
 pub const MAX_SIGNED_PARTS: usize = 8;
 
 /// Copies `bytes` into `out` of the same length, and refuses any other length.
-#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
+#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
     if out.len() != bytes.len() {
         return Err(CryptoError::Length);
@@ -157,7 +165,7 @@ fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
 }
 
 /// Refuses a signed message in more than [`MAX_SIGNED_PARTS`] parts, in every suite alike.
-#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003"))]
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 const fn check_signed_parts(message: &[&[u8]]) -> Result<(), CryptoError> {
     if message.len() > MAX_SIGNED_PARTS { Err(CryptoError::Length) } else { Ok(()) }
 }
@@ -324,6 +332,8 @@ pub fn suite_crypto(suite: CipherSuite) -> Option<&'static dyn SuiteCrypto> {
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256 => Some(&mldsa44_slhdsa192s_xwing::SUITE),
         #[cfg(feature = "suite-0x0003")]
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256 => Some(&mldsa65_mldsa87_xwing::SUITE),
+        #[cfg(feature = "suite-0x0004")]
+        CipherSuite::MlDsa87MlKem1024Aes256GcmSha384 => Some(&mldsa87_mlkem1024::SUITE),
         _ => None,
     }
 }

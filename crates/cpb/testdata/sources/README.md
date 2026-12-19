@@ -23,6 +23,11 @@ names the copyright and license of each source.
 | `mldsa_44_sign_seed_test.json` | the same as the files of Wycheproof above (file SHA-256 `cc12df1c6c7dd5591195151ed2ae98708bf5de2df24bb06dc00b031f7c60b8cd`) | the whole file, the letter omega in its comments written as the JSON escape `\u03c9` |
 | `mldsa_44_verify_test.json` | the same (file SHA-256 `f70759c95146ff3057ae9708438f6e8d25ba822e3af11d2e87bb20d9a9c39d0e`) | the same |
 | `mlkem_768_encaps_test.json` | the same | the whole file |
+| `mlkem_1024_test.json` | the same as the files of Wycheproof above (file SHA-256 `17c5b764d78c05522f1980fcb41d82add573f11de5d13004ae0b83bf46d9c43a`) | the whole file, the three characters of a power of two in a comment (superscript minus, one and six) written as JSON escapes |
+| `mlkem_1024_encaps_test.json` | the same | the whole file |
+| `aes_gcm_test.json` | the same | the whole file |
+| `hkdf_sha384_test.json` | the same | the whole file |
+| `hmac_sha384_test.json` | the same | the whole file |
 | `acvp-ml-dsa-65-keygen.json` | the file internalProjection.json of the folder gen-val/json-files/ML-DSA-keyGen-FIPS204 of the [ACVP server of NIST](https://github.com/usnistgov/ACVP-Server), commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc` (file SHA-256 `d4f2771fcb883f8cb77503b6e10416b0e2d4f7c20f5cd4998fa387a3b8ac9c8c`) | the test groups with `parameterSet` ML-DSA-65 |
 | `acvp-ml-dsa-65-siggen-pure.json` | the file internalProjection.json of the folder gen-val/json-files/ML-DSA-sigGen-FIPS204 of the [ACVP server of NIST](https://github.com/usnistgov/ACVP-Server), commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc` (file SHA-256 `ba88872cab864233a00a440bd8702fc6592ab28c46f556d608c82e36a6b0d3b6`) | the test groups with `parameterSet` ML-DSA-65, `signatureInterface` external, `preHash` pure and `externalMu` false |
 | `acvp-ml-dsa-65-sigver-pure.json` | the file internalProjection.json of the folder gen-val/json-files/ML-DSA-sigVer-FIPS204 of the [ACVP server of NIST](https://github.com/usnistgov/ACVP-Server), commit `c719d09ba78c58c8a2083f0967c23fafb2e088bc` (file SHA-256 `4854f7925098fab1a5d934ad9d18c7173588257fded326749977630d5fe9173a`) | the same selection |
@@ -41,4 +46,6 @@ The ACVP files hold the vectors of every parameter set; only the test groups nam
 in their order, each whole, written on 19 December 2026 as a JSON array with an indent of one space
 and a final newline. That selection and that layout are the only changes to the work of NIST, which
 is the source of these vectors. The vectors of X-Wing are those of Appendix C of
-draft-connolly-cfrg-xwing-kem-11, in `../vectors-3109c2f/sources/xwing.json`.
+draft-connolly-cfrg-xwing-kem-11, in `../vectors-3109c2f/sources/xwing.json`, and those of HPKE with
+ML-KEM-1024 are those of Appendix A.3 of draft-ietf-hpke-pq-05, in
+`../vectors-3109c2f/sources/hpke_pq.json`.

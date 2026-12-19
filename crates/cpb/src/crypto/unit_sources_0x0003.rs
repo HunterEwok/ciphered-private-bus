@@ -10,18 +10,16 @@
 
 use ml_dsa::{MlDsa65, MlDsa87};
 
-use super::unit_mldsa::{self, MlDsaVectors, acvp_tests};
+use super::unit_mldsa::{self, MLDSA_87, MlDsaVectors, acvp_tests};
 use super::unit_support::hex_value as hex;
 use super::{CryptoError, Signer, SuiteCrypto, mldsa, suite_crypto};
 use crate::codec::CipherSuite;
 
 const SUITE: CipherSuite = CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256;
 
-/// Bytes of a public key and of a signature (FIPS 204, Section 4, Table 2).
+/// Bytes of a public key and of a signature of ML-DSA-65 (FIPS 204, Section 4, Table 2).
 const MLDSA_65_PUBLIC_KEY: usize = 1952;
 const MLDSA_65_SIGNATURE: usize = 3309;
-const MLDSA_87_PUBLIC_KEY: usize = 2592;
-const MLDSA_87_SIGNATURE: usize = 4627;
 
 const MLDSA_65: MlDsaVectors = MlDsaVectors {
     name: "ML-DSA-65",
@@ -32,17 +30,6 @@ const MLDSA_65: MlDsaVectors = MlDsaVectors {
     acvp_verification: include_str!("../../testdata/sources/acvp-ml-dsa-65-sigver-pure.json"),
     wycheproof_signatures: include_str!("../../testdata/sources/mldsa_65_sign_seed_test.json"),
     wycheproof_verification: include_str!("../../testdata/sources/mldsa_65_verify_test.json"),
-};
-
-const MLDSA_87: MlDsaVectors = MlDsaVectors {
-    name: "ML-DSA-87",
-    public_key: MLDSA_87_PUBLIC_KEY,
-    signature: MLDSA_87_SIGNATURE,
-    acvp_key_generation: include_str!("../../testdata/sources/acvp-ml-dsa-87-keygen.json"),
-    acvp_signatures: include_str!("../../testdata/sources/acvp-ml-dsa-87-siggen-pure.json"),
-    acvp_verification: include_str!("../../testdata/sources/acvp-ml-dsa-87-sigver-pure.json"),
-    wycheproof_signatures: include_str!("../../testdata/sources/mldsa_87_sign_seed_test.json"),
-    wycheproof_verification: include_str!("../../testdata/sources/mldsa_87_verify_test.json"),
 };
 
 fn crypto() -> &'static dyn SuiteCrypto {
@@ -64,15 +51,12 @@ fn mldsa_65_of_wycheproof() {
 
 #[test]
 fn mldsa_87_of_acvp() {
-    unit_mldsa::key_generation_of_acvp::<MlDsa87>(&MLDSA_87);
-    unit_mldsa::signatures_of_acvp::<MlDsa87>(&MLDSA_87);
-    unit_mldsa::verification_of_acvp::<MlDsa87>(&MLDSA_87);
+    unit_mldsa::acvp_of::<MlDsa87>(&MLDSA_87);
 }
 
 #[test]
 fn mldsa_87_of_wycheproof() {
-    unit_mldsa::signatures_of_wycheproof::<MlDsa87>(&MLDSA_87);
-    unit_mldsa::verification_of_wycheproof::<MlDsa87>(&MLDSA_87);
+    unit_mldsa::wycheproof_of::<MlDsa87>(&MLDSA_87);
 }
 
 /// The device key of the suite is ML-DSA-65 and the owner key ML-DSA-87; each signature is

@@ -21,7 +21,7 @@ workspace = true
 
 [features]
 # A general-purpose implementation supports the suites 0x0001 to 0x0004 (format 4.11).
-default = ["suite-0x0001", "suite-0x0002", "suite-0x0003"]
+default = ["suite-0x0001", "suite-0x0002", "suite-0x0003", "suite-0x0004"]
 # Each cipher suite of the format (format 4) is built only with its feature.
 suite-0x0001 = ["dep:p256", "dep:ecdsa", "dep:chacha20poly1305"]
 suite-0x0002 = [
@@ -43,6 +43,7 @@ suite-0x0003 = [
     "dep:rand_core",
     "dep:chacha20poly1305",
 ]
+suite-0x0004 = ["dep:ml-dsa", "dep:ml-kem", "dep:shake", "dep:rand_core", "dep:aes-gcm"]
 
 [dependencies]
 # Every version is pinned; one crate and one version for each primitive.
@@ -54,6 +55,7 @@ zeroize = { version = "=1.9.2", default-features = false }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"], optional = true }
 ecdsa = { version = "=0.17.1", default-features = false, features = ["algorithm"], optional = true }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, optional = true }
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "zeroize"], optional = true }
 ml-dsa = { version = "=0.1.3", default-features = false, features = ["zeroize", "rand_core"], optional = true }
 slh-dsa = { version = "=0.2.0", default-features = false, features = ["zeroize"], optional = true }
 ml-kem = { version = "=0.3.8", default-features = false, features = ["zeroize", "hazmat"], optional = true }

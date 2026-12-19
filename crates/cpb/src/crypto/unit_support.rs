@@ -4,7 +4,7 @@
 //! Helpers of the unit tests of the cryptography.
 
 #![cfg_attr(
-    not(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003")),
+    not(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004")),
     allow(dead_code, reason = "only the vectors of a cipher suite read JSON")
 )]
 

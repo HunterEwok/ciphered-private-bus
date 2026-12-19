@@ -5,7 +5,7 @@
 //! set: each suite with ML-DSA calls them with the files of its parameter sets
 //! (`crates/cpb/testdata/sources/`).
 
-#![cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
+#![cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 
 use ml_dsa::{ExpandedSigningKey, ExpandedSigningKeyBytes, MlDsaParams};
 use serde_json::Value;
@@ -28,6 +28,40 @@ pub(super) struct MlDsaVectors {
     pub(super) acvp_verification: &'static str,
     pub(super) wycheproof_signatures: &'static str,
     pub(super) wycheproof_verification: &'static str,
+}
+
+/// Bytes of a public key and of a signature of ML-DSA-87 (FIPS 204, Section 4, Table 2).
+#[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
+const MLDSA_87_PUBLIC_KEY: usize = 2592;
+#[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
+const MLDSA_87_SIGNATURE: usize = 4627;
+
+/// ML-DSA-87: the owner signature of suite 0x0003 and both signatures of suite 0x0004.
+#[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
+pub(super) const MLDSA_87: MlDsaVectors = MlDsaVectors {
+    name: "ML-DSA-87",
+    public_key: MLDSA_87_PUBLIC_KEY,
+    signature: MLDSA_87_SIGNATURE,
+    acvp_key_generation: include_str!("../../testdata/sources/acvp-ml-dsa-87-keygen.json"),
+    acvp_signatures: include_str!("../../testdata/sources/acvp-ml-dsa-87-siggen-pure.json"),
+    acvp_verification: include_str!("../../testdata/sources/acvp-ml-dsa-87-sigver-pure.json"),
+    wycheproof_signatures: include_str!("../../testdata/sources/mldsa_87_sign_seed_test.json"),
+    wycheproof_verification: include_str!("../../testdata/sources/mldsa_87_verify_test.json"),
+};
+
+/// The three checks of ACVP.
+#[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
+pub(super) fn acvp_of<P: MlDsaParams>(vectors: &MlDsaVectors) {
+    key_generation_of_acvp::<P>(vectors);
+    signatures_of_acvp::<P>(vectors);
+    verification_of_acvp::<P>(vectors);
+}
+
+/// The two checks of Wycheproof.
+#[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
+pub(super) fn wycheproof_of<P: MlDsaParams>(vectors: &MlDsaVectors) {
+    signatures_of_wycheproof::<P>(vectors);
+    verification_of_wycheproof::<P>(vectors);
 }
 
 /// Every test of the groups of an ACVP file, with its group.

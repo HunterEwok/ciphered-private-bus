@@ -1132,3 +1132,31 @@ fn a_packet_longer_than_the_longest_of_suite_0x0005_is_malformed() {
         assert_eq!(Packet::decode(&bytes, suite).unwrap().sealed.len(), longer.len());
     }
 }
+
+#[test]
+fn an_update_written_with_the_receivers_line_as_a_value_is_the_one_written_from_a_list() {
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    let from_list = |update: GroupStateUpdatePacketContent<'static>| {
+        let mut sink = VecSink::default();
+        PacketContent::GroupStateUpdate(update).encode(suite, &mut sink).map(|()| sink.0)
+    };
+    let from_value = |update: GroupStateUpdatePacketContent<'static>, own: Option<&NamedLine<'_>>| {
+        let mut sink = VecSink::default();
+        update.encode_with_own_line(own, suite, &mut sink).map(|()| sink.0)
+    };
+    let named = samples.group_state_update();
+    let own = samples.receivers_line();
+    let without_list = GroupStateUpdatePacketContent { own_line: List::empty(suite), ..named };
+    assert_eq!(from_value(without_list, Some(&own)).unwrap(), from_list(named).unwrap());
+    // Without the receiver's line, the proof of its absence.
+    let absent = GroupStateUpdatePacketContent { own_absence: samples.two_neighbors(0), ..without_list };
+    assert_eq!(from_value(absent, None).unwrap(), from_list(absent).unwrap());
+    // A list beside the value, the value beside a proof of absence, and the host's key in the
+    // receiver's line have no encoding.
+    assert!(from_value(named, Some(&own)).is_err());
+    assert!(from_value(absent, Some(&own)).is_err());
+    let mut with_host_key = own;
+    with_host_key.line.line.member_key = named.host_line.line.member_key;
+    assert!(from_value(without_list, Some(&with_host_key)).is_err());
+}

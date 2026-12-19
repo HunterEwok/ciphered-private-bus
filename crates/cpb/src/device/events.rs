@@ -16,6 +16,8 @@ pub const EVENT_KIND_STOPPED: u32 = 11;
 pub const EVENT_KIND_PEER_SESSION_STARTED: u32 = 4;
 /// `CPB_EVENT_READY`.
 pub const EVENT_KIND_READY: u32 = 1;
+/// `CPB_EVENT_GROUP_STATE_ACCEPTED`.
+pub const EVENT_KIND_GROUP_STATE_ACCEPTED: u32 = 2;
 /// `CPB_EVENT_PEER_DISPLAY_NAME`.
 pub const EVENT_KIND_PEER_DISPLAY_NAME: u32 = 5;
 /// `CPB_EVENT_SUSPENSION_CHANGED`.
@@ -70,6 +72,16 @@ pub enum Event {
     /// `CPB_EVENT_READY`: the core took a group state certificate in this session (format 6.7,
     /// 9.6).
     Ready,
+    /// `CPB_EVENT_GROUP_STATE_ACCEPTED`: the core took a later group state (format 7.4, 9.7). The
+    /// display names come from the records the core holds (`Core::held_names`).
+    GroupStateAccepted {
+        /// The epoch.
+        epoch: u16,
+        /// The group state number.
+        group_state_number: u32,
+        /// What the core is in it.
+        role: super::names::Role,
+    },
     /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its line packet and
     /// matches the hash in its line (format 9.13).
     PeerDisplayName {
@@ -152,6 +164,7 @@ impl Event {
             Self::SessionStarted => EVENT_KIND_SESSION_STARTED,
             Self::PeerSessionStarted { .. } => EVENT_KIND_PEER_SESSION_STARTED,
             Self::Ready => EVENT_KIND_READY,
+            Self::GroupStateAccepted { .. } => EVENT_KIND_GROUP_STATE_ACCEPTED,
             Self::PeerDisplayName { .. } => EVENT_KIND_PEER_DISPLAY_NAME,
             Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,
             Self::KeyRevocationChanged { .. } => EVENT_KIND_KEY_REVOCATION_CHANGED,

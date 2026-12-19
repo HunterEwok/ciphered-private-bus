@@ -623,7 +623,7 @@ fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
         (Event::KeyDropped { device }, EVENT_KIND_KEY_DROPPED, &[][..], false),
     ];
     for (event, kind, name, mark) in cases {
-        let fields = event_fields(event, EVENT_VERSION, u32::MAX, EVENT_NAME);
+        let fields = event_fields(event, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_NAME, group_name: &[] });
         assert_eq!((fields.kind, fields.state_version, fields.struct_size), (kind, EVENT_VERSION, u32::MAX));
         // SAFETY: every event about a device fills the `device` member of the union.
         let detail = unsafe { fields.detail.device };
@@ -634,7 +634,41 @@ fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
         }
         assert_eq!(detail.suspended, mark);
     }
-    assert_eq!(event_fields(Event::Ready, EVENT_VERSION, u32::MAX, &[]).kind, EVENT_KIND_READY);
+    assert_eq!(event_fields(Event::Ready, EVENT_VERSION, u32::MAX, EventLent::default()).kind, EVENT_KIND_READY);
+}
+
+/// The group's display name in the tests of events.
+const EVENT_GROUP_NAME: &[u8] = b"Workshop";
+/// An epoch of the tests of events.
+const EVENT_EPOCH: u16 = 3;
+/// A group state number of the tests of events.
+const EVENT_GROUP_STATE_NUMBER: u32 = 17;
+
+#[test]
+fn an_accepted_group_state_lends_the_own_name_and_the_group_name() {
+    use cpb::device::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
+    let event = Event::GroupStateAccepted {
+        epoch: EVENT_EPOCH,
+        group_state_number: EVENT_GROUP_STATE_NUMBER,
+        role: Role::Member,
+    };
+    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME };
+    let fields = event_fields(event, EVENT_VERSION, u32::MAX, lent);
+    assert_eq!(fields.kind, EVENT_KIND_GROUP_STATE_ACCEPTED);
+    // SAFETY: the event of an accepted group state fills the `group_state` member of the union.
+    let detail = unsafe { fields.detail.group_state };
+    assert_eq!(
+        (detail.epoch, detail.group_state_number, detail.role),
+        (EVENT_EPOCH, EVENT_GROUP_STATE_NUMBER, Role::Member.value())
+    );
+    assert_eq!(
+        (detail.own_display_name.bytes, detail.own_display_name.length),
+        (EVENT_NAME.as_ptr(), EVENT_NAME.len())
+    );
+    assert_eq!(
+        (detail.group_display_name.bytes, detail.group_display_name.length),
+        (EVENT_GROUP_NAME.as_ptr(), EVENT_GROUP_NAME.len())
+    );
 }
 
 /// A transfer number of the tests of events.
@@ -670,7 +704,7 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
         receive_limit: EVENT_LIMIT,
         application_protocol: EVENT_PROTOCOL,
     };
-    let fields = event_fields(opened, EVENT_VERSION, u32::MAX, &[]);
+    let fields = event_fields(opened, EVENT_VERSION, u32::MAX, EventLent::default());
     assert_eq!(fields.kind, EVENT_KIND_TRANSFER_OPENED);
     // SAFETY: the event fills the `transfer_opened` member of the union.
     let detail = unsafe { fields.detail.transfer_opened };
@@ -682,26 +716,26 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     let place = PayloadPlace::new(0, EVENT_PAYLOAD.len());
     let accepted =
         Event::PacketAccepted { transfer, packet_number: EVENT_PACKET, end_of_transfer: true, payload: place };
-    let fields = event_fields(accepted, EVENT_VERSION, u32::MAX, EVENT_PAYLOAD);
+    let fields = event_fields(accepted, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_PAYLOAD, group_name: &[] });
     assert_eq!(fields.kind, EVENT_KIND_PACKET_ACCEPTED);
     // SAFETY: the event fills the `packet_accepted` member of the union.
     let detail = unsafe { fields.detail.packet_accepted };
     check(&detail.transfer);
     assert_eq!((detail.packet_number, detail.end_of_transfer), (EVENT_PACKET, true));
     assert_eq!((detail.payload.bytes, detail.payload.length), (EVENT_PAYLOAD.as_ptr(), EVENT_PAYLOAD.len()));
-    let empty = event_fields(accepted, EVENT_VERSION, u32::MAX, &[]);
+    let empty = event_fields(accepted, EVENT_VERSION, u32::MAX, EventLent::default());
     // SAFETY: as above.
     assert!(unsafe { empty.detail.packet_accepted }.payload.bytes.is_null(), "an empty payload lends no pointer");
     let writable =
         Event::TransferWritable { transfer, writable_packets: EVENT_LIMIT, next_packet_number: EVENT_PACKET };
-    let fields = event_fields(writable, EVENT_VERSION, u32::MAX, &[]);
+    let fields = event_fields(writable, EVENT_VERSION, u32::MAX, EventLent::default());
     assert_eq!(fields.kind, EVENT_KIND_TRANSFER_WRITABLE);
     // SAFETY: the event fills the `transfer_writable` member of the union.
     let detail = unsafe { fields.detail.transfer_writable };
     check(&detail.transfer);
     assert_eq!((detail.writable_packets, detail.next_packet_number), (EVENT_LIMIT, EVENT_PACKET));
     let ended = Event::TransferEnded { transfer, reason: EndReason::PeerKeyRevoked };
-    let fields = event_fields(ended, EVENT_VERSION, u32::MAX, &[]);
+    let fields = event_fields(ended, EVENT_VERSION, u32::MAX, EventLent::default());
     assert_eq!(fields.kind, EVENT_KIND_TRANSFER_ENDED);
     // SAFETY: the event fills the `transfer_ended` member of the union.
     let detail = unsafe { fields.detail.transfer_ended };

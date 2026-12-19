@@ -332,6 +332,7 @@ impl Core<'_> {
         let advanced = self
             .advance_own_session()
             .and_then(|()| self.advance_certificate())
+            .and_then(|()| self.advance_group_state())
             .and_then(|()| self.advance_answers())
             .and_then(|()| self.complete_pipes())
             .and_then(|()| self.report_transfers());

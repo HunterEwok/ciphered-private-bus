@@ -940,20 +940,48 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
     unsafe { with_core(core, |core| core.confirm_store(store_id, result, underlying_code)) }
 }
 
+/// Bytes the core lends for an event: a display name or a payload in `bytes`, and the group's
+/// display name in `group_name`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EventLent<'a> {
+    /// The display name of the device or the payload the event names; the own display name for
+    /// `CPB_EVENT_GROUP_STATE_ACCEPTED`.
+    pub(crate) bytes: &'a [u8],
+    /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED`.
+    pub(crate) group_name: &'a [u8],
+}
+
+/// `bytes` lent: a null pointer for none.
+fn lent(bytes: &[u8]) -> LentBytes {
+    LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
+}
+
 /// The fields of an event, with the caller's `struct_size`: the member its kind names, and zeros
 /// in the bytes of the detail that member leaves.
-pub(crate) fn event_fields(event: Event, state_version: u64, struct_size: u32, lent_bytes: &[u8]) -> EventFields {
+pub(crate) fn event_fields(
+    event: Event,
+    state_version: u64,
+    struct_size: u32,
+    lent_by_core: EventLent<'_>,
+) -> EventFields {
+    let lent_bytes = lent_by_core.bytes;
     let mut detail = EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } };
     let about = |device: &KeyReference, name: &[u8], suspended: bool| EventDevice {
         device: KeyReferenceFields::from(device),
-        display_name: LentBytes {
-            bytes: if name.is_empty() { core::ptr::null() } else { name.as_ptr() },
-            length: name.len(),
-        },
+        display_name: lent(name),
         suspended,
     };
     match event {
         Event::SessionStarted | Event::Ready => {}
+        Event::GroupStateAccepted { epoch, group_state_number, role } => {
+            detail.group_state = EventGroupState {
+                epoch,
+                group_state_number,
+                role: role.value(),
+                own_display_name: lent(lent_bytes),
+                group_display_name: lent(lent_by_core.group_name),
+            };
+        }
         Event::PeerSessionStarted { device } | Event::KeyDropped { device } => {
             detail.device = about(&device, &[], false);
         }
@@ -973,10 +1001,7 @@ pub(crate) fn event_fields(event: Event, state_version: u64, struct_size: u32, l
                 transfer: TransferFields::from(&transfer),
                 packet_number,
                 end_of_transfer,
-                payload: LentBytes {
-                    bytes: if lent_bytes.is_empty() { core::ptr::null() } else { lent_bytes.as_ptr() },
-                    length: lent_bytes.len(),
-                },
+                payload: lent(lent_bytes),
             };
         }
         Event::TransferWritable { transfer, writable_packets, next_packet_number } => {
@@ -1010,12 +1035,20 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
             let (polled, state_version) = core.poll_event()?.ok_or(Status::Empty)?;
             // The name and the payload lie in the core until the next call into it, as every byte
             // it lends.
-            let lent_bytes = match polled {
-                Event::PeerDisplayName { device } => core.peer_display_name(&device),
-                Event::PacketAccepted { payload, .. } => core.accepted_payload(payload),
-                _ => &[],
+            let lent_by_core = match polled {
+                Event::PeerDisplayName { device } => {
+                    EventLent { bytes: core.peer_display_name(&device), group_name: &[] }
+                }
+                Event::PacketAccepted { payload, .. } => {
+                    EventLent { bytes: core.accepted_payload(payload), group_name: &[] }
+                }
+                Event::GroupStateAccepted { .. } => {
+                    let (own, group_name) = core.held_names();
+                    EventLent { bytes: own, group_name }
+                }
+                _ => EventLent::default(),
             };
-            event.write(event_fields(polled, state_version, struct_size, lent_bytes));
+            event.write(event_fields(polled, state_version, struct_size, lent_by_core));
             Ok(())
         })
     }

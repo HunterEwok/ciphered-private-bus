@@ -27,8 +27,8 @@
 
 use crate::codec::{
     CipherSuite, Element, FullGroupState, GroupState, GroupStateCertificate, GroupStateLine, InclusionProof,
-    MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, ProvenLine, Reader, RefHashValue, bitmap_length, label,
-    split_signature,
+    MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, NamedLine, ProvenLine, Reader, RefHashValue, bitmap_length,
+    label, split_signature,
 };
 use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::signed::verify_signed;
@@ -59,7 +59,7 @@ const FOUR_BYTE_LENGTH: usize = 4;
 const ORDER_ENTRY: usize = 2;
 /// The bytes of a path of the longest inclusion proof: `max_path_hashes` hashes of the longest
 /// hash.
-const LONGEST_PATH: usize = MAX_PATH_HASHES * MAX_HASH_LENGTH;
+pub(super) const LONGEST_PATH: usize = MAX_PATH_HASHES * MAX_HASH_LENGTH;
 /// The two children of a node of the heap the index of keys is sorted with.
 const HEAP_CHILDREN: usize = 2;
 /// The two bitmaps a host keeps: of the suspended lines and of the revoked lines (format 6.7).
@@ -709,29 +709,48 @@ fn make_member_records(
     let group_state_length =
         encode_group_state_record(suite, HOSTED_GENERATION, Some(group_name), state_bytes, areas.group_state)
             .map_err(|_| internal(here!()))?;
-    let own_line = line_at(full, own_index).ok_or_else(|| internal(here!()))?;
-    let own_name = full
+    let mut path = [0; LONGEST_PATH];
+    let own = named_line_at(crypto, full, own_index, &mut path)?;
+    let own_line_length = encode_own_line_record(suite, HOSTED_GENERATION, &own.line, Some(&own.name), areas.own_line)
+        .map_err(|_| internal(here!()))?;
+    Ok((group_state_length, own_line_length))
+}
+
+/// The bytes of the inclusion path of one line in the longest group state.
+pub(super) type LinePath = [u8; LONGEST_PATH];
+
+/// The line of index `index` of `full` with its inclusion proof, whose path is written into
+/// `path` (format 6.2).
+pub(super) fn proven_line_at<'p, 'a: 'p>(
+    crypto: &'static dyn SuiteCrypto,
+    full: &FullGroupState<'a>,
+    index: u16,
+    path: &'p mut LinePath,
+) -> Result<ProvenLine<'p>, Failure> {
+    let line = line_at(full, index).ok_or_else(|| internal(here!()))?;
+    let mut leaves = LineLeaves::new(crypto, full);
+    let line_count = u64::from(full.group_state.line_count);
+    let path_length = inclusion_path(crypto, u64::from(index), line_count, |leaf| leaves.leaf(leaf), path)
+        .map_err(|_| internal(here!()))?;
+    let path = path.get(..path_length).ok_or_else(|| internal(here!()))?;
+    Ok(ProvenLine { line, proof: InclusionProof { line_index: index, path } })
+}
+
+/// The line of index `index` of `full` with its inclusion proof and its display name (format 9.7).
+pub(super) fn named_line_at<'p, 'a: 'p>(
+    crypto: &'static dyn SuiteCrypto,
+    full: &FullGroupState<'a>,
+    index: u16,
+    path: &'p mut LinePath,
+) -> Result<NamedLine<'p>, Failure> {
+    let name = full
         .display_names
         .member_names
         .iter()
-        .nth(usize::from(own_index))
+        .nth(usize::from(index))
         .and_then(Result::ok)
         .ok_or_else(|| internal(here!()))?;
-    let mut path = [0; LONGEST_PATH];
-    let mut leaves = LineLeaves::new(crypto, full);
-    let line_count = u64::from(full.group_state.line_count);
-    let path_length = inclusion_path(crypto, u64::from(own_index), line_count, |index| leaves.leaf(index), &mut path)
-        .map_err(|_| internal(here!()))?;
-    let proven = ProvenLine {
-        line: own_line,
-        proof: InclusionProof {
-            line_index: own_index,
-            path: path.get(..path_length).ok_or_else(|| internal(here!()))?,
-        },
-    };
-    let own_line_length = encode_own_line_record(suite, HOSTED_GENERATION, &proven, Some(&own_name), areas.own_line)
-        .map_err(|_| internal(here!()))?;
-    Ok((group_state_length, own_line_length))
+    Ok(NamedLine { line: proven_line_at(crypto, full, index, path)?, name })
 }
 
 impl super::Core<'_> {

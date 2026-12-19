@@ -14,7 +14,7 @@ use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{INVARIANT_HEADER_LENGTH, finish_without_tail, read_message_header};
 use super::group_state::{GroupState, GroupStateCertificate, OwnerKeyUpdate};
 use super::kinds::{MessageKind, PacketKind};
-use super::list::{Element, LengthWidth, List};
+use super::list::{Element, LengthWidth, List, write_elements};
 use super::numbers::{
     END_OF_TRANSFER, KEY_POINTER_LENGTH, MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS, MAX_PAYLOAD_LENGTH,
     MIN_PACKET_NUMBER, MIN_TRANSFER_LENGTH, MIN_TRANSFER_NUMBER, NOT_END_OF_TRANSFER, OWN_MAJOR_VERSION,
@@ -455,22 +455,57 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
     /// `revoked` of the group state certificate against the `line_count` of `group_state`, for
     /// which it is made (format 9.6, 9.7).
     fn check_shape(&self) -> Result<(), DecodeError> {
+        // `own_line` holds at most one line (`MAX_OWN_LINE_ELEMENTS`).
+        let own = self.own_line.iter().next().transpose()?;
+        self.check_shape_with(own.as_ref())
+    }
+
+    /// [`Self::check_shape`] with `own` as the receiver's line in place of `own_line`.
+    fn check_shape_with(&self, own: Option<&NamedLine<'_>>) -> Result<(), DecodeError> {
         let line_count = self.group_state.line_count;
-        check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, line_count)?;
+        check_own_line_and_absence(own.is_none(), &self.own_absence, line_count)?;
         self.host_line.line.check_host_line()?;
         self.host_line.check_permissions(Some(line_count))?;
-        for own in &self.own_line {
-            own?.line.check_permissions(Some(line_count))?;
-        }
-        // The two lines of the packet, the host's and the receiver's, do not have one key (format
-        // 6.2): the receiver is a group member other than the host (format 9.7), so its line is
-        // another line even where the packet gives it the host's index.
-        for own in &self.own_line {
-            if own?.line.line.member_key == self.host_line.line.member_key {
+        if let Some(own) = own {
+            own.line.check_permissions(Some(line_count))?;
+            // The two lines of the packet, the host's and the receiver's, do not have one key
+            // (format 6.2): the receiver is a group member other than the host (format 9.7), so its
+            // line is another line even where the packet gives it the host's index.
+            if own.line.line.member_key == self.host_line.line.member_key {
                 return Err(DecodeError::malformed(UPDATE_REPEATED_KEY));
             }
         }
         self.group_state_certificate.check_against(line_count)
+    }
+
+    /// Writes the content with its kind, as [`PacketContent::encode`] writes it, with `own_line`
+    /// as the receiver's line: a host writes it from the lines it holds, which are not encoded as
+    /// a list (format 9.7). The field `own_line` of `self` is empty.
+    ///
+    /// # Errors
+    ///
+    /// `self.own_line` is not empty, a field has no encoding, or the sink is full.
+    pub fn encode_with_own_line<S: Sink + ?Sized>(
+        &self,
+        own_line: Option<&NamedLine<'_>>,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
+        if !self.own_line.is_empty() {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, UPDATE_OWN_LINE));
+        }
+        self.check_shape_with(own_line)
+            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
+        put_u8(sink, PacketKind::GroupStateUpdate.value(), CONTENT_KIND)?;
+        put_u32(sink, self.group_state_number, UPDATE_NUMBER)?;
+        self.owner_key_updates.write(sink, suite, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;
+        self.group_state.write(suite, sink)?;
+        self.group_name.write(suite, sink)?;
+        self.host_line.write(suite, sink)?;
+        let own: &[NamedLine<'_>] = own_line.map_or(&[], core::slice::from_ref);
+        write_elements(sink, suite, own, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, UPDATE_OWN_LINE)?;
+        self.own_absence.write(suite, sink)?;
+        self.group_state_certificate.write(suite, sink)
     }
 
     fn write_fields<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {

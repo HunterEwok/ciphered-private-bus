@@ -28,6 +28,14 @@ pub enum StoreContent {
     /// `CPB_RECORD_CERTIFICATE_NUMBER`, from the group state certificate the core holds when it
     /// is written (format 6.7).
     CertificateNumber,
+    /// `CPB_RECORD_GROUP_STATE`, `CPB_RECORD_OWN_LINE` or `CPB_RECORD_HOST_LINE` of the next
+    /// generation, from the area that holds it, under the record index of that generation.
+    Generation {
+        /// Which of the three.
+        kind: super::names::RecordKind,
+        /// The generation.
+        generation: u32,
+    },
     /// `CPB_RECORD_GROUP_STATE_CERTIFICATE`, from the group state certificate the host issued last
     /// when it is written, whose `host_number` this is; 0 until its first part is polled.
     IssuedCertificate {
@@ -172,6 +180,16 @@ impl StoreQueue {
     #[must_use]
     pub fn queued(&self, table: &[StoreSlot], wanted: fn(&StoreContent) -> bool) -> bool {
         table.iter().any(|slot| slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(wanted))
+    }
+
+    /// Frees the slots of the queued records that `wanted` picks, none of whose parts was polled:
+    /// what they would hold is no longer to be written.
+    pub fn unqueue(&self, table: &mut [StoreSlot], wanted: fn(&StoreContent) -> bool) {
+        for slot in table.iter_mut() {
+            if slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(wanted) {
+                *slot = StoreSlot::default();
+            }
+        }
     }
 
     /// Whether a record that holds the device key waits to be written or confirmed.

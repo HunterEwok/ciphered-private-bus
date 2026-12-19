@@ -187,13 +187,14 @@ impl Config {
             session_signature: largest(|suite| suite.lengths().device_signature),
             signature_content: largest(session::longest_signature_content)
                 .max(largest_hosted(host::longest_certificate_signature_content)),
-            message_out: largest(messages::longest_message_sent),
+            message_out: largest(messages::longest_message_sent)
+                .max(largest_hosted(messages::longest_host_message_sent)),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
             peer_bytes: count(self.limits.max_peers)?
                 .checked_mul(largest(peers::peer_bytes_length))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            certificate: largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE),
+            certificate: generations(largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE)),
             windows: count(self.limits.max_open_transfers)?
                 .checked_mul(window::bits_length(self.limits.receive_window))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
@@ -293,7 +294,7 @@ pub struct ByteAreas {
     /// [`peers::peer_bytes_length`].
     pub peer_bytes: usize,
     /// The group state certificate taken for the group state held (format 6.7), its tail
-    /// included.
+    /// included, and the one that came with a group state being taken.
     pub certificate: usize,
     /// The bits of the window of each transfer, `max_open_transfers` times
     /// [`window::bits_length`] of `receive_window`.

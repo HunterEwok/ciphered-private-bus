@@ -443,13 +443,35 @@ pub fn encode_group_state_record(
     message: &[u8],
     out: &mut [u8],
 ) -> Result<usize, Status> {
+    encode_group_state_record_with(
+        suite,
+        generation,
+        group_name,
+        &|sink| sink.put(message, place(GROUP_STATE_RECORD, "group_state")),
+        out,
+    )
+}
+
+/// Writes the record of a group state of `generation` whose `GroupState` message `write` writes,
+/// with the group's display name if the core holds it.
+///
+/// # Errors
+///
+/// As [`encode_group_record`].
+pub fn encode_group_state_record_with(
+    suite: CipherSuite,
+    generation: u32,
+    group_name: Option<&SaltedName<'_>>,
+    write: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
+    out: &mut [u8],
+) -> Result<usize, Status> {
     encode_group_record(
         RecordKind::GroupState,
         suite,
         &|sink| {
             sink.put(&generation.to_be_bytes(), place(GROUP_STATE_RECORD, "generation"))?;
             write_optional_name(sink, suite, group_name, GROUP_STATE_RECORD)?;
-            sink.put(message, place(GROUP_STATE_RECORD, "group_state"))
+            write(sink)
         },
         out,
     )

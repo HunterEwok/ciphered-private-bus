@@ -39,6 +39,7 @@ pub mod random;
 mod receive;
 pub mod records;
 pub mod session;
+mod state;
 pub mod store;
 pub mod transfers;
 pub mod transmit;
@@ -72,6 +73,8 @@ mod unit_records;
 mod unit_session;
 #[cfg(test)]
 mod unit_session_support;
+#[cfg(test)]
+mod unit_state;
 #[cfg(test)]
 mod unit_support;
 #[cfg(test)]
@@ -157,6 +160,8 @@ struct Areas<'m> {
     answer_signature: &'m mut [u8],
     peer_bytes: &'m mut [u8],
     certificate: &'m mut [u8],
+    /// The group state certificate that came with a group state being taken.
+    next_certificate: &'m mut [u8],
     windows: &'m mut [u8],
     queued_payloads: &'m mut [u8],
     event_payloads: &'m mut [u8],
@@ -215,6 +220,7 @@ impl<'m> Areas<'m> {
         let (answer_signature, rest) = rest.split_at_mut_checked(areas.answer_signature)?;
         let (peer_bytes, rest) = rest.split_at_mut_checked(areas.peer_bytes)?;
         let (certificate, rest) = rest.split_at_mut_checked(areas.certificate)?;
+        let (certificate, next_certificate) = halves(certificate)?;
         let (windows, rest) = rest.split_at_mut_checked(areas.windows)?;
         let (queued_payloads, rest) = rest.split_at_mut_checked(areas.queued_payloads)?;
         let (event_payloads, rest) = rest.split_at_mut_checked(areas.event_payloads)?;
@@ -245,6 +251,7 @@ impl<'m> Areas<'m> {
             answer_signature,
             peer_bytes,
             certificate,
+            next_certificate,
             windows,
             queued_payloads,
             event_payloads,
@@ -283,6 +290,7 @@ impl<'m> Areas<'m> {
         self.erase_next_generation();
         self.certificate_number.zeroize();
         self.certificate.zeroize();
+        self.next_certificate.zeroize();
         self.full_group_state.zeroize();
         self.hosted_keys.zeroize();
         self.issued_certificate.zeroize();
@@ -504,6 +512,10 @@ pub struct Core<'m> {
     receiving: Option<Receiving>,
     receiving_kind: Option<MessageKind>,
     state_request_owed: bool,
+    /// A group state whose records are being written (see [`state`]).
+    pending_state: Option<state::PendingState>,
+    /// The length of the group state certificate in the area of the next certificate.
+    next_certificate_length: Option<usize>,
     certificate: packets::CertificateHeld,
     loading: Option<Loading>,
     store: StoreQueue,
@@ -576,6 +588,8 @@ impl<'m> Core<'m> {
             receiving: None,
             receiving_kind: None,
             state_request_owed: false,
+            pending_state: None,
+            next_certificate_length: None,
             certificate: packets::CertificateHeld::default(),
             loading: None,
             store: StoreQueue::default(),
@@ -1281,6 +1295,13 @@ impl<'m> Core<'m> {
                     StoreContent::IssuedCertificate { .. } => {
                         (RecordKind::GroupStateCertificate, host::ISSUED_CERTIFICATE_FORM, false)
                     }
+                    StoreContent::Generation { kind, .. } => {
+                        (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
+                    }
+                };
+                let record_index = match content {
+                    StoreContent::Generation { .. } => self.next_index(),
+                    _ => ONLY_INDEX,
                 };
                 let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
                 Ok(Some(StorePart {
@@ -1289,7 +1310,7 @@ impl<'m> Core<'m> {
                     secret,
                     record_version,
                     record_kind,
-                    record_index: ONLY_INDEX,
+                    record_index,
                     record_length,
                     offset: u64::try_from(start).map_err(|_| Status::Internal)?,
                     part,
@@ -1362,6 +1383,21 @@ impl<'m> Core<'m> {
                 let (host_number, length) = self.write_issued_record()?;
                 Ok((StoreContent::IssuedCertificate { host_number }, length))
             }
+            StoreContent::Generation { kind, .. } => {
+                // Made when the group state was offered; unchanged while it is being written.
+                let areas = &mut self.areas;
+                let lengths = self.group_records;
+                let (source, length): (&[u8], _) = match kind {
+                    RecordKind::GroupState => (areas.next_group_state, lengths.next_group_state),
+                    RecordKind::OwnLine => (areas.next_own_line, lengths.next_own_line),
+                    RecordKind::HostLine => (areas.next_host_line, lengths.next_host_line),
+                    _ => return Err(Status::Internal),
+                };
+                let length = length.ok_or(Status::Internal)?;
+                let out = areas.record_out.get_mut(..length).ok_or(Status::Internal)?;
+                out.copy_from_slice(source.get(..length).ok_or(Status::Internal)?);
+                Ok((content, length))
+            }
         }
     }
 
@@ -1419,6 +1455,9 @@ impl<'m> Core<'m> {
                 }
             }
             (StoreContent::IssuedCertificate { host_number }, true) => self.issued_record_stored(host_number),
+            (StoreContent::Generation { generation, .. }, written) => {
+                self.generation_record_stored(generation, written);
+            }
             // The core goes on with the group state certificate it took: a number not stored lets
             // it take, after a restart, only the certificate stored before or a later one. A
             // certificate the host issued and could not store is not sent: the host certifies
@@ -1560,6 +1599,8 @@ impl<'m> Core<'m> {
         self.receiving = None;
         self.receiving_kind = None;
         self.state_request_owed = false;
+        self.pending_state = None;
+        self.next_certificate_length = None;
         self.certificate = packets::CertificateHeld::default();
         self.loading = None;
         self.store = StoreQueue::default();

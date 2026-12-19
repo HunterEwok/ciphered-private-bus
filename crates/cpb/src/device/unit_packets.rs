@@ -389,13 +389,17 @@ fn a_certificate_of_another_group_or_of_a_wrong_form_is_discarded_and_the_longes
     assert_eq!(refused(&nodes, FIRST), Rule::Malformed);
     assert!(!nodes[FIRST].core.state().ready);
     // The longest the core holds whole, with the tail of a later minor version, is taken, its
-    // tail too; a longer one comes in no packet the core takes (`group::TAIL_ALLOWANCE`).
+    // tail too; one with a longer tail is not held (`group::TAIL_ALLOWANCE`).
     let shortest = certificate(&group, &fields, &device_private(&nodes[HOST].core)).len();
     let area = nodes[FIRST].core.areas.certificate.len();
+    let mut too_long = fields.clone();
+    too_long.tail = vec![TAIL_BYTE; area - shortest + 1];
+    let packet = from_host(&mut nodes, &group, &too_long, FIRST);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, FIRST), Rule::Capacity);
     let mut longest = fields.clone();
     longest.tail = vec![TAIL_BYTE; area - shortest];
     let packet = from_host(&mut nodes, &group, &longest, FIRST);
-    assert!(packet.len() + 1 > nodes[FIRST].core.areas.message_in.len());
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
     assert!(nodes[FIRST].core.state().ready);
 }

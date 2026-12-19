@@ -7,7 +7,10 @@
 
 use crate::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, MESSAGE_HEADER_LENGTH, PACKET_HEADER_LENGTH};
 
-use super::group::{LONGEST_SALTED_NAME, TAIL_ALLOWANCE, group_length, longest_line, longest_line_set, longest_proof};
+use super::group::{
+    LONGEST_SALTED_NAME, TAIL_ALLOWANCE, group_length, group_state_length, longest_line, longest_line_set,
+    longest_proof,
+};
 
 /// Bytes of an epoch, a line index or a `CipherSuite` (format 4.1, 5).
 const TWO_BYTES: usize = 2;
@@ -18,6 +21,8 @@ const PACKET_KIND_LENGTH: usize = 1;
 /// Bytes of the fixed fields of a data packet after its kind: the group state number, the
 /// transfer number, the packet number and `end_of_transfer` (format 9.5).
 const DATA_FIELDS: usize = FOUR_BYTES + FOUR_BYTES + FOUR_BYTES + 1;
+/// The most neighbors of a proof of absence (format 6.8).
+const ABSENCE_NEIGHBORS: usize = 2;
 
 /// Bytes of a `SessionAnnouncement` of `suite` (format 7.1, 13.4).
 #[must_use]
@@ -102,10 +107,73 @@ pub fn longest_certificate_packet(suite: CipherSuite) -> usize {
     packet_length(suite, PACKET_KIND_LENGTH.saturating_add(longest_certificate(suite)))
 }
 
+/// Bytes of the own line of the receiver and of the proof of absence beside it, at their longest:
+/// a `NamedLine` with an empty proof of absence, or no line with a proof of two neighbors (format
+/// 6.8, 7.4, 9.7). `named` says whether the line carries its display name.
+fn longest_own_line_or_absence(suite: CipherSuite, named: bool) -> usize {
+    let lengths = suite.lengths();
+    let name = if named { LONGEST_SALTED_NAME } else { 0 };
+    let line = [TWO_BYTES, longest_line(suite), longest_proof(suite), name, TWO_BYTES]
+        .into_iter()
+        .fold(0, usize::saturating_add);
+    let neighbor = lengths.hash.saturating_add(longest_proof(suite));
+    let absence = TWO_BYTES.saturating_add(TWO_BYTES).saturating_add(neighbor.saturating_mul(ABSENCE_NEIGHBORS));
+    line.max(absence)
+}
+
+/// Bytes of the longest group state update packet of `suite` that this version of the library
+/// makes and takes: one within one epoch, with no owner key update (format 9.7, 13.4).
+#[must_use]
+pub fn longest_update_packet(suite: CipherSuite) -> usize {
+    let content = [
+        PACKET_KIND_LENGTH,
+        FOUR_BYTES,
+        FOUR_BYTES,
+        group_state_length(suite),
+        LONGEST_SALTED_NAME,
+        longest_line(suite),
+        longest_proof(suite),
+        longest_own_line_or_absence(suite, true),
+        longest_certificate(suite),
+    ]
+    .into_iter()
+    .fold(0, usize::saturating_add);
+    packet_length(suite, content)
+}
+
+/// Bytes of the longest `HostLine` of `suite` that this version of the library makes and takes:
+/// one within one epoch, with no owner key update (format 7.4, 13.4).
+#[must_use]
+pub fn longest_host_line(suite: CipherSuite) -> usize {
+    [
+        FOUR_BYTES,
+        group_state_length(suite),
+        longest_line(suite),
+        longest_proof(suite),
+        longest_own_line_or_absence(suite, false),
+    ]
+    .into_iter()
+    .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+}
+
 /// Bytes of the longest message the core makes with `suite`.
 #[must_use]
 pub fn longest_message_sent(suite: CipherSuite) -> usize {
     [longest_announcement_with_line(suite), longest_line_packet(suite), longest_data_packet(suite)]
+        .into_iter()
+        .max()
+        .unwrap_or(0)
+}
+
+/// Bytes of the longest message the host makes with `suite` beyond those of any device: the
+/// certificate packet, the group state update packet and the `HostLine`; none for a device that
+/// hosts no member.
+#[must_use]
+pub fn longest_host_message_sent(suite: CipherSuite, hosted_members: u16) -> usize {
+    if hosted_members == 0 {
+        return 0;
+    }
+    [longest_certificate_packet(suite), longest_update_packet(suite), longest_host_line(suite)]
         .into_iter()
         .max()
         .unwrap_or(0)
@@ -119,6 +187,8 @@ pub fn longest_message_taken(suite: CipherSuite) -> usize {
         longest_line_packet(suite),
         longest_data_packet(suite),
         longest_certificate_packet(suite),
+        longest_update_packet(suite),
+        longest_host_line(suite),
     ]
     .into_iter()
     .max()

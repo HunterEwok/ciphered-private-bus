@@ -23,7 +23,7 @@ use super::failure::{Failure, here};
 use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, decode_host_line, decode_own_line};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
-use super::peers::{ONCE_KINDS, Peer, PipeKeys, peer_bytes};
+use super::peers::{ONCE_KINDS, Peer, PeerLink, PipeKeys, peer_bytes};
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::session::held_group;
 use super::store::StoreContent;
@@ -258,6 +258,8 @@ impl Core<'_> {
             PacketContent::Line(line) => self.take_line(slot, device, &line)?,
             PacketContent::Setup(setup) => self.take_setup(slot, device, &setup)?,
             PacketContent::Data(data) => self.take_data(slot, device, &data)?,
+            PacketContent::GroupStateUpdate(update) => self.take_update(device, &update)?,
+            PacketContent::StateRequest(request) => self.take_state_request(slot, device, request)?,
             _ => return Err(discard(Rule::None, SECTION_LATER, here!())),
         }
         if let Some(place) = once
@@ -280,7 +282,7 @@ impl Core<'_> {
     // The group state certificate (format 6.7, 9.6).
 
     /// Takes the `GroupStateCertificate` written as `message` from a session of the host.
-    fn take_certificate(&mut self, device: KeyReference, message: &[u8]) -> Result<(), Refusal> {
+    pub(super) fn take_certificate(&mut self, device: KeyReference, message: &[u8]) -> Result<(), Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE_PACKET, location);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let held = self.group.ok_or_else(|| internal(here!()))?;
@@ -311,8 +313,8 @@ impl Core<'_> {
             return Err(discard(Rule::Malformed, SECTION_CERTIFICATE, here!()));
         }
         // Held whole, up to the longest of this minor version and the tail allowance
-        // (`group::TAIL_ALLOWANCE`). A packet the core takes brings no longer one while the area
-        // of messages taken is sized as now; the check keeps the bound where the area lies.
+        // (`group::TAIL_ALLOWANCE`). The area of messages taken also holds a group state update
+        // packet, so a certificate packet may bring a longer one, which is not held.
         if message.len() > self.areas.certificate.len() {
             return Err(discard(Rule::Capacity, SECTION_CERTIFICATE, here!()));
         }
@@ -461,13 +463,24 @@ impl Core<'_> {
             .and_then(|entry| entry.peer.as_ref())
             .map(|peer| (peer.line_index, peer.line_held))
             .ok_or_else(|| internal(here!()))?;
-        if self.reference(label::KEY_REFERENCE, line.line.member_key)? != device || line.proof.line_index != line_index
+        // The first line of a device in the group state held gives its place there: after a later
+        // group state is taken, the same device may stand at another index (format 7.4, 9.13).
+        let their_index = line.proof.line_index;
+        if self.reference(label::KEY_REFERENCE, line.line.member_key)? != device
+            || (line_was_held && their_index != line_index)
         {
             return Err(discard(Rule::LineNotHeld, SECTION_LINE, here!()));
         }
         if !self.leads_to_root(line)? {
             return Err(discard(Rule::InclusionProof, c"format 6.2", here!()));
         }
+        let (own, _) = self.own_line_facts()?;
+        let is_host = their_index == held.host;
+        let place_link = PeerLink {
+            is_host,
+            may_send_to: held.is_host() || own.line.line.permissions.contains(their_index),
+            may_receive_from: is_host || line.line.permissions.contains(held.own_index),
+        };
         let mut written = [0; LONGEST_SALTED_NAME];
         let mut writer = SliceWriter::new(&mut written);
         named.name.write(suite, &mut writer).map_err(|_| internal(here!()))?;
@@ -487,6 +500,8 @@ impl Core<'_> {
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         peer.display_name = Some(name.len());
         peer.line_held = true;
+        peer.line_index = their_index;
+        peer.link = place_link;
         if !line_was_held {
             // The own line packet sent before may have come while the other device held an
             // earlier group state, which discarded it: it goes once more.
@@ -502,8 +517,9 @@ impl Core<'_> {
     // Packets to send (format 9.2, 9.11, 9.13).
 
     /// Writes the next packet the core owes into the area of messages lent: a state request to the
-    /// host, then the own line packets owed, to the host at once and to any other device once the
-    /// core holds a group state certificate in this session (format 9.13).
+    /// host; at the host, the certificate packets and then the group state update packets owed;
+    /// then the own line packets owed, to the host at once and to any other device once the core
+    /// holds a group state certificate in this session (format 9.6, 9.7, 9.11, 9.13).
     pub(super) fn write_next_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let Some(held) = self.group else { return Ok(None) };
         let (suite, crypto) = self.group_crypto()?;
@@ -520,6 +536,11 @@ impl Core<'_> {
         }
         if held.is_host()
             && let Some(sent) = self.write_certificate_packet()?
+        {
+            return Ok(Some(sent));
+        }
+        if held.is_host()
+            && let Some(sent) = self.write_update_packet()?
         {
             return Ok(Some(sent));
         }
@@ -608,10 +629,21 @@ pub(super) fn seal_into(
     content: &PacketContent<'_>,
     out: &mut [u8],
 ) -> Result<Option<usize>, CryptoError> {
+    seal_written(crypto, suite, keys, |writer| content.encode(suite, writer), out)
+}
+
+/// [`seal_into`] with the content that `write` writes, its kind first.
+pub(super) fn seal_written(
+    crypto: &dyn crate::crypto::SuiteCrypto,
+    suite: crate::codec::CipherSuite,
+    keys: &mut PipeKeys,
+    write: impl FnOnce(&mut SliceWriter<'_>) -> Result<(), crate::codec::EncodeError>,
+    out: &mut [u8],
+) -> Result<Option<usize>, CryptoError> {
     let lengths = suite.lengths();
     let (header_area, rest) = out.split_at_mut_checked(PACKET_HEADER_LENGTH).ok_or(CryptoError::Length)?;
     let mut writer = SliceWriter::new(rest);
-    content.encode(suite, &mut writer).map_err(|_| CryptoError::Length)?;
+    write(&mut writer).map_err(|_| CryptoError::Length)?;
     let sealed_length = writer.written().checked_add(lengths.aead_tag).ok_or(CryptoError::Length)?;
     let sealed = rest.get_mut(..sealed_length).ok_or(CryptoError::Length)?;
     let Ok(sequence_number) = keys.sealed.take(sealed_length) else {

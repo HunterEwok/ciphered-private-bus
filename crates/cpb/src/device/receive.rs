@@ -84,6 +84,11 @@ impl Discard {
         Self { device, ..self }
     }
 
+    /// The check that discards.
+    pub(super) const fn rule(&self) -> Rule {
+        self.rule
+    }
+
     /// The same, naming the transfer and packet numbers, 0 for none.
     pub(super) const fn numbers(self, transfer_number: u32, packet_number: u32) -> Self {
         Self { transfer_number, packet_number, ..self }
@@ -316,7 +321,7 @@ impl Core<'_> {
     }
 
     /// The facts of the own line and the line count of the group state held.
-    fn own_line_facts(&self) -> Result<(ReadLine<'_>, u16), Failure> {
+    pub(super) fn own_line_facts(&self) -> Result<(ReadLine<'_>, u16), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let bytes = self
@@ -599,6 +604,7 @@ impl Core<'_> {
             lines_owed: 0,
             lines_sent: 0,
             certificate_owed: false,
+            update_owed: None,
             marks,
             pipe: Pipe::new(),
         });

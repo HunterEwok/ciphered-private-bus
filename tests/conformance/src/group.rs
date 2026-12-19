@@ -10,6 +10,7 @@ use cpb_simulator::device::Call;
 use cpb_simulator::{DeviceConfig, GroupBinding, IssuedCode, Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_draft_kind, cpb_event_kind, cpb_role, cpb_tool_event_kind};
 
+use crate::oracle::ensure_oracle;
 use crate::{Claim, Failure, Strength, check};
 
 /// The most deliveries a step of the setup waits for before it calls the network quiet.
@@ -115,6 +116,7 @@ pub fn new_device(world: &mut World, test: &str, name: &str, suite: cpb_cipher_s
 ///
 /// A step of the start did not return `CPB_STATUS_OK`.
 pub fn new_device_with(world: &mut World, test: &str, name: &str, config: DeviceConfig) -> Result<usize, Failure> {
+    ensure_oracle(world, test);
     let suite = config.cipher_suites.first().copied();
     let device = world.add_device(name, config);
     let started = world.start_device(device, Start { generate_key: suite, ..Start::default() })?;
@@ -158,6 +160,7 @@ pub fn bound_first_host(world: &mut World, test: &str, suite: cpb_cipher_suite) 
 ///
 /// A step did not give what the text says.
 pub fn bound_first_host_with(world: &mut World, test: &str, config: DeviceConfig) -> Result<Group, Failure> {
+    ensure_oracle(world, test);
     let suite = *config.cipher_suites.first().ok_or("the host supports no cipher suite")?;
     let tool = world.add_tool("tool", suite);
     let call = world.start_tool(tool)?;

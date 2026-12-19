@@ -68,7 +68,7 @@ fn start_copy(world: &mut World, test: &str, device: usize) -> Result<(usize, u3
     let config = holder.config.clone();
     let records = holder.store.clone();
     let copy = world.add_device("copy of a device", config);
-    world.devices.get_mut(copy).ok_or("no such device")?.store.restore(&records);
+    world.restore_records(copy, &records)?;
     let call = world.start_device(copy, Start::default())?;
     step_ok(world, test, "api.md 3.1", call)?;
     let boot_count = state_of(world, copy)?.boot_count;

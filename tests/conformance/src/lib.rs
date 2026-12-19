@@ -24,6 +24,7 @@ pub mod core_commands;
 pub mod group;
 pub mod json;
 pub mod observe;
+pub mod oracle;
 pub mod states;
 pub mod vectors;
 

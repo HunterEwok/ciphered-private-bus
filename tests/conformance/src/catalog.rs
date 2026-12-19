@@ -125,7 +125,7 @@ pub fn start_from_older_records(world: &mut World, test: &str, device: usize) ->
     settle_network(world, test)?;
     let holder = world.devices.get_mut(device).ok_or("no such device")?;
     holder.power_off();
-    holder.store.restore(&older);
+    world.restore_records(device, &older)?;
     let call = world.start_device(device, Start::default())?;
     step_ok(world, test, "api.md 3.1, 5.2", call)?;
     settle_network(world, test)

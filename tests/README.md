@@ -12,6 +12,7 @@ request.
 | Path | What | Language |
 | --- | --- | --- |
 | `tests/requirements.toml` | every requirement of the message format and the interface, and the tests that check it | TOML |
+| `tests/model.toml` | every property and run of the models of the bus, and what checks or reproduces it | TOML |
 | `tests/cpb-sys/` | the declarations of `include/cpb.h` and a check, at build time, that each structure has the layout the C compiler gives it | Rust, written by `tools/make_ffi.py` from `docs/spec/api.toml` |
 | `tests/simulator/` | the group simulator | Rust |
 | `tests/conformance/` | the tests of the bus from the text | Rust |
@@ -166,6 +167,46 @@ those that any library passes run on the stub:
 sh tools/build_stub.sh /tmp/cpb-stub
 cd tests && CPB_LIBRARY_DIR=/tmp/cpb-stub cargo test --workspace
 ```
+
+## Models of the Bus
+
+`tests/model.toml` ties the [bus model](../models/bus/) and the [keys model](../models/keys/) to
+the tests. It has a row for each `safety` line of `models/bus/bus.pyv`, for each run of
+`bus_traces.pyv.part`, which a core can take, and of `bus_impossible.pyv.part`, which no core may
+take, for each `executable_` lemma of `models/keys/keys.spthy` and for each variant its header
+lists. A row names the tests that reproduce the run or check the property, or says what the tests
+still need (`awaits`) or why the interface does not show it (`outside`); a row of an impossible run
+with tests also says how the core refuses it (`refused_by`). A variant of the keys model leaves out
+one check of a device: the tests of its row make sure the core makes that check.
+`.github/scripts/check_model_table.py` checks that every property, run, lemma and variant has
+exactly one row, that the description of a run or a variant is the one of the model, and that every
+test a row names exists; with `--coverage` it lists the steps of the bus model that no run with a
+test takes, and the rows of `docs/spec/api-trace.toml` none of whose elements a test names.
+
+The properties marked `oracle = true` are checked after every step of every test that builds a
+group (`tests/conformance/src/oracle.rs`), on what the simulator sees of each core, read as the
+model reads its relations:
+
+| What the simulator sees | Relation of the bus model |
+| --- | --- |
+| `group_state_number` of the state snapshot (`cpb_core_get_state`), `CPB_EVENT_GROUP_STATE_ACCEPTED` | `known(D)`, the group state a device holds |
+| `CPB_TOOL_EVENT_GROUP_STATE_APPROVED` of the tool | `issued(E)` |
+| `epoch` of the state snapshot; the epoch of `CPB_EVENT_GROUP_STATE_ACCEPTED` | `oepoch(D)`; `g_epoch(known(D))` |
+| `role` other than `CPB_ROLE_OUTSIDE` | `bound(D)` |
+| `CPB_EVENT_STOPPED`; `CPB_EVENT_GROUP_CLOSED` of the host | `no_update(D)` or `ended(D)`; `closing(D)` |
+| `CPB_EVENT_SESSION_STARTED`, a power failure | the device starts a session (`restart`): what it held of others' sessions ends |
+| `CPB_EVENT_READY`; `ready`, `host_number` of the state snapshot | `has_l(D)`; `held_l(D)` |
+| `CPB_EVENT_PEER_SESSION_STARTED` | `peer(D, F, X)`: the session of another device it holds |
+| `CPB_EVENT_TRANSFER_OPENED` (incoming), with the declared length and the receiver's limit | `acc_setup(K, L)` and `lim(K)` |
+| `CPB_EVENT_PACKET_ACCEPTED` (incoming), with the packet number and the end flag | `acc_d(K, Q, C)`, `acc_end(K, Q)` |
+| `CPB_EVENT_SUSPENSION_CHANGED`, `CPB_EVENT_KEY_REVOCATION_CHANGED` | `l_susp`, `l_copied` of the certified group state it holds |
+| `CPB_EVENT_COPIED_KEY_EVIDENCE` | `copied(D, F)` |
+| a message a core puts in flight, by its kind and the key reference it is addressed to | `sent_setup`, `sent_d`, `hstate_packet` and the other steps that send |
+| the records of a device given to another core or put back older | `bad(D)`: the oracle checks nothing of what that device does |
+
+The interface does not show the memory of a device that no event, record or snapshot reports: the
+owner key update records it keeps, the rank of a packet under the receiver's limit, the sessions of
+the attacker. The properties about them are `outside` or are checked by the tests their rows name.
 
 ## A Run against an Implementation
 

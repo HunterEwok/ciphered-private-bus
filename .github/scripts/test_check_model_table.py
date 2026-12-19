@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Tests of check_model_table.py."""
+
+from __future__ import annotations
+
+import unittest
+
+import check_model_table as checker
+
+TRACES = """# SPDX-License-Identifier: MPL-2.0
+
+# ---------- runs ----------
+
+# a device takes a group state
+#   guard: take_state__g1
+sat trace {
+  owner_decide
+  bind
+  take_state
+  assert exists D. known(D) != zero
+}
+# a device restarts
+unsat trace {
+  restart
+}
+"""
+
+KEYS_HEADER = """/*
+ * Variants with one defect each, selected with -D; each must falsify the lemma named.
+ *   STATE_UNSIGNED              a group state is taken without its signature            -> state_authentic
+ *   CLEAR_PACKET                the body of a packet is sent beside the packet          -> packet_secret
+ *   CLEAR_PACKET                the same defect, seen from a state packet               -> state_packet_secret
+ *
+ * Variants that drop one of two lines; each must keep the lemma named:
+ *   GROUP_NOT_SIGNED            the announcements do not name the group                 keeps packet_authentic
+ */
+"""
+
+TEST = "tests/conformance/tests/runs.rs::a_run"
+
+
+def context() -> checker.Context:
+    traces = checker.read_traces(TRACES)
+    return checker.Context(
+        safeties=["only_owner", "no_rollback"],
+        traces={
+            checker.REACHABLE: traces[:1],
+            checker.IMPOSSIBLE: [checker.Trace(1, trace.says, trace.steps) for trace in traces[1:]],
+        },
+        executable=["executable_group"],
+        variants=checker.read_variants(KEYS_HEADER),
+        oracle_text='property: "only_owner"',
+        tests={TEST},
+    )
+
+
+def table() -> dict:
+    return {
+        "property": [{"name": "only_owner", "oracle": True}, {"name": "no_rollback", "tests": [TEST]}],
+        "run": [
+            {"file": checker.REACHABLE, "number": 1, "says": "a device takes a group state", "tests": [TEST]},
+            {
+                "file": checker.IMPOSSIBLE,
+                "number": 1,
+                "says": "a device restarts",
+                "tests": [TEST],
+                "refused_by": "it does not",
+            },
+        ],
+        "keys_run": [{"lemma": "executable_group", "outside": "not shown"}],
+        "keys_variant": [
+            {
+                "name": "STATE_UNSIGNED",
+                "falsifies": "state_authentic",
+                "says": "a group state is taken without its signature",
+                "awaits": "a sender",
+            },
+            {
+                "name": "CLEAR_PACKET",
+                "falsifies": "packet_secret",
+                "says": "the body of a packet is sent beside the packet",
+                "awaits": "a sender",
+            },
+            {
+                "name": "CLEAR_PACKET",
+                "falsifies": "state_packet_secret",
+                "says": "the same defect, seen from a state packet",
+                "awaits": "a sender",
+            },
+        ],
+    }
+
+
+class ReadTest(unittest.TestCase):
+    def test_traces_keep_their_comment_without_the_notes(self) -> None:
+        traces = checker.read_traces(TRACES)
+        self.assertEqual([trace.says for trace in traces], ["a device takes a group state", "a device restarts"])
+        self.assertEqual(traces[0].steps, ("owner_decide", "bind", "take_state"))
+
+    def test_variants_are_those_of_one_defect(self) -> None:
+        names = [name for name, _, _ in checker.read_variants(KEYS_HEADER)]
+        self.assertEqual(names, ["STATE_UNSIGNED", "CLEAR_PACKET", "CLEAR_PACKET"])
+
+
+class CheckTest(unittest.TestCase):
+    def test_a_whole_table_passes(self) -> None:
+        result = checker.check_table(table(), context())
+        self.assertEqual(result.errors, [])
+        self.assertEqual(len(result.awaiting), 3)
+
+    def test_a_property_without_a_row_fails(self) -> None:
+        rows = table()
+        rows["property"].pop()
+        self.assertIn("property no_rollback: no row", checker.check_table(rows, context()).errors)
+
+    def test_two_statuses_fail(self) -> None:
+        rows = table()
+        rows["property"][1]["outside"] = "also"
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("needs exactly one" in error for error in errors))
+
+    def test_an_oracle_the_oracle_does_not_name_fails(self) -> None:
+        rows = table()
+        rows["property"][1] = {"name": "no_rollback", "oracle": True}
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("does not name no_rollback" in error for error in errors))
+
+    def test_a_missing_test_fails(self) -> None:
+        rows = table()
+        rows["run"][0]["tests"] = ["tests/conformance/tests/runs.rs::another_run"]
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("no test" in error for error in errors))
+
+    def test_an_impossible_run_with_tests_says_how_it_is_refused(self) -> None:
+        rows = table()
+        del rows["run"][1]["refused_by"]
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("refused_by" in error for error in errors))
+
+    def test_a_changed_trace_leaves_its_row_behind(self) -> None:
+        rows = table()
+        rows["run"][0]["says"] = "something else"
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("not the comment of the trace" in error for error in errors))
+
+    def test_a_variant_the_header_does_not_list_fails(self) -> None:
+        rows = table()
+        rows["keys_variant"][0]["name"] = "STATE_OPEN"
+        errors = checker.check_table(rows, context()).errors
+        self.assertTrue(any("the model has none such" in error for error in errors))
+
+
+if __name__ == "__main__":
+    unittest.main()

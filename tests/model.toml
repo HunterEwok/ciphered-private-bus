@@ -1,0 +1,2162 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The bus model (models/bus) and the tests of a core.
+#
+# A [[property]] row is one `safety` line of models/bus/bus.pyv. Its status is one of:
+#   oracle = true: tests/conformance/src/oracle.rs checks it after every step of every test that
+#                  builds a group; that file names the property where it reports it broken;
+#   tests = [...]: tests, as file::function under tests/conformance/tests, whose runs reach what the
+#                  property is about and check it through the interface;
+#   awaits = "...": what the tests lack to reach it; a later part of the tests brings it;
+#   outside = "...": why the interface does not show it.
+# A [[run]] row is one `trace` of models/bus/bus_traces.pyv.part (reachable: the tests named
+# reproduce it on the core) or of models/bus/bus_impossible.pyv.part (impossible: the tests named
+# try it, and refused_by says how the core refuses it). Its status is tests, awaits or outside.
+# A [[keys_run]] row is an `executable_` lemma of models/keys/keys.spthy, a run the tests reproduce;
+# a [[keys_variant]] row is a variant listed in its header: the check the variant leaves out, which
+# the tests named make sure the core does.
+# tools/check_model_table.py checks that every property, run, lemma and variant has its row.
+
+[[property]]
+name = "only_owner"
+oracle = true
+
+[[property]]
+name = "no_rollback"
+oracle = true
+
+[[property]]
+name = "bind_first"
+oracle = true
+
+[[property]]
+name = "closed_is_last"
+awaits = "a reading of each group state the group owner's tool writes, by the second reader of the format; the captured sender, which takes every group state, reads them"
+
+[[property]]
+name = "top_is_closure"
+awaits = "a reading of each group state the group owner's tool writes, by the second reader of the format; the captured sender, which takes every group state, reads them"
+
+[[property]]
+name = "held_epoch"
+oracle = true
+
+[[property]]
+name = "move_by_record"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+
+[[property]]
+name = "closure_final"
+oracle = true
+
+[[property]]
+name = "stopped_is_silent"
+oracle = true
+
+[[property]]
+name = "closing_host_only_brings"
+oracle = true
+
+[[property]]
+name = "closing_only_host"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[property]]
+name = "no_way_back"
+oracle = true
+
+[[property]]
+name = "no_state_of_left_epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "own_epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "epoch_by_epoch"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+
+[[property]]
+name = "update_by_next_key"
+awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+
+[[property]]
+name = "closure_by_next_key"
+awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+
+[[property]]
+name = "bootstrapped_by_host"
+tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host", "tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
+
+[[property]]
+name = "shown_kept"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "shown_by_bootstrap"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "session_one_epoch_s"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[property]]
+name = "session_one_epoch_r"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[property]]
+name = "waits_for_session"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes"]
+
+[[property]]
+name = "move_ends_session"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
+
+[[property]]
+name = "ended_session_unused"
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes"]
+
+[[property]]
+name = "closed_empty"
+awaits = "a reading of each group state the group owner's tool writes, by the second reader of the format; the captured sender, which takes every group state, reads them"
+
+[[property]]
+name = "host_is_member"
+awaits = "a reading of each group state the group owner's tool writes, by the second reader of the format; the captured sender, which takes every group state, reads them"
+
+[[property]]
+name = "host_perm_all"
+awaits = "a reading of each group state the group owner's tool writes, by the second reader of the format; the captured sender, which takes every group state, reads them"
+
+[[property]]
+name = "suspension_shape"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+
+[[property]]
+name = "certified_shape"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+
+[[property]]
+name = "suspension_certified"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+
+[[property]]
+name = "state_by_host_key"
+tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
+
+[[property]]
+name = "replaced_host_silent"
+tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+
+[[property]]
+name = "signed_by_host"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "fresh_state"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "cstate_is_current"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
+
+[[property]]
+name = "one_cstate_per_number"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+
+[[property]]
+name = "no_own_state_packet"
+oracle = true
+
+[[property]]
+name = "state_packet_to_signed"
+tests = ["tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
+
+[[property]]
+name = "state_packet_to_member"
+tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
+
+[[property]]
+name = "state_taken_by_member"
+oracle = true
+
+[[property]]
+name = "cstate_no_rollback"
+oracle = true
+
+[[property]]
+name = "no_substitution"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "fresh_cstate"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "suspension_kept"
+oracle = true
+
+[[property]]
+name = "mark_kept"
+oracle = true
+
+[[property]]
+name = "state_first"
+oracle = true
+
+[[property]]
+name = "this_state"
+tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
+
+[[property]]
+name = "this_session"
+tests = ["tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
+
+[[property]]
+name = "announced_first"
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member"]
+
+[[property]]
+name = "held_session"
+oracle = true
+
+[[property]]
+name = "peer_session"
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
+
+[[property]]
+name = "no_own_session"
+oracle = true
+
+[[property]]
+name = "receiver_session"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "copied_only_captured"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "blocked_on_evidence"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "evidence_about_held"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
+
+[[property]]
+name = "evidence_sent_real"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "evidence_sent_to_peer"
+tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
+
+[[property]]
+name = "nothing_from_copied"
+oracle = true
+
+[[property]]
+name = "nothing_to_copied"
+oracle = true
+
+[[property]]
+name = "evidence_kept"
+oracle = true
+
+[[property]]
+name = "answer_lower"
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session"]
+
+[[property]]
+name = "own_higher_only_captured"
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
+
+[[property]]
+name = "window_holds_own_epoch"
+outside = "the owner key update records a device keeps are its memory: the interface shows them only through the update unavailable packets the host sends, which the tests named by unavailable_only_below check"
+
+[[property]]
+name = "member_keeps_no_records"
+outside = "the owner key update records a device keeps are its memory: the interface shows them only through the update unavailable packets the host sends, which the tests named by unavailable_only_below check"
+
+[[property]]
+name = "window_kept"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[property]]
+name = "unavailable_only_below"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[property]]
+name = "unavailable_to_signed"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[property]]
+name = "unavailable_by_host"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "unavailable_authentic"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "unavailable_from_host"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[property]]
+name = "unavailable_only_behind"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[property]]
+name = "no_update_kept"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[property]]
+name = "removed_by_owner"
+tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member", "tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
+
+[[property]]
+name = "removed_stops"
+tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
+
+[[property]]
+name = "cstate_names_copied"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
+
+[[property]]
+name = "cstate_copied_real"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "revoked_host_refused"
+oracle = true
+
+[[property]]
+name = "host_never_marked"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
+
+[[property]]
+name = "accept_setup"
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+
+[[property]]
+name = "accept_d"
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+
+[[property]]
+name = "authentic_setup"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "authentic_d"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "ended_session_setup"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "ended_session_d"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "ended_session_state_packet"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "authentic_state"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "authentic_end"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "ended_session_end"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "end_kept"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[property]]
+name = "send_setup"
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+
+[[property]]
+name = "send_d"
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+
+[[property]]
+name = "one_length"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "send_length"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[property]]
+name = "end_is_last"
+oracle = true
+
+[[property]]
+name = "at_most_once"
+oracle = true
+
+[[property]]
+name = "thresholds_kept"
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+
+[[property]]
+name = "after_setup"
+oracle = true
+
+[[property]]
+name = "length"
+oracle = true
+
+[[property]]
+name = "limit_below"
+oracle = true
+
+[[property]]
+name = "limit_one_rank_one_packet"
+outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the count of packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
+
+[[property]]
+name = "limit_one_packet_one_rank"
+outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the count of packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 1
+says = "the host certifies the group state; a member takes it and sends a packet with data to the host"
+tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once", "tests/conformance/tests/model_runs.rs::member_sends_again_after_a_new_session"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 2
+says = "the host sends a packet with data to a member"
+tests = ["tests/conformance/tests/model_runs.rs::host_sends_a_transfer_to_a_member_in_each_group_state"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 3
+says = "a member sends to another member; neither is the host"
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 4
+says = "after a restart a member takes a certificate packet for its new session and sends again"
+tests = ["tests/conformance/tests/model_runs.rs::member_sends_again_after_a_new_session"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 5
+says = "after a restart a member accepts a setup packet of the host before it holds a group state certificate"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 6
+says = "the adversary holding a device gets its packet accepted"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 7
+says = "the group owner closes the group and a device learns it"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 8
+says = "the adversary holding the host certifies a state with a suspension and sends it in a certificate packet, and a device takes it"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 9
+says = "two devices have the same session number"
+tests = ["tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 10
+says = "the host suspends a member; the member learns it from the group state certificate it takes"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 11
+says = "the host suspends a member and restarts; a member takes the announcement of its new session and then a certificate packet made in that session, which holds the suspension"
+tests = ["tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 12
+says = "a new group state starts with no suspension: a member the host suspended in the earlier state sends in the new one"
+tests = ["tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 13
+says = "after a restart a sender opens a transfer under a number it used before the restart"
+tests = ["tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 14
+says = "after a new group state the host opens a transfer under a number it used in the old state"
+tests = ["tests/conformance/tests/model_runs.rs::host_sends_a_transfer_to_a_member_in_each_group_state"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 15
+says = "after a new group state a member opens a transfer under a number it used in the old state"
+tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 16
+says = "a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the group state certificate with the suspension"
+tests = ["tests/conformance/tests/model_runs.rs::a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 17
+says = "the receiver forgets a transfer, and the same sender opens the next one"
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 18
+says = "the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new session and accepts a transfer of it under a number not above the forgotten one"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 19
+says = "the receiver forgets the first packets of a transfer and accepts a later one"
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 20
+says = "the receiver forgets a transfer and restarts; the sender restarts too; its transfer not above the forgotten number is accepted"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 21
+says = "the host forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten one"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 22
+says = "a member forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten one"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 23
+says = "a device is captured; data it never sent is accepted in a transfer it opened in the session in which it was captured"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 24
+says = "a device restarts and is captured later; the adversary announces a session number the device never drew and makes a setup packet under it; an uncaptured receiver takes the announcement and accepts the setup packet"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 25
+says = "a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 26
+says = "a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has ended, older than the one it held before, and accepts a setup packet made in it"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 27
+says = "the group closure is made public; the group owner approves one more group state and a device that has not learned the group closure learns that state, then the group closure"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 28
+says = "a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts, the sender takes the announcement of the new session and opens a transfer to that one, which is accepted"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 29
+says = "a device takes a group state certificate, accepts a newer group state, and the group state certificate it takes with it is numbered below the first"
+tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 30
+says = "a member becomes the host of a new group state and certifies it; the former host takes it as a member"
+tests = ["tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 31
+says = "the owner key changes: the host takes a group state of the next epoch from the group owner and starts a new session; a member takes that state from the group owner too, with the owner key update record, and starts a new session; a setup packet of the host is accepted in the new epoch"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::members_are_ready_again_in_the_next_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 32
+says = "a member holds a group state certificate of its epoch; the owner key changes, the member takes a group state of the next epoch from the group owner and, after a new start, the group state certificate of its host, with a number below the one it held"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::members_are_ready_again_in_the_next_epoch"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 33
+says = "a device passes two owner key updates at once: the group state it takes is two epochs above its own and comes with both records"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 34
+says = "after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that has not learned of the owner key update takes it, and the one that moved does not"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 35
+says = "after a move to a later epoch a sender opens a transfer under a number it used in the earlier epoch"
+tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 36
+says = "the host moves to the next epoch and bootstraps a new device into the epoch it holds now"
+tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 37
+says = "the host bootstraps a new device; the group owner approves a group state that names it, and the device accepts it"
+tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 38
+says = "evidence that the key of a member is copied appears; the host takes it and certifies a state that names the member; a device that holds a session of that member takes that state as its first, and the evidence, which travels apart from it, and holds the evidence too"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 39
+says = "a member holds a group state certificate and a session of another member; evidence that the key of that member is copied appears, the host takes it, and the member takes the group state certificate that names it and the evidence, which travels apart from it"
+tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 40
+says = "a device holds a session of another device; evidence that the key of that device is copied appears, and the device takes it and holds no session of that device"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 41
+says = "a captured device goes on by itself: the host is captured and opens a transfer by a step of its own"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 42
+says = "the adversary holds a device and makes a setup packet to it in the name of an uncaptured device, which never sent it; the captured device accepts it"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 43
+says = "evidence that the key of a device is copied appears, and the device itself takes it"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 44
+says = "the host takes evidence that its own key is copied; the group state certificate it signs with it does not revoke its own key"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 45
+says = "a device that holds evidence that its own key is copied restarts"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 46
+says = "the owner key changes and the group owner closes the group under the new key: a device that has not learned of the change takes the group closure, which carries the owner key update record, and holds the later epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 47
+says = "the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it and sends again"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 48
+says = "a device is captured; an end mark it never made is accepted in a transfer it opened in the session in which it was captured"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 49
+says = "the adversary holds a device and puts a group state certificate the uncaptured host signed, not its last one, in a certificate packet for that device, which the host never made; the captured device takes it"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 50
+says = "the group owner approves a new group state without a member; the member, which holds a group state certificate, takes that state, keeps the state it held, drops its group state certificate and stops"
+tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 51
+says = "a member holds two transfers of another member open at the same time; neither is the host"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 52
+says = "a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a suspension stops only what the member sends"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 53
+says = "data packets of a transfer are accepted out of order: the one numbered higher first"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 54
+says = "the adversary holds a device and makes a data packet and an end mark to it in the name of an uncaptured device, which never sent them; the captured device accepts both"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 55
+says = "two members, neither of them the host, exchange data: a setup packet and a data packet are accepted"
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 56
+says = "a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops the transfer, and goes on accepting from the host"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 57
+says = "the host takes evidence that the key of a member is copied and certifies a state that names it; the member takes that state in a certificate packet and then the evidence about itself, which travels apart from it"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 58
+says = "the group owner approves in advance a second group state with another host; the first host is lost, and a member that held the first state takes the second one as its host certified it"
+tests = ["tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 59
+says = "a member that holds a group state certificate takes the group closure of its group"
+tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 60
+says = "the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a member and opens a transfer to it"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 61
+says = "the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new epoch on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it and stops (it comes back only by bootstrapping, as another device: the host bootstraps a new device into the epoch it holds in an earlier run)"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 62
+says = "a device is captured and the adversary announces a session of it under a higher boot count; the host takes it, then the announcement of the device itself under its own lower count, and sends back the one it holds; the device takes it, makes the evidence that its key is copied and takes it, and the host takes it too"
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 63
+says = "the adversary makes an update unavailable packet in the name of a captured host, for the session of the host a member holds; the member takes it and stops"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 64
+says = "the owner key changes and the host moves to the new epoch; it drops the owner key update record of the epoch it left; a device that joins in the new epoch takes the group state certificate from it"
+tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 65
+says = "a member takes an update unavailable packet and stops; it restarts, and holds the evidence of that from then on"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 66
+says = "the host bootstraps a new device; the group owner then names that device the host of a new group state, and the device takes it"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 67
+says = "the permission is one way: the host opens a transfer to a member that may not send to the host"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 68
+says = "the group owner approves a new group state without a member; the member takes it with no step of the host, from nobody in particular, and stops as removed"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 69
+says = "evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that holds the group state and a session of that member, and the member takes it"
+tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 70
+says = "the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and the host moves to the next epoch by that record"
+awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 71
+says = "the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
+awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 72
+says = "the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner key of the epoch before, and the adversary closes the group with it for a device still in that earlier epoch"
+awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 73
+says = "the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a group closure of that epoch, and the device takes neither: it holds that epoch and has not ended"
+awaits = "a second group owner's tool holding a stolen owner key, started from a copy of the tool's records; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 74
+says = "the group owner moves the group to the next epoch with a new group state that does not name a member; the member takes it across the epoch, without moving, and stops"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 75
+says = "the group owner names another host in a newer group state that still names the former host; the former host takes it, from nobody in particular, is the host no more and holds that state as a member"
+tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 76
+says = "the group owner names another host in a newer group state that does not name the former host; the former host stops as a removed device"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 77
+says = "after a new group state that names another host the former host, as a member, opens a transfer under a number it used as the host in the old state"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 78
+says = "the host forgets a transfer; after a new group state that names another host, the former host accepts a transfer from the new host under a number not above the forgotten one"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 79
+says = "a device takes a group state of the next epoch, with the owner key update record, from the group owner with no step of the host: what the group owner signs is taken whoever brings it"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 80
+says = "after a restart a device takes again the group state certificate it held: the same one, under the same number"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 81
+says = "the owner key changes and the group owner closes the next epoch; the host takes the group closure, does not stop, starts a new session, drops the owner key update record of the epoch it left and answers a member still in the earlier epoch with an update unavailable packet; the member takes it and stops"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 82
+says = "a member takes the announcement of a later session of another device, then a group state that does not name that device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session and keeps the later one it took in its own session"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 83
+says = "a member passes into the next epoch by the owner key update record alone, with the group state it holds, and starts a new session; its host passes later by a group state of the new epoch; the member takes that group state and then the group state certificate of its host"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 84
+says = "a member passes into the next epoch by the owner key update record alone; its host has not passed and sends it the group state certificate of the group state the member holds, which is not of the member's epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 85
+says = "a member holds a group state certificate that revokes the key of another member and a session of that member; it takes an announcement of that member under a lower boot count and sends back the one it holds; the member takes it and makes the evidence that its key is copied"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 86
+says = "the group state certificate a member holds revokes the key of another member, of which the member holds no evidence; a later group state drops that certificate, and the member takes the announcement of that member again"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 87
+says = "the host takes the group closure of its group and then evidence that its own key is copied: it stops"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 1
+says = "a setup packet nobody sent is accepted"
+tests = ["tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key"]
+refused_by = "the packet does not open under the key of the pipe: it is discarded, and the log record names that no key opens it (format 9.10)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 2
+says = "a device that is not the host of a group state takes that state with no certificate packet of its host"
+tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member", "tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
+refused_by = "a group member is ready only on the host's certificate packet for its session: no CPB_EVENT_READY before it (format 9.6); the oracle's state_first checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 3
+says = "a new device, bootstrapped before any group state names it, takes a group state that does not name it as its removal"
+tests = ["tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it"]
+refused_by = "the bootstrapped device does not stop: a group state that never named it removes nothing (format 7.6)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 4
+says = "the host suspends itself"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+refused_by = "cpb_core_suspend_member with the host's own key returns a status other than CPB_STATUS_OK, sends nothing and changes nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 5
+says = "the host suspends a device that is not a member"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 6
+says = "the host has a suspension in force and has certified no state"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+refused_by = "a host without a group state certificate refuses cpb_core_suspend_member with CPB_STATUS_CAPACITY, sends nothing and changes nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 7
+says = "the honest host suspended a member and still accepts a setup packet of that member"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 8
+says = "a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 9
+says = "a member that holds a group state certificate that suspends it opens a transfer"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
+refused_by = "cpb_core_open_transfer of a suspended group member returns CPB_STATUS_SUSPENDED"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 10
+says = "a member that holds a group state certificate that suspends it sends data in a transfer it opened before"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 11
+says = "a member holds a group state certificate of the honest host that suspends the host or a device outside the group"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+refused_by = "cpb_core_suspend_member with the host's own key returns a status other than CPB_STATUS_OK, sends nothing and changes nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 12
+says = "after a restart a member accepts a setup packet of a device that is not the host before it holds a group state certificate"
+tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member"]
+refused_by = "the setup packet is discarded: a group member without a group state certificate in its session takes a setup packet only from the host (format 9.5)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 13
+says = "after a restart a member opens a transfer to a device other than the host before it holds a group state certificate"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "cpb_core_open_transfer to a device other than the host is refused by the row of a group member without a group state certificate (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 14
+says = "two setup packets of one transfer (all fields equal) are both accepted"
+tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
+refused_by = "the copy of the setup packet given again is discarded as taken (format 9.5); the oracle's at_most_once checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 15
+says = "the setup packet of a transfer the receiver has forgotten is accepted again"
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+refused_by = "the packet is held back: its number is at or below the threshold the receiver raised (cpb_core_forget_transfers, cpb_core_forget_packets)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 16
+says = "a data packet the receiver has forgotten is accepted again"
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+refused_by = "the packet is held back: its number is at or below the threshold the receiver raised (cpb_core_forget_transfers, cpb_core_forget_packets)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 17
+says = "a data packet of a transfer the receiver has forgotten is accepted"
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
+refused_by = "the packet is held back: its number is at or below the threshold the receiver raised (cpb_core_forget_transfers, cpb_core_forget_packets)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 18
+says = "a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the restart"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 19
+says = "an uncaptured sender sends a packet numbered above the last packet of its transfer"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 20
+says = "the last packet of an uncaptured sender is accepted without its end mark"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 21
+says = "a packet of an uncaptured sender is accepted with an end mark the sender did not make"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 22
+says = "the receiver took the announcement of a newer session of a sender and still accepts a setup packet of its older session"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 23
+says = "a setup packet is accepted again after the receiver took the announcement of a newer session of its sender"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 24
+says = "a group state other than the group closure takes the greatest number"
+awaits = "a reading of each group state the group owner's tool writes, by the second reader of the format; the captured sender, which takes every group state, reads them"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 25
+says = "a device took the announcement of a newer session of the host and still accepts a certificate packet made in the session the host ended"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 26
+says = "a device accepts a certificate packet of the host and holds no session of the host"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 27
+says = "a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the older session"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 28
+says = "a sender holds a session of a receiver and opens a transfer to an older session of that receiver"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 29
+says = "a device takes its own announcement"
+tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
+refused_by = "its own announcement, given to a device, is discarded and changes nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 30
+says = "the host makes a certificate packet for itself"
+tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it"]
+refused_by = "the host sends no packet to its own key; the oracle's no_own_state_packet checks it at every step of every test"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 31
+says = "an uncaptured host answers a session with a group state certificate that is not its last"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 32
+says = "the host certifies two states of one group state under one number"
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+refused_by = "each group state certificate the host issues takes the next host number (format 6.7)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 33
+says = "after a restart a member takes a group state certificate numbered below the last one it took in its group state"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 34
+says = "a member holds a group state certificate for a group state other than the one it holds"
+tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
+refused_by = "a certificate of a group state the member does not hold is not taken: the member asks the host for that group state first (format 9.6, 9.7)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 35
+says = "a device that moved to a later epoch takes the closure of the epoch it left"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 36
+says = "a device that took the closure of its epoch takes a group state of a later epoch, also after a restart"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 37
+says = "a device moves to a later epoch with no owner key update record"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+refused_by = "a group state or group closure of a later epoch is discarded until the device takes the owner key update that leads to it (format 6.6)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 38
+says = "a device moves by a record that names another suite than the group's"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 39
+says = "a device passes an epoch without the record of that epoch"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+refused_by = "a group state or group closure of a later epoch is discarded until the device takes the owner key update that leads to it (format 6.6)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 40
+says = "a device moves to an epoch that is not above its own"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 41
+says = "an uncaptured device opens a transfer for a group state of a later epoch in a session it drew in the earlier epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 42
+says = "a device that moved to a later epoch opens a transfer before it starts a new session"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 43
+says = "a device that moved to a later epoch accepts a setup packet made for a group state of the epoch it left"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 44
+says = "a device moves and is captured before it starts a new session; a setup packet it never sent is accepted in the session it was in"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 45
+says = "a host moves and is captured before it starts a new session; a certificate packet it did not make in the session it was in is taken"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 46
+says = "a device that took the group closure of its group, other than the host of the state it held, announces its session, also after a restart"
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 47
+says = "a device that took the group closure of its group takes the announcement of a session of another device, also after a restart"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 48
+says = "a device that is not the host of the group state it holds bootstraps a new device"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 49
+says = "a host that took the group closure of its group bootstraps a new device, also after a restart"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 50
+says = "a device that moved to a later epoch bootstraps a new device into the epoch it left"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 51
+says = "a new device accepts a group state earlier than the one it was shown"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 52
+says = "a device that holds evidence that the key of a device is copied takes an announcement of that device"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::an_announcement_of_a_copied_key_is_discarded"]
+refused_by = "the announcement is discarded: the device holds evidence that the key is copied (format 7.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 53
+says = "a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts a setup packet from that device"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 54
+says = "a device that holds evidence that the key of a device is copied opens a transfer to that device"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 55
+says = "the host holds evidence that the key of a device is copied and answers a session of that device with a certificate packet"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 56
+says = "a captured host certifies a state that names an uncaptured device as one whose key is copied; a device takes it, and then the evidence the adversary makes of that key, and refuses that device"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 57
+says = "the adversary holds a device; a setup packet that an uncaptured device never sent is accepted by another uncaptured device"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 58
+says = "a device holds evidence that its own key is copied and announces its session"
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 59
+says = "a device holds evidence that its own key is copied, restarts and announces its new session"
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 60
+says = "a device holds evidence that its own key is copied and opens a transfer"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "a device that holds evidence that its own key is copied has stopped: it refuses every command (format C.3, row Stopped)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 61
+says = "a device holds evidence that its own key is copied and accepts a setup packet"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 62
+says = "the host holds evidence that its own key is copied and answers a session with a certificate packet"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 63
+says = "a device holds evidence that its own key is copied and takes a group state"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 64
+says = "a device that took the group closure of its group, other than the host of the state it held, takes evidence that a key is copied, also after a restart"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 65
+says = "a device that took the closure of its epoch takes the group closure of a later epoch, also after a restart"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 66
+says = "a device takes the group closure of a later epoch with no owner key update record"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+refused_by = "a group state or group closure of a later epoch is discarded until the device takes the owner key update that leads to it (format 6.6)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 67
+says = "a device whose session ran out opens a transfer before it starts a new session"
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
+refused_by = "the core begins the new session in the step in which the lifetime of the old one ends: no step lies between them (api.md 3.1)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 68
+says = "the session of a device runs out and the device is captured before it starts a new one; a setup packet it never sent is accepted in the session that ran out"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 69
+says = "a new device that holds evidence that its own key is copied is bootstrapped"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "a device that holds evidence that its own key is copied has stopped: it refuses every command (format C.3, row Stopped)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 70
+says = "a new device that holds evidence that the key of a host is copied is bootstrapped by that host"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 71
+says = "a device that holds evidence that its own key is copied joins a group"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "a device that holds evidence that its own key is copied has stopped: it refuses every command (format C.3, row Stopped)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 72
+says = "the adversary holds a device other than the host and signs a group state certificate with the key of the host"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 73
+says = "the host of a group state takes a removal notice of a newer state and goes on as the host: it certifies its state"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 74
+says = "a device takes a newer group state that does not name it and goes on: it announces its session after a restart"
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 75
+says = "a new device, bootstrapped into a group state, takes a removal notice of an earlier one: before it, it took a group state earlier than the one it was shown, which names it"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 76
+says = "a device takes the group closure as a removal notice"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+refused_by = "the device stops with the reason of the group closure, not of a removal (cpb_stop_reason)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 77
+says = "a device that took the group closure of its epoch, other than the host of the state it held, takes, after a restart, a removal notice of a later epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 78
+says = "the host takes evidence that the key of a device outside its group state is copied"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 79
+says = "the host sends evidence to itself, or to a device of whose key it holds evidence that it is copied"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 80
+says = "after a restart a device takes another group state certificate under the number it accepted in its group state"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 81
+says = "a device bound to the group keeps owner key update records from an epoch before its own"
+outside = "the owner key update records a device keeps when it is bound are its memory; the interface shows none of them"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 82
+says = "a member sends to a device whose key the group state certificate it holds revokes"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 83
+says = "a member takes the announcement of a device whose key the group state certificate it holds revokes"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::an_announcement_of_a_copied_key_is_discarded"]
+refused_by = "the announcement is discarded: the device holds evidence that the key is copied (format 7.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 84
+says = "the former host certifies its old group state after it took a newer one that names another host"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 85
+says = "the former host, removed by a newer group state that names another host, bootstraps a new device after a restart"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 86
+says = "the host sends a certificate packet to a device its group state does not name"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 87
+says = "a member takes a newer group state and opens a transfer to a device other than the host before it takes the group state certificate of its host"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 88
+says = "a device takes the group state certificate of a host of whose key it holds evidence that it is copied"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 89
+says = "the host that took the group closure of its group takes evidence that the key of another device is copied, also after a restart"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 90
+says = "a receiver takes the announcement of a later session of a captured sender, a group state that does not name the sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet of that earlier session"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 91
+says = "a member that passed into the next epoch by the owner key update record alone takes the group state certificate of the group state it holds, of the epoch it left"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 92
+says = "a member that passed into the next epoch by the owner key update record alone opens a transfer before it holds a group state of its epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 93
+says = "a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host before it holds a group state of its epoch"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 94
+says = "a member that passed into the next epoch by the owner key update record alone takes a later group state of the epoch it left"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 95
+says = "a member that passed into the next epoch by the owner key update record alone takes the group closure of the epoch it left, approved before it passed"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 96
+says = "a captured host signs a group state certificate that revokes its own key, and a member takes it"
+awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+
+[[keys_run]]
+lemma = "executable_bootstrapping"
+tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
+
+[[keys_run]]
+lemma = "executable_short_code"
+tests = ["tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step"]
+
+[[keys_run]]
+lemma = "executable_group"
+tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
+
+[[keys_run]]
+lemma = "executable_setup"
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+
+[[keys_run]]
+lemma = "executable_pipe_again"
+tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+
+[[keys_run]]
+lemma = "executable_unavailable"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[keys_run]]
+lemma = "executable_unavailable_after_closure"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_run]]
+lemma = "executable_pass_epoch"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+
+[[keys_run]]
+lemma = "executable_closure"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+
+[[keys_run]]
+lemma = "executable_closure_later"
+tests = ["tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end"]
+
+[[keys_run]]
+lemma = "executable_state_by_chain"
+tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+
+[[keys_run]]
+lemma = "executable_two_moves"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_run]]
+lemma = "executable_session_after_move"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
+
+[[keys_run]]
+lemma = "executable_end"
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+
+[[keys_run]]
+lemma = "executable_tool_exchange"
+tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it"]
+
+[[keys_run]]
+lemma = "executable_removal_from_anyone"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_run]]
+lemma = "executable_former_host_removed"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_run]]
+lemma = "executable_state_from_anyone"
+tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+
+[[keys_run]]
+lemma = "executable_raise"
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+
+[[keys_variant]]
+name = "STATE_UNSIGNED"
+falsifies = "state_authentic"
+says = "a group state is taken without the group owner's signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "EPOCH_UNSIGNED"
+falsifies = "state_authentic"
+says = "the signature on a state leaves out the epoch and the next key hash"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "UPDATE_UNSIGNED"
+falsifies = "move_by_owner"
+says = "an owner key update record is taken without its signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "UPDATE_EPOCH_OPEN"
+falsifies = "move_by_owner"
+says = "the signature on a record leaves out the new epoch"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "UPDATE_ANY_EARLIER"
+falsifies = "move_by_owner"
+says = "the group a record names is not compared"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "UPDATE_CURRENT_KEY"
+falsifies = "move_by_owner"
+says = "a record is signed with the owner key of the group it leaves"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "NEXT_UNCHECKED"
+falsifies = "move_by_owner"
+says = "the key that signs a record is not compared with the hash it must have"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "NEXT_UNCHECKED"
+falsifies = "move_by_next_key"
+says = "the same defect, with no step that commits to the key"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "NEXT_HASH_OPEN"
+falsifies = "move_by_owner"
+says = "the signature on a record leaves out the hash of the key after it"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CHAIN_GAP"
+falsifies = "move_by_owner"
+says = "a device passes epochs by a chain with a missing link"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_variant]]
+name = "SUITE_ANY"
+falsifies = "move_suite"
+says = "the suite in the record is not compared"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "LINE_NOT_INCLUDED"
+falsifies = "state_authentic"
+says = "a line is taken without its proof under the root"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "TREE_EXTENDED"
+falsifies = "state_authentic"
+says = "the adversary adds a line to a tree of the group owner"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLOSURE_UNSIGNED"
+falsifies = "closure_authentic"
+says = "the group closure is taken without its signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLOSURE_EPOCH_OPEN"
+falsifies = "closure_authentic"
+says = "the signature on a closure leaves out the epoch and the next key hash"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLOSURE_CURRENT_KEY"
+falsifies = "closure_authentic"
+says = "the group closure is signed with the owner key of the group"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLOSURE_NEXT_UNCHECKED"
+falsifies = "closure_authentic"
+says = "the key that signs a group closure is not compared with the hash"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLOSURE_UNREACHED"
+falsifies = "closure_reached"
+says = "the closure of any group is taken, held or not, under any suite"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+
+[[keys_variant]]
+name = "REMOVAL_STATE_UNSIGNED"
+falsifies = "removal_authentic"
+says = "a group state without the device's key is taken unsigned"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "ABSENCE_UNCHECKED"
+falsifies = "removal_authentic"
+says = "a removal is taken without the proof that the key is absent"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+
+[[keys_variant]]
+name = "CSTATE_ANY_MEMBER"
+falsifies = "cstate_authentic"
+says = "an entry signed by the member it names is taken"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CSTATE_UNSIGNED"
+falsifies = "cstate_authentic"
+says = "an entry is taken without a signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CSTATE_NUMBER_OPEN"
+falsifies = "cstate_authentic"
+says = "the signature on a certified group state does not cover its number"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "NAME_UNCHECKED"
+falsifies = "name_authentic"
+says = "a display name and the group name are taken without their hashes"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "GROUP_NAME_UNCHECKED"
+falsifies = "name_authentic"
+says = "the name of the group is taken without comparing it with its hash"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "LINE_TWICE"
+falsifies = "name_unique"
+says = "the group owner puts two lines of one key into a tree"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "ROOT_TWICE"
+falsifies = "name_unique"
+says = "the group owner signs two roots under one number"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "LINE_NAMES_GROUP"
+falsifies = "name_unique"
+says = "a line names the value that stands for the group"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "STATE_PACKET_OPEN"
+falsifies = "state_packet_authentic"
+says = "a state packet is taken in the clear, with no exchange"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "STATE_PACKET_ANY_SENDER"
+falsifies = "state_packet_from_host"
+says = "a state packet is taken from the session of any member"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "UNAVAILABLE_OPEN"
+falsifies = "state_packet_authentic"
+says = "an update unavailable packet is taken in the clear, with no exchange"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "UNAVAILABLE_ANY_SENDER"
+falsifies = "state_packet_from_host"
+says = "an update unavailable packet is taken from the session of any member"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "ANNOUNCEMENT_UNSIGNED"
+falsifies = "session_announced"
+says = "no signature of a group announcement is checked"
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails", "tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+
+[[keys_variant]]
+name = "ANNOUNCEMENT_UNSIGNED"
+falsifies = "session_secret"
+says = "the same defect, seen from the encapsulated secret"
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails", "tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+
+[[keys_variant]]
+name = "ANNOUNCEMENT_UNSIGNED"
+falsifies = "packet_secret"
+says = "the same defect, seen from the body of a packet"
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails", "tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
+
+[[keys_variant]]
+name = "ANNOUNCEMENT_OPEN_NUMBER"
+falsifies = "session_announced"
+says = "the signature does not cover the boot count"
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
+
+[[keys_variant]]
+name = "BOOT_COUNT_REUSE"
+falsifies = "copied_key_evidence"
+says = "a device uses a boot count twice"
+tests = ["tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number", "tests/conformance/tests/start.rs::session_is_announced_only_after_boot_count_is_stored"]
+
+[[keys_variant]]
+name = "BOOT_COUNT_REUSE"
+falsifies = "evidence_of_captured"
+says = "the same defect, seen from the evidence a device takes"
+tests = ["tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number", "tests/conformance/tests/start.rs::session_is_announced_only_after_boot_count_is_stored"]
+
+[[keys_variant]]
+name = "EVIDENCE_ONE_SIGNED"
+falsifies = "evidence_of_captured"
+says = "one of the two signatures of the evidence is not checked"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "EVIDENCE_ANY_NUMBER"
+falsifies = "evidence_of_captured"
+says = "the two boot counts of the evidence are not compared"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "EVIDENCE_SAME_KEY"
+falsifies = "evidence_of_captured"
+says = "the two session key pairs of the evidence are not compared"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "EVIDENCE_TWO_DEVICES"
+falsifies = "evidence_of_captured"
+says = "the second signature of the evidence is checked with any device key"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "RAISE_ANY"
+falsifies = "raise_only_captured"
+says = "a device raises its boot count on an announcement it has not checked"
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
+
+[[keys_variant]]
+name = "RAISE_SAME_KEY"
+falsifies = "raise_only_captured"
+says = "a device raises its boot count on its own session key pair"
+tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
+
+[[keys_variant]]
+name = "RAISE_USED_COUNT"
+falsifies = "evidence_of_captured"
+says = "a raise draws its own session, under a used count, any key pair"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "ANNOUNCEMENT_OPEN_ADDRESSEE"
+falsifies = "announcement_agreement"
+says = "the signature does not cover the addressee"
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
+
+[[keys_variant]]
+name = "ONE_SECRET"
+falsifies = "packet_authentic"
+says = "the packet key uses the sender's secret only"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "HEADER_OPEN"
+falsifies = "packet_authentic"
+says = "the packet authentication leaves out the header"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "SAME_KIND"
+falsifies = "packet_authentic"
+says = "a setup packet and a data packet carry one kind label"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "GROUP_UNBOUND"
+falsifies = "packet_authentic"
+says = "neither announcements nor the key name the group and the suite"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLEAR_PACKET"
+falsifies = "packet_secret"
+says = "the body of a packet is sent beside the packet"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "SELF_EXCHANGE"
+falsifies = "no_self_exchange"
+says = "a device answers its own announcement"
+tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
+
+[[keys_variant]]
+name = "PACKET_ANY_EXCHANGE"
+falsifies = "members_only"
+says = "a packet is taken under the key of a bootstrapping exchange"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "PEER_UNCHECKED"
+falsifies = "members_only"
+says = "a device exchanges with a member whose line it has not learned"
+tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
+
+[[keys_variant]]
+name = "PIPE_KEPT"
+falsifies = "accepted_under_current_pipe"
+says = "the keys of an ended pipe are kept and used"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_variant]]
+name = "ENDED_CAPTURED"
+falsifies = "ended_session_not_captured"
+says = "a session that has ended is captured"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "BOOTSTRAP_NO_BINDER"
+falsifies = "code_binder"
+says = "the new device's announcement carries no tag"
+tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
+
+[[keys_variant]]
+name = "BOOTSTRAP_TAG_ONLY"
+falsifies = "bootstrapping_device"
+says = "the code secret is in the tag, not in the key"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "BOOTSTRAP_TAG_ONLY"
+falsifies = "bootstrapping_host"
+says = "the same defect, seen from the host"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "BOOTSTRAP_FIRST_UNSIGNED"
+falsifies = "bootstrapping_key_holder"
+says = "the host takes a first announcement without signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "SHORT_CONFIRM_UNCHECKED"
+falsifies = "bootstrapping_key_holder"
+says = "the host does not check the key confirmation of a short code"
+tests = ["tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code", "tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt"]
+
+[[keys_variant]]
+name = "BOOTSTRAP_NUMBER_SECRET"
+falsifies = "code_secret"
+says = "the code number is the secret itself"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "BOOTSTRAP_REUSE"
+falsifies = "code_once"
+says = "a successful bootstrapping leaves the bootstrapping code open"
+tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
+
+[[keys_variant]]
+name = "SHORT_CODE_TAGGED"
+falsifies = "short_code_guessed"
+says = "a short code is sent with its tag, which tests a guess offline"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "WINDOW_IGNORED"
+falsifies = "guess_in_window"
+says = "attempts with a short code go on after its window closed"
+tests = ["tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one"]
+
+[[keys_variant]]
+name = "BOOTSTRAP_ANY_KEY"
+falsifies = "code_named"
+says = "the host does not compare the device key named"
+tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
+
+[[keys_variant]]
+name = "BOOTSTRAP_ANY_HOST"
+falsifies = "code_named_host"
+says = "the new device does not compare the host key named"
+tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_only_its_addressee"]
+
+[[keys_variant]]
+name = "BOOTSTRAP_HOST_UNSIGNED"
+falsifies = "bootstrapping_named_host"
+says = "the new device takes a host without a signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "BOOTSTRAP_ANY_GROUP"
+falsifies = "code_named_group"
+says = "the new device does not compare the group named"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "BOOTSTRAP_NO_STATE"
+falsifies = "bootstrapping_host_in_state"
+says = "the new device takes a group without a group state"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLOSED_ACTS"
+falsifies = "stopped_acts_nothing"
+says = "a device that holds the group closure still acts in the group"
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
+
+[[keys_variant]]
+name = "MOVED_ACTS"
+falsifies = "moved_acts_nothing"
+says = "a device that moved still acts in the group it left"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_variant]]
+name = "REMOVED_ACTS"
+falsifies = "stopped_acts_nothing"
+says = "a device that was removed still acts in the group"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member"]
+
+[[keys_variant]]
+name = "UNAVAILABLE_ACTS"
+falsifies = "stopped_acts_nothing"
+says = "a device told the update is unavailable still acts in the group"
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+
+[[keys_variant]]
+name = "OWN_EVIDENCE_ACTS"
+falsifies = "stopped_acts_nothing"
+says = "a device with evidence that its own key is copied still acts"
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops", "tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
+
+[[keys_variant]]
+name = "RAISED_ACTS"
+falsifies = "stopped_acts_nothing"
+says = "a device that raised its boot count still acts"
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+
+[[keys_variant]]
+name = "EXCHANGE_AFTER_MOVE"
+falsifies = "moved_acts_nothing"
+says = "a device that moved still exchanges in the group it left"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+
+[[keys_variant]]
+name = "TOOL_ANY_KEY"
+falsifies = "request_secret"
+says = "the tool takes the host's session key pair without its signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "REQUEST_OPEN"
+falsifies = "request_secret"
+says = "the key of a request leaves out the encapsulated secret"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "REQUEST_UNSIGNED"
+falsifies = "response_to_tool"
+says = "the host answers a request without the authorization"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "RESPONSE_NOT_EXPORTED"
+falsifies = "response_secret"
+says = "the key of a response leaves out the secret of its request"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "ADMISSION_UNSIGNED"
+falsifies = "admission_signed"
+says = "the tool takes an admission request without the host's signature"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "RESPONSE_ANY_REQUEST"
+falsifies = "admission_authentic"
+says = "the tool opens a response with the key of another request it made"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "BOOTSTRAP_SECOND_UNSIGNED"
+falsifies = "announcement_agreement"
+says = "the host takes an addressed announcement unsigned"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "CLEAR_PACKET"
+falsifies = "state_packet_secret"
+says = "the same defect, seen from a state packet"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+
+[[keys_variant]]
+name = "PROPOSED_NAME_OPEN"
+falsifies = "proposed_name_secret"
+says = "the name a new device proposes is sent beside its acknowledgment"
+awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"

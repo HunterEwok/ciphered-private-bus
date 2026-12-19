@@ -76,6 +76,9 @@ pub enum Happening {
     },
     /// The power failed.
     PowerLost,
+    /// The device was given an older copy of its records, or the records of another device: its
+    /// key is in the adversary's hands from then on.
+    RecordsRestored,
 }
 
 /// One entry of the history.
@@ -162,6 +165,17 @@ impl Default for Start {
     }
 }
 
+/// A check run after every step of a run, with the world as it is then: what a test holds to of
+/// the whole run, beside what it checks itself.
+pub trait Observer: std::fmt::Debug {
+    /// Looks at the world after a step; an error ends the run.
+    ///
+    /// # Errors
+    ///
+    /// What the observer holds to does not hold.
+    fn after_step(&mut self, world: &mut World) -> Result<(), String>;
+}
+
 /// The simulation.
 #[derive(Debug)]
 pub struct World {
@@ -193,6 +207,8 @@ pub struct World {
     /// Participants the network does not reach: a message for them is not delivered to them,
     /// though the attacker may still give it to them with `deliver_to` or `inject`.
     pub isolated: Vec<Participant>,
+    /// The check run after every step, if any (`observe`).
+    pub observer: Option<Box<dyn Observer>>,
     random: Random,
 }
 
@@ -214,8 +230,36 @@ impl World {
             deadlines: Vec::new(),
             seen: Vec::new(),
             isolated: Vec::new(),
+            observer: None,
             random: Random::new(seed),
         }
+    }
+
+    /// Runs the observer, if there is one, on the world as it is now. The simulator runs it after
+    /// every step of a run, after a time is told and after a message is given.
+    ///
+    /// # Errors
+    ///
+    /// The observer found what it holds to broken.
+    pub fn observe(&mut self) -> Result<(), String> {
+        let Some(mut observer) = self.observer.take() else {
+            return Ok(());
+        };
+        let result = observer.after_step(self);
+        self.observer = Some(observer);
+        result
+    }
+
+    /// Gives a device without power the records `copy`: an older copy of its own, or those of
+    /// another device (api.md 5.2 forbids both; the result is a copied key).
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist.
+    pub fn restore_records(&mut self, position: usize, copy: &crate::storage::RecordStore) -> Result<(), String> {
+        self.device(position)?.store.restore(copy);
+        self.log(Participant::Device(position), Happening::RecordsRestored);
+        Ok(())
     }
 
     /// The generator of the run, for choices a test makes itself.
@@ -740,7 +784,9 @@ impl World {
         self.put_in_flight(Participant::Attacker, from_address, Destination::Reply { address: destination }, bytes);
         let envelope = self.network.in_flight().last().cloned().ok_or("the message did not go in flight")?;
         self.network.take(envelope.id);
-        self.deliver_to(&envelope, recipient)
+        let call = self.deliver_to(&envelope, recipient)?;
+        self.observe()?;
+        Ok(call)
     }
 
     /// Gives a device a message from `from_address` as `inject` does, without keeping the message
@@ -816,6 +862,7 @@ impl World {
         let call = self.device(position)?.handle_timeout(time)?;
         let call = self.called(Participant::Device(position), call);
         self.settle(Participant::Device(position))?;
+        self.observe()?;
         Ok(call)
     }
 
@@ -826,6 +873,12 @@ impl World {
     ///
     /// A participant broke a rule of the interface.
     pub fn step(&mut self) -> Result<bool, String> {
+        let taken = self.step_unobserved()?;
+        self.observe()?;
+        Ok(taken)
+    }
+
+    fn step_unobserved(&mut self) -> Result<bool, String> {
         if self.network.is_empty() {
             return self.advance_to_next_deadline();
         }
@@ -855,6 +908,7 @@ impl World {
     pub fn run_messages(&mut self, steps: usize) -> Result<usize, String> {
         for taken in 0..steps {
             if self.network.is_empty() {
+                self.observe()?;
                 return Ok(taken);
             }
             self.step()?;

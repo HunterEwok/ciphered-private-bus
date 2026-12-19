@@ -377,6 +377,7 @@ fn changes_nothing(
 /// Requirement: T-025
 /// Requirement: T-026
 /// Requirement: T-027
+/// Requirement: R-031
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_lines_not_for_the_receiver_change_nothing() -> Result<(), Failure> {
@@ -420,7 +421,7 @@ fn host_lines_not_for_the_receiver_change_nothing() -> Result<(), Failure> {
         }
         let claim = discard_claim(
             TEST,
-            &["T-025"],
+            &["T-025", "R-031"],
             "format C.3, 7.4",
             "a bootstrapped device discards a later HostLine whose own_line does not name it and whose own_absence \
              proves another key absent: it fails a check",

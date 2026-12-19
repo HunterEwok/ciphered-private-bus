@@ -641,3 +641,64 @@ fn a_member_takes_evidence_from_the_host_without_sending_it_back() -> Result<(),
     }
     Ok(())
 }
+
+/// Gives `device`, in order, the packets `sender` sent it since `mark` that the network did not
+/// deliver, as an isolated device's are kept.
+fn hand_packets(world: &mut World, sender: usize, mark: usize, device: &Member) -> Result<(), Failure> {
+    for envelope in packets_to(world, sender, mark, &device.reference) {
+        let _ = world.inject(Participant::Device(device.device), &envelope.from_address, envelope.bytes)?;
+    }
+    Ok(())
+}
+
+/// A group member out of reach while the group takes a next group state: the line packet of the
+/// other group member reaches it before the host's group state update packet, while it still holds
+/// the earlier group state, and it discards it. Once it takes the next group state and sends its own
+/// line packet, the other group member, which had sent its line packet to that session already,
+/// sends it once more; a transfer between them then goes through.
+///
+/// Requirement: R-060
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::a_line_packet_that_came_too_early_is_sent_once_more";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(sender), Some(late)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let late_participant = Participant::Device(late.device);
+        world.isolated.push(late_participant);
+        let mark = world.mark();
+        rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
+        world.isolated.retain(|isolated| *isolated != late_participant);
+        hand_packets(&mut world, sender.device, mark, &late)?;
+        hand_packets(&mut world, group.host.device, mark, &late)?;
+        settle_network(&mut world, TEST)?;
+        let after = world.mark();
+        let opened = send_transfer(&mut world, TEST, &sender, &late)?;
+        let accepted = accepted_from(&world, late.device, after, &sender.reference);
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-060"],
+                "format 9.13, 9.5",
+                "the group member whose line packet came too early sends it once more when it takes the other's line \
+                 packet of the next group state: the other then opens its transfer and accepts every data packet",
+            ),
+            &format!(
+                "open returned {opened:?}; transfer opened: {}; data packets accepted {accepted} of {TRANSFER_LENGTH}",
+                opened_from(&world, late.device, after, &sender.reference)
+            ),
+            opened == cpb_status::CPB_STATUS_OK
+                && opened_from(&world, late.device, after, &sender.reference)
+                && u32::try_from(accepted).ok() == Some(TRANSFER_LENGTH),
+        )?;
+    }
+    Ok(())
+}

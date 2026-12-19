@@ -28,6 +28,8 @@ use crate::tree::{TreeHash, leaf_hash, node_hash};
 
 /// The epoch of the test group.
 pub(super) const TEST_EPOCH: u16 = 2;
+/// The step from an epoch to the next.
+pub(super) const EPOCH_STEP: u16 = 1;
 /// The number of its group state.
 pub(super) const TEST_GROUP_STATE_NUMBER: u32 = 6;
 /// Its longest session lifetime, in seconds.

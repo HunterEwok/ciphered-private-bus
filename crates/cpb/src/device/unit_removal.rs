@@ -29,12 +29,15 @@ use super::unit_state::{
 };
 use super::unit_support::*;
 use crate::codec::{
-    Element, GroupState, HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, PacketKind, ProvenLine, Reader,
+    AnnouncementWithState, Element, GroupState, HostLine, KeyAbsenceProof, List, MESSAGE_HEADER_LENGTH,
+    OWN_MINOR_VERSION, PacketKind, ProvenLine, Reader, SessionAnnouncement,
 };
 use crate::status::Status;
 
 /// The number of the group state that removes the first group member.
 const REMOVING: u32 = LATER + 1;
+/// The number of a group state later than the one the host serves.
+const AFTER_REMOVING: u32 = REMOVING + 1;
 /// The line of the host in a group state of the second group member and the host.
 const HOST_LINE_WITHOUT_FIRST: u16 = 1;
 
@@ -295,6 +298,67 @@ fn a_member_the_host_no_longer_names_learns_from_the_host_that_it_is_removed() {
 
     give_to(&mut nodes, FIRST, HOST, &host_line).unwrap();
     assert_removed(&mut nodes[FIRST]);
+}
+
+/// An `AnnouncementWithState` of `group` with the line of node `line_of` in it and the
+/// session announcement in `announcement`.
+fn with_state_of(group: &TestGroup, line_of: usize, announcement: &[u8]) -> Vec<u8> {
+    let suite = group.suite;
+    let line = group.proven_line(u16::try_from(line_of).unwrap());
+    let message = AnnouncementWithState {
+        minor_version: OWN_MINOR_VERSION,
+        group_state: GroupState::read(&mut Reader::new(&group.state), suite).unwrap(),
+        line: ProvenLine::read(&mut Reader::new(&line), suite).unwrap(),
+        announcement: session_in(announcement),
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    message.write(suite, &mut bytes).unwrap();
+    bytes.0
+}
+
+#[test]
+fn the_host_checks_the_group_state_a_removed_device_shows_it() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let mut nodes = host_without_first(&mut memories);
+    let passed = announcements(&mut nodes);
+    let (first, second) = (from_node(&passed, FIRST), from_node(&passed, SECOND));
+    let first_address = nodes[FIRST].address;
+    let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
+    let genuine = with_state_of(&earlier, FIRST, &first);
+
+    // A group state later than the one the host serves.
+    let later = numbered(group_of(&nodes, HOST_LINE), AFTER_REMOVING);
+    assert_refused(&mut nodes, HOST, FIRST, &with_state_of(&later, FIRST, &first), Rule::GroupStateNumber);
+    // A device the group state the host serves still names.
+    assert_refused(&mut nodes, HOST, SECOND, &with_state_of(&earlier, SECOND, &second), Rule::LineNotHeld);
+    // The line of another device than the one announced.
+    assert_refused(&mut nodes, HOST, FIRST, &with_state_of(&earlier, SECOND, &first), Rule::LineNotHeld);
+    // A group state of another Group, signed by its owner.
+    let mut other_group = numbered(group_of(&nodes, HOST_LINE), EARLIER);
+    *other_group.next_owner_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
+    other_group.sign();
+    assert_refused(&mut nodes, HOST, FIRST, &with_state_of(&other_group, FIRST, &first), Rule::Epoch);
+    // An announcement of another epoch, signed by its device.
+    let session = session_in(&first);
+    let other_epoch = SessionAnnouncement { epoch: session.epoch.checked_add(EPOCH_STEP).unwrap(), ..session };
+    let other_epoch = signed_again(&nodes[FIRST], &earlier, &other_epoch);
+    assert_refused(&mut nodes, HOST, FIRST, &with_state_of(&earlier, FIRST, &other_epoch), Rule::Epoch);
+    // A line whose path does not lead to the key root of the group state.
+    let mut off_path = genuine.clone();
+    let state_end = MESSAGE_HEADER_LENGTH.checked_add(earlier.state.len()).unwrap();
+    let line = earlier.proven_line(u16::try_from(FIRST).unwrap());
+    let line_end = state_end.checked_add(line.len()).unwrap();
+    *off_path.get_mut(..line_end).unwrap().last_mut().unwrap() ^= FLIPPED_BIT;
+    assert_refused(&mut nodes, HOST, FIRST, &off_path, Rule::InclusionProof);
+    // A group state whose owner signature does not verify: a bit of its last byte flipped.
+    let mut unsigned = genuine.clone();
+    let state = unsigned.get_mut(MESSAGE_HEADER_LENGTH..).unwrap().get_mut(..earlier.state.len()).unwrap();
+    *state.last_mut().unwrap() ^= FLIPPED_BIT;
+    assert_refused(&mut nodes, HOST, FIRST, &unsigned, Rule::Signature);
+
+    give_to(&mut nodes, HOST, FIRST, &genuine).unwrap();
+    the_message(&mut nodes, HOST, Destination::Reply { address: first_address });
 }
 
 /// The host `core` goes on with the full group state of `group` in place of the one it hosts,

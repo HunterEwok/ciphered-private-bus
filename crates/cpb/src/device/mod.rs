@@ -64,6 +64,8 @@ mod unit_host;
 #[cfg(test)]
 mod unit_no_suite;
 #[cfg(test)]
+mod unit_offer;
+#[cfg(test)]
 mod unit_packets;
 #[cfg(test)]
 mod unit_packets_support;

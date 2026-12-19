@@ -20,8 +20,8 @@ use super::events::Event;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::records::RECORD_HEADER_LENGTH;
 use super::transmit::{Destination, TransportAddress};
-use super::unit_group_support::{Bytes, TestGroup};
-use super::unit_packets_support::{device_private, sealed_by};
+use super::unit_group_support::{Bytes, EPOCH_STEP, TestGroup};
+use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
 use super::unit_support::*;
@@ -30,8 +30,6 @@ use crate::codec::{
     EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
     SessionAnnouncement,
 };
-use crate::crypto::{Signer, suite_crypto};
-use crate::signed::sign_signed;
 use crate::status::Status;
 
 /// The copied keys a core of these tests keeps.
@@ -101,33 +99,6 @@ fn settle_first_round(mut nodes: Vec<Node<'_>>, group: TestGroup) -> (Vec<Node<'
     }
     assert!(settle(&mut nodes).is_empty());
     (nodes, group, first_round)
-}
-
-/// The session announcement in `message`, alone or in an `AnnouncementWithLine`.
-fn session_in(message: &[u8]) -> SessionAnnouncement<'_> {
-    let announcement = match AnyMessage::decode(message, first_suite()).unwrap() {
-        AnyMessage::SessionAnnouncement(session) => Announcement::Session(session),
-        AnyMessage::AnnouncementWithLine(with_line) => with_line.announcement,
-        other => panic!("not an announcement: {other:?}"),
-    };
-    let Announcement::Session(session) = announcement else { panic!("an addressed announcement") };
-    session
-}
-
-/// `session` signed again by the device of `node` over the Group of `group`.
-fn signed_again(node: &Node<'_>, group: &TestGroup, session: &SessionAnnouncement<'_>) -> Vec<u8> {
-    let suite = first_suite();
-    let crypto = suite_crypto(suite).unwrap();
-    let mut to_be_signed = Bytes::default();
-    session.write_to_be_signed(suite, &mut to_be_signed).unwrap();
-    let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
-    let mut signature = vec![0; suite.lengths().device_signature];
-    let private = device_private(&node.core);
-    sign_signed(crypto, Signer::Device, &private, &group.group(), &to_be_signed.0, &randomness, &mut signature)
-        .unwrap();
-    let mut whole = Bytes::default();
-    SessionAnnouncement { device_signature: &signature, ..*session }.write(suite, &mut whole).unwrap();
-    whole.0
 }
 
 /// The announcement of `earlier` with another `session_key` and the same boot count, signed by the
@@ -270,15 +241,20 @@ fn evidence_from_any_device_is_checked_before_it_is_kept() {
     let earlier = from_node(&first_round, SECOND);
     let later = second_session(&nodes[SECOND], &group, &earlier);
     let key = nodes[SECOND].public.clone();
-    // One session twice, two boot counts, or an announcement of another device: not evidence.
+    // One session twice, two boot counts, an announcement of another device, or one of another
+    // epoch than its Group: not evidence.
     let mut other_boot_count = session_in(&later);
     other_boot_count.boot_count = other_boot_count.boot_count.checked_add(1).unwrap();
     let other_boot_count = signed_again(&nodes[SECOND], &group, &other_boot_count);
     let host_announcement = from_node(&first_round, HOST);
+    let mut other_epoch = session_in(&later);
+    other_epoch.epoch = other_epoch.epoch.checked_add(EPOCH_STEP).unwrap();
+    let other_epoch = signed_again(&nodes[SECOND], &group, &other_epoch);
     let malformed = [
         evidence_of(&group, &key, &earlier, &earlier),
         evidence_of(&group, &key, &earlier, &other_boot_count),
         evidence_of(&group, &key, &earlier, &host_announcement),
+        evidence_of(&group, &key, &earlier, &other_epoch),
     ];
     for evidence in &malformed {
         assert_eq!(give_to(&mut nodes, FIRST, HOST, evidence), Err(Status::Discarded));

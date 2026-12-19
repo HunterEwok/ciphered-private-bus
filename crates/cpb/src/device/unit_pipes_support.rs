@@ -19,12 +19,14 @@ use super::events::Event;
 use super::log::KeyReference;
 use super::names::Rule;
 use super::transmit::{Destination, TransportAddress};
-use super::unit_group_support::TestGroup;
+use super::unit_group_support::{Bytes, TestGroup};
+use super::unit_packets_support::device_private;
 use super::unit_session_support::{START, join, join_as_host, poll_message};
 use super::unit_support::{Memory, entropy, first_suite, host_config, store_next};
-use crate::codec::{RefHashInput, RefHashValue, label};
+use crate::codec::{Announcement, AnyMessage, Element, RefHashInput, RefHashValue, SessionAnnouncement, label};
 use crate::crypto::schedule::ref_hash;
-use crate::crypto::suite_crypto;
+use crate::crypto::{Signer, suite_crypto};
+use crate::signed::sign_signed;
 use crate::status::Status;
 
 /// A byte of the memory of each core before it is made.
@@ -249,13 +251,38 @@ pub(super) fn assert_sent_back(nodes: &mut [Node<'_>], from: usize, to: usize, b
     let sent = poll_message(&mut nodes[from].core).unwrap();
     assert!(poll_message(&mut nodes[from].core).is_none());
     assert_eq!(sent.destination, Destination::Device { device: nodes[to].device(), address: nodes[to].address });
-    let announcement = match crate::codec::AnyMessage::decode(&sent.bytes, first_suite()).unwrap() {
-        crate::codec::AnyMessage::SessionAnnouncement(message) => crate::codec::Announcement::Session(message),
-        crate::codec::AnyMessage::AddressedSessionAnnouncement(message) => {
-            crate::codec::Announcement::Addressed(message)
-        }
+    let announcement = match AnyMessage::decode(&sent.bytes, first_suite()).unwrap() {
+        AnyMessage::SessionAnnouncement(message) => Announcement::Session(message),
+        AnyMessage::AddressedSessionAnnouncement(message) => Announcement::Addressed(message),
         other => panic!("not an announcement: {other:?}"),
     };
     assert_eq!(announcement.device(), nodes[to].device().as_bytes());
     assert_eq!(announcement.boot_count(), boot_count);
+}
+
+/// The session announcement in `message`, alone or in an `AnnouncementWithLine`.
+pub(super) fn session_in(message: &[u8]) -> SessionAnnouncement<'_> {
+    let announcement = match AnyMessage::decode(message, first_suite()).unwrap() {
+        AnyMessage::SessionAnnouncement(session) => Announcement::Session(session),
+        AnyMessage::AnnouncementWithLine(with_line) => with_line.announcement,
+        other => panic!("not an announcement: {other:?}"),
+    };
+    let Announcement::Session(session) = announcement else { panic!("an addressed announcement") };
+    session
+}
+
+/// `session` signed again by the device of `node` over the Group of `group`.
+pub(super) fn signed_again(node: &Node<'_>, group: &TestGroup, session: &SessionAnnouncement<'_>) -> Vec<u8> {
+    let suite = first_suite();
+    let crypto = suite_crypto(suite).unwrap();
+    let mut to_be_signed = Bytes::default();
+    session.write_to_be_signed(suite, &mut to_be_signed).unwrap();
+    let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
+    let mut signature = vec![0; suite.lengths().device_signature];
+    let private = device_private(&node.core);
+    sign_signed(crypto, Signer::Device, &private, &group.group(), &to_be_signed.0, &randomness, &mut signature)
+        .unwrap();
+    let mut whole = Bytes::default();
+    SessionAnnouncement { device_signature: &signature, ..*session }.write(suite, &mut whole).unwrap();
+    whole.0
 }

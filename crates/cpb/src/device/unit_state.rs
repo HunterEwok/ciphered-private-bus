@@ -291,15 +291,20 @@ pub(super) fn fields_of(group: &TestGroup) -> CertificateFields {
 const SECOND_LINE: u16 = 1;
 
 /// What an update of the tests is made of, by line index.
-struct UpdateParts {
+pub(super) struct UpdateParts {
     /// The group state number named as the receiver's.
-    number: u32,
+    pub(super) number: u32,
     /// The index of the line given as the receiver's.
-    own: u16,
+    pub(super) own: u16,
     /// The index of the line whose display name is given as the receiver's.
-    own_name: u16,
+    pub(super) own_name: u16,
     /// Whether a byte of the owner signature of the group state is changed.
-    broken_signature: bool,
+    pub(super) broken_signature: bool,
+    /// The fields of its group state certificate: those of the group state, unless a test names
+    /// others.
+    pub(super) certificate: CertificateFields,
+    /// The private key its certificate is signed with: the host's, unless a test names another.
+    pub(super) certificate_private: Vec<u8>,
 }
 
 /// The content of an update of `group` to node `to`, which names `number` as its group state:
@@ -310,11 +315,23 @@ fn update_content(nodes: &[Node<'_>], group: &TestGroup, to: usize, number: u32)
 
 /// As [`update_content`] with the parts that `change` sets; the certificate is signed with the
 /// host's private key `host_private`.
-fn update_with(host_private: &[u8], group: &TestGroup, to: usize, change: impl FnOnce(&mut UpdateParts)) -> Vec<u8> {
+pub(super) fn update_with(
+    host_private: &[u8],
+    group: &TestGroup,
+    to: usize,
+    change: impl FnOnce(&mut UpdateParts),
+) -> Vec<u8> {
     let own = u16::try_from(to).unwrap();
-    let mut parts = UpdateParts { number: EARLIER, own, own_name: own, broken_signature: false };
+    let mut parts = UpdateParts {
+        number: EARLIER,
+        own,
+        own_name: own,
+        broken_signature: false,
+        certificate: fields_of(group),
+        certificate_private: host_private.to_vec(),
+    };
     change(&mut parts);
-    let issued = certificate(group, &fields_of(group), host_private);
+    let issued = certificate(group, &parts.certificate, &parts.certificate_private);
     let mut bytes = vec![PacketKind::GroupStateUpdate.value()];
     bytes.extend_from_slice(&parts.number.to_be_bytes());
     // No owner key update within one epoch: a list of four length bytes.
@@ -387,16 +404,20 @@ const SECOND_INDEX: u16 = 1;
 
 /// A `HostLine` of `group` for line `own` of it, in the clear.
 fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
+    host_line_of_lines(group, &group.proven_line(group.host), &group.proven_line(own))
+}
+
+/// A `HostLine` of the group state of `group` with the encoded lines `host_bytes` as the host's
+/// and `own_bytes` as the receiver's, in the clear.
+pub(super) fn host_line_of_lines(group: &TestGroup, host_bytes: &[u8], own_bytes: &[u8]) -> Vec<u8> {
     let suite = group.suite;
-    let host_bytes = group.proven_line(group.host);
-    let own_bytes = group.proven_line(own);
     let place = Place::new("HostLine", "own_line", "7.4");
     let message = HostLine {
         minor_version: OWN_MINOR_VERSION,
         owner_key_updates: List::empty(suite),
         group_state: GroupState::read(&mut Reader::new(&group.state), suite).unwrap(),
-        host_line: ProvenLine::read(&mut Reader::new(&host_bytes), suite).unwrap(),
-        own_line: List::from_encoded(&own_bytes, suite, MAX_OWN_LINE_ELEMENTS, place).unwrap(),
+        host_line: ProvenLine::read(&mut Reader::new(host_bytes), suite).unwrap(),
+        own_line: List::from_encoded(own_bytes, suite, MAX_OWN_LINE_ELEMENTS, place).unwrap(),
         own_absence: KeyAbsenceProof { neighbors: List::empty(suite) },
         tail: &[],
     };

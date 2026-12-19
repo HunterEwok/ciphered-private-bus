@@ -78,6 +78,7 @@ class DiffieHellmanGroup(Protocol):
     public_key_length: int
     order: int
     derive_mask: int
+    byte_order: str
 
     def public_key(self, private_key: bytes) -> bytes: ...
 
@@ -93,6 +94,7 @@ class P256Group:
     public_key_length: int = 65
     order: int = P256_ORDER
     derive_mask: int = FULL_BYTE_MASK
+    byte_order: str = "big"
 
     def public_key(self, private_key: bytes) -> bytes:
         private = ec.derive_private_key(int.from_bytes(private_key, "big"), ec.SECP256R1())
@@ -114,7 +116,8 @@ class WeierstrassGroup:
     """DH on a curve of tools/cpb_crypto/curves.py: the x coordinate of (h * d) * Q, where h is the
     cofactor; a public key not on the curve or a shared point at infinity makes it fail. Public keys
     are uncompressed points (curveSM2, format.md, Section 4.8) or x || y little-endian (GOST,
-    Section 4.7); the x coordinate has the byte order of the public key."""
+    Section 4.7); the private key d and the x coordinate have the byte order of the public key, as
+    [RFC9367], Appendix A, prints d."""
 
     name: str
     curve: PrimeCurve
@@ -148,14 +151,14 @@ class WeierstrassGroup:
         return self.curve.decode_uncompressed(data)
 
     def public_key(self, private_key: bytes) -> bytes:
-        return self.encode(self.curve.multiply(int.from_bytes(private_key, "big"), self.curve.generator))
+        return self.encode(self.curve.multiply(int.from_bytes(private_key, self.byte_order), self.curve.generator))
 
     def shared_value(self, private_key: bytes, public_key: bytes) -> bytes:
         try:
             point = self.decode(public_key)
         except PointError as error:
             raise KemError(str(error)) from error
-        scalar = self.curve.cofactor * int.from_bytes(private_key, "big")
+        scalar = self.curve.cofactor * int.from_bytes(private_key, self.byte_order)
         shared = self.curve.multiply(scalar, point)
         if shared is None:
             raise KemError(f"{self.name}: the shared point is the point at infinity")
@@ -211,7 +214,7 @@ class Dhkem:
                 )
             )
             candidate[0] &= self.group.derive_mask
-            scalar = int.from_bytes(candidate, "big")
+            scalar = int.from_bytes(candidate, self.group.byte_order)
             if 0 < scalar < self.group.order:
                 private_key = bytes(candidate)
                 return private_key, self.group.public_key(private_key)

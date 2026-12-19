@@ -40,6 +40,74 @@ HEXADECIMAL = 16
 RFC4231_CASES = range(1, 8)
 RFC4231_LAST_CASE = 7
 RFC6234_WHOLE_BYTE_TESTS = (1, 2, 3, 4)
+STREEBOG256_BITS = 256
+STREEBOG512_BITS = 512
+# The order of the INTEGER values of a parameter set ([RFC7836], Sections 5.1 and 5.2.1).
+CANONICAL_PARAMETERS = ("p", "a", "b", "m", "q", "x", "y")
+TWISTED_EDWARDS_PARAMETERS = ("p", "a", "b", "e", "d", "m", "q", "x", "y", "u", "v")
+# The examples of [RFC7836], Appendix B, taken here: number, number of the next, kind, labels.
+RFC7836_EXAMPLES = (
+    (1, 2, "hmac 256", {"key": "Key K:", "data": "T:", "mac": "HMAC_GOSTR3411_2012_256 (K, T) value:"}),
+    (2, 3, "hmac 512", {"key": "Key K:", "data": "T:", "mac": "HMAC_GOSTR3411_2012_512 (K, T) value:"}),
+    (
+        7,
+        8,
+        "vko 256",
+        {
+            "ukm": "UKM value:",
+            "private_key_a": "Private key x of A:",
+            "public_key_a": "Public key x*P of A (curve point (X, Y)):",
+            "private_key_b": "Private key y of part B:",
+            "public_key_b": "Public key y*P of B (curve point (X, Y)):",
+            "kek": "KEK_VKO value:",
+        },
+    ),
+    (
+        8,
+        9,
+        "vko 512",
+        {
+            "ukm": "UKM value:",
+            "private_key_a": "Private key x of A:",
+            "public_key_a": "Public key x*P of A (curve point (X, Y)):",
+            "private_key_b": "Private key y of B:",
+            "public_key_b": "Public key y*P of B (curve point (X, Y)):",
+            "kek": "KEK_VKO value:",
+        },
+    ),
+    (
+        9,
+        10,
+        "kdf",
+        {"key": "K_in key:", "label": "Label:", "seed": "Seed:", "value": "KDF(K_in, label, seed) value:"},
+    ),
+)
+# The steps of the key schedule of [RFC9367], Appendix A.1.2, on the server side, by their labels.
+RFC9367_KEY_SCHEDULE = {
+    "early_secret": "EarlySecret = HKDF-Extract(Salt: 0^256, IKM: 0^256):",
+    "derived": 'HKDF-Expand-Label(EarlySecret, "derived", "", 32):',
+    "shared": "ECDHE:",
+    "handshake_secret": "HandshakeSecret = HKDF-Extract(Salt: Derived #0, IKM: ECDHE):",
+    "transcript_hash": "TH1 = Transcript-Hash(HM1):",
+    "traffic_secret": 'HKDF-Expand-Label(HandshakeSecret, "s hs traffic", TH1, 32):',
+    "key": 'server_write_key_hs = HKDF-Expand-Label(SHTS, "key", "", 32):',
+    "iv": 'server_write_iv_hs = HKDF-Expand-Label(SHTS, "iv", "", 16):',
+    "finished_key": 'server_finished_key = HKDF-Expand-Label(SHTS, "finished", "", 32):',
+    "finished_transcript_hash": "Transcript-Hash(HMFinished):",
+    "finished": "HMAC(server_finished_key,Transcript-Hash(HMFinished)):",
+}
+# The dumps that follow the key of a record in [RFC9367], Appendix A.1.2, and their names here.
+RECORD_LABELS = {
+    "seqnum:": "sequence_number",
+    "nonce:": "nonce",
+    "additional_data:": "associated_data",
+    "TLSInnerPlaintext:": "plaintext",
+    "TLSCiphertext:": "ciphertext",
+}
+# In the DER of the certificate: the OBJECT IDENTIFIER of id-tc26-gost-3410-2012-256-paramSetB
+# (1.2.643.7.1.2.1.1.2), then the BIT STRING of the key holding an OCTET STRING of 64 bytes, x || y
+# little-endian ([RFC9215], Section 4.3).
+PARAMSET_B_PUBLIC_KEY = r"06092a8503070102010102.*?0343000440([0-9a-f]{128})"
 
 # Lines of a page break of an RFC in plain text: the footer, the form feed and the header.
 PAGE_BREAK = re.compile(r"\n[^\n]*\[Page \d+\]\n\x0c?\n?(?:RFC \d+|Internet-Draft)[^\n]*\n", re.MULTILINE)
@@ -392,6 +460,273 @@ def rfc8998(text: str) -> list[dict[str, Any]]:
     return [{"section": "A.1"} | fields]
 
 
+def value_after_blank_lines(text: str, label: str) -> str:
+    """As value_after, for [RFC7836], Appendix B, whose values run on after the blank lines left by
+    a page break: blank lines are skipped, and the value ends at the first other line."""
+    lines = text.splitlines()
+    for number, line in enumerate(lines):
+        if line.strip() != label:
+            continue
+        digits = []
+        for following in lines[number + 1 :]:
+            if not following.strip():
+                continue
+            if re.fullmatch(r"\s*(?:[0-9A-Fa-f]{2}\s*)+", following) is None:
+                break
+            digits.append(hex_digits(following))
+        if digits:
+            return "".join(digits)
+    raise SourceError(f"no value after {label!r}")
+
+
+def equation_value(text: str, name: str) -> str:
+    """`name = hex` of [RFC6986] and [RFC7801], the hex running on over indented lines and ending
+    with an optional full stop or comma; for `b = X[K_10]...(a) = hex`, the hex after the last `=`."""
+    found = re.search(
+        rf"^\s*{re.escape(name)} =(?: [^\n=]*=)? ([0-9a-f]+)[.,]?\n((?:\s+[0-9a-f]+[.,]?\n)*)", text, re.MULTILINE
+    )
+    if found is None:
+        raise SourceError(f"no value of {name}")
+    return hex_digits(found.group(1) + found.group(2))
+
+
+@dataclass(frozen=True)
+class OffsetDump:
+    """A labelled dump of [RFC9058] or [RFC9367]: lines of a hex offset and up to 16 bytes."""
+
+    label: str
+    value: str
+    side: str | None
+
+
+OFFSET_LINE = re.compile(r"^\s*([0-9A-F]{4,5}):((?:\s+[0-9A-F]{2})*)\s*$")
+SIDE_MARKER = re.compile(r"-{3,}(Server|Client)-{3,}")
+
+
+def offset_dumps(text: str) -> list[OffsetDump]:
+    """Every dump in order, with its label (the last line before it that ends with a colon) and the
+    side named by the last marker line `---Server---` or `---Client---` before it. Each offset must
+    count the bytes before its line, so that no line of a value is lost."""
+    dumps = []
+    label = None
+    side = None
+    digits: list[str] | None = None
+    for line in text.splitlines():
+        marker = SIDE_MARKER.search(line)
+        row = OFFSET_LINE.match(line)
+        if row is not None and label is not None:
+            if digits is None:
+                digits = []
+            if int(row.group(1), HEXADECIMAL) * HEX_DIGITS_PER_BYTE != len("".join(digits)):
+                raise SourceError(f"dump {label!r}: offset {row.group(1)} after a gap")
+            digits.append(row.group(2).replace(" ", "").lower())
+            continue
+        if not line.strip():
+            continue
+        if digits is not None:
+            dumps.append(OffsetDump(label or "", "".join(digits), side))
+            digits = None
+            label = None
+        if marker is not None:
+            side = marker.group(1).lower()
+        label = line.strip() if line.strip().endswith(":") else None
+    if digits is not None:
+        dumps.append(OffsetDump(label or "", "".join(digits), side))
+    return dumps
+
+
+def first_dump(dumps: list[OffsetDump], label: str) -> str:
+    for dump in dumps:
+        if dump.label == label:
+            return dump.value
+    raise SourceError(f"no dump {label!r}")
+
+
+def rfc6986(text: str) -> list[dict[str, Any]]:
+    """The messages and hash codes as [RFC6986] prints them: numbers, written from the most
+    significant byte. The byte string that is hashed is the message read backwards, and the hash
+    code as a byte string is the printed value read backwards ([RFC6986], Section 10)."""
+    cases = []
+    for example in (1, 2):
+        message = equation_value(section(text, f"10.{example}.  Example {example}", f"10.{example}.1."), f"M{example}")
+        for subsection, bits in ((1, STREEBOG512_BITS), (2, STREEBOG256_BITS)):
+            heading = f"10.{example}.{subsection}.  For Hash Function with {bits}-Bit Hash Code"
+            following = f"10.{example}.{subsection + 1}." if subsection == 1 else ("10.2." if example == 1 else "11.")
+            body = section(text, heading, following)
+            cases.append(
+                {
+                    "section": f"10.{example}.{subsection}",
+                    "bits": bits,
+                    "message": message,
+                    "digest": equation_value(body, f"H(M{example})"),
+                }
+            )
+    return cases
+
+
+def rfc7801(text: str) -> list[dict[str, Any]]:
+    schedule = section(text, "5.4.  Key Schedule", "5.5.")
+    encryption = section(text, "5.5.  Test Encryption", "5.6.")
+    return [
+        {
+            "section": "5.4, 5.5",
+            "key": equation_value(schedule, "K"),
+            "plaintext": equation_value(encryption, "a"),
+            "ciphertext": equation_value(encryption, "b"),
+        }
+    ]
+
+
+def rfc9058(text: str) -> list[dict[str, Any]]:
+    cases = []
+    for number in (1, 2):
+        dumps = offset_dumps(
+            section(text, f"A.1.{number}.  Example {number}", f"A.1.{number + 1}." if number == 1 else "A.2.")
+        )
+        cases.append(
+            {
+                "section": f"A.1.{number}",
+                "key": first_dump(dumps, "Encryption key K:"),
+                "nonce": first_dump(dumps, "ICN:"),
+                "associated_data": first_dump(dumps, "Associated authenticated data A:"),
+                "plaintext": first_dump(dumps, "Plaintext P:"),
+                "ciphertext": first_dump(dumps, "C:"),
+                "tag": first_dump(dumps, "Tag T:"),
+            }
+        )
+    return cases
+
+
+def parameter_integers(body: str) -> list[str]:
+    """The INTEGER values of a parameter set of [RFC7836], Appendix A, in order."""
+    values: list[str] = []
+    current: list[str] | None = None
+    for line in body.splitlines():
+        if line.strip() == "INTEGER":
+            if current:
+                values.append("".join(current))
+            current = []
+        elif current is not None and re.fullmatch(r"\s*(?:[0-9A-F]{2}\s*)+", line):
+            current.append(hex_digits(line))
+        elif current is not None and line.strip():
+            values.append("".join(current))
+            current = None
+    if current:
+        values.append("".join(current))
+    return values
+
+
+def rfc7836(text: str) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    for subsection, next_heading, names in (
+        ("A.1.  Canonical Form Parameters", "A.2.", CANONICAL_PARAMETERS),
+        ("A.2.  Twisted Edwards Form Parameters", "Appendix B.", TWISTED_EDWARDS_PARAMETERS),
+    ):
+        body = section(text, subsection, next_heading)
+        for found in re.finditer(r"Parameter set: (\S+)(.*?)(?=Parameter set:|\Z)", body, re.DOTALL):
+            values = parameter_integers(found.group(2))
+            if len(values) != len(names):
+                raise SourceError(f"{found.group(1)}: {len(values)} integers, not {len(names)}")
+            cases.append(
+                {
+                    "section": subsection.split("  ")[0].removesuffix("."),
+                    "kind": "parameter set",
+                    "name": found.group(1),
+                }
+                | dict(zip(names, values, strict=True))
+            )
+    examples = section(text, "Appendix B.  Test Examples", "Appendix C.")
+    for number, next_number, kind, labels in RFC7836_EXAMPLES:
+        body = section(examples, f"   {number})", f"   {next_number})")
+        cases.append(
+            {"section": f"B, example {number}", "kind": kind}
+            | {name: value_after_blank_lines(body, label) for name, label in labels.items()}
+        )
+    return cases
+
+
+def rfc7091(text: str) -> list[dict[str, Any]]:
+    """The example of [RFC7091], Section 7: each number in its hexadecimal form."""
+    values = {}
+    for name in ("p", "a", "b", "m", "q", "x_p", "y_p", "d", "x_q", "y_q", "e", "k", "r", "s"):
+        found = re.search(rf"^\s*{re.escape(name)} = 0x([0-9A-F]+)((?:\\\\\n\s*[0-9A-F]+)*)\s*$", text, re.MULTILINE)
+        if found is None:
+            raise SourceError(f"7: no hexadecimal value of {name}")
+        values[name] = hex_digits(found.group(1) + found.group(2).replace("\\", ""))
+    return [{"section": "7"} | values]
+
+
+def rfc9367(text: str) -> list[dict[str, Any]]:
+    """Example 1 of [RFC9367], Appendix A.1 (TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S, ECDHE on
+    GC512C, server signature gostr34102012_256b). The key of TLSTREE for a record is that of the
+    side named by the marker line before the record: two labels of the example name the other
+    side's key, and its values are those of the marker's side."""
+    body = section(text, "A.1.2.  Test Examples", "A.2.  Example 2")
+    dumps = offset_dumps(body)
+    cases: list[dict[str, Any]] = []
+    for private, peer, own in (("d_C^res:", "Q_S^res:", "Q_C^res:"), ("d_S^res:", "Q_C^res:", "Q_S^res:")):
+        cases.append(
+            {
+                "section": "A.1.2",
+                "kind": "ecdhe",
+                "curve": "id-tc26-gost-3410-2012-512-paramSetC",
+                "private_key": first_dump(dumps, private),
+                "public_key": first_dump(dumps, own),
+                "peer_public_key": first_dump(dumps, peer),
+                "shared": first_dump(dumps, "ECDHE:"),
+            }
+        )
+    cases.append(
+        {"section": "A.1.2", "kind": "key schedule"}
+        | {name: first_dump(dumps, label) for name, label in RFC9367_KEY_SCHEDULE.items()}
+    )
+    keys = {}
+    for dump in dumps:
+        named = re.match(r"(\w+_write_key_(?:hs|ap)) = HKDF-Expand-Label", dump.label)
+        if named is not None:
+            keys[named.group(1)] = dump.value
+    for position, dump in enumerate(dumps):
+        tree = re.fullmatch(r"\w+_record_write_key = TLSTREE\(\w+_write_key_(hs|ap), (\d+)\):", dump.label)
+        if tree is None:
+            continue
+        root = f"{dump.side}_write_key_{tree.group(1)}"
+        cases.append(
+            {
+                "section": "A.1.2",
+                "kind": "tlstree",
+                "root": root,
+                "root_key": keys[root],
+                "index": int(tree.group(2)),
+                "key": dump.value,
+            }
+        )
+        record = {
+            following.label: following.value for following in dumps[position + 1 : position + len(RECORD_LABELS) + 1]
+        }
+        if set(record) == set(RECORD_LABELS):
+            cases.append(
+                {"section": "A.1.2", "kind": "record", "key": dump.value}
+                | {name: record[label] for label, name in RECORD_LABELS.items()}
+            )
+    certificate = re.search(r"ASN\.1Cert:\s*\n\s*length:\s*\w+\s*\n\s*vector:((?:[ \t]+[0-9A-F]+\n)+)", body)
+    if certificate is None:
+        raise SourceError("A.1.2: no certificate")
+    public_key = re.search(PARAMSET_B_PUBLIC_KEY, hex_digits(certificate.group(1)))
+    if public_key is None:
+        raise SourceError("A.1.2: no public key of paramSetB in the certificate")
+    cases.append(
+        {
+            "section": "A.1.2",
+            "kind": "certificate verify",
+            "curve": "id-tc26-gost-3410-2012-256-paramSetB",
+            "public_key": public_key.group(1),
+            "transcript_hash": first_dump(dumps, "Transcript-Hash(HMCertificateVerify):"),
+            "signature": first_dump(dumps, "sgn:"),
+        }
+    )
+    return cases
+
+
 @dataclass(frozen=True)
 class Source:
     name: str
@@ -471,6 +806,49 @@ SOURCES = (
         "https://www.ietf.org/archive/id/draft-shen-sm2-ecdsa-02.txt",
         "f46cbfd74c572e33d3aa73a23777c05ccc2c32f93cc47e8a5875c8e67b2854a7",
         sm2_draft,
+    ),
+    Source(
+        "rfc6986",
+        "RFC 6986, GOST R 34.11-2012: Hash Function",
+        "https://www.rfc-editor.org/rfc/rfc6986.txt",
+        "fd5ea9e36d74743bbc49df7652e82d00aa97195aa40b6594d39ef4f0028e2226",
+        rfc6986,
+    ),
+    Source(
+        "rfc7801",
+        'RFC 7801, GOST R 34.12-2015: Block Cipher "Kuznyechik"',
+        "https://www.rfc-editor.org/rfc/rfc7801.txt",
+        "4e78cccae8ba582fa2e316aa8cbbb404ae0355d0a06b76d685482c0a0a842c69",
+        rfc7801,
+    ),
+    Source(
+        "rfc9058",
+        "RFC 9058, Multilinear Galois Mode (MGM)",
+        "https://www.rfc-editor.org/rfc/rfc9058.txt",
+        "2bc87e4c0078a6807a31307292e9b940092e0ef38e9c3c6c35f5f1ea5f1b312f",
+        rfc9058,
+    ),
+    Source(
+        "rfc7836",
+        "RFC 7836, Guidelines on the Cryptographic Algorithms to Accompany the Usage of Standards"
+        " GOST R 34.10-2012 and GOST R 34.11-2012",
+        "https://www.rfc-editor.org/rfc/rfc7836.txt",
+        "f92f3197751c5defd87e54b383d399d27f316761c379403af24efc8471577731",
+        rfc7836,
+    ),
+    Source(
+        "rfc7091",
+        "RFC 7091, GOST R 34.10-2012: Digital Signature Algorithm",
+        "https://www.rfc-editor.org/rfc/rfc7091.txt",
+        "559d87823305916db8996dad7bd954c6c8db58cd34df11748f4f0947b01c5758",
+        rfc7091,
+    ),
+    Source(
+        "rfc9367",
+        "RFC 9367, GOST Cipher Suites for Transport Layer Security (TLS) Protocol Version 1.3",
+        "https://www.rfc-editor.org/rfc/rfc9367.txt",
+        "fa0540bfed3f47c9bdac1cfc94237d0827d0babe19e1db55d196bb78d260a75b",
+        rfc9367,
     ),
 )
 

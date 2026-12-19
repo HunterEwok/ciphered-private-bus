@@ -29,6 +29,13 @@ from cpb_device.wire import (
 
 SESSION_LIFETIME = 3600
 
+# Which owner key an owner key update reveals or a group closure names (Sections 6.5 and 6.6): the
+# next owner key the Group names by its hash, the owner key of the Group itself, or a new key the
+# Group does not name.
+NEXT_KEY = "next"
+CURRENT_KEY = "current"
+FRESH_KEY = "fresh"
+
 
 class Owner:
     """The group owner's tool, as far as the test needs it: the Group, full group states and owner
@@ -50,6 +57,8 @@ class Owner:
             "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_owner),
         }
         self.requests: dict[bytes, Any] = {}
+        # The Group of the epoch before the current one, and its next owner key, once an update moved it.
+        self.previous: tuple[dict[str, Any], bytes] | None = None
 
     def new_key(self) -> bytes:
         """A new owner key pair; gives its public key."""
@@ -64,6 +73,88 @@ class Owner:
         if private_key is None:
             return None
         return self.wire.suite.owner_signature.sign(private_key, content)
+
+    def owner_key(self, which: str) -> bytes:
+        """The public owner key that `which` names: NEXT_KEY, CURRENT_KEY or FRESH_KEY."""
+        if which == CURRENT_KEY:
+            return self.public_key
+        if which == FRESH_KEY:
+            return self.new_key()
+        return self.next_key
+
+    def next_owner_key(self, owner_key: bytes) -> dict[str, Any]:
+        return {"cipher_suite": self.wire.suite_number, "owner_key": owner_key}
+
+    def resigned(self, type_name: str, data: bytes, signed_changes: dict[str, Any] | None) -> bytes:
+        """`data` with `signed_changes` made after its signature."""
+        if not signed_changes:
+            return data
+        return self.wire.write(type_name, merge(self.wire.read(type_name, data), signed_changes))
+
+    def key_update(
+        self,
+        *,
+        revealed: str = NEXT_KEY,
+        changes: dict[str, Any] | None = None,
+        signed_changes: dict[str, Any] | None = None,
+        advance: bool = False,
+    ) -> bytes:
+        """An owner key update of the Group it holds (Section 6.5) that reveals the key `revealed`
+        names, signed with that key over the Group the update names, with `changes` made before the
+        signature and `signed_changes` after it. With `advance` the store then holds the Group of the
+        next epoch, as a device that takes the update does."""
+        new_owner_key = self.owner_key(revealed)
+        after = self.new_key()
+        next_after = self.wire.write("NextOwnerKey", self.next_owner_key(after))
+        update = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "group": self.group,
+            "new_owner_key": self.next_owner_key(new_owner_key),
+            "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_after),
+            "owner_signature": b"",
+        }
+        update = merge(update, changes or {})
+        private_key = self.private_keys[new_owner_key]
+        signed = self.wire.signed("OwnerKeyUpdate", update, private_key, update["group"], by_owner=True)
+        if advance:
+            self.previous = (self.group, self.next_key)
+            self.group = {
+                "owner_key": new_owner_key,
+                "epoch": self.group["epoch"] + 1,
+                "next_owner_key_hash": update["next_owner_key_hash"],
+            }
+            self.public_key, self.private_key, self.next_key = new_owner_key, private_key, after
+        return self.resigned("OwnerKeyUpdate", signed, signed_changes)
+
+    def closure(
+        self,
+        *,
+        closing: str = NEXT_KEY,
+        changes: dict[str, Any] | None = None,
+        signed_changes: dict[str, Any] | None = None,
+        of_previous_epoch: bool = False,
+    ) -> bytes:
+        """The group closure of the Group it holds (Section 6.6), naming and signed with the key
+        `closing` names, with `changes` made before the signature and `signed_changes` after it.
+        With `of_previous_epoch` it is the closure approved in advance for the epoch before, whose
+        Group and closing key are then replaced by the current ones."""
+        group, closing_key = self.group, self.owner_key(closing)
+        if of_previous_epoch and self.previous is not None:
+            group, closing_key = self.previous
+        value = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "group": group,
+            "closing_key": self.next_owner_key(closing_key),
+            "owner_signature": b"",
+        }
+        value = merge(value, changes or {})
+        signed = self.wire.signed("GroupClosure", value, self.private_keys[closing_key], value["group"], by_owner=True)
+        if of_previous_epoch:
+            current = {"group": self.group, "closing_key": self.next_owner_key(self.next_key)}
+            signed = self.resigned("GroupClosure", signed, current)
+        return self.resigned("GroupClosure", signed, signed_changes)
 
     def salted(self, name: bytes) -> dict[str, Any]:
         return {"salt": self.random.take("salt", self.wire.schema.numbers["Nsalt"]), "name": name}

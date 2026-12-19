@@ -1185,7 +1185,8 @@ refused_by = "a certificate of a group state the member does not hold is not tak
 file = "bus_impossible.pyv.part"
 number = 35
 says = "a device that moved to a later epoch takes the closure of the epoch it left"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+refused_by = "a device that moved discards the group closure of the epoch it left (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1204,7 +1205,8 @@ refused_by = "a group state or group closure of a later epoch is discarded until
 file = "bus_impossible.pyv.part"
 number = 38
 says = "a device moves by a record that names another suite than the group's"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+refused_by = "a device takes no owner key update that names another suite than its group's (format 6.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1217,7 +1219,8 @@ refused_by = "a group state or group closure of a later epoch is discarded until
 file = "bus_impossible.pyv.part"
 number = 40
 says = "a device moves to an epoch that is not above its own"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+refused_by = "a device takes an owner key update only when its Group is the one the device holds: an update it took again names the epoch it left (format 6.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1235,7 +1238,8 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_impossible.pyv.part"
 number = 43
 says = "a device that moved to a later epoch accepts a setup packet made for a group state of the epoch it left"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+refused_by = "a device that moved ended the session of the epoch it left and discards a setup packet made in it (format 6.5, 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1674,55 +1678,55 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 name = "UPDATE_UNSIGNED"
 falsifies = "move_by_owner"
 says = "an owner key update record is taken without its signature"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "UPDATE_EPOCH_OPEN"
 falsifies = "move_by_owner"
 says = "the signature on a record leaves out the new epoch"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "UPDATE_ANY_EARLIER"
 falsifies = "move_by_owner"
 says = "the group a record names is not compared"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "UPDATE_CURRENT_KEY"
 falsifies = "move_by_owner"
 says = "a record is signed with the owner key of the group it leaves"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "NEXT_UNCHECKED"
 falsifies = "move_by_owner"
 says = "the key that signs a record is not compared with the hash it must have"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "NEXT_UNCHECKED"
 falsifies = "move_by_next_key"
 says = "the same defect, with no step that commits to the key"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "NEXT_HASH_OPEN"
 falsifies = "move_by_owner"
 says = "the signature on a record leaves out the hash of the key after it"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "CHAIN_GAP"
 falsifies = "move_by_owner"
 says = "a device passes epochs by a chain with a missing link"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "SUITE_ANY"
 falsifies = "move_suite"
 says = "the suite in the record is not compared"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "LINE_NOT_INCLUDED"
@@ -1740,25 +1744,25 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host
 name = "CLOSURE_UNSIGNED"
 falsifies = "closure_authentic"
 says = "the group closure is taken without its signature"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "CLOSURE_EPOCH_OPEN"
 falsifies = "closure_authentic"
 says = "the signature on a closure leaves out the epoch and the next key hash"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "CLOSURE_CURRENT_KEY"
 falsifies = "closure_authentic"
 says = "the group closure is signed with the owner key of the group"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "CLOSURE_NEXT_UNCHECKED"
 falsifies = "closure_authentic"
 says = "the key that signs a group closure is not compared with the hash"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "CLOSURE_UNREACHED"
@@ -2088,7 +2092,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_
 name = "MOVED_ACTS"
 falsifies = "moved_acts_nothing"
 says = "a device that moved still acts in the group it left"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "REMOVED_ACTS"
@@ -2118,7 +2122,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 name = "EXCHANGE_AFTER_MOVE"
 falsifies = "moved_acts_nothing"
 says = "a device that moved still exchanges in the group it left"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "TOOL_ANY_KEY"

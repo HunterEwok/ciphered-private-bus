@@ -20,11 +20,11 @@ from typing import Any, TextIO
 
 from cpb_device import invalid
 from cpb_device.device import PAIR, Device
-from cpb_device.owner import Owner
+from cpb_device.owner import NEXT_KEY, Owner
 
 HEX_FIELD = "hex"
 # The commands of a group owner's key store, by the name the test gives it.
-OWNER_COMMANDS = frozenset(("owner_full_group_state", "owner_request"))
+OWNER_COMMANDS = frozenset(("owner_full_group_state", "owner_request", "owner_key_update", "owner_closure"))
 # What a test may set on a device with the command "set".
 SETTABLE = frozenset(
     (
@@ -184,6 +184,20 @@ class Server:
                 members,
                 state_changes=from_changes(request.get("state_changes", {})),
                 full_changes=from_changes(request.get("full_changes", {})),
+            )
+        if command == "owner_key_update":
+            return owner.key_update(
+                revealed=request.get("revealed", NEXT_KEY),
+                changes=from_changes(request.get("changes", {})),
+                signed_changes=from_changes(request.get("signed_changes", {})),
+                advance=request.get("advance", False),
+            )
+        if command == "owner_closure":
+            return owner.closure(
+                closing=request.get("closing", NEXT_KEY),
+                changes=from_changes(request.get("changes", {})),
+                signed_changes=from_changes(request.get("signed_changes", {})),
+                of_previous_epoch=request.get("of_previous_epoch", False),
             )
         return owner.request(
             raw(request, "announcement"),

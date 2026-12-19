@@ -30,9 +30,10 @@ from cpb_device.device import (
     Device,
     split_messages,
 )
-from cpb_device.owner import Owner
+from cpb_device.owner import CURRENT_KEY, FRESH_KEY, Owner
 from cpb_device.server import serve
-from cpb_device.wire import CODE_NUMBER, Wire
+from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
+from cpb_format.errors import FormatError
 
 SUITES = (0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006)
 OWNER_ADDRESS = b"owner"
@@ -246,6 +247,74 @@ class GroupLifeTest(unittest.TestCase):
         self.assertEqual(split_messages(code + code), [code, code])
         self.assertEqual(ALL_DEVICES["kind"], "all")
         self.assertEqual(len(wire.ref(CODE_NUMBER, b"")), wire.lengths["Nh"])
+
+
+class OwnerKeyMessagesTest(unittest.TestCase):
+    """Each owner key update and group closure the key store makes fails exactly the check of
+    Sections 6.5 and 6.6 the test means it to fail, and the honest one passes every check."""
+
+    def test_each_owner_key_update_fails_one_check(self) -> None:
+        owner = Owner(1)
+        other_suite = {"cipher_suite": 6}
+        cases = (
+            ({"signed_changes": {"owner_signature": FLIP}}, "signature"),
+            ({"signed_changes": {"next_owner_key_hash": FLIP}}, "signature"),
+            ({"changes": {"group": {"epoch": 1}}}, "group"),
+            ({"revealed": CURRENT_KEY}, "hash"),
+            ({"revealed": FRESH_KEY}, "hash"),
+        )
+        for arguments, failing in cases:
+            checks = link_checks(owner.wire, owner.group, owner.key_update(**arguments))
+            self.assertEqual([name for name, passed in checks.items() if not passed], [failing], arguments)
+        with self.assertRaises(FormatError):
+            owner.wire.read("OwnerKeyUpdate", owner.key_update(changes=other_suite))
+        before = owner.group
+        honest = owner.key_update(advance=True)
+        self.assertTrue(all(link_checks(owner.wire, before, honest).values()))
+        self.assertEqual(owner.group["epoch"], 1)
+        later = owner.key_update(advance=True)
+        self.assertFalse(link_checks(owner.wire, before, later)["group"])
+        self.assertTrue(all(link_checks(owner.wire, owner.previous[0], later).values()))
+
+    def test_each_group_closure_fails_one_check(self) -> None:
+        owner = Owner(1)
+        owner.key_update(advance=True)
+        cases = (
+            ({"signed_changes": {"owner_signature": FLIP}}, "signature"),
+            ({"of_previous_epoch": True}, "signature"),
+            ({"closing": CURRENT_KEY}, "hash"),
+            ({"closing": FRESH_KEY}, "hash"),
+        )
+        for arguments, failing in cases:
+            checks = closure_checks(owner.wire, owner.group, owner.closure(**arguments))
+            self.assertEqual([name for name, passed in checks.items() if not passed], [failing], arguments)
+        self.assertTrue(all(closure_checks(owner.wire, owner.group, owner.closure()).values()))
+
+
+def link_checks(wire: Wire, group: dict[str, Any], data: bytes) -> dict[str, bool]:
+    """The checks of Section 6.5 on an owner key update for a device that holds `group`."""
+    value = wire.read("OwnerKeyUpdate", data)
+    return key_checks(wire, group, data, "OwnerKeyUpdate", value, value["new_owner_key"])
+
+
+def closure_checks(wire: Wire, group: dict[str, Any], data: bytes) -> dict[str, bool]:
+    """The checks of Section 6.6 on a group closure for a device that holds `group`."""
+    value = wire.read("GroupClosure", data)
+    return key_checks(wire, group, data, "GroupClosure", value, value["closing_key"])
+
+
+def key_checks(
+    wire: Wire, group: dict[str, Any], data: bytes, type_name: str, value: dict[str, Any], key: dict[str, Any]
+) -> dict[str, bool]:
+    own_key = {"cipher_suite": wire.suite_number, "owner_key": key["owner_key"]}
+    suite = wire.read("NextOwnerKey", wire.write("NextOwnerKey", own_key))["cipher_suite"]
+    named = wire.ref(NEXT_OWNER_KEY, wire.write("NextOwnerKey", key))
+    return {
+        "group": value["group"] == group,
+        "suite": value["cipher_suite"] == suite and key["cipher_suite"] == suite,
+        "hash": named == group["next_owner_key_hash"],
+        "signature": wire.verifies(type_name, data, key["owner_key"], value["group"], by_owner=True),
+    }
 
 
 if __name__ == "__main__":

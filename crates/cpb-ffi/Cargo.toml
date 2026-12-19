@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+[package]
+name = "cpb-ffi"
+description = "C interface of the Ciphered Private Bus core: the static library behind include/cpb.h."
+readme = "README.md"
+keywords = ["protocol", "cryptography", "ffi", "bus"]
+categories = ["cryptography", "network-programming", "no-std", "external-ffi-bindings"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+# The library is documented by include/cpb.h and docs/spec/api.md; it has no Rust examples.
+doctest = false
+
+[features]
+default = ["host", "tool", "key-in-library"]
+# The parts of the interface a build may leave out (api.md 2.7, cpb_build_feature).
+host = []
+tool = []
+key-in-library = []
+
+[dependencies]
+cpb = { path = "../cpb" }
+
+# The lints of the workspace, with unsafe code denied instead of forbidden. A unit test checks
+# that every other entry equals the workspace's.
+[lints.rust]
+# The one crate with unsafe code: each block is allowed where it stands, with its reason.
+unsafe_code = "deny"
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+# Proof harnesses of the Kani model checker build only under `cfg(kani)`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Protocol code must not panic on untrusted input.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+indexing_slicing = "warn"
+arithmetic_side_effects = "warn"
+as_conversions = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"

@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Status codes and their classes (`api.md` 9.1, A.5): what every function of the interface
+//! returns, and what the application can do about it.
+
+/// The result of a function of the interface (`cpb_status`, `api.md` A.5). The values never
+/// change within a major version of the interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum Status {
+    /// `CPB_STATUS_OK`.
+    Ok = 0,
+    /// `CPB_STATUS_EMPTY`.
+    Empty = 1,
+    /// `CPB_STATUS_DISCARDED`.
+    Discarded = 2,
+    /// `CPB_STATUS_INVALID_ARGUMENT`.
+    InvalidArgument = 3,
+    /// `CPB_STATUS_BUFFER_TOO_SMALL`.
+    BufferTooSmall = 4,
+    /// `CPB_STATUS_MEMORY_TOO_SMALL`.
+    MemoryTooSmall = 5,
+    /// `CPB_STATUS_MISALIGNED_MEMORY`.
+    MisalignedMemory = 6,
+    /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
+    UnsupportedCipherSuite = 7,
+    /// `CPB_STATUS_NEEDS_ENTROPY`.
+    NeedsEntropy = 8,
+    /// `CPB_STATUS_WRONG_STATE`.
+    WrongState = 9,
+    /// `CPB_STATUS_NOT_PERMITTED`.
+    NotPermitted = 10,
+    /// `CPB_STATUS_SUSPENDED`.
+    Suspended = 11,
+    /// `CPB_STATUS_NOT_READY`.
+    NotReady = 12,
+    /// `CPB_STATUS_NO_PEER_SESSION`.
+    NoPeerSession = 13,
+    /// `CPB_STATUS_TRANSFER_LIMIT`.
+    TransferLimit = 14,
+    /// `CPB_STATUS_UNKNOWN_TRANSFER`.
+    UnknownTransfer = 15,
+    /// `CPB_STATUS_NUMBER_EXHAUSTED`.
+    NumberExhausted = 16,
+    /// `CPB_STATUS_CAPACITY`.
+    Capacity = 17,
+    /// `CPB_STATUS_STOPPED`.
+    Stopped = 18,
+    /// `CPB_STATUS_NOT_HOST`.
+    NotHost = 19,
+    /// `CPB_STATUS_STORAGE_FAILED`.
+    StorageFailed = 20,
+    /// `CPB_STATUS_INVALID_RECORD`.
+    InvalidRecord = 21,
+    /// `CPB_STATUS_INTERNAL`.
+    Internal = 22,
+    /// `CPB_STATUS_NOT_BUILT`.
+    NotBuilt = 23,
+    /// `CPB_STATUS_SIGNATURE_CANCELLED`.
+    SignatureCancelled = 24,
+    /// `CPB_STATUS_BLOCKED`.
+    Blocked = 25,
+    /// `CPB_STATUS_HOST_MAY_LACK_MEMORY`.
+    HostMayLackMemory = 26,
+    /// `CPB_STATUS_NOT_IN_SUITE`.
+    NotInSuite = 27,
+    /// `CPB_STATUS_RECORD_TOO_NEW`.
+    RecordTooNew = 28,
+    /// `CPB_STATUS_PEER_KEY_REVOKED`.
+    PeerKeyRevoked = 29,
+    /// `CPB_STATUS_PEER_KEY_COPIED`.
+    PeerKeyCopied = 30,
+    /// `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED`.
+    ShortCodeWindowClosed = 31,
+    /// `CPB_STATUS_KEY_NOT_ERASED`.
+    KeyNotErased = 32,
+    /// `CPB_STATUS_GROUP_CLOSED`.
+    GroupClosed = 33,
+    /// `CPB_STATUS_SEED_NOT_STORED`.
+    SeedNotStored = 34,
+}
+
+/// What the application can do about a status (`cpb_error_class`, `api.md` 9.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
+pub enum ErrorClass {
+    /// `CPB_ERROR_CLASS_NONE`: not an error.
+    None = 0,
+    /// `CPB_ERROR_CLASS_EXPECTED`: expected on a network the attacker controls.
+    Expected = 1,
+    /// `CPB_ERROR_CLASS_RETRY_LATER`: may succeed later without a person.
+    RetryLater = 2,
+    /// `CPB_ERROR_CLASS_NEEDS_PERSON`: a person has to act.
+    NeedsPerson = 3,
+    /// `CPB_ERROR_CLASS_UNRECOVERABLE`: cannot succeed with this object or these arguments.
+    Unrecoverable = 4,
+}
+
+impl ErrorClass {
+    /// The value of the enumeration in the header.
+    #[must_use]
+    #[allow(clippy::as_conversions, reason = "a fieldless enumeration of repr(u32) to its own value loses nothing")]
+    pub const fn value(self) -> u32 {
+        self as u32
+    }
+}
+
+impl Status {
+    /// Every status, in order of value.
+    pub const ALL: [Self; 35] = [
+        Self::Ok,
+        Self::Empty,
+        Self::Discarded,
+        Self::InvalidArgument,
+        Self::BufferTooSmall,
+        Self::MemoryTooSmall,
+        Self::MisalignedMemory,
+        Self::UnsupportedCipherSuite,
+        Self::NeedsEntropy,
+        Self::WrongState,
+        Self::NotPermitted,
+        Self::Suspended,
+        Self::NotReady,
+        Self::NoPeerSession,
+        Self::TransferLimit,
+        Self::UnknownTransfer,
+        Self::NumberExhausted,
+        Self::Capacity,
+        Self::Stopped,
+        Self::NotHost,
+        Self::StorageFailed,
+        Self::InvalidRecord,
+        Self::Internal,
+        Self::NotBuilt,
+        Self::SignatureCancelled,
+        Self::Blocked,
+        Self::HostMayLackMemory,
+        Self::NotInSuite,
+        Self::RecordTooNew,
+        Self::PeerKeyRevoked,
+        Self::PeerKeyCopied,
+        Self::ShortCodeWindowClosed,
+        Self::KeyNotErased,
+        Self::GroupClosed,
+        Self::SeedNotStored,
+    ];
+
+    /// The value of the enumeration in the header.
+    #[must_use]
+    #[allow(clippy::as_conversions, reason = "a fieldless enumeration of repr(u32) to its own value loses nothing")]
+    pub const fn value(self) -> u32 {
+        self as u32
+    }
+
+    /// The status of a value of the header, if it names one.
+    #[must_use]
+    pub fn from_value(value: u32) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.value() == value)
+    }
+
+    /// The class of the status, fixed by the interface (`api.md` A.5).
+    #[must_use]
+    pub const fn class(self) -> ErrorClass {
+        match self {
+            Self::Ok | Self::Empty => ErrorClass::None,
+            Self::Discarded => ErrorClass::Expected,
+            Self::NeedsEntropy
+            | Self::Suspended
+            | Self::NotReady
+            | Self::NoPeerSession
+            | Self::Capacity
+            | Self::StorageFailed
+            | Self::Blocked
+            | Self::PeerKeyRevoked
+            | Self::SeedNotStored => ErrorClass::RetryLater,
+            Self::NotPermitted
+            | Self::SignatureCancelled
+            | Self::HostMayLackMemory
+            | Self::ShortCodeWindowClosed
+            | Self::KeyNotErased => ErrorClass::NeedsPerson,
+            Self::InvalidArgument
+            | Self::BufferTooSmall
+            | Self::MemoryTooSmall
+            | Self::MisalignedMemory
+            | Self::UnsupportedCipherSuite
+            | Self::WrongState
+            | Self::TransferLimit
+            | Self::UnknownTransfer
+            | Self::NumberExhausted
+            | Self::Stopped
+            | Self::NotHost
+            | Self::InvalidRecord
+            | Self::Internal
+            | Self::NotBuilt
+            | Self::NotInSuite
+            | Self::RecordTooNew
+            | Self::PeerKeyCopied
+            | Self::GroupClosed => ErrorClass::Unrecoverable,
+        }
+    }
+
+    /// A short polite English message for people (`cpb_status_text`, `api.md` 9.1).
+    #[must_use]
+    pub const fn text(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::Ok => c"Done.",
+            Self::Empty => c"Nothing to give now.",
+            Self::Discarded => c"A message from the network was discarded.",
+            Self::InvalidArgument => c"An argument of the call is not valid.",
+            Self::BufferTooSmall => c"The buffer is too small.",
+            Self::MemoryTooSmall => c"The memory given is too small.",
+            Self::MisalignedMemory => c"The memory given is not aligned.",
+            Self::UnsupportedCipherSuite => c"This cipher suite is not supported.",
+            Self::NeedsEntropy => c"Random bytes are needed first.",
+            Self::WrongState => c"This call does not fit the current state.",
+            Self::NotPermitted => c"The group does not permit this action.",
+            Self::Suspended => c"Sending is suspended by the host.",
+            Self::NotReady => c"The device is not ready to send yet.",
+            Self::NoPeerSession => c"The other device is not connected.",
+            Self::TransferLimit => c"The transfer has no room for this packet.",
+            Self::UnknownTransfer => c"There is no such transfer.",
+            Self::NumberExhausted => c"A number has reached its limit.",
+            Self::Capacity => c"A table is full.",
+            Self::Stopped => c"The device has stopped in this group.",
+            Self::NotHost => c"This device is not the host.",
+            Self::StorageFailed => c"A record could not be stored.",
+            Self::InvalidRecord => c"A stored record is not valid.",
+            Self::Internal => c"An internal error occurred; please report it.",
+            Self::NotBuilt => c"This part is not in this build.",
+            Self::SignatureCancelled => c"The signature was cancelled.",
+            Self::Blocked => c"The send queue is full; try again soon.",
+            Self::HostMayLackMemory => c"The chosen host may lack memory for this group.",
+            Self::NotInSuite => c"This cipher suite does not offer this.",
+            Self::RecordTooNew => c"A stored record needs a newer library.",
+            Self::PeerKeyRevoked => c"The other device's key is revoked.",
+            Self::PeerKeyCopied => c"The other device's key was copied.",
+            Self::ShortCodeWindowClosed => c"No short code window is open.",
+            Self::KeyNotErased => c"An old owner key could not be erased.",
+            Self::GroupClosed => c"The group is closed.",
+            Self::SeedNotStored => c"Waiting for the random seed to be stored.",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_run_without_gaps() {
+        for (index, status) in Status::ALL.into_iter().enumerate() {
+            assert_eq!(status.value(), u32::try_from(index).unwrap());
+            assert_eq!(Status::from_value(status.value()), Some(status));
+            assert!(!status.text().is_empty());
+        }
+        assert_eq!(Status::from_value(35), None);
+    }
+}

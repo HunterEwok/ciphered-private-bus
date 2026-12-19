@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The functions of the interface against the header and the description they are built from.
+
+use super::*;
+use cpb::codec::REGISTERED_SUITES;
+
+const HEADER: &str = include_str!("../../../include/cpb.h");
+const DESCRIPTION: &str = include_str!("../../../docs/spec/api.toml");
+const WORKSPACE_MANIFEST: &str = include_str!("../../../Cargo.toml");
+const OWN_MANIFEST: &str = include_str!("../Cargo.toml");
+
+/// The value of `#define NAME valueu` in the header.
+fn defined(name: &str) -> u32 {
+    let prefix = format!("#define {name} ");
+    let line = HEADER.lines().find(|line| line.starts_with(&prefix)).unwrap();
+    line[prefix.len()..].trim().trim_end_matches('u').parse().unwrap()
+}
+
+/// The value of an enumeration value `NAME = value,` in the header.
+fn enumerated(name: &str) -> u32 {
+    let prefix = format!("{name} = ");
+    let line = HEADER.lines().map(str::trim).find(|line| line.starts_with(&prefix)).unwrap();
+    line[prefix.len()..].trim_end_matches(',').parse().unwrap()
+}
+
+/// `UnsupportedCipherSuite` as `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
+fn status_name(status: Status) -> String {
+    let mut name = String::from("CPB_STATUS");
+    for character in format!("{status:?}").chars() {
+        if character.is_ascii_uppercase() {
+            name.push('_');
+        }
+        name.push(character.to_ascii_uppercase());
+    }
+    name
+}
+
+#[test]
+fn version_is_that_of_the_header() {
+    assert_eq!(
+        cpb_api_version(),
+        defined("CPB_API_VERSION_MAJOR") << defined("CPB_API_VERSION_MAJOR_SHIFT")
+            | defined("CPB_API_VERSION_MINOR") << defined("CPB_API_VERSION_MINOR_SHIFT")
+            | defined("CPB_API_VERSION_PATCH")
+    );
+    assert_eq!(API_VERSION_MAJOR, defined("CPB_API_VERSION_MAJOR"));
+    assert_eq!(API_VERSION_MINOR, defined("CPB_API_VERSION_MINOR"));
+    assert_eq!(API_VERSION_PATCH, defined("CPB_API_VERSION_PATCH"));
+}
+
+#[test]
+fn build_features_are_the_bits_of_the_header() {
+    assert_eq!(BUILD_FEATURE_HOST, enumerated("CPB_BUILD_FEATURE_HOST"));
+    assert_eq!(BUILD_FEATURE_TOOL, enumerated("CPB_BUILD_FEATURE_TOOL"));
+    assert_eq!(BUILD_FEATURE_KEY_IN_LIBRARY, enumerated("CPB_BUILD_FEATURE_KEY_IN_LIBRARY"));
+    let all = BUILD_FEATURE_HOST | BUILD_FEATURE_TOOL | BUILD_FEATURE_KEY_IN_LIBRARY;
+    assert_eq!(cpb_build_features() & !all, 0);
+}
+
+#[test]
+fn statuses_and_classes_are_those_of_the_description() {
+    let mut described = 0;
+    for line in DESCRIPTION.lines().filter(|line| line.trim_start().starts_with("{ name = \"CPB_STATUS_")) {
+        let field = |key: &str| {
+            let start = line.find(&format!("{key} = ")).unwrap() + key.len() + 3;
+            line[start..].split([',', ' ']).next().unwrap().trim_matches('"').to_string()
+        };
+        let value: u32 = field("value").parse().unwrap();
+        let status = Status::from_value(value).unwrap();
+        assert_eq!(status_name(status), field("name"));
+        assert_eq!(enumerated(&field("name")), value);
+        let class = enumerated(&field("class"));
+        assert_eq!(cpb_status_class(value), class, "{}", field("name"));
+        described += 1;
+    }
+    assert_eq!(described, Status::ALL.len());
+    assert_eq!(enumerated("CPB_ERROR_CLASS_UNRECOVERABLE"), ErrorClass::Unrecoverable.value());
+}
+
+#[test]
+fn every_status_has_a_text() {
+    for status in Status::ALL {
+        let text = cpb_status_text(status.value());
+        assert!(!text.is_null());
+        // SAFETY: the library returns static NUL-terminated text.
+        #[allow(unsafe_code)]
+        let text = unsafe { core::ffi::CStr::from_ptr(text) };
+        assert!(!text.is_empty());
+    }
+    let unknown = u32::try_from(Status::ALL.len()).unwrap();
+    assert_eq!(cpb_status_class(unknown), ErrorClass::Unrecoverable.value());
+    assert!(!cpb_status_text(unknown).is_null());
+}
+
+#[test]
+fn suite_lengths_are_copied_for_every_suite() {
+    for suite in REGISTERED_SUITES {
+        let value = u32::from(suite.value());
+        let mut lengths =
+            SuiteLengths { struct_size: u32::try_from(SUITE_LENGTHS_SIZE).unwrap(), ..Default::default() };
+        assert_eq!(cpb_get_suite_lengths(value, &raw mut lengths), Status::Ok.value());
+        let expected = suite.lengths();
+        assert_eq!(lengths.device_public_key as usize, expected.device_key);
+        assert_eq!(lengths.device_signature as usize, expected.device_signature);
+        assert_eq!(lengths.owner_public_key as usize, expected.owner_key);
+        assert_eq!(lengths.owner_signature as usize, expected.owner_signature);
+        assert_eq!(lengths.hash as usize, expected.hash);
+        assert_eq!(lengths.short_code_digits as usize, expected.short_code_digits.unwrap_or(0));
+        assert_eq!(lengths.struct_size as usize, SUITE_LENGTHS_SIZE);
+    }
+}
+
+#[test]
+fn suite_lengths_refuse_what_the_header_refuses() {
+    let size = u32::try_from(SUITE_LENGTHS_SIZE).unwrap();
+    let suite = u32::from(CipherSuite::P256ChaCha20Poly1305Sha256.value());
+    assert_eq!(cpb_get_suite_lengths(suite, core::ptr::null_mut()), Status::InvalidArgument.value());
+    let mut small = SuiteLengths { struct_size: size - 1, ..Default::default() };
+    assert_eq!(cpb_get_suite_lengths(suite, &raw mut small), Status::InvalidArgument.value());
+    assert_eq!(small, SuiteLengths { struct_size: size - 1, ..Default::default() });
+    for unsupported in [0, 7, 0xF000, 0xFFFF, 0x1_0001, u32::MAX] {
+        let mut lengths = SuiteLengths { struct_size: size, ..Default::default() };
+        assert_eq!(cpb_get_suite_lengths(unsupported, &raw mut lengths), Status::UnsupportedCipherSuite.value());
+    }
+    // A later minor version's larger structure: the fields of this version are written, the rest
+    // is left as it was.
+    let mut larger = [0x7F7F_7F7F_u32; 9];
+    larger[0] = size + 8;
+    assert_eq!(cpb_get_suite_lengths(suite, larger.as_mut_ptr().cast()), Status::Ok.value());
+    assert_eq!(larger[0], size + 8);
+    assert_eq!(&larger[7..], &[0x7F7F_7F7F; 2]);
+    // A pointer that is not aligned for the structure.
+    let mut bytes = [0_u32; 9];
+    #[allow(clippy::cast_ptr_alignment, reason = "the test makes a misaligned pointer on purpose")]
+    let misaligned = bytes.as_mut_ptr().cast::<u8>().wrapping_add(1).cast::<SuiteLengths>();
+    assert_eq!(cpb_get_suite_lengths(suite, misaligned), Status::InvalidArgument.value());
+}
+
+#[test]
+fn suite_lengths_structure_has_the_fields_of_the_header() {
+    let start = HEADER.find("typedef struct cpb_suite_lengths {").unwrap();
+    let end = start + HEADER[start..].find("} cpb_suite_lengths;").unwrap();
+    let fields: Vec<&str> = HEADER[start..end]
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("uint32_t "))
+        .map(|line| line.trim_start_matches("uint32_t ").trim_end_matches(';'))
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "struct_size",
+            "device_public_key",
+            "device_signature",
+            "owner_public_key",
+            "owner_signature",
+            "hash",
+            "short_code_digits"
+        ]
+    );
+    assert_eq!(SUITE_LENGTHS_SIZE, fields.len() * size_of::<u32>());
+}
+
+#[test]
+fn cipher_suite_values_are_those_of_the_header() {
+    let names = [
+        "CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256",
+        "CPB_CIPHER_SUITE_MLDSA44_SLHDSA192S_XWING",
+        "CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING",
+        "CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384",
+        "CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM",
+        "CPB_CIPHER_SUITE_SM2_SM4GCM_SM3",
+    ];
+    for (suite, name) in REGISTERED_SUITES.into_iter().zip(names) {
+        assert_eq!(u32::from(suite.value()), enumerated(name));
+    }
+}
+
+/// The lint table of this crate is the workspace's, but for unsafe code.
+#[test]
+fn lints_are_those_of_the_workspace_but_unsafe_code() {
+    let entries = |manifest: &str, rust: &str, clippy: &str| -> Vec<String> {
+        let mut entries = Vec::new();
+        let mut inside = false;
+        for line in manifest.lines() {
+            if line.starts_with('[') {
+                inside = line == rust || line == clippy;
+                continue;
+            }
+            if inside && !line.trim().is_empty() && !line.starts_with('#') && !line.starts_with("unsafe_code") {
+                entries.push(line.to_string());
+            }
+        }
+        entries
+    };
+    let workspace = entries(WORKSPACE_MANIFEST, "[workspace.lints.rust]", "[workspace.lints.clippy]");
+    let own = entries(OWN_MANIFEST, "[lints.rust]", "[lints.clippy]");
+    assert!(!workspace.is_empty());
+    assert_eq!(own, workspace);
+    assert!(WORKSPACE_MANIFEST.contains("unsafe_code = \"forbid\""));
+    assert!(OWN_MANIFEST.contains("unsafe_code = \"deny\""));
+}

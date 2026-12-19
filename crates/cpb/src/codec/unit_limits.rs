@@ -1,0 +1,582 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Every limit of the format that the codec checks, at its boundary: the last value allowed is
+//! read and written, the next one is refused with the check the text names (format 2.2, 3, 5,
+//! 6, 8, 9, 11, 13.1).
+
+use super::unit_samples::{Samples, VecSink, encode, keep, list_of};
+use super::*;
+
+const CHACHA: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
+const MGM: CipherSuite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
+const SM: CipherSuite = CipherSuite::Sm2Sm4GcmSm3;
+
+/// Replaces the one occurrence of `from` in `bytes` with `to`.
+fn patch(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let positions: Vec<usize> =
+        bytes.windows(from.len()).enumerate().filter(|(_, window)| *window == from).map(|(at, _)| at).collect();
+    assert_eq!(positions.len(), 1, "the pattern occurs once");
+    let at = positions[0];
+    let mut patched = bytes[..at].to_vec();
+    patched.extend_from_slice(to);
+    patched.extend_from_slice(&bytes[at + from.len()..]);
+    patched
+}
+
+fn message_bytes(suite: CipherSuite, message: &AnyMessage<'_>) -> Vec<u8> {
+    let mut sink = VecSink::default();
+    message.encode(suite, &mut sink).unwrap();
+    sink.0
+}
+
+fn refused(bytes: &[u8], suite: CipherSuite) -> DecodeError {
+    AnyMessage::decode(bytes, suite).unwrap_err()
+}
+
+fn assert_refused(bytes: &[u8], suite: CipherSuite, check: Check, field: &str) {
+    let error = refused(bytes, suite);
+    assert_eq!((error.check, error.place.field), (check, field), "{error:?}");
+}
+
+fn content_bytes(suite: CipherSuite, content: &PacketContent<'_>) -> Vec<u8> {
+    let mut sink = VecSink::default();
+    content.encode(suite, &mut sink).unwrap();
+    sink.0
+}
+
+fn assert_content_refused(bytes: &[u8], suite: CipherSuite, check: Check, field: &str) {
+    let error = PacketContent::decode(bytes, suite).unwrap_err();
+    assert_eq!((error.check, error.place.field), (check, field), "{error:?}");
+}
+
+// Format 3.2, 3.5, 3.6: version, kind, length.
+
+#[test]
+fn another_major_version_is_refused_after_three_bytes() {
+    assert_eq!(read_message_header(&[2, 0, 1]).unwrap_err().check, Check::MajorVersion);
+    assert_eq!(read_message_header(&[0, 0, 0x12]).unwrap_err().check, Check::MajorVersion);
+    assert_eq!(read_message_header(&[1, 0]).unwrap_err().check, Check::Length);
+    let samples = Samples::new(CHACHA);
+    let mut bytes = message_bytes(CHACHA, &AnyMessage::GroupState(samples.group_state(1)));
+    bytes[0] = OWN_MAJOR_VERSION + 1;
+    assert_refused(&bytes, CHACHA, Check::MajorVersion, "major_version");
+}
+
+#[test]
+fn reserved_and_unknown_kinds_are_refused() {
+    for kind in [0x00, 0x06, 0x15, 0x20, 0xFF] {
+        assert_eq!(read_message_header(&[1, 0, kind, 0, 0, 0, 0]).unwrap_err().check, Check::UnknownKind);
+    }
+    for kind in [0x00, 0x0B, 0xFF] {
+        assert_content_refused(&[kind], CHACHA, Check::UnknownKind, "packet_kind");
+    }
+}
+
+#[test]
+fn length_must_be_the_bytes_delivered() {
+    let samples = Samples::new(CHACHA);
+    let bytes = message_bytes(CHACHA, &AnyMessage::KeyNotInGroup(samples.key_not_in_group()));
+    assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
+    assert_refused(&bytes[..bytes.len() - 1], CHACHA, Check::Length, "length");
+    let mut longer = bytes.clone();
+    longer.push(0);
+    assert_refused(&longer, CHACHA, Check::Length, "length");
+    // The largest length the field holds, with the bytes of a small message.
+    let mut largest = bytes;
+    largest[3..7].copy_from_slice(&u32::MAX.to_be_bytes());
+    assert_refused(&largest, CHACHA, Check::Length, "length");
+}
+
+#[test]
+fn a_message_inside_another_may_not_run_past_its_field() {
+    let samples = Samples::new(CHACHA);
+    let evidence = encode(CHACHA, &samples.evidence(false));
+    // The first announcement claims one byte more than it has; the bytes after it belong to the
+    // second session's Group.
+    let announcement = encode(CHACHA, &samples.session_announcement());
+    let length = u32::try_from(announcement.len() - MESSAGE_HEADER_LENGTH).unwrap();
+    let mut longer_header = announcement[..3].to_vec();
+    longer_header.extend_from_slice(&(length + 1).to_be_bytes());
+    let mut original_header = announcement[..3].to_vec();
+    original_header.extend_from_slice(&length.to_be_bytes());
+    let at = evidence.windows(7).position(|window| window == original_header).unwrap();
+    let mut patched = evidence.clone();
+    patched[at..at + 7].copy_from_slice(&longer_header);
+    assert!(AnyMessage::decode(&patched, CHACHA).is_err());
+}
+
+// Format 3.3, 3.5: the tail of a later minor version.
+
+#[test]
+fn a_tail_is_read_only_in_a_later_minor_version() {
+    let samples = Samples::new(CHACHA);
+    let tail: &[u8] = &[0xC0, 0xDE];
+    let later = SessionAnnouncement { minor_version: OWN_MINOR_VERSION + 1, tail, ..samples.session_announcement() };
+    let bytes = message_bytes(CHACHA, &AnyMessage::SessionAnnouncement(later));
+    let read = AnyMessage::decode(&bytes, CHACHA).unwrap();
+    assert_eq!(read, AnyMessage::SessionAnnouncement(later));
+    assert_eq!(message_bytes(CHACHA, &read), bytes);
+    // The to-be-signed bytes cover the tail (format 3.4).
+    let signature_length = CHACHA.lengths().device_signature;
+    let (to_be_signed, signature) = split_signature(&bytes, signature_length).unwrap();
+    assert!(to_be_signed.ends_with(tail));
+    assert_eq!(signature.len(), signature_length);
+    let mut written = VecSink::default();
+    later.write_to_be_signed(CHACHA, &mut written).unwrap();
+    assert_eq!(written.0, to_be_signed);
+
+    // The same bytes in the core's own minor version are malformed.
+    let mut own = bytes;
+    own[1] = OWN_MINOR_VERSION;
+    assert_refused(&own, CHACHA, Check::Malformed, "tail");
+    // And such a message has no encoding.
+    let own_with_tail = SessionAnnouncement { tail, ..samples.session_announcement() };
+    assert!(encode_any(CHACHA, &AnyMessage::SessionAnnouncement(own_with_tail)).is_err());
+}
+
+fn encode_any(suite: CipherSuite, message: &AnyMessage<'_>) -> Result<(), EncodeError> {
+    message.encode(suite, &mut Counter::new())
+}
+
+#[test]
+fn packets_and_sealed_contents_have_no_tail_in_any_minor_version() {
+    let samples = Samples::new(CHACHA);
+    let mut bytes =
+        content_bytes(CHACHA, &PacketContent::StateRequest(StateRequestPacketContent { group_state_number: 1 }));
+    bytes.push(0);
+    assert_content_refused(&bytes, CHACHA, Check::Malformed, "end of the plaintext");
+
+    let messages = encode(CHACHA, &samples.authorization());
+    let content = OwnerRequestContent::from_messages(&messages, CHACHA).unwrap();
+    let mut sink = VecSink::default();
+    content.encode(&mut sink).unwrap();
+    sink.0.push(0);
+    assert_eq!(OwnerRequestContent::decode(&sink.0, CHACHA).unwrap_err().check, Check::Malformed);
+
+    let response = HostResponseContent { admission_requests: List::empty(CHACHA) };
+    let mut sink = VecSink::default();
+    response.encode(&mut sink).unwrap();
+    sink.0.push(0);
+    assert_eq!(HostResponseContent::decode(&sink.0, CHACHA).unwrap_err().check, Check::Malformed);
+}
+
+#[test]
+fn owner_request_carries_at_most_one_authorization_and_only_four_kinds() {
+    let samples = Samples::new(CHACHA);
+    let mut two = encode(CHACHA, &samples.authorization());
+    two.extend(encode(CHACHA, &samples.authorization()));
+    assert_eq!(OwnerRequestContent::from_messages(&two, CHACHA).unwrap_err().check, Check::Malformed);
+    let other = encode(CHACHA, &samples.group_state(1));
+    assert_eq!(OwnerRequestContent::from_messages(&other, CHACHA).unwrap_err().check, Check::Malformed);
+}
+
+// Format 3.5, 4.1: one suite per group.
+
+#[test]
+fn another_suite_in_a_message_is_refused() {
+    let samples = Samples::new(CHACHA);
+    let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(samples.group_state(1)));
+    let mut other = bytes.clone();
+    other[7..9].copy_from_slice(&CipherSuite::Sm2Sm4GcmSm3.value().to_be_bytes());
+    assert_refused(&other, CHACHA, Check::CipherSuite, "cipher_suite");
+    let mut unknown = bytes;
+    unknown[7..9].copy_from_slice(&0xF000_u16.to_be_bytes());
+    assert_refused(&unknown, CHACHA, Check::CipherSuite, "cipher_suite");
+}
+
+#[test]
+fn short_code_messages_exist_only_in_suites_that_have_them() {
+    let samples = Samples::new(CHACHA);
+    let bytes = message_bytes(CHACHA, &AnyMessage::ShortCodeConfirmation(samples.short_code_confirmation()));
+    assert_eq!(refused(&bytes, SM).check, Check::UnknownKind);
+    let gost = Samples::new(MGM);
+    let bytes = message_bytes(MGM, &AnyMessage::ShortCodeDeviceConfirmation(gost.short_code_device_confirmation()));
+    assert_eq!(refused(&bytes, CHACHA).check, Check::UnknownKind);
+}
+
+// Format 5, 6.1, 6.7: values of the group state and its certificate.
+
+#[test]
+fn group_state_values_at_their_bounds() {
+    let samples = Samples::new(CHACHA);
+    let lifetime = 0x0BAD_F00D_u32;
+    let number = 0x1357_2468_u32;
+    let state = GroupState { max_session_lifetime: lifetime, group_state_number: number, ..samples.group_state(1) };
+    let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(state));
+    assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
+
+    let shortest = patch(&bytes, &lifetime.to_be_bytes(), &MIN_SESSION_LIFETIME.to_be_bytes());
+    assert!(AnyMessage::decode(&shortest, CHACHA).is_ok());
+    let zero = patch(&bytes, &lifetime.to_be_bytes(), &0_u32.to_be_bytes());
+    assert_refused(&zero, CHACHA, Check::Malformed, "max_session_lifetime");
+
+    let last = patch(&bytes, &number.to_be_bytes(), &(CLOSURE_STATE_NUMBER - 1).to_be_bytes());
+    assert!(AnyMessage::decode(&last, CHACHA).is_ok());
+    let closure = patch(&bytes, &number.to_be_bytes(), &CLOSURE_STATE_NUMBER.to_be_bytes());
+    assert_refused(&closure, CHACHA, Check::Malformed, "group_state_number");
+    let closing = GroupState { group_state_number: CLOSURE_STATE_NUMBER, ..samples.group_state(1) };
+    assert!(encode_any(CHACHA, &AnyMessage::GroupState(closing)).is_err());
+}
+
+#[test]
+fn line_count_and_host_at_their_bounds() {
+    let samples = Samples::new(CHACHA);
+    let lines = 0x7A7B_u16;
+    let host = 0x7A7A_u16;
+    let state = GroupState { line_count: lines, host, ..samples.group_state(1) };
+    let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(state));
+    let mut host_and_lines = host.to_be_bytes().to_vec();
+    host_and_lines.extend_from_slice(&0x0BAD_F00D_u32.to_be_bytes());
+    let state = GroupState { line_count: lines, host, max_session_lifetime: 0x0BAD_F00D, ..samples.group_state(1) };
+    let bytes_with_marker = message_bytes(CHACHA, &AnyMessage::GroupState(state));
+    assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
+
+    // The host is the last line, then one past it.
+    let mut last_host = host_and_lines.clone();
+    last_host[..2].copy_from_slice(&(lines - 1).to_be_bytes());
+    assert!(AnyMessage::decode(&patch(&bytes_with_marker, &host_and_lines, &last_host), CHACHA).is_ok());
+    let mut past_host = host_and_lines.clone();
+    past_host[..2].copy_from_slice(&lines.to_be_bytes());
+    assert_refused(&patch(&bytes_with_marker, &host_and_lines, &past_host), CHACHA, Check::Malformed, "host");
+
+    // At least one line, at most max_members.
+    let most = patch(&bytes, &lines.to_be_bytes(), &MAX_MEMBERS.to_be_bytes());
+    assert!(AnyMessage::decode(&most, CHACHA).is_ok());
+    let none = GroupState { line_count: 0, host: 0, ..samples.group_state(1) };
+    assert!(encode_any(CHACHA, &AnyMessage::GroupState(none)).is_err());
+    let one = GroupState { line_count: 1, host: 0, ..samples.group_state(1) };
+    let one_bytes = message_bytes(CHACHA, &AnyMessage::GroupState(one));
+    let line_count_at = one_bytes.len() - CHACHA.lengths().owner_signature - 2 * CHACHA.lengths().hash - 2;
+    let mut zero = one_bytes;
+    zero[line_count_at..line_count_at + 2].copy_from_slice(&0_u16.to_be_bytes());
+    assert_refused(&zero, CHACHA, Check::Malformed, "line_count");
+}
+
+#[test]
+fn certificate_may_not_suspend_or_revoke_its_host() {
+    let samples = Samples::new(CHACHA);
+    let mut sink = VecSink::default();
+    encode_line_set(&mut sink, &[0], 1).unwrap();
+    let host_set = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
+    let other_host = 0x6B6C_u16;
+    for (suspended, revoked) in [(host_set, LineSet::EMPTY), (LineSet::EMPTY, host_set)] {
+        let field = if suspended.is_empty() { "revoked" } else { "suspended" };
+        let certificate = GroupStateCertificate { suspended, revoked, ..samples.certificate() };
+        assert!(encode_any(CHACHA, &AnyMessage::GroupStateCertificate(certificate)).is_err());
+        // The same sets beside another host are allowed; naming line 0 as host is not.
+        let allowed = GroupStateCertificate { host: other_host, ..certificate };
+        let bytes = message_bytes(CHACHA, &AnyMessage::GroupStateCertificate(allowed));
+        assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
+        let patched = patch(&bytes, &other_host.to_be_bytes(), &0_u16.to_be_bytes());
+        assert_refused(&patched, CHACHA, Check::Malformed, field);
+    }
+}
+
+// Format 5, 13.1: lists and their maxima.
+
+#[test]
+fn display_name_is_one_to_255_bytes() {
+    for suite in [CHACHA] {
+        let at = |length: usize| {
+            PacketContent::BootstrapAck(BootstrapAckPacketContent {
+                proposed_display_name: DisplayName(Samples::bytes(length)),
+            })
+        };
+        for length in [MIN_DISPLAY_NAME_LENGTH, MAX_DISPLAY_NAME_LENGTH] {
+            let bytes = content_bytes(suite, &at(length));
+            assert_eq!(PacketContent::decode(&bytes, suite).unwrap(), at(length));
+        }
+        for length in [0, MAX_DISPLAY_NAME_LENGTH + 1] {
+            assert!(at(length).encode(suite, &mut Counter::new()).is_err());
+        }
+        assert_content_refused(&[PacketKind::BootstrapAck.value(), 0], suite, Check::Malformed, "DisplayName");
+    }
+}
+
+#[test]
+fn inclusion_proof_has_at_most_16_whole_hashes() {
+    let hash = CHACHA.lengths().hash;
+    let proof = |hashes| InclusionProof { line_index: 0, path: Samples::bytes(hash * hashes) };
+    let bytes = encode(CHACHA, &proof(MAX_PATH_HASHES));
+    assert_eq!(InclusionProof::read(&mut Reader::new(&bytes), CHACHA).unwrap(), proof(MAX_PATH_HASHES));
+    assert!(proof(MAX_PATH_HASHES + 1).write(CHACHA, &mut Counter::new()).is_err());
+    let mut longer = bytes[..2].to_vec();
+    longer.extend_from_slice(&u16::try_from(hash * (MAX_PATH_HASHES + 1)).unwrap().to_be_bytes());
+    longer.extend_from_slice(Samples::bytes(hash * (MAX_PATH_HASHES + 1)));
+    assert_eq!(InclusionProof::read(&mut Reader::new(&longer), CHACHA).unwrap_err().check, Check::Malformed);
+    let mut partial = bytes[..2].to_vec();
+    partial.extend_from_slice(&u16::try_from(hash + 1).unwrap().to_be_bytes());
+    partial.extend_from_slice(Samples::bytes(hash + 1));
+    assert_eq!(InclusionProof::read(&mut Reader::new(&partial), CHACHA).unwrap_err().check, Check::Malformed);
+}
+
+#[test]
+fn own_line_holds_at_most_one_line_and_absence_two_neighbors() {
+    let samples = Samples::new(CHACHA);
+    let line = samples.proven_line(0);
+    let mut two_lines = encode(CHACHA, &line);
+    two_lines.extend(encode(CHACHA, &line));
+    assert_eq!(
+        List::<ProvenLine<'_>>::from_encoded(&two_lines, CHACHA, MAX_OWN_LINE_ELEMENTS, Place::new("t", "t", "t"))
+            .unwrap_err()
+            .check,
+        Check::Malformed
+    );
+    let key = ProvenKey { key: samples.hash(), proof: samples.proof(0, 0) };
+    let three = [key, ProvenKey { proof: samples.proof(1, 0), ..key }, ProvenKey { proof: samples.proof(2, 0), ..key }];
+    let mut sink = VecSink::default();
+    assert!(
+        write_elements(&mut sink, CHACHA, &three, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, Place::new("t", "t", "t"))
+            .is_err()
+    );
+    let mut bytes = Vec::new();
+    for neighbor in three {
+        bytes.extend(encode(CHACHA, &neighbor));
+    }
+    let mut encoded = u16::try_from(bytes.len()).unwrap().to_be_bytes().to_vec();
+    encoded.extend(bytes);
+    assert_eq!(KeyAbsenceProof::read(&mut Reader::new(&encoded), CHACHA).unwrap_err().check, Check::Malformed);
+}
+
+#[test]
+fn own_line_and_absence_combine_only_one_way() {
+    let samples = Samples::new(CHACHA);
+    // A line together with neighbors, and neither a line nor neighbors.
+    let both = HostLine { own_absence: samples.two_neighbors(0), ..samples.host_line(0, 0, true) };
+    assert!(encode_any(CHACHA, &AnyMessage::HostLine(both)).is_err());
+    let neither = HostLine { own_absence: samples.no_absence(), ..samples.host_line(0, 0, false) };
+    assert!(encode_any(CHACHA, &AnyMessage::HostLine(neither)).is_err());
+    // A single neighbor stands only at the first or the last leaf (format 6.8).
+    let key = ProvenKey { key: samples.hash(), proof: samples.proof(1, 0) };
+    let middle = KeyAbsenceProof { neighbors: list_of(CHACHA, &[key], MAX_ABSENCE_NEIGHBORS) };
+    assert_eq!(middle.check_absence_shape(3).unwrap_err().check, Check::Malformed);
+    assert!(middle.check_absence_shape(2).is_ok());
+    let first = KeyAbsenceProof { neighbors: list_of(CHACHA, &[ProvenKey { proof: samples.proof(0, 0), ..key }], 2) };
+    assert!(first.check_absence_shape(3).is_ok());
+}
+
+/// A list of `count` copies of `element`, with its four-byte length.
+fn repeated(element: &[u8], count: usize) -> Vec<u8> {
+    let mut bytes = u32::try_from(element.len() * count).unwrap().to_be_bytes().to_vec();
+    bytes.reserve(element.len() * count);
+    for _ in 0..count {
+        bytes.extend_from_slice(element);
+    }
+    bytes
+}
+
+fn check_list_maximum<T: Element<'static> + core::fmt::Debug>(element: &[u8], maximum: usize) {
+    let place = Place::new("test", "list", "13.1");
+    let at_most = keep(repeated(element, maximum));
+    let list = List::<T>::read(&mut Reader::new(at_most), CHACHA, LengthWidth::Four, maximum, place).unwrap();
+    assert_eq!(list.len(), maximum);
+    let beyond = keep(repeated(element, maximum + 1));
+    let error = List::<T>::read(&mut Reader::new(beyond), CHACHA, LengthWidth::Four, maximum, place).unwrap_err();
+    assert_eq!(error.check, Check::Malformed);
+}
+
+#[test]
+fn member_lists_hold_at_most_65535_elements() {
+    let samples = Samples::new(CHACHA);
+    assert_eq!(MAX_MEMBER_LIST_ELEMENTS, usize::from(MAX_MEMBERS));
+    check_list_maximum::<GroupStateLine<'_>>(&encode(CHACHA, &samples.line()), MAX_MEMBER_LIST_ELEMENTS);
+    check_list_maximum::<SaltedName<'_>>(&encode(CHACHA, &Samples::salted_name(1)), MAX_MEMBER_LIST_ELEMENTS);
+    check_list_maximum::<AdmissionRequest<'_>>(
+        &encode(CHACHA, &samples.admission_request(1)),
+        MAX_MEMBER_LIST_ELEMENTS,
+    );
+    check_list_maximum::<OwnerKeyUpdate<'_>>(
+        &encode(CHACHA, &samples.owner_key_update()),
+        MAX_OWNER_KEY_UPDATE_ELEMENTS,
+    );
+}
+
+#[test]
+fn line_set_forms_at_their_maxima() {
+    let line_count = MAX_MEMBERS;
+    // `list`: 4096 indexes that form no run longer than one.
+    let indexes: Vec<u16> = (0..u16::try_from(MAX_LINE_LIST_ENTRIES).unwrap()).map(|i| i * 2).collect();
+    let mut sink = VecSink::default();
+    encode_line_set(&mut sink, &indexes, line_count).unwrap();
+    let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
+    assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::List);
+    assert_eq!(set.indexes().count(), MAX_LINE_LIST_ENTRIES);
+    // 4097 entries do not fit the list.
+    let mut bytes = u16::try_from((MAX_LINE_LIST_ENTRIES + 1) * 2).unwrap().to_be_bytes().to_vec();
+    for index in 0..=u16::try_from(MAX_LINE_LIST_ENTRIES).unwrap() {
+        bytes.extend_from_slice(&(index * 2).to_be_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    assert_eq!(LineSet::read(&mut Reader::new(&bytes)).unwrap_err().check, Check::Malformed);
+
+    // `runs`: 2047 runs of three lines.
+    let runs: Vec<u16> =
+        (0..u16::try_from(MAX_LINE_RUNS).unwrap()).flat_map(|run| [run * 4, run * 4 + 1, run * 4 + 2]).collect();
+    let mut sink = VecSink::default();
+    encode_line_set(&mut sink, &runs, line_count).unwrap();
+    let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
+    assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::Runs);
+    // 2048 runs do not fit.
+    let mut bytes = vec![0, 0];
+    bytes.extend_from_slice(&u16::try_from((MAX_LINE_RUNS + 1) * 4).unwrap().to_be_bytes());
+    for run in 0..=u16::try_from(MAX_LINE_RUNS).unwrap() {
+        bytes.extend_from_slice(&(run * 4).to_be_bytes());
+        bytes.extend_from_slice(&3_u16.to_be_bytes());
+    }
+    bytes.extend_from_slice(&[0, 0]);
+    assert_eq!(LineSet::read(&mut Reader::new(&bytes)).unwrap_err().check, Check::Malformed);
+
+    // `bitmap`: 8192 bytes for 65 535 lines, one byte more is refused.
+    let every_other: Vec<u16> = (0..line_count).filter(|index| index % 2 == 0).collect();
+    let mut sink = VecSink::default();
+    encode_line_set(&mut sink, &every_other, line_count).unwrap();
+    let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
+    assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::Bitmap);
+    assert_eq!(bitmap_length(line_count), 8192);
+    let mut bytes = vec![0, 0, 0, 0];
+    bytes.extend_from_slice(&u16::try_from(bitmap_length(line_count) + 1).unwrap().to_be_bytes());
+    bytes.extend(core::iter::repeat_n(0xAA, bitmap_length(line_count) + 1));
+    assert_eq!(LineSet::read(&mut Reader::new(&bytes)).unwrap_err().check, Check::Malformed);
+}
+
+// Format 8.6: the iteration count of a short bootstrapping code.
+
+#[test]
+fn pbkdf_iterations_at_their_bounds() {
+    let samples = Samples::new(CHACHA);
+    let at = |iterations| ShortCodeAnnouncement { pbkdf_iterations: iterations, ..samples.short_code_announcement() };
+    for iterations in [MIN_PBKDF_ITERATIONS, MAX_PBKDF_ITERATIONS] {
+        let bytes = message_bytes(CHACHA, &AnyMessage::ShortCodeAnnouncement(at(iterations)));
+        assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
+        for beyond in [MIN_PBKDF_ITERATIONS - 1, MAX_PBKDF_ITERATIONS + 1] {
+            let patched = patch(&bytes, &iterations.to_be_bytes(), &beyond.to_be_bytes());
+            assert_refused(&patched, CHACHA, Check::Malformed, "pbkdf_iterations");
+            assert!(encode_any(CHACHA, &AnyMessage::ShortCodeAnnouncement(at(beyond))).is_err());
+        }
+    }
+    let gost = Samples::new(MGM);
+    let bytes = message_bytes(MGM, &AnyMessage::ShortCodeAnnouncement(gost.short_code_announcement()));
+    assert!(AnyMessage::decode(&bytes, MGM).is_ok());
+    for other in [SESPAKE_PBKDF_ITERATIONS - 1, SESPAKE_PBKDF_ITERATIONS + 1] {
+        let patched = patch(&bytes, &SESPAKE_PBKDF_ITERATIONS.to_be_bytes(), &other.to_be_bytes());
+        assert_refused(&patched, MGM, Check::Malformed, "pbkdf_iterations");
+    }
+    let salt_length = MGM.lengths().short_code_salt.unwrap();
+    let zero_salt = ShortCodeAnnouncement { pbkdf_salt: &[0; 32][..salt_length], ..gost.short_code_announcement() };
+    assert!(encode_any(MGM, &AnyMessage::ShortCodeAnnouncement(zero_salt)).is_err());
+}
+
+// Format 9.1, 9.5: packets.
+
+#[test]
+fn sealed_bytes_hold_at_least_the_tag_and_one_byte() {
+    for suite in REGISTERED_SUITES {
+        let tag = suite.lengths().aead_tag;
+        let mut bytes = PacketHeader { minor_version: 0, key_pointer: [7; KEY_POINTER_LENGTH], sequence_number: 9 }
+            .to_bytes()
+            .to_vec();
+        bytes.extend_from_slice(Samples::bytes(tag + MIN_PACKET_PLAINTEXT_LENGTH));
+        let packet = Packet::decode(&bytes, suite).unwrap();
+        assert_eq!(packet.header.sequence_number, 9);
+        assert_eq!(packet.sealed.len(), tag + 1);
+        bytes.pop();
+        assert_eq!(Packet::decode(&bytes, suite).unwrap_err().check, Check::Length);
+        assert_eq!(Packet::decode(&bytes[..PACKET_HEADER_LENGTH - 1], suite).unwrap_err().check, Check::Length);
+    }
+}
+
+#[test]
+fn transfer_and_packet_numbers_at_their_bounds() {
+    let suite = CHACHA;
+    let setup = |transfer_number, max_transfer_length| {
+        PacketContent::Setup(SetupPacketContent {
+            group_state_number: 0,
+            transfer_number,
+            max_transfer_length,
+            application_protocol: u16::MAX,
+        })
+    };
+    for content in [setup(1, 1), setup(u32::MAX, u32::MAX)] {
+        assert_eq!(PacketContent::decode(&content_bytes(suite, &content), suite).unwrap(), content);
+    }
+    for (content, field) in [(setup(0, 1), "transfer_number"), (setup(1, 0), "max_transfer_length")] {
+        assert!(content.encode(suite, &mut Counter::new()).is_err());
+        let valid = content_bytes(suite, &setup(1, 1));
+        let mut bytes = valid.clone();
+        let at = if field == "transfer_number" { 5 } else { 9 };
+        bytes[at..at + 4].copy_from_slice(&0_u32.to_be_bytes());
+        assert_content_refused(&bytes, suite, Check::Malformed, field);
+    }
+
+    let data = |packet_number, end_of_transfer, payload: usize| {
+        PacketContent::Data(DataPacketContent {
+            group_state_number: 0,
+            transfer_number: 1,
+            packet_number,
+            end_of_transfer,
+            payload: Samples::bytes(payload),
+        })
+    };
+    for content in [data(1, false, 0), data(u32::MAX, true, MAX_PAYLOAD_LENGTH)] {
+        assert_eq!(PacketContent::decode(&content_bytes(suite, &content), suite).unwrap(), content);
+    }
+    assert!(data(0, false, 0).encode(suite, &mut Counter::new()).is_err());
+    assert!(data(1, false, MAX_PAYLOAD_LENGTH + 1).encode(suite, &mut Counter::new()).is_err());
+    let valid = content_bytes(suite, &data(1, false, MAX_PAYLOAD_LENGTH));
+    let mut longer = valid.clone();
+    longer.push(0);
+    assert_content_refused(&longer, suite, Check::Malformed, "payload");
+    let mut zero = valid.clone();
+    zero[9..13].copy_from_slice(&0_u32.to_be_bytes());
+    assert_content_refused(&zero, suite, Check::Malformed, "packet_number");
+    let mut zero_transfer = valid.clone();
+    zero_transfer[5..9].copy_from_slice(&0_u32.to_be_bytes());
+    assert_content_refused(&zero_transfer, suite, Check::Malformed, "transfer_number");
+    for end in [END_OF_TRANSFER + 1, u8::MAX] {
+        let mut bytes = valid.clone();
+        bytes[13] = end;
+        assert_content_refused(&bytes, suite, Check::Malformed, "end_of_transfer");
+    }
+}
+
+// Format 10.1, 10.4: lengths of the derived inputs.
+
+#[test]
+fn labels_and_contexts_at_their_bounds() {
+    let samples = Samples::new(CHACHA);
+    let long_label: &'static [u8] = Samples::bytes(ONE_BYTE_LIST_CEILING);
+    let too_long: &'static [u8] = Samples::bytes(ONE_BYTE_LIST_CEILING + 1);
+    for (label, allowed) in [(&b""[..], false), (long_label, true), (too_long, false)] {
+        let input = RefHashInput { label, value: RefHashValue::Bytes(&[]) };
+        assert_eq!(input.write(&mut Counter::new()).is_ok(), allowed);
+    }
+    let context = KeyContext {
+        exchange: Exchange::Pair,
+        cipher_suite: CHACHA,
+        group: samples.group(),
+        sender: samples.hash(),
+        sender_session: samples.hash(),
+        sender_boot_count: 1,
+        receiver: samples.hash(),
+        receiver_session: samples.hash(),
+        receiver_boot_count: 2,
+    };
+    let kdf = KdfLabel { length: 32, label: label::PACKET_KEY, context: KdfContext::Key(context) };
+    let mut sink = VecSink::default();
+    kdf.write(&mut sink).unwrap();
+    let mut context_bytes = VecSink::default();
+    context.write(&mut context_bytes).unwrap();
+    let mut expected = 32_u16.to_be_bytes().to_vec();
+    expected.push(u8::try_from(label::PACKET_KEY.len()).unwrap());
+    expected.extend_from_slice(label::PACKET_KEY);
+    expected.extend_from_slice(&u16::try_from(context_bytes.0.len()).unwrap().to_be_bytes());
+    expected.extend_from_slice(&context_bytes.0);
+    assert_eq!(sink.0, expected);
+    // A written value is counted, then written after its length.
+    let write = |sink: &mut dyn Sink| sink.put(&[1, 2, 3], Place::new("t", "t", "t"));
+    let input = RefHashInput { label: label::GROUP_STATE, value: RefHashValue::Written(&write) };
+    let mut sink = VecSink::default();
+    input.write(&mut sink).unwrap();
+    assert!(sink.0.ends_with(&[0, 0, 0, 3, 1, 2, 3]));
+}

@@ -88,13 +88,13 @@ use self::failure::{
     SECTION_START, SECTION_SUITES, here,
 };
 use self::group::HeldGroup;
+use self::group::NEXT_INDEX;
 use self::log::{KeyReference, LogQueue, LogRecord};
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
 use self::peers::{AddressSlot, PeerSlot};
 use self::pipes::Answering;
 use self::random::{NotReady, RandomSource};
 use self::receive::Receiving;
-use self::group::NEXT_INDEX;
 use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
 use self::session::{Announcing, OwnSession};
 use self::store::{StoreContent, StoreQueue, StoreSlot};
@@ -1003,11 +1003,8 @@ impl<'m> Core<'m> {
         let main = (lengths.group_state, lengths.own_line, lengths.host_line);
         let next = (lengths.next_group_state, lengths.next_own_line, lengths.next_host_line);
         let areas = &self.areas;
-        let main_generation = whole_generation(
-            &self.config,
-            main,
-            (&*areas.group_state, &*areas.own_line, &*areas.host_line),
-        );
+        let main_generation =
+            whole_generation(&self.config, main, (&*areas.group_state, &*areas.own_line, &*areas.host_line));
         let next_generation = whole_generation(
             &self.config,
             next,

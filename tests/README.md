@@ -134,8 +134,9 @@ from SHAKE256 of a label and do not match what they name, so the files are the s
 differs from what the generator writes, and the sizes the writer gives the messages of a fixed size
 are those of the format, Section 13.4.
 
-The cases that do not depend on the cipher suite, such as a value outside its range or a line set
-in another form, are in the file of suite 0x0001; every file has a well-formed instance of every
+The cases that do not depend on the cipher suite, such as a value outside its range, a line set in
+another form, or the length of a list set to one more than the bytes that follow it and to the
+largest value of its width, are in the file of suite 0x0001; every file has a well-formed instance of every
 structure the suite defines and the cases whose bytes the suite changes.
 
 ## Simulator
@@ -247,6 +248,16 @@ test can check through the interface.
 The long tests, whose names begin with `long_`, such as the one that brings a key of suite 0x0005
 to its limit of 2^21 failed packets, are left out of that run and are run with
 `CPB_CONFORMANCE_LONG=1` before the command.
+
+The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records and
+bootstrapping codes a run of the bus gave and give them to the implementation through every path by
+which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2 and 7.2), and play random schedules of a
+group: deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
+the next deadline, suspensions, next group states and owner key updates, with the oracle of the bus
+model after every step. Everything comes from the seed of the run, so an input repeats from the seed
+and its number in the result line. Each fuzzer gives 200 inputs in that run; `CPB_FUZZ_INPUTS` before
+the command sets another number for a long run. A call on one input that has not returned after five
+seconds ends the run with the result line of that input, as a fuzzer does with a hang.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

@@ -290,6 +290,46 @@ class SuiteVectors:
         }
 
 
+def length_prefixes(type_name: str, data: bytes, context: codec.Context, schema: Schema) -> list[tuple[int, int, str]]:
+    """Every length prefix of a list that the reader reads in a message, nested messages included:
+    where it stands in `data`, its width and the name of its field.
+
+    The reader is watched as it reads: each part it takes keeps the place it was taken from, so a
+    prefix read in a part is placed in the whole message.
+    """
+    found: list[tuple[int, int, str]] = []
+    places: dict[int, int] = {id(data): 0}
+    kept: list[bytes] = [data]
+    take = codec.Cursor.take
+    read_list = codec.Reader.read_list
+
+    def placed_take(cursor: codec.Cursor, count: int, what: str) -> bytes:
+        start = cursor.position
+        part = take(cursor, count, what)
+        base = places.get(id(cursor.data))
+        if base is not None and id(part) not in places:
+            places[id(part)] = base + start
+            kept.append(part)
+        return part
+
+    def placed_read_list(
+        reader: codec.Reader, cursor: codec.Cursor, list_field: dict[str, Any], suite_box: list[int]
+    ) -> list[Any] | bytes:
+        base = places.get(id(cursor.data))
+        if base is not None:
+            found.append((base + cursor.position, list_field["length_width"], list_field["name"]))
+        return read_list(reader, cursor, list_field, suite_box)
+
+    codec.Cursor.take = placed_take  # type: ignore[method-assign]
+    codec.Reader.read_list = placed_read_list  # type: ignore[method-assign]
+    try:
+        codec.decode(type_name, data, context, schema)
+    finally:
+        codec.Cursor.take = take  # type: ignore[method-assign]
+        codec.Reader.read_list = read_list  # type: ignore[method-assign]
+    return sorted(set(found))
+
+
 def same_key_at_another_index(value: dict[str, Any]) -> None:
     """The group member's own line carries the host's key under a line index other than the host's."""
     own = value["own_line"][0]["line"]
@@ -398,6 +438,7 @@ class Cases:
         self.short_code_cases()
         self.undefined_kind_cases()
         if self.suite == FIRST_SUITE:
+            self.length_field_cases()
             self.value_cases()
             self.line_set_cases()
             self.reading_cases()
@@ -593,6 +634,39 @@ class Cases:
         self.out.discard(
             f"{type_name}/{name}", read_as_of(type_name), type_name, self.changed(type_name, change), **details
         )
+
+    def length_field_cases(self) -> None:
+        """Every length prefix of a list in every message kind set to one more than the bytes that
+        follow it and to the largest value of its width (format 2.2, 3.5): the message is discarded."""
+        for type_name in rules.MESSAGE_KINDS:
+            well_formed = next(
+                (vector for vector in self.out.vectors if vector.identifier == f"{type_name}/well-formed"), None
+            )
+            if well_formed is None:
+                continue
+            data = well_formed.whole()
+            for offset, width, name in length_prefixes(type_name, data, self.out.context(), self.schema):
+                following = len(data) - offset - width
+                largest = (1 << (width * rules.BITS_PER_BYTE)) - 1
+                cases = {"beyond-input": min(following + 1, largest), "at-type-maximum": largest}
+                for case, length in cases.items():
+                    changed = data[:offset] + length.to_bytes(width, codec.BYTE_ORDER) + data[offset + width :]
+                    try:
+                        codec.decode(type_name, changed, self.out.context(), self.schema)
+                    except FormatError as error:
+                        check, section = error.check, error.section
+                    else:
+                        continue
+                    self.out.discard(
+                        f"{type_name}/length-of-{name}-at-{offset}-{case}",
+                        READ_AS_MESSAGE,
+                        type_name,
+                        changed,
+                        check=check,
+                        section=section,
+                        requirements=("R-006",),
+                        description=f"the length of {name} set to {length}, with {following} bytes after it",
+                    )
 
     def value_cases(self) -> None:
         numbers = self.schema.numbers

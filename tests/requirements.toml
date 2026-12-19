@@ -277,7 +277,7 @@ document = "format"
 section = "11.4"
 phrase = "The recipient MUST answer each OwnerRequest that it opens and that is not malformed with exactly one HostResponse; a request that fails to open, or is malformed (Section 11.3), is discarded without an answer (Section 3.5)."
 party = "core"
-tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list", "tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host", "tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
+tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list", "tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host", "tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
 
 [[keyword]]
 id = "F-033"
@@ -320,7 +320,7 @@ document = "format"
 section = "15"
 phrase = "A device that holds no random seed and whose application gives no input from a random number generator MUST NOT make any key or random value, so that no two devices start from the same random seed."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/seed.rs::a_device_without_a_random_seed_makes_no_key"]
 
 [[keyword]]
 id = "F-038"
@@ -657,7 +657,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-023"
 section = "7.1"
 phrase = "The receiver checks the signature over exactly one Group, the one of `epoch`, and discards the announcement if it keeps no Group of that epoch; a group member keeps only the Group of the epoch it holds."
-tests = []
+tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-024"
@@ -801,7 +801,7 @@ tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_an
 id = "R-047"
 section = "9.5"
 phrase = "`transfer_number` is at least 1 and greater than every transfer number the sender used before in the same session and group state; the receiver does not accept a transfer at or below its threshold for that sender ([GOALS], goal 4), and takes a setup packet at most once for each `transfer_number` of the sender."
-tests = []
+tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[receiver_check]]
 id = "R-048"
@@ -904,7 +904,7 @@ outside = "a quotation of another document that gives the source of a rule; the 
 id = "R-064"
 section = "11"
 phrase = "The former host takes it as any group member does: it takes each owner key update from its own epoch on, one link at a time (Sections 6.5 and 13.3), and the group state only if its owner signature verifies over the Group the last link reaches, or over its own if the list is empty, and its number is later than that of the group state it holds."
-tests = []
+tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
 
 [[receiver_check]]
 id = "R-065"

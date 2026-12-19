@@ -16,6 +16,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Group, Member, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
     new_device, settle_network, state_of, step, step_ok,
@@ -256,6 +257,84 @@ fn a_request_sealed_to_an_ended_session_is_discarded() -> Result<(), Failure> {
         member_became_host(&mut world, TEST, &group, &member, &before, mark)?;
     }
     Ok(())
+}
+
+/// The host is out of reach while the group owner releases an alternate group state that names a
+/// group member as host, once in the same epoch and once after an owner key update the host missed.
+/// Given the request the tool sent it, the former host takes each owner key update from its own
+/// epoch on and the later group state, stops being the host at once (`CPB_EVENT_HOST_LOST`) and goes
+/// on as a group member of that group state, which names it.
+///
+/// Requirement: R-064
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_former_host_takes_the_group_state_that_names_another_host() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        for missed_update in [false, true] {
+            let mut world = World::new(SEED);
+            let (group, member) = group_with_lost_host(&mut world, TEST, suite, true)?;
+            let host = group.host.clone();
+            let before = state_of(&mut world, host.device)?;
+            if missed_update {
+                update_owner_key(&mut world, TEST, &group)?;
+            }
+            approve_alternate_naming(&mut world, TEST, &group, member.line)?;
+            let mark = world.mark();
+            release_alternate(&mut world, TEST, &group)?;
+            let new_host = state_of(&mut world, member.device)?;
+            let requests = owner_requests_to(&world, &group, mark, &host.reference);
+            world.isolated.retain(|isolated| *isolated != Participant::Device(host.device));
+            let mark = world.mark();
+            for request in &requests {
+                let _ = world.inject(Participant::Device(host.device), &request.from_address, request.bytes.clone())?;
+            }
+            settle_network(&mut world, TEST)?;
+            former_host_follows(&mut world, TEST, &host, &before, &new_host, missed_update, mark)?;
+        }
+    }
+    Ok(())
+}
+
+fn former_host_follows(
+    world: &mut World,
+    test: &str,
+    host: &Member,
+    before: &cpb_core_state,
+    new_host: &cpb_core_state,
+    missed_update: bool,
+    mark: usize,
+) -> Result<(), Failure> {
+    let after = state_of(world, host.device)?;
+    let lost = reported_kind(world, host.device, mark, cpb_event_kind::CPB_EVENT_HOST_LOST);
+    let epoch_changed = reported_kind(world, host.device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
+    let expected_epoch = if missed_update { before.epoch.checked_add(1) } else { Some(before.epoch) };
+    check(
+        world,
+        required(
+            test,
+            &["R-064"],
+            "format 11, 6.5",
+            "the former host takes the owner key updates from its own epoch on (CPB_EVENT_EPOCH_CHANGED when there \
+             is one) and the later group state that names another host: CPB_EVENT_HOST_LOST, role CPB_ROLE_MEMBER, \
+             the group state number and epoch of the new host",
+        ),
+        &format!(
+            "before: {}; after: {}; new host: {}; events: {}",
+            describe(before),
+            describe(&after),
+            describe(new_host),
+            event_kinds(world, Participant::Device(host.device), mark)
+        ),
+        lost && epoch_changed == missed_update
+            && after.role == cpb_role::CPB_ROLE_MEMBER
+            && after.group_state_number == new_host.group_state_number
+            && Some(after.epoch) == expected_epoch
+            && after.epoch == new_host.epoch,
+    )
 }
 
 /// The group owner adds a bootstrapped device in an alternate group state that names it as host and

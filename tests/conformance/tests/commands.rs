@@ -456,6 +456,7 @@ fn every_state_takes_the_limits_of_the_application() -> Result<(), Failure> {
 /// Requirement: T-102
 /// Requirement: T-104
 /// Requirement: T-105
+/// Requirement: R-047
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn receivers_hold_back_packets_beyond_their_limits_and_thresholds() -> Result<(), Failure> {
@@ -691,7 +692,7 @@ fn transfer_threshold_drops_a_transfer(
         world,
         required(
             test,
-            &["T-104"],
+            &["T-104", "R-047"],
             "format C.3, 9.5; api.md 6",
             "cpb_core_forget_transfers returns CPB_STATUS_OK; the receiver accepts no packet of the transfer at \
              the threshold and takes the setup packet of a later transfer",

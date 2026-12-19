@@ -36,6 +36,10 @@ const LENGTH_OFFSET: usize = 3;
 const HEADER_LENGTH: usize = 7;
 /// A message kind the format reserves (format 3.1).
 const RESERVED_KIND: u8 = 0x15;
+/// Where the 2-byte `epoch` of a session announcement is, right after the header (format 7.1).
+const EPOCH_OFFSET: usize = HEADER_LENGTH;
+/// The bytes of `epoch`.
+const EPOCH_LENGTH: usize = 2;
 /// A byte added to a message.
 const EXTRA_BYTE: u8 = 0;
 /// The bit flipped in the last byte, which is part of the signature (format 3.3).
@@ -46,6 +50,15 @@ fn with_length(bytes: &[u8], length: usize) -> Option<Vec<u8>> {
     let field = u32::try_from(length).ok()?.to_be_bytes();
     let mut changed = bytes.to_vec();
     changed.get_mut(LENGTH_OFFSET..HEADER_LENGTH)?.copy_from_slice(&field);
+    Some(changed)
+}
+
+/// A copy of a session announcement whose `epoch` is one above the one it was signed in.
+fn with_next_epoch(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut changed = bytes.to_vec();
+    let field = changed.get_mut(EPOCH_OFFSET..EPOCH_OFFSET.checked_add(EPOCH_LENGTH)?)?;
+    let epoch = u16::from_be_bytes([*field.first()?, *field.get(1)?]);
+    field.copy_from_slice(&epoch.wrapping_add(1).to_be_bytes());
     Some(changed)
 }
 
@@ -109,6 +122,13 @@ fn changes(bytes: &[u8]) -> Vec<Change> {
             bytes: with_length(&longer, declared.saturating_add(1)),
         },
         Change {
+            what: "an epoch one above the receiver's, whose Group it does not keep",
+            requirements: &["R-023", "R-008"],
+            section: "format 7.1",
+            check: cpb_check::CPB_CHECK_EPOCH,
+            bytes: with_next_epoch(bytes),
+        },
+        Change {
             what: "one bit of the signature flipped",
             requirements: &["R-007", "R-008"],
             section: "format 3.4, 3.5",
@@ -128,6 +148,7 @@ fn changes(bytes: &[u8]) -> Vec<Change> {
 /// Requirement: R-008
 /// Requirement: R-068
 /// Requirement: R-034
+/// Requirement: R-023
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_changed_message_is_discarded_by_the_check_it_fails() -> Result<(), Failure> {

@@ -19,7 +19,7 @@ document = "format"
 section = "3.5"
 phrase = "A CPB logical device MUST discard, without further processing, a message that:"
 party = "core"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[keyword]]
 id = "F-002"
@@ -27,7 +27,7 @@ document = "format"
 section = "3.6"
 phrase = "A CPB logical device MUST discard a message whose `major_version` differs from its own after reading these three bytes, and sends nothing in answer."
 party = "core"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[keyword]]
 id = "F-003"
@@ -105,7 +105,7 @@ document = "format"
 section = "6.2"
 phrase = "The host sends to every group member without an entry ([GLOSSARY], Permission), so the `permissions` of the host's line MUST be empty: a device discards a FullGroupState, a group state update packet, a HostLine or a bootstrap packet whose host line has any other."
 party = "core"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[keyword]]
 id = "F-012"
@@ -113,7 +113,7 @@ document = "format"
 section = "6.5"
 phrase = "In this version of the specification `new_owner_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take an owner key update that names another suite."
 party = "core"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[keyword]]
 id = "F-013"
@@ -542,7 +542,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-004"
 section = "3.5"
 phrase = "names a cipher suite that the device does not implement (Section 4.11);"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-005"
@@ -591,19 +591,19 @@ tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announceme
 id = "R-012"
 section = "5"
 phrase = "The form is not chosen by the writer: one set has one encoding, and a LineSet in any other form, or with more than one field non-empty, is malformed."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-013"
 section = "6.1"
 phrase = "`max_session_lifetime` is the longest session lifetime in the group ([GOALS], goal 8), in seconds, at least `min_session_lifetime`; a GroupState with a smaller value is malformed (Section 3.5)."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-014"
 section = "6.2"
 phrase = "No two lines of a group state have the same `member_key`: the group owner's tool does not approve such a group state, and a device discards a FullGroupState or a group state update packet in which two lines have the same key."
-tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-015"
@@ -639,19 +639,19 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_cert
 id = "R-020"
 section = "6.7"
 phrase = "The host suspends only other group members ([GOALS], goal 9): a GroupStateCertificate whose `suspended` holds `host` is malformed."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-021"
 section = "6.7"
 phrase = "The host revokes only the keys of other group members: a GroupStateCertificate whose `revoked` holds `host` is malformed, and a host that holds evidence about its own key stops (Section 7.3)."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-022"
 section = "6.8"
 phrase = "A KeyAbsenceProof that shows an absence has one of these shapes, and any other shape is malformed; one that stands beside a line the message carries has no neighbors (Sections 7.4 and 9.7)."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-023"
@@ -669,7 +669,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 id = "R-025"
 section = "7.4"
 phrase = "`own_absence` has no neighbors if `own_line` is not empty, and is otherwise the proof that the receiver's key reference is not in `group_state` (Section 6.8); any other combination makes the message malformed."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-026"

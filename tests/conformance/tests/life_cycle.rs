@@ -19,7 +19,7 @@ use cpb_conformance::group::{
     Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
     hosted_group, new_device, reported, settle_network, state_of, step_ok,
 };
-use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
+use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_tool_event_kind};
@@ -48,7 +48,7 @@ fn first_host_takes_full_group_state_and_certifies_it() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it";
     let mut world = World::new(SEED);
     let mark = world.mark();
-    let group = hosted_group(&mut world, TEST, LIFE_CYCLE_SUITE)?;
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
     let kept = holds_record(&world, group.host.device, cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE)
         && holds_record(&world, group.host.device, cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE);
     let answered = world
@@ -80,8 +80,8 @@ fn first_host_takes_full_group_state_and_certifies_it() -> Result<(), Failure> {
 fn new_device_bootstraps_with_a_code_of_the_host() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host";
     let mut world = World::new(SEED);
-    let group = hosted_group(&mut world, TEST, LIFE_CYCLE_SUITE)?;
-    let device = new_device(&mut world, TEST, "new device", LIFE_CYCLE_SUITE)?;
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let device = new_device(&mut world, TEST, "new device", life_cycle_suite())?;
     let mark = world.mark();
     bootstrap_with_host_code(&mut world, TEST, &group, device, b"new device")?;
     let host = Participant::Device(group.host.device);
@@ -114,8 +114,8 @@ fn new_device_bootstraps_with_a_code_of_the_host() -> Result<(), Failure> {
 fn bootstrapped_device_becomes_a_group_member() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member";
     let mut world = World::new(SEED);
-    let mut group = hosted_group(&mut world, TEST, LIFE_CYCLE_SUITE)?;
-    let device = new_device(&mut world, TEST, "new device", LIFE_CYCLE_SUITE)?;
+    let mut group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let device = new_device(&mut world, TEST, "new device", life_cycle_suite())?;
     bootstrap_with_host_code(&mut world, TEST, &group, device, b"new device")?;
     let added = admit_held_devices(&mut world, TEST, &mut group)?;
     let state = state_of(&mut world, device)?;
@@ -163,7 +163,7 @@ fn bootstrapped_device_becomes_a_group_member() -> Result<(), Failure> {
 fn group_members_send_a_transfer() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer";
     let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, LIFE_CYCLE_SUITE, 2)?;
+    let group = group_with_members(&mut world, TEST, life_cycle_suite(), 2)?;
     begin_member_sessions(&mut world, TEST, &group)?;
     let (sender, receiver) = match group.members.as_slice() {
         [sender, receiver] => (sender.clone(), receiver.clone()),
@@ -294,7 +294,7 @@ fn stage_transfer(
 fn the_whole_life_of_a_group() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group";
     let mut world = World::new(SEED);
-    let mut group = group_with_members(&mut world, TEST, LIFE_CYCLE_SUITE, 3)?;
+    let mut group = group_with_members(&mut world, TEST, life_cycle_suite(), 3)?;
     begin_member_sessions(&mut world, TEST, &group)?;
     let (Some(first), Some(second), Some(third)) =
         (group.members.first().cloned(), group.members.get(1).cloned(), group.members.get(2).cloned())
@@ -328,8 +328,8 @@ fn the_whole_life_of_a_group() -> Result<(), Failure> {
     )?;
     stage_transfer(&mut world, TEST, "after the removal", &second, &first)?;
 
-    if short_code_digits(LIFE_CYCLE_SUITE) > 0 {
-        let device = new_device(&mut world, TEST, "short code member", LIFE_CYCLE_SUITE)?;
+    if short_code_digits(life_cycle_suite()) > 0 {
+        let device = new_device(&mut world, TEST, "short code member", life_cycle_suite())?;
         bootstrap_with_short_code(&mut world, TEST, &group, device, b"short code member")?;
         let added = admit_held_devices(&mut world, TEST, &mut group)?;
         let newest = added.first().cloned().ok_or("the tool admitted no device")?;

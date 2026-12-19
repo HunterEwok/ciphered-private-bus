@@ -34,9 +34,13 @@ pub mod vectors;
 use cpb_simulator::World;
 use cpb_simulator::results::{CheckResult, Outcome};
 
-/// The suite the tests of the life cycle use unless they test the suites themselves.
-pub const LIFE_CYCLE_SUITE: cpb_sys::cpb_cipher_suite =
-    cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
+/// The suite the tests of the life cycle use unless they test the suites themselves: the first
+/// cipher suite of the format that the library supports, since format 4.11 asks for at least one,
+/// any one; the first of the format when it supports none, so that those tests fail at the start.
+#[must_use]
+pub fn life_cycle_suite() -> cpb_sys::cpb_cipher_suite {
+    SUITES.iter().copied().find(|suite| supports(*suite).0).unwrap_or(SUITES[0])
+}
 
 /// The cipher suites of the format, Section 4.1.
 pub const SUITES: [cpb_sys::cpb_cipher_suite; 6] = [

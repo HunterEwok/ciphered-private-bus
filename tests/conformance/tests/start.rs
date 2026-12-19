@@ -11,7 +11,7 @@
 )]
 
 use cpb_conformance::group::{group_with_members, step_ok};
-use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
+use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::storage::Operation;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{cpb_event_kind, cpb_record_kind};
@@ -45,7 +45,7 @@ fn session_started_since(world: &World, participant: Participant, mark: usize) -
 fn session_is_announced_only_after_boot_count_is_stored() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/start.rs::session_is_announced_only_after_boot_count_is_stored";
     let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, LIFE_CYCLE_SUITE, ONE_MEMBER)?;
+    let group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
     let device = group.members.first().ok_or("the group has no member")?.device;
     let participant = Participant::Device(device);
     world.lose_power(device)?;
@@ -100,9 +100,10 @@ fn session_is_announced_only_after_boot_count_is_stored() -> Result<(), Failure>
 fn new_device_begins_a_session_without_announcing_it() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/start.rs::new_device_begins_a_session_without_announcing_it";
     let mut world = World::new(SEED);
-    let device = world.add_device("new device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let device = world.add_device("new device", DeviceConfig::new(life_cycle_suite()));
     let participant = Participant::Device(device);
-    let prepared = world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let prepared =
+        world.prepare_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
     step_ok(&world, TEST, "api.md 3.1", prepared)?;
 
     world.store_policy.hold = true;
@@ -148,9 +149,10 @@ fn new_device_begins_a_session_without_announcing_it() -> Result<(), Failure> {
 fn restart_after_power_loss_before_confirmation_starts_again() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/start.rs::restart_after_power_loss_before_confirmation_starts_again";
     let mut world = World::new(SEED);
-    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let participant = Participant::Device(device);
-    let prepared = world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let prepared =
+        world.prepare_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
     step_ok(&world, TEST, "api.md 3.1", prepared)?;
     world.store_policy.hold = true;
     world.start_session(device)?;
@@ -183,7 +185,7 @@ fn restart_after_power_loss_before_confirmation_starts_again() -> Result<(), Fai
 fn wiped_core_answers_wrong_state() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/start.rs::wiped_core_answers_wrong_state";
     let mut world = World::new(SEED);
-    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let core = world.devices.get_mut(device).ok_or("the device was not added")?;
     let made = core.power_on()?;
     let (wiped, _) = core.wipe()?;

@@ -25,9 +25,13 @@ use cpb_conformance::captured::{
     Captured, CapturedDevice, Content, bytes_change, bytes_of, captured_host_with_members, flip, join, sealed,
     supported_suites, took_step,
 };
-use cpb_conformance::group::{Group, event_kinds, group_with_members, settle_network, state_of, step, step_ok};
+use cpb_conformance::catalog::rename_group;
+use cpb_conformance::group::{
+    GROUP_NAME, Group, Member, event_kinds, group_with_members, settle_network, state_of, step, step_ok,
+};
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::required;
+use cpb_conformance::runs::{open_run_transfer, transfers_taken};
 use cpb_conformance::states::snapshot;
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
@@ -563,4 +567,156 @@ fn member_names_the_check_of_each_line_packet_it_discards() -> Result<(), Failur
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The new display name of the group, which makes the next group state.
+const NEW_GROUP_NAME: &[u8] = b"renamed group";
+/// The transfer a group member opens to another while one is not ready: one packet.
+const ONE_PACKET: u32 = 1;
+
+/// A host line of the group state the captured host holds, given to group member `device`; gives
+/// the mark before it.
+fn give_host_line(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    host: &CapturedDevice,
+    member: &Member,
+) -> Result<usize, Failure> {
+    let result = captured.command(
+        world,
+        host,
+        "host_line",
+        [("peer", json::hex(&member.reference)), ("changes", json::object([]))],
+    )?;
+    let mark = world.mark();
+    world.inject(Participant::Device(member.device), &host.address, bytes_of(&result, "bytes")?)?;
+    settle_network(world, test)?;
+    Ok(mark)
+}
+
+/// A group member that takes a new group state in its session is not ready until it takes a
+/// certificate of that group state (format 9.5): `ready` is false, `cpb_core_open_transfer` to
+/// another group member gives `CPB_STATUS_NOT_READY`, and it discards the setup packet of a ready
+/// group member naming `CPB_CHECK_CERTIFICATE_FIRST`; the certificate then reports
+/// `CPB_EVENT_READY` once more. A group state update packet, which brings a group state with its
+/// certificate, reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and then `CPB_EVENT_READY`.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_group_state_waits_for_its_certificate() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_certificates.rs::a_new_group_state_waits_for_its_certificate";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, TWO_MEMBERS)?;
+        let (Some(member), Some(other)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        captured.set(&mut world, &host, "send_certificates", Value::Bool(false))?;
+        captured.set(&mut world, &host, "send_updates", Value::Bool(false))?;
+        rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
+        let taken = give_host_line(&mut world, TEST, &captured, &host, &member)?;
+        give_host_line(&mut world, TEST, &captured, &host, &other)?;
+        let (result, _) = captured.quietly(
+            &mut world,
+            &host,
+            "certificate_to",
+            [("peer", json::hex(&other.reference)), ("changes", json::object([]))],
+        )?;
+        world.inject(Participant::Device(other.device), &host.address, bytes_of(&result, "packet")?)?;
+        settle_network(&mut world, TEST)?;
+        let accepted = reported_count(&world, member.device, taken, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        let ready_events = reported_count(&world, member.device, taken, cpb_event_kind::CPB_EVENT_READY);
+        let ready = state_of(&mut world, member.device)?.ready;
+        let (opened, _) = open_run_transfer(&mut world, &member, &other, ONE_PACKET)?;
+        let mark = world.mark();
+        let (sent, transfer) = open_run_transfer(&mut world, &other, &member, ONE_PACKET)?;
+        settle_network(&mut world, TEST)?;
+        let checks: Vec<cpb_check> =
+            world.logs_since(Participant::Device(member.device), mark).iter().map(|log| log.check).collect();
+        let (taken_transfers, _) = transfers_taken(&world, member.device, mark, &other.reference);
+        let claim = required(
+            TEST,
+            &[],
+            "format 9.5; api.md 5.3, 6.1, A.6",
+            "a group member that took a new group state without its certificate is not ready: no CPB_EVENT_READY, \
+             ready false, cpb_core_open_transfer to another group member gives CPB_STATUS_NOT_READY, and the setup \
+             packet of a ready group member is discarded naming CPB_CHECK_CERTIFICATE_FIRST",
+        );
+        let observed = format!(
+            "GROUP_STATE_ACCEPTED {accepted}, READY {ready_events}, ready {ready}; open to the other {opened:?}; the \
+             other opened {sent:?}, checks {checks:?}, transfer {transfer} taken {}",
+            taken_transfers.contains(&transfer)
+        );
+        let held = accepted == ONCE
+            && ready_events == NEVER
+            && !ready
+            && opened == cpb_status::CPB_STATUS_NOT_READY
+            && sent == cpb_status::CPB_STATUS_OK
+            && checks.contains(&cpb_check::CPB_CHECK_CERTIFICATE_FIRST)
+            && !taken_transfers.contains(&transfer);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?} before the certificate: {observed}"));
+        }
+        if let Some(observed) = ready_with_the_certificate(&mut world, TEST, &captured, &host, &group, &member)? {
+            failed.push(format!("{suite:?} {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The certificate of the new group state makes the member ready with one `CPB_EVENT_READY`; then
+/// a next group state reaches it in a group state update packet, after its state request, and it
+/// reports `CPB_EVENT_GROUP_STATE_ACCEPTED` before `CPB_EVENT_READY`. Gives the observation if a
+/// check failed.
+fn ready_with_the_certificate(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    host: &CapturedDevice,
+    group: &Group,
+    member: &Member,
+) -> Result<Option<String>, Failure> {
+    let (result, _) = captured.quietly(
+        world,
+        host,
+        "certificate_to",
+        [("peer", json::hex(&member.reference)), ("changes", json::object([]))],
+    )?;
+    let mark = world.mark();
+    world.inject(Participant::Device(member.device), &host.address, bytes_of(&result, "packet")?)?;
+    let first = reported_count(world, member.device, mark, cpb_event_kind::CPB_EVENT_READY);
+    let ready = state_of(world, member.device)?.ready;
+    let claim = required(
+        test,
+        &[],
+        "format 9.5, 9.6; api.md 5.3, A.2",
+        "the certificate of the new group state makes the group member ready: one CPB_EVENT_READY, ready true",
+    );
+    let observed = format!("READY {first}, ready {ready}");
+    if record(world, claim, &observed, first == ONCE && ready)? == Outcome::Failed {
+        return Ok(Some(format!("with the certificate: {observed}")));
+    }
+    captured.set(world, host, "send_certificates", Value::Bool(true))?;
+    captured.set(world, host, "send_updates", Value::Bool(true))?;
+    let mark = world.mark();
+    rename_group(world, test, group, GROUP_NAME)?;
+    let order: Vec<cpb_event_kind> = world
+        .events_since(Participant::Device(member.device), mark)
+        .iter()
+        .map(|event| event.kind)
+        .filter(|kind| [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_READY].contains(kind))
+        .collect();
+    let ready = state_of(world, member.device)?.ready;
+    let claim = required(
+        test,
+        &[],
+        "format 9.5, 9.7; api.md A.2",
+        "a group state update packet brings the next group state with its certificate: the group member reports \
+         CPB_EVENT_GROUP_STATE_ACCEPTED, then CPB_EVENT_READY, and is ready",
+    );
+    let observed = format!("events {order:?}, ready {ready}");
+    let held = order == [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_READY] && ready;
+    Ok((record(world, claim, &observed, held)? == Outcome::Failed).then(|| format!("in an update packet: {observed}")))
 }

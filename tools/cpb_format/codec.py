@@ -162,6 +162,8 @@ class Reader:
             raise FormatError(rules.CHECK_LENGTH, "3.5", f"{inner} runs past the end of {field['name']}")
         whole = cursor.take(HEADER_LENGTH + length, field["name"])
         read_message(inner, whole, self.context, self.schema)
+        body = strip_tail(inner, whole, read_header(whole, self.schema), self.context, self.schema)
+        check_whole(inner, body, self.context, self.schema)
         return whole
 
     def read_field(self, cursor: Cursor, field: dict[str, Any], suite_box: list[int], owner: str = "") -> Any:
@@ -190,7 +192,12 @@ class Reader:
         if HEADER_LENGTH + length > cursor.remaining():
             raise FormatError(rules.CHECK_LENGTH, "3.5", f"{type_name} runs past the end of the enclosing field")
         whole = cursor.take(HEADER_LENGTH + length, type_name)
-        return read_message(type_name, whole, Context(suite_box[0], self.context.minor_version), self.schema)
+        context = Context(suite_box[0], self.context.minor_version)
+        value = read_message(type_name, whole, context, self.schema)
+        # A message inside another fills its own length exactly, as any message does (Section 3.3).
+        body = strip_tail(type_name, whole, read_header(whole, self.schema), context, self.schema)
+        check_whole(type_name, body, context, self.schema)
+        return value
 
     def read_struct(self, cursor: Cursor, type_name: str, suite_box: list[int]) -> dict[str, Any]:
         value: dict[str, Any] = {}

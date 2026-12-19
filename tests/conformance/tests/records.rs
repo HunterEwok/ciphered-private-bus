@@ -15,7 +15,7 @@
 )]
 
 use cpb_conformance::group::{Group, hosted_group, settle_network};
-use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
+use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::Call;
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
@@ -91,7 +91,7 @@ fn last_error(world: &mut World, device: usize) -> Result<(cpb_status, Option<cp
     Ok((call.status, record.map(|record| record.status)))
 }
 
-/// A device that started once in `LIFE_CYCLE_SUITE` and lost its power: it holds the records of a
+/// A device that started once in `life_cycle_suite()` and lost its power: it holds the records of a
 /// device key and a boot count.
 fn started_then_off(world: &mut World, test: &str) -> Result<usize, Failure> {
     Ok(started_then_off_at(world, test)?.0)
@@ -99,8 +99,8 @@ fn started_then_off(world: &mut World, test: &str) -> Result<usize, Failure> {
 
 /// As `started_then_off`, with the boot count of the state snapshot before the power was lost.
 fn started_then_off_at(world: &mut World, test: &str) -> Result<(usize, u32), Failure> {
-    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
-    let call = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
+    let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
     cpb_conformance::group::step_ok(world, test, "api.md 3.1", call)?;
     let boot_count = cpb_conformance::group::state_of(world, device)?.boot_count;
     world.lose_power(device)?;
@@ -117,12 +117,12 @@ fn started_then_off_at(world: &mut World, test: &str) -> Result<(usize, u32), Fa
 fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/records.rs::a_failed_write_is_confirmed_and_logged_as_a_warning";
     let mut world = World::new(SEED);
-    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let participant = Participant::Device(device);
     let code = world.store_policy.underlying_code;
     let prepared = world.prepare_device(device, Start::default())?;
     cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", prepared)?;
-    let first = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(LIFE_CYCLE_SUITE)?;
+    let first = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(life_cycle_suite())?;
     world.settle(participant)?;
     let seeded = Claim {
         test: TEST,
@@ -137,7 +137,7 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     let before = last_error(&mut world, device)?;
     world.store_policy.failure_one_in = 1;
     let mark = world.mark();
-    let made = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(LIFE_CYCLE_SUITE)?;
+    let made = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(life_cycle_suite())?;
     world.settle(participant)?;
     let confirmations: Vec<cpb_status> =
         calls_of(&world, participant, mark, "cpb_core_confirm_store").iter().map(|call| call.status).collect();
@@ -166,7 +166,7 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     );
     check(&world, claim, &observed, made.is_ok() && confirmed && warned && after == before)?;
     world.store_policy.failure_one_in = 0;
-    let again = world.make_device_key(device, LIFE_CYCLE_SUITE)?;
+    let again = world.make_device_key(device, life_cycle_suite())?;
     let claim = Claim {
         expected: "the device key whose record failed is dropped: cpb_core_generate_device_key returns \
                    CPB_STATUS_OK again",
@@ -340,8 +340,8 @@ fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
 fn a_failed_const_call_logs_nothing() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/records.rs::a_failed_const_call_logs_nothing";
     let mut world = World::new(SEED);
-    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
-    let call = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
+    let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
     cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", call)?;
     let before = last_error(&mut world, device)?;
     let holder = world.devices.get_mut(device).ok_or("no such device")?;
@@ -380,7 +380,7 @@ fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result
     const TEST: &str =
         "tests/conformance/tests/records.rs::the_tool_sends_a_group_state_only_after_its_records_are_confirmed";
     let mut world = World::new(SEED);
-    let group = hosted_group(&mut world, TEST, LIFE_CYCLE_SUITE)?;
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
     let tool = Participant::Tool(group.tool);
     world.store_policy.hold = true;
     let mark = world.mark();
@@ -416,7 +416,7 @@ fn a_failed_write_of_the_tool_is_confirmed_and_what_hung_on_it_is_not_sent() -> 
     const TEST: &str =
         "tests/conformance/tests/records.rs::a_failed_write_of_the_tool_is_confirmed_and_what_hung_on_it_is_not_sent";
     let mut world = World::new(SEED);
-    let group = hosted_group(&mut world, TEST, LIFE_CYCLE_SUITE)?;
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
     let tool = Participant::Tool(group.tool);
     let code = world.store_policy.underlying_code;
     world.store_policy.failure_one_in = 1;
@@ -466,13 +466,13 @@ fn a_refused_record_leaves_the_tool_able_only_to_report_and_be_wiped() -> Result
     ];
     for (kind, refusal, what) in cases {
         let mut world = World::new(SEED);
-        let group = hosted_group(&mut world, TEST, LIFE_CYCLE_SUITE)?;
+        let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
         let mut copy = world.tools.get(group.tool).ok_or("the group has no tool")?.store.clone();
         copy.put(
             RecordName { kind, index: PUT_RECORD_INDEX },
             Record { version: PUT_RECORD_VERSION, secret: false, bytes: PUT_RECORD_BYTES.to_vec() },
         );
-        let tool = world.add_tool("tool started again", LIFE_CYCLE_SUITE);
+        let tool = world.add_tool("tool started again", life_cycle_suite());
         world.tools.get_mut(tool).ok_or("the tool was not added")?.store.restore(&copy);
         let loaded = world.start_tool(tool)?;
         let begun = world.draft_begin(tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;

@@ -936,7 +936,7 @@ mod tests {
     fn captured_devices_take_each_others_announcements_through_the_simulator() -> Result<(), Failure> {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let suite = crate::LIFE_CYCLE_SUITE;
+        let suite = crate::life_cycle_suite();
         let owner = captured.new_owner(&world, "owner", suite)?;
         let group = json::object([
             ("owner_key", json::hex(&owner.owner_key)),

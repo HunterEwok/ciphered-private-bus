@@ -17,7 +17,7 @@
 
 use cpb_conformance::group::step_ok;
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs};
-use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
+use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::Call;
 use cpb_simulator::{DeviceConfig, Start, World};
 use cpb_sys::cpb_status;
@@ -38,9 +38,9 @@ const START: u64 = 0;
 /// One byte, for an offset or a length one off.
 const ONE_BYTE: u64 = 1;
 
-/// A message a receiver discards, from the vectors of `LIFE_CYCLE_SUITE`.
+/// A message a receiver discards, from the vectors of `life_cycle_suite()`.
 fn discarded_message() -> Result<Vec<u8>, Failure> {
-    vectors::load(LIFE_CYCLE_SUITE)?
+    vectors::load(life_cycle_suite())?
         .into_iter()
         .find(|vector| {
             vector.read_as == ReadAs::Message
@@ -62,8 +62,8 @@ fn length_of(bytes: &[u8]) -> u64 {
 fn parts_out_of_order_change_nothing() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/message_parts.rs::parts_out_of_order_change_nothing";
     let mut world = World::new(SEED);
-    let device = world.add_device("new device", DeviceConfig::new(LIFE_CYCLE_SUITE));
-    let call = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let device = world.add_device("new device", DeviceConfig::new(life_cycle_suite()));
+    let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
     step_ok(&world, TEST, "api.md 3.1", call)?;
     let message = discarded_message()?;
     let whole = length_of(&message);

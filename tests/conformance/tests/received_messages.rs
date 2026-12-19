@@ -3,7 +3,8 @@
 
 //! Messages a device discards (format 3.5 and 3.6, api.md 4.1): every message vector of
 //! `vectors/format/` that a receiver discards is given, from an address the device does not know,
-//! to a started new device of its cipher suite and to a group member of a group of that suite. The
+//! to a started new device of its cipher suite, to a group member and to the host of a group of
+//! that suite. The
 //! device returns `CPB_STATUS_DISCARDED`, sends, stores and tells nothing, and queues a log record
 //! that names the check of reading a message the format names; a new device, which in general
 //! cannot read the body of a message without the field lengths of a group's cipher suite, names
@@ -56,6 +57,11 @@ const BYTES_BEFORE_LENGTH: usize = 3;
 const LENGTH_BYTES: usize = 4;
 /// The position of the major version in a message header (format 3.6).
 const MAJOR_VERSION_BYTE: usize = 0;
+/// What stands before the cipher suite value in the identifier of a vector that names one the
+/// receiver does not implement, such as `cipher-suite-0x0007`.
+const SUITE_IN_IDENTIFIER: &str = "cipher-suite-0x";
+/// The radix of the cipher suite value in such an identifier.
+const HEXADECIMAL: u32 = 16;
 
 /// The device that takes the vectors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +70,24 @@ enum Receiver {
     NewDevice,
     /// A group member of a group of the suite of the vectors.
     GroupMember,
+    /// The host of a group of the suite of the vectors.
+    Host,
+}
+
+/// Whether the `length` of the message header matches the bytes delivered after it; a packet has no
+/// `length` (format 3.6, 9.1).
+fn length_matches(vector: &Vector) -> bool {
+    let bytes = &vector.bytes;
+    if message_kind(bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET) {
+        return true;
+    }
+    let end_of_header = BYTES_BEFORE_LENGTH + LENGTH_BYTES;
+    let declared = bytes
+        .get(BYTES_BEFORE_LENGTH..end_of_header)
+        .and_then(|field| <[u8; LENGTH_BYTES]>::try_from(field).ok())
+        .map(u32::from_be_bytes)
+        .and_then(|length| usize::try_from(length).ok());
+    declared.is_some_and(|length| bytes.len().checked_sub(end_of_header) == Some(length))
 }
 
 /// Whether the check a vector names is a check of the header of the message itself (format 3.6):
@@ -71,30 +95,34 @@ enum Receiver {
 /// that has one does not match the bytes delivered. Any other check reads the body of the message,
 /// a message inside it or a list in it.
 fn checks_its_own_header(vector: &Vector, name: &str) -> bool {
-    let bytes = &vector.bytes;
     match name {
         "CPB_CHECK_UNKNOWN_KIND" => true,
-        "CPB_CHECK_MAJOR_VERSION" => bytes
+        "CPB_CHECK_MAJOR_VERSION" => vector
+            .bytes
             .get(MAJOR_VERSION_BYTE)
             .is_some_and(|major| u32::from(*major) != cpb_sys::CPB_SPECIFICATION_MAJOR_VERSION),
-        "CPB_CHECK_LENGTH" if message_kind(bytes) != Some(cpb_message_kind::CPB_MESSAGE_PACKET) => {
-            let end_of_header = BYTES_BEFORE_LENGTH + LENGTH_BYTES;
-            let declared = bytes
-                .get(BYTES_BEFORE_LENGTH..end_of_header)
-                .and_then(|field| <[u8; LENGTH_BYTES]>::try_from(field).ok())
-                .map(u32::from_be_bytes)
-                .and_then(|length| usize::try_from(length).ok());
-            declared.is_none_or(|length| bytes.len().checked_sub(end_of_header) != Some(length))
-        }
+        "CPB_CHECK_LENGTH" => !length_matches(vector),
         _ => false,
     }
 }
 
-/// How strongly the check a vector names is held to. A group member names every check of reading
-/// a message, those of a message inside it too. A new device names the checks of the header of
-/// the message itself; whatever it would read from the body it may discard by its state instead,
-/// since in general it cannot read the body without the field lengths of a group's cipher suite, so
-/// those names are not asserted (format 3.5, 3.6; api.md A.6).
+/// The cipher suite a vector whose identifier ends with `cipher-suite-0x<hex>` puts in the message,
+/// when the library does not implement it: not assigned by the format or not built.
+fn names_a_suite_the_library_lacks(vector: &Vector) -> bool {
+    vector
+        .id
+        .rsplit_once(SUITE_IN_IDENTIFIER)
+        .and_then(|(_, hex)| u32::from_str_radix(hex, HEXADECIMAL).ok())
+        .is_some_and(|value| !supports(cpb_cipher_suite(value)).0)
+}
+
+/// How strongly the check a vector names is held to. A group member and a host name every check of
+/// reading a message, those of a message inside it too, and `CPB_CHECK_CIPHER_SUITE` for a cipher
+/// suite the library does not implement, before any check of their state; when the header's length
+/// fails as well, neither of the two names is asserted (format 3.5, 4.11). A new device names the
+/// checks of the header of the message itself; whatever it would read from the body it may discard
+/// by its state instead, since in general it cannot read the body without the field lengths of a
+/// group's cipher suite, so those names are not asserted (format 3.5, 3.6; api.md A.6).
 fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Strength> {
     if receiver == Receiver::NewDevice && !checks_its_own_header(vector, name) {
         return None;
@@ -103,6 +131,8 @@ fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Stre
         "CPB_CHECK_MAJOR_VERSION" | "CPB_CHECK_UNKNOWN_KIND" | "CPB_CHECK_LENGTH" | "CPB_CHECK_MALFORMED" => {
             Some(Strength::Required)
         }
+        "CPB_CHECK_CIPHER_SUITE" if !length_matches(vector) => None,
+        "CPB_CHECK_CIPHER_SUITE" if names_a_suite_the_library_lacks(vector) => Some(Strength::Required),
         _ => Some(Strength::Unsettled),
     }
 }
@@ -211,6 +241,7 @@ fn run_suite(test: &str, receiver: Receiver, suite: cpb_cipher_suite, failed: &m
             let group = group_with_members(&mut world, test, suite, ONE_MEMBER)?;
             group.members.first().ok_or("the group has no member")?.device
         }
+        Receiver::Host => group_with_members(&mut world, test, suite, ONE_MEMBER)?.host.device,
     };
     let participant = Participant::Device(device);
     let discarded = vectors::load(suite)?
@@ -251,11 +282,24 @@ fn discarded_message_vectors_change_nothing() -> Result<(), Failure> {
 
 /// A group member of a group of the suite of the vectors discards every message vector the
 /// receiver discards, and names every check of reading a message the vector names.
+/// Requirement: R-004
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn discarded_message_vectors_change_nothing_in_a_group_member() -> Result<(), Failure> {
     run_every_suite(
         "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member",
         Receiver::GroupMember,
+    )
+}
+
+/// The host of a group of the suite of the vectors discards every message vector the receiver
+/// discards, and names every check of reading a message the vector names.
+/// Requirement: R-004
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn discarded_message_vectors_change_nothing_in_a_host() -> Result<(), Failure> {
+    run_every_suite(
+        "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host",
+        Receiver::Host,
     )
 }

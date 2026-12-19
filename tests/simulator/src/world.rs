@@ -31,6 +31,10 @@ pub struct QuietDelivery {
     pub checks: Vec<cpb_sys::cpb_check>,
     /// Whether it did anything else: a message, an event, a write or a signature request.
     pub more: bool,
+    /// The messages it sent, in order.
+    pub transmits: Vec<crate::interface::Transmit>,
+    /// Whether it reported an event, asked for a write or asked for a signature.
+    pub changed: bool,
 }
 
 /// What happened, in order.
@@ -85,6 +89,12 @@ pub enum Happening {
     /// The device was given an older copy of its records, or the records of another device: its
     /// key is in the adversary's hands from then on.
     RecordsRestored,
+    /// The group owner signed a group state with this number outside every tool of the world, with
+    /// a key store the test holds: in the model the owner issued it, whoever records it.
+    OwnerSignedGroupState {
+        /// Its group state number.
+        group_state_number: u32,
+    },
 }
 
 /// One entry of the history.
@@ -272,6 +282,13 @@ impl World {
         self.device(position)?.store.restore(copy);
         self.log(Participant::Device(position), Happening::RecordsRestored);
         Ok(())
+    }
+
+    /// Notes that the group owner signed the group state numbered `group_state_number` with a key
+    /// store outside the tools of the world (`Happening::OwnerSignedGroupState`). The entry stands
+    /// under the attacker, the place of the test itself, which holds the key store.
+    pub fn owner_signed_group_state(&mut self, group_state_number: u32) {
+        self.log(Participant::Attacker, Happening::OwnerSignedGroupState { group_state_number });
     }
 
     /// The generator of the run, for choices a test makes itself.
@@ -912,17 +929,18 @@ impl World {
     ) -> Result<QuietDelivery, String> {
         let now = self.now;
         let call = self.device(position)?.receive(now, from_address, bytes, WHOLE)?;
-        let mut delivery = QuietDelivery { call, checks: Vec::new(), more: false };
+        let mut delivery =
+            QuietDelivery { call, checks: Vec::new(), more: false, transmits: Vec::new(), changed: false };
         loop {
             let mut outputs = self.device(position)?.poll()?;
             if let Some(slot) = self.deadlines.get_mut(position) {
                 *slot = outputs.deadline;
             }
             delivery.checks.extend(outputs.logs.drain(..).map(|record| record.check));
-            delivery.more |= !outputs.transmits.is_empty()
-                || !outputs.events.is_empty()
-                || !outputs.stores.is_empty()
-                || !outputs.signature_requests.is_empty();
+            delivery.changed |=
+                !outputs.events.is_empty() || !outputs.stores.is_empty() || !outputs.signature_requests.is_empty();
+            delivery.more |= delivery.changed || !outputs.transmits.is_empty();
+            delivery.transmits.extend(outputs.transmits.iter().cloned());
             let stores = self.take_device_outputs(position, outputs);
             if stores.is_empty() || self.store_policy.hold {
                 return Ok(delivery);

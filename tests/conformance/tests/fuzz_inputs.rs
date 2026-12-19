@@ -11,7 +11,9 @@
 //! (`CPB_STATUS_INTERNAL`); the simulator's checks of the interface hold; and the oracle of the bus
 //! model holds after it. A message the core does not accept is discarded (api.md 4.1, format 3.5):
 //! `cpb_core_receive` returns `CPB_STATUS_DISCARDED` or takes it, and a discarded one changes
-//! nothing: no message, write, event or signature request, the same state snapshot. A changed
+//! nothing: no write, event or signature request, the same state snapshot, and no message but at
+//! most one of the three answers the format gives to a message the device does not take (a session
+//! announcement, `KeyNotInGroup`, a state request to the host). A changed
 //! record is checked only by what api.md 5.2 names (`CPB_STATUS_INVALID_RECORD`,
 //! `CPB_STATUS_RECORD_TOO_NEW`, `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`): the text gives no other
 //! outcome for a record the core did not write. A message with a tail of a later minor version is
@@ -27,11 +29,12 @@
 use cpb_conformance::fuzz::{self, Watchdog, mutate, too_long};
 use cpb_conformance::group::{hosted_group, new_device};
 use cpb_conformance::observe::supported_suites;
-use cpb_conformance::states::{DeviceState, reach, snapshot};
+use cpb_conformance::states::{DeviceState, Subject, message_kind, reach, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_simulator::interface::{Destination, Transmit};
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_status};
+use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file; each fuzzer mixes in its own number.
 const SEED: u64 = 0x4655_5A5A_494E_5055;
@@ -71,6 +74,29 @@ fn ran(world: &World, test: &str, section: &str, inputs: u64, watchdog: &Watchdo
     let limit = watchdog.limit().as_secs();
     record(world, claim, &format!("{inputs} inputs given, each within a limit of {limit} seconds"), true)?;
     Ok(())
+}
+
+/// Whether what a device sent with a discard is a lawful answer (format 3.5, 7.3,
+/// 7.6, 9.6): nothing, or one message that is a session announcement, addressed or not, without a
+/// line (7.3), `KeyNotInGroup` (7.6), or a packet of a group member to its host, which is the state
+/// request of 9.6.
+fn lawful_answer(transmits: &[Transmit], host: &[u8], device: usize, subject: &Subject) -> bool {
+    let to_host = |destination: &Destination| matches!(destination, Destination::Device { key_reference, .. } if key_reference.as_slice() == host);
+    match transmits {
+        [] => true,
+        [answer] => match message_kind(&answer.bytes) {
+            Some(
+                cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT
+                | cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT
+                | cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP,
+            ) => true,
+            Some(cpb_message_kind::CPB_MESSAGE_PACKET) => {
+                device != subject.group.host.device && to_host(&answer.destination)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// The bytes of every message the run carried, the seeds of the fuzzer.
@@ -127,17 +153,25 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
             let status = delivery.call.status;
             if status == cpb_status::CPB_STATUS_DISCARDED {
                 let after = snapshot(&mut world, device)?;
-                if delivery.more || after != before {
+                let answer = lawful_answer(&delivery.transmits, &subject.group.host.reference, device, &subject);
+                if delivery.changed || after != before || !answer {
                     let claim = Claim {
                         test: TEST,
                         requirements: &[],
-                        section: SECTION,
-                        expected: "a discarded message changes nothing: no message, write, event or signature request, \
-                                   the same state snapshot",
+                        section: "api.md 4.1; format 3.5, 7.3, 7.6, 9.6",
+                        expected: "a discarded message changes nothing: no write, event or signature request, the same \
+                                   state snapshot, and no message but at most one of the answers the format gives to a \
+                                   message the device does not take: its session announcement, KeyNotInGroup, or a \
+                                   packet to its host",
                         strength: Strength::Required,
                     };
-                    let observed =
-                        format!("{label}: discarded, did more {}, same snapshot {}", delivery.more, after == before);
+                    let kinds: Vec<_> =
+                        delivery.transmits.iter().map(|transmit| message_kind(&transmit.bytes)).collect();
+                    let observed = format!(
+                        "{label}: discarded, wrote, reported or asked {}, sent {kinds:?}, same snapshot {}",
+                        delivery.changed,
+                        after == before
+                    );
                     failed.push(finding(&world, claim, &observed)?);
                 }
             } else if status != cpb_status::CPB_STATUS_OK && status != cpb_status::CPB_STATUS_CAPACITY {

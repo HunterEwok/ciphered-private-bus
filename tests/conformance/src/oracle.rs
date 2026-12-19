@@ -72,8 +72,11 @@ const TAKING: [cpb_event_kind; 9] = [
     cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD,
 ];
 /// Of those, what a host that took the group closure may still report: it starts sessions with the
-/// members it brings. It discards owner key updates, so it never moves to another epoch.
-const CLOSING_HOST_STEPS: [cpb_event_kind; 1] = [cpb_event_kind::CPB_EVENT_SESSION_STARTED];
+/// members it brings, and whether it reports holding a member's session, which it holds as far as
+/// its answer and the update unavailable packet need, the texts leave open (format C.3,
+/// Appendix B). It discards owner key updates, so it never moves to another epoch.
+const CLOSING_HOST_STEPS: [cpb_event_kind; 2] =
+    [cpb_event_kind::CPB_EVENT_SESSION_STARTED, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED];
 
 /// What the oracle keeps of one device.
 #[derive(Clone, Debug, Default)]
@@ -84,7 +87,8 @@ struct View {
     captured: bool,
     /// Whether it stopped, or is a host that took the group closure.
     standing: Standing,
-    /// It took a group state certificate in its current session.
+    /// It holds a group state certificate of the group state it holds, taken in its current
+    /// session; for a group member a new group state ends it (format 9.5).
     ready: bool,
     /// For each device whose session it holds in its current session: how many sessions of it it
     /// took so far, so that transfers of one session of the sender are told from another's.
@@ -120,7 +124,8 @@ pub struct Oracle {
     test: String,
     position: usize,
     views: BTreeMap<usize, View>,
-    /// Group state numbers the group owner's tools approved.
+    /// Group state numbers the group owner approved: in its tools, or signed with a key store the
+    /// test holds.
     approved: BTreeSet<u32>,
     /// Key references of devices whose records the adversary holds.
     captured_keys: BTreeSet<Vec<u8>>,
@@ -169,6 +174,9 @@ impl Oracle {
                     if event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_GROUP_STATE_APPROVED.0 {
                         self.approved.insert(event.group_state_number);
                     }
+                }
+                (_, Happening::OwnerSignedGroupState { group_state_number }) => {
+                    self.approved.insert(group_state_number);
                 }
                 (Participant::Device(device), Happening::RecordsRestored) => {
                     let view = self.view(device);
@@ -265,6 +273,14 @@ impl Oracle {
                 // The numbers of transfers begin again with a new group state (format 9.5), and
                 // the memory of incoming transfers goes with them.
                 view.incoming.clear();
+                // A group member is ready again only with a certificate of the new group state
+                // (format 9.5; the bus model's `take_state`); a host stays as it was.
+                let hosting = view.last.as_ref().is_some_and(|state| {
+                    state.role == cpb_role::CPB_ROLE_HOST || state.role == cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE
+                });
+                if !hosting {
+                    view.ready = false;
+                }
                 view.suspended.clear();
                 view.revoked.clear();
                 if let EventDetail::GroupState { epoch, group_state_number, .. } = detail {

@@ -352,6 +352,31 @@ def read_as_of(type_name: str) -> str:
     return READ_AS_STRUCTURE
 
 
+# The places where a message stands inside a message or a packet content: the outer structure,
+# its field, and the message in it.
+NESTED_PLACES = (
+    ("FullGroupState", "group_state", "GroupState"),
+    ("FullGroupState", "display_names", "DisplayNames"),
+    ("HostLine", "owner_key_updates", "OwnerKeyUpdate"),
+    ("HostLine", "group_state", "GroupState"),
+    ("AnnouncementWithState", "group_state", "GroupState"),
+    ("AnnouncementWithState", "announcement", "SessionAnnouncement"),
+    ("AnnouncementWithLine", "announcement", "SessionAnnouncement"),
+    ("CopiedKeyEvidence", "first", "SessionAnnouncement"),
+    ("OwnerRequestContent", "messages", "GroupClosure"),
+    ("CertificatePacketContent", "group_state_certificate", "GroupStateCertificate"),
+    ("GroupStateUpdatePacketContent", "owner_key_updates", "OwnerKeyUpdate"),
+    ("GroupStateUpdatePacketContent", "group_state", "GroupState"),
+    ("GroupStateUpdatePacketContent", "group_state_certificate", "GroupStateCertificate"),
+    ("BootstrapPacketContent", "group_state", "GroupState"),
+    ("EvidencePacketContent", "evidence", "CopiedKeyEvidence"),
+    ("HostResponseContent", "admission_requests", "AdmissionRequest"),
+)
+# The fields that are an AnnouncedSession, whose announcement is a whole message (Section 7.3).
+ANNOUNCED_SESSIONS = frozenset({"first"})
+# The byte a message inside another carries beyond its last field.
+EXTRA_BYTE = b"\x00"
+
 # The first message of the short bootstrapping code (Section 8.6): a suite that cannot write it has no
 # short code.
 SHORT_CODE_ANNOUNCEMENT = "ShortCodeAnnouncement"
@@ -715,6 +740,7 @@ class Cases:
         self.owner_cases()
         self.announcement_cases()
         self.packet_content_cases()
+        self.nested_beyond_cases()
 
     def certificate_cases(self) -> None:
         for name, requirement in (("suspended", "R-020"), ("revoked", "R-021")):
@@ -1138,6 +1164,72 @@ class Cases:
         )
         update = self.write("OwnerKeyUpdate", self.sample("OwnerKeyUpdate"))
         self.nested_runs_past(update)
+
+    def nested_beyond_cases(self) -> None:
+        """Each place where a message stands inside a message or a packet content, with one byte
+        beyond the last field of the inner message inside its own length: the inner message is
+        malformed as any message is (3.3), and the lengths around it are made to hold it."""
+        for outer, place, inner in NESTED_PLACES:
+            self.out.discard(
+                f"{outer}/{place.replace('_', '-')}-has-a-byte-beyond-its-last-field",
+                read_as_of(outer),
+                outer,
+                self.nested_beyond(outer, place, inner),
+                check=rules.CHECK_MALFORMED,
+                section="3.3",
+                requirements=("R-002",),
+                description=f"the {inner} in {place} has one byte beyond its last field, inside its own length",
+            )
+
+    def nested_beyond(self, outer: str, place: str, inner: str) -> bytes:
+        """`outer` whose `inner` at `place` has one byte beyond its last field."""
+        value = self.sample(outer)
+        nested = self.nested_value(value, place, inner)
+        data = self.write(outer, value)
+        position = data.find(nested)
+        if position < 0:
+            raise ValueError(f"{outer}: {place} is not in the bytes written")
+        longer = with_length(nested + EXTRA_BYTE, length_of(nested) + len(EXTRA_BYTE))
+        data = data[:position] + longer + data[position + len(nested) :]
+        if self.field_kind(outer, place) == "list":
+            width = self.list_width(outer, place)
+            prefix = position - width
+            if int.from_bytes(data[prefix:position], codec.BYTE_ORDER) != len(nested):
+                raise ValueError(f"{outer}: the length of {place} does not stand before its one element")
+            list_length = len(nested) + len(EXTRA_BYTE)
+            data = data[:prefix] + list_length.to_bytes(width, codec.BYTE_ORDER) + data[position:]
+        if read_as_of(outer) == READ_AS_MESSAGE:
+            data = with_length(data, length_of(data) + len(EXTRA_BYTE))
+        return data
+
+    def nested_value(self, value: dict[str, Any], field: str, inner: str) -> bytes:
+        """Puts one honest `inner` at `field` of `value` and gives its bytes."""
+        if field in ANNOUNCED_SESSIONS:
+            return value[field]["announcement"]
+        kind = self.field_kind_of(value, field)
+        if kind == "rest":
+            return value[field]
+        nested_value = self.sample(inner)
+        nested = self.write(inner, nested_value)
+        if kind == "opaque-list":
+            value[field] = nested
+        elif kind == "list":
+            value[field] = [nested_value]
+        else:
+            value[field] = nested_value
+        return nested
+
+    def field_kind_of(self, value: dict[str, Any], field: str) -> str:
+        """`rest` for whole messages held as the rest of a structure, `opaque-list` for a list of
+        bytes that holds whole messages, else the kind of the field in the schema."""
+        if isinstance(value[field], bytes) and field == "announcement":
+            return "rest"
+        if isinstance(value[field], bytes):
+            return "opaque-list"
+        return "struct" if isinstance(value[field], dict) else "list"
+
+    def field_kind(self, type_name: str, name: str) -> str:
+        return next(item["kind"] for item in self.schema.types[type_name]["fields"] if item["name"] == name)
 
     def list_width(self, type_name: str, name: str) -> int:
         return next(item["length_width"] for item in self.schema.types[type_name]["fields"] if item["name"] == name)

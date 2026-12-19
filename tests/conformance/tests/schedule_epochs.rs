@@ -480,8 +480,16 @@ fn members_value(members: &[&Member]) -> Value {
     )
 }
 
-/// A full group state the key store `owner` signs under `number` with `members`.
-fn full_group_state(captured: &Captured, owner: &OwnerKeys, members: Value, number: u32) -> Result<Vec<u8>, Failure> {
+/// A full group state the key store `owner` signs under `number` with `members`; the oracle learns
+/// that the group owner approved it.
+fn full_group_state(
+    world: &mut World,
+    captured: &Captured,
+    owner: &OwnerKeys,
+    members: Value,
+    number: u32,
+) -> Result<Vec<u8>, Failure> {
+    world.owner_signed_group_state(number);
     captured.owner_message(
         owner,
         "owner_full_group_state",
@@ -576,7 +584,7 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
         }
         let number = closed.group_state_number.saturating_add(LATER_GROUP_STATE);
         let update = advancing_update(&captured, &owner)?;
-        let later = full_group_state(&captured, &owner, members_value(&[&group.host]), number)?;
+        let later = full_group_state(&mut world, &captured, &owner, members_value(&[&group.host]), number)?;
         captured.bind_owner_group(&owner, &first_epoch)?;
         let request = owner_request(&world, &captured, &owner, &group, &[&update, &later])?;
         let expected = "the host after the group closure, also after a restart, takes no owner key update and no \
@@ -615,7 +623,7 @@ fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Fa
         let member = member_at(&group, 0)?;
         let host = group.host.device;
         let number = state_of(&mut world, host)?.group_state_number.saturating_add(LATER_GROUP_STATE);
-        let earlier = full_group_state(&captured, &owner, members_value(&[&group.host, &member]), number)?;
+        let earlier = full_group_state(&mut world, &captured, &owner, members_value(&[&group.host, &member]), number)?;
         let closure = captured.owner_message(&owner, "owner_closure", [])?;
         let update = advancing_update(&captured, &owner)?;
         let participant = Participant::Device(member.device);
@@ -708,7 +716,7 @@ fn takes_nothing_of_a_later_epoch(
     world.lose_power(member.device)?;
     let start = world.start_device(member.device, Start::default())?;
     let number = state_of(world, host)?.group_state_number.saturating_add(LATER_GROUP_STATE);
-    let later = full_group_state(captured, owner, members_value(&[&group.host]), number)?;
+    let later = full_group_state(world, captured, owner, members_value(&[&group.host]), number)?;
     let request = owner_request(world, captured, owner, group, &[&later])?;
     let mark = world.mark();
     world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;

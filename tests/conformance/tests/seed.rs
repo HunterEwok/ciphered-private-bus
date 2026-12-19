@@ -11,7 +11,7 @@
 )]
 
 use cpb_conformance::group::state_of;
-use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
+use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_status};
 
@@ -31,10 +31,10 @@ const NO_RANDOM_INPUT: usize = 0;
 fn a_device_without_a_random_seed_makes_no_key() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/seed.rs::a_device_without_a_random_seed_makes_no_key";
     let mut world = World::new(SEED);
-    let device = world.add_device("device without a generator", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let device = world.add_device("device without a generator", DeviceConfig::new(life_cycle_suite()));
     let refused = world.prepare_device(
         device,
-        Start { entropy: NO_RANDOM_INPUT, generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() },
+        Start { entropy: NO_RANDOM_INPUT, generate_key: Some(life_cycle_suite()), ..Start::default() },
     )?;
     let core = world.devices.get(device).ok_or("the device was not added")?;
     let nothing_stored = core.store.is_empty() && core.store.pending().is_empty();
@@ -61,7 +61,7 @@ fn a_device_without_a_random_seed_makes_no_key() -> Result<(), Failure> {
     let bytes = world.random().bytes(CPB_MIN_ENTROPY_LENGTH as usize);
     let core = world.devices.get_mut(device).ok_or("the device was not added")?;
     let given = core.add_entropy(&bytes)?;
-    let made = world.make_device_key(device, LIFE_CYCLE_SUITE)?;
+    let made = world.make_device_key(device, life_cycle_suite())?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
@@ -85,9 +85,9 @@ fn a_device_without_a_random_seed_makes_no_key() -> Result<(), Failure> {
 fn a_device_with_a_random_seed_starts_without_random_input() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/seed.rs::a_device_with_a_random_seed_starts_without_random_input";
     let mut world = World::new(SEED);
-    let device = world.add_device("device given its seed when made", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let device = world.add_device("device given its seed when made", DeviceConfig::new(life_cycle_suite()));
     let participant = Participant::Device(device);
-    let first = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let first = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
     let first_count = state_of(&mut world, device)?.boot_count;
     let ready = Claim {
         test: TEST,

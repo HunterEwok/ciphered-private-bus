@@ -86,8 +86,14 @@ fn host_takes_no_full_group_state_whose_display_names_do_not_match() -> Result<(
             json::object([("member_names", Value::Array(vec![json::object([("salt", flip())])]))]),
         ];
         for display_names in changed_names {
-            let full =
-                full_group_state(&captured, &owner, &members, next, json::object([("display_names", display_names)]))?;
+            let full = full_group_state(
+                &mut world,
+                &captured,
+                &owner,
+                &members,
+                next,
+                json::object([("display_names", display_names)]),
+            )?;
             let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
             let mark = world.mark();
             world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
@@ -112,7 +118,7 @@ fn host_takes_no_full_group_state_whose_display_names_do_not_match() -> Result<(
         }
         let host_line = json::object([("key", json::hex(&group.host.key)), ("name", json::hex(HOST_NAME))]);
         let twice = Value::Array(vec![host_line.clone(), host_line]);
-        let full = full_group_state(&captured, &owner, &twice, next, json::object([]))?;
+        let full = full_group_state(&mut world, &captured, &owner, &twice, next, json::object([]))?;
         let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
         let claim = discard_claim(
             TEST,
@@ -124,7 +130,7 @@ fn host_takes_no_full_group_state_whose_display_names_do_not_match() -> Result<(
         if !takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
             failed.push(format!("R-014 {suite:?}: a full group state with two lines of one key changed something"));
         }
-        let full = full_group_state(&captured, &owner, &members, next, json::object([]))?;
+        let full = full_group_state(&mut world, &captured, &owner, &members, next, json::object([]))?;
         let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
         let mark = world.mark();
         world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
@@ -721,14 +727,16 @@ fn next_group_state(world: &mut World, test: &str, group: &Group) -> Result<(), 
 }
 
 /// A full group state the key store `owner` signs under `number` with `members`, with
-/// `full_changes` made after the signature.
+/// `full_changes` made after the signature; the oracle learns that the group owner approved it.
 fn full_group_state(
+    world: &mut World,
     captured: &Captured,
     owner: &OwnerKeys,
     members: &Value,
     number: u32,
     full_changes: Value,
 ) -> Result<Vec<u8>, Failure> {
+    world.owner_signed_group_state(number);
     captured.owner_message(
         owner,
         "owner_full_group_state",

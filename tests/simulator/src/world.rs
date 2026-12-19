@@ -1043,6 +1043,20 @@ impl World {
             .collect()
     }
 
+    /// The calls made on a participant since `mark`, in order.
+    #[must_use]
+    pub fn calls_since(&self, participant: Participant, mark: usize) -> Vec<&Call> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Call(call) => Some(call),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The log records of a participant since `mark`, in order.
     #[must_use]
     pub fn logs_since(&self, participant: Participant, mark: usize) -> Vec<&LogRecord> {

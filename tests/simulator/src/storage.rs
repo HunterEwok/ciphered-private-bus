@@ -111,6 +111,12 @@ impl RecordStore {
         &self.pending
     }
 
+    /// Puts a record in the store as the application holds it, whatever the core asked: what
+    /// another library, or a damaged memory, left there.
+    pub fn put(&mut self, name: RecordName, record: Record) {
+        self.records.insert(name, record);
+    }
+
     /// Takes a request of the core; it waits until `commit` or `fail` or a power loss.
     pub fn request(&mut self, pending: Pending) {
         self.pending.push(pending);

@@ -182,6 +182,11 @@ class GroupLifeTest(unittest.TestCase):
         member.send_content(host.reference, "StateRequestPacketContent", {})
         network.run()
         self.assertIn("group_state_taken", kinds(member))
+        unrevoked = host.make_certificate({})["revoked"]
+        revoked = host.certify_with({"revoked": {"devices": [member.reference]}})["revoked"]
+        self.assertNotEqual(revoked, unrevoked)
+        with self.assertRaises(ValueError):
+            host.certify_with({"revoked": {"devices": [host.reference[::-1]]}})
         for sender, data in network.sent:
             with self.subTest(sender=sender, kind=data[2]):
                 member.wire.read_any(data)

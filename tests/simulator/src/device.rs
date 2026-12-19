@@ -555,6 +555,90 @@ impl Device {
         message
     }
 
+    /// Gives the core one part of a record as `cpb_core_load_record` takes it, at any offset the
+    /// test chooses: the call alone, with nothing answered after it (api.md 5.2).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn load_record_part(
+        &mut self,
+        name: RecordName,
+        record_length: u64,
+        offset: u64,
+        part: &[u8],
+    ) -> Result<Call, String> {
+        let core = self.core()?;
+        // SAFETY: the core is live; the part is valid for the call.
+        let status = unsafe {
+            cpb_sys::cpb_core_load_record(
+                core,
+                cpb_sys::cpb_record_kind(name.kind),
+                name.index,
+                record_length,
+                offset,
+                part.as_ptr(),
+                part.len(),
+            )
+        };
+        Ok(call("cpb_core_load_record", status))
+    }
+
+    /// The log record of the last call that failed (api.md 9.2): the call, and the record when it
+    /// returned `CPB_STATUS_OK`.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or the record broke a rule of the interface.
+    pub fn last_error(&mut self) -> Result<(Call, Option<LogRecord>), String> {
+        let core = self.core()?;
+        let mut record = cpb_log_record { struct_size: struct_size::<cpb_log_record>(), ..Default::default() };
+        // SAFETY: the core is live and the structure is valid for writing.
+        let status = unsafe { cpb_sys::cpb_core_last_error(core, &raw mut record) };
+        if status != cpb_status::CPB_STATUS_OK {
+            return Ok((call("cpb_core_last_error", status), None));
+        }
+        // SAFETY: filled by the call that just returned.
+        match unsafe { LogRecord::from_interface("cpb_core_last_error", &record) } {
+            Ok(copied) => Ok((call("cpb_core_last_error", status), Some(copied))),
+            Err(violation) => Err(self.record(violation)),
+        }
+    }
+
+    /// The log records the core queued, taken with `cpb_core_poll_log` alone, without the other
+    /// poll functions: what a core that goes no further still gives (api.md 9.2).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or `cpb_core_poll_log` returned another status than
+    /// `CPB_STATUS_OK` or `CPB_STATUS_EMPTY`.
+    pub fn poll_logs(&mut self) -> Result<Vec<LogRecord>, String> {
+        let mut records = Vec::new();
+        while let Some(record) =
+            self.poll_one("cpb_core_poll_log", cpb_sys::cpb_core_poll_log, |record: &cpb_log_record| {
+                // SAFETY: filled by the call that just returned.
+                unsafe { LogRecord::from_interface("cpb_core_poll_log", record) }
+            })?
+        {
+            records.push(record);
+        }
+        Ok(records)
+    }
+
+    /// Calls `cpb_core_get_state` with the structure size `size`, as an application built against
+    /// another version of the header would: the call alone (api.md 2.3).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn get_state_sized(&mut self, size: u32) -> Result<Call, String> {
+        let core = self.core()?;
+        let mut state = cpb_core_state { struct_size: size, ..Default::default() };
+        // SAFETY: the core is live and the structure is valid for writing.
+        let status = unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) };
+        Ok(call("cpb_core_get_state", status))
+    }
+
     /// The state snapshot (api.md 5.3).
     ///
     /// # Errors

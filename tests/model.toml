@@ -656,7 +656,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_g
 file = "bus_traces.pyv.part"
 number = 38
 says = "evidence that the key of a member is copied appears; the host takes it and certifies a state that names the member; a device that holds a session of that member takes that state as its first, and the evidence, which travels apart from it, and holds the evidence too"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -698,7 +698,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_
 file = "bus_traces.pyv.part"
 number = 45
 says = "a device that holds evidence that its own key is copied restarts"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -770,7 +770,7 @@ tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_
 file = "bus_traces.pyv.part"
 number = 57
 says = "the host takes evidence that the key of a member is copied and certifies a state that names it; the member takes that state in a certificate packet and then the evidence about itself, which travels apart from it"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_revocations.rs::member_stops_on_evidence_about_its_own_key_after_a_certificate_revoking_it"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -938,19 +938,19 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_traces.pyv.part"
 number = 85
 says = "a member holds a group state certificate that revokes the key of another member and a session of that member; it takes an announcement of that member under a lower boot count and sends back the one it holds; the member takes it and makes the evidence that its key is copied"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_revocations.rs::member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 86
 says = "the group state certificate a member holds revokes the key of another member, of which the member holds no evidence; a later group state drops that certificate, and the member takes the announcement of that member again"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_revocations.rs::member_takes_again_a_device_whose_key_revocation_is_dropped"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 87
 says = "the host takes the group closure of its group and then evidence that its own key is copied: it stops"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1245,7 +1245,7 @@ refused_by = "a device that moved ended the session of the epoch it left and dis
 file = "bus_impossible.pyv.part"
 number = 44
 says = "a device moves and is captured before it starts a new session; a setup packet it never sent is accepted in the session it was in"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+outside = "the run is refused by the erasure of the session private key and the keys of its pipes when a session ends or the device moves (format C.3, 7.1, 6.5): those keys never leave the core, so no test can show what a core captured afterwards would still hold; that a receiver which holds the newer session discards packets of the session before it is checked by tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1324,7 +1324,8 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_impossible.pyv.part"
 number = 56
 says = "a captured host certifies a state that names an uncaptured device as one whose key is copied; a device takes it, and then the evidence the adversary makes of that key, and refuses that device"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
+refused_by = "a key that is not copied gives no evidence: two real announcements of one key differ in boot count, and a device discards evidence whose boot counts differ (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1407,7 +1408,7 @@ refused_by = "the core begins the new session in the step in which the lifetime 
 file = "bus_impossible.pyv.part"
 number = 68
 says = "the session of a device runs out and the device is captured before it starts a new one; a setup packet it never sent is accepted in the session that ran out"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+outside = "the run is refused by the erasure of the session private key and the keys of its pipes when a session ends or the device moves (format C.3, 7.1, 6.5): those keys never leave the core, so no test can show what a core captured afterwards would still hold; that a receiver which holds the newer session discards packets of the session before it is checked by tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1420,7 +1421,8 @@ refused_by = "a device that holds evidence that its own key is copied has stoppe
 file = "bus_impossible.pyv.part"
 number = 70
 says = "a new device that holds evidence that the key of a host is copied is bootstrapped by that host"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
+refused_by = "a new device holds no line, so it takes no copied key evidence, about the host that bootstraps it or any other (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1538,7 +1540,8 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_impossible.pyv.part"
 number = 88
 says = "a device takes the group state certificate of a host of whose key it holds evidence that it is copied"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_revocations.rs::member_takes_no_certificate_of_a_host_whose_key_it_holds_as_copied"]
+refused_by = "a group member that keeps the key of its host as copied accepts nothing from it, its certificate packets included (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1550,7 +1553,7 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_impossible.pyv.part"
 number = 90
 says = "a receiver takes the announcement of a later session of a captured sender, a group state that does not name the sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet of that earlier session"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -2047,7 +2050,7 @@ tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_
 name = "SHORT_CODE_TAGGED"
 falsifies = "short_code_guessed"
 says = "a short code is sent with its tag, which tests a guess offline"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::short_code_messages_carry_only_the_fields_of_the_format"]
 
 [[keys_variant]]
 name = "WINDOW_IGNORED"

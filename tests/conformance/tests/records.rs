@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! What a core does with the records the application keeps for it (api.md 5.2, 9.2, A.5): a write
+//! that failed is confirmed and logged as a warning; a record it refuses at the start leaves it able
+//! only to log, report its last error, give its state and be wiped; a part given out of order
+//! changes nothing; a call that cannot change the core logs nothing.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
+use cpb_simulator::device::Call;
+use cpb_simulator::storage::{Record, RecordName};
+use cpb_simulator::{DeviceConfig, Participant, Start, World};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_event_kind, cpb_log_level, cpb_message_kind, cpb_record_kind, cpb_status};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x0052_4543_4f52_4453;
+/// Every value of `cpb_record_kind` the header of this version names.
+const KNOWN_RECORD_KINDS: [cpb_record_kind; 29] = [
+    cpb_record_kind::CPB_RECORD_DEVICE_KEY,
+    cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED,
+    cpb_record_kind::CPB_RECORD_GROUP,
+    cpb_record_kind::CPB_RECORD_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_OWN_LINE,
+    cpb_record_kind::CPB_RECORD_HOST_LINE,
+    cpb_record_kind::CPB_RECORD_CERTIFICATE_NUMBER,
+    cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE,
+    cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE,
+    cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE,
+    cpb_record_kind::CPB_RECORD_REMOVED,
+    cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION,
+    cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES,
+    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY,
+    cpb_record_kind::CPB_RECORD_GROUP_CLOSURE,
+    cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+    cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
+    cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
+    cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
+    cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
+    cpb_record_kind::CPB_RECORD_OWNER_KEY,
+    cpb_record_kind::CPB_RECORD_TOOL_GROUP,
+    cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_TOOL_OWNER_KEY_UPDATE,
+    cpb_record_kind::CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH,
+    cpb_record_kind::CPB_RECORD_TOOL_RANDOM_SEED,
+    cpb_record_kind::CPB_RECORD_TOOL_GROUP_CLOSURE,
+];
+/// The version of its form the simulator notes beside a record the test puts in the store.
+const PUT_RECORD_VERSION: u16 = 1;
+/// The bytes of a record the test puts in the store.
+const PUT_RECORD_BYTES: &[u8] = b"a record this core never asked to store";
+/// The index of a record the test puts in the store.
+const PUT_RECORD_INDEX: u32 = 0;
+/// The fewest bytes a record needs for the test to give it in two parts.
+const TWO_PARTS: usize = 2;
+/// The byte of the random bytes the test gives a core it starts by hand: the core only adds them to
+/// the seed it holds (api.md 2.5).
+const ENTROPY_BYTE: u8 = 0x5a;
+/// The offset of the first part of a record.
+const START_OF_RECORD: u64 = 0;
+/// A structure size smaller than any structure of the interface (api.md 2.3).
+const TOO_SMALL_STRUCT_SIZE: u32 = 0;
+
+/// A kind one above the largest value of `cpb_record_kind` this version of the library names: only
+/// a later library could have written a record of it.
+fn kind_of_a_later_library() -> u32 {
+    KNOWN_RECORD_KINDS.iter().map(|kind| kind.0).max().unwrap_or_default().saturating_add(1)
+}
+
+/// The calls of `function` on `participant` since `mark`.
+fn calls_of<'a>(world: &'a World, participant: Participant, mark: usize, function: &str) -> Vec<&'a Call> {
+    world.calls_since(participant, mark).into_iter().filter(|call| call.function == function).collect()
+}
+
+/// Whether `device` sent a session announcement since `mark`.
+fn announced(world: &World, device: usize, mark: usize) -> bool {
+    world.sent_since(Participant::Device(device), mark).iter().any(|envelope| {
+        cpb_conformance::states::message_kind(&envelope.bytes)
+            == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)
+    })
+}
+
+/// The status of `cpb_core_last_error` of `device`, and the status of the record it copies.
+fn last_error(world: &mut World, device: usize) -> Result<(cpb_status, Option<cpb_status>), Failure> {
+    let (call, record) = world.devices.get_mut(device).ok_or("no such device")?.last_error()?;
+    Ok((call.status, record.map(|record| record.status)))
+}
+
+/// A device that started once in `LIFE_CYCLE_SUITE` and lost its power: it holds the records of a
+/// device key and a boot count.
+fn started_then_off(world: &mut World, test: &str) -> Result<usize, Failure> {
+    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let call = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    cpb_conformance::group::step_ok(world, test, "api.md 3.1", call)?;
+    world.lose_power(device)?;
+    Ok(device)
+}
+
+/// A write the application could not make is confirmed: `cpb_core_confirm_store` with
+/// `CPB_STATUS_STORAGE_FAILED` returns `CPB_STATUS_OK`, the core logs a warning that names the
+/// failure and the code of the platform, and its last error stays as it was. What hung on the
+/// write is dropped: the device key is made again, and the session whose boot count was not written
+/// is not announced until the application starts it again.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_failed_write_is_confirmed_and_logged_as_a_warning";
+    let mut world = World::new(SEED);
+    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let participant = Participant::Device(device);
+    let code = world.store_policy.underlying_code;
+    world.store_policy.failure_one_in = 1;
+    let mark = world.mark();
+    world.prepare_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    let confirmations: Vec<cpb_status> =
+        calls_of(&world, participant, mark, "cpb_core_confirm_store").iter().map(|call| call.status).collect();
+    let confirmed =
+        !confirmations.is_empty() && confirmations.iter().all(|status| *status == cpb_status::CPB_STATUS_OK);
+    let warned = world.logs_since(participant, mark).iter().any(|record| {
+        record.level == cpb_log_level::CPB_LOG_WARNING
+            && record.status == cpb_status::CPB_STATUS_STORAGE_FAILED
+            && record.underlying_code == code
+    });
+    let (last, _) = last_error(&mut world, device)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 5.2, 9.2",
+        expected: "cpb_core_confirm_store with CPB_STATUS_STORAGE_FAILED returns CPB_STATUS_OK; the core logs a \
+                   CPB_LOG_WARNING record with CPB_STATUS_STORAGE_FAILED and the code of the platform; \
+                   cpb_core_last_error still gives CPB_STATUS_EMPTY",
+        strength: Strength::Required,
+    };
+    let observed = format!("confirmations {confirmations:?}; warning logged: {warned}; last error {last:?}");
+    check(&world, claim, &observed, confirmed && warned && last == cpb_status::CPB_STATUS_EMPTY)?;
+    world.store_policy.failure_one_in = 0;
+    let again = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(LIFE_CYCLE_SUITE)?;
+    world.settle(participant)?;
+    let claim = Claim {
+        expected: "the device key whose record failed is dropped: cpb_core_generate_device_key returns \
+                   CPB_STATUS_OK again",
+        ..claim
+    };
+    check(&world, claim, &format!("cpb_core_generate_device_key returned {:?}", again.status), again.is_ok())?;
+    world.store_policy.failure_one_in = 1;
+    let mark = world.mark();
+    let started = world.start_session(device)?;
+    let unannounced = !announced(&world, device, mark);
+    world.store_policy.failure_one_in = 0;
+    let mark = world.mark();
+    let restarted = world.start_session(device)?;
+    let claim = Claim {
+        expected: "a session whose boot count was not written is not announced; once the application starts it \
+                   again and the write succeeds, the core announces the session",
+        ..claim
+    };
+    let observed = format!(
+        "first start {:?}, announced: {}; second start {:?}, announced: {}",
+        started.status,
+        !unannounced,
+        restarted.status,
+        announced(&world, device, mark)
+    );
+    check(&world, claim, &observed, unannounced && restarted.is_ok() && announced(&world, device, mark))
+}
+
+/// A core given at its start a record it refuses goes no further (api.md 5.2): a kind no value of
+/// `cpb_record_kind` of this library names gives `CPB_STATUS_RECORD_TOO_NEW`, a kind of the tool
+/// `CPB_STATUS_INVALID_RECORD`. Afterwards `cpb_core_start_session` and a further
+/// `cpb_core_load_record` return `CPB_STATUS_WRONG_STATE`, while the last error, the state snapshot,
+/// the log and the wipe still work.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/records.rs::a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped";
+    let cases = [
+        (kind_of_a_later_library(), cpb_status::CPB_STATUS_RECORD_TOO_NEW, "of a kind a later library names"),
+        (
+            cpb_record_kind::CPB_RECORD_TOOL_GROUP.0,
+            cpb_status::CPB_STATUS_INVALID_RECORD,
+            "of a kind only the tool stores",
+        ),
+    ];
+    for (kind, refusal, what) in cases {
+        let mut world = World::new(SEED);
+        let device = started_then_off(&mut world, TEST)?;
+        let name = RecordName { kind, index: PUT_RECORD_INDEX };
+        let record = Record { version: PUT_RECORD_VERSION, secret: false, bytes: PUT_RECORD_BYTES.to_vec() };
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        holder.store.put(name, record);
+        let known = holder.store.records().map(|(name, record)| (*name, record.bytes.clone())).next();
+        let loaded = world.prepare_device(device, Start::default())?;
+        let now = world.now;
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        let started = holder.start_session(now)?;
+        let further = match &known {
+            Some((name, bytes)) => {
+                let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+                Some(holder.load_record_part(*name, length, START_OF_RECORD, bytes)?.status)
+            }
+            None => None,
+        };
+        let (last, _) = holder.last_error()?;
+        let last_status = last.status;
+        let state = holder.state().is_ok();
+        let logs = holder.poll_logs().is_ok();
+        let (wiped, _) = holder.wipe()?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 5.2, 9.2, A.5",
+            expected: "a refused record goes no further: cpb_core_load_record returns its refusal, then \
+                       cpb_core_start_session and cpb_core_load_record return CPB_STATUS_WRONG_STATE, while \
+                       cpb_core_last_error, cpb_core_get_state, cpb_core_poll_log and cpb_core_wipe work",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "a record {what}: load {:?}; start {:?}; further load {further:?}; last error {last_status:?}; state \
+             {state}; log {logs}; wipe {:?}",
+            loaded.status, started.status, wiped.status
+        );
+        let wrong_state = cpb_status::CPB_STATUS_WRONG_STATE;
+        let held = loaded.status == refusal
+            && started.status == wrong_state
+            && further.is_none_or(|status| status == wrong_state)
+            && last_status == cpb_status::CPB_STATUS_OK
+            && state
+            && logs
+            && wiped.is_ok();
+        check(&world, claim, &observed, held)?;
+    }
+    Ok(())
+}
+
+/// A part of a record given out of order, or a part of another record in the middle of the first,
+/// is an error of the call: `CPB_STATUS_INVALID_ARGUMENT`, and the core stays as it was, so the rest
+/// given in order loads and the session starts (api.md 5.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_part_given_out_of_order_changes_nothing";
+    let mut world = World::new(SEED);
+    let device = started_then_off(&mut world, TEST)?;
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let records: Vec<(RecordName, Vec<u8>)> =
+        holder.store.records().map(|(name, record)| (*name, record.bytes.clone())).collect();
+    let (first, other) = match records.as_slice() {
+        [first, other, ..] if first.1.len() >= TWO_PARTS => (first.clone(), other.clone()),
+        _ => return Err(Failure::from(format!("{TEST}: the device holds no two records to give in parts"))),
+    };
+    let call = holder.power_on()?;
+    if !call.is_ok() {
+        return Err(Failure::from(format!("{TEST}: {} returned {:?}", call.function, call.status)));
+    }
+    holder.add_entropy(&[ENTROPY_BYTE; CPB_MIN_ENTROPY_LENGTH as usize])?;
+    let length = |bytes: &[u8]| u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let half = first.1.len() / TWO_PARTS;
+    let (first_half, second_half) = first.1.split_at(half);
+    let skipped = holder.load_record_part(first.0, length(&first.1), length(first_half), second_half)?;
+    let head_call = holder.load_record_part(first.0, length(&first.1), START_OF_RECORD, first_half)?;
+    let between = holder.load_record_part(other.0, length(&other.1), START_OF_RECORD, &other.1)?;
+    let tail_call = holder.load_record_part(first.0, length(&first.1), length(first_half), second_half)?;
+    let mut rest = Vec::new();
+    for (name, bytes) in records.iter().skip(1) {
+        rest.push(holder.load_record_part(*name, length(bytes), START_OF_RECORD, bytes)?.status);
+    }
+    let started = world.start_session(device)?;
+    let invalid = cpb_status::CPB_STATUS_INVALID_ARGUMENT;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 5.2, A.5",
+        expected: "cpb_core_load_record of a part out of order, or of a part of another record in the middle of the \
+                   first, returns CPB_STATUS_INVALID_ARGUMENT and changes nothing: the parts in order load and \
+                   cpb_core_start_session returns CPB_STATUS_OK",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "second half first {:?}; first half {:?}; another record in between {:?}; second half {:?}; the other \
+         records {rest:?}; start {:?}",
+        skipped.status, head_call.status, between.status, tail_call.status, started.status
+    );
+    let held = skipped.status == invalid
+        && head_call.is_ok()
+        && between.status == invalid
+        && tail_call.is_ok()
+        && rest.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
+        && started.is_ok()
+        && world
+            .events_since(Participant::Device(device), 0)
+            .iter()
+            .any(|event| event.kind == cpb_event_kind::CPB_EVENT_SESSION_STARTED);
+    check(&world, claim, &observed, held)
+}
+
+/// A call through `const cpb_core *` that fails, here `cpb_core_get_state` with a structure size
+/// smaller than any of the interface, returns its status and leaves no log record and the last error
+/// as it was: it cannot change the core (api.md 9.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_failed_const_call_logs_nothing() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_failed_const_call_logs_nothing";
+    let mut world = World::new(SEED);
+    let device = world.add_device("device", DeviceConfig::new(LIFE_CYCLE_SUITE));
+    let call = world.start_device(device, Start { generate_key: Some(LIFE_CYCLE_SUITE), ..Start::default() })?;
+    cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", call)?;
+    let before = last_error(&mut world, device)?;
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let _ = holder.poll_logs()?;
+    let refused = holder.get_state_sized(TOO_SMALL_STRUCT_SIZE)?;
+    let logs = holder.poll_logs()?;
+    let after = last_error(&mut world, device)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 2.3, 9.2",
+        expected: "cpb_core_get_state with a structure size smaller than the interface's returns \
+                   CPB_STATUS_INVALID_ARGUMENT, queues no log record and leaves the last error as it was",
+        strength: Strength::Required,
+    };
+    let observed =
+        format!("{:?}; {} log records after it; last error {before:?} then {after:?}", refused.status, logs.len());
+    let held = refused.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT && logs.is_empty() && before == after;
+    check(&world, claim, &observed, held)
+}

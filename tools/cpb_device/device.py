@@ -717,6 +717,13 @@ class Device:
             None,
         )
 
+    def line_index_of(self, device: bytes) -> int:
+        """The index of the line of the key reference `device` in the group state it hosts."""
+        index = self.index_of(device)
+        if index is None:
+            raise ValueError(f"the group state it hosts has no line of {device.hex()}")
+        return index
+
     def encoded_lines(self) -> list[bytes]:
         if self.host is None:
             return []
@@ -807,14 +814,18 @@ class Device:
 
     def with_line_sets(self, changes: dict[str, Any]) -> dict[str, Any]:
         """`changes` with each {"lines": [...]} written as the one encoding of that set of line
-        indexes under the line count of the group state it hosts (Section 5)."""
+        indexes under the line count of the group state it hosts (Section 5), and each
+        {"devices": [...]} as the set of the lines of those key references."""
         line_count = self.group_state["line_count"] if self.group_state else 0
-        return {
-            name: rules.line_set_of(change["lines"], line_count)
-            if isinstance(change, dict) and set(change) == {"lines"}
-            else change
-            for name, change in changes.items()
-        }
+        written = {}
+        for name, change in changes.items():
+            value = change
+            if isinstance(value, dict) and set(value) == {"devices"}:
+                value = {"lines": [self.line_index_of(device) for device in value["devices"]]}
+            if isinstance(value, dict) and set(value) == {"lines"}:
+                value = rules.line_set_of(value["lines"], line_count)
+            written[name] = value
+        return written
 
     def certificate_packet(self, certificate: dict[str, Any] | None = None) -> bytes:
         if self.host is None or self.host.certificate is None:

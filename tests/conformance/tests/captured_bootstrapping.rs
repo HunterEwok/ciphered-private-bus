@@ -19,15 +19,16 @@ use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, bytes_of, captured_host_group, flip, sealed, steps_since,
     supported_suites, took_step,
 };
+use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, reported, settle_network, step,
+    CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, reported, settle_network, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards, message_kind};
+use cpb_conformance::states::{discard_claim, discards, message_kind, seen_of_kind};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_event_kind, cpb_message_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0042_4f4f_5453_5452;
@@ -37,6 +38,8 @@ const TAG_ONLY_KEYS: &str = "tag_only_keys";
 const ANOTHER_EPOCH: i128 = 1;
 /// The display name every new device of these tests proposes.
 const PROPOSED_NAME: &[u8] = b"new device";
+/// The address copied key evidence comes from in the clear: anyone may deliver it.
+const ANYONE_ADDRESS: &[u8] = b"anyone";
 
 /// The changes a captured device makes to one message of bootstrapping it signs (`message_changes`).
 fn message_changes(type_name: &str, when: &str, changes: Value) -> Value {
@@ -58,7 +61,8 @@ fn sent_kind(world: &World, device: usize, mark: usize, kind: cpb_message_kind) 
 
 /// A core new device bootstraps only with a host whose bootstrap host announcement verifies with
 /// the host key and names the Group of the code (format 8.3, 8.4), and takes a bootstrap packet only
-/// under keys that the code secret enters (format 10.2); the honest packet after them it takes.
+/// under keys that the code secret enters (format 10.2); copied key evidence about that host it
+/// discards, as it holds no line (format 7.3); the honest packet after them it takes.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn new_device_bootstraps_only_with_the_host_the_code_names() -> Result<(), Failure> {
@@ -119,6 +123,14 @@ fn new_device_bootstraps_only_with_the_host_the_code_names() -> Result<(), Failu
         let claim = discard_claim(TEST, &[], "format 9.9, 10.2", expected);
         if !discards(&mut world, claim, device, &host.address, packet)? {
             failed.push(format!("{suite:?}: a bootstrap packet under keys without the code secret was taken"));
+        }
+        let evidence = bytes_of(&captured.command(&mut world, &host, "evidence", [])?, "bytes")?;
+        let expected = "a new device discards copied key evidence about the host that bootstraps it: it holds no \
+                        line, so it takes no evidence (format 7.3): CPB_STATUS_DISCARDED, nothing sent, stored or \
+                        reported";
+        let claim = discard_claim(TEST, &[], "format 7.3", expected);
+        if !discards(&mut world, claim, device, ANYONE_ADDRESS, evidence)? {
+            failed.push(format!("{suite:?}: a new device took evidence about the host that bootstraps it"));
         }
         let content = Content::under("BootstrapPacketContent", BOOTSTRAPPING, json::object([]));
         let packet = sealed(&mut world, &captured, &host, &reference, content)?;
@@ -290,4 +302,82 @@ fn accept(world: &mut World, captured: &Captured, device: &CapturedDevice, code:
         [("code", json::hex(code)), ("proposed_name", json::hex(PROPOSED_NAME))],
     )?;
     Ok(())
+}
+
+/// The kinds of the messages of a short code exchange, with the type the second reader of the
+/// format reads each as (format 8.6).
+const SHORT_CODE_MESSAGES: [(cpb_message_kind, &str); 5] = [
+    (cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT, "ShortCodeAnnouncement"),
+    (cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT, "ShortCodeHostAnnouncement"),
+    (cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT, "ShortCodeDeviceAnnouncement"),
+    (cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION, "ShortCodeConfirmation"),
+    (cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION, "ShortCodeDeviceConfirmation"),
+];
+
+/// A new device and a host that bootstrap with a short code send in its exchange only the fields of
+/// format 8.6, which hold no tag of the code: the second reader of the format reads each message
+/// whole, as its type, with nothing after its last field, and no message carries the digits of the
+/// code. A guess of the code is then tested only in an attempt the window counts.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn short_code_messages_carry_only_the_fields_of_the_format() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_bootstrapping.rs::short_code_messages_carry_only_the_fields_of_the_format";
+    let mut failed = Vec::new();
+    let suites: Vec<_> =
+        supported_suites(TEST, &mut failed).into_iter().filter(|suite| short_code_digits(*suite) > 0).collect();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let reader = captured.add(&mut world, "reader", suite)?;
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let (issued, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+        step_ok(&world, TEST, "api.md 7.3, format 8.6", issued)?;
+        let (entered, _) = world.enter_short_code(group.host.device, CODE_VALID_SECONDS, &digits)?;
+        step_ok(&world, TEST, "api.md 7.3, format 8.6", entered)?;
+        let mark = world.mark();
+        let opened = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+        step_ok(&world, TEST, "api.md 7.3, format 8.6", opened)?;
+        settle_network(&mut world, TEST)?;
+        step(
+            &world,
+            TEST,
+            "api.md 7.3, format 8.6, 9.9",
+            "the new device reports CPB_EVENT_BOOTSTRAPPED once the exchange with the host ends",
+            &event_kinds(&world, Participant::Device(device), mark),
+            reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED),
+        )?;
+        let mut observed = Vec::new();
+        for (kind, type_name) in SHORT_CODE_MESSAGES {
+            for envelope in seen_of_kind(&world, kind) {
+                match captured.read(&mut world, &reader, &envelope.bytes) {
+                    Ok(read) if read.type_name == type_name => {}
+                    Ok(read) => observed.push(format!("a {kind:?} message read as {}", read.type_name)),
+                    Err(error) => observed.push(format!("a {kind:?} message the second reader refused: {error:?}")),
+                }
+                if in_the_clear(&envelope.bytes, digits.as_bytes()) {
+                    observed.push(format!("a {kind:?} message carries the digits of the code"));
+                }
+            }
+        }
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 8.6",
+            expected: "every message of a short code exchange holds the fields of its type in format 8.6 and nothing \
+                       after them, and none carries the digits of the code",
+            strength: Strength::Required,
+        };
+        let text = if observed.is_empty() { "each message as its type".to_owned() } else { observed.join("; ") };
+        if record(&world, claim, &text, observed.is_empty())? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {text}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Whether `part` stands in `bytes` as it is.
+fn in_the_clear(bytes: &[u8], part: &[u8]) -> bool {
+    !part.is_empty() && bytes.windows(part.len()).any(|window| window == part)
 }

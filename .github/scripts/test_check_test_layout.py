@@ -373,6 +373,114 @@ class ExtensionsTest(unittest.TestCase):
                 self.assert_one_error("nonces.model.yml:", "extensions:", part)
 
 
+WORKFLOW = """name: codeql
+jobs:
+  analyze:
+    steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000 # v1
+        with:
+          persist-credentials: false
+      - name: Start
+        uses: github/codeql-action/init@0000000000000000000000000000000000000000 # v1
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none  # without a build
+          config-file: ./.github/codeql/codeql-config.yml
+      - with:
+          languages: rust
+          config-file: "./.github/codeql/codeql-config.yml"
+        uses: "github/codeql-action/init@0000000000000000000000000000000000000000"
+      - uses: github/codeql-action/analyze@0000000000000000000000000000000000000000 # v1
+        with:
+          category: rust
+"""
+
+FLOW_STEP = "      - {uses: github/codeql-action/init@0, with: {packs: a/b}}\n"
+INIT_INPUTS_LINE = "          build-mode: none  # without a build\n"
+
+
+class InitStepTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        clean_tree(self.root)
+        self.workflow = self.root / t.WORKFLOW_FOLDER / "codeql.yml"
+        write(self.workflow, WORKFLOW)
+
+    def tearDown(self) -> None:
+        self.folder.cleanup()
+
+    def assert_one_error(self, *parts: str) -> None:
+        errors = t.check(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        for part in parts:
+            self.assertIn(part, errors[0])
+
+    def test_init_with_the_three_inputs_passes(self) -> None:
+        self.assertEqual(t.check(self.root), [])
+
+    def test_the_repository_workflows_pass(self) -> None:
+        self.assertEqual(t.workflow_errors(t.REPO_ROOT), [])
+
+    def test_another_input_of_init_fails(self) -> None:
+        for extra in (
+            "packs: codeql/rust-queries",
+            "queries: security-extended",
+            "config: '{paths-ignore: [crates]}'",
+            "tools: latest",
+            "dependency-caching: true",
+        ):
+            with self.subTest(extra=extra):
+                write(self.workflow, WORKFLOW.replace(INIT_INPUTS_LINE, INIT_INPUTS_LINE + f"          {extra}\n"))
+                self.assert_one_error("codeql.yml:13:", "init:", f"the input {extra.split(':')[0]}")
+
+    def test_another_configuration_file_fails(self) -> None:
+        write(self.workflow, WORKFLOW.replace("config-file: ./.github", "config-file: ./other", 1))
+        self.assert_one_error("codeql.yml:13:", "init reads the configuration ./other/codeql/codeql-config.yml")
+
+    def test_init_without_the_configuration_fails(self) -> None:
+        write(self.workflow, WORKFLOW.replace("          config-file: ./.github/codeql/codeql-config.yml\n", "", 1))
+        self.assert_one_error("codeql.yml:9:", "does not read")
+
+    def test_a_workflow_with_the_other_suffix_is_read(self) -> None:
+        self.workflow.unlink()
+        write(
+            self.root / t.WORKFLOW_FOLDER / "scan.yaml",
+            WORKFLOW.replace(INIT_INPUTS_LINE, INIT_INPUTS_LINE + "          packs: a/b\n"),
+        )
+        self.assert_one_error("scan.yaml:13:", "the input packs")
+
+    def test_init_in_another_form_fails(self) -> None:
+        for old, new, part in (
+            (
+                "        with:\n          languages: ${{",
+                "        with: {languages: rust, packs: a/b}\n          languages: ${{",
+                "block mapping",
+            ),
+            (
+                "      - name: Start\n        uses: github/codeql-action/init@",
+                FLOW_STEP + "      - name: Start\n        uses: x/y@",
+                "other than as `uses:`",
+            ),
+            (
+                "          languages: ${{ matrix.language }}\n",
+                "          languages: |\n            rust\n",
+                "not `name: value`",
+            ),
+            ("        with:\n          languages: ${{", "        with: &inputs\n          languages: ${{", "anchor"),
+        ):
+            with self.subTest(new=new):
+                write(self.workflow, WORKFLOW.replace(old, new, 1))
+                errors = t.check(self.root)
+                self.assertTrue(errors, new)
+                self.assertTrue(any("init:" in error and part in error for error in errors), errors)
+
+    def test_a_merge_key_in_the_inputs_fails(self) -> None:
+        write(self.workflow, WORKFLOW.replace(INIT_INPUTS_LINE, INIT_INPUTS_LINE + "          <<: *more\n"))
+        errors = t.check(self.root)
+        self.assertTrue(any("init:" in error and "merge key" in error for error in errors), errors)
+
+
 class ConfigTest(unittest.TestCase):
     def test_the_patterns_are_read_without_quotes(self) -> None:
         self.assertEqual(

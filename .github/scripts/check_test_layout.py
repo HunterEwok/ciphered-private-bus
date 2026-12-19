@@ -33,6 +33,13 @@ One more rule holds for the folder .github/codeql:
   function named in ALLOWED_BARRIERS. A new barrier, or a model of any other kind, needs a change
   of this check.
 
+And one for the workflows in .github/workflows:
+
+- init: every step that runs github/codeql-action/init takes only the inputs languages,
+  build-mode and config-file, and config-file is ./.github/codeql/codeql-config.yml, so that no
+  workflow adds packs, queries or settings that this check does not read. The step is written in
+  block form; any other form that names the action is refused.
+
 A module counts as being under cfg(test) when one of its attributes is cfg(test) or
 cfg(all(test, ...)). The modules that a test file declares are test code too: the rules inline
 and unmatched do not apply inside a test file, the rules hidden and form do.
@@ -125,6 +132,19 @@ ALLOWED_BARRIERS = (
     "<cpb::crypto::hpke::HpkeContext>::nonce",
     "<cpb::crypto::schedule::HostResponseKeys>::nonce",
 )
+
+
+WORKFLOW_FOLDER = Path(".github") / "workflows"
+WORKFLOW_SUFFIXES = (".yml", ".yaml")
+INIT_ACTION = "github/codeql-action/init"
+# The inputs the step of init may take, and the one configuration file it may name.
+INIT_INPUTS = ("languages", "build-mode", "config-file")
+INIT_CONFIG_INPUT = "config-file"
+INIT_CONFIG_FILE = "./" + CONFIG.as_posix()
+STEP_USES_RE = re.compile(r"^(?P<lead>\s*)(?P<dash>-\s+)?uses:\s*(?P<quote>[\"']?)(?P<action>[^\s\"'#@]+)@")
+STEP_KEY_RE = re.compile(r"^(?P<lead>\s*)(?P<dash>-\s+)?(?P<key>[A-Za-z][A-Za-z0-9_-]*):(?P<value>.*)$")
+YAML_INDIRECTION_RE = re.compile(r"(^|\s)[&*]\w|<<\s*:")
+INPUT_VALUE_QUOTES = "\"'"
 
 
 class ConfigError(Exception):
@@ -463,9 +483,94 @@ def codeql_folder_errors(root: Path) -> list[str]:
     return errors
 
 
+def indent_of(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def step_lines(lines: list[str], uses_index: int, key_indent: int) -> list[tuple[int, str]]:
+    """The lines of the step whose `uses:` key is on line `uses_index`, with their indexes: from
+    the item that starts the step to the line before the next item or a shallower key."""
+    start = uses_index
+    while not re.match(rf"^ {{{key_indent - 2}}}-\s", lines[start]):
+        start -= 1
+        if start < 0 or (lines[start].strip() and indent_of(lines[start]) < key_indent - 2):
+            return []
+    end = start + 1
+    while end < len(lines):
+        line = lines[end]
+        if line.strip() and not line.lstrip().startswith("#") and indent_of(line) < key_indent:
+            break
+        end += 1
+    return list(enumerate(lines[start:end], start=start))
+
+
+def init_step_errors(text: str) -> list[tuple[int, str]]:
+    """What is wrong with the steps of a workflow that run the init action, by line."""
+    lines = text.splitlines()
+    errors: list[tuple[int, str]] = []
+    for index, line in enumerate(lines):
+        if INIT_ACTION not in line or line.lstrip().startswith("#"):
+            continue
+        uses = STEP_USES_RE.match(line)
+        if not uses or uses["action"] != INIT_ACTION:
+            errors.append((index + 1, f"{INIT_ACTION} is named other than as `uses:` of a step in block form"))
+            continue
+        key_indent = len(uses["lead"]) + len(uses["dash"] or "")
+        step = step_lines(lines, index, key_indent)
+        if not step:
+            errors.append((index + 1, "the step of init is not an item of a list of steps"))
+            continue
+        inputs: dict[str, tuple[int, str]] = {}
+        in_with = False
+        input_indent = None
+        for number, raw in step:
+            if not raw.strip() or raw.lstrip().startswith("#"):
+                continue
+            if YAML_INDIRECTION_RE.search(raw):
+                errors.append((number + 1, "the step of init uses a YAML anchor, alias or merge key"))
+            key = STEP_KEY_RE.match(raw)
+            if key and indent_of(raw) + len(key["dash"] or "") == key_indent:
+                in_with = key["key"] == "with"
+                value = key["value"].split(" #")[0].strip()
+                if in_with and value:
+                    errors.append((number + 1, "the inputs of init are not written as a block mapping"))
+                continue
+            if not in_with:
+                continue
+            if input_indent is None:
+                input_indent = indent_of(raw)
+            if key and not key["dash"] and indent_of(raw) == input_indent:
+                value = key["value"].split(" #")[0].strip()
+                inputs[key["key"]] = (number, value.strip(INPUT_VALUE_QUOTES))
+            else:
+                errors.append((number + 1, "a line of the inputs of init is not `name: value`"))
+        for name, (number, value) in inputs.items():
+            if name not in INIT_INPUTS:
+                errors.append((number + 1, f"init takes the input {name}; it may take only {', '.join(INIT_INPUTS)}"))
+            elif name == INIT_CONFIG_INPUT and value != INIT_CONFIG_FILE:
+                errors.append((number + 1, f"init reads the configuration {value}, not {INIT_CONFIG_FILE}"))
+        if INIT_CONFIG_INPUT not in inputs:
+            errors.append((index + 1, f"init does not read {INIT_CONFIG_FILE}"))
+    return errors
+
+
+def workflow_errors(root: Path) -> list[str]:
+    """Every breach of the rule init under `root`, as messages."""
+    folder = root / WORKFLOW_FOLDER
+    if not folder.is_dir():
+        return []
+    errors = []
+    for path in sorted(p for p in folder.iterdir() if p.suffix in WORKFLOW_SUFFIXES and p.is_file()):
+        shown = (WORKFLOW_FOLDER / path.name).as_posix()
+        errors.extend(
+            f"{shown}:{number}: init: {error}" for number, error in init_step_errors(path.read_text(encoding="utf-8"))
+        )
+    return errors
+
+
 def check(root: Path) -> list[str]:
     """Every breach of the rules under `root`, as messages."""
-    folder_errors = codeql_folder_errors(root)
+    folder_errors = codeql_folder_errors(root) + workflow_errors(root)
     try:
         patterns = [pattern_regex(p) for p in read_patterns((root / CONFIG).read_text(encoding="utf-8"))]
     except (OSError, ConfigError) as error:

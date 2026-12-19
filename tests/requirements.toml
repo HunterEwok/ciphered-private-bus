@@ -1198,13 +1198,13 @@ tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_sta
 id = "T-046"
 state = "Bootstrapped"
 input = "`owner_request`"
-tests = []
+tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list"]
 
 [[transition]]
 id = "T-047"
 state = "Group member without a group state certificate, Group member"
 input = "`owner_request`"
-tests = []
+tests = ["tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host"]
 
 [[transition]]
 id = "T-048"
@@ -1216,7 +1216,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_g
 id = "T-049"
 state = "Host after the group closure"
 input = "`owner_request`"
-tests = []
+tests = ["tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
 
 [[transition]]
 id = "T-050"

@@ -19,8 +19,10 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+pub mod catalog;
 pub mod group;
 pub mod json;
+pub mod states;
 pub mod vectors;
 
 use cpb_simulator::World;

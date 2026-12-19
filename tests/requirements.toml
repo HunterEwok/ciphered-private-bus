@@ -928,7 +928,7 @@ tests = []
 id = "T-001"
 state = "New device"
 input = "`group_closure`, `owner_key_update`, `session_announcement`, `addressed_session_announcement`, `announcement_with_line`, `host_line`, `key_not_in_group`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-002"
@@ -958,13 +958,13 @@ tests = []
 id = "T-006"
 state = "Host after the group closure"
 input = "`group_closure`, `owner_key_update`, `host_line`, `copied_key_evidence`, `key_not_in_group`, `announcement_with_state`, `new_device_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_device_announcement`, `short_code_device_confirmation`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-007"
 state = "Stopped"
 input = "`group_closure`, `owner_key_update`, `session_announcement`, `addressed_session_announcement`, `copied_key_evidence`, `host_line`, `announcement_with_line`, `key_not_in_group`, `announcement_with_state`, `new_device_announcement`, `bootstrap_host_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_host_announcement`, `short_code_device_announcement`, `short_code_confirmation`, `short_code_device_confirmation`, `owner_request`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-008"
@@ -1012,7 +1012,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 id = "T-015"
 state = "Bootstrapped"
 input = "`announcement_with_line`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-016"
@@ -1048,7 +1048,7 @@ tests = []
 id = "T-021"
 state = "First host without a group state, Bootstrapped"
 input = "`copied_key_evidence`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-022"
@@ -1090,13 +1090,13 @@ tests = []
 id = "T-028"
 state = "Bootstrapped"
 input = "`key_not_in_group`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-029"
 state = "First host without a group state"
 input = "`key_not_in_group`, `announcement_with_line`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-030"
@@ -1108,13 +1108,13 @@ tests = []
 id = "T-031"
 state = "Host without a group state certificate, Host"
 input = "`key_not_in_group`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-032"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member"
 input = "`announcement_with_state`, `new_device_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_device_announcement`, `short_code_device_confirmation`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-033"
@@ -1156,7 +1156,7 @@ tests = []
 id = "T-039"
 state = "New device"
 input = "`copied_key_evidence`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-040"
@@ -1168,7 +1168,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_co
 id = "T-041"
 state = "First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`bootstrap_host_announcement`, `short_code_host_announcement`, `short_code_confirmation`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-042"
@@ -1186,7 +1186,7 @@ tests = []
 id = "T-044"
 state = "New device"
 input = "`owner_request`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-045"
@@ -1222,7 +1222,7 @@ tests = []
 id = "T-050"
 state = "New device"
 input = "`setup`, `data`, `certificate`, `group_state_update`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-051"
@@ -1234,7 +1234,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_co
 id = "T-052"
 state = "First host without a group state"
 input = "`setup`, `data`, `certificate`, `group_state_update`, `bootstrap`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-053"
@@ -1354,13 +1354,13 @@ tests = []
 id = "T-072"
 state = "Host after the group closure"
 input = "`setup`, `data`, `certificate`, `group_state_update`, `bootstrap`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-073"
 state = "Stopped"
 input = "`setup`, `data`, `certificate`, `group_state_update`, `bootstrap`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence`"
-tests = []
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
 
 [[transition]]
 id = "T-074"

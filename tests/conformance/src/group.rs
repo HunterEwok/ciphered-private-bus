@@ -106,8 +106,18 @@ pub fn event_kinds(world: &World, participant: Participant, mark: usize) -> Stri
 ///
 /// A step of the start did not return `CPB_STATUS_OK`.
 pub fn new_device(world: &mut World, test: &str, name: &str, suite: cpb_cipher_suite) -> Result<usize, Failure> {
-    let device = world.add_device(name, DeviceConfig::new(suite));
-    let started = world.start_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
+    new_device_with(world, test, name, DeviceConfig::new(suite))
+}
+
+/// As `new_device`, with a core made with `config`; the key is of its first cipher suite.
+///
+/// # Errors
+///
+/// A step of the start did not return `CPB_STATUS_OK`.
+pub fn new_device_with(world: &mut World, test: &str, name: &str, config: DeviceConfig) -> Result<usize, Failure> {
+    let suite = config.cipher_suites.first().copied();
+    let device = world.add_device(name, config);
+    let started = world.start_device(device, Start { generate_key: suite, ..Start::default() })?;
     step_ok(world, test, "api.md 3.1", started)?;
     Ok(device)
 }
@@ -139,10 +149,20 @@ pub fn settle_network(world: &mut World, test: &str) -> Result<(), Failure> {
 ///
 /// A step did not give what the text says.
 pub fn bound_first_host(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<Group, Failure> {
+    bound_first_host_with(world, test, DeviceConfig::new(suite))
+}
+
+/// As `bound_first_host`, with a host made with `config`, whose first cipher suite is the group's.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn bound_first_host_with(world: &mut World, test: &str, config: DeviceConfig) -> Result<Group, Failure> {
+    let suite = *config.cipher_suites.first().ok_or("the host supports no cipher suite")?;
     let tool = world.add_tool("tool", suite);
     let call = world.start_tool(tool)?;
     step_ok(world, test, "api.md 8", call)?;
-    let host = new_device(world, test, "host", suite)?;
+    let host = new_device_with(world, test, "host", config)?;
     let key = world.device_key(host)?;
     let reference = world.key_reference_of(host)?;
     let call = world.create_group(tool, &key, HOST_NAME)?;
@@ -167,7 +187,16 @@ pub fn bound_first_host(world: &mut World, test: &str, suite: cpb_cipher_suite) 
 ///
 /// A step did not give what the text says.
 pub fn hosted_group(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<Group, Failure> {
-    let group = bound_first_host(world, test, suite)?;
+    hosted_group_with(world, test, DeviceConfig::new(suite))
+}
+
+/// As `hosted_group`, with a host made with `config`.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn hosted_group_with(world: &mut World, test: &str, config: DeviceConfig) -> Result<Group, Failure> {
+    let group = bound_first_host_with(world, test, config)?;
     settle_network(world, test)?;
     let state = state_of(world, group.host.device)?;
     step(
@@ -229,6 +258,33 @@ pub fn bootstrap_with_host_code(
 ///
 /// A step did not give what the text says.
 pub fn admit_held_devices(world: &mut World, test: &str, group: &mut Group) -> Result<Vec<Member>, Failure> {
+    let mark = world.mark();
+    let added = approve_held_devices(world, test, group)?;
+    for member in &added {
+        let participant = Participant::Device(member.device);
+        let accepted = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        let ready = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_READY);
+        let observed = event_kinds(world, participant, mark);
+        step(
+            world,
+            test,
+            "format 9.7, 6.7; api.md A.2",
+            "the bootstrapped device takes the group state update packet that names it: it reports \
+             CPB_EVENT_GROUP_STATE_ACCEPTED and, with the group state certificate in it, CPB_EVENT_READY",
+            &observed,
+            accepted && ready,
+        )?;
+    }
+    Ok(added)
+}
+
+/// As `admit_held_devices`, without checking what the devices do with the group state: the tool
+/// approves it and the network settles.
+///
+/// # Errors
+///
+/// A step of the tool did not give what the text says.
+pub fn approve_held_devices(world: &mut World, test: &str, group: &mut Group) -> Result<Vec<Member>, Failure> {
     let tool = Participant::Tool(group.tool);
     let mark = world.mark();
     let call = world.request_admission_requests(group.tool)?;
@@ -272,25 +328,9 @@ pub fn admit_held_devices(world: &mut World, test: &str, group: &mut Group) -> R
         let call = world.draft_set_permissions(group.tool, sender, 0, lines, true)?;
         step_ok(world, test, "api.md 8", call)?;
     }
-    let mark = world.mark();
     let call = world.approve_draft(group.tool)?;
     step_ok(world, test, "api.md 8, format 6.1", call)?;
     settle_network(world, test)?;
-    for member in &added {
-        let participant = Participant::Device(member.device);
-        let accepted = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
-        let ready = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_READY);
-        let observed = event_kinds(world, participant, mark);
-        step(
-            world,
-            test,
-            "format 9.7, 6.7; api.md A.2",
-            "the bootstrapped device takes the group state update packet that names it: it reports \
-             CPB_EVENT_GROUP_STATE_ACCEPTED and, with the group state certificate in it, CPB_EVENT_READY",
-            &observed,
-            accepted && ready,
-        )?;
-    }
     Ok(added)
 }
 

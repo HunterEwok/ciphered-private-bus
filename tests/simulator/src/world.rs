@@ -179,6 +179,9 @@ pub struct World {
     /// Every message put in flight, in order, as the attacker who owns the network saw it, to
     /// repeat it later or deliver it elsewhere.
     pub seen: Vec<Envelope>,
+    /// Participants the network does not reach: a message for them is not delivered to them,
+    /// though the attacker may still give it to them with `deliver_to` or `inject`.
+    pub isolated: Vec<Participant>,
     random: Random,
 }
 
@@ -199,6 +202,7 @@ impl World {
             held_signatures: Vec::new(),
             deadlines: Vec::new(),
             seen: Vec::new(),
+            isolated: Vec::new(),
             random: Random::new(seed),
         }
     }
@@ -639,7 +643,8 @@ impl World {
         let Some(envelope) = self.network.take(id) else {
             return Ok(Vec::new());
         };
-        let recipients = self.recipients(&envelope);
+        let recipients: Vec<Participant> =
+            self.recipients(&envelope).into_iter().filter(|recipient| !self.isolated.contains(recipient)).collect();
         let mut calls = Vec::new();
         for recipient in recipients {
             calls.push(self.deliver_to(&envelope, recipient)?);
@@ -751,6 +756,16 @@ impl World {
             self.step()?;
         }
         Ok(steps)
+    }
+
+    /// Takes every message in flight off the network, undelivered, and gives them in order: what
+    /// the attacker who owns the network holds back.
+    pub fn take_in_flight(&mut self) -> Vec<Envelope> {
+        let mut taken = Vec::new();
+        while let Some(envelope) = self.network.take_at(0) {
+            taken.push(envelope);
+        }
+        taken
     }
 
     /// The place in the history now, from which `events_since` and the others read.

@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The checks a group member names when it discards a group state certificate packet or a line
+//! packet, and the events of a certificate it takes (format 6.7, 9.6, 9.13; `api.md` A.2, A.6). A
+//! certificate packet that names a later group state or a later epoch is discarded and the member
+//! asks its host for the group state; an earlier one is discarded without a request. A certificate
+//! of another Group under the same epoch, of another host, with sets of lines that do not follow
+//! the line count, with a broken signature, or under a host number the rule of format 6.7 refuses,
+//! is discarded naming its check. A taken certificate reports `CPB_EVENT_READY` once in each own
+//! session, and the suspensions and key revocations it changes. A line packet of another group
+//! state, of a line that is not the sender's, with a broken inclusion proof or with a name whose
+//! hash does not match, is discarded naming its check; the first line packet of a session in a
+//! group state reports the peer's display name, a repeated one does not. The captured devices of
+//! `cpb_conformance::captured` send what no honest device sends.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::captured::{
+    Captured, CapturedDevice, Content, bytes_change, bytes_of, captured_host_with_members, flip, join, sealed,
+    supported_suites, took_step,
+};
+use cpb_conformance::group::{Group, event_kinds, group_with_members, settle_network, state_of, step, step_ok};
+use cpb_conformance::json::{self, Value};
+use cpb_conformance::observe::required;
+use cpb_conformance::states::snapshot;
+use cpb_conformance::{Failure, fail_if_any, record};
+use cpb_simulator::interface::EventDetail;
+use cpb_simulator::results::Outcome;
+use cpb_simulator::{Participant, Start, World};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_status};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x4345_5254_4c49_4e45;
+/// Two group members: one takes the packets, the other is named in them.
+const TWO_MEMBERS: usize = 2;
+/// One group member besides the captured ones, which takes their line packets.
+const ONE_MEMBER: usize = 1;
+/// The step from a number the member holds to the next one, or back to the one before it.
+const ONE_STEP: u32 = 1;
+/// A line index beyond the lines of the group, in the `list` of a `LineSet`, which also is not the
+/// form the set of one index takes (format 5).
+const LINE_BEYOND_THE_GROUP: i128 = 7;
+/// A display name other than the one whose hash the line holds.
+const ANOTHER_NAME: &[u8] = b"another name";
+/// An event reported once.
+const ONCE: usize = 1;
+/// An event not reported.
+const NEVER: usize = 0;
+
+/// What a device did with one message the test gave it.
+struct Given {
+    /// The status of `cpb_core_receive`.
+    status: cpb_status,
+    /// The checks its log records name.
+    checks: Vec<cpb_check>,
+    /// The messages it sent at once.
+    sent: usize,
+    /// The events it reported, as text.
+    events: String,
+    /// Whether it reported no event.
+    no_event: bool,
+    /// Whether its snapshot and records are as before.
+    unchanged: bool,
+}
+
+impl Given {
+    /// Whether the device discarded the message naming `check`: and sent a state request to the
+    /// host if `asks_for_state`, else nothing, with its snapshot and records as before.
+    fn discarded_naming(&self, check: cpb_check, asks_for_state: bool) -> bool {
+        let quiet = if asks_for_state { self.sent > 0 } else { self.sent == 0 && self.unchanged };
+        self.status == cpb_status::CPB_STATUS_DISCARDED && self.checks.contains(&check) && self.no_event && quiet
+    }
+
+    /// The observation, for a result line.
+    fn observed(&self) -> String {
+        format!(
+            "{:?}; checks {:?}; sent {}; events: {}; snapshot and records unchanged: {}",
+            self.status, self.checks, self.sent, self.events, self.unchanged
+        )
+    }
+}
+
+/// Gives `device` the message `bytes` from `from_address`, and what it did with it.
+fn give(world: &mut World, device: usize, from_address: &[u8], bytes: Vec<u8>) -> Result<Given, Failure> {
+    let before = snapshot(world, device)?;
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    let call = world.inject(participant, from_address, bytes)?;
+    let after = snapshot(world, device)?;
+    Ok(Given {
+        status: call.status,
+        checks: world.logs_since(participant, mark).iter().map(|log| log.check).collect(),
+        sent: world.sent_since(participant, mark).len(),
+        events: event_kinds(world, participant, mark),
+        no_event: world.events_since(participant, mark).is_empty(),
+        unchanged: before == after,
+    })
+}
+
+/// A certificate packet a group member must discard, and the check it names.
+struct Fault {
+    /// What is wrong, for a result line.
+    what: &'static str,
+    /// The changes to the honest certificate before the host signs it.
+    changes: Value,
+    /// The changes after the host signs it.
+    signed_changes: Value,
+    /// The check the log names.
+    check: cpb_check,
+    /// Whether the member asks the host for the group state.
+    asks_for_state: bool,
+}
+
+/// The certificate packets of the group state the member holds that change one thing, and what
+/// the member names when it discards each.
+fn certificate_faults(
+    held: u32,
+    epoch: u16,
+    host_number: u32,
+    other_line: u16,
+    member_line: u16,
+) -> Result<Vec<Fault>, Failure> {
+    let earlier = held.checked_sub(ONE_STEP).ok_or("the member holds the first group state number")?;
+    let lower = host_number.checked_sub(ONE_STEP).ok_or("the member holds host number 0")?;
+    let number = |value: u32| Value::Number(i128::from(value));
+    let none = || json::object([]);
+    let malformed_set = json::object([
+        ("list", Value::Array(vec![Value::Number(LINE_BEYOND_THE_GROUP)])),
+        ("runs", Value::Array(Vec::new())),
+        ("bitmap", bytes_change(&[])),
+    ]);
+    let other_suspended = json::object([("lines", Value::Array(vec![number(u32::from(other_line))]))]);
+    let fault = |what, changes, signed_changes, check, asks_for_state| Fault {
+        what,
+        changes,
+        signed_changes,
+        check,
+        asks_for_state,
+    };
+    Ok(vec![
+        fault(
+            "a later group state number",
+            json::object([("group_state_number", number(held.saturating_add(ONE_STEP)))]),
+            none(),
+            cpb_check::CPB_CHECK_GROUP_STATE_NUMBER,
+            true,
+        ),
+        fault(
+            "a later epoch",
+            json::object([("group", json::object([("epoch", number(u32::from(epoch).saturating_add(ONE_STEP)))]))]),
+            none(),
+            cpb_check::CPB_CHECK_GROUP_STATE_NUMBER,
+            true,
+        ),
+        fault(
+            "an earlier group state number",
+            json::object([("group_state_number", number(earlier))]),
+            none(),
+            cpb_check::CPB_CHECK_GROUP_STATE_NUMBER,
+            false,
+        ),
+        fault(
+            "another Group under the same epoch",
+            json::object([("group", json::object([("owner_key", flip())]))]),
+            none(),
+            cpb_check::CPB_CHECK_EPOCH,
+            false,
+        ),
+        fault(
+            "another host",
+            json::object([("host", number(u32::from(member_line)))]),
+            none(),
+            cpb_check::CPB_CHECK_HOST,
+            false,
+        ),
+        fault(
+            "a suspended set that does not follow the line count",
+            json::object([("suspended", malformed_set.clone())]),
+            none(),
+            cpb_check::CPB_CHECK_MALFORMED,
+            false,
+        ),
+        fault(
+            "a revoked set that does not follow the line count",
+            json::object([("revoked", malformed_set)]),
+            none(),
+            cpb_check::CPB_CHECK_MALFORMED,
+            false,
+        ),
+        fault(
+            "a changed host signature",
+            none(),
+            json::object([("host_signature", flip())]),
+            cpb_check::CPB_CHECK_SIGNATURE,
+            false,
+        ),
+        fault(
+            "a lower host number",
+            json::object([("host_number", number(lower))]),
+            none(),
+            cpb_check::CPB_CHECK_GROUP_STATE_NUMBER,
+            false,
+        ),
+        fault(
+            "the same host number with another hash",
+            json::object([("host_number", number(host_number)), ("suspended", other_suspended)]),
+            none(),
+            cpb_check::CPB_CHECK_GROUP_STATE_NUMBER,
+            false,
+        ),
+    ])
+}
+
+/// A group member discards a group state certificate packet that breaks one rule of format 6.7 and
+/// 9.6, naming the check A.6 gives that rule: a later group state or epoch with a state request to
+/// the host (9.11), an earlier group state without one, another Group under the same epoch,
+/// another host, sets of lines that do not follow the line count, a broken host signature, a lower
+/// host number, the same host number with another hash, and the certificate it took, given again.
+/// Requirement: R-018
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_certificate_it_discards";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, TWO_MEMBERS)?;
+        let (Some(member), Some(other)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let state = state_of(&mut world, member.device)?;
+        let faults =
+            certificate_faults(state.group_state_number, state.epoch, state.host_number, other.line, member.line)?;
+        for fault in faults {
+            let changes = [
+                ("peer", json::hex(&member.reference)),
+                ("changes", fault.changes),
+                ("signed_changes", fault.signed_changes),
+            ];
+            let (result, _) = captured.quietly(&mut world, &host, "certificate_to", changes)?;
+            let mark = world.mark();
+            let given = give(&mut world, member.device, &host.address, bytes_of(&result, "packet")?)?;
+            settle_network(&mut world, TEST)?;
+            let asked = took_step(&world, &host, mark, "state_request_taken");
+            let section = "format 6.7, 9.6, 9.11; api.md A.6";
+            let expected = format!(
+                "a group member discards a group state certificate packet with {}: CPB_STATUS_DISCARDED, the log \
+                 names {:?}, no event; {}",
+                fault.what,
+                fault.check,
+                if fault.asks_for_state {
+                    "it sends its host a state request"
+                } else {
+                    "it sends nothing, its snapshot and records stay as they were"
+                }
+            );
+            let observed = format!("{}; the host took a state request: {asked}", given.observed());
+            let held = given.discarded_naming(fault.check, fault.asks_for_state) && asked == fault.asks_for_state;
+            let claim = required(TEST, &["R-018"], section, &expected);
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(format!("{suite:?} {}: {observed}", fault.what));
+            }
+        }
+        let again = sealed(
+            &mut world,
+            &captured,
+            &host,
+            &member.reference,
+            Content::honest("CertificatePacketContent", json::object([])),
+        )?;
+        let given = give(&mut world, member.device, &host.address, again)?;
+        let claim = required(
+            TEST,
+            &["R-018"],
+            "format 6.7, 9.6; api.md A.6",
+            "a group member discards the group state certificate it took in this session, given again: \
+             CPB_STATUS_DISCARDED, the log names CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, no event",
+        );
+        let observed = given.observed();
+        if record(&world, claim, &observed, given.discarded_naming(cpb_check::CPB_CHECK_GROUP_STATE_NUMBER, false))?
+            == Outcome::Failed
+        {
+            failed.push(format!("{suite:?} the same certificate twice: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// How many events of `kind` a device reported since `mark`.
+fn reported_count(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> usize {
+    world.events_since(Participant::Device(device), mark).iter().filter(|event| event.kind == kind).count()
+}
+
+/// The captured host issues its next group state certificate with `changes` and sends it to every
+/// group member; gives the mark before it.
+fn certify(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    host: &CapturedDevice,
+    changes: Value,
+) -> Result<usize, Failure> {
+    let mark = world.mark();
+    captured.command(world, host, "certify", [("changes", changes)])?;
+    settle_network(world, test)?;
+    Ok(mark)
+}
+
+/// The events one certificate made `device` report, each counted: `CPB_EVENT_READY`,
+/// `CPB_EVENT_SUSPENSION_CHANGED` and `CPB_EVENT_KEY_REVOCATION_CHANGED`.
+fn certificate_events(world: &World, device: usize, mark: usize) -> [usize; 3] {
+    [
+        cpb_event_kind::CPB_EVENT_READY,
+        cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED,
+        cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED,
+    ]
+    .map(|kind| reported_count(world, device, mark, kind))
+}
+
+/// A group member that takes group state certificates reports `CPB_EVENT_READY` once in each own
+/// session, at the first certificate it takes in it, and `CPB_EVENT_SUSPENSION_CHANGED` or
+/// `CPB_EVENT_KEY_REVOCATION_CHANGED` where a certificate changes the suspensions or the key
+/// revocations; a certificate that changes neither reports neither. After a restart, the new
+/// session is not ready until a certificate is taken in it, and then reports READY once more.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn taken_certificates_report_ready_once_and_what_they_change() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_certificates.rs::taken_certificates_report_ready_once_and_what_they_change";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let first = world.mark();
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, TWO_MEMBERS)?;
+        let (Some(member), Some(other)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let other_set = || json::object([("lines", Value::Array(vec![Value::Number(i128::from(other.line))]))]);
+        let empty_set = || json::object([("lines", Value::Array(Vec::new()))]);
+        let mut seen = vec![("first certificates of the session", certificate_events(&world, member.device, first))];
+        let mark = certify(&mut world, TEST, &captured, &host, json::object([("suspended", other_set())]))?;
+        seen.push(("a certificate that suspends the other member", certificate_events(&world, member.device, mark)));
+        let mark = certify(&mut world, TEST, &captured, &host, json::object([("suspended", other_set())]))?;
+        seen.push(("a certificate that changes nothing", certificate_events(&world, member.device, mark)));
+        let changes = json::object([("suspended", empty_set()), ("revoked", other_set())]);
+        let mark = certify(&mut world, TEST, &captured, &host, changes.clone())?;
+        seen.push((
+            "a certificate that lifts the suspension and revokes the key",
+            certificate_events(&world, member.device, mark),
+        ));
+        // READY once; SUSPENSION_CHANGED and KEY_REVOCATION_CHANGED where the certificate changes them.
+        let wanted = [[ONCE, NEVER, NEVER], [NEVER, ONCE, NEVER], [NEVER, NEVER, NEVER], [NEVER, ONCE, ONCE]];
+        let held = seen.iter().zip(wanted).all(|((_, counts), want)| *counts == want);
+        let claim = required(
+            TEST,
+            &[],
+            "format 6.7, 9.6; api.md A.2",
+            "a group member reports CPB_EVENT_READY once in its session, at the first group state certificate it \
+             takes, and CPB_EVENT_SUSPENSION_CHANGED or CPB_EVENT_KEY_REVOCATION_CHANGED once for each certificate \
+             that changes the suspensions or the key revocations, none for one that changes neither (counts: READY, \
+             SUSPENSION_CHANGED, KEY_REVOCATION_CHANGED)",
+        );
+        let observed = format!("{seen:?}");
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?} one session: {observed}"));
+        }
+        let observed = ready_again_after_a_restart(&mut world, TEST, &captured, &host, member.device, changes)?;
+        if let Some(observed) = observed {
+            failed.push(format!("{suite:?} after a restart: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The member restarts while the captured host sends no certificate: it is not ready; the host
+/// then issues a certificate with `changes` and the next one: the first reports READY, the second
+/// does not. Gives the observation if the check failed.
+fn ready_again_after_a_restart(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    host: &CapturedDevice,
+    device: usize,
+    changes: Value,
+) -> Result<Option<String>, Failure> {
+    captured.set(world, host, "send_certificates", Value::Bool(false))?;
+    world.lose_power(device)?;
+    let call = world.start_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    settle_network(world, test)?;
+    let before = state_of(world, device)?.ready;
+    captured.set(world, host, "send_certificates", Value::Bool(true))?;
+    let mark = certify(world, test, captured, host, changes.clone())?;
+    let first = reported_count(world, device, mark, cpb_event_kind::CPB_EVENT_READY);
+    let after = state_of(world, device)?.ready;
+    let mark = certify(world, test, captured, host, changes)?;
+    let second = reported_count(world, device, mark, cpb_event_kind::CPB_EVENT_READY);
+    let claim = required(
+        test,
+        &[],
+        "format 6.7, 9.6; api.md 5.3, A.2",
+        "after a restart, a group member is not ready until it takes a group state certificate in its new session; \
+         the first it takes reports CPB_EVENT_READY and sets ready, the next one reports no CPB_EVENT_READY",
+    );
+    let observed = format!("ready before {before}, after {after}; READY at the first {first}, at the next {second}");
+    let held = !before && after && first == ONCE && second == NEVER;
+    Ok((record(world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
+}
+
+/// The display names `device` reported for the key reference `peer` since `mark`.
+fn names_of(world: &World, device: usize, mark: usize, peer: &[u8]) -> Vec<Vec<u8>> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_PEER_DISPLAY_NAME)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Device { device, display_name, .. } if device.as_slice() == peer => Some(display_name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The group state number a captured device holds.
+fn captured_number(world: &mut World, captured: &Captured, device: &CapturedDevice) -> Result<i128, Failure> {
+    let state = captured.command(world, device, "state", [])?;
+    match state.get("group_state_number") {
+        Some(Value::Number(number)) => Ok(*number),
+        _ => Err(Failure::from("the captured device holds no group state")),
+    }
+}
+
+/// A group of the host, one group member and two captured group members, all in the same group
+/// state; gives the group, the member, and the two captured members.
+fn group_with_two_captured(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_sys::cpb_cipher_suite,
+) -> Result<(Group, usize, CapturedDevice, CapturedDevice), Failure> {
+    let mut group = group_with_members(world, test, suite, ONE_MEMBER)?;
+    let member = group.members.first().ok_or("the group has no member")?.device;
+    let sender = join(world, test, captured, &mut group, "captured member")?;
+    let lender = join(world, test, captured, &mut group, "second captured member")?;
+    settle_network(world, test)?;
+    let held = i128::from(state_of(world, member)?.group_state_number);
+    let numbers = [captured_number(world, captured, &sender)?, captured_number(world, captured, &lender)?];
+    step(
+        world,
+        test,
+        "format 9.7",
+        "the group member and both captured group members hold the same group state",
+        &format!("member {held}, captured {numbers:?}"),
+        numbers.iter().all(|number| *number == held),
+    )?;
+    Ok((group, member, sender, lender))
+}
+
+/// A group member discards a line packet that breaks one rule of format 9.13, naming the check A.6
+/// gives that rule: another group state number, without asking the host for the group state; the
+/// line of another device; a broken inclusion proof; a name whose hash does not match the line. It
+/// reported the captured member's display name when it first took its line packet in this group
+/// state, and takes the same line packet again without reporting it.
+/// Requirement: R-059
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_names_the_check_of_each_line_packet_it_discards() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_line_packet_it_discards";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let first = world.mark();
+        let (_, member, sender, lender) = group_with_two_captured(&mut world, TEST, &captured, suite)?;
+        let held = state_of(&mut world, member)?.group_state_number;
+        let peer = world.key_reference_of(member)?;
+        let line_packet = |world: &mut World, members: Vec<(&'static str, Value)>| -> Result<Vec<u8>, Failure> {
+            let mut request = vec![("peer", json::hex(&peer))];
+            request.extend(members);
+            let (result, _) = captured.quietly(world, &sender, "line_packet_to", request)?;
+            Ok(bytes_of(&result, "packet")?)
+        };
+        let later = Value::Number(i128::from(held.saturating_add(ONE_STEP)));
+        let another_name = json::object([("name", json::object([("name", bytes_change(ANOTHER_NAME))]))]);
+        let faults = [
+            (
+                "another group state number",
+                sealed(
+                    &mut world,
+                    &captured,
+                    &sender,
+                    &peer,
+                    Content::honest("LinePacketContent", json::object([("group_state_number", later)])),
+                )?,
+                cpb_check::CPB_CHECK_GROUP_STATE_NUMBER,
+            ),
+            (
+                "the line of another device",
+                line_packet(&mut world, vec![("lender", Value::Text(lender.name.clone()))])?,
+                cpb_check::CPB_CHECK_LINE_NOT_HELD,
+            ),
+            (
+                "a broken inclusion proof",
+                line_packet(&mut world, vec![("change_proof", Value::Bool(true))])?,
+                cpb_check::CPB_CHECK_INCLUSION_PROOF,
+            ),
+            (
+                "a name whose hash does not match the line",
+                sealed(
+                    &mut world,
+                    &captured,
+                    &sender,
+                    &peer,
+                    Content::honest("LinePacketContent", json::object([("named_line", another_name)])),
+                )?,
+                cpb_check::CPB_CHECK_MALFORMED,
+            ),
+        ];
+        for (what, packet, check) in faults {
+            let given = give(&mut world, member, &sender.address, packet)?;
+            let expected = format!(
+                "a group member discards a line packet with {what}: CPB_STATUS_DISCARDED, the log names {check:?}, \
+                 nothing sent (no state request), no event"
+            );
+            let claim = required(TEST, &["R-059"], "format 9.13; api.md A.6", &expected);
+            let observed = given.observed();
+            if record(&world, claim, &observed, given.discarded_naming(check, false))? == Outcome::Failed {
+                failed.push(format!("{suite:?} {what}: {observed}"));
+            }
+        }
+        let first_names = names_of(&world, member, first, &sender.reference);
+        let again = line_packet(&mut world, Vec::new())?;
+        let mark = world.mark();
+        let call = world.inject(Participant::Device(member), &sender.address, again)?;
+        let again_names = names_of(&world, member, mark, &sender.reference);
+        let claim = required(
+            TEST,
+            &["R-059"],
+            "format 9.13; api.md A.2",
+            "a group member reports CPB_EVENT_PEER_DISPLAY_NAME with the captured member's name when it first \
+             takes its line packet in the group state, and takes the same line packet again without reporting it",
+        );
+        let observed = format!(
+            "names reported before {:?}; the line packet again: {:?}, names reported {:?}",
+            first_names.iter().map(|name| String::from_utf8_lossy(name).into_owned()).collect::<Vec<_>>(),
+            call.status,
+            again_names.len()
+        );
+        let held = first_names.iter().any(|name| name.as_slice() == sender.name.as_bytes())
+            && call.status == cpb_status::CPB_STATUS_OK
+            && again_names.is_empty();
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?} the line packet again: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}

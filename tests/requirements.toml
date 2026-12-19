@@ -627,7 +627,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epoch
 id = "R-018"
 section = "6.7"
 phrase = "For the group state it holds, it takes a group state certificate only if its `host_number` is above that number, or equals it with the same hash while it has taken none in its current session, so that no host can swap one group state certificate for another under the same number."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
+tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_certificate_it_discards", "tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 
 [[receiver_check]]
 id = "R-019"
@@ -873,7 +873,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-059"
 section = "9.13"
 phrase = "The receiver takes it only if `group_state_number` is that of the group state it holds, `RefHash(\"CPB key reference\", named_line.line.line.member_key)` is `sender` of the key of the packet (Section 10.2), the inclusion proof leads to the root of that group state (Section 6.2), and the hash of `named_line.name` equals the line's `display_name_hash` (Section 6.3)."
-tests = ["tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with"]
+tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_line_packet_it_discards", "tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with"]
 
 [[receiver_check]]
 id = "R-060"

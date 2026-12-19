@@ -707,7 +707,8 @@ fn transfer_threshold_drops_a_transfer(
     Ok(())
 }
 
-/// A group member without a group state certificate sends a transfer to the host (format 9.5).
+/// A group member without a group state certificate in its session opens a transfer to the host
+/// and sends its data packets, which the host accepts (goal 9; format 9.5, C.3).
 fn member_without_certificate_sends_to_host(
     world: &mut World,
     test: &str,
@@ -720,21 +721,38 @@ fn member_without_certificate_sends_to_host(
     let mark = world.mark();
     let (call, to_host) = world.open_transfer(sender.device, &host.reference, THREE_PACKETS, UNLIMITED_PROTOCOL)?;
     let open_status = call.status;
+    let mut data_statuses = Vec::new();
+    for packet in FIRST_PACKET..=THREE_PACKETS {
+        let call =
+            world.send_data(sender.device, &host.reference, to_host, packet, packet == THREE_PACKETS, PAYLOAD)?;
+        data_statuses.push(call.status);
+    }
+    let ready_while_sending = state_of(world, sender.device)?.ready;
     settle_network(world, test)?;
+    let mut accepted = accepted_packets(world, host.device, mark, to_host);
+    accepted.sort_unstable();
+    let every_packet: Vec<u64> = (FIRST_PACKET..=THREE_PACKETS).map(u64::from).collect();
     check(
         world,
         required(
             test,
             &["T-099"],
-            "format C.3, 9.5",
+            "goal 9; format C.3, 9.5",
             "a group member that began a session and holds no group state certificate in it yet opens a transfer \
-             to the host: CPB_STATUS_OK, and the host reports CPB_EVENT_TRANSFER_OPENED",
+             to the host and sends its data packets: CPB_STATUS_OK for each call, and the host reports \
+             CPB_EVENT_TRANSFER_OPENED and accepts every data packet",
         ),
         &format!(
-            "ready before the call: {ready}; {open_status:?}; host reported it opened: {}",
+            "ready before the calls: {ready}, after them: {ready_while_sending}; open {open_status:?}; data \
+             {data_statuses:?}; host reported it opened: {}; host accepted packets {accepted:?}",
             opened(world, host.device, mark, to_host)
         ),
-        !ready && open_status == cpb_status::CPB_STATUS_OK && opened(world, host.device, mark, to_host),
+        !ready
+            && !ready_while_sending
+            && open_status == cpb_status::CPB_STATUS_OK
+            && data_statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
+            && opened(world, host.device, mark, to_host)
+            && accepted == every_packet,
     )?;
     Ok(())
 }

@@ -362,6 +362,29 @@ impl Device {
         }
     }
 
+    /// Gives one part of a message from the transport, as the caller chooses it: the length of the
+    /// whole message, the offset of the part and its bytes (api.md 2.6, 4.1).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or the address does not fit its array.
+    pub fn receive_part(
+        &mut self,
+        now: u64,
+        from: &[u8],
+        message_length: u64,
+        offset: u64,
+        part: &[u8],
+    ) -> Result<Call, String> {
+        let core = self.core()?;
+        let address = transport_address(from).ok_or_else(|| format!("address of {} bytes", from.len()))?;
+        // SAFETY: the core is live; the address and the part are valid for the call.
+        let status = unsafe {
+            cpb_sys::cpb_core_receive(core, now, &raw const address, message_length, offset, part.as_ptr(), part.len())
+        };
+        Ok(call("cpb_core_receive", status))
+    }
+
     /// Tells the core the time, when its deadline has come (api.md 4.2).
     ///
     /// # Errors

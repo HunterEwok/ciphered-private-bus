@@ -555,6 +555,26 @@ class Device:
         pipe.line_packets_sent += 1
         self.seal_content(pipe, self.wire.write("LinePacketContent", content))
 
+    def line_packet_to(self, device: bytes, lender: Device | None = None, *, change_proof: bool = False) -> bytes:
+        """Seals to `device` a line packet of the group state it holds whose named line is the one
+        `lender` holds as its own in place of this device's, or whose inclusion proof has its first
+        hash changed (Section 9.13), without keeping it."""
+        source = lender or self
+        if self.group_state is None or source.own_line is None or source.own_name is None:
+            raise ValueError("the device holds no line of its own to send")
+        line = copy.deepcopy(source.own_line)
+        if change_proof:
+            path = line["proof"]["path"]
+            if not path:
+                raise ValueError("the inclusion proof has no hash to change")
+            path[0] = merge(path[0], FLIP)
+        content = {
+            "packet_kind": "line",
+            "group_state_number": self.group_state["group_state_number"],
+            "named_line": {"line": line, "name": source.own_name},
+        }
+        return self.seal_content(self.pipe_with(device), self.wire.write("LinePacketContent", content))
+
     def take_line_packet(self, pipe: Pipe, _value: dict[str, Any]) -> None:
         pipe.line_packets_taken += 1
         if pipe.line_packets_taken == 1 and pipe.line_packets_sent == 1:
@@ -861,6 +881,7 @@ class Device:
         return self.wire.write("GroupStateUpdatePacketContent", self.group_state_update_value(device, held_number))
 
     def take_state_request(self, pipe: Pipe, value: dict[str, Any]) -> None:
+        self.tell("state_request_taken", device=pipe.peer.device, group_state_number=value["group_state_number"])
         if self.is_host:
             self.seal_content(pipe, self.group_state_update(pipe.peer.device, value["group_state_number"]))
 

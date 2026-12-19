@@ -182,6 +182,14 @@ class GroupLifeTest(unittest.TestCase):
         member.send_content(host.reference, "StateRequestPacketContent", {})
         network.run()
         self.assertIn("group_state_taken", kinds(member))
+        self.assertIn("state_request_taken", kinds(host))
+        honest_line = member.line_packet_to(host.reference)
+        changed_line = member.line_packet_to(host.reference, change_proof=True)
+        lent_line = member.line_packet_to(host.reference, host)
+        line_packets = (honest_line, changed_line, lent_line)
+        self.assertEqual(len(set(line_packets)), len(line_packets))
+        with self.assertRaises(ValueError):
+            member.line_packet_to(host.reference, Device(suite, b"stranger", b"stranger"))
         unrevoked = host.make_certificate({})["revoked"]
         revoked = host.certify_with({"revoked": {"devices": [member.reference]}})["revoked"]
         self.assertNotEqual(revoked, unrevoked)

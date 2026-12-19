@@ -104,6 +104,13 @@ class Server:
                     from_changes(request.get("signed_changes", {})),
                 ).hex()
             },
+            "line_packet_to": lambda device, request: {
+                "packet": device.line_packet_to(
+                    raw(request, "peer"),
+                    self.devices[request["lender"]] if "lender" in request else None,
+                    change_proof=bool(request.get("change_proof", False)),
+                ).hex()
+            },
             "update_to": lambda device, request: {
                 "packet": device.update_to(
                     raw(request, "peer"),

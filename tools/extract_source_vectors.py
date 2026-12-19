@@ -793,6 +793,138 @@ def rfc9367(text: str) -> list[dict[str, Any]]:
     return cases
 
 
+# [RFC9383], Appendix C: the two ciphersuites that format.md, Section 8.6, uses.
+SPAKE2PLUS_CONTEXTS = (
+    "SPAKE2+-P256-SHA256-HKDF-SHA256-HMAC-SHA256 Test Vectors",
+    "SPAKE2+-P384-SHA512-HKDF-SHA512-HMAC-SHA512 Test Vectors",
+)
+SPAKE2PLUS_VALUES = {
+    "w0": "w0",
+    "w1": "w1",
+    "L": "L",
+    "x": "x",
+    "shareP": "share_p",
+    "y": "y",
+    "shareV": "share_v",
+    "Z": "Z",
+    "V": "V",
+    "TT": "TT",
+    "K_main": "K_main",
+    "K_confirmP": "K_confirmP",
+    "K_confirmV": "K_confirmV",
+    "HMAC(K_confirmP, shareV)": "confirm_p",
+    "HMAC(K_confirmV, shareP)": "confirm_v",
+    "K_shared": "K_shared",
+}
+
+
+def rfc9383(text: str) -> list[dict[str, Any]]:
+    """[RFC9383], Appendix C: `name = 0x...`, the hex running on over lines, after the identities."""
+    body = section(text, "Appendix C.  Test Vectors", "Acknowledgements")
+    blocks = re.split(r"^\s*\[Context=b'", body, flags=re.MULTILINE)[1:]
+    cases = []
+    for block in blocks:
+        context = re.match(r"(.*?)\s*'\]", block, re.DOTALL)
+        if context is None or " ".join(context.group(1).split()) not in SPAKE2PLUS_CONTEXTS:
+            continue
+        identities = dict(re.findall(r"^\s*\[(idProver|idVerifier)=b'([^']*)'\]", block, re.MULTILINE))
+        values = {}
+        names = "|".join(re.escape(name) for name in SPAKE2PLUS_VALUES)
+        for match in re.finditer(rf"^\s*({names}) = 0x([0-9a-f]+\n(?:\s*[0-9a-f]+\n)*)", block, re.MULTILINE):
+            values[SPAKE2PLUS_VALUES[match.group(1)]] = hex_digits(match.group(2))
+        missing = [name for name in SPAKE2PLUS_VALUES.values() if name not in values]
+        if missing:
+            raise SourceError(f"Appendix C: no value of {', '.join(missing)}")
+        cases.append(
+            {
+                "section": "C",
+                "ciphersuite": " ".join(context.group(1).split()).removesuffix(" Test Vectors"),
+                "context": " ".join(context.group(1).split()).encode().hex(),
+                "id_prover": identities["idProver"].encode().hex(),
+                "id_verifier": identities["idVerifier"].encode().hex(),
+            }
+            | values
+        )
+    if len(cases) != len(SPAKE2PLUS_CONTEXTS):
+        raise SourceError(f"Appendix C: {len(cases)} of the ciphersuites")
+    return cases
+
+
+# [RFC8133], Appendix A.2.6: the curve of suite 0x0005. Byte strings are printed as bytes, points
+# as the integers of their coordinates.
+SESPAKE_BYTE_VALUES = {
+    "ID_A:": "id_a",
+    "ID_B:": "id_b",
+    "PW:": "password",
+    "salt:": "salt",
+    "F(PW, salt, 2000):": "f",
+    "src:": "src",
+    "K_B:": "k_b",
+    "K_A:": "k_a",
+    "MAC_A:": "mac_a",
+    "MAC_B:": "mac_b",
+}
+SESPAKE_POINTS = {
+    "Q_ind:": "q_ind",
+    "The coordinates of the point Q_PW are:": "q_pw",
+    "alpha*P:": "alpha_p",
+    "u_1:": "u_1",
+    "beta*P:": "beta_p",
+    "u_2:": "u_2",
+}
+SESPAKE_SCALARS = ("alpha", "beta")
+
+
+def byte_dump_after(lines: list[str], label: str) -> str:
+    """The bytes on the lines after a label, `31 32 33 ('123456')` or rows of two-digit hex."""
+    for number, line in enumerate(lines):
+        if line.strip() != label:
+            continue
+        digits = []
+        for following in lines[number + 1 :]:
+            row = re.fullmatch(r"\s*((?:[0-9A-F]{2} ?)+)(?:\s*\(.*\))?\s*", following)
+            if row is None:
+                break
+            digits.append(hex_digits(row.group(1)))
+        if digits:
+            return "".join(digits)
+    raise SourceError(f"A.2.6: no bytes after {label!r}")
+
+
+def point_after(lines: list[str], label: str) -> dict[str, str]:
+    """`X = 0x...` and `Y = 0x...` on the lines after a label, as big-endian hex of the integers."""
+    for number, line in enumerate(lines):
+        if line.strip() != label:
+            continue
+        coordinates = {}
+        for following in lines[number + 1 : number + 4]:
+            found = re.fullmatch(r"\s*([XY]) = 0x([0-9A-F]+)\s*", following)
+            if found:
+                coordinates[found.group(1).lower()] = found.group(2).lower()
+        if set(coordinates) == {"x", "y"}:
+            return coordinates
+    raise SourceError(f"A.2.6: no point after {label!r}")
+
+
+def rfc8133(text: str) -> list[dict[str, Any]]:
+    body = section(text, "A.2.6.  Curve id-tc26-gost-3410-2012-256-paramSetA", "A.2.7.")
+    lines = body.splitlines()
+    case: dict[str, Any] = {"section": "A.2.6", "curve": "id-tc26-gost-3410-2012-256-paramSetA"}
+    case |= {name: byte_dump_after(lines, label) for label, name in SESPAKE_BYTE_VALUES.items()}
+    case |= {name: point_after(lines, label) for label, name in SESPAKE_POINTS.items()}
+    for name in SESPAKE_SCALARS:
+        found = re.search(rf"^{name}=0x([0-9A-F]+)$", body, re.MULTILINE)
+        if found is None:
+            raise SourceError(f"A.2.6: no {name}")
+        case[name] = found.group(1).lower()
+    for name in ("N", "ind"):
+        found = re.search(rf"^{name} = (\d+)$", body, re.MULTILINE)
+        if found is None:
+            raise SourceError(f"A.2.6: no {name}")
+        case[name.lower()] = int(found.group(1))
+    return [case]
+
+
 @dataclass(frozen=True)
 class Source:
     name: str
@@ -922,6 +1054,20 @@ SOURCES = (
         "https://www.rfc-editor.org/rfc/rfc9367.txt",
         "fa0540bfed3f47c9bdac1cfc94237d0827d0babe19e1db55d196bb78d260a75b",
         rfc9367,
+    ),
+    Source(
+        "rfc9383",
+        "RFC 9383, SPAKE2+, an Augmented Password-Authenticated Key Exchange (PAKE) Protocol",
+        "https://www.rfc-editor.org/rfc/rfc9383.txt",
+        "f653f50d4ade6f29e3dd2910f5db7ccaf537c217d5815b535a3b551008902638",
+        rfc9383,
+    ),
+    Source(
+        "rfc8133",
+        "RFC 8133, The Security Evaluated Standardized Password-Authenticated Key Exchange (SESPAKE) Protocol",
+        "https://www.rfc-editor.org/rfc/rfc8133.txt",
+        "a402ca3afe1c311a8a89a8318c021a458a506308970863a7365f9c47fc09bfde",
+        rfc8133,
     ),
 )
 

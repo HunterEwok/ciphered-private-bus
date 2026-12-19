@@ -14,11 +14,15 @@ from cryptography.hazmat.primitives import hashes
 HMAC_INNER_PAD = 0x36
 HMAC_OUTER_PAD = 0x5C
 HKDF_MAXIMUM_BLOCKS = 255
+# PBKDF2 numbers its blocks with INT(i), four bytes big-endian ([RFC8018], Section 5.2, step 3).
+PBKDF2_BLOCK_INDEX_LENGTH = 4
 # Output and block lengths in bytes: [FIPS180-4], Section 1, and [RFC8998], Section 3.5.
 SHA256_OUTPUT_LENGTH = 32
 SHA256_BLOCK_LENGTH = 64
 SHA384_OUTPUT_LENGTH = 48
 SHA384_BLOCK_LENGTH = 128
+SHA512_OUTPUT_LENGTH = 64
+SHA512_BLOCK_LENGTH = 128
 SM3_OUTPUT_LENGTH = 32
 SM3_BLOCK_LENGTH = 64
 
@@ -39,6 +43,7 @@ def _sm3(data: bytes) -> bytes:
 
 SHA256 = HashFunction("SHA-256", SHA256_OUTPUT_LENGTH, SHA256_BLOCK_LENGTH, lambda data: hashlib.sha256(data).digest())
 SHA384 = HashFunction("SHA-384", SHA384_OUTPUT_LENGTH, SHA384_BLOCK_LENGTH, lambda data: hashlib.sha384(data).digest())
+SHA512 = HashFunction("SHA-512", SHA512_OUTPUT_LENGTH, SHA512_BLOCK_LENGTH, lambda data: hashlib.sha512(data).digest())
 SM3 = HashFunction("SM3", SM3_OUTPUT_LENGTH, SM3_BLOCK_LENGTH, _sm3)
 
 
@@ -74,3 +79,18 @@ def hkdf_expand(hash_function: HashFunction, pseudorandom_key: bytes, info: byte
 
 def hkdf(hash_function: HashFunction, salt: bytes, input_keying_material: bytes, info: bytes, length: int) -> bytes:
     return hkdf_expand(hash_function, hkdf_extract(hash_function, salt, input_keying_material), info, length)
+
+
+def pbkdf2(hash_function: HashFunction, password: bytes, salt: bytes, iterations: int, length: int) -> bytes:
+    """PBKDF2 of [RFC8018], Section 5.2, with the HMAC of the hash function as its PRF."""
+    output = b""
+    block_number = 1
+    while len(output) < length:
+        block = hmac(hash_function, password, salt + block_number.to_bytes(PBKDF2_BLOCK_INDEX_LENGTH, "big"))
+        result = int.from_bytes(block, "big")
+        for _ in range(iterations - 1):
+            block = hmac(hash_function, password, block)
+            result ^= int.from_bytes(block, "big")
+        output += result.to_bytes(hash_function.output_length, "big")
+        block_number += 1
+    return output[:length]

@@ -18,7 +18,11 @@ Point = tuple[int, int] | None
 """A point in affine coordinates; None is the point at infinity."""
 
 UNCOMPRESSED_POINT = 0x04
+COMPRESSED_POINT_PREFIXES = (0x02, 0x03)
 FIELD_ELEMENT_LENGTH = 32
+# A square root modulo p is a power of the square when p is 3 modulo 4.
+SQUARE_ROOT_MODULUS = 4
+SQUARE_ROOT_REMAINDER = 3
 
 
 class PointError(Exception):
@@ -102,6 +106,27 @@ class PrimeCurve:
             raise PointError(f"{self.name}: the point is not on the curve")
         return point
 
+    def decode_compressed(self, data: bytes) -> Point:
+        """A compressed point of [SEC1], Section 2.3.4, on a curve whose p is 3 modulo 4, as the
+        points M and N of [RFC9383], Section 4, are written."""
+        if len(data) != 1 + self.element_length or data[0] not in COMPRESSED_POINT_PREFIXES:
+            raise PointError(f"{self.name}: not a compressed point of {1 + self.element_length} bytes")
+        if self.p % SQUARE_ROOT_MODULUS != SQUARE_ROOT_REMAINDER:
+            raise PointError(f"{self.name}: p is not 3 modulo 4")
+        x = int.from_bytes(data[1:], "big")
+        right = (x * x * x + self.a * x + self.b) % self.p
+        y = pow(right, (self.p + 1) // SQUARE_ROOT_MODULUS, self.p)
+        if y * y % self.p != right:
+            raise PointError(f"{self.name}: no point has this x")
+        if y % 2 != data[0] - COMPRESSED_POINT_PREFIXES[0]:
+            y = self.p - y
+        return (x, y)
+
+    def negate(self, point: Point) -> Point:
+        if point is None:
+            return None
+        return (point[0], (-point[1]) % self.p)
+
     def encode_little_endian(self, point: Point) -> bytes:
         """x || y, each little-endian ([RFC9215], Section 4.3, as format.md, Section 4.7)."""
         if point is None:
@@ -137,9 +162,28 @@ SM2_GENERATOR_X = 0x32C4AE2C1F1981195F9904466A39C9948FE30BBFF2660BE1715A4589334C
 SM2_GENERATOR_Y = 0xBC3736A2F4F6779C59BDCEE36B692153D0A9877CC62A474002DF32E52139F0A0
 SM2_ORDER = 0xFFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123
 
+# P-384 of [FIPS186-5] (SP 800-186, Section 3.2.1.4), the group of SPAKE2+ in suite 0x0004.
+P384_PRIME = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFFFF0000000000000000FFFFFFFF
+P384_COEFFICIENT_A = P384_PRIME - 3
+P384_COEFFICIENT_B = 0xB3312FA7E23EE7E4988E056BE3F82D19181D9C6EFE8141120314088F5013875AC656398D8A2ED19D2A85C8EDD3EC2AEF
+P384_GENERATOR_X = 0xAA87CA22BE8B05378EB1C71EF320AD746E1D3B628BA79B9859F741E082542A385502F25DBF55296C3A545E3872760AB7
+P384_GENERATOR_Y = 0x3617DE4A96262C6F5D9E98BF9292DC29F8F41DBD289A147CE9DA3113B5F0B8C00A60B1CE1D7E819D7A431D7C90EA0E5F
+P384_ORDER = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973
+P384_ELEMENT_LENGTH = 48
+
 P256_CURVE = PrimeCurve(
     "P-256", P256_PRIME, P256_COEFFICIENT_A, P256_COEFFICIENT_B, P256_GENERATOR_X, P256_GENERATOR_Y, P256_ORDER
 )
 CURVE_SM2 = PrimeCurve(
     "curveSM2", SM2_PRIME, SM2_COEFFICIENT_A, SM2_COEFFICIENT_B, SM2_GENERATOR_X, SM2_GENERATOR_Y, SM2_ORDER
+)
+P384_CURVE = PrimeCurve(
+    "P-384",
+    P384_PRIME,
+    P384_COEFFICIENT_A,
+    P384_COEFFICIENT_B,
+    P384_GENERATOR_X,
+    P384_GENERATOR_Y,
+    P384_ORDER,
+    element_length=P384_ELEMENT_LENGTH,
 )

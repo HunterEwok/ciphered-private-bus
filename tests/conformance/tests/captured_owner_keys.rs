@@ -21,7 +21,7 @@ use cpb_conformance::captured::{
 use cpb_conformance::group::{Group, epochs_changed_to, event_kinds, reported, settle_network, state_of, step};
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::required;
-use cpb_conformance::states::{discard_claim, discards};
+use cpb_conformance::states::{discard_claim, discards, discards_naming};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind};
@@ -151,6 +151,9 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// The case of `refused_updates` whose discard must name `CPB_CHECK_CIPHER_SUITE`.
+const ANOTHER_CIPHER_SUITE: &str = "another cipher suite";
+
 /// Gives the host owner key updates that differ from the honest one only in what a check of
 /// format 6.5 covers; it must discard each.
 fn refused_updates(
@@ -175,17 +178,27 @@ fn refused_updates(
         ),
         ("the owner key of the Group in place of the next one", [(REVEALED, Value::Text(CURRENT_KEY.to_owned()))]),
         ("an owner key the Group does not name", [(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
-        ("another cipher suite", [("changes", json::object([("cipher_suite", suite_number)]))]),
+        (ANOTHER_CIPHER_SUITE, [("changes", json::object([("cipher_suite", suite_number)]))]),
     ];
     let expected = "a host discards an owner key update that is not signed with the next owner key over all of \
-                    it, names another Group or another cipher suite, or reveals a key its Group does not name: \
+                    it, names another Group, or reveals a key its Group does not name: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 6.5", expected);
+    let suite_expected = "a host discards an owner key update that names another cipher suite under \
+                          CPB_CHECK_CIPHER_SUITE: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let suite_claim = discard_claim(test, &[], "format 6.5", suite_expected);
     for (what, fields) in cases {
         let reveals_another_key = fields.iter().any(|(name, _)| *name == REVEALED);
         let update = key_update(captured, owner, fields)?;
         let mark = world.mark();
-        if !discards(world, claim, group.host.device, OWNER_ADDRESS, update)? {
+        if what == ANOTHER_CIPHER_SUITE {
+            let host = group.host.device;
+            if !discards_naming(world, suite_claim, host, OWNER_ADDRESS, update, cpb_check::CPB_CHECK_CIPHER_SUITE)? {
+                failed.push(format!(
+                    "{suite:?}: an owner key update with {what} was taken or discarded under another check"
+                ));
+            }
+        } else if !discards(world, claim, group.host.device, OWNER_ADDRESS, update)? {
             failed.push(format!("{suite:?}: an owner key update with {what} was taken"));
         }
         if reveals_another_key && !names_next_owner_key(world, test, group, "format 6.5", what, mark)? {

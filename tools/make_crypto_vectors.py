@@ -11,8 +11,8 @@ with its host response (11.3, 11.4). Every structure is written by tools/cpb_for
 and every algorithm comes from tools/cpb_crypto, checked first by tools/crypto_tests. All inputs are
 derived from fixed labels, so the files are written again byte for byte.
 
-A case that a receiver must accept has the result "valid", one it must refuse "invalid", and one
-the text allows either way "acceptable", as in Project Wycheproof. Signatures are vectors to verify:
+A case that a receiver must accept has the result "valid", and one it must refuse "invalid".
+Signatures are vectors to verify:
 the bytes of a signature made by another implementation are not compared with them.
 
     python3 tools/make_crypto_vectors.py           writes the files
@@ -45,6 +45,8 @@ MATERIAL_PREFIX = b"CPB crypto vectors: "
 GROUP_EPOCH = 3
 SENDER_BOOT_COUNT = 7
 RECEIVER_BOOT_COUNT = 0x01020304
+# The boot count of each device of the vectors, as KeyContext names it (format.md, Section 10.2).
+BOOT_COUNTS = {"A": SENDER_BOOT_COUNT, "B": RECEIVER_BOOT_COUNT}
 CODE_SECRET_LENGTH = 32
 LONG_CONTEXT_LENGTH = 300
 SAMPLE_VALUE_LENGTH = 40
@@ -200,6 +202,7 @@ class SuiteVectors:
             "group": {name: value.hex() if isinstance(value, bytes) else value for name, value in self.group.items()},
             "devices": {
                 name: {field: value.hex() for field, value in device.items() if field != "private_key"}
+                | {"boot_count": BOOT_COUNTS[name]}
                 for name, device in self.devices.items()
             },
         }
@@ -276,7 +279,6 @@ class SuiteVectors:
     def direction_keys(
         self, exchange: str, third: bytes, encapsulations: dict[str, tuple[bytes, bytes]], sender: str, receiver: str
     ) -> dict[str, Any]:
-        boot_counts = {"A": SENDER_BOOT_COUNT, "B": RECEIVER_BOOT_COUNT}
         references = {
             name: self.suite.ref_hash(ENCAPSULATION_REFERENCE_LABEL, encapsulation)
             for name, (_, encapsulation) in encapsulations.items()
@@ -287,11 +289,11 @@ class SuiteVectors:
             "group": self.group,
             "sender": self.devices[sender]["key_ref"],
             "sender_session": self.devices[sender]["session_ref"],
-            "sender_boot_count": boot_counts[sender],
+            "sender_boot_count": BOOT_COUNTS[sender],
             "sender_encapsulation": references[sender],
             "receiver": self.devices[receiver]["key_ref"],
             "receiver_session": self.devices[receiver]["session_ref"],
-            "receiver_boot_count": boot_counts[receiver],
+            "receiver_boot_count": BOOT_COUNTS[receiver],
             "receiver_encapsulation": references[receiver],
         }
         key_context = self.write("KeyContext", key_context_fields)
@@ -466,7 +468,10 @@ class SuiteVectors:
         share_a = exchange.encode(exchange.curve.add(small, exchange.curve.negate(password_point)))
         beta = int.from_bytes(bytes.fromhex(run["beta"]), "little")
         key_b, small_case = exchange.key_of_b(password_point, share_a, beta)
-        if not small_case:
+        share_b = exchange.encode(exchange.curve.add(small, password_point))
+        alpha = int.from_bytes(bytes.fromhex(run["alpha"]), "little")
+        key_a, small_case_of_host = exchange.key_of_a(password_point, share_b, alpha)
+        if not (small_case and small_case_of_host):
             raise AssertionError("SESPAKE: the small-order case was not reached")
         return [
             {
@@ -485,6 +490,18 @@ class SuiteVectors:
                 "description": "u_1 + Q_PW has small order: the new device takes z_B = 1 and refuses at Step 24",
                 "refused_by": "new device",
                 "case": {"u_1": share_a.hex(), "K_B": key_b.hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "u_2 is not a point of the curve: the host refuses it (Step 15)",
+                "refused_by": "host",
+                "case": {"u_2": flip(bytes.fromhex(run["u_2"]), 0).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "u_2 - Q_PW has small order: the host takes z_A = 1 and refuses at Step 29",
+                "refused_by": "host",
+                "case": {"u_2": share_b.hex(), "K_A": key_a.hex()},
                 "result": INVALID,
             },
         ]
@@ -697,6 +714,11 @@ class SuiteVectors:
                 )
             )
         cases.append(self.encapsulation_case("one byte short", encapsulation[:-1], None, INVALID))
+        small = self.small_order_encoding()
+        if small is not None:
+            if scheme.decap(small, device["session_private_key"]) is not None:
+                raise AssertionError(f"{self.label('Decap')} took a point of small order")
+            cases.append(self.encapsulation_case(SMALL_ORDER_DESCRIPTION, small, None, INVALID))
         if isinstance(scheme, kem.XWing):
             cases.extend(self.x25519_part_cases(encapsulation))
         cases.extend(self.public_key_cases())
@@ -722,6 +744,17 @@ class SuiteVectors:
             cases.append(self.encapsulation_case(description, candidate, secret.hex(), VALID))
         return cases
 
+    def small_order_encoding(self) -> bytes | None:
+        """On a curve with a cofactor, a point of small order: on the curve, but (h * d) * Q is the
+        point at infinity for every d, so Encap and Decap fail (format.md, Section 4.7)."""
+        scheme = self.suite.kem
+        if not isinstance(scheme, kem.Dhkem) or not isinstance(scheme.group, kem.WeierstrassGroup):
+            return None
+        curve = scheme.group.curve
+        if curve.cofactor == 1:
+            return None
+        return scheme.group.encode(self.small_order_point(curve))
+
     def encapsulation_case(
         self, description: str, encapsulation: bytes, secret: str | None, result: str
     ) -> dict[str, Any]:
@@ -742,6 +775,9 @@ class SuiteVectors:
         public = self.devices["B"]["session_public_key"]
         if isinstance(self.suite.kem, kem.Dhkem):
             refused = [("a point not on the curve", flip(public, -1))]
+            small = self.small_order_encoding()
+            if small is not None:
+                refused.append((SMALL_ORDER_DESCRIPTION, small))
         else:
             # The first coefficient of the ML-KEM key set to 4095, above q = 3329 ([FIPS203], Section 7.2).
             refused = [
@@ -1027,6 +1063,7 @@ OTHER_SESPAKE_CODE = b"20202021203"
 SESPAKE_INDEX = b"\x01"
 HOST = "A"
 NEW_DEVICE = "B"
+SMALL_ORDER_DESCRIPTION = "a point of small order: the shared point is the point at infinity"
 
 
 def file_text(suite: CipherSuite, schema: Schema) -> str:

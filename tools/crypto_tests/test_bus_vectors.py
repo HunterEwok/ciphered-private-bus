@@ -21,11 +21,16 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from cpb_crypto import hpke, pake, suites
+import second_arithmetic
+from cpb_crypto import curves, hpke, pake, suites
 from cpb_crypto.curves import PointError
+from cpb_crypto.kem import KemError
 from cpb_format import codec
 from cpb_format.schema import load, parse_suite_name, suite_name
 from gostcrypto import gosthash, gosthmac, gostpbkdf
+from gostcrypto.gostsignature import gost_34_10_2012 as gost_signature
+from second_arithmetic import SecondCurve
+from test_primitive_sources import source_cases
 
 VECTOR_DIRECTORY = Path(__file__).resolve().parents[2] / "vectors" / "crypto"
 VALID = "valid"
@@ -54,6 +59,37 @@ OPENSSL_HASH_NAMES = {
 }
 GOSTCRYPTO_HMAC_NAME = "HMAC_GOSTR3411_2012_256"
 STREEBOG_BLOCK_LENGTH = 64
+STREEBOG256_NAME = "streebog256"
+# [RFC9367], Section 4.1.2, Table 1: C_1, C_2, C_3 of TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S, the
+# constants of the packet key in suite 0x0005 (format.md, Section 4.7).
+TLSTREE_MASKS = (0xFFFFFFFFE0000000, 0xFFFFFFFFFFFF0000, 0xFFFFFFFFFFFFFFF8)
+TLSTREE_INDEX_LENGTH = 8
+TLSTREE_LEVEL_LABEL = b"level"
+# [RFC7836], Section 4.5: KDF_GOSTR3411_2012_256(K, label, seed) is the HMAC of
+# 0x01 | label | 0x00 | seed | 0x01 | 0x00.
+GOST_KDF_PREFIX = b"\x01"
+GOST_KDF_SEPARATOR = b"\x00"
+GOST_KDF_LENGTH_FIELD = b"\x01\x00"
+BINDER_LABEL = b"CPB binder"
+HOST_RESPONSE_LABEL = b"CPB host response"
+REQUEST_REFERENCE_LABEL = b"CPB request reference"
+# format.md, Section 10.2: the labels of the three outputs of a direction, each with the name of
+# its length in format.md, Section 2.4 (Nk and Nn of the suite, Nkp of every suite).
+PACKET_KEY_OUTPUTS = (("key", b"packet key", "Nk"), ("iv", b"packet iv", "Nn"), ("key_pointer", b"key pointer", "Nkp"))
+# The boot counts of the vectors' devices are in keys.devices; KeyContext names the two of a direction.
+SIDES = ("sender", "receiver")
+# [RFC9383], Section 3.3: the parts of TT; M and N are the fourth and the fifth.
+SPAKE2PLUS_CIPHERSUITE_PREFIX = "SPAKE2+-"
+TRANSCRIPT_POINT_M = 3
+TRANSCRIPT_POINT_N = 4
+SESPAKE_CURVE_NAME = "id-tc26-gost-3410-2012-256-paramSetA"
+SESPAKE_ELEMENT_LENGTH = 32
+SESPAKE_MAC_A_PREFIX = b"\x01"
+SESPAKE_MAC_B_PREFIX = b"\x02"
+HEXADECIMAL = 16
+# Randomness for Encap that is not all zeros, so that a key is refused by its check and not by the
+# randomness (format.md, Section 4.9).
+ORDINARY_RANDOMNESS_LABEL = b"CPB ordinary randomness of Encap"
 
 
 def raw(text: str) -> bytes:
@@ -91,6 +127,130 @@ def second_expand(number: int, pseudorandom_key: bytes, info: bytes, length: int
         output += block
         counter += 1
     return output[:length]
+
+
+def second_tlstree(root_key: bytes, index: int) -> bytes:
+    """TLSTREE(K_root, i) of [RFC9367], Section 4.1.2, over gostcrypto's HMAC."""
+    key = root_key
+    for level, mask in enumerate(TLSTREE_MASKS, start=1):
+        seed = (index & mask).to_bytes(TLSTREE_INDEX_LENGTH, "big")
+        label = TLSTREE_LEVEL_LABEL + str(level).encode()
+        message = GOST_KDF_PREFIX + label + GOST_KDF_SEPARATOR + seed + GOST_KDF_LENGTH_FIELD
+        key = second_hmac(suites.SUITE_0X0005, key, message)
+    return key
+
+
+def second_record_key(number: int, key: bytes, sequence_number: int) -> bytes:
+    """The key that seals one packet (format.md, Sections 4.7 and 9.2)."""
+    return second_tlstree(key, sequence_number) if number == suites.SUITE_0X0005 else key
+
+
+def second_packet_nonce(iv: bytes, sequence_number: int) -> bytes:
+    """The sequence number in network byte order, padded on the left with zeros to Nn bytes and
+    XORed with the IV (format.md, Section 9.2)."""
+    padded = sequence_number.to_bytes(len(iv), "big")
+    return bytes(left ^ right for left, right in zip(iv, padded, strict=True))
+
+
+def streebog256(data: bytes) -> bytes:
+    return bytes(gosthash.new(STREEBOG256_NAME, data=bytearray(data)).digest())
+
+
+def length_prefixed(part: bytes) -> bytes:
+    return len(part).to_bytes(LENGTH_PREFIX_BYTES, "little") + part
+
+
+def nist_curve(curve: curves.PrimeCurve) -> SecondCurve:
+    """A curve of SPAKE2+ with the parameters of [FIPS186-5] as curves.py writes them; the points of
+    its arithmetic are not that file's."""
+    return SecondCurve(
+        curve.name, curve.p, curve.a, curve.b, curve.generator, curve.order, curve.cofactor, curve.element_length
+    )
+
+
+SPAKE2PLUS_CURVES = {
+    pake.P256_SHA256.name: nist_curve(curves.P256_CURVE),
+    pake.P384_SHA512.name: nist_curve(curves.P384_CURVE),
+}
+SESPAKE_CURVE = second_arithmetic.from_parameters(
+    SESPAKE_CURVE_NAME, gost_signature.CURVES_R_1323565_1_024_2019[SESPAKE_CURVE_NAME], SESPAKE_ELEMENT_LENGTH
+)
+
+
+def spake2plus_points() -> dict[str, tuple[bytes, bytes]]:
+    """M and N of each ciphersuite as [RFC9383], Appendix C, writes them in its transcripts."""
+    points = {}
+    for case in source_cases("rfc9383"):
+        transcript = raw(case["TT"])
+        parts = []
+        while transcript:
+            length = int.from_bytes(transcript[:LENGTH_PREFIX_BYTES], "little")
+            parts.append(transcript[LENGTH_PREFIX_BYTES : LENGTH_PREFIX_BYTES + length])
+            transcript = transcript[LENGTH_PREFIX_BYTES + length :]
+        name = case["ciphersuite"].removeprefix(SPAKE2PLUS_CIPHERSUITE_PREFIX)
+        points[name] = (parts[TRANSCRIPT_POINT_M], parts[TRANSCRIPT_POINT_N])
+    return points
+
+
+def sespake_point_q1() -> tuple[int, int]:
+    """Q_1 of [RFC8133], Appendix A.1, as its example prints it."""
+    case = source_cases("rfc8133")[0]
+    return (int(case["q_ind"]["x"], HEXADECIMAL), int(case["q_ind"]["y"], HEXADECIMAL))
+
+
+def sespake_key(point: second_arithmetic.Affine, scalar: int) -> tuple[bytes, bool]:
+    """K = HASH(BYTES((m/q * scalar mod q) * Q)) of [RFC8133], Section 4.3, Steps 12-13 and 17-18,
+    and whether Q was of small order, the case z = 1 in which Q becomes scalar * P."""
+    curve = SESPAKE_CURVE
+    small = curve.multiply(curve.cofactor, point) is None
+    if small:
+        point = curve.multiply(scalar, curve.base)
+    shared = curve.multiply(curve.cofactor * scalar % curve.order, point)
+    if shared is None:
+        raise AssertionError("SESPAKE: the shared point is the point at infinity")
+    return streebog256(curve.little_endian(shared)), small
+
+
+class SecondArithmetic(unittest.TestCase):
+    """The checks of this file that compute points do it with second_arithmetic.py; here it gives
+    the values of the published examples."""
+
+    def test_rfc9383_values(self) -> None:
+        for case in source_cases("rfc9383"):
+            name = case["ciphersuite"].removeprefix(SPAKE2PLUS_CIPHERSUITE_PREFIX)
+            with self.subTest(ciphersuite=name):
+                curve = SPAKE2PLUS_CURVES[name]
+                point_m, point_n = (curve.from_big_endian(point) for point in spake2plus_points()[name])
+                w0, w1, x, y = (int(case[key], HEXADECIMAL) for key in ("w0", "w1", "x", "y"))
+                share_p = curve.sum(curve.multiply(x, curve.base), curve.multiply(w0, point_m))
+                share_v = curve.sum(curve.multiply(y, curve.base), curve.multiply(w0, point_n))
+                self.assertEqual(curve.big_endian(share_p).hex(), case["share_p"])
+                self.assertEqual(curve.big_endian(share_v).hex(), case["share_v"])
+                record = curve.multiply(w1, curve.base)
+                self.assertEqual(curve.big_endian(record).hex(), case["L"])
+                base = curve.sum(share_v, curve.negate(curve.multiply(w0, point_n)))
+                self.assertEqual(curve.big_endian(curve.multiply(x, base)).hex(), case["Z"])
+                self.assertEqual(curve.big_endian(curve.multiply(w1, base)).hex(), case["V"])
+
+    def test_rfc8133_keys(self) -> None:
+        case = source_cases("rfc8133")[0]
+        curve = SESPAKE_CURVE
+
+        def point(name: str) -> tuple[int, int]:
+            return (int(case[name]["x"], HEXADECIMAL), int(case[name]["y"], HEXADECIMAL))
+
+        alpha, beta = int(case["alpha"], HEXADECIMAL), int(case["beta"], HEXADECIMAL)
+        password_point = point("q_pw")
+        self.assertEqual(curve.sum(curve.multiply(alpha, curve.base), curve.negate(password_point)), point("u_1"))
+        self.assertEqual(curve.sum(curve.multiply(beta, curve.base), password_point), point("u_2"))
+        key_b, _ = sespake_key(curve.sum(point("u_1"), password_point), beta)
+        key_a, _ = sespake_key(curve.sum(point("u_2"), curve.negate(password_point)), alpha)
+        self.assertEqual((key_a.hex(), key_b.hex()), (case["k_a"], case["k_b"]))
+
+    def test_rfc9367_tlstree(self) -> None:
+        for case in source_cases("rfc9367", "tlstree"):
+            with self.subTest(root=case["root"], index=case["index"]):
+                self.assertEqual(second_tlstree(raw(case["root_key"]), case["index"]).hex(), case["key"])
 
 
 class BusVectors(unittest.TestCase):
@@ -134,14 +294,14 @@ class BusVectors(unittest.TestCase):
             for case in document["packet_keys"]:
                 with self.subTest(suite=suite_name(number), exchange=case["exchange"], direction=case["direction"]):
                     context = self.read(number, "KeyContext", raw(case["key_context"]))
-                    self.assertEqual(context["exchange"], case["exchange"])
+                    self.check_key_context(number, document, case, context)
                     self.check_encapsulations(number, document, case, context)
                     ikm = raw(case["secret_of_sender"]) + raw(case["secret_of_receiver"]) + raw(case["third_part"])
                     self.assertEqual(ikm.hex(), case["ikm"])
                     prk = second_extract(number, b"", ikm)
                     self.assertEqual(prk.hex(), case["prk"])
-                    for name, label in (("key", b"packet key"), ("iv", b"packet iv"), ("key_pointer", b"key pointer")):
-                        length = len(raw(case[name]))
+                    for name, label, length_name in PACKET_KEY_OUTPUTS:
+                        length = self.schema.suite_length(number, length_name) or self.schema.numbers[length_name]
                         kdf_label = codec.write(
                             "KDFLabel",
                             {"length": length, "label": KDF_LABEL_PREFIX + label, "context": raw(case["key_context"])},
@@ -149,6 +309,29 @@ class BusVectors(unittest.TestCase):
                             self.schema,
                         )
                         self.assertEqual(second_expand(number, prk, kdf_label, length).hex(), case[name])
+
+    def check_key_context(
+        self, number: int, document: dict[str, Any], case: dict[str, Any], context: dict[str, Any]
+    ) -> None:
+        """Every value of KeyContext is that of the exchange, the suite, the group and the two devices
+        the direction names (format.md, Section 10.2)."""
+        group = document["keys"]["group"]
+        self.assertEqual(context["exchange"], case["exchange"])
+        self.assertEqual(context["cipher_suite"], self.schema.enum_names("CipherSuite")[number])
+        self.assertEqual(
+            context["group"],
+            {
+                "owner_key": raw(group["owner_key"]),
+                "epoch": group["epoch"],
+                "next_owner_key_hash": raw(group["next_owner_key_hash"]),
+            },
+        )
+        devices = document["keys"]["devices"]
+        for side, name in zip(SIDES, case["direction"].split(DIRECTION_SEPARATOR), strict=True):
+            device = devices[name]
+            self.assertEqual(context[side], raw(device["key_ref"]))
+            self.assertEqual(context[f"{side}_session"], raw(device["session_ref"]))
+            self.assertEqual(context[f"{side}_boot_count"], device["boot_count"])
 
     def check_encapsulations(
         self, number: int, document: dict[str, Any], case: dict[str, Any], context: dict[str, Any]
@@ -188,8 +371,8 @@ class BusVectors(unittest.TestCase):
                 with self.subTest(suite=suite_name(number), boot_count=case["boot_count"]):
                     fields = self.read(number, "BinderInput", raw(case["binder_input"]))
                     self.assertEqual(
-                        (fields["device_key"], fields["session_key"], fields["boot_count"]),
-                        (raw(case["device_key"]), raw(case["session_key"]), case["boot_count"]),
+                        (fields["label"], fields["device_key"], fields["session_key"], fields["boot_count"]),
+                        (BINDER_LABEL, raw(case["device_key"]), raw(case["session_key"]), case["boot_count"]),
                     )
                     binder = second_hmac(number, raw(case["code_secret"]), raw(case["binder_input"]))
                     self.assertEqual(binder.hex(), case["binder"])
@@ -214,8 +397,9 @@ class BusVectors(unittest.TestCase):
                     suite=suite_name(number), operation=case["operation"], description=case["description"]
                 ):
                     if case["operation"] == "Encap":
-                        with self.assertRaises(Exception):  # noqa: B017 (KemError or the length check)
-                            kem.encap(raw(case["public_key"]), bytes(kem.randomness_length))
+                        randomness = hashlib.shake_256(ORDINARY_RANDOMNESS_LABEL).digest(kem.randomness_length)
+                        with self.assertRaises(KemError):
+                            kem.encap(raw(case["public_key"]), randomness)
                         continue
                     secret = kem.decap(raw(case["encapsulation"]), raw(case["private_key"]))
                     if case["result"] == VALID:
@@ -227,18 +411,26 @@ class BusVectors(unittest.TestCase):
         for number, document in vector_files():
             packet_aead = suites.SUITES[number].packet_aead
             header_length = len(codec.write("PacketHeader", self.packet_header(), codec.Context(number), self.schema))
+            pair = next(
+                case
+                for case in document["packet_keys"]
+                if (case["exchange"], case["direction"]) == ("pair", "A" + DIRECTION_SEPARATOR + "B")
+            )
             for case in document["packets"]:
                 with self.subTest(
                     suite=suite_name(number), number=case["sequence_number"], description=case["description"]
                 ):
+                    self.assertEqual((case["key"], case["iv"]), (pair["key"], pair["iv"]))
                     packet = raw(case["packet"])
                     header = self.read(number, "PacketHeader", packet[:header_length])
                     self.assertEqual(header["sequence_number"], case["sequence_number"])
-                    nonce = packet_aead.nonce(raw(case["iv"]), case["sequence_number"])
+                    if case["result"] == VALID:
+                        self.assertEqual(header["key_pointer"], raw(pair["key_pointer"]))
+                    nonce = second_packet_nonce(raw(case["iv"]), case["sequence_number"])
                     self.assertEqual(nonce.hex(), case["nonce"])
-                    opened = packet_aead.aead.open(
-                        raw(case["record_key"]), nonce, packet[:header_length], packet[header_length:]
-                    )
+                    record_key = second_record_key(number, raw(case["key"]), case["sequence_number"])
+                    self.assertEqual(record_key.hex(), case["record_key"])
+                    opened = packet_aead.aead.open(record_key, nonce, packet[:header_length], packet[header_length:])
                     if case["result"] == VALID:
                         self.assertEqual(opened.hex(), case["content"])
                     else:
@@ -283,15 +475,21 @@ class BusVectors(unittest.TestCase):
         suite = suites.SUITES[number]
         response = case["host_response"]
         lengths = suite.lengths
-        secret = context.export(b"CPB host response", lengths["Nr"])
+        secret = context.export(HOST_RESPONSE_LABEL, lengths["Nr"])
         self.assertEqual(secret.hex(), response["secret"])
-        fields = self.read(number, "HostResponse", raw(response["host_response"]))
-        self.assertEqual(fields["request_ref"], suite.ref_hash(b"CPB request reference", enc))
+        host_response = raw(response["host_response"])
+        fields = self.read(number, "HostResponse", host_response)
+        self.assertEqual(fields["request_ref"], suite.ref_hash(REQUEST_REFERENCE_LABEL, enc))
+        # Section 11.4: the bytes of HostResponse from major_version to the end of response_nonce; the
+        # ciphertext runs to the end of the message.
+        aad = host_response[: len(host_response) - len(fields["ciphertext"])]
+        self.assertTrue(aad.endswith(fields["response_nonce"]))
+        self.assertEqual(aad.hex(), response["aad"])
         prk = second_extract(number, enc + fields["response_nonce"], secret)
         key = suite.expand_with_label(prk, b"response key", b"", lengths["Nk"])
         nonce = suite.expand_with_label(prk, b"response nonce", b"", lengths["Nn"])
         self.assertEqual((prk.hex(), key.hex(), nonce.hex()), (response["prk"], response["key"], response["nonce"]))
-        opened = suite.aead.open(key, nonce, raw(response["aad"]), fields["ciphertext"])
+        opened = suite.aead.open(key, nonce, aad, fields["ciphertext"])
         self.assertEqual(opened.hex(), response["content"])
 
     def check_admission_requests(self, number: int, devices: dict[str, Any], case: dict[str, Any]) -> None:
@@ -347,26 +545,47 @@ class ShortCodeVectors(unittest.TestCase):
     def check_spake2plus(self, run: dict[str, Any]) -> None:
         exchange = SPAKE2PLUS_EXCHANGES[run["exchange"]]
         name = SPAKE2PLUS_HASH_NAMES[run["exchange"]]
-        prefix = b"".join(
-            len(part).to_bytes(LENGTH_PREFIX_BYTES, "little") + part for part in (run["code"].encode(), b"", b"")
-        )
+        curve = SPAKE2PLUS_CURVES[run["exchange"]]
+        prefix = b"".join(length_prefixed(part) for part in (run["code"].encode(), b"", b""))
         output = hashlib.pbkdf2_hmac(
             name, prefix, raw(run["pbkdf_salt"]), run["pbkdf_iterations"], exchange.registration_length
         )
         half = len(output) // 2
-        order = exchange.curve.order
-        w0 = int.from_bytes(output[:half], "big") % order
-        w1 = int.from_bytes(output[half:], "big") % order
-        self.assertEqual((exchange.scalar_bytes(w0).hex(), exchange.scalar_bytes(w1).hex()), (run["w0"], run["w1"]))
-        transcript = raw(run["TT"])
-        head = b"".join(
-            len(part).to_bytes(LENGTH_PREFIX_BYTES, "little") + part
-            for part in (raw(run["context"]), raw(run["host_key_ref"]), raw(run["new_device_key_ref"]))
+        w0 = int.from_bytes(output[:half], "big") % curve.order
+        w1 = int.from_bytes(output[half:], "big") % curve.order
+        w0_bytes = w0.to_bytes(curve.element_length, "big")
+        self.assertEqual((w0_bytes.hex(), w1.to_bytes(curve.element_length, "big").hex()), (run["w0"], run["w1"]))
+        encoded_m, encoded_n = spake2plus_points()[run["exchange"]]
+        point_m, point_n = curve.from_big_endian(encoded_m), curve.from_big_endian(encoded_n)
+        x, y = int.from_bytes(raw(run["x"]), "big"), int.from_bytes(raw(run["y"]), "big")
+        record = curve.multiply(w1, curve.base)
+        share_p = curve.sum(curve.multiply(x, curve.base), curve.multiply(w0, point_m))
+        share_v = curve.sum(curve.multiply(y, curve.base), curve.multiply(w0, point_n))
+        self.assertEqual(
+            (curve.big_endian(record).hex(), curve.big_endian(share_p).hex(), curve.big_endian(share_v).hex()),
+            (run["L"], run["share_p"], run["share_v"]),
         )
-        self.assertTrue(transcript.startswith(head))
-        self.assertTrue(
-            transcript.endswith(len(raw(run["w0"])).to_bytes(LENGTH_PREFIX_BYTES, "little") + raw(run["w0"]))
+        # [RFC9383], Section 3.3: Z and V of the Prover from x and w1, of the Verifier from y and L.
+        prover_base = curve.sum(share_v, curve.negate(curve.multiply(w0, point_n)))
+        verifier_base = curve.sum(share_p, curve.negate(curve.multiply(w0, point_m)))
+        h = curve.cofactor
+        values = (curve.multiply(h * x, prover_base), curve.multiply(h * w1, prover_base))
+        self.assertEqual(values, (curve.multiply(h * y, verifier_base), curve.multiply(h * y, record)))
+        self.assertEqual((curve.big_endian(values[0]).hex(), curve.big_endian(values[1]).hex()), (run["Z"], run["V"]))
+        parts = (
+            raw(run["context"]),
+            raw(run["host_key_ref"]),
+            raw(run["new_device_key_ref"]),
+            encoded_m,
+            encoded_n,
+            curve.big_endian(share_p),
+            curve.big_endian(share_v),
+            curve.big_endian(values[0]),
+            curve.big_endian(values[1]),
+            w0_bytes,
         )
+        transcript = b"".join(length_prefixed(part) for part in parts)
+        self.assertEqual(transcript.hex(), run["TT"])
         main = hashlib.new(name, transcript).digest()
         self.assertEqual(main.hex(), run["K_main"])
         prk = hmac.new(bytes(len(main)), main, name).digest()
@@ -382,20 +601,34 @@ class ShortCodeVectors(unittest.TestCase):
         self.assertEqual(hmac.new(raw(run["K_confirmP"]), raw(run["share_v"]), name).hexdigest(), run["confirm_p"])
 
     def check_sespake(self, run: dict[str, Any]) -> None:
-        exchange = pake.SESPAKE_GC256A
+        """[RFC8133], Section 4.3, from the scalars alpha and beta and the password point: the shares,
+        then K_A and K_B (Steps 13 and 18), then MAC_A and MAC_B over them."""
+        curve = SESPAKE_CURVE
         salt = raw(run["pbkdf_salt"])
         derived = gostpbkdf.new(bytearray(run["code"].encode()), salt=bytearray(salt), counter=run["pbkdf_iterations"])
-        point = exchange.curve.multiply(
-            int.from_bytes(bytes(derived.derive(pake.SESPAKE_F_LENGTH)), "little"), exchange.point_q1
+        scalar = int.from_bytes(bytes(derived.derive(pake.SESPAKE_F_LENGTH)), "little")
+        password_point = curve.multiply(scalar, sespake_point_q1())
+        self.assertEqual(curve.little_endian(password_point).hex(), run["Q_PW"])
+        alpha = int.from_bytes(raw(run["alpha"]), "little")
+        beta = int.from_bytes(raw(run["beta"]), "little")
+        share_a = curve.sum(curve.multiply(alpha, curve.base), curve.negate(password_point))
+        share_b = curve.sum(curve.multiply(beta, curve.base), password_point)
+        self.assertEqual(
+            (curve.little_endian(share_a).hex(), curve.little_endian(share_b).hex()), (run["u_1"], run["u_2"])
         )
-        self.assertEqual(exchange.encode(point).hex(), run["Q_PW"])
-        self.assertEqual(run["K_A"], run["K_B"])
+        key_b, small_b = sespake_key(curve.sum(share_a, password_point), beta)
+        key_a, small_a = sespake_key(curve.sum(share_b, curve.negate(password_point)), alpha)
+        self.assertEqual((small_a, small_b), (False, False))
+        self.assertEqual((key_a.hex(), key_b.hex(), key_a.hex()), (run["K_A"], run["K_B"], run["K_shared"]))
         shares = raw(run["u_1"]) + raw(run["u_2"])
         tail = raw(run["ind"]) + salt + shares + raw(run["context"])
-        key = bytearray(raw(run["K_A"]))
-        mac_a = gosthmac.new(GOST_MAC_NAME, key, data=bytearray(b"\x01" + raw(run["host_key_ref"]) + tail)).digest()
+        mac_a = gosthmac.new(
+            GOST_MAC_NAME, bytearray(key_a), data=bytearray(SESPAKE_MAC_A_PREFIX + raw(run["host_key_ref"]) + tail)
+        ).digest()
         mac_b = gosthmac.new(
-            GOST_MAC_NAME, key, data=bytearray(b"\x02" + raw(run["new_device_key_ref"]) + tail)
+            GOST_MAC_NAME,
+            bytearray(key_b),
+            data=bytearray(SESPAKE_MAC_B_PREFIX + raw(run["new_device_key_ref"]) + tail),
         ).digest()
         self.assertEqual((bytes(mac_a).hex(), bytes(mac_b).hex()), (run["MAC_A"], run["MAC_B"]))
 
@@ -404,26 +637,51 @@ class ShortCodeVectors(unittest.TestCase):
             if "short_code" not in document:
                 continue
             run = document["short_code"]["run"]
+            sides = set()
             for case in document["short_code"]["refused"]:
                 with self.subTest(suite=suite_name(number), case=case["description"]):
-                    self.assertTrue(self.refused(number, run, case["case"]))
+                    sides.add(case["refused_by"])
+                    if number == suites.SUITE_0X0005:
+                        self.assertTrue(self.sespake_refused(run, case))
+                    else:
+                        self.assertTrue(self.spake2plus_refused(run, case["case"]))
+            with self.subTest(suite=suite_name(number)):
+                self.assertEqual(sides, {"host", "new device"})
 
-    def refused(self, number: int, run: dict[str, Any], case: dict[str, str]) -> bool:
-        """Whether the side the case names refuses it, by the implementation of tools/cpb_crypto."""
-        if number == suites.SUITE_0X0005:
-            exchange = pake.SESPAKE_GC256A
-            if "MAC_A" in case:
-                return case["MAC_A"] != run["MAC_A"]
-            try:
-                point = exchange.decode(raw(case["u_1"]))
-            except pake.PakeError:
+    def sespake_refused(self, run: dict[str, Any], refused: dict[str, Any]) -> bool:
+        """Whether the side the case names refuses it ([RFC8133], Section 4.3): the new device B at
+        Step 10 (u_1 not on the curve), 23 (MAC_A on its own K_B) or 24 (z_B = 1); the host A at
+        Step 15 (u_2 not on the curve) or 29 (z_A = 1). A key the case gives is the one that side
+        computes, the substitute point of z = 1 included."""
+        curve = SESPAKE_CURVE
+        case = refused["case"]
+        password_point = curve.from_little_endian(raw(run["Q_PW"]))
+        if refused["refused_by"] == "host":
+            share_b = curve.from_little_endian(raw(case["u_2"]))
+            if share_b is None:
                 return True
-            return (
-                exchange.curve.multiply(
-                    exchange.curve.cofactor, exchange.curve.add(point, exchange.decode(raw(run["Q_PW"])))
-                )
-                is None
-            )
+            key_a, small_a = sespake_key(curve.sum(share_b, curve.negate(password_point)), self.scalar(run, "alpha"))
+            self.assertEqual(key_a.hex(), case.get("K_A", key_a.hex()))
+            return small_a
+        share_a = curve.from_little_endian(raw(case["u_1"]))
+        if share_a is None:
+            return True
+        key_b, small_b = sespake_key(curve.sum(share_a, password_point), self.scalar(run, "beta"))
+        self.assertEqual(key_b.hex(), case.get("K_B", key_b.hex()))
+        if small_b or "MAC_A" not in case:
+            return small_b
+        tail = raw(run["ind"]) + raw(run["pbkdf_salt"]) + raw(case["u_1"]) + raw(case["u_2"]) + raw(run["context"])
+        message = SESPAKE_MAC_A_PREFIX + raw(run["host_key_ref"]) + tail
+        expected = bytes(gosthmac.new(GOST_MAC_NAME, bytearray(key_b), data=bytearray(message)).digest())
+        return expected != raw(case["MAC_A"])
+
+    @staticmethod
+    def scalar(run: dict[str, Any], name: str) -> int:
+        return int.from_bytes(raw(run[name]), "little")
+
+    @staticmethod
+    def spake2plus_refused(run: dict[str, Any], case: dict[str, str]) -> bool:
+        """Whether the side the case names refuses it, by the implementation of tools/cpb_crypto."""
         spake = SPAKE2PLUS_EXCHANGES[run["exchange"]]
         if "confirm_v" in case:
             w0, w1 = spake.registration(

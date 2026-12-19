@@ -4,7 +4,7 @@
   "title": "Message vectors of Ciphered Private Bus",
   "description": "One file of vectors/format/ for each cipher suite: bytes, how a receiver comes to read them, and whether it takes them, with the value it reads, or discards them, with the check of docs/spec/api.md Appendix A.6 that docs/spec/format.md names. Every signature in an accepted vector, those of the structures and messages inside it included, verifies under one of the signing keys of the file. A signature here is an input to signature verification: an implementation signs with its own fresh randomness, and those bytes are never compared with these. Written by tools/make_vectors.py.",
   "type": "object",
-  "required": ["$schema", "specification_version", "cipher_suite", "signing_keys", "vectors"],
+  "required": ["$schema", "specification_version", "cipher_suite", "signing_keys", "group", "vectors"],
   "additionalProperties": false,
   "properties": {
     "$schema": {"const": "../schema.json"},
@@ -27,6 +27,17 @@
         "owner": {"$ref": "#/$defs/hex"},
         "next_owner": {"$ref": "#/$defs/hex"},
         "device": {"$ref": "#/$defs/hex"}
+      }
+    },
+    "group": {
+      "description": "The Group of the group in which the receiver reads every vector: owner as its owner key, the hash of the NextOwnerKey of next_owner, and its epoch. A signed structure that carries no Group signs in this one (docs/spec/format.md, Section 3.4).",
+      "type": "object",
+      "required": ["owner_key", "epoch", "next_owner_key_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "owner_key": {"$ref": "#/$defs/hex"},
+        "epoch": {"type": "integer", "minimum": 0},
+        "next_owner_key_hash": {"$ref": "#/$defs/hex"}
       }
     },
     "vectors": {"type": "array", "items": {"$ref": "#/$defs/vector"}}

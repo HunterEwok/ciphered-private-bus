@@ -7,6 +7,11 @@
   "next_owner": "0448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855",
   "device": "04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50"
  },
+ "group": {
+  "owner_key": "04c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec0",
+  "epoch": 1,
+  "next_owner_key_hash": "ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c"
+ },
  "vectors": [
   {
    "id": "SignatureContent/well-formed",

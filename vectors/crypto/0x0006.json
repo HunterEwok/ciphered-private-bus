@@ -30,14 +30,16 @@
     "session_private_key": "9ee997dda4d33c45c136ad57cbde63efe558543323eb113d087fa19192d9a244",
     "session_public_key": "04e90a7127974285fee6d3b84b852f2b343f264f5dcb8b455f2c09e3dfd1566e2bdaa84c889cd72409e339e82d4d62a34af417b061d1387de67e0ee8e71b44a80b",
     "key_ref": "d6ebccd55326c5b7438ad6ff9eeb8dca6e5025e1da8234b6ce36e0744f993e9f",
-    "session_ref": "2e682cf823900ff9c9cec4d1a5e755b76ec81a188387da782a6b947248052a48"
+    "session_ref": "2e682cf823900ff9c9cec4d1a5e755b76ec81a188387da782a6b947248052a48",
+    "boot_count": 7
    },
    "B": {
     "public_key": "04fafd7ccd1951c77ace4c8a34d21e172ef9514007a7719ab0cfc064faef8c1c8f0ee1bbd214d503fafd7d0d9c21a25b64d0acea13ab0c57b761b63d9afc616d4a",
     "session_private_key": "3ea49e32cee77b13b28b6d29795ab4bac6f937715363a0badd47c7b6b6ae8a7c",
     "session_public_key": "04e418170252436587c168e46cc9d5fb0e407ab90a86979d630bf184ae350d938fb168e94ead9eb57804f6dc71a7b2e42bdb145bcb7b5af22a30fca2108f0f770f",
     "key_ref": "ddfa511cba8f80d45c91f0d69ac14bafee5d01418b04bc5eb162794eb044b5f1",
-    "session_ref": "3f41f34e8e028b90cced15235a1558724702861e868631f5343556648b2fb176"
+    "session_ref": "3f41f34e8e028b90cced15235a1558724702861e868631f5343556648b2fb176",
+    "boot_count": 16909060
    }
   }
  },

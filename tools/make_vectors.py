@@ -366,14 +366,25 @@ class SuiteVectors:
     def discard(self, identifier: str, read_as: str, type_name: str | None, data: bytes, **details: Any) -> None:
         self.add(Vector(identifier, read_as, type_name, data, DISCARD, **details))
 
+    def group(self) -> dict[str, Any]:
+        """The Group in which the receiver reads every vector: the one a signed structure that
+        carries no Group signs in (Section 3.4)."""
+        maker = samples.SampleMaker(self.suite, samples.GROUP_TYPE, self.schema, self.signer)
+        return hex_values(maker.structure(samples.GROUP_TYPE))
+
     def document(self) -> dict[str, Any]:
         return {
             "$schema": VECTOR_SCHEMA,
             "specification_version": self.schema.version,
             "cipher_suite": suite_name(self.suite),
             "signing_keys": {role: self.signer.public_key(role).hex() for role in SIGNER_ROLES},
+            "group": self.group(),
             "vectors": [vector.as_json() for vector in self.vectors],
         }
+
+
+def hex_values(value: dict[str, Any]) -> dict[str, Any]:
+    return {name: item.hex() if isinstance(item, bytes) else item for name, item in value.items()}
 
 
 def identifier_part(name: str) -> str:

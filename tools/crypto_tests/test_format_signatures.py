@@ -31,6 +31,9 @@ NAMED_CONTENT = "NewDeviceContentNamed"
 UNNAMED_TYPES = frozenset({"NewDeviceAnnouncement", "ShortCodeAnnouncement"})
 # The kinds of a code the host issues: a new device announcement for one signs the Group it names.
 NAMED_CODE_KINDS = frozenset({"bootstrapping_code", "bootstrapping_code_named_device"})
+NEXT_OWNER_KEY = "NextOwnerKey"
+REF_HASH_INPUT = "RefHashInput"
+NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
 
 
 def raw(text: str) -> bytes:
@@ -51,6 +54,9 @@ class FormatSignatures(unittest.TestCase):
         for number, document in vector_files():
             suite = suites.SUITES[number]
             keys = {role: raw(key) for role, key in document["signing_keys"].items()}
+            file_group = {
+                name: raw(value) if isinstance(value, str) else value for name, value in document["group"].items()
+            }
             signed = [vector for vector in document["vectors"] if "signer" in vector]
             self.assertTrue(signed, suite_name(number))
             for vector in signed:
@@ -60,14 +66,42 @@ class FormatSignatures(unittest.TestCase):
                     content = raw(vector["signature_content"])
                     to_be_signed, signature = data[: -scheme.signature_length], data[-scheme.signature_length :]
                     self.assertTrue(content.endswith(to_be_signed))
-                    self.check_content_head(number, vector["type"], content, to_be_signed, keys["owner"])
+                    group = self.group_of_message(number, vector["type"], data) or file_group
+                    self.check_content_head(number, vector["type"], content, to_be_signed, group)
                     self.assertTrue(scheme.verify(keys[vector["signer"]], content, signature))
 
+    def test_the_group_of_the_file_is_that_of_its_keys(self) -> None:
+        """The Group of the file holds the owner key and the hash of the NextOwnerKey of the next
+        owner key (Sections 5 and 10.4), computed here from the signing keys."""
+        for number, document in vector_files():
+            with self.subTest(suite=suite_name(number)):
+                keys = document["signing_keys"]
+                context = codec.Context(number)
+                suite_value = self.schema.enum_names("CipherSuite")[number]
+                next_owner_key = codec.write(
+                    NEXT_OWNER_KEY,
+                    {"cipher_suite": suite_value, "owner_key": raw(keys["next_owner"])},
+                    context,
+                    self.schema,
+                )
+                reference = codec.write(
+                    REF_HASH_INPUT, {"label": NEXT_OWNER_KEY_LABEL, "value": next_owner_key}, context, self.schema
+                )
+                expected = suites.SUITES[number].hash_function.digest(reference)
+                group = document["group"]
+                self.assertEqual((group["owner_key"], group["next_owner_key_hash"]), (keys["owner"], expected.hex()))
+
+    def group_of_message(self, number: int, type_name: str, data: bytes) -> dict[str, Any] | None:
+        """The Group a message carries: its signature content holds the same values again (Section 3.4)."""
+        if type_name in UNNAMED_TYPES:
+            return None
+        return codec.decode(type_name, data, codec.Context(number), self.schema).get("group")
+
     def check_content_head(
-        self, number: int, type_name: str, content: bytes, to_be_signed: bytes, owner: bytes
+        self, number: int, type_name: str, content: bytes, to_be_signed: bytes, group: dict[str, Any]
     ) -> None:
-        """The content is that of Section 3.4 over the group of the owner key, or that of Section 8.2:
-        unnamed for a code the new device issued, named for a code the host issued."""
+        """The content is that of Section 3.4 over the whole Group, or that of Section 8.2: unnamed for
+        a code the new device issued, named for a code the host issued over the Group it names."""
         context = codec.Context(number)
         content_type = UNNAMED_CONTENT if type_name in UNNAMED_TYPES else SIGNATURE_CONTENT
         fields = codec.decode(content_type, content, context, self.schema)
@@ -78,7 +112,7 @@ class FormatSignatures(unittest.TestCase):
         self.assertEqual(fields["to_be_signed"], to_be_signed)
         if content_type in {SIGNATURE_CONTENT, NAMED_CONTENT}:
             self.assertEqual(fields["cipher_suite"], self.schema.enum_names("CipherSuite")[number])
-            self.assertEqual(fields["group"]["owner_key"], owner)
+            self.assertEqual(fields["group"], group)
 
     def test_every_signing_key_is_a_key_of_its_scheme(self) -> None:
         for number, document in vector_files():

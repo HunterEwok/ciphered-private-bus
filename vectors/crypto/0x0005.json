@@ -30,14 +30,16 @@
     "session_private_key": "c775163185fdac34ee8bb872622a4ae87a14dced7265fc859dcb12f79871c71b",
     "session_public_key": "bef1e3da665251687af0da1a7c20492e75aff299d6342d800fdfd8f82fa20fb9ede323203c24966a777b30e11cdfc4b2072dd30bee6e5456dd0607b9329d9c05",
     "key_ref": "fea18f44c8c1eeaf3fd4fd9aaee19975e70f633ba726c26362d3a87c7102af54",
-    "session_ref": "3a9df4d2737519b67527b315f847f9331a53039339803c24b949f4dfd405f4b1"
+    "session_ref": "3a9df4d2737519b67527b315f847f9331a53039339803c24b949f4dfd405f4b1",
+    "boot_count": 7
    },
    "B": {
     "public_key": "91ad928bbaa0e5f0b01592fadce70b85ee434d30ebfac6f362c128aff5f70a066e9316522d799a9b0821f5677bd7a77362a4001cc183c32a9d1312f1cf1bd4aa",
     "session_private_key": "1bc7a8fc6c8b004d314d1e652b748e93354cfb5344c388d06cadb8f6eae3bc30",
     "session_public_key": "cd94cc6532f38d53cb42c18eaee0595548a2056a17e163982a12bb074e41e08badbb996ec80ebe12a325ce364f85c48d0b063fc2253a133e15292a63df883038",
     "key_ref": "b44b9e8fb543a463fc9fcf06c9f8b3eb91123e7cba65a0442d5efc35747d3bf7",
-    "session_ref": "6e63ed3ca21194d2ce3c5507d0a0c6c2a2075c1ac84d4f94ad8038e2c3ddb807"
+    "session_ref": "6e63ed3ca21194d2ce3c5507d0a0c6c2a2075c1ac84d4f94ad8038e2c3ddb807",
+    "boot_count": 16909060
    }
   }
  },
@@ -557,9 +559,26 @@
   },
   {
    "section": "4.9",
+   "operation": "Decap",
+   "description": "a point of small order: the shared point is the point at infinity",
+   "private_key": "1bc7a8fc6c8b004d314d1e652b748e93354cfb5344c388d06cadb8f6eae3bc30",
+   "public_key": "cd94cc6532f38d53cb42c18eaee0595548a2056a17e163982a12bb074e41e08badbb996ec80ebe12a325ce364f85c48d0b063fc2253a133e15292a63df883038",
+   "encapsulation": "aa4aa1e7dc7530a67ec42a195cfe448758d978d4444b978e15ff95f573fe00010000000000000000000000000000000000000000000000000000000000000000",
+   "shared_secret": null,
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
    "operation": "Encap",
    "description": "a point not on the curve",
    "public_key": "cd94cc6532f38d53cb42c18eaee0595548a2056a17e163982a12bb074e41e08badbb996ec80ebe12a325ce364f85c48d0b063fc2253a133e15292a63df883039",
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
+   "operation": "Encap",
+   "description": "a point of small order: the shared point is the point at infinity",
+   "public_key": "aa4aa1e7dc7530a67ec42a195cfe448758d978d4444b978e15ff95f573fe00010000000000000000000000000000000000000000000000000000000000000000",
    "result": "invalid"
   }
  ],
@@ -888,6 +907,23 @@
     "case": {
      "u_1": "31deb7a69743823e94e519bc62fa0a3c5a5bbed4ab749c34ff761b904bfca1ea3b006d96f1795f5359fe1e885b270d7a9d60e876054a2bbcd201251b76afce9e",
      "K_B": "edcc81b8b8e47f77cd05b54de3d796e201927a7de4bf02b5e183327c20a3a95b"
+    },
+    "result": "invalid"
+   },
+   {
+    "description": "u_2 is not a point of the curve: the host refuses it (Step 15)",
+    "refused_by": "host",
+    "case": {
+     "u_2": "8532dda6ac010e4fa90b12a52ebe96a7a4dcbe6686c782cf452af863dedf56b77ee30618bd0444c8f3e69db69e79bd63d564ba9a9faad166028ff4af3bf4a169"
+    },
+    "result": "invalid"
+   },
+   {
+    "description": "u_2 - Q_PW has small order: the host takes z_A = 1 and refuses at Step 29",
+    "refused_by": "host",
+    "case": {
+     "u_2": "31deb7a69743823e94e519bc62fa0a3c5a5bbed4ab749c34ff761b904bfca1ea5cfd92690e86a0aca601e177a4d8f285629f1789fab5d4432dfedae489503161",
+     "K_A": "4b2d36fb24071ff29e9f3f0a78e95e4a57836d8b87112eded006db8ba135dc42"
     },
     "result": "invalid"
    }

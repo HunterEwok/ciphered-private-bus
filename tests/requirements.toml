@@ -187,7 +187,7 @@ document = "format"
 section = "8.6"
 phrase = "After `max_short_code_failures` failed attempts it takes no further attempt until a person opens a new window on the device: connectedhomeip closes its window there, \"As per specifications (Section 13.3), Nodes SHALL exit commissioning mode after 20 failed commission attempts\" ([MATTER-SDK], `kMaxFailedCommissioningAttempts`)."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one"]
 
 [[keyword]]
 id = "F-022"
@@ -783,13 +783,13 @@ tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_
 id = "R-044"
 section = "8.6"
 phrase = "Each side takes the other's message only if its `addressee` and `addressee_session` name it and its session, `device`, `session_key` and `boot_count` of a ShortCodeDeviceAnnouncement repeat those of the ShortCodeAnnouncement, and its signature, where it has one, verifies; and it checks every element it receives as [RFC9383], Section 6, says."
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_only_its_addressee"]
 
 [[receiver_check]]
 id = "R-045"
 section = "8.6"
 phrase = "The host takes ShortCodeDeviceConfirmation only if its signature and MAC_B verify, and a signature that fails is a failed check of MAC_B."
-tests = []
+tests = ["tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_failed_signature_counts_against_the_code"]
 
 [[receiver_check]]
 id = "R-046"

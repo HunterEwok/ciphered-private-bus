@@ -23,6 +23,7 @@ use cpb_conformance::captured::{
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip, join,
     latest_announcement, owner_held_group, sealed, supported_suites,
 };
+use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
     Group, HOST_NAME, approve_held_devices, event_kinds, group_with_members, new_device, reported, settle_network,
     state_of, step, step_ok,
@@ -787,4 +788,47 @@ fn member_pair(
         paired,
     )?;
     Ok((sender, device, reference))
+}
+
+/// A group member takes its removal only from a group state the group owner signed: a host line
+/// whose group state no longer names it, with the proof that its key is absent, changes nothing
+/// while the owner signature of that group state does not verify; with the signature it stops as a
+/// removed device (format 6.8, 7.4).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_takes_its_removal_only_under_the_owner_signature() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::member_takes_its_removal_only_under_the_owner_signature";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        remove_member(&mut world, TEST, &mut group, &member)?;
+        let unsigned = json::object([("group_state", json::object([("owner_signature", flip())]))]);
+        let message = host_line(&mut world, &captured, &host, &member.reference, unsigned)?;
+        let expected = "a group member discards a host line whose group state does not name it when the owner \
+                        signature of that group state does not verify: CPB_STATUS_DISCARDED, nothing sent, stored \
+                        or reported";
+        let claim = discard_claim(TEST, &[], "format 6.8, 7.4", expected);
+        if !discards(&mut world, claim, member.device, &host.address, message)? {
+            failed.push(format!("{suite:?}: a removal under a broken owner signature was taken"));
+        }
+        let message = host_line(&mut world, &captured, &host, &member.reference, json::object([]))?;
+        let mark = world.mark();
+        world.inject(Participant::Device(member.device), &host.address, message)?;
+        settle_network(&mut world, TEST)?;
+        let participant = Participant::Device(member.device);
+        step(
+            &world,
+            TEST,
+            "format 6.8, 7.4; api.md A.2",
+            "the group member takes the honest host line with the proof that its key is absent and stops as a \
+             removed device: CPB_EVENT_STOPPED",
+            &event_kinds(&world, participant, mark),
+            reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED),
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

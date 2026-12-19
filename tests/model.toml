@@ -1777,7 +1777,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_
 name = "REMOVAL_STATE_UNSIGNED"
 falsifies = "removal_authentic"
 says = "a group state without the device's key is taken unsigned"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_its_removal_only_under_the_owner_signature"]
 
 [[keys_variant]]
 name = "ABSENCE_UNCHECKED"
@@ -1933,7 +1933,7 @@ tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_noth
 name = "RAISE_USED_COUNT"
 falsifies = "evidence_of_captured"
 says = "a raise draws its own session, under a used count, any key pair"
-awaits = "a message that differs from an honest one only in what the variant leaves unchecked, signed or sealed as the format says; the captured sender makes it"
+tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session"]
 
 [[keys_variant]]
 name = "ANNOUNCEMENT_OPEN_ADDRESSEE"

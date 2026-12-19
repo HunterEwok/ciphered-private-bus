@@ -36,6 +36,8 @@ const WRITABLE_PACKETS_AT: usize = 0;
 const NEXT_PACKET_AT: usize = 1;
 /// Packets beyond the queue in the transfer that fills it: the one refused and one after it.
 const PACKETS_BEYOND_THE_QUEUE: u32 = 2;
+/// The length of a transfer shorter than any queue: one data packet.
+const ONE_PACKET_LONG: u32 = 1;
 /// The first and the second address of the receiver's peer, by their position.
 const MOST_RECENT: u32 = 0;
 /// The second most recent address.
@@ -170,7 +172,8 @@ fn a_cancelled_transfer_is_forgotten_and_frees_its_place() -> Result<(), Failure
     )
 }
 
-/// A transfer reports `CPB_EVENT_TRANSFER_WRITABLE` when it is opened, with packet 1 next. While
+/// A transfer reports `CPB_EVENT_TRANSFER_WRITABLE` when it is opened, with room for
+/// `min(max_queued_packets, length)` packets on an empty queue and packet 1 next. While
 /// nobody polls the sender, it takes `max_queued_packets` data packets and refuses the next with
 /// `CPB_STATUS_BLOCKED`, which is no error: its last error stays as it was. Once its queue is polled it
 /// reports `CPB_EVENT_TRANSFER_WRITABLE` once, with room for at least one packet and the refused
@@ -185,9 +188,15 @@ fn a_full_queue_blocks_and_reports_when_it_is_writable_again() -> Result<(), Fai
     let participant = Participant::Device(sender.device);
     let queue = world.devices.get(sender.device).ok_or("no such device")?.config.limits.max_queued_packets;
     let length = queue.saturating_add(PACKETS_BEYOND_THE_QUEUE);
+    let short_mark = world.mark();
+    let (short_opened, short_transfer) =
+        world.open_transfer(sender.device, &receiver.reference, ONE_PACKET_LONG, RUN_TRANSFER_PROTOCOL)?;
+    let short_at_open = writable_events(&world, &sender, short_mark, short_transfer);
     let mark = world.mark();
     let (opened, transfer) = world.open_transfer(sender.device, &receiver.reference, length, RUN_TRANSFER_PROTOCOL)?;
     let at_open = writable_events(&world, &sender, mark, transfer);
+    let whole_queue_or_transfer =
+        |transfer_length: u32| [(u64::from(queue.min(transfer_length)), u64::from(FIRST_DATA_PACKET))];
     let room = |events: &[(u64, u64)], next: u32| {
         events.len() == 1
             && events
@@ -200,11 +209,19 @@ fn a_full_queue_blocks_and_reports_when_it_is_writable_again() -> Result<(), Fai
             TEST,
             &[],
             "api.md 6.1, A.2",
-            "an opened transfer reports CPB_EVENT_TRANSFER_WRITABLE once, with room for 1 to max_queued_packets \
-             packets and packet 1 as the lowest number not yet given",
+            "a transfer opened on an empty queue reports CPB_EVENT_TRANSFER_WRITABLE once, with room for \
+             min(max_queued_packets, the transfer's length) packets and packet 1 as the lowest number not yet given: \
+             for a transfer one packet long and for one longer than the queue",
         ),
-        &format!("open {:?}; writable events (packets, next number) {at_open:?}", opened.status),
-        opened.is_ok() && room(&at_open, FIRST_DATA_PACKET),
+        &format!(
+            "max_queued_packets {queue}; one packet long: open {:?}, writable events (packets, next number) \
+             {short_at_open:?}; {length} packets long: open {:?}, writable events {at_open:?}",
+            short_opened.status, opened.status
+        ),
+        short_opened.is_ok()
+            && short_at_open == whole_queue_or_transfer(ONE_PACKET_LONG)
+            && opened.is_ok()
+            && at_open == whole_queue_or_transfer(length),
     )?;
     world.unpolled.push(participant);
     let mut taken = Vec::new();

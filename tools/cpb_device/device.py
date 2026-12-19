@@ -392,6 +392,13 @@ class Device:
         if type_name not in rules.ANNOUNCEMENTS or value["device"] == self.reference or self.session is None:
             return
         member_key = self.key_of(value["device"], line)
+        if (
+            member_key is not None
+            and self.group is not None
+            and not self.wire.verifies(type_name, data, member_key, self.group)
+        ):
+            self.tell("announcement_signature_refused", device=value["device"])
+            return
         peer = PeerSession(
             value["device"],
             value["session_key"],

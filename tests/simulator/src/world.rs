@@ -20,6 +20,8 @@ use crate::tool::{KeyErasure, Tool, ToolEvent};
 
 /// The part size of messages and records the simulator gives whole.
 pub const WHOLE: usize = usize::MAX;
+/// The position of the most recent address of a device in `cpb_core_get_peer_address`.
+const MOST_RECENT_ADDRESS: u32 = 0;
 /// A failed write is confirmed with this code of the platform unless a test chooses another.
 pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
 
@@ -605,7 +607,8 @@ impl World {
 
     /// A message for one device carries the address the last message of that device came from, or
     /// none (api.md 5.1): an address the sender was never given a message from, or one only other
-    /// participants sent from, breaks the rule.
+    /// participants sent from, breaks the rule, as does an address other than the one
+    /// `cpb_core_get_peer_address` gives first for that device.
     fn check_device_address(&mut self, position: usize, destination: &Destination) -> Result<(), String> {
         let Destination::Device { key_reference, address } = destination else {
             return Ok(());
@@ -645,6 +648,20 @@ impl World {
                 ),
             };
             let device = self.devices.get_mut(position).ok_or("no such device")?;
+            let message = format!("{}: {violation}", device.name);
+            device.violations.push(violation);
+            return Err(message);
+        }
+        let device = self.devices.get_mut(position).ok_or("no such device")?;
+        let (latest_call, latest, _) = device.peer_address(key_reference, MOST_RECENT_ADDRESS)?;
+        if latest_call.is_ok() && &latest != address {
+            let violation = Violation {
+                function: "cpb_core_poll_transmit",
+                detail: format!(
+                    "a message for the device {key_reference:02x?} carries the address {address:02x?}, not \
+                     {latest:02x?}, the address of its last message that cpb_core_get_peer_address gives first"
+                ),
+            };
             let message = format!("{}: {violation}", device.name);
             device.violations.push(violation);
             return Err(message);
@@ -1201,6 +1218,22 @@ impl World {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The events of a core since `mark`, in order, each with the number of messages given to that
+    /// core since `mark` before it: events with the same number came from the same message.
+    #[must_use]
+    pub fn events_by_delivery(&self, participant: Participant, mark: usize) -> Vec<(usize, &Event)> {
+        let mut delivered = 0;
+        let mut events = Vec::new();
+        for entry in self.history.iter().skip(mark).filter(|entry| entry.participant == participant) {
+            match &entry.happening {
+                Happening::Delivered { .. } => delivered += 1,
+                Happening::Event(event) => events.push((delivered, event)),
+                _ => {}
+            }
+        }
+        events
     }
 
     /// The signature requests a participant made since `mark`, by their numbers, in order.

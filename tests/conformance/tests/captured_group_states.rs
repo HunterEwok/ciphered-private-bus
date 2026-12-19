@@ -29,7 +29,7 @@ use cpb_conformance::group::{
     state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
+use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, takes_nothing};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
@@ -218,14 +218,15 @@ fn host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizat
         let host = group.host.device;
         let announcement = latest_announcement(&world, host).ok_or("the host announced no session")?;
         let expected = "the host discards an owner request with a message of another kind, or with more than one \
-                        owner request authorization: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["R-065"], "format 11.3, 3.5", expected);
+                        owner request authorization: CPB_STATUS_DISCARDED, the log names CPB_CHECK_OWNER_REQUEST, \
+                        nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-065"], "format 11.3, 3.5; api.md A.6", expected);
         for (what, messages, authorizations) in [
             ("a session announcement among its messages", vec![json::hex(&announcement)], 0),
             ("two authorizations", Vec::new(), TWO_AUTHORIZATIONS),
         ] {
             let request = owner_request(&world, &captured, &owner, &group, messages, authorizations)?;
-            if !discards(&mut world, claim, host, OWNER_ADDRESS, request)? {
+            if !discards_naming(&mut world, claim, host, OWNER_ADDRESS, request, cpb_check::CPB_CHECK_OWNER_REQUEST)? {
                 failed.push(format!("R-065 {suite:?}: an owner request with {what} was not discarded"));
             }
         }

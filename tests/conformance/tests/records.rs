@@ -14,12 +14,17 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{Group, hosted_group, settle_network};
+use cpb_conformance::group::{Group, hosted_group, settle_network, state_of};
+use cpb_conformance::states::message_kind;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
-use cpb_simulator::device::Call;
+use cpb_simulator::device::{Call, StoreRequest};
+use cpb_simulator::interface::EventDetail;
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, RecordOrder, Start, World};
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_log_level, cpb_record_kind, cpb_status};
+use cpb_sys::{
+    CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_event_kind, cpb_log_level, cpb_message_kind, cpb_record_kind,
+    cpb_status,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4543_4f52_4453;
@@ -102,7 +107,7 @@ fn started_then_off_at(world: &mut World, test: &str) -> Result<(usize, u32), Fa
     let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
     cpb_conformance::group::step_ok(world, test, "api.md 3.1", call)?;
-    let boot_count = cpb_conformance::group::state_of(world, device)?.boot_count;
+    let boot_count = state_of(world, device)?.boot_count;
     world.lose_power(device)?;
     Ok((device, boot_count))
 }
@@ -306,7 +311,7 @@ fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
         rest.push(holder.load_record_part(*name, length(bytes), START_OF_RECORD, bytes)?.status);
     }
     let started = world.start_session(device)?;
-    let boot_count = cpb_conformance::group::state_of(&mut world, device)?.boot_count;
+    let boot_count = state_of(&mut world, device)?.boot_count;
     let invalid = cpb_status::CPB_STATUS_INVALID_ARGUMENT;
     let claim = Claim {
         test: TEST,
@@ -373,7 +378,11 @@ fn approve_a_new_name(world: &mut World, group: &Group) -> Result<(), Failure> {
 }
 
 /// The tool keeps its records as the core does: the group state it approves is sent to the host only
-/// once the application has confirmed the records that hold it (api.md 5.2, 8).
+/// once the application has confirmed the records that hold it (api.md 5.2, 8). The test confirms
+/// the tool's store requests one at a time, oldest first: until the record of the last group state
+/// number it approved (`CPB_RECORD_TOOL_GROUP`) and the record of its group state
+/// (`CPB_RECORD_TOOL_GROUP_STATE`) are confirmed it sends nothing; once they are, it sends owner
+/// requests only, and the host takes the group state the tool approved: the next number, the new name.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result<(), Failure> {
@@ -382,28 +391,68 @@ fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result
     let mut world = World::new(SEED);
     let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
     let tool = Participant::Tool(group.tool);
+    let host = group.host.device;
+    let number_before = state_of(&mut world, host)?.group_state_number;
     world.store_policy.hold = true;
     let mark = world.mark();
     approve_a_new_name(&mut world, &group)?;
-    let held = world.tools.get(group.tool).ok_or("the group has no tool")?.store.pending().len();
-    let sent_before = world.sent_since(tool, mark).len();
+    let mut confirmed = Vec::new();
+    let mut sent_too_early = Vec::new();
+    while let Some(oldest) = oldest_held_tool_store(&mut world, group.tool)? {
+        world.answer_store(tool, &oldest)?;
+        world.settle(tool)?;
+        confirmed.push(oldest.name.kind);
+        let both = [cpb_record_kind::CPB_RECORD_TOOL_GROUP, cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE]
+            .iter()
+            .all(|kind| confirmed.contains(&kind.0));
+        let sent = world.sent_since(tool, mark).len();
+        if !both && sent > 0 {
+            sent_too_early.push(format!("{sent} after confirming kinds {confirmed:?}"));
+        }
+    }
     world.store_policy.hold = false;
-    world.answer_held_tool_stores(group.tool)?;
     settle_network(&mut world, TEST)?;
-    let sent_after = world.sent_since(tool, mark).len();
+    let sent: Vec<Option<cpb_message_kind>> =
+        world.sent_since(tool, mark).iter().map(|envelope| message_kind(&envelope.bytes)).collect();
+    let only_requests =
+        !sent.is_empty() && sent.iter().all(|kind| *kind == Some(cpb_message_kind::CPB_MESSAGE_OWNER_REQUEST));
+    let taken: Vec<(u32, Vec<u8>)> = world
+        .events_since(Participant::Device(host), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::GroupState { group_state_number, group_display_name, .. } => {
+                Some((*group_state_number, group_display_name.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    let approved = [(number_before.saturating_add(1), NEW_GROUP_NAME.to_vec())];
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, 8",
-        expected: "the tool asks to store the group state it approves and sends nothing until cpb_tool_confirm_store \
-                   confirms the records; once they are confirmed it sends the group state",
+        section: "api.md 5.2, 8, A.5",
+        expected: "confirming the tool's store requests one at a time, the tool sends nothing until the records \
+                   CPB_RECORD_TOOL_GROUP and CPB_RECORD_TOOL_GROUP_STATE are confirmed; then it sends owner requests \
+                   only, and the host accepts the group state the tool approved: the next number, the new group name",
         strength: Strength::Required,
     };
     let observed = format!(
-        "records waiting for confirmation {held}; messages sent before the confirmation {sent_before}, after it \
-         {sent_after}"
+        "record kinds confirmed in order {confirmed:?}; sent before both were confirmed: {sent_too_early:?}; sent in \
+         all {sent:?}; group states the host accepted (number, group name) {taken:?}, approved {approved:?}"
     );
-    check(&world, claim, &observed, held > 0 && sent_before == 0 && sent_after > 0)
+    let held = sent_too_early.is_empty() && only_requests && taken == approved;
+    check(&world, claim, &observed, held)
+}
+
+/// The oldest store request the tool at `position` holds unconfirmed, if any.
+fn oldest_held_tool_store(world: &mut World, position: usize) -> Result<Option<StoreRequest>, Failure> {
+    let tool = world.tools.get(position).ok_or("the group has no tool")?;
+    Ok(tool.store.pending().first().map(|pending| StoreRequest {
+        store_id: pending.store_id,
+        name: pending.name,
+        operation: pending.operation.clone(),
+    }))
 }
 
 /// A write of the tool that the application could not make is confirmed as a core's is:
@@ -513,11 +562,11 @@ fn records_given_back_in_reverse_order_start_the_same_device() -> Result<(), Fai
     let mut world = World::new(SEED);
     let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
     let host = group.host.device;
-    let before = cpb_conformance::group::state_of(&mut world, host)?;
+    let before = state_of(&mut world, host)?;
     let records = world.devices.get(host).ok_or("the group has no host")?.store.len();
     world.lose_power(host)?;
     let call = world.start_device(host, Start { record_order: RecordOrder::Reversed, ..Start::default() })?;
-    let after = cpb_conformance::group::state_of(&mut world, host)?;
+    let after = state_of(&mut world, host)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],

@@ -167,10 +167,6 @@ class FileTest(unittest.TestCase):
         self.assertNotIn("## Failures", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # The exit status of `cargo test` when a test failed.
 FAILED_RUN_STATUS = "101"
 CRASHED_OUTPUT = """\
@@ -211,3 +207,38 @@ class ExitStatusTest(unittest.TestCase):
         self.assertIn("- Test programs that ended without reporting their tests: 1.", text)
         self.assertIn("| tests/seed.rs |", text)
         self.assertNotIn("| tests/start.rs |", text)
+
+
+FILTERED_OUTPUT = """\
+     Running tests/fuzz_inputs.rs (target/debug/deps/fuzz_inputs-0123)
+
+running 1 test
+test fuzz_messages ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out
+
+     Running tests/start.rs (target/debug/deps/start-4567)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out
+"""
+FILTER = "fuzz_"
+LEFT_OUT = 8
+
+
+class FilterTest(unittest.TestCase):
+    def test_the_filter_and_the_tests_it_left_out_are_named(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "test-output.txt"
+            output.write_text(FILTERED_OUTPUT, encoding="utf-8")
+            results = Path(folder) / "results.md"
+            write_results.main(
+                ["--commit", "abc", "--output", str(results), "--test-output", str(output), "--test-filter", FILTER],
+            )
+            text = results.read_text(encoding="utf-8")
+        self.assertIn(f"- Only tests whose names contain `{FILTER}` ran; tests not run: {LEFT_OUT}.", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

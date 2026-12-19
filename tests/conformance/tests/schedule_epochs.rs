@@ -307,16 +307,46 @@ fn a_member_passes_two_epochs_by_one_group_state_update() -> Result<(), Failure>
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 33; format 9.7, 13.3",
+        "models/bus/bus_traces.pyv.part, run 33; format 9.5, 9.7, 13.3",
         "a group member two epochs behind takes, in one group state update packet, both owner key updates and the \
-         group state two epochs above its own: CPB_EVENT_GROUP_STATE_ACCEPTED and CPB_EVENT_READY in the host's epoch",
+         group state two epochs above its own: the epoch changes, CPB_EVENT_GROUP_STATE_ACCEPTED and then \
+         CPB_EVENT_READY are reported once each, all on the same message, and the member is ready in the host's epoch",
     );
     let held = host_epoch == before.epoch.saturating_add(two_epochs)
         && after.epoch == host_epoch
         && after.ready
-        && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        && accepted_then_ready_from_one_message(&world, participant, mark);
     record(&world, claim, &observed, held)?;
     fail_if_any(TEST, SEED, &if held { Vec::new() } else { vec![observed] })
+}
+
+/// Whether `CPB_EVENT_GROUP_STATE_ACCEPTED` and then `CPB_EVENT_READY` were reported once each since
+/// `mark`, in that order, and every epoch change, the new group state and the readiness came from one
+/// message given to the device: the group state update packet carries the owner key updates, the group
+/// state and its certificate together (format 9.5, 9.7).
+fn accepted_then_ready_from_one_message(world: &World, participant: Participant, mark: usize) -> bool {
+    let moving = [
+        cpb_event_kind::CPB_EVENT_EPOCH_CHANGED,
+        cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
+        cpb_event_kind::CPB_EVENT_READY,
+    ];
+    let events: Vec<(usize, cpb_event_kind)> = world
+        .events_by_delivery(participant, mark)
+        .into_iter()
+        .filter(|(_, event)| moving.contains(&event.kind))
+        .map(|(delivery, event)| (delivery, event.kind))
+        .collect();
+    let position = |kind| events.iter().position(|(_, event_kind)| *event_kind == kind);
+    let once = |kind| events.iter().filter(|(_, event_kind)| *event_kind == kind).count() == 1;
+    let one_message = events.first().is_some_and(|(first, _)| events.iter().all(|(delivery, _)| delivery == first));
+    let in_order = matches!(
+        (position(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED), position(cpb_event_kind::CPB_EVENT_READY)),
+        (Some(accepted), Some(ready)) if accepted < ready
+    );
+    one_message
+        && in_order
+        && once(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+        && once(cpb_event_kind::CPB_EVENT_READY)
 }
 
 /// A host that keeps one owner key update; a group member is cut off while the tool moves the group

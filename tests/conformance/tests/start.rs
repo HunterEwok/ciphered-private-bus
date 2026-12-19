@@ -15,7 +15,7 @@ use cpb_conformance::states::{DeviceState, reach};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::storage::Operation;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_role};
+use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5354_4152_5431;
@@ -200,12 +200,68 @@ fn wiped_core_answers_wrong_state() -> Result<(), Failure> {
         strength: Strength::Required,
     };
     let observed = format!("init {:?}, wipe {:?}, second wipe {:?}", made.status, wiped.status, again.status);
-    let held = made.is_ok() && wiped.is_ok() && again.status == cpb_sys::cpb_status::CPB_STATUS_WRONG_STATE;
+    let held = made.is_ok() && wiped.is_ok() && again.status == cpb_status::CPB_STATUS_WRONG_STATE;
+    check(&world, claim, &observed, held)
+}
+
+/// A message of one byte given to a wiped core: any bytes do, since the core answers no call.
+const ANY_MESSAGE: &[u8] = &[0];
+/// The address that message comes from.
+const ANY_ADDRESS: &[u8] = b"after the wipe";
+/// The number of a store request the wiped core never gave.
+const ANY_STORE_ID: u32 = 1;
+/// That store request confirmed as written.
+const WRITTEN: bool = true;
+/// The code of the platform of a write that succeeded: none.
+const NO_PLATFORM_CODE: i32 = 0;
+
+/// Calls on a wiped core other than the wipe that came before them: a new session, the time, a
+/// message, the state snapshot, a store confirmation and a second wipe, each with its status, none
+/// of them followed by polling.
+fn calls_after_the_wipe(world: &mut World, device: usize) -> Result<Vec<(&'static str, cpb_status)>, Failure> {
+    let now = world.now;
+    let core = world.devices.get_mut(device).ok_or("no such device")?;
+    let size = u32::try_from(size_of::<cpb_core_state>()).unwrap_or(u32::MAX);
+    let calls = [
+        core.start_session(now)?,
+        core.handle_timeout(now)?,
+        core.receive(now, ANY_ADDRESS, ANY_MESSAGE, ANY_MESSAGE.len())?,
+        core.get_state_sized(size)?,
+        core.confirm_store(ANY_STORE_ID, WRITTEN, NO_PLATFORM_CODE)?,
+    ];
+    let (again, _) = world.wipe_device(device)?;
+    Ok(calls.iter().chain([&again]).map(|call| (call.function, call.status)).collect())
+}
+
+/// After `cpb_core_wipe`, every later call on the core returns `CPB_STATUS_WRONG_STATE` (api.md
+/// 3.4): not only a second wipe, but a new session, the time, a message, the state snapshot and a
+/// store confirmation.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_wiped_core_answers_every_call_with_wrong_state() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/start.rs::a_wiped_core_answers_every_call_with_wrong_state";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
+    let device = group.members.first().ok_or("the group has no member")?.device;
+    let (wiped, _) = world.wipe_device(device)?;
+    let later = calls_after_the_wipe(&mut world, device)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 3.4",
+        expected: "a group member gives CPB_STATUS_OK to cpb_core_wipe, and CPB_STATUS_WRONG_STATE to every later \
+                   call: cpb_core_start_session, cpb_core_handle_timeout, cpb_core_receive, cpb_core_get_state, \
+                   cpb_core_confirm_store and cpb_core_wipe",
+        strength: Strength::Required,
+    };
+    let observed = format!("wipe {:?}; later calls {later:?}", wiped.status);
+    let held = wiped.is_ok() && later.iter().all(|(_, status)| *status == cpb_status::CPB_STATUS_WRONG_STATE);
     check(&world, claim, &observed, held)
 }
 
 /// A device that takes no further step can still be wiped (api.md 3.3, 3.4, 4.3): `cpb_core_wipe`
-/// returns `CPB_STATUS_OK`, and every later call returns `CPB_STATUS_WRONG_STATE`, as for any core.
+/// returns `CPB_STATUS_OK`, and every later call returns `CPB_STATUS_WRONG_STATE`, as for any core:
+/// a second wipe and the other calls of `calls_after_the_wipe`.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_stopped_device_is_wiped() -> Result<(), Failure> {
@@ -214,18 +270,19 @@ fn a_stopped_device_is_wiped() -> Result<(), Failure> {
     let subject = reach(&mut world, TEST, DeviceState::Stopped, life_cycle_suite())?;
     let role = cpb_conformance::group::state_of(&mut world, subject.device)?.role;
     let (wiped, _) = world.wipe_device(subject.device)?;
-    let (again, _) = world.wipe_device(subject.device)?;
+    let later = calls_after_the_wipe(&mut world, subject.device)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 3.3, 3.4, 4.3",
-        expected: "a stopped device gives CPB_STATUS_OK to cpb_core_wipe, and CPB_STATUS_WRONG_STATE to a later \
-                   cpb_core_wipe",
+        expected: "a stopped device gives CPB_STATUS_OK to cpb_core_wipe, and CPB_STATUS_WRONG_STATE to every later \
+                   call: cpb_core_start_session, cpb_core_handle_timeout, cpb_core_receive, cpb_core_get_state, \
+                   cpb_core_confirm_store and cpb_core_wipe",
         strength: Strength::Required,
     };
-    let observed = format!("role {role:?}; wipe {:?}, second wipe {:?}", wiped.status, again.status);
+    let observed = format!("role {role:?}; wipe {:?}; later calls {later:?}", wiped.status);
     let held = role == cpb_role::CPB_ROLE_STOPPED
         && wiped.is_ok()
-        && again.status == cpb_sys::cpb_status::CPB_STATUS_WRONG_STATE;
+        && later.iter().all(|(_, status)| *status == cpb_status::CPB_STATUS_WRONG_STATE);
     check(&world, claim, &observed, held)
 }

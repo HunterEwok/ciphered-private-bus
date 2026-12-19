@@ -236,7 +236,8 @@ fn discarded_at(
 }
 
 /// A group member holds the host's session; given an announcement of an earlier session of the
-/// host again, it does not take it, and sends the host the announcement it holds, as it is.
+/// host again, it does not take it, and sends the host the announcement it holds, as it is, and
+/// nothing else; it reports no event and its snapshot and records stay as they were.
 ///
 /// Requirement: F-017
 /// Requirement: R-033
@@ -267,7 +268,8 @@ fn an_older_announcement_is_answered_with_the_newer_one() -> Result<(), Failure>
         let _ = world.inject(participant, &older.from_address, older.bytes.clone())?;
         let after = snapshot(&mut world, member.device)?;
         let answers: Vec<Envelope> = world.sent_since(participant, mark).into_iter().cloned().collect();
-        let sent_newer = answers.iter().any(|envelope| envelope.bytes == newer.bytes);
+        let only_the_newer = matches!(answers.as_slice(), [answer] if answer.bytes == newer.bytes);
+        let no_event = world.events_since(participant, mark).is_empty();
         check(
             &world,
             required(
@@ -275,15 +277,17 @@ fn an_older_announcement_is_answered_with_the_newer_one() -> Result<(), Failure>
                 &["F-017", "R-033"],
                 "format 7.3, 7.5",
                 "a group member given an announcement of the host with a lower boot_count than the one it holds does \
-                 not take it and sends the announcement it holds, byte for byte, to the host",
+                 not take it: it sends exactly one message, the announcement it holds, byte for byte, reports no \
+                 event, and its snapshot and records stay as they were",
             ),
             &format!(
-                "sent {} messages, the held announcement among them: {sent_newer}; events: {}; state unchanged: {}",
+                "sent {} messages, exactly the held announcement: {only_the_newer}; events: {}; snapshot and records \
+                 unchanged: {}",
                 answers.len(),
                 event_kinds(&world, participant, mark),
-                before.state == after.state
+                before == after
             ),
-            older.bytes != newer.bytes && sent_newer && before.state == after.state,
+            older.bytes != newer.bytes && only_the_newer && no_event && before == after,
         )?;
     }
     Ok(())

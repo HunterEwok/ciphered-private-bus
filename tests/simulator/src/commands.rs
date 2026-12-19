@@ -7,7 +7,7 @@
 use cpb_sys::{cpb_bytes, cpb_core, cpb_draft_kind, cpb_group_binding, cpb_key_reference, cpb_status, cpb_tool};
 
 use crate::device::Call;
-use crate::interface::{copy_bytes, key_reference};
+use crate::interface::{Violation, copy_bytes, key_reference};
 use crate::network::Participant;
 use crate::world::World;
 
@@ -19,6 +19,8 @@ pub const CODE_CAPACITY: usize = 4096;
 pub const PUBLIC_KEY_CAPACITY: usize = 4096;
 /// The room given for the digits of a short bootstrapping code, with its terminating NUL.
 pub const DIGITS_CAPACITY: usize = 64;
+/// The byte that ends a C string; the digits of a short code come without it.
+const NUL: u8 = 0;
 
 /// The cipher suite and the Group a tool gives for the first host, copied out of the tool.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -441,7 +443,17 @@ impl World {
             unsafe { cpb_sys::cpb_core_issue_short_code(core, pbkdf_iterations, pointer, capacity, &raw mut length) }
         })?;
         buffer.truncate(if call.is_ok() { length.min(capacity) } else { 0 });
-        let digits = buffer.iter().take_while(|byte| **byte != 0).map(|byte| char::from(*byte)).collect();
+        if buffer.contains(&NUL) {
+            let violation = Violation {
+                function: "cpb_core_issue_short_code",
+                detail: format!("the {length} digits it gives hold a NUL, where cpb.h gives them without one"),
+            };
+            let device = self.devices.get_mut(position).ok_or("no such device")?;
+            let message = format!("{}: {violation}", device.name);
+            device.violations.push(violation);
+            return Err(message);
+        }
+        let digits = buffer.iter().map(|byte| char::from(*byte)).collect();
         Ok((call, digits))
     }
 

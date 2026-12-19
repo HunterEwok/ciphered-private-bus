@@ -13,7 +13,8 @@
 //! `cpb_core_receive` returns `CPB_STATUS_DISCARDED` or takes it, and a discarded one changes
 //! nothing: no write, event or signature request, the same state snapshot, and no message but at
 //! most one of the three answers the format gives to a message the device does not take (a session
-//! announcement, `KeyNotInGroup`, a state request to the host). A changed
+//! announcement; `KeyNotInGroup` from the host, to an announcement of a key outside the group, naming
+//! that key; a state request to the host). A changed
 //! record is checked only by what api.md 5.2 names (`CPB_STATUS_INVALID_RECORD`,
 //! `CPB_STATUS_RECORD_TOO_NEW`, `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`): the text gives no other
 //! outcome for a record the core did not write. A message with a tail of a later minor version is
@@ -28,7 +29,7 @@
 
 use cpb_conformance::fuzz::{self, Watchdog, mutate, too_long};
 use cpb_conformance::group::{hosted_group, new_device};
-use cpb_conformance::observe::supported_suites;
+use cpb_conformance::observe::{suite_lengths, supported_suites};
 use cpb_conformance::states::{DeviceState, Subject, message_kind, reach, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::{Destination, Transmit};
@@ -76,22 +77,73 @@ fn ran(world: &World, test: &str, section: &str, inputs: u64, watchdog: &Watchdo
     Ok(())
 }
 
+/// The bytes of a message header (format 3.6, 5): major and minor version, kind and length.
+const MESSAGE_HEADER_LENGTH: usize = 7;
+/// The bytes of the epoch between the header and `device` of a session announcement (format 7.1,
+/// 7.2).
+const EPOCH_LENGTH: usize = 2;
+
+/// The key reference `device` of a session announcement, addressed or not (format 7.1, 7.2); none for
+/// a message of another kind or one too short to hold it.
+fn announced_device(bytes: &[u8], hash: usize) -> Option<&[u8]> {
+    match message_kind(bytes) {
+        Some(
+            cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT
+            | cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT,
+        ) => {
+            let start = MESSAGE_HEADER_LENGTH.saturating_add(EPOCH_LENGTH);
+            bytes.get(start..start.saturating_add(hash))
+        }
+        _ => None,
+    }
+}
+
+/// The key reference a `KeyNotInGroup` names in `device` (format 7.6).
+fn key_not_in_group_names(bytes: &[u8], hash: usize) -> Option<&[u8]> {
+    bytes.get(MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH.saturating_add(hash))
+}
+
+/// What a device was given, to judge what it sent with a discard.
+struct Given<'a> {
+    /// The bytes of the message.
+    input: &'a [u8],
+    /// The position of the device.
+    device: usize,
+    /// The device's state and group.
+    subject: &'a Subject,
+    /// The hash length `Nh` of the group's cipher suite.
+    hash: usize,
+}
+
 /// Whether what a device sent with a discard is a lawful answer (format 3.5, 7.3,
 /// 7.6, 9.6): nothing, or one message that is a session announcement, addressed or not, without a
-/// line (7.3), `KeyNotInGroup` (7.6), or a packet of a group member to its host, which is the state
-/// request of 9.6.
-fn lawful_answer(transmits: &[Transmit], host: &[u8], device: usize, subject: &Subject) -> bool {
-    let to_host = |destination: &Destination| matches!(destination, Destination::Device { key_reference, .. } if key_reference.as_slice() == host);
+/// line (7.3); a `KeyNotInGroup` (7.6) only from the host, only to a session announcement whose
+/// `device` is no line of the group, and naming that `device`; or a packet of a group member to its
+/// host, which is the state request of 9.6.
+fn lawful_answer(transmits: &[Transmit], given: &Given<'_>) -> bool {
+    let group = &given.subject.group;
+    let to_host = |destination: &Destination| matches!(destination, Destination::Device { key_reference, .. } if *key_reference == group.host.reference);
+    let in_group = |reference: &[u8]| {
+        std::iter::once(&group.host)
+            .chain(&group.members)
+            .chain(&group.captured)
+            .any(|member| member.reference.as_slice() == reference)
+    };
     match transmits {
         [] => true,
         [answer] => match message_kind(&answer.bytes) {
             Some(
                 cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT
-                | cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT
-                | cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP,
+                | cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT,
             ) => true,
+            Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) => {
+                given.device == group.host.device
+                    && announced_device(given.input, given.hash).is_some_and(|announced| {
+                        !in_group(announced) && key_not_in_group_names(&answer.bytes, given.hash) == Some(announced)
+                    })
+            }
             Some(cpb_message_kind::CPB_MESSAGE_PACKET) => {
-                device != subject.group.host.device && to_host(&answer.destination)
+                given.device != group.host.device && to_host(&answer.destination)
             }
             _ => false,
         },
@@ -111,6 +163,9 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_messages_to_a_device_in_each_state";
     const SECTION: &str = "api.md 4.1; format 3.5";
     let suite = run_suite(TEST)?;
+    let hash = suite_lengths(suite)
+        .and_then(|lengths| usize::try_from(lengths.hash).ok())
+        .ok_or("the library gives no lengths of the run's cipher suite")?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
     for (number, state) in (0_u64..).zip(DeviceState::ALL) {
@@ -153,7 +208,8 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
             let status = delivery.call.status;
             if status == cpb_status::CPB_STATUS_DISCARDED {
                 let after = snapshot(&mut world, device)?;
-                let answer = lawful_answer(&delivery.transmits, &subject.group.host.reference, device, &subject);
+                let given = Given { input: &bytes, device, subject: &subject, hash };
+                let answer = lawful_answer(&delivery.transmits, &given);
                 if delivery.changed || after != before || !answer {
                     let claim = Claim {
                         test: TEST,
@@ -161,8 +217,8 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
                         section: "api.md 4.1; format 3.5, 7.3, 7.6, 9.6",
                         expected: "a discarded message changes nothing: no write, event or signature request, the same \
                                    state snapshot, and no message but at most one of the answers the format gives to a \
-                                   message the device does not take: its session announcement, KeyNotInGroup, or a \
-                                   packet to its host",
+                                   message the device does not take: its session announcement, a KeyNotInGroup of the \
+                                   host naming the key of an announcement outside the group, or a packet to its host",
                         strength: Strength::Required,
                     };
                     let kinds: Vec<_> =

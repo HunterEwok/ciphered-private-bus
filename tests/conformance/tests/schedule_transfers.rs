@@ -128,9 +128,17 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
         &format!("sent {unmarked:?} and {marked:?}; accepted {taken:?}"),
         taken == [u64::from(FIRST_DATA_PACKET), u64::from(LAST_DATA_PACKET)],
     )?;
+    let sender_participant = Participant::Device(sender.device);
+    let refused_mark = world.mark();
     let after_last = send_run_packet(&mut world, &sender, &receiver, second, LONGER_TRANSFER_LENGTH, false)?;
+    let sent_after_last = world.sent_since(sender_participant, refused_mark).len();
     let (third_opened, third) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+    settle_network(&mut world, TEST)?;
+    let beyond_mark = world.mark();
     let beyond = send_run_packet(&mut world, &sender, &receiver, third, LONGER_TRANSFER_LENGTH, true)?;
+    let sent_beyond = world.sent_since(sender_participant, beyond_mark).len();
+    settle_network(&mut world, TEST)?;
+    let (_, refused_taken) = transfers_taken(&world, receiver.device, refused_mark, &sender.reference);
     let limit = cpb_status::CPB_STATUS_TRANSFER_LIMIT;
     check(
         &world,
@@ -139,10 +147,18 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
             &[],
             "models/bus/bus_impossible.pyv.part, run 19; api.md 4.4",
             "the sender refuses a data packet after the one marked last, and one numbered above the declared length: \
-             CPB_STATUS_TRANSFER_LIMIT",
+             CPB_STATUS_TRANSFER_LIMIT, and sends neither: the receiver accepts no data packet",
         ),
-        &format!("after the last {after_last:?}; open {third_opened:?}; beyond the length {beyond:?}"),
-        after_last == limit && third_opened == cpb_status::CPB_STATUS_OK && beyond == limit,
+        &format!(
+            "after the last {after_last:?}, messages sent {sent_after_last}; open {third_opened:?}; beyond the length \
+             {beyond:?}, messages sent {sent_beyond}; data packets the receiver accepted {refused_taken:?}"
+        ),
+        after_last == limit
+            && sent_after_last == 0
+            && third_opened == cpb_status::CPB_STATUS_OK
+            && beyond == limit
+            && sent_beyond == 0
+            && refused_taken.is_empty(),
     )
 }
 

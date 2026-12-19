@@ -926,23 +926,23 @@ mod tests {
 
     /// The seed of the world of the test.
     const SEED: u64 = 0x00ca_9701;
-    /// Nh of the suite of the test: the length of the hash of the next owner key in its Group.
-    const NEXT_OWNER_KEY_HASH_LENGTH: usize = 32;
 
-    /// Two captured devices of one Group announce their sessions through the network of the
-    /// simulator and each takes the other's announcement: the process, the routing of the world and
+    /// Two captured devices of one Group, the Group of an owner's key store of the process with the
+    /// hash length of the suite, announce their sessions through the network of the simulator and
+    /// each takes the other's announcement: the process, the routing of the world and
     /// the history of the steps work without a core.
     #[test]
     fn captured_devices_take_each_others_announcements_through_the_simulator() -> Result<(), Failure> {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
         let suite = crate::life_cycle_suite();
-        let owner = captured.new_owner(&world, "owner", suite)?;
-        let group = json::object([
-            ("owner_key", json::hex(&owner.owner_key)),
-            ("epoch", Value::Number(0)),
-            ("next_owner_key_hash", json::hex(&[0; NEXT_OWNER_KEY_HASH_LENGTH])),
-        ]);
+        let answer = captured.request(&json::object([
+            ("command", Value::Text("new_owner".to_owned())),
+            ("device", Value::Text("owner".to_owned())),
+            ("suite", Value::Number(i128::from(suite.0))),
+            ("seed", json::hex(&SEED.to_be_bytes())),
+        ]))?;
+        let group = answer.result.get("group").cloned().ok_or("the owner has no Group")?;
         let first = captured.add(&mut world, "first", suite)?;
         let second = captured.add(&mut world, "second", suite)?;
         for device in [&first, &second] {

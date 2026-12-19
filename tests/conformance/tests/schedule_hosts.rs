@@ -354,10 +354,12 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
         after.stop_reason,
         event_kinds(&world, Participant::Device(former), mark)
     );
+    let host_lost = reported(&world, Participant::Device(former), mark, cpb_event_kind::CPB_EVENT_HOST_LOST);
     let held = new_host.role == cpb_role::CPB_ROLE_HOST
         && after.role == cpb_role::CPB_ROLE_STOPPED
         && after.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
-        && removed;
+        && removed
+        && host_lost;
     if record(&world, claim, &observed, held)? == Outcome::Failed {
         failed.push(observed);
     }

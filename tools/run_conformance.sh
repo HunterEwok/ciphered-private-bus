@@ -63,5 +63,5 @@ status=0
     >"$work/test-output.txt" 2>&1 || status=$?
 python3 "$root/tools/write_results.py" --commit "$commit" --output "$results_file" \
     --build-info "$library/build-info.txt" --results-log "$work/results.jsonl" --test-output "$work/test-output.txt" \
-    --exit-status "$status"
+    --exit-status "$status" --test-filter "${CPB_CONFORMANCE_FILTER:-}"
 exit "$status"

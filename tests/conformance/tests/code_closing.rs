@@ -2,7 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Bootstrapping codes closed before their time (api.md 7.2, 7.3, A.1, A.2): the host revokes a
-//! code it issued and reports which code closed and why; a new device closes the window of its
+//! code it issued and reports which code closed and why, and the code then bootstraps no device; a new
+//! device closes the window of its
 //! short code and reports why, its counts of failed attempts as they were.
 
 #![deny(
@@ -13,14 +14,16 @@
 )]
 
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
-use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, step_ok};
+use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, reported, settle_network, step, step_ok};
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::run_suite;
+use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
-    CPB_MIN_PBKDF_ITERATIONS, cpb_code_close_reason, cpb_event_kind, cpb_short_code_close_reason, cpb_status,
+    CPB_MIN_PBKDF_ITERATIONS, cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_short_code_close_reason,
+    cpb_status, cpb_tool_event_kind,
 };
 
 /// The seed of every run in this file.
@@ -65,6 +68,140 @@ fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
         &format!("code_id {}; revoke {:?}; closed (code_id, reason) {closed:?}", code.code_id, revoked.status),
         revoked.is_ok() && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)],
     )
+}
+
+/// The most messages delivered one by one before the new device sends its bootstrap device
+/// announcement: its new device announcement and the host's answer, with room to spare.
+const STEPS_TO_THE_DEVICE_ANNOUNCEMENT: usize = 8;
+
+/// How a bootstrapping with a code the host revokes stands when the host revokes it.
+#[derive(Clone, Copy, Debug)]
+enum RevokedWhen {
+    /// No new device has used the code yet.
+    BeforeUse,
+    /// The host answered the new device announcement and waits for the bootstrap device
+    /// announcement, which the network holds.
+    MidBootstrapping,
+}
+
+/// The host revokes a bootstrapping code before any new device uses it, or while a bootstrapping
+/// begun with it waits for its last message: the code bootstraps no device. The host reports no
+/// admission request held, closes the code once with `CPB_CODE_REVOKED` and not as used, and the tool
+/// is given no admission request; a new device that begins after the revocation does not report
+/// `CPB_EVENT_BOOTSTRAPPED` (api.md 7.2: a bootstrapping begun with a revoked code and not yet ended
+/// ends as failed).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/code_closing.rs::a_revoked_code_bootstraps_no_device";
+    let mut failed = Vec::new();
+    for when in [RevokedWhen::BeforeUse, RevokedWhen::MidBootstrapping] {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, run_suite(TEST)?)?;
+        let host = group.host.device;
+        let (issued, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2", issued)?;
+        let device = new_device(&mut world, TEST, "new device", group.suite)?;
+        let mark = world.mark();
+        let revoked = match when {
+            RevokedWhen::BeforeUse => {
+                let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
+                let begun = world.start_bootstrapping(device, &code.code, PROPOSED_NAME)?;
+                step_ok(&world, TEST, "api.md 7.2", begun)?;
+                revoked
+            }
+            RevokedWhen::MidBootstrapping => {
+                let begun = world.start_bootstrapping(device, &code.code, PROPOSED_NAME)?;
+                step_ok(&world, TEST, "api.md 7.2", begun)?;
+                let held = hold_the_device_announcement(&mut world, TEST)?;
+                let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
+                for envelope in held {
+                    world.inject(Participant::Device(host), &envelope.from_address, envelope.bytes)?;
+                }
+                revoked
+            }
+        };
+        settle_network(&mut world, TEST)?;
+        let closed: Vec<(u32, u32)> = world
+            .events_since(Participant::Device(host), mark)
+            .iter()
+            .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED)
+            .filter_map(|event| match &event.detail {
+                EventDetail::Bootstrapping { code_id, close_reason: reason, .. } => Some((*code_id, *reason)),
+                _ => None,
+            })
+            .collect();
+        let held_request =
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let tool_requests = world
+            .tool_events_since(Participant::Tool(group.tool), mark)
+            .iter()
+            .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
+            .count();
+        let bootstrapped = reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+        let device_failed = match when {
+            RevokedWhen::BeforeUse => !bootstrapped,
+            RevokedWhen::MidBootstrapping => true,
+        };
+        let held = revoked.is_ok()
+            && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)]
+            && !held_request
+            && tool_requests == 0
+            && device_failed;
+        let observed = format!(
+            "revoked {when:?}: revoke {:?}; closed (code_id, reason) {closed:?} for code_id {}; admission request \
+             held {held_request}; admission requests given to the tool {tool_requests}; the new device reported \
+             CPB_EVENT_BOOTSTRAPPED {bootstrapped}",
+            revoked.status, code.code_id
+        );
+        record(
+            &world,
+            required(
+                TEST,
+                &[],
+                "api.md 7.2, A.1, A.2; format 8.1",
+                "a code the host revoked bootstraps no device: the host closes it once with CPB_CODE_REVOKED, holds \
+                 no admission request and gives the tool none, and a new device that begins after the revocation \
+                 does not report CPB_EVENT_BOOTSTRAPPED",
+            ),
+            &observed,
+            held,
+        )?;
+        if !held {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Delivers messages one by one until the new device sends its bootstrap device announcement, and
+/// takes the messages then in flight off the network, undelivered.
+///
+/// # Errors
+///
+/// The new device sent no bootstrap device announcement.
+fn hold_the_device_announcement(world: &mut World, test: &str) -> Result<Vec<Envelope>, Failure> {
+    let sent = |world: &World| {
+        world.network.in_flight().any(|envelope| {
+            message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT)
+        })
+    };
+    for _ in 0..STEPS_TO_THE_DEVICE_ANNOUNCEMENT {
+        if sent(world) {
+            break;
+        }
+        world.step()?;
+    }
+    let held = sent(world);
+    step(
+        world,
+        test,
+        "format 8.2, 8.3, 8.4",
+        "the new device answers the host's bootstrap host announcement with its bootstrap device announcement",
+        &format!("bootstrap device announcement in flight {held}"),
+        held,
+    )?;
+    Ok(world.take_in_flight())
 }
 
 /// A new device closes the window of its short code: `cpb_core_close_short_code_window` returns

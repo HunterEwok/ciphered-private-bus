@@ -385,6 +385,15 @@ impl Tool {
             if store.operation == cpb_store_operation::CPB_STORE_DELETE {
                 return Ok(Some(StoreRequest { store_id: store.store_id, name, operation: Operation::Delete }));
             }
+            if store.operation != cpb_store_operation::CPB_STORE_WRITE {
+                return Err(self.record(Violation {
+                    function: FUNCTION,
+                    detail: format!(
+                        "a store request with operation {}, neither CPB_STORE_WRITE nor CPB_STORE_DELETE",
+                        store.operation.0
+                    ),
+                }));
+            }
             // SAFETY: lent by the call that just returned.
             let part = unsafe { copy_bytes(FUNCTION, &store.part) }.map_err(|violation| self.record(violation))?;
             let lent = Part {

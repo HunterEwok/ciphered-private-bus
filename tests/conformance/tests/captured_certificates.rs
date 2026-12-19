@@ -61,6 +61,12 @@ const SET: bool = true;
 /// The flag of a device event: the device is no longer suspended, or its key no longer revoked.
 const CLEARED: bool = false;
 
+/// The messages a device sends in answer to a certificate naming a later group state or epoch: its
+/// state request to the host.
+const ONE_STATE_REQUEST: usize = 1;
+/// The messages a device sends in answer to a message it discards for any other reason.
+const NOTHING_SENT: usize = 0;
+
 /// What a device did with one message the test gave it.
 struct Given {
     /// The status of `cpb_core_receive`.
@@ -78,11 +84,16 @@ struct Given {
 }
 
 impl Given {
-    /// Whether the device discarded the message naming `check`: and sent a state request to the
-    /// host if `asks_for_state`, else nothing, with its snapshot and records as before.
+    /// Whether the device discarded the message naming `check`, with no event and its snapshot and
+    /// records as before, and sent exactly one message if `asks_for_state` (the state request to the
+    /// host, which the caller sees the host take), else nothing.
     fn discarded_naming(&self, check: cpb_check, asks_for_state: bool) -> bool {
-        let quiet = if asks_for_state { self.sent > 0 } else { self.sent == 0 && self.unchanged };
-        self.status == cpb_status::CPB_STATUS_DISCARDED && self.checks.contains(&check) && self.no_event && quiet
+        let answers = if asks_for_state { ONE_STATE_REQUEST } else { NOTHING_SENT };
+        self.status == cpb_status::CPB_STATUS_DISCARDED
+            && self.checks.contains(&check)
+            && self.no_event
+            && self.sent == answers
+            && self.unchanged
     }
 
     /// The observation, for a result line.
@@ -265,7 +276,8 @@ fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failur
                 fault.what,
                 fault.check,
                 if fault.asks_for_state {
-                    "it sends its host a state request"
+                    "it sends exactly one message, a state request its host takes, and its snapshot and records \
+                     stay as they were"
                 } else {
                     "it sends nothing, its snapshot and records stay as they were"
                 }

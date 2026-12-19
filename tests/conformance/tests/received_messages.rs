@@ -106,24 +106,27 @@ fn checks_its_own_header(vector: &Vector, name: &str) -> bool {
     }
 }
 
-/// The cipher suite a vector whose identifier ends with `cipher-suite-0x<hex>` puts in the message,
-/// when the library does not implement it: not assigned by the format or not built.
-fn names_a_suite_the_library_lacks(vector: &Vector) -> bool {
+/// Whether a vector whose identifier ends with `cipher-suite-0x<hex>` puts in the message a cipher
+/// suite the receiver's group does not use: one the library does not implement (not assigned by the
+/// format, or not built), or one it implements that is not the group's.
+fn names_a_suite_the_group_does_not_use(vector: &Vector, group_suite: cpb_cipher_suite) -> bool {
     vector
         .id
         .rsplit_once(SUITE_IN_IDENTIFIER)
         .and_then(|(_, hex)| u32::from_str_radix(hex, HEXADECIMAL).ok())
-        .is_some_and(|value| !supports(cpb_cipher_suite(value)).0)
+        .is_some_and(|value| value != group_suite.0)
 }
 
 /// How strongly the check a vector names is held to. A group member and a host name every check of
 /// reading a message, those of a message inside it too, and `CPB_CHECK_CIPHER_SUITE` for a cipher
-/// suite the library does not implement, before any check of their state; when the header's length
-/// fails as well, neither of the two names is asserted (format 3.5, 4.11). A new device names the
-/// checks of the header of the message itself; whatever it would read from the body it may discard
-/// by its state instead, since in general it cannot read the body without the field lengths of a
-/// group's cipher suite, so those names are not asserted (format 3.5, 3.6; api.md A.6).
-fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Strength> {
+/// suite their group does not use: before any check of their state for a suite the library does not
+/// implement, and as a check of their state for one it implements (format 3.5, 4.11; api.md A.6 "or
+/// the group does not use"); when the header's length fails as well, neither of the two names is
+/// asserted. A new device names the checks of the header of the message itself; whatever it would
+/// read from the body it may discard by its state instead, since in general it cannot read the body
+/// without the field lengths of a group's cipher suite, so those names are not asserted (format 3.5,
+/// 3.6; api.md A.6).
+fn name_strength(receiver: Receiver, vector: &Vector, name: &str, group_suite: cpb_cipher_suite) -> Option<Strength> {
     if receiver == Receiver::NewDevice && !checks_its_own_header(vector, name) {
         return None;
     }
@@ -132,7 +135,9 @@ fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Stre
             Some(Strength::Required)
         }
         "CPB_CHECK_CIPHER_SUITE" if !length_matches(vector) => None,
-        "CPB_CHECK_CIPHER_SUITE" if names_a_suite_the_library_lacks(vector) => Some(Strength::Required),
+        "CPB_CHECK_CIPHER_SUITE" if names_a_suite_the_group_does_not_use(vector, group_suite) => {
+            Some(Strength::Required)
+        }
         _ => Some(Strength::Unsettled),
     }
 }
@@ -170,10 +175,11 @@ fn check_names(checks: &[cpb_check]) -> String {
 fn check_vector(
     world: &World,
     test: &str,
-    receiver: Receiver,
+    receiver: (Receiver, cpb_cipher_suite),
     vector: &Vector,
     seen: &Reaction,
 ) -> Result<Vec<String>, Failure> {
+    let (receiver, group_suite) = receiver;
     let mut failed = Vec::new();
     let requirements: Vec<&str> = ["F-001"].into_iter().chain(vector.requirements.iter().map(String::as_str)).collect();
     let section = format!("format {}; api.md 4.1", vector.section);
@@ -199,7 +205,7 @@ fn check_vector(
     }
 
     if let VectorOutcome::Discard { check: Some(name) } = &vector.outcome
-        && let Some(strength) = name_strength(receiver, vector, name)
+        && let Some(strength) = name_strength(receiver, vector, name, group_suite)
     {
         let expected = if strength == Strength::Unsettled {
             format!("{}: the log record of the discard names {name} ({ORDER_QUESTION})", vector.id)
@@ -251,7 +257,7 @@ fn run_suite(test: &str, receiver: Receiver, suite: cpb_cipher_suite, failed: &m
         let before = world.history.len();
         let call = world.inject(participant, ATTACKER_ADDRESS, vector.bytes.clone())?;
         let seen = reaction(world.history.get(before..).unwrap_or_default(), participant, call.status);
-        failed.extend(check_vector(&world, test, receiver, &vector, &seen)?);
+        failed.extend(check_vector(&world, test, (receiver, suite), &vector, &seen)?);
     }
     Ok(())
 }

@@ -52,6 +52,7 @@ TEST_LINE = re.compile(r"^test (?P<name>\S+) \.\.\. (?P<status>ok|FAILED|ignored
 RUNNING_LINE = re.compile(r"^\s+Running (?P<target>\S+)")
 # The line with which a test program that ran to its end reports its tests.
 PROGRAM_RESULT_LINE = re.compile(r"^test result: ")
+FILTERED_OUT = re.compile(r"(?P<count>\d+) filtered out")
 FAILURE_HEADER = re.compile(r"^---- (?P<name>\S+) stdout ----$")
 FAILURE_END = re.compile(r"^(failures:|successes:)$")
 # Lines of what a failed test printed that could show its source: the place of a panic, a file
@@ -73,6 +74,8 @@ class TestRun:
     # Test programs that started, and those that reported their tests at their end.
     programs: list[str] = field(default_factory=list)
     ended: set[str] = field(default_factory=set)
+    # Tests the name filter of the run left out, summed over the test programs.
+    filtered_out: int = 0
 
 
 def parse_test_output(text: str) -> TestRun:
@@ -89,6 +92,9 @@ def parse_test_output(text: str) -> TestRun:
             continue
         if PROGRAM_RESULT_LINE.match(line):
             run.ended.add(program)
+            left_out = FILTERED_OUT.search(line)
+            if left_out:
+                run.filtered_out += int(left_out.group("count"))
             continue
         header = FAILURE_HEADER.match(line)
         if header:
@@ -286,7 +292,8 @@ def write(arguments: argparse.Namespace) -> str:
         row for row in check_rows(results, OUTCOME_FAILED) if short_test_name(str(row[0])) not in groups.not_built
     ]
     unended = [program for program in run.programs if program not in run.ended]
-    lines += ["## Summary", "", *summary(groups, results)[:-1], *run_status(arguments.exit_status, unended)]
+    lines += ["## Summary", "", *summary(groups, results)[:-1], *run_filter(arguments.test_filter, run)]
+    lines += run_status(arguments.exit_status, unended)
     lines += ["## Failures", "", *table(check_header, failures)]
     lines += ["## Test Programs That Ended without Reporting Their Tests", ""]
     lines += table(["Test program"], [[program] for program in unended])
@@ -304,6 +311,17 @@ def write(arguments: argparse.Namespace) -> str:
     lines += ["## Not Checked through the Interface", ""]
     lines += table(["Requirement", "Place", "Why"], outside_rows())
     return "\n".join(lines).rstrip() + "\n"
+
+
+def run_filter(test_filter: str | None, run: TestRun) -> list[str]:
+    """The name filter of the run and how many tests it left out: a run of part of the suite says
+    so, so that it cannot read as a run of all of it. Tests left out without a filter are the long
+    tests a run leaves out unless asked."""
+    if test_filter:
+        return [f"- Only tests whose names contain `{test_filter}` ran; tests not run: {run.filtered_out}."]
+    if run.filtered_out:
+        return [f"- Tests not run (the long tests, left out unless asked): {run.filtered_out}."]
+    return []
 
 
 def run_status(exit_status: int | None, unended: list[str]) -> list[str]:
@@ -327,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--results-log", type=Path)
     parser.add_argument("--test-output", type=Path)
     parser.add_argument("--exit-status", type=int)
+    parser.add_argument("--test-filter")
     arguments = parser.parse_args(argv)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(write(arguments), encoding="utf-8")

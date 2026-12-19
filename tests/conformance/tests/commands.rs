@@ -554,7 +554,9 @@ fn devices_take_the_codes_of_bootstrapping() -> Result<(), Failure> {
 }
 
 /// A host without a group state certificate keeps the codes it issues, accepts and is typed, as the
-/// host does.
+/// host does, sending nothing; each code then bootstraps a new device (format C.3, B.2 `bootstrap`):
+/// the code it issues is not empty and a new device bootstraps with it, a new device's own code it
+/// accepted bootstraps that device, and so does a short code typed on it.
 ///
 /// Requirement: T-108
 #[test]
@@ -566,26 +568,57 @@ fn host_without_certificate_takes_codes() -> Result<(), Failure> {
     let mut failed = Vec::new();
     for suite in suites {
         let mut world = World::new(SEED);
-        let codes = donor(&mut world, TEST, suite)?;
         let subject = reach(&mut world, TEST, HostWithoutCertificate, suite)?;
-        let given = arguments(&mut world, &subject, &codes)?;
+        let host = subject.device;
         let short_code = short_code_digits(suite) > 0;
         for command in [Command::IssueBootstrappingCode, Command::AcceptBootstrappingCode, Command::EnterShortCode]
             .into_iter()
             .filter(|command| short_code || !command.needs_short_code())
         {
+            let device = new_device(&mut world, TEST, &format!("new device for {}", command.function()), suite)?;
             let mark = world.mark();
-            let call = invoke(&mut world, subject.device, command, &given)?;
-            let sent = sent_kinds(&world, subject.device, mark);
-            let held = call.is_ok() && sent.is_empty();
+            let (call, code, start_with) = match command {
+                Command::IssueBootstrappingCode => {
+                    let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+                    (call, issued.code.clone(), Some(issued.code))
+                }
+                Command::AcceptBootstrappingCode => {
+                    let (issued, own_code) = world.issue_device_bootstrapping_code(device)?;
+                    step_ok(&world, TEST, "api.md 7.2, format 8.1", issued)?;
+                    let (call, _) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &own_code)?;
+                    (call, own_code.clone(), Some(own_code))
+                }
+                _ => {
+                    let (issued, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+                    step_ok(&world, TEST, "api.md 7.3, format 8.6", issued)?;
+                    let (call, _) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
+                    (call, digits.into_bytes(), None)
+                }
+            };
+            let sent = sent_kinds(&world, host, mark);
+            let started = match &start_with {
+                Some(code) => world.start_bootstrapping(device, code, PROPOSED_NAME)?,
+                None => world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?,
+            };
+            settle_network(&mut world, TEST)?;
+            let bootstrapped =
+                reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+            let held = call.is_ok() && sent.is_empty() && !code.is_empty() && started.is_ok() && bootstrapped;
             let expected = format!(
-                "a host without a group state certificate takes {}: CPB_STATUS_OK, nothing sent",
+                "a host without a group state certificate takes {}: CPB_STATUS_OK, nothing sent, a code that is not \
+                 empty, and a new device bootstraps with that code: CPB_EVENT_BOOTSTRAPPED",
                 command.function()
             );
-            let observed = format!("{:?}; sent {sent:?}", call.status);
+            let observed = format!(
+                "{:?}; sent {sent:?}; code of {} bytes; the new device began with {:?}; its events: {}",
+                call.status,
+                code.len(),
+                started.status,
+                event_kinds(&world, Participant::Device(device), mark)
+            );
             record(
                 &world,
-                required(TEST, &["T-108"], "format C.3, 8.1, 8.6; api.md 7.2, 7.3", &expected),
+                required(TEST, &["T-108"], "format C.3, B.2, 8.1, 8.6; api.md 7.2, 7.3", &expected),
                 &observed,
                 held,
             )?;

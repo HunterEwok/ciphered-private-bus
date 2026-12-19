@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_status};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_status};
 
 use crate::catalog::remove_member;
 use crate::group::{
@@ -272,6 +272,34 @@ pub fn discards(
     from_address: &[u8],
     bytes: Vec<u8>,
 ) -> Result<bool, Failure> {
+    discards_and_names(world, claim, device, from_address, bytes, None)
+}
+
+/// As `discards`, and the device's log names `check` among the checks the message failed (api.md
+/// A.6).
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn discards_naming(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    from_address: &[u8],
+    bytes: Vec<u8>,
+    check: cpb_check,
+) -> Result<bool, Failure> {
+    discards_and_names(world, claim, device, from_address, bytes, Some(check))
+}
+
+fn discards_and_names(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    from_address: &[u8],
+    bytes: Vec<u8>,
+    check: Option<cpb_check>,
+) -> Result<bool, Failure> {
     let before = snapshot(world, device)?;
     let mark = world.mark();
     let participant = Participant::Device(device);
@@ -280,11 +308,13 @@ pub fn discards(
     let sent = world.sent_since(participant, mark).len();
     let events = event_kinds(world, participant, mark);
     let signatures = world.signature_requests_since(participant, mark).len();
+    let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+    let named = check.is_none_or(|check| checks.contains(&check));
     let quiet = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty();
-    let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after;
+    let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after && named;
     let observed = format!(
-        "{} returned {:?}; sent {sent}; signature requests {signatures}; events: {events}; snapshot and records \
-         unchanged: {}",
+        "{} returned {:?}; checks {checks:?}; sent {sent}; signature requests {signatures}; events: {events}; \
+         snapshot and records unchanged: {}",
         call.function,
         call.status,
         before == after
@@ -330,8 +360,8 @@ pub fn takes_nothing(
 
 /// Gives a host an owner request it opens but takes nothing from (format 11.4 and the rows
 /// "Host" and "Host after the group closure" of C.3): it sends exactly one message, a
-/// `HostResponse`, reports no new epoch, group state or closure, and its epoch and group state
-/// number stay. Records whether that held.
+/// `HostResponse`, reports no new epoch, group state or closure, and its snapshot and records stay
+/// as they were. Records whether that held.
 ///
 /// # Errors
 ///
@@ -358,16 +388,15 @@ pub fn answers_and_takes_nothing(
     let reported_new_state = world.events_since(participant, mark).iter().any(|event| new_state.contains(&event.kind));
     let (epoch_before, number_before) = (before.state.2, before.state.3);
     let (epoch_after, number_after) = (after.state.2, after.state.3);
-    let held = kinds == [Some(cpb_sys::cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)]
-        && !reported_new_state
-        && epoch_before == epoch_after
-        && number_before == number_after;
+    let held =
+        kinds == [Some(cpb_sys::cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)] && !reported_new_state && before == after;
     let observed = format!(
         "{} returned {:?}; sent {kinds:?}; events: {}; epoch {epoch_before} then {epoch_after}, group state \
-         {number_before} then {number_after}",
+         {number_before} then {number_after}; snapshot and records unchanged: {}",
         call.function,
         call.status,
-        event_kinds(world, participant, mark)
+        event_kinds(world, participant, mark),
+        before == after
     );
     record(world, claim, &observed, held)?;
     Ok(held)

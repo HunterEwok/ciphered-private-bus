@@ -314,9 +314,10 @@ fn packets_under_the_keys_of_an_ended_session_give_nothing() -> Result<(), Failu
 }
 
 /// A device that has forgotten a transfer of a sender takes a transfer under a number not above the
-/// forgotten one once a new group state begins: after the next group state of the same host, and,
-/// as the former host, from the new host after a group state that names it (format 9.5, 9.12;
-/// api.md 6).
+/// forgotten one once a new group state begins: the host after its next group state, and, as the
+/// former host, from the new host after a group state that names it (run 21); a group member that
+/// is not the host after the next group state, through which it stays a member (run 22) (format
+/// 9.5, 9.12; api.md 6).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(), Failure> {
@@ -377,8 +378,48 @@ fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(
         if record(&world, claim, &format!("taken: {from_new_host}"), from_new_host)? == Outcome::Failed {
             failed.push(format!("{suite:?}: the former host did not take the transfer of the new host"));
         }
+        if let Some(observed) = a_member_takes_a_forgotten_number_again(TEST, suite)? {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member other than the host forgets a transfer of a captured member and stays a member
+/// through the next group state, which the tool approves for the same host: there it takes a setup
+/// packet under the forgotten number (run 22). Gives the observation if that did not hold.
+fn a_member_takes_a_forgotten_number_again(
+    test: &str,
+    suite: cpb_sys::cpb_cipher_suite,
+) -> Result<Option<String>, Failure> {
+    let mut world = World::new(SEED);
+    let captured = Captured::attach(&mut world)?;
+    let (group, sender, _, _) = member_pair(&mut world, test, &captured, suite)?;
+    let receiver = group.members.first().cloned().ok_or("the group has no member")?;
+    let before = state_of(&mut world, receiver.device)?;
+    let first = setup_taken(&mut world, &captured, &sender, &receiver)?;
+    let call = world.forget_transfers(receiver.device, &sender.reference, FIRST_TRANSFER)?;
+    step_ok(&world, test, "api.md 6", call)?;
+    next_group_state(&mut world, test, &group)?;
+    let after = state_of(&mut world, receiver.device)?;
+    let again = setup_taken(&mut world, &captured, &sender, &receiver)?;
+    let stayed =
+        after.role == cpb_role::CPB_ROLE_MEMBER && after.ready && after.group_state_number > before.group_state_number;
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "models/bus/bus_traces.pyv.part, run 22; format 9.5, 9.12; api.md 6",
+        expected: "a group member, not the host, that forgot a transfer of another group member and stays a member \
+                   through the next group state takes a setup packet under the same number there: \
+                   CPB_EVENT_TRANSFER_OPENED",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "first: {first}; group state {} then {}, role {:?}, ready {}; in the next group state: {again}",
+        before.group_state_number, after.group_state_number, after.role, after.ready
+    );
+    let held = first && stayed && again;
+    Ok((record(&world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
 }
 
 /// A group member takes an update unavailable packet from the host of the group state it holds in

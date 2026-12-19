@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 use cpb_sys::{
     CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits, cpb_core_state,
-    cpb_diagnostics_mode, cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_signature_request,
-    cpb_status, cpb_store, cpb_store_operation, cpb_transmit, cpb_transport_address,
+    cpb_diagnostics_mode, cpb_event, cpb_event_kind, cpb_key_location, cpb_log_record, cpb_peer_state,
+    cpb_signature_request, cpb_status, cpb_store, cpb_store_operation, cpb_transmit, cpb_transport_address,
 };
 
 use crate::interface::{
@@ -60,6 +60,16 @@ pub struct Description {
     /// The text, without its NUL.
     pub text: String,
 }
+
+/// Events whose kind changes a field of the snapshot (api.md 5.3, A.2): the boot count, the
+/// readiness, the group state number, the epoch, the role.
+const SNAPSHOT_CHANGING_EVENTS: [cpb_event_kind; 5] = [
+    cpb_event_kind::CPB_EVENT_SESSION_STARTED,
+    cpb_event_kind::CPB_EVENT_READY,
+    cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
+    cpb_event_kind::CPB_EVENT_EPOCH_CHANGED,
+    cpb_event_kind::CPB_EVENT_STOPPED,
+];
 
 /// How a core is made.
 #[derive(Clone, Debug)]
@@ -451,7 +461,7 @@ impl Device {
         loop {
             let round = self.poll_round()?;
             for event in &round.events {
-                self.follow_event_version(event.state_version)?;
+                self.follow_event_version(event.kind, event.state_version)?;
             }
             let quiet = round.is_quiet();
             outputs.append(round);
@@ -465,17 +475,27 @@ impl Device {
     }
 
     /// An event carries the `state_version` after it, which grows by one with every event that
-    /// changes the snapshot (api.md 5.3): the next event carries the same version or one more.
-    fn follow_event_version(&mut self, version: u64) -> Result<(), String> {
+    /// changes the snapshot (api.md 5.3): the next event carries the same version or one more, and
+    /// one more for an event whose kind changes a field of the snapshot.
+    fn follow_event_version(&mut self, kind: cpb_event_kind, version: u64) -> Result<(), String> {
         let powered = self.powered.as_mut().ok_or("no power")?;
         let previous = powered.event_version.replace(version);
-        match previous {
-            Some(last) if version != last && version != last.saturating_add(1) => Err(self.record(Violation {
-                function: "cpb_core_poll_event",
-                detail: format!("an event with state_version {version} after one with {last}"),
-            })),
-            _ => Ok(()),
+        let Some(last) = previous else {
+            return Ok(());
+        };
+        let next = last.saturating_add(1);
+        let changes_the_snapshot = SNAPSHOT_CHANGING_EVENTS.contains(&kind);
+        let allowed = if changes_the_snapshot { version == next } else { version == last || version == next };
+        if allowed {
+            return Ok(());
         }
+        Err(self.record(Violation {
+            function: "cpb_core_poll_event",
+            detail: format!(
+                "an event {kind:?} with state_version {version} after one with {last}{}",
+                if changes_the_snapshot { ", though it changes the snapshot" } else { "" }
+            ),
+        }))
     }
 
     /// Once every event is polled, the snapshot includes all of them: its `state_version` is the one
@@ -586,6 +606,15 @@ impl Device {
             let name = RecordName { kind: store.record_kind.0, index: store.record_index };
             if store.operation == cpb_store_operation::CPB_STORE_DELETE {
                 return Ok(Some(StoreRequest { store_id: store.store_id, name, operation: Operation::Delete }));
+            }
+            if store.operation != cpb_store_operation::CPB_STORE_WRITE {
+                return Err(self.record(Violation {
+                    function: FUNCTION,
+                    detail: format!(
+                        "a store request with operation {}, neither CPB_STORE_WRITE nor CPB_STORE_DELETE",
+                        store.operation.0
+                    ),
+                }));
             }
             // SAFETY: lent by the call that just returned.
             let part = unsafe { copy_bytes(FUNCTION, &store.part) }.map_err(|violation| self.record(violation))?;

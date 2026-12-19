@@ -15,6 +15,12 @@ The constant-time behavior of the cryptographic primitives assumes a processor w
 multiplication takes the same time for every operand. Targets where it does not, such as the
 Cortex-M3 (`thumbv7m-none-eabi`), are not supported with any cipher suite.
 
+Each cipher suite is a Cargo feature: `suite-0x0001` to `suite-0x0004` are on by default, and
+`suite-0x0005` (GOST) is switched on by name. In suite 0x0005, Kuznyechik and GOST R 34.11-2012
+come from crates that look bytes up in tables by indices that depend on keys and data; their
+timing is constant only on a processor without a data cache, such as the Cortex-M4, so the suite
+is not supported on processors with a data cache.
+
 ## Tests
 
 `cargo test` runs the unit tests, the vectors of the bus in `testdata/` included, without any

@@ -18,7 +18,13 @@
 //! rather than panicking. No secret is part of an error.
 
 pub mod drbg;
+#[cfg(feature = "suite-0x0005")]
+mod gost256_gost512_kuznyechikmgm;
+#[cfg(feature = "suite-0x0005")]
+mod gost_curve;
 pub mod hpke;
+#[cfg(feature = "suite-0x0005")]
+mod mgm;
 #[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 mod mldsa;
 #[cfg(feature = "suite-0x0002")]
@@ -41,6 +47,8 @@ mod sha256_chacha20poly1305;
 mod sha384_aes256gcm;
 #[cfg(feature = "suite-0x0002")]
 mod slhdsa;
+#[cfg(feature = "suite-0x0005")]
+mod streebog_kuznyechik;
 #[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
 mod xwing;
 
@@ -56,6 +64,8 @@ mod unit_sources_0x0002;
 mod unit_sources_0x0003;
 #[cfg(test)]
 mod unit_sources_0x0004;
+#[cfg(test)]
+mod unit_sources_0x0005;
 #[cfg(test)]
 mod unit_support;
 
@@ -81,8 +91,10 @@ pub enum CryptoError {
     OutputTooLong,
     /// The generator must be seeded again before it gives more (SP 800-90A, Section 9.3.1).
     ReseedRequired,
-    /// The signature algorithm gave no signature: ML-DSA ran through every nonce of its loop
-    /// (FIPS 204, Algorithm 7), which happens with a probability far below any other failure.
+    /// The signature algorithm gave no signature, which happens with a probability far below any
+    /// other failure: ML-DSA ran through every nonce of its loop (FIPS 204, Algorithm 7), or
+    /// GOST R 34.10-2012 drew a `k`, `r` or `s` of zero (RFC 7091, Section 6.1), after which the
+    /// caller may sign again with new randomness.
     Sign,
 }
 
@@ -155,7 +167,6 @@ impl PrivateLengths {
 pub const MAX_SIGNED_PARTS: usize = 8;
 
 /// Copies `bytes` into `out` of the same length, and refuses any other length.
-#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
 fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
     if out.len() != bytes.len() {
         return Err(CryptoError::Length);
@@ -165,7 +176,13 @@ fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
 }
 
 /// Refuses a signed message in more than [`MAX_SIGNED_PARTS`] parts, in every suite alike.
-#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005"
+))]
 const fn check_signed_parts(message: &[&[u8]]) -> Result<(), CryptoError> {
     if message.len() > MAX_SIGNED_PARTS { Err(CryptoError::Length) } else { Ok(()) }
 }
@@ -251,6 +268,21 @@ pub trait SuiteCrypto: Sync {
     /// not match.
     fn aead_open(&self, key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError>;
 
+    /// The key that seals and opens the packet of `sequence_number` under the Nk-byte packet key
+    /// `key` (format 9.2): `key` itself, or `TLSTREE(key, sequence_number)` in suite 0x0005
+    /// (format 4.7).
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Length`] if `key` or `out` is not Nk bytes.
+    fn record_key(&self, key: &[u8], sequence_number: u64, out: &mut [u8]) -> Result<(), CryptoError> {
+        let _ = sequence_number;
+        if key.len() != self.suite().lengths().aead_key {
+            return Err(CryptoError::Length);
+        }
+        write_exact(out, key)
+    }
+
     /// `DeriveKeyPair(ikm)` of the KEM (RFC 9180, Section 7.1.3): a session key pair.
     ///
     /// # Errors
@@ -334,6 +366,8 @@ pub fn suite_crypto(suite: CipherSuite) -> Option<&'static dyn SuiteCrypto> {
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256 => Some(&mldsa65_mldsa87_xwing::SUITE),
         #[cfg(feature = "suite-0x0004")]
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384 => Some(&mldsa87_mlkem1024::SUITE),
+        #[cfg(feature = "suite-0x0005")]
+        CipherSuite::Gost256Gost512KuznyechikMgmStreebog256 => Some(&gost256_gost512_kuznyechikmgm::SUITE),
         _ => None,
     }
 }

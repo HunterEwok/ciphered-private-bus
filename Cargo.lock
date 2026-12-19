@@ -99,6 +99,7 @@ dependencies = [
  "block-buffer",
  "crypto-common",
  "inout",
+ "zeroize",
 ]
 
 [[package]]
@@ -119,9 +120,11 @@ version = "0.0.0"
 dependencies = [
  "aes-gcm",
  "chacha20poly1305",
+ "crypto-bigint",
  "ecdsa",
  "hkdf",
  "hmac",
+ "kuznyechik",
  "ml-dsa",
  "ml-kem",
  "p256",
@@ -131,6 +134,7 @@ dependencies = [
  "sha3",
  "shake",
  "slh-dsa",
+ "streebog",
  "subtle",
  "x25519-dalek",
  "zeroize",
@@ -386,6 +390,16 @@ checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
 dependencies = [
  "crypto-common",
  "rand_core",
+]
+
+[[package]]
+name = "kuznyechik"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "003764d77f5f2e2a57a4d17dc6547e0595f14a3c289283c9eeaf7170d3a4ff83"
+dependencies = [
+ "cfg-if",
+ "cipher",
 ]
 
 [[package]]
@@ -707,6 +721,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 dependencies = [
  "zeroize",
+]
+
+[[package]]
+name = "streebog"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "942b8aca83a17a387b90643abe15430abd0aabc91d6db511e85827e7060746ef"
+dependencies = [
+ "digest",
 ]
 
 [[package]]

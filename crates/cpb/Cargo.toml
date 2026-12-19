@@ -44,6 +44,7 @@ suite-0x0003 = [
     "dep:chacha20poly1305",
 ]
 suite-0x0004 = ["dep:ml-dsa", "dep:ml-kem", "dep:shake", "dep:rand_core", "dep:aes-gcm"]
+suite-0x0005 = ["dep:streebog", "dep:kuznyechik", "dep:crypto-bigint"]
 
 [dependencies]
 # Every version is pinned; one crate and one version for each primitive.
@@ -63,6 +64,9 @@ x25519-dalek = { version = "=3.0.0", default-features = false, features = ["stat
 sha3 = { version = "=0.12.0", default-features = false, optional = true }
 shake = { version = "=0.1.0", default-features = false, optional = true }
 rand_core = { version = "=0.10.1", default-features = false, optional = true }
+streebog = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
+kuznyechik = { version = "=0.9.0", default-features = false, features = ["zeroize"], optional = true }
+crypto-bigint = { version = "=0.7.12", default-features = false, features = ["zeroize"], optional = true }
 
 [dev-dependencies]
 # Reads the message vectors of the unit tests; never part of the library.

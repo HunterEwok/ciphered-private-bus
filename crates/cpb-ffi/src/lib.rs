@@ -160,8 +160,12 @@ unsafe fn get_suite_lengths(cipher_suite: u32, lengths: *mut SuiteLengths) -> Re
     if struct_size < SUITE_LENGTHS_SIZE {
         return Err(Status::InvalidArgument);
     }
-    let suite =
-        u16::try_from(cipher_suite).ok().and_then(CipherSuite::from_value).ok_or(Status::UnsupportedCipherSuite)?;
+    // A suite this build carries no provider of is not supported, though its number is known.
+    let suite = u16::try_from(cipher_suite)
+        .ok()
+        .and_then(CipherSuite::from_value)
+        .filter(|suite| cpb::crypto::suite_crypto(*suite).is_some())
+        .ok_or(Status::UnsupportedCipherSuite)?;
     let filled = suite_lengths(suite, struct_size)?;
     #[allow(unsafe_code, reason = "writes the fields of the first minor version into the caller's structure")]
     // SAFETY: `lengths` is not null and aligned, and the caller states by `struct_size` that the

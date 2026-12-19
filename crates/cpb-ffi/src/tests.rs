@@ -107,12 +107,22 @@ fn every_status_has_a_text() {
     assert!(!cpb_status_text(unknown).is_null());
 }
 
+/// Whether this build carries the provider of `suite`.
+fn built(suite: CipherSuite) -> bool {
+    cpb::crypto::suite_crypto(suite).is_some()
+}
+
 #[test]
-fn suite_lengths_are_copied_for_every_suite() {
+fn suite_lengths_are_copied_for_every_suite_of_the_build() {
     for suite in REGISTERED_SUITES {
         let value = u32::from(suite.value());
         let mut lengths =
             SuiteLengths { struct_size: u32::try_from(SUITE_LENGTHS_SIZE).unwrap(), ..Default::default() };
+        if !built(suite) {
+            assert_eq!(get_lengths(value, &raw mut lengths), Status::UnsupportedCipherSuite.value(), "{suite:?}");
+            assert_eq!(lengths.device_public_key, 0, "nothing is written for a suite the build lacks");
+            continue;
+        }
         assert_eq!(get_lengths(value, &raw mut lengths), Status::Ok.value());
         let expected = suite.lengths();
         assert_eq!(usize::try_from(lengths.device_public_key).unwrap(), expected.device_key);
@@ -127,28 +137,45 @@ fn suite_lengths_are_copied_for_every_suite() {
 
 #[test]
 fn suite_lengths_refuse_what_the_header_refuses() {
+    /// Values of a cipher suite that no suite has: reserved, unassigned, private use, and wider
+    /// than the 16 bits of the field (format 4.1).
+    const RESERVED: u32 = 0;
+    const FIRST_UNASSIGNED: u32 = 7;
+    const FIRST_PRIVATE_USE: u32 = 0xF000;
+    const LAST_PRIVATE_USE: u32 = 0xFFFF;
+    const WIDER_THAN_THE_FIELD: u32 = 0x1_0001;
+    /// Words of a structure of a later minor version, the bytes it adds, and what the test fills
+    /// it with so that a write to it shows.
+    const LARGER_WORDS: usize = 9;
+    const LARGER_EXTRA_BYTES: u32 = 8;
+    const UNTOUCHED: u32 = 0x7F7F_7F7F;
+    /// Words of the structure of this version, after which the larger one is left alone.
+    const THIS_VERSION_WORDS: usize = 7;
     let size = u32::try_from(SUITE_LENGTHS_SIZE).unwrap();
-    let suite = u32::from(CipherSuite::P256ChaCha20Poly1305Sha256.value());
-    assert_eq!(get_lengths(suite, core::ptr::null_mut()), Status::InvalidArgument.value());
+    // Null and misaligned pointers and a small structure are refused before the suite is looked
+    // at, so the first registered suite serves whether or not the build carries it.
+    let any_suite = u32::from(REGISTERED_SUITES[0].value());
+    assert_eq!(get_lengths(any_suite, core::ptr::null_mut()), Status::InvalidArgument.value());
     let mut small = SuiteLengths { struct_size: size - 1, ..Default::default() };
-    assert_eq!(get_lengths(suite, &raw mut small), Status::InvalidArgument.value());
+    assert_eq!(get_lengths(any_suite, &raw mut small), Status::InvalidArgument.value());
     assert_eq!(small, SuiteLengths { struct_size: size - 1, ..Default::default() });
-    for unsupported in [0, 7, 0xF000, 0xFFFF, 0x1_0001, u32::MAX] {
+    let mut bytes = [0_u32; LARGER_WORDS];
+    #[allow(clippy::cast_ptr_alignment, reason = "the test makes a misaligned pointer on purpose")]
+    let misaligned = bytes.as_mut_ptr().cast::<u8>().wrapping_add(1).cast::<SuiteLengths>();
+    assert_eq!(get_lengths(any_suite, misaligned), Status::InvalidArgument.value());
+    for unsupported in [RESERVED, FIRST_UNASSIGNED, FIRST_PRIVATE_USE, LAST_PRIVATE_USE, WIDER_THAN_THE_FIELD, u32::MAX]
+    {
         let mut lengths = SuiteLengths { struct_size: size, ..Default::default() };
         assert_eq!(get_lengths(unsupported, &raw mut lengths), Status::UnsupportedCipherSuite.value());
     }
     // A later minor version's larger structure: the fields of this version are written, the rest
     // is left as it was.
-    let mut larger = [0x7F7F_7F7F_u32; 9];
-    larger[0] = size + 8;
-    assert_eq!(get_lengths(suite, larger.as_mut_ptr().cast()), Status::Ok.value());
-    assert_eq!(larger[0], size + 8);
-    assert_eq!(&larger[7..], &[0x7F7F_7F7F; 2]);
-    // A pointer that is not aligned for the structure.
-    let mut bytes = [0_u32; 9];
-    #[allow(clippy::cast_ptr_alignment, reason = "the test makes a misaligned pointer on purpose")]
-    let misaligned = bytes.as_mut_ptr().cast::<u8>().wrapping_add(1).cast::<SuiteLengths>();
-    assert_eq!(get_lengths(suite, misaligned), Status::InvalidArgument.value());
+    let Some(suite) = REGISTERED_SUITES.into_iter().find(|suite| built(*suite)) else { return };
+    let mut larger = [UNTOUCHED; LARGER_WORDS];
+    larger[0] = size + LARGER_EXTRA_BYTES;
+    assert_eq!(get_lengths(u32::from(suite.value()), larger.as_mut_ptr().cast()), Status::Ok.value());
+    assert_eq!(larger[0], size + LARGER_EXTRA_BYTES);
+    assert_eq!(&larger[THIS_VERSION_WORDS..], &[UNTOUCHED; LARGER_WORDS - THIS_VERSION_WORDS]);
 }
 
 #[test]

@@ -6,7 +6,13 @@
 //! signatures, key encapsulation, packets and the owner exchange, through the provider and
 //! [`super::schedule`]. The short code is a later part of the core and is not read here.
 
-#![cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005"
+))]
 
 use serde_json::Value;
 
@@ -286,8 +292,11 @@ fn packets(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
             let in_header = &header[PACKET_HEADER_LENGTH - SEQUENCE_NUMBER_BYTES..];
             assert_eq!(u64::from_be_bytes(in_header.try_into().unwrap()), sequence_number);
         }
+        let mut record_key = vec![0; lengths.aead_key];
+        crypto.record_key(&hex(&case["key"]), sequence_number, &mut record_key).unwrap();
+        assert_eq!(record_key, hex(&case["record_key"]));
         let mut buffer = sealed.to_vec();
-        let opened = crypto.aead_open(&hex(&case["record_key"]), &nonce, header, &mut buffer);
+        let opened = crypto.aead_open(&record_key, &nonce, header, &mut buffer);
         agrees(case, opened.is_ok(), "packet");
         if opened.is_ok() {
             let content = hex(&case["content"]);
@@ -411,6 +420,15 @@ fn crypto_vectors_of_suite_0x0004() {
     check_suite(
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
         include_str!("../../testdata/vectors-7b1905d/crypto/0x0004.json"),
+    );
+}
+
+#[cfg(feature = "suite-0x0005")]
+#[test]
+fn crypto_vectors_of_suite_0x0005() {
+    check_suite(
+        CipherSuite::Gost256Gost512KuznyechikMgmStreebog256,
+        include_str!("../../testdata/vectors-7b1905d/crypto/0x0005.json"),
     );
 }
 

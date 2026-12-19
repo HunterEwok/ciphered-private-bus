@@ -32,6 +32,7 @@ suite-0x0001 = ["cpb/suite-0x0001"]
 suite-0x0002 = ["cpb/suite-0x0002"]
 suite-0x0003 = ["cpb/suite-0x0003"]
 suite-0x0004 = ["cpb/suite-0x0004"]
+suite-0x0005 = ["cpb/suite-0x0005"]
 
 [dependencies]
 cpb = { path = "../cpb", default-features = false }

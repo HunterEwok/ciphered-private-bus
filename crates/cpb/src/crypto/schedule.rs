@@ -398,14 +398,12 @@ impl Drop for HostResponseKeys {
 
 impl ZeroizeOnDrop for HostResponseKeys {}
 
-/// The mask that clears the first bit of a byte.
-const FIRST_BIT_CLEARED: u8 = 0x7F;
-
 impl HostResponseKeys {
     /// Derives the key and nonce (format 11.4) from the context of the owner request:
     /// `secret = Export("CPB host response", max(Nn, Nk))`,
     /// `prk = HKDF-Extract(enc || response_nonce, secret)`, and two expansions with an empty
-    /// context. In suite 0x0005 the first bit of the nonce is zero.
+    /// context. In suite 0x0005 the first bit of the nonce is set to zero inside `AEAD-Seal` and
+    /// `AEAD-Open` of the suite (RFC 9367, Section 4.1.1, step 1), as for every nonce of the suite.
     ///
     /// # Errors
     ///
@@ -463,11 +461,6 @@ impl HostResponseKeys {
         )?;
         let nonce = first_mut(&mut keys.nonce, lengths.aead_nonce)?;
         expand_with_label(crypto, prk, label::RESPONSE_NONCE, KdfContext::Empty, nonce)?;
-        if suite == CipherSuite::Gost256Gost512KuznyechikMgmStreebog256
-            && let Some(byte) = nonce.first_mut()
-        {
-            *byte &= FIRST_BIT_CLEARED;
-        }
         Ok(keys)
     }
 

@@ -4,7 +4,7 @@
 //! What a test reads of a run at the interface: the cipher suites the library supports, the
 //! messages, records and events of a device, and the time.
 
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
 
 use crate::group::{SETTLE_STEPS, state_of};
@@ -117,9 +117,44 @@ pub fn step_until_new_session(world: &mut World, device: usize) -> Result<Option
 
 /// The messages of `kind` that `device` sent in the whole run, oldest first.
 #[must_use]
-pub fn sent_by_device(world: &World, device: usize, kind: cpb_message_kind) -> Vec<cpb_simulator::Envelope> {
+pub fn sent_by_device(world: &World, device: usize, kind: cpb_message_kind) -> Vec<Envelope> {
     crate::states::seen_of_kind(world, kind)
         .into_iter()
         .filter(|envelope| envelope.from == Participant::Device(device))
         .collect()
+}
+
+/// The most rounds of delivery `deliver_holding` makes before it gives up.
+const HOLDING_ROUNDS: usize = 64;
+
+/// Delivers every message in flight, and what follows, to its recipients, except the messages for
+/// which `is_held` is true, which it takes out of the network and gives back in the order they were
+/// sent. Time does not move.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface, or the exchange did not end.
+pub fn deliver_holding(world: &mut World, is_held: impl Fn(&Envelope) -> bool) -> Result<Vec<Envelope>, Failure> {
+    let mut kept = Vec::new();
+    for _ in 0..HOLDING_ROUNDS {
+        let flight = world.take_in_flight();
+        if flight.is_empty() {
+            return Ok(kept);
+        }
+        for envelope in flight {
+            if is_held(&envelope) {
+                kept.push(envelope);
+                continue;
+            }
+            let recipients: Vec<Participant> = world
+                .recipients(&envelope)
+                .into_iter()
+                .filter(|recipient| !world.isolated.contains(recipient))
+                .collect();
+            for recipient in recipients {
+                let _ = world.deliver_to(&envelope, recipient)?;
+            }
+        }
+    }
+    Err(Failure::from("the exchange did not end while messages were held"))
 }

@@ -715,6 +715,21 @@ impl World {
         Ok(true)
     }
 
+    /// Tells one device the time `time` with `cpb_core_handle_timeout`, whether or not it asked for
+    /// it and whatever time it was told before, and answers what follows: the clock of the
+    /// application may jump (api.md 4.2, 10). The world's time becomes `time`.
+    ///
+    /// # Errors
+    ///
+    /// The device broke a rule of the interface or has no power.
+    pub fn tell_time(&mut self, position: usize, time: u64) -> Result<Call, String> {
+        self.now = time;
+        let call = self.device(position)?.handle_timeout(time)?;
+        let call = self.called(Participant::Device(position), call);
+        self.settle(Participant::Device(position))?;
+        Ok(call)
+    }
+
     /// One step of a run: deliver, drop or repeat a message in flight as `faults` says, or, with
     /// nothing in flight, move to the next deadline. False when there is nothing left to do.
     ///

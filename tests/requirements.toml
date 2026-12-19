@@ -242,7 +242,7 @@ document = "format"
 section = "9.10"
 phrase = "A receiver MUST count, for each key, the packets that fail `AEAD-Open` under it, each weighted by its length: a failed packet adds L + 1, where L is the number of 16-byte blocks of its associated data and of its plaintext, each rounded up (2 + ceil((length of `sealed` - Nt) / 16) for a packet)."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
 
 [[keyword]]
 id = "F-029"
@@ -250,7 +250,7 @@ document = "format"
 section = "9.10"
 phrase = "When the count for a key reaches Nfail of the cipher suite, the receiver MUST drop the key, take no further packet under it and report this to the application; it waits for a new session of the sender, which brings a new key."
 party = "core"
-tests = []
+tests = ["tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
 
 [[keyword]]
 id = "F-030"
@@ -837,7 +837,7 @@ tests = []
 id = "R-054"
 section = "9.7"
 phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = []
+tests = ["tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
 
 [[receiver_check]]
 id = "R-055"

@@ -337,6 +337,7 @@ impl Core<'_> {
             .and_then(|()| self.advance_certificate())
             .and_then(|()| self.advance_group_state())
             .and_then(|()| self.advance_removal())
+            .and_then(|()| self.advance_copied())
             .and_then(|()| self.advance_answers())
             .and_then(|()| self.complete_pipes())
             .and_then(|()| self.report_transfers());

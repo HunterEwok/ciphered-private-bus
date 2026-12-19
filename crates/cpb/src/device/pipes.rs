@@ -67,11 +67,10 @@ impl Core<'_> {
         if !self.session.is_some_and(|session| matches!(session.announcing, Announcing::Made { .. })) {
             return Ok(());
         }
-        let Some(slot) = self
-            .peer_table
-            .iter()
-            .position(|entry| entry.peer.as_ref().is_some_and(|peer| peer.pipe.answer == Answer::Owed))
-        else {
+        let Some(slot) = self.peer_table.iter().position(|entry| {
+            // No pipe is made with a device whose key is copied (format 7.3).
+            entry.peer.as_ref().is_some_and(|peer| peer.pipe.answer == Answer::Owed && !peer.marks.key_copied)
+        }) else {
             return Ok(());
         };
         if !self.encapsulate_to(slot)? {

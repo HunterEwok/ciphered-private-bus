@@ -17,6 +17,7 @@
 //!
 //! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
 
+use super::copied::{self, CopiedSlot};
 use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
 use super::group;
@@ -191,6 +192,9 @@ impl Config {
                 .max(largest_hosted(messages::longest_host_message_sent)),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
+            evidence: count(self.limits.max_copied_keys)?
+                .checked_mul(largest(copied::held_evidence_room))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             peer_bytes: count(self.limits.max_peers)?
                 .checked_mul(largest(peers::peer_bytes_length))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
@@ -215,6 +219,7 @@ impl Config {
             log_slots: count(self.limits.max_log_records)?,
             peer_slots,
             address_slots,
+            copied_slots: count(self.limits.max_copied_keys)?,
             transfer_slots: count(self.limits.max_open_transfers)?,
             queue_slots: count(self.limits.max_queued_packets)?,
             areas,
@@ -290,6 +295,9 @@ pub struct ByteAreas {
     pub message_in: usize,
     /// The signature of the addressed session announcement being made.
     pub answer_signature: usize,
+    /// The copied key evidence the core holds, `max_copied_keys` times the longest
+    /// [`copied::held_evidence_room`].
+    pub evidence: usize,
     /// The bytes of each device whose session the core holds, `max_peers` times the longest
     /// [`peers::peer_bytes_length`].
     pub peer_bytes: usize,
@@ -341,6 +349,7 @@ impl ByteAreas {
             self.message_out,
             self.message_in,
             self.answer_signature,
+            self.evidence,
             self.peer_bytes,
             self.certificate,
             self.windows,
@@ -366,6 +375,8 @@ pub struct MemoryPlan {
     pub peer_slots: usize,
     /// Entries of the table of their transport addresses.
     pub address_slots: usize,
+    /// Entries of the table of copied keys.
+    pub copied_slots: usize,
     /// Entries of the table of transfers.
     pub transfer_slots: usize,
     /// Entries of the queue of outgoing data packets.
@@ -396,6 +407,8 @@ pub struct Layout {
     pub peers: Placement,
     /// Their transport addresses.
     pub addresses: Placement,
+    /// The copied keys.
+    pub copied: Placement,
     /// The transfers.
     pub transfers: Placement,
     /// The queue of outgoing data packets.
@@ -425,9 +438,10 @@ impl MemoryPlan {
         let log = place(self.log_slots, size_of::<LogRecord>(), align_of::<LogRecord>())?;
         let peers = place(self.peer_slots, size_of::<PeerSlot>(), align_of::<PeerSlot>())?;
         let addresses = place(self.address_slots, size_of::<AddressSlot>(), align_of::<AddressSlot>())?;
+        let copied = place(self.copied_slots, size_of::<CopiedSlot>(), align_of::<CopiedSlot>())?;
         let transfers = place(self.transfer_slots, size_of::<TransferSlot>(), align_of::<TransferSlot>())?;
         let queue = place(self.queue_slots, size_of::<QueueSlot>(), align_of::<QueueSlot>())?;
         let bytes = place(self.areas.total()?, 1, 1)?;
-        Ok(Layout { store, events, log, peers, addresses, transfers, queue, bytes, size: end })
+        Ok(Layout { store, events, log, peers, addresses, copied, transfers, queue, bytes, size: end })
     }
 }

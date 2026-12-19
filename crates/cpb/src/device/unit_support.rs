@@ -14,9 +14,10 @@
 ))]
 
 use super::config::{Config, Limits};
+use super::copied::CopiedSlot;
 use super::events::EventSlot;
 use super::log::LogRecord;
-use super::names::{KeyLocation, RecordKind};
+use super::names::{KeyLocation, RecordKind, StoreOperation};
 use super::peers::{AddressSlot, PeerSlot};
 use super::records::RECORD_HEADER_LENGTH;
 use super::store::StoreSlot;
@@ -87,6 +88,7 @@ pub(super) struct Memory {
     pub(super) log: Vec<LogRecord>,
     pub(super) peers: Vec<PeerSlot>,
     pub(super) addresses: Vec<AddressSlot>,
+    pub(super) copied: Vec<CopiedSlot>,
     pub(super) transfers: Vec<TransferSlot>,
     pub(super) queue: Vec<QueueSlot>,
     pub(super) bytes: Vec<u8>,
@@ -102,6 +104,7 @@ impl Memory {
             log: vec![LogRecord::default(); plan.log_slots],
             peers: (0..plan.peer_slots).map(|_| PeerSlot::default()).collect(),
             addresses: vec![AddressSlot::default(); plan.address_slots],
+            copied: vec![CopiedSlot::default(); plan.copied_slots],
             transfers: (0..plan.transfer_slots).map(|_| TransferSlot::default()).collect(),
             queue: vec![QueueSlot::default(); plan.queue_slots],
             bytes: vec![fill; plan.areas.total().unwrap()],
@@ -116,6 +119,7 @@ impl Memory {
             log: &mut self.log,
             peers: &mut self.peers,
             addresses: &mut self.addresses,
+            copied: &mut self.copied,
             transfers: &mut self.transfers,
             queue: &mut self.queue,
             bytes: &mut self.bytes,
@@ -132,6 +136,7 @@ pub(super) struct Polled {
     pub(super) index: u32,
     pub(super) version: u16,
     pub(super) secret: bool,
+    pub(super) operation: StoreOperation,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -146,6 +151,7 @@ pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
         index: first.record_index,
         version: first.record_version,
         secret: first.secret,
+        operation: first.operation,
         bytes: first.part.to_vec(),
     };
     let length = usize::try_from(first.record_length).unwrap();
@@ -158,6 +164,11 @@ pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
         assert_eq!(usize::try_from(part.record_length).unwrap(), length);
         assert!(!part.part.is_empty() && part.part.len() <= most);
         polled.bytes.extend_from_slice(part.part);
+    }
+    // A deletion has no bytes.
+    if polled.operation == StoreOperation::Delete {
+        assert_eq!(length, 0);
+        return Some(polled);
     }
     let (kind, form) = polled.bytes[..RECORD_HEADER_LENGTH].split_at(KIND_LENGTH);
     assert_eq!(kind, u16::try_from(polled.kind.value()).unwrap().to_be_bytes());

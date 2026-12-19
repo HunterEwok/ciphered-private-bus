@@ -69,6 +69,24 @@ pub fn longest_announcement_with_state(suite: CipherSuite) -> usize {
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
+/// Bytes of a `CopiedKeyEvidence` of `suite` whose two announcements are both addressed or both
+/// not (format 7.3, 13.4): its shortest and its longest.
+#[must_use]
+pub fn copied_key_evidence_length(suite: CipherSuite, addressed: bool) -> usize {
+    let announcement =
+        if addressed { addressed_announcement_length(suite) } else { session_announcement_length(suite) };
+    let announced = group_length(suite).saturating_add(announcement);
+    [TWO_BYTES, suite.lengths().device_key, announced, announced]
+        .into_iter()
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+}
+
+/// Bytes of the longest `CopiedKeyEvidence` of `suite` (format 7.3, 13.4).
+#[must_use]
+pub fn longest_copied_key_evidence(suite: CipherSuite) -> usize {
+    copied_key_evidence_length(suite, true)
+}
+
 /// Bytes of the longest `GroupStateCertificate` of `suite`: two of the longest line sets (format
 /// 6.7, 13.4).
 #[must_use]
@@ -114,6 +132,12 @@ pub fn longest_data_packet(suite: CipherSuite) -> usize {
 #[must_use]
 pub fn longest_certificate_packet(suite: CipherSuite) -> usize {
     packet_length(suite, PACKET_KIND_LENGTH.saturating_add(longest_certificate(suite)))
+}
+
+/// Bytes of the longest evidence packet of `suite` (format 9.14).
+#[must_use]
+pub fn longest_evidence_packet(suite: CipherSuite) -> usize {
+    packet_length(suite, PACKET_KIND_LENGTH.saturating_add(longest_copied_key_evidence(suite)))
 }
 
 /// Bytes of the own line of the receiver and of the proof of absence beside it, at their longest:
@@ -171,6 +195,7 @@ pub fn longest_message_sent(suite: CipherSuite) -> usize {
     [
         longest_announcement_with_line(suite),
         longest_announcement_with_state(suite),
+        longest_copied_key_evidence(suite),
         longest_line_packet(suite),
         longest_data_packet(suite),
     ]
@@ -199,6 +224,8 @@ pub fn longest_message_taken(suite: CipherSuite) -> usize {
     [
         longest_announcement_with_line(suite),
         longest_announcement_with_state(suite),
+        longest_copied_key_evidence(suite),
+        longest_evidence_packet(suite),
         longest_line_packet(suite),
         longest_data_packet(suite),
         longest_certificate_packet(suite),

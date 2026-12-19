@@ -1,0 +1,475 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Unit tests of copied keys (format 7.3, 9.8, 9.14; `api.md` 5.2 and Appendix A.4): evidence made
+//! from two sessions of one device under one boot count, taken from a device or from the host,
+//! and about the own key; the records of each slot, written, failed and given back.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::config::{Config, Limits};
+use super::copied::{EVIDENCE_FORM, REFERENCE_FORM, reference_record_length};
+use super::events::Event;
+use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
+use super::records::RECORD_HEADER_LENGTH;
+use super::transmit::{Destination, TransportAddress};
+use super::unit_group_support::{Bytes, TestGroup};
+use super::unit_packets_support::{device_private, sealed_by};
+use super::unit_pipes_support::*;
+use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
+use super::unit_support::*;
+use crate::codec::{
+    AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence, Element,
+    EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
+    SessionAnnouncement,
+};
+use crate::crypto::{Signer, suite_crypto};
+use crate::signed::sign_signed;
+use crate::status::Status;
+
+/// The copied keys a core of these tests keeps.
+const TEST_COPIED_KEYS: u32 = 2;
+/// The slot the first evidence takes.
+const FIRST_SLOT: u32 = 0;
+/// The slot after it.
+const SECOND_SLOT: u32 = 1;
+/// A byte of the key reference of a record made by a test.
+const FILLER_BYTE: u8 = 0x5A;
+/// Bytes of the cipher suite in the records of copied keys.
+const SUITE_LENGTH: usize = 2;
+/// The bit flipped to make another value of a field.
+const FLIPPED_BIT: u8 = 1;
+/// The length of the transfer the tests try to open.
+const TRANSFER_LENGTH: u32 = 64;
+/// The application protocol of that transfer.
+const PROTOCOL: u16 = 7;
+
+/// The configuration of these tests: that of most tests, with room for copied keys.
+fn copied_config() -> Config {
+    config_with(Limits { max_copied_keys: TEST_COPIED_KEYS, ..test_limits() }, KeyLocation::InLibrary)
+}
+
+/// Three devices of one group whose announcements of the first round passed, and those
+/// announcements.
+fn settled_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
+    let (mut nodes, group) = started_group(memories, copied_config());
+    let first_round = announcements(&mut nodes);
+    for message in &first_round {
+        for to in 0..DEVICES {
+            if reaches(&nodes, message, to) {
+                give_to(&mut nodes, to, message.from, &message.bytes).unwrap();
+            }
+        }
+    }
+    assert!(settle(&mut nodes).is_empty());
+    (nodes, group, first_round)
+}
+
+/// The session announcement in `message`, alone or in an `AnnouncementWithLine`.
+fn session_in(message: &[u8]) -> SessionAnnouncement<'_> {
+    let announcement = match AnyMessage::decode(message, first_suite()).unwrap() {
+        AnyMessage::SessionAnnouncement(session) => Announcement::Session(session),
+        AnyMessage::AnnouncementWithLine(with_line) => with_line.announcement,
+        other => panic!("not an announcement: {other:?}"),
+    };
+    let Announcement::Session(session) = announcement else { panic!("an addressed announcement") };
+    session
+}
+
+/// `session` signed again by the device of `node` over the Group of `group`.
+fn signed_again(node: &Node<'_>, group: &TestGroup, session: &SessionAnnouncement<'_>) -> Vec<u8> {
+    let suite = first_suite();
+    let crypto = suite_crypto(suite).unwrap();
+    let mut to_be_signed = Bytes::default();
+    session.write_to_be_signed(suite, &mut to_be_signed).unwrap();
+    let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
+    let mut signature = vec![0; suite.lengths().device_signature];
+    let private = device_private(&node.core);
+    sign_signed(crypto, Signer::Device, &private, &group.group(), &to_be_signed.0, &randomness, &mut signature)
+        .unwrap();
+    let mut whole = Bytes::default();
+    SessionAnnouncement { device_signature: &signature, ..*session }.write(suite, &mut whole).unwrap();
+    whole.0
+}
+
+/// The announcement of `earlier` with another `session_key` and the same boot count, signed by the
+/// device of `node`: a second session of the device under one boot count.
+fn second_session(node: &Node<'_>, group: &TestGroup, earlier: &[u8]) -> Vec<u8> {
+    let session = session_in(earlier);
+    let mut session_key = session.session_key.to_vec();
+    *session_key.last_mut().unwrap() ^= FLIPPED_BIT;
+    let later = signed_again(node, group, &SessionAnnouncement { session_key: &session_key, ..session });
+    // In the message of the earlier one, with the line of the device.
+    let AnyMessage::AnnouncementWithLine(with_line) = AnyMessage::decode(earlier, first_suite()).unwrap() else {
+        panic!("not an announcement with a line")
+    };
+    let message = AnnouncementWithLine { announcement: Announcement::Session(session_in(&later)), ..with_line };
+    let mut bytes = Bytes::default();
+    message.write(first_suite(), &mut bytes).unwrap();
+    bytes.0
+}
+
+/// A `CopiedKeyEvidence` about `device_key` of the announcements in `first` and `second`, each
+/// with the Group of `group`.
+fn evidence_of(group: &TestGroup, device_key: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
+    let suite = first_suite();
+    let evidence = CopiedKeyEvidence {
+        minor_version: OWN_MINOR_VERSION,
+        cipher_suite: suite,
+        device_key,
+        first: AnnouncedSession { group: group.group(), announcement: Announcement::Session(session_in(first)) },
+        second: AnnouncedSession { group: group.group(), announcement: Announcement::Session(session_in(second)) },
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    evidence.write(suite, &mut bytes).unwrap();
+    bytes.0
+}
+
+/// The valid evidence about the second group member: its first announcement and a second session.
+fn evidence_about_second(nodes: &[Node<'_>], group: &TestGroup, first_round: &[Passed]) -> Vec<u8> {
+    let earlier = from_node(first_round, SECOND);
+    let later = second_session(&nodes[SECOND], group, &earlier);
+    evidence_of(group, &nodes[SECOND].public, &earlier, &later)
+}
+
+/// The events `node` reported since this was last asked.
+fn events_of(node: &mut Node<'_>) -> Vec<Event> {
+    node.take_events();
+    core::mem::take(&mut node.events)
+}
+
+/// Checks that `polled` is the record of evidence of slot `index` holding `evidence`.
+fn assert_evidence_record(polled: &Polled, index: u32, evidence: &[u8]) {
+    assert_eq!((polled.kind, polled.index, polled.version), (RecordKind::CopiedKeyEvidence, index, EVIDENCE_FORM));
+    assert_eq!((polled.operation, polled.secret), (StoreOperation::Write, false));
+    let (suite, body) = polled.bytes[RECORD_HEADER_LENGTH..].split_at(SUITE_LENGTH);
+    assert_eq!(suite, first_suite().value().to_be_bytes());
+    assert_eq!(body, evidence);
+}
+
+/// Checks that `polled` is the record of the key reference of `node` in slot `index`.
+fn assert_reference_record(polled: &Polled, index: u32, node: &Node<'_>) {
+    assert_eq!((polled.kind, polled.index, polled.version), (RecordKind::CopiedKeyReference, index, REFERENCE_FORM));
+    assert_eq!(polled.bytes.len(), reference_record_length(first_suite()));
+    let (suite, device) = polled.bytes[RECORD_HEADER_LENGTH..].split_at(SUITE_LENGTH);
+    assert_eq!(suite, first_suite().value().to_be_bytes());
+    assert_eq!(device, node.device().as_bytes());
+}
+
+/// Confirms `polled` as written.
+fn written(node: &mut Node<'_>, polled: &Polled) {
+    node.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+}
+
+/// The evidence `node` sent to the host now, checked to be the only message.
+fn evidence_sent_to_host(nodes: &mut [Node<'_>], from: usize) -> Vec<u8> {
+    let sent = poll_message(&mut nodes[from].core).unwrap();
+    assert!(poll_message(&mut nodes[from].core).is_none());
+    assert_eq!(sent.destination, Destination::Device { device: nodes[HOST].device(), address: nodes[HOST].address });
+    sent.bytes
+}
+
+/// Checks that `node` takes nothing more from the device of `copied` and opens no transfer to it.
+fn assert_cut_off(nodes: &mut [Node<'_>], to: usize, copied: usize, earlier: &[u8]) {
+    assert_eq!(give_to(nodes, to, copied, earlier), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[to].core), Rule::CopiedKey);
+    assert!(poll_message(&mut nodes[to].core).is_none(), "nothing is sent back to a copied key");
+    let device = nodes[copied].device();
+    assert!(nodes[to].core.peer(u32::try_from(slot_of(&nodes[to].core, &device)).unwrap()).unwrap().marks.key_copied);
+    assert_eq!(
+        nodes[to].core.open_transfer(MESSAGE_TIME, device.as_bytes(), TRANSFER_LENGTH, PROTOCOL),
+        Err(Status::PeerKeyCopied)
+    );
+}
+
+#[test]
+fn a_second_session_under_one_boot_count_is_evidence_that_goes_to_the_host() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let earlier = from_node(&first_round, SECOND);
+    let later = second_session(&nodes[SECOND], &group, &earlier);
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &later), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CopiedKey);
+    // The record of the evidence first; nothing is acted on before it is stored.
+    let expected = evidence_of(&group, &nodes[SECOND].public, &earlier, &later);
+    let record = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_evidence_record(&record, FIRST_SLOT, &expected);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    assert!(!events_of(&mut nodes[FIRST]).iter().any(|event| matches!(event, Event::CopiedKeyEvidence { .. })));
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    written(&mut nodes[FIRST], &record);
+    let second = nodes[SECOND].device();
+    assert!(events_of(&mut nodes[FIRST]).contains(&Event::CopiedKeyEvidence { device: second }));
+    // Then the evidence goes to the host, and the key reference alone is kept.
+    assert_eq!(evidence_sent_to_host(&mut nodes, FIRST), expected);
+    let reference = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_reference_record(&reference, FIRST_SLOT, &nodes[SECOND]);
+    written(&mut nodes[FIRST], &reference);
+    let deletion = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_eq!(
+        (deletion.kind, deletion.index, deletion.operation),
+        (RecordKind::CopiedKeyEvidence, FIRST_SLOT, StoreOperation::Delete)
+    );
+    written(&mut nodes[FIRST], &deletion);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    assert_cut_off(&mut nodes, FIRST, SECOND, &earlier);
+    // The same evidence again is not kept twice.
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &expected), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CopiedKey);
+}
+
+#[test]
+fn evidence_from_any_device_is_checked_before_it_is_kept() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let earlier = from_node(&first_round, SECOND);
+    let later = second_session(&nodes[SECOND], &group, &earlier);
+    let key = nodes[SECOND].public.clone();
+    // One session twice, two boot counts, or an announcement of another device: not evidence.
+    let mut other_boot_count = session_in(&later);
+    other_boot_count.boot_count = other_boot_count.boot_count.checked_add(1).unwrap();
+    let other_boot_count = signed_again(&nodes[SECOND], &group, &other_boot_count);
+    let host_announcement = from_node(&first_round, HOST);
+    let malformed = [
+        evidence_of(&group, &key, &earlier, &earlier),
+        evidence_of(&group, &key, &earlier, &other_boot_count),
+        evidence_of(&group, &key, &earlier, &host_announcement),
+    ];
+    for evidence in &malformed {
+        assert_eq!(give_to(&mut nodes, FIRST, HOST, evidence), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Malformed);
+    }
+    // Evidence of another suite than the group's.
+    let mut other_suite = evidence_of(&group, &key, &earlier, &later);
+    let suite_field = MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + SUITE_LENGTH;
+    let other = REGISTERED_SUITES.iter().find(|suite| **suite != first_suite()).unwrap();
+    other_suite[suite_field].copy_from_slice(&other.value().to_be_bytes());
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &other_suite), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CipherSuite);
+    // A signature that does not verify with the key of the evidence.
+    let mut forged = session_in(&later);
+    let mut signature = forged.device_signature.to_vec();
+    *signature.last_mut().unwrap() ^= FLIPPED_BIT;
+    forged.device_signature = &signature;
+    let mut forged_bytes = Bytes::default();
+    forged.write(first_suite(), &mut forged_bytes).unwrap();
+    let forged = evidence_of(&group, &key, &earlier, &forged_bytes.0);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &forged), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Signature);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none(), "nothing of evidence refused is kept");
+    // Valid evidence from any device is kept and passed to the host.
+    let valid = evidence_of(&group, &key, &earlier, &later);
+    give_to(&mut nodes, FIRST, HOST, &valid).unwrap();
+    let record = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_evidence_record(&record, FIRST_SLOT, &valid);
+    written(&mut nodes[FIRST], &record);
+    assert_eq!(evidence_sent_to_host(&mut nodes, FIRST), valid);
+    assert_cut_off(&mut nodes, FIRST, SECOND, &earlier);
+}
+
+#[test]
+fn evidence_about_a_device_whose_session_is_not_held_is_discarded_unchecked() {
+    let mut settled_memories = memories(&copied_config(), DEVICES);
+    let (nodes, group, first_round) = settled_group(&mut settled_memories);
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    // The same devices in a group whose announcements have not passed yet: the first member
+    // holds no session of the second.
+    let mut fresh = memories(&copied_config(), DEVICES);
+    let (mut strangers, _) = started_group(&mut fresh, copied_config());
+    let mut broken = evidence.clone();
+    *broken.last_mut().unwrap() ^= FLIPPED_BIT;
+    for bytes in [&evidence, &broken] {
+        assert_eq!(give_to(&mut strangers, FIRST, HOST, bytes), Err(Status::Discarded));
+        assert_eq!(discarded_by(&strangers[FIRST].core), Rule::LineNotHeld);
+    }
+    assert!(poll_record(&mut strangers[FIRST].core).is_none());
+    assert!(nodes[FIRST].core.peer_slot(nodes[SECOND].device().as_bytes()).is_some());
+}
+
+#[test]
+fn evidence_from_the_host_writes_only_the_key_reference() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    let AnyMessage::CopiedKeyEvidence(read) = AnyMessage::decode(&evidence, first_suite()).unwrap() else {
+        panic!("not evidence")
+    };
+    let first = nodes[FIRST].device();
+    let packet =
+        sealed_by(&mut nodes[HOST].core, &first, &PacketContent::Evidence(EvidencePacketContent { evidence: read }));
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    let reference = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_reference_record(&reference, FIRST_SLOT, &nodes[SECOND]);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    written(&mut nodes[FIRST], &reference);
+    let second = nodes[SECOND].device();
+    assert!(events_of(&mut nodes[FIRST]).contains(&Event::CopiedKeyEvidence { device: second }));
+    assert!(poll_message(&mut nodes[FIRST].core).is_none(), "the host is not sent its own evidence");
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    let earlier = from_node(&first_round, SECOND);
+    assert_cut_off(&mut nodes, FIRST, SECOND, &earlier);
+}
+
+#[test]
+fn evidence_about_its_own_key_stops_the_device_also_after_a_restart() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    give_to(&mut nodes, SECOND, HOST, &evidence).unwrap();
+    let record = poll_record(&mut nodes[SECOND].core).unwrap();
+    assert_evidence_record(&record, FIRST_SLOT, &evidence);
+    assert_eq!(nodes[SECOND].core.state().role, Role::Member, "nothing is acted on before it is stored");
+    written(&mut nodes[SECOND], &record);
+    let state = nodes[SECOND].core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+    assert!(events_of(&mut nodes[SECOND]).contains(&Event::Stopped { reason: StopReason::OwnKeyCopied }));
+    assert!(poll_message(&mut nodes[SECOND].core).is_none());
+
+    // After a restart the record alone stops it before its session starts.
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let mut restarted = device_core(&mut memory, copied_config(), SECOND);
+    let line = u16::try_from(SECOND).unwrap();
+    for (kind, bytes) in group.member_records(line) {
+        load(&mut restarted.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    load_at(&mut restarted.core, RecordKind::CopiedKeyEvidence, FIRST_SLOT, &record.bytes, SESSION_LOAD_PART).unwrap();
+    assert_eq!(restarted.core.start_session(START), Err(Status::Stopped));
+    let state = restarted.core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+}
+
+#[test]
+fn a_record_of_evidence_that_fails_to_be_written_frees_its_slot() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    give_to(&mut nodes, FIRST, HOST, &evidence).unwrap();
+    let failed = poll_record(&mut nodes[FIRST].core).unwrap();
+    nodes[FIRST].core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(!events_of(&mut nodes[FIRST]).iter().any(|event| matches!(event, Event::CopiedKeyEvidence { .. })));
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    // The same evidence is taken again, into the slot freed.
+    give_to(&mut nodes, FIRST, HOST, &evidence).unwrap();
+    let again = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_evidence_record(&again, FIRST_SLOT, &evidence);
+    written(&mut nodes[FIRST], &again);
+    assert_eq!(evidence_sent_to_host(&mut nodes, FIRST), evidence);
+    // A record of the key reference that fails: the evidence goes to the host again, and the
+    // record after it.
+    let failed = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_eq!(failed.kind, RecordKind::CopiedKeyReference);
+    nodes[FIRST].core.confirm_store(failed.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert!(poll_record(&mut nodes[FIRST].core).is_none(), "the evidence is kept");
+    assert_eq!(evidence_sent_to_host(&mut nodes, FIRST), evidence);
+    let reference = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_reference_record(&reference, FIRST_SLOT, &nodes[SECOND]);
+}
+
+/// Restarts the first group member in `memory` with its records of `group` and `copied`, each a
+/// record of a copied key under its slot; the records it writes as its session starts.
+fn restarted_with<'m>(
+    memory: &'m mut Memory,
+    group: &TestGroup,
+    copied: &[(RecordKind, u32, Vec<u8>)],
+) -> (Node<'m>, Result<Vec<Polled>, Status>) {
+    let mut node = device_core(memory, copied_config(), FIRST);
+    let line = u16::try_from(FIRST).unwrap();
+    for (kind, bytes) in group.member_records(line) {
+        load(&mut node.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    for (kind, index, bytes) in copied {
+        if let Err(status) = load_at(&mut node.core, *kind, *index, bytes, SESSION_LOAD_PART) {
+            return (node, Err(status));
+        }
+    }
+    if let Err(status) = node.core.start_session(START) {
+        return (node, Err(status));
+    }
+    let mut stored = Vec::new();
+    while let Some(polled) = poll_record(&mut node.core) {
+        written(&mut node, &polled);
+        stored.push(polled);
+    }
+    (node, Ok(stored))
+}
+
+#[test]
+fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let earlier = from_node(&first_round, SECOND);
+    let later = second_session(&nodes[SECOND], &group, &earlier);
+    give_to(&mut nodes, FIRST, SECOND, &later).unwrap_err();
+    let evidence_record = poll_record(&mut nodes[FIRST].core).unwrap();
+    written(&mut nodes[FIRST], &evidence_record);
+    let _ = poll_message(&mut nodes[FIRST].core).unwrap();
+    let reference_record = poll_record(&mut nodes[FIRST].core).unwrap();
+    let evidence = (RecordKind::CopiedKeyEvidence, FIRST_SLOT, evidence_record.bytes.clone());
+    let reference = (RecordKind::CopiedKeyReference, FIRST_SLOT, reference_record.bytes.clone());
+
+    // Both records of one slot: the evidence was passed, and its record is deleted.
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let (mut restarted, stored) = restarted_with(&mut memory, &group, &[evidence.clone(), reference.clone()]);
+    let deletions: Vec<(RecordKind, u32)> = stored
+        .unwrap()
+        .iter()
+        .filter(|polled| polled.operation == StoreOperation::Delete)
+        .map(|polled| (polled.kind, polled.index))
+        .collect();
+    assert_eq!(deletions, [(RecordKind::CopiedKeyEvidence, FIRST_SLOT)]);
+    assert!(poll_message(&mut restarted.core).is_some_and(|sent| sent.destination == Destination::AllDevices));
+    assert!(poll_message(&mut restarted.core).is_none(), "the evidence is not sent again");
+    let device = nodes[SECOND].device();
+    let address = nodes[SECOND].address;
+    assert_eq!(give(&mut restarted.core, &address, &earlier), Err(Status::Discarded));
+    assert_eq!(discarded_by(&restarted.core), Rule::CopiedKey);
+    assert!(restarted.core.peer_slot(device.as_bytes()).is_none());
+    assert_eq!(
+        restarted.core.open_transfer(MESSAGE_TIME, device.as_bytes(), TRANSFER_LENGTH, PROTOCOL),
+        Err(Status::PeerKeyCopied)
+    );
+
+    // The evidence alone was not passed yet: it goes to the host after the start.
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let (mut restarted, stored) = restarted_with(&mut memory, &group, core::slice::from_ref(&evidence));
+    assert!(stored.unwrap().iter().all(|polled| polled.kind != RecordKind::CopiedKeyReference));
+    let to_host = Destination::Device { device: nodes[HOST].device(), address: TransportAddress::EMPTY };
+    let sent: Vec<(Destination, Vec<u8>)> =
+        core::iter::from_fn(|| poll_message(&mut restarted.core)).map(|sent| (sent.destination, sent.bytes)).collect();
+    assert!(sent.contains(&(to_host, evidence.2[RECORD_HEADER_LENGTH + SUITE_LENGTH..].to_vec())));
+    let reference_again = poll_record(&mut restarted.core).unwrap();
+    assert_reference_record(&reference_again, FIRST_SLOT, &nodes[SECOND]);
+
+    // A record twice, or two records of one slot about two devices, is refused.
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let (_, twice) = restarted_with(&mut memory, &group, &[reference.clone(), reference.clone()]);
+    assert_eq!(twice.unwrap_err(), Status::InvalidRecord);
+    let mut other = reference_record.bytes.clone();
+    *other.last_mut().unwrap() ^= FLIPPED_BIT;
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let (_, mixed) =
+        restarted_with(&mut memory, &group, &[evidence, (RecordKind::CopiedKeyReference, FIRST_SLOT, other)]);
+    assert_eq!(mixed.unwrap_err(), Status::InvalidRecord);
+    // Records of another suite of the build than the others or the group, in any order.
+    let Some(other) = built_suites().into_iter().find(|suite| *suite != first_suite()) else { return };
+    let mut other_suite = reference_record.bytes[..RECORD_HEADER_LENGTH].to_vec();
+    other_suite.extend_from_slice(&other.value().to_be_bytes());
+    other_suite.resize(reference_record_length(other), FILLER_BYTE);
+    let other_suite = (RecordKind::CopiedKeyReference, SECOND_SLOT, other_suite);
+    for records in
+        [vec![other_suite.clone()], vec![other_suite.clone(), reference.clone()], vec![reference, other_suite]]
+    {
+        let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+        let (_, refused) = restarted_with(&mut memory, &group, &records);
+        assert_eq!(refused.unwrap_err(), Status::InvalidRecord);
+    }
+}

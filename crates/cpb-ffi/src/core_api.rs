@@ -629,6 +629,7 @@ pub unsafe extern "C" fn cpb_core_init(
             log: place_table(memory, layout.log.offset, layout.log.count),
             peers: place_table(memory, layout.peers.offset, layout.peers.count),
             addresses: place_table(memory, layout.addresses.offset, layout.addresses.count),
+            copied: place_table(memory, layout.copied.offset, layout.copied.count),
             transfers: place_table(memory, layout.transfers.offset, layout.transfers.count),
             queue: place_table(memory, layout.queue.offset, layout.queue.count),
             bytes: place_table(memory, layout.bytes.offset, layout.bytes.count),
@@ -982,7 +983,7 @@ pub(crate) fn event_fields(
                 group_display_name: lent(lent_by_core.group_name),
             };
         }
-        Event::PeerSessionStarted { device } | Event::KeyDropped { device } => {
+        Event::PeerSessionStarted { device } | Event::KeyDropped { device } | Event::CopiedKeyEvidence { device } => {
             detail.device = about(&device, &[], false);
         }
         Event::PeerDisplayName { device } => detail.device = about(&device, lent_bytes, false),

@@ -19,6 +19,7 @@
 //! | `CPB_RECORD_CERTIFICATE_NUMBER` (7) | 0 | 1 | `cipher_suite` (u16); `group_state_hash`, Nh bytes, `RefHash("CPB group state", to_be_signed)` of the group state certified; `host_number` (u32); `certificate_hash`, Nh bytes, `RefHash("CPB group state certificate", to_be_signed)` (format 6.7, 10.4) | 10 + 2 Nh | no |
 //! | `CPB_RECORD_FULL_GROUP_STATE` (13) | 0 | 1 | `cipher_suite` (u16); the `FullGroupState` (format 6.4) as the host took it, its tails included | 6 + the full group state | no |
 //! | `CPB_RECORD_GROUP_STATE_CERTIFICATE` (15) | 0 | 1 | `cipher_suite` (u16); the `GroupStateCertificate` (format 6.7) the host last issued, signed | 6 + the group state certificate | no |
+//! | `CPB_RECORD_COPIED_KEY_EVIDENCE` (9), `CPB_RECORD_COPIED_KEY_REFERENCE` (10) | the slot | 1 | as [`super::copied`] says | see [`super::copied`] | no |
 //! | `CPB_RECORD_REMOVED` (26) | 0 | 1 | `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7) | 8 | no |
 //!
 //! A record the application gives back is untrusted input: the application must keep it, but
@@ -129,6 +130,8 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::FullGroupState => Some(host::FULL_GROUP_STATE_FORM),
         RecordKind::GroupStateCertificate => Some(host::ISSUED_CERTIFICATE_FORM),
         RecordKind::Removed => Some(REMOVED_FORM),
+        RecordKind::CopiedKeyEvidence => Some(super::copied::EVIDENCE_FORM),
+        RecordKind::CopiedKeyReference => Some(super::copied::REFERENCE_FORM),
         _ => None,
     }
 }

@@ -203,7 +203,7 @@ impl Core<'_> {
     }
 
     /// The key reference of the host of the group state held.
-    fn held_host_reference(&self) -> Result<KeyReference, Failure> {
+    pub(super) fn held_host_reference(&self) -> Result<KeyReference, Failure> {
         let bytes = self
             .group_records
             .host_line

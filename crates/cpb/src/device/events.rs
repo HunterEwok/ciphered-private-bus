@@ -24,6 +24,8 @@ pub const EVENT_KIND_PEER_DISPLAY_NAME: u32 = 5;
 pub const EVENT_KIND_SUSPENSION_CHANGED: u32 = 9;
 /// `CPB_EVENT_KEY_DROPPED`.
 pub const EVENT_KIND_KEY_DROPPED: u32 = 12;
+/// `CPB_EVENT_COPIED_KEY_EVIDENCE`.
+pub const EVENT_KIND_COPIED_KEY_EVIDENCE: u32 = 10;
 /// `CPB_EVENT_KEY_REVOCATION_CHANGED`.
 pub const EVENT_KIND_KEY_REVOCATION_CHANGED: u32 = 18;
 
@@ -104,6 +106,12 @@ pub enum Event {
         /// Whether its key is revoked now.
         revoked: bool,
     },
+    /// `CPB_EVENT_COPIED_KEY_EVIDENCE`: the core took and checked evidence that the key of
+    /// `device` is copied, and deals with that device no more (format 7.3).
+    CopiedKeyEvidence {
+        /// The device.
+        device: KeyReference,
+    },
     /// `CPB_EVENT_KEY_DROPPED`: the key of the pipe from `device` reached its limit of failed
     /// packets and was dropped (format 9.10).
     KeyDropped {
@@ -168,6 +176,7 @@ impl Event {
             Self::PeerDisplayName { .. } => EVENT_KIND_PEER_DISPLAY_NAME,
             Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,
             Self::KeyRevocationChanged { .. } => EVENT_KIND_KEY_REVOCATION_CHANGED,
+            Self::CopiedKeyEvidence { .. } => EVENT_KIND_COPIED_KEY_EVIDENCE,
             Self::KeyDropped { .. } => EVENT_KIND_KEY_DROPPED,
             Self::TransferOpened { .. } => EVENT_KIND_TRANSFER_OPENED,
             Self::PacketAccepted { .. } => EVENT_KIND_PACKET_ACCEPTED,

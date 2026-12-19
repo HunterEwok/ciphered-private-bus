@@ -42,6 +42,22 @@ pub enum StoreContent {
         /// The host number of the certificate written.
         host_number: u32,
     },
+    /// `CPB_RECORD_COPIED_KEY_EVIDENCE` of this slot of the copied keys, from its place (format
+    /// 7.3).
+    CopiedEvidence {
+        /// The slot.
+        slot: usize,
+    },
+    /// `CPB_RECORD_COPIED_KEY_REFERENCE` of this slot of the copied keys.
+    CopiedReference {
+        /// The slot.
+        slot: usize,
+    },
+    /// The deletion of `CPB_RECORD_COPIED_KEY_EVIDENCE` of this slot, whose evidence the host has.
+    DeleteCopiedEvidence {
+        /// The slot.
+        slot: usize,
+    },
     /// `CPB_RECORD_REMOVED`: the group owner removed the device by the group state of this number
     /// (format 7.6).
     Removed {

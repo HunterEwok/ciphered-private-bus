@@ -295,6 +295,11 @@ impl Core<'_> {
             .peer_slot(device.as_bytes())
             .and_then(|slot| self.peer_table.get(slot))
             .and_then(|entry| entry.peer.as_ref());
+        // A device whose key the core keeps as copied is refused for good, with or without a
+        // session held (`api.md` 5.3).
+        if self.is_copied(device) || peer.is_some_and(|peer| peer.marks.key_copied) {
+            return Err(refuse(Status::PeerKeyCopied, here!()));
+        }
         // Before a group state certificate is taken in the session, a member sends only to the
         // host (format 9.5; goal 9).
         if !self.is_ready() && !peer.is_some_and(|peer| peer.link.is_host) {
@@ -307,9 +312,6 @@ impl Core<'_> {
             peer.filter(|peer| peer.pipe.keys.is_some()).ok_or_else(|| refuse(Status::NoPeerSession, here!()))?;
         if peer.marks.key_revoked {
             return Err(refuse(Status::PeerKeyRevoked, here!()));
-        }
-        if peer.marks.key_copied {
-            return Err(refuse(Status::PeerKeyCopied, here!()));
         }
         if !peer.link.may_send_to {
             return Err(refuse(Status::NotPermitted, here!()));

@@ -25,6 +25,7 @@
 
 mod certify;
 pub mod config;
+pub mod copied;
 pub mod events;
 pub mod failure;
 pub mod group;
@@ -50,6 +51,8 @@ pub mod window;
 // `unit_no_suite` runs in every build.
 #[cfg(test)]
 mod unit_certify;
+#[cfg(test)]
+mod unit_copied;
 #[cfg(test)]
 mod unit_core;
 #[cfg(test)]
@@ -88,6 +91,7 @@ mod unit_window;
 use zeroize::Zeroize;
 
 use self::config::{Config, MemoryPlan};
+use self::copied::CopiedSlot;
 use self::events::{Event, EventQueue, EventSlot};
 use self::failure::{
     Failure, SECTION_DIAGNOSTICS, SECTION_END, SECTION_NUMBERS, SECTION_PARTS, SECTION_RANDOMNESS, SECTION_RECORDS,
@@ -123,6 +127,8 @@ pub struct Tables<'m> {
     pub peers: &'m mut [PeerSlot],
     /// Their transport addresses, `max_addresses_per_peer` entries for each.
     pub addresses: &'m mut [AddressSlot],
+    /// The copied keys, `max_copied_keys` entries.
+    pub copied: &'m mut [CopiedSlot],
     /// The transfers, `max_open_transfers` entries.
     pub transfers: &'m mut [TransferSlot],
     /// The outgoing data packets, `max_queued_packets` entries.
@@ -161,6 +167,9 @@ struct Areas<'m> {
     message_out: &'m mut [u8],
     message_in: &'m mut [u8],
     answer_signature: &'m mut [u8],
+    evidence: &'m mut [u8],
+    /// Bytes of the place of one copied key in `evidence`.
+    evidence_stride: usize,
     peer_bytes: &'m mut [u8],
     certificate: &'m mut [u8],
     /// The group state certificate that came with a group state being taken.
@@ -221,6 +230,7 @@ impl<'m> Areas<'m> {
         let (message_out, rest) = rest.split_at_mut_checked(areas.message_out)?;
         let (message_in, rest) = rest.split_at_mut_checked(areas.message_in)?;
         let (answer_signature, rest) = rest.split_at_mut_checked(areas.answer_signature)?;
+        let (evidence, rest) = rest.split_at_mut_checked(areas.evidence)?;
         let (peer_bytes, rest) = rest.split_at_mut_checked(areas.peer_bytes)?;
         let (certificate, rest) = rest.split_at_mut_checked(areas.certificate)?;
         let (certificate, next_certificate) = halves(certificate)?;
@@ -252,6 +262,8 @@ impl<'m> Areas<'m> {
             message_out,
             message_in,
             answer_signature,
+            evidence,
+            evidence_stride: areas.evidence.checked_div(plan.copied_slots).unwrap_or(0),
             peer_bytes,
             certificate,
             next_certificate,
@@ -273,6 +285,7 @@ impl<'m> Areas<'m> {
         self.message_out.zeroize();
         self.message_in.zeroize();
         self.answer_signature.zeroize();
+        self.evidence.zeroize();
         self.peer_bytes.zeroize();
         self.windows.zeroize();
         self.queued_payloads.zeroize();
@@ -317,10 +330,23 @@ impl<'m> Areas<'m> {
     /// The area a record of `kind` is given back into: the records of a full group state and of
     /// the group state certificate issued into their own areas, where the host keeps them, every
     /// other into the area of records given back.
-    fn loading_area(&mut self, kind: RecordKind) -> &mut [u8] {
+    fn loading_area(&mut self, kind: RecordKind, index: u32) -> &mut [u8] {
         match kind {
             RecordKind::FullGroupState => self.full_group_state,
             RecordKind::GroupStateCertificate => self.issued_certificate,
+            // The record of copied key evidence goes into the place of its slot; past the slots
+            // there is no place, and the record is refused once its header is read.
+            RecordKind::CopiedKeyEvidence => {
+                let stride = self.evidence_stride;
+                let place = usize::try_from(index)
+                    .ok()
+                    .and_then(|slot| stride.checked_mul(slot))
+                    .and_then(|start| Some(start..start.checked_add(stride)?));
+                match place {
+                    Some(range) if range.end <= self.evidence.len() => self.evidence.get_mut(range).unwrap_or_default(),
+                    _ => &mut [],
+                }
+            }
             _ => self.record_in,
         }
     }
@@ -490,6 +516,8 @@ pub struct Core<'m> {
     log_table: &'m mut [LogRecord],
     peer_table: &'m mut [PeerSlot],
     address_table: &'m mut [AddressSlot],
+    /// The copied keys (format 7.3).
+    copied_table: &'m mut [CopiedSlot],
     transfer_table: &'m mut [TransferSlot],
     queue_table: &'m mut [QueueSlot],
     transfers: TransferState,
@@ -504,6 +532,9 @@ pub struct Core<'m> {
     /// The number of the group state that removed the device, from its record given back
     /// (format 7.6).
     removed_by: Option<u32>,
+    /// The cipher suite of the records of copied keys given back, checked against the group at
+    /// the first session.
+    copied_suite: Option<CipherSuite>,
     group_records: GroupRecordLengths,
     /// The record index under which the records of the group state held and its lines are
     /// written; the next generation goes under the other one (see [`group`]).
@@ -546,7 +577,7 @@ impl<'m> Core<'m> {
     /// `CPB_STATUS_MEMORY_TOO_SMALL` if a table is shorter than the plan of `config` needs, and
     /// `CPB_STATUS_INVALID_ARGUMENT` if one is longer.
     pub fn new(config: Config, tables: Tables<'m>) -> Result<Self, Failure> {
-        let Tables { store, events, log, peers, addresses, transfers, queue, bytes } = tables;
+        let Tables { store, events, log, peers, addresses, copied, transfers, queue, bytes } = tables;
         let plan = config.plan()?;
         let too_small = |location| Failure::new(Status::MemoryTooSmall, failure::SECTION_MEMORY, location);
         let sizes = [
@@ -555,6 +586,7 @@ impl<'m> Core<'m> {
             (log.len(), plan.log_slots),
             (peers.len(), plan.peer_slots),
             (addresses.len(), plan.address_slots),
+            (copied.len(), plan.copied_slots),
             (transfers.len(), plan.transfer_slots),
             (queue.len(), plan.queue_slots),
             (bytes.len(), plan.areas.total()?),
@@ -577,6 +609,7 @@ impl<'m> Core<'m> {
             log_table: log,
             peer_table: peers,
             address_table: addresses,
+            copied_table: copied,
             transfer_table: transfers,
             queue_table: queue,
             transfers: TransferState::default(),
@@ -589,6 +622,7 @@ impl<'m> Core<'m> {
             boot_count: 0,
             boot_record_loaded: false,
             removed_by: None,
+            copied_suite: None,
             group_records: GroupRecordLengths::default(),
             held_index: ONLY_INDEX,
             group: None,
@@ -784,7 +818,7 @@ impl<'m> Core<'m> {
             self.loading = None;
             self.areas.record_in.zeroize();
             if let Some(kind) = RecordKind::from_value(record_kind) {
-                self.areas.loading_area(kind).zeroize();
+                self.areas.loading_area(kind, record_index).zeroize();
             }
             self.phase = Phase::RecordRefused;
         }
@@ -826,6 +860,8 @@ impl<'m> Core<'m> {
                     RecordKind::DeviceKey => self.device_key.is_some() || record_index != ONLY_INDEX,
                     RecordKind::BootCountAndSeed => self.boot_record_loaded || record_index != ONLY_INDEX,
                     RecordKind::Removed => self.removed_by.is_some() || record_index != ONLY_INDEX,
+                    // Checked when the record is taken: the slot is the index.
+                    RecordKind::CopiedKeyEvidence | RecordKind::CopiedKeyReference => false,
                     _ => self.group_records.of(kind, record_index).is_none_or(|length| length.is_some()),
                 };
                 if loaded_before || length < RECORD_HEADER_LENGTH {
@@ -846,7 +882,7 @@ impl<'m> Core<'m> {
         let end = offset.checked_add(bytes.len()).filter(|end| *end <= loading.length);
         let end = end.ok_or_else(|| invalid_argument(here!()))?;
         // Bytes past the area are not kept: a record that long is refused once its header is read.
-        let area = self.areas.loading_area(kind);
+        let area = self.areas.loading_area(kind, loading.index);
         let capacity = area.len();
         if let Some(kept) = bytes.get(..capacity.saturating_sub(offset).min(bytes.len())) {
             let kept_end = offset.saturating_add(kept.len());
@@ -880,6 +916,15 @@ impl<'m> Core<'m> {
 
     /// Takes a whole record of `length` bytes, at the start of the area of records given back.
     fn apply_record(&mut self, kind: RecordKind, index: u32, length: usize) -> Result<(), Failure> {
+        if kind == RecordKind::CopiedKeyEvidence {
+            // Read in the place of its slot, where it stays.
+            let loaded = self.load_copied_evidence(index, length);
+            if let Err(refusal) = loaded {
+                self.areas.loading_area(kind, index).zeroize();
+                return Err(record_failure(refusal, here!()));
+            }
+            return Ok(());
+        }
         let area: &[u8] = match kind {
             RecordKind::FullGroupState => self.areas.full_group_state,
             RecordKind::GroupStateCertificate => self.areas.issued_certificate,
@@ -916,6 +961,13 @@ impl<'m> Core<'m> {
                 self.removed_by = Some(number);
                 Ok(())
             }
+            RecordKind::CopiedKeyReference => {
+                let mut copy = [0; copied::LONGEST_REFERENCE_RECORD];
+                let kept =
+                    copy.get_mut(..length).ok_or_else(|| record_failure(RecordRefusal::invalid("length"), here!()))?;
+                kept.copy_from_slice(bytes);
+                self.load_copied_reference(index, kept).map_err(|refusal| record_failure(refusal, here!()))
+            }
             RecordKind::Group
             | RecordKind::GroupState
             | RecordKind::OwnLine
@@ -947,7 +999,7 @@ impl<'m> Core<'m> {
                     host::decode_issued_certificate(bytes, &self.config).map(|_| ())
                 };
                 if let Err(refusal) = read {
-                    self.areas.loading_area(kind).zeroize();
+                    self.areas.loading_area(kind, index).zeroize();
                     return Err(record_failure(refusal, here!()));
                 }
                 let held = self
@@ -1250,6 +1302,12 @@ impl<'m> Core<'m> {
         }
         // The records are all given back before the first session (`api.md` 3.1).
         let group = if self.phase == Phase::Loading { self.take_group_records(key)? } else { self.group };
+        // Evidence that the own key is copied, stored before a restart, stops the device again
+        // (format 7.3, 9.8).
+        if self.phase == Phase::Loading && self.check_copied_records(group.map(|held| held.suite))? {
+            self.stop(StopReason::OwnKeyCopied)?;
+            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
+        }
         let Some(boot_count) = self.boot_count.checked_add(1) else {
             // The session with the largest boot count has ended: the device stops (format 13.2).
             self.stop(StopReason::BootCountExhausted)?;
@@ -1310,7 +1368,12 @@ impl<'m> Core<'m> {
             Some((slot, start, end)) => {
                 let (store_id, content) = self.store.entry(self.store_table, slot).ok_or(Status::Internal)?;
                 let length = self.store.lending().map_or(end, |lending| lending.length);
-                let part = self.areas.record_out.get(start..end).ok_or(Status::Internal)?;
+                // The record of copied key evidence is lent from its place.
+                let part = match content {
+                    StoreContent::CopiedEvidence { slot } => self.evidence_record(slot),
+                    _ => Some(&*self.areas.record_out),
+                };
+                let part = part.and_then(|area| area.get(start..end)).ok_or(Status::Internal)?;
                 let (record_kind, record_version, secret) = match content {
                     StoreContent::DeviceKey => (
                         RecordKind::DeviceKey,
@@ -1327,18 +1390,33 @@ impl<'m> Core<'m> {
                         (RecordKind::GroupStateCertificate, host::ISSUED_CERTIFICATE_FORM, false)
                     }
                     StoreContent::Removed { .. } => (RecordKind::Removed, records::REMOVED_FORM, false),
+                    StoreContent::CopiedEvidence { .. } | StoreContent::DeleteCopiedEvidence { .. } => {
+                        (RecordKind::CopiedKeyEvidence, copied::EVIDENCE_FORM, false)
+                    }
+                    StoreContent::CopiedReference { .. } => {
+                        (RecordKind::CopiedKeyReference, copied::REFERENCE_FORM, false)
+                    }
                     StoreContent::Generation { kind, .. } => {
                         (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
                     }
                 };
                 let record_index = match content {
                     StoreContent::Generation { .. } => self.next_index(),
+                    StoreContent::CopiedEvidence { slot }
+                    | StoreContent::CopiedReference { slot }
+                    | StoreContent::DeleteCopiedEvidence { slot } => {
+                        u32::try_from(slot).map_err(|_| Status::Internal)?
+                    }
                     _ => ONLY_INDEX,
+                };
+                let operation = match content {
+                    StoreContent::DeleteCopiedEvidence { .. } => StoreOperation::Delete,
+                    _ => StoreOperation::Write,
                 };
                 let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
                 Ok(Some(StorePart {
                     store_id,
-                    operation: StoreOperation::Write,
+                    operation,
                     secret,
                     record_version,
                     record_kind,
@@ -1419,6 +1497,13 @@ impl<'m> Core<'m> {
                 let length = records::encode_removed(group_state_number, self.areas.record_out)?;
                 Ok((content, length))
             }
+            StoreContent::CopiedEvidence { slot } => {
+                let length = self.evidence_record(slot).ok_or(Status::Internal)?.len();
+                Ok((content, length))
+            }
+            StoreContent::CopiedReference { slot } => Ok((content, self.write_reference_record(slot)?)),
+            // A deletion has no bytes.
+            StoreContent::DeleteCopiedEvidence { .. } => Ok((content, 0)),
             StoreContent::Generation { kind, .. } => {
                 // Made when the group state was offered; unchanged while it is being written.
                 let areas = &mut self.areas;
@@ -1502,6 +1587,12 @@ impl<'m> Core<'m> {
             (StoreContent::Removed { group_state_number }, written) => {
                 self.removal_record_stored(group_state_number, written);
             }
+            (
+                StoreContent::CopiedEvidence { .. }
+                | StoreContent::CopiedReference { .. }
+                | StoreContent::DeleteCopiedEvidence { .. },
+                written,
+            ) => self.copied_record_stored(content, written),
         }
         if written {
             self.step(SECTION_RECORDS, here!());
@@ -1627,6 +1718,7 @@ impl<'m> Core<'m> {
         self.boot_count = 0;
         self.boot_record_loaded = false;
         self.removed_by = None;
+        self.copied_suite = None;
         self.group_records = GroupRecordLengths::default();
         self.held_index = ONLY_INDEX;
         self.group = None;
@@ -1666,6 +1758,7 @@ impl<'m> Core<'m> {
             *slot = PeerSlot::default();
         }
         self.address_table.fill(AddressSlot::default());
+        self.copied_table.fill(CopiedSlot::default());
         for slot in self.transfer_table.iter_mut() {
             *slot = TransferSlot::default();
         }

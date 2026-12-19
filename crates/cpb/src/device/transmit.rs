@@ -177,6 +177,9 @@ impl Core<'_> {
             if let Some(reply) = self.write_clear_reply()? {
                 return Ok(Some(reply));
             }
+            if let Some(evidence) = self.write_evidence_to_host()? {
+                return Ok(Some(evidence));
+            }
             return self.write_next_packet();
         }
         let length = self.write_own_announcement(session.boot_count)?;

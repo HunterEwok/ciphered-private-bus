@@ -260,6 +260,7 @@ impl Core<'_> {
             PacketContent::Data(data) => self.take_data(slot, device, &data)?,
             PacketContent::GroupStateUpdate(update) => self.take_update(device, &update)?,
             PacketContent::StateRequest(request) => self.take_state_request(slot, device, request)?,
+            PacketContent::Evidence(evidence) => self.take_evidence_packet(&evidence.evidence)?,
             _ => return Err(discard(Rule::None, SECTION_LATER, here!())),
         }
         if let Some(place) = once

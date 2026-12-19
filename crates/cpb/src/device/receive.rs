@@ -292,6 +292,19 @@ impl Core<'_> {
         }
         let message = AnyMessage::decode(bytes, held.suite)
             .map_err(|error| Discard::new(rule_of(&error), SECTION_READING, here!()))?;
+        // Nothing is taken from a device whose key the core keeps as copied, not even an earlier
+        // announcement, which gets nothing back (format 7.3).
+        let announcing = match &message {
+            AnyMessage::SessionAnnouncement(announcement) => Some(announcement.device),
+            AnyMessage::AddressedSessionAnnouncement(announcement) => Some(announcement.device),
+            AnyMessage::AnnouncementWithLine(message) => Some(message.announcement.device()),
+            _ => None,
+        };
+        if let Some(device) = announcing.and_then(KeyReference::new)
+            && self.is_copied(device)
+        {
+            return Err(Discard::new(Rule::CopiedKey, SECTION_SEND_BACK, here!()).of(device).into());
+        }
         match message {
             AnyMessage::SessionAnnouncement(announcement) => {
                 self.take_host_announcement(from, &Announcement::Session(announcement))
@@ -303,6 +316,7 @@ impl Core<'_> {
             AnyMessage::HostLine(message) => self.take_host_line(&message),
             AnyMessage::KeyNotInGroup(message) => self.take_key_not_in_group(from, &message),
             AnyMessage::AnnouncementWithState(message) => self.take_announcement_with_state(from, &message, bytes),
+            AnyMessage::CopiedKeyEvidence(message) => self.take_copied_key_evidence(&message, false),
             _ => Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into()),
         }
     }
@@ -533,10 +547,9 @@ impl Core<'_> {
                     .ok_or_else(|| internal(here!()))?;
                 match boot_count.cmp(&held_boot_count) {
                     core::cmp::Ordering::Equal if held_session == session => (slot, false),
-                    // Another key with the same boot count is copied key evidence (format 7.3),
-                    // which this version of the library does not make yet.
+                    // Another key with the same boot count is copied key evidence (format 7.3).
                     core::cmp::Ordering::Equal => {
-                        return Err(discard(Rule::Session, SECTION_ANNOUNCEMENT, here!()));
+                        return Err(self.evidence_from_sessions(slot, device, announcement, member_key));
                     }
                     // A lower boot count is answered with the announcement held (format 7.3).
                     core::cmp::Ordering::Less => return Err(self.send_back(from, slot, device)),

@@ -16,6 +16,9 @@ const WITH_LINE_BASE: [usize; 6] = [292, 5046, 6575, 8917, 290, 292];
 /// `AnnouncementWithState` with a `SessionAnnouncement`, without permissions and path hashes
 /// (format 13.4).
 const WITH_STATE_BASE: [usize; 6] = [568, 21_465, 13_941, 16_347, 693, 568];
+/// `CopiedKeyEvidence` in each registered suite, shortest and longest (format 13.4).
+const EVIDENCE_SIZES: [(usize, usize); 6] =
+    [(620, 878), (8847, 11_215), (16_353, 18_721), (20_397, 23_725), (743, 999), (620, 878)];
 /// `GroupStateCertificate` with empty sets (format 13.4).
 const CERTIFICATE_SIZES: [usize; 6] = [194, 2533, 5966, 7300, 257, 194];
 /// Bytes of an empty line set: its three lengths.
@@ -47,6 +50,10 @@ fn the_lengths_are_those_of_13_4() {
         assert_eq!(
             longest_announcement_with_state(suite),
             WITH_STATE_BASE[position].checked_add(extra_set).unwrap().checked_add(extra_path).unwrap()
+        );
+        assert_eq!(
+            (copied_key_evidence_length(suite, false), longest_copied_key_evidence(suite)),
+            EVIDENCE_SIZES[position]
         );
         let extra_sets = extra_set.checked_mul(2).unwrap();
         assert_eq!(longest_certificate(suite), CERTIFICATE_SIZES[position].checked_add(extra_sets).unwrap());

@@ -8,6 +8,7 @@ use zeroize::ZeroizeOnDrop;
 
 use super::drbg::HmacDrbg;
 use super::hpke::HpkeContext;
+use super::schedule::{HostResponseKeys, PacketKeys};
 
 /// Compiles only if every listed type is erased when dropped.
 const fn erased_on_drop<T: ZeroizeOnDrop>() {}
@@ -15,6 +16,8 @@ const fn erased_on_drop<T: ZeroizeOnDrop>() {}
 const _: () = {
     erased_on_drop::<HmacDrbg>();
     erased_on_drop::<HpkeContext>();
+    erased_on_drop::<PacketKeys>();
+    erased_on_drop::<HostResponseKeys>();
 };
 
 #[cfg(test)]
@@ -39,5 +42,11 @@ mod tests {
         let context = HpkeContext::filled_for_tests(MARK);
         shows_no_secret(&format!("{context:?}"));
         assert_eq!(format!("{context:?}"), "HpkeContext");
+        let keys = PacketKeys::filled_for_tests(MARK);
+        shows_no_secret(&format!("{keys:?}"));
+        assert_eq!(format!("{keys:?}"), "PacketKeys");
+        let response = HostResponseKeys::filled_for_tests(MARK);
+        shows_no_secret(&format!("{response:?}"));
+        assert_eq!(format!("{response:?}"), "HostResponseKeys");
     }
 }

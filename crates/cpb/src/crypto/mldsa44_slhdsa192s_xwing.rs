@@ -12,7 +12,7 @@
 use ml_dsa::MlDsa44;
 
 use super::sha256_chacha20poly1305 as common;
-use super::{CryptoError, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, slhdsa, xwing};
+use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, slhdsa, xwing};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0002.
@@ -66,8 +66,16 @@ impl SuiteCrypto for MlDsa44SlhDsa192sXWing {
         common::hash(parts, out)
     }
 
+    fn hash_fed(&self, feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError> {
+        common::hash_fed(feed, out)
+    }
+
     fn hmac(&self, key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError> {
         common::hmac(key, parts, out)
+    }
+
+    fn hmac_fed(&self, key: &[u8], feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError> {
+        common::hmac_fed(key, feed, out)
     }
 
     fn hkdf_extract(&self, salt: &[u8], ikm: &[&[u8]], prk: &mut [u8]) -> Result<(), CryptoError> {

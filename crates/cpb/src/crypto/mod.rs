@@ -27,6 +27,7 @@ mod mldsa44_slhdsa192s_xwing;
 mod one_shot_random;
 #[cfg(feature = "suite-0x0001")]
 mod p256_chacha20poly1305;
+pub mod schedule;
 mod secrets;
 #[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002"))]
 mod sha256_chacha20poly1305;
@@ -35,6 +36,8 @@ mod slhdsa;
 #[cfg(feature = "suite-0x0002")]
 mod xwing;
 
+#[cfg(test)]
+mod unit_crypto_vectors;
 #[cfg(test)]
 mod unit_sources;
 #[cfg(test)]
@@ -153,6 +156,10 @@ const fn check_signed_parts(message: &[&[u8]]) -> Result<(), CryptoError> {
     if message.len() > MAX_SIGNED_PARTS { Err(CryptoError::Length) } else { Ok(()) }
 }
 
+/// A function that passes bytes, in order, to the function it is given: the input of
+/// [`SuiteCrypto::hash_fed`] and [`SuiteCrypto::hmac_fed`].
+pub type Feed<'f> = &'f mut dyn FnMut(&mut dyn FnMut(&[u8]));
+
 /// What the core asks of the provider of one cipher suite (format 4.9).
 ///
 /// A list of slices stands for their concatenation, so that no caller has to copy parts into
@@ -174,12 +181,27 @@ pub trait SuiteCrypto: Sync {
     /// [`CryptoError::Length`] if `out` is not Nh bytes.
     fn hash(&self, parts: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError>;
 
+    /// `Hash` of the bytes that `feed` passes, in order, to the function it is given: a value
+    /// written field by field is hashed without being held whole.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Length`] if `out` is not Nh bytes.
+    fn hash_fed(&self, feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError>;
+
     /// `HMAC` with the hash of the suite (RFC 2104): writes Nh bytes into `out`.
     ///
     /// # Errors
     ///
     /// [`CryptoError::Length`] if `out` is not Nh bytes.
     fn hmac(&self, key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError>;
+
+    /// `HMAC` of the bytes that `feed` passes on, as [`SuiteCrypto::hash_fed`].
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Length`] if `out` is not Nh bytes.
+    fn hmac_fed(&self, key: &[u8], feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError>;
 
     /// `HKDF-Extract(salt, IKM)` (RFC 5869, Section 2.2): writes the Nh-byte PRK into `prk`.
     ///

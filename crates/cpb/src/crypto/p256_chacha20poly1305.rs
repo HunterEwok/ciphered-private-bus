@@ -21,7 +21,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
 use super::sha256_chacha20poly1305::{self as common, HASH_LENGTH, check_length, sha256};
-use super::{CryptoError, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
+use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0001.
@@ -128,8 +128,16 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         common::hash(parts, out)
     }
 
+    fn hash_fed(&self, feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError> {
+        common::hash_fed(feed, out)
+    }
+
     fn hmac(&self, key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError> {
         common::hmac(key, parts, out)
+    }
+
+    fn hmac_fed(&self, key: &[u8], feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError> {
+        common::hmac_fed(key, feed, out)
     }
 
     fn hkdf_extract(&self, salt: &[u8], ikm: &[&[u8]], prk: &mut [u8]) -> Result<(), CryptoError> {

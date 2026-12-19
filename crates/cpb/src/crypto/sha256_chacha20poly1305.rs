@@ -11,7 +11,7 @@ use hkdf::{Hkdf, HkdfExtract};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
-use super::CryptoError;
+use super::{CryptoError, Feed};
 
 /// Bytes of SHA-256 output, Nh (format 4.2).
 pub(super) const HASH_LENGTH: usize = 32;
@@ -45,6 +45,17 @@ pub(super) fn hash(parts: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError> {
     Ok(())
 }
 
+/// `Hash` of the bytes that `feed` passes on (see [`SuiteCrypto::hash_fed`]).
+///
+/// [`SuiteCrypto::hash_fed`]: super::SuiteCrypto::hash_fed
+pub(super) fn hash_fed(feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError> {
+    check_length(out, HASH_LENGTH)?;
+    let mut digest = Sha256::new();
+    feed(&mut |bytes| digest.update(bytes));
+    out.copy_from_slice(&digest.finalize());
+    Ok(())
+}
+
 /// `HMAC` with SHA-256 (RFC 2104).
 pub(super) fn hmac(key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError> {
     check_length(out, HASH_LENGTH)?;
@@ -52,6 +63,17 @@ pub(super) fn hmac(key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), Cr
     for part in parts {
         mac.update(part);
     }
+    out.copy_from_slice(&mac.finalize().into_bytes());
+    Ok(())
+}
+
+/// `HMAC` with SHA-256 of the bytes that `feed` passes on (see [`SuiteCrypto::hmac_fed`]).
+///
+/// [`SuiteCrypto::hmac_fed`]: super::SuiteCrypto::hmac_fed
+pub(super) fn hmac_fed(key: &[u8], feed: Feed<'_>, out: &mut [u8]) -> Result<(), CryptoError> {
+    check_length(out, HASH_LENGTH)?;
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(key).map_err(|_| CryptoError::Length)?;
+    feed(&mut |bytes| mac.update(bytes));
     out.copy_from_slice(&mac.finalize().into_bytes());
     Ok(())
 }

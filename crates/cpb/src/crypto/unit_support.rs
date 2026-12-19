@@ -9,7 +9,8 @@
         feature = "suite-0x0002",
         feature = "suite-0x0003",
         feature = "suite-0x0004",
-        feature = "suite-0x0005"
+        feature = "suite-0x0005",
+        feature = "suite-0x0006"
     )),
     allow(dead_code, reason = "only the vectors of a cipher suite read JSON")
 )]
@@ -70,8 +71,17 @@ pub(super) fn published(name: &str) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-/// What a Wycheproof test expects.
-#[cfg(cpb_published_vectors)]
+/// What a Wycheproof test expects. Suite 0x0005 reads no file of Project Wycheproof.
+#[cfg(all(
+    cpb_published_vectors,
+    any(
+        feature = "suite-0x0001",
+        feature = "suite-0x0002",
+        feature = "suite-0x0003",
+        feature = "suite-0x0004",
+        feature = "suite-0x0006"
+    )
+))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Expected {
     Valid,
@@ -79,7 +89,16 @@ enum Expected {
     Acceptable,
 }
 
-#[cfg(cpb_published_vectors)]
+#[cfg(all(
+    cpb_published_vectors,
+    any(
+        feature = "suite-0x0001",
+        feature = "suite-0x0002",
+        feature = "suite-0x0003",
+        feature = "suite-0x0004",
+        feature = "suite-0x0006"
+    )
+))]
 fn expected(test: &Value) -> Expected {
     match test["result"].as_str().unwrap() {
         "valid" => Expected::Valid,
@@ -99,7 +118,16 @@ pub(super) fn wycheproof(name: &str, text: &str, passes: impl Fn(&Value, &Value)
 
 /// As [`wycheproof`], `passes` giving `None` for a test this crate has no interface for (such as
 /// a signature over a given mu); the count of those is printed and they are not counted.
-#[cfg(cpb_published_vectors)]
+#[cfg(all(
+    cpb_published_vectors,
+    any(
+        feature = "suite-0x0001",
+        feature = "suite-0x0002",
+        feature = "suite-0x0003",
+        feature = "suite-0x0004",
+        feature = "suite-0x0006"
+    )
+))]
 pub(super) fn wycheproof_where_applicable(
     name: &str,
     text: &str,

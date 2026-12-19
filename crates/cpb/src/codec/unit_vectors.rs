@@ -20,14 +20,14 @@ use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
 /// The released set of vectors this module reads.
-const RELEASE: &str = "vectors-7b1905d";
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-7b1905d/format");
+const RELEASE: &str = "vectors-0118233";
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-0118233/format");
 
 /// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out: the release,
 /// the file and the id. Each must still be in its file, so that the list is emptied when they go.
 const WITHDRAWN: &[(&str, &str, &str)] = &[
-    // Format 4.2: suite 0x0006 has no short bootstrapping code, nor anything that uses one.
-    ("vectors-7b1905d", "0x0006", "ShortCodeContext/well-formed"),
+    // Format 6.2: one key in two lines of the group state.
+    ("vectors-0118233", "0x0001", "GroupStateUpdatePacketContent/member-line-permission-for-another-line"),
 ];
 
 /// Whether the vector `id` of `file` is withdrawn from [`RELEASE`].

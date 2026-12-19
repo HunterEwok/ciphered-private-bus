@@ -47,6 +47,10 @@ mod sha256_chacha20poly1305;
 mod sha384_aes256gcm;
 #[cfg(feature = "suite-0x0002")]
 mod slhdsa;
+#[cfg(feature = "suite-0x0006")]
+mod sm2_sm4gcm;
+#[cfg(feature = "suite-0x0006")]
+mod sm3_sm4gcm;
 #[cfg(feature = "suite-0x0005")]
 mod streebog_kuznyechik;
 #[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
@@ -57,6 +61,8 @@ mod unit_crypto_vectors;
 #[cfg(test)]
 mod unit_mldsa;
 #[cfg(test)]
+mod unit_public_keys;
+#[cfg(test)]
 mod unit_sources;
 #[cfg(test)]
 mod unit_sources_0x0002;
@@ -66,6 +72,8 @@ mod unit_sources_0x0003;
 mod unit_sources_0x0004;
 #[cfg(test)]
 mod unit_sources_0x0005;
+#[cfg(test)]
+mod unit_sources_0x0006;
 #[cfg(test)]
 mod unit_support;
 
@@ -181,7 +189,8 @@ fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
     feature = "suite-0x0002",
     feature = "suite-0x0003",
     feature = "suite-0x0004",
-    feature = "suite-0x0005"
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
 ))]
 const fn check_signed_parts(message: &[&[u8]]) -> Result<(), CryptoError> {
     if message.len() > MAX_SIGNED_PARTS { Err(CryptoError::Length) } else { Ok(()) }
@@ -346,6 +355,14 @@ pub trait SuiteCrypto: Sync {
 
     /// `Verify(public_key, message, signature)` (format 4.9).
     ///
+    /// Public keys have no check of form of their own: a line, an announcement or a group state
+    /// that carries a public key which is not a key of its algorithm is read like any other. Such
+    /// a key is refused here, and every error of this function is the failure of the signature
+    /// check, at its place in the order of checks. In the suites with elliptic curves a key is
+    /// refused when its point is not on the curve or a coordinate is not below the prime of the
+    /// field; in suite 0x0005, on the curve with cofactor 4, also when its point is outside the
+    /// subgroup of order `q`, where every key `Q = dP` of RFC 7091 lies.
+    ///
     /// # Errors
     ///
     /// [`CryptoError::Length`] for more than [`MAX_SIGNED_PARTS`] parts,
@@ -368,6 +385,17 @@ pub fn suite_crypto(suite: CipherSuite) -> Option<&'static dyn SuiteCrypto> {
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384 => Some(&mldsa87_mlkem1024::SUITE),
         #[cfg(feature = "suite-0x0005")]
         CipherSuite::Gost256Gost512KuznyechikMgmStreebog256 => Some(&gost256_gost512_kuznyechikmgm::SUITE),
+        #[cfg(feature = "suite-0x0006")]
+        CipherSuite::Sm2Sm4GcmSm3 => Some(&sm2_sm4gcm::SUITE),
+        // A build with every suite has no other.
+        #[cfg(not(all(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005",
+            feature = "suite-0x0006"
+        )))]
         _ => None,
     }
 }

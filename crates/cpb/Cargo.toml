@@ -45,6 +45,7 @@ suite-0x0003 = [
 ]
 suite-0x0004 = ["dep:ml-dsa", "dep:ml-kem", "dep:shake", "dep:rand_core", "dep:aes-gcm"]
 suite-0x0005 = ["dep:streebog", "dep:kuznyechik", "dep:crypto-bigint"]
+suite-0x0006 = ["dep:sm2", "dep:sm3", "dep:sm4", "dep:aes-gcm"]
 
 [dependencies]
 # Every version is pinned; one crate and one version for each primitive.
@@ -67,6 +68,9 @@ rand_core = { version = "=0.10.1", default-features = false, optional = true }
 streebog = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
 kuznyechik = { version = "=0.9.0", default-features = false, features = ["zeroize"], optional = true }
 crypto-bigint = { version = "=0.7.12", default-features = false, features = ["zeroize"], optional = true }
+sm2 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "dsa"], optional = true }
+sm3 = { version = "=0.5.0", default-features = false, optional = true }
+sm4 = { version = "=0.6.0", default-features = false, features = ["zeroize"], optional = true }
 
 [dev-dependencies]
 # Reads the message vectors of the unit tests; never part of the library.

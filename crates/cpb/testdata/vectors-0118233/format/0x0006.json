@@ -1013,26 +1013,6 @@
    "description": "a well-formed AdmissionRequest"
   },
   {
-   "id": "ShortCodeContext/well-formed",
-   "read_as": "structure",
-   "type": "ShortCodeContext",
-   "receiver_minor_version": 0,
-   "bytes": "105931cef1ea7325ba2c7159da451ee6b5000604b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe000155b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693",
-   "outcome": "accept",
-   "value": {
-    "label": "5931cef1ea7325ba2c7159da451ee6b5",
-    "cipher_suite": "cpb_sm2_sm4gcm_sm3",
-    "group": {
-     "owner_key": "04b235c802f8b910694208785136e0c60c98452fad6603edb034fa76eff472cc3e9bbd668945e679ced112e4d081d1dd117c2223d2dba6291fdb00d031c22f38fe",
-     "epoch": 1,
-     "next_owner_key_hash": "55b421b42811d805475b26788c536b22640480c150d99561696d656bb8902693"
-    }
-   },
-   "section": "8.6",
-   "requirements": [],
-   "description": "a well-formed ShortCodeContext"
-  },
-  {
    "id": "Packet/well-formed",
    "read_as": "message",
    "type": "Packet",

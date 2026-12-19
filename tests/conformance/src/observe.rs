@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! What a test reads of a run at the interface: the cipher suites the library supports, the
+//! messages, records and events of a device, and the time.
+
+use cpb_simulator::{Participant, World};
+use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
+
+use crate::group::{SETTLE_STEPS, state_of};
+use crate::states::message_kind;
+use crate::{Claim, Failure, SUITES, Strength, supports};
+
+/// The cipher suites the library supports, as `cpb_get_suite_lengths` says.
+#[must_use]
+pub fn supported_suites() -> Vec<cpb_cipher_suite> {
+    SUITES.iter().copied().filter(|suite| supports(*suite).0).collect()
+}
+
+/// Fails when the library supports no cipher suite, so that a test that checked nothing does not
+/// pass.
+///
+/// # Errors
+///
+/// `suites` is empty.
+pub fn require_suites(test: &str, suites: &[cpb_cipher_suite]) -> Result<(), Failure> {
+    if suites.is_empty() {
+        return Err(Failure::from(format!(
+            "{test}: the library supports no cipher suite, so nothing was checked (format 4.11)"
+        )));
+    }
+    Ok(())
+}
+
+/// The claim of a check of a sentence the text states.
+#[must_use]
+pub const fn required<'a>(
+    test: &'a str,
+    requirements: &'a [&'a str],
+    section: &'a str,
+    expected: &'a str,
+) -> Claim<'a> {
+    Claim { test, requirements, section, expected, strength: Strength::Required }
+}
+
+/// A time of the format in seconds, as a time of the interface in milliseconds.
+#[must_use]
+pub fn milliseconds(seconds: u32) -> u64 {
+    u64::from(seconds) * u64::from(CPB_MILLISECONDS_PER_SECOND)
+}
+
+/// The kinds of the messages a device sent since `mark`, in order.
+#[must_use]
+pub fn sent_kinds(world: &World, device: usize, mark: usize) -> Vec<cpb_message_kind> {
+    world
+        .sent_since(Participant::Device(device), mark)
+        .iter()
+        .filter_map(|envelope| message_kind(&envelope.bytes))
+        .collect()
+}
+
+/// Whether a device holds a record of `kind`.
+#[must_use]
+pub fn holds_record(world: &World, device: usize, kind: cpb_record_kind) -> bool {
+    world.devices.get(device).is_some_and(|holder| holder.store.records().any(|(name, _)| name.kind == kind.0))
+}
+
+/// Whether a device asked to write a record of `kind` that is not confirmed yet.
+#[must_use]
+pub fn asks_to_store(world: &World, device: usize, kind: cpb_record_kind) -> bool {
+    world
+        .devices
+        .get(device)
+        .is_some_and(|holder| holder.store.pending().iter().any(|pending| pending.name.kind == kind.0))
+}
+
+/// Whether a device reported an event of `kind` since `mark`.
+#[must_use]
+pub fn reported_kind(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> bool {
+    world.events_since(Participant::Device(device), mark).iter().any(|event| event.kind == kind)
+}
+
+/// Moves the world on until the time passes `seconds` from now or nothing is left to do.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn run_for(world: &mut World, seconds: u32) -> Result<(), Failure> {
+    let until = world.now.saturating_add(milliseconds(seconds));
+    for _ in 0..SETTLE_STEPS {
+        if world.now >= until || !world.step()? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Moves the world one step at a time until `device` begins a new session; gives the mark of the
+/// step in which it did, or none if it did not within the steps of a run.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn step_until_new_session(world: &mut World, device: usize) -> Result<Option<usize>, Failure> {
+    let first = state_of(world, device)?.boot_count;
+    for _ in 0..SETTLE_STEPS {
+        let mark = world.mark();
+        if !world.step()? {
+            return Ok(None);
+        }
+        if state_of(world, device)?.boot_count != first {
+            return Ok(Some(mark));
+        }
+    }
+    Ok(None)
+}

@@ -934,25 +934,25 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-002"
 state = "First host without a group state"
 input = "`group_closure`"
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[transition]]
 id = "T-003"
 state = "Bootstrapped"
 input = "`group_closure`"
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[transition]]
 id = "T-004"
 state = "Group member without a group state certificate, Group member"
 input = "`group_closure`"
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[transition]]
 id = "T-005"
 state = "Host without a group state certificate, Host"
 input = "`group_closure`"
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[transition]]
 id = "T-006"
@@ -970,19 +970,19 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-008"
 state = "First host without a group state, Bootstrapped"
 input = "`owner_key_update`"
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[transition]]
 id = "T-009"
 state = "Group member without a group state certificate, Group member"
 input = "`owner_key_update`"
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure", "tests/conformance/tests/closure_and_epochs.rs::members_are_ready_again_in_the_next_epoch", "tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[transition]]
 id = "T-010"
 state = "Host without a group state certificate, Host"
 input = "`owner_key_update`"
-tests = []
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[transition]]
 id = "T-011"

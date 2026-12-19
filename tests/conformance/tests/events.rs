@@ -16,16 +16,19 @@
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, SETTLE_STEPS, event_kinds, group_with_members, hosted_group, new_device, settle_network,
-    state_of, step_ok,
+    CODE_VALID_SECONDS, event_kinds, group_with_members, hosted_group, new_device, settle_network, state_of, step_ok,
 };
-use cpb_conformance::states::{DeviceState, message_kind, reach};
-use cpb_conformance::{Claim, Failure, SUITES, Strength, check, fail_if_any, record, supports};
+use cpb_conformance::observe::{
+    asks_to_store, holds_record, milliseconds, reported_kind, require_suites, required, run_for, sent_kinds,
+    step_until_new_session, supported_suites,
+};
+use cpb_conformance::states::{DeviceState, reach};
+use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
-    CPB_MILLISECONDS_PER_SECOND, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_code_close_reason, cpb_core_state,
-    cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_short_code_close_reason,
+    CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_code_close_reason, cpb_core_state, cpb_event_kind,
+    cpb_message_kind, cpb_record_kind, cpb_role, cpb_short_code_close_reason,
 };
 
 use DeviceState::{
@@ -42,46 +45,6 @@ const QUIET_CODE_LIFETIMES: u32 = 4;
 /// How long a device that keeps no session bound, window or code is watched, in seconds: past the
 /// longest window of a short code and every code of these tests.
 const QUIET_HORIZON_SECONDS: u32 = QUIET_CODE_LIFETIMES * CODE_VALID_SECONDS;
-
-fn supported_suites() -> Vec<cpb_cipher_suite> {
-    SUITES.iter().copied().filter(|suite| supports(*suite).0).collect()
-}
-
-fn require_suites(test: &str, suites: &[cpb_cipher_suite]) -> Result<(), Failure> {
-    if suites.is_empty() {
-        return Err(Failure::from(format!(
-            "{test}: the library supports no cipher suite, so nothing was checked (format 4.11)"
-        )));
-    }
-    Ok(())
-}
-
-fn required<'a>(test: &'a str, requirements: &'a [&'a str], section: &'a str, expected: &'a str) -> Claim<'a> {
-    Claim { test, requirements, section, expected, strength: Strength::Required }
-}
-
-fn milliseconds(seconds: u32) -> u64 {
-    u64::from(seconds) * u64::from(CPB_MILLISECONDS_PER_SECOND)
-}
-
-fn sent_kinds(world: &World, device: usize, mark: usize) -> Vec<cpb_message_kind> {
-    world
-        .sent_since(Participant::Device(device), mark)
-        .iter()
-        .filter_map(|envelope| message_kind(&envelope.bytes))
-        .collect()
-}
-
-fn holds_record(world: &World, device: usize, kind: cpb_record_kind) -> bool {
-    world.devices.get(device).is_some_and(|holder| holder.store.records().any(|(name, _)| name.kind == kind.0))
-}
-
-fn asks_to_store(world: &World, device: usize, kind: cpb_record_kind) -> bool {
-    world
-        .devices
-        .get(device)
-        .is_some_and(|holder| holder.store.pending().iter().any(|pending| pending.name.kind == kind.0))
-}
 
 /// The row of C.3 for the startup of a state, and how its new session is announced.
 fn startup_row(state: DeviceState) -> (&'static str, Option<cpb_message_kind>) {
@@ -225,33 +188,6 @@ fn lifetime_row(state: DeviceState) -> (&'static str, cpb_message_kind) {
     }
 }
 
-/// Moves the world one step at a time until `device` begins a new session; gives the mark of the
-/// step in which it did, or none if it did not within the steps of a run.
-fn step_until_new_session(world: &mut World, device: usize) -> Result<Option<usize>, Failure> {
-    let first = state_of(world, device)?.boot_count;
-    for _ in 0..SETTLE_STEPS {
-        let mark = world.mark();
-        if !world.step()? {
-            return Ok(None);
-        }
-        if state_of(world, device)?.boot_count != first {
-            return Ok(Some(mark));
-        }
-    }
-    Ok(None)
-}
-
-/// Moves the world on until the time passes `seconds` from now or nothing is left to do.
-fn run_for(world: &mut World, seconds: u32) -> Result<(), Failure> {
-    let until = world.now.saturating_add(milliseconds(seconds));
-    for _ in 0..SETTLE_STEPS {
-        if world.now >= until || !world.step()? {
-            break;
-        }
-    }
-    Ok(())
-}
-
 fn lifetime_end_in_state(
     test: &str,
     suite: cpb_cipher_suite,
@@ -331,11 +267,6 @@ fn sessions_end_at_their_lifetime() -> Result<(), Failure> {
         }
     }
     fail_if_any(TEST, SEED, &failed)
-}
-
-/// Whether a device reported an event of `kind` since `mark`.
-fn reported_kind(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> bool {
-    world.events_since(Participant::Device(device), mark).iter().any(|event| event.kind == kind)
 }
 
 /// A new device opens the window of its short code and no host answers: at the end of the window it

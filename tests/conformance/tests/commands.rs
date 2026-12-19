@@ -22,8 +22,9 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, SETTLE_STEPS, begin_member_sessions, event_kinds, group_with_members, new_device,
     reported, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::states::{DeviceState, message_kind, reach};
-use cpb_conformance::{Claim, Failure, SUITES, Strength, check, fail_if_any, record, supports};
+use cpb_conformance::observe::{holds_record, require_suites, required, sent_kinds, supported_suites};
+use cpb_conformance::states::{DeviceState, reach};
+use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
@@ -60,38 +61,6 @@ const LIVE_STATES: [DeviceState; 8] = [
     Host,
     HostAfterClosure,
 ];
-
-/// The cipher suites the library supports, as `cpb_get_suite_lengths` says.
-fn supported_suites() -> Vec<cpb_cipher_suite> {
-    SUITES.iter().copied().filter(|suite| supports(*suite).0).collect()
-}
-
-/// Fails when the library supports no cipher suite, so that a test that checked nothing does not
-/// pass.
-fn require_suites(test: &str, suites: &[cpb_cipher_suite]) -> Result<(), Failure> {
-    if suites.is_empty() {
-        return Err(Failure::from(format!(
-            "{test}: the library supports no cipher suite, so nothing was checked (format 4.11)"
-        )));
-    }
-    Ok(())
-}
-
-fn required<'a>(test: &'a str, requirements: &'a [&'a str], section: &'a str, expected: &'a str) -> Claim<'a> {
-    Claim { test, requirements, section, expected, strength: Strength::Required }
-}
-
-fn sent_kinds(world: &World, device: usize, mark: usize) -> Vec<cpb_message_kind> {
-    world
-        .sent_since(Participant::Device(device), mark)
-        .iter()
-        .filter_map(|envelope| message_kind(&envelope.bytes))
-        .collect()
-}
-
-fn holds_record(world: &World, device: usize, kind: cpb_record_kind) -> bool {
-    world.devices.get(device).is_some_and(|holder| holder.store.records().any(|(name, _)| name.kind == kind.0))
-}
 
 /// The packets of `transfer_number` a device reported accepted since `mark`, by packet number.
 fn accepted_packets(world: &World, device: usize, mark: usize, transfer_number: u32) -> Vec<u64> {

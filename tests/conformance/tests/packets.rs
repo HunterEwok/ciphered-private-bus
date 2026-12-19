@@ -1,0 +1,553 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The rows of format Appendix C.3 whose input is a packet that an honest device sends: line
+//! packets (format 9.13), setup and data packets to the host and from a group member to one without
+//! a group state certificate (9.5), a certificate of a later group state and the state request it
+//! brings (9.6, 9.11, 9.7), a group state update that removes the receiver (7.6), an update
+//! unavailable packet (9.8) and the bootstrap acknowledgement (9.9). Packets of kinds that no honest
+//! device sends to the receiver are not made here: the test has no session private key under which
+//! to seal them.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::catalog::{remove_member, update_owner_key};
+use cpb_conformance::group::{
+    Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
+    group_with_members, hosted_group, hosted_group_with, new_device, settle_network, state_of, step_ok,
+};
+use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
+use cpb_conformance::states::{discard_claim, discards, message_kind};
+use cpb_conformance::{Failure, check};
+use cpb_simulator::interface::{Destination, EventDetail};
+use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
+use cpb_sys::{
+    cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
+};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x5041_434B_4554_5321;
+
+const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
+
+/// The data packets of a transfer in these tests.
+const TRANSFER_LENGTH: u32 = 3;
+/// The application protocol of these transfers, one without a limit of its own.
+const TRANSFER_PROTOCOL: u16 = 7;
+/// The payload of each data packet.
+const PAYLOAD: &[u8] = b"packet";
+/// The number of the first data packet; the setup packet is number 0 (format 9.5).
+const FIRST_DATA_PACKET: u32 = 1;
+/// The owner key updates a host that keeps the fewest keeps (format 13.3).
+const ONE_KEPT_UPDATE: u32 = 1;
+/// Owner key updates a group member misses while it is out of reach: more than the host keeps.
+const MISSED_UPDATES: usize = 2;
+/// The new display name of the group in a next group state.
+const NEW_GROUP_NAME: &[u8] = b"renamed group";
+
+/// The key references whose display names a device reported since `mark`.
+fn names_reported(world: &World, device: usize, mark: usize) -> Vec<(Vec<u8>, Vec<u8>)> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_PEER_DISPLAY_NAME)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Device { device, display_name, .. } => Some((device.clone(), display_name.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `device` reported the display name of `peer` since `mark`, as its line names it.
+fn knows_name(world: &World, device: usize, mark: usize, peer: &Member) -> bool {
+    names_reported(world, device, mark)
+        .iter()
+        .any(|(reference, name)| *reference == peer.reference && *name == peer.name)
+}
+
+/// The packets `sender` sent since `mark` to the device with `reference`.
+fn packets_to(world: &World, sender: usize, mark: usize, reference: &[u8]) -> Vec<Envelope> {
+    world
+        .sent_since(Participant::Device(sender), mark)
+        .into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(PACKET))
+        .filter(|envelope| match &envelope.destination {
+            Destination::Device { key_reference, .. } => key_reference == reference,
+            Destination::AllDevices | Destination::Reply { .. } => true,
+        })
+        .cloned()
+        .collect()
+}
+
+/// Whether `device` reported, since `mark`, a transfer opened by the device with `peer`.
+fn opened_from(world: &World, device: usize, mark: usize, peer: &[u8]) -> bool {
+    world.events_since(Participant::Device(device), mark).iter().any(|event| {
+        event.kind == cpb_event_kind::CPB_EVENT_TRANSFER_OPENED
+            && matches!(&event.detail, EventDetail::Transfer { peer: from, .. } if from == peer)
+    })
+}
+
+/// How many data packets from `peer` `device` reported accepted since `mark`.
+fn accepted_from(world: &World, device: usize, mark: usize, peer: &[u8]) -> usize {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED)
+        .filter(|event| matches!(&event.detail, EventDetail::Transfer { peer: from, .. } if from == peer))
+        .count()
+}
+
+/// `sender` opens a transfer to `receiver` and sends all its data packets; the network settles.
+fn send_transfer(world: &mut World, test: &str, sender: &Member, receiver: &Member) -> Result<cpb_status, Failure> {
+    let (call, transfer) =
+        world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+    let opened = call.status;
+    if opened == cpb_status::CPB_STATUS_OK {
+        for packet in FIRST_DATA_PACKET..=TRANSFER_LENGTH {
+            let call = world.send_data(
+                sender.device,
+                &receiver.reference,
+                transfer,
+                packet,
+                packet == TRANSFER_LENGTH,
+                PAYLOAD,
+            )?;
+            step_ok(world, test, "api.md 4.4, format 9.5", call)?;
+        }
+    }
+    settle_network(world, test)?;
+    Ok(opened)
+}
+
+/// A bootstrapped device takes the host's line and name; group members take each other's lines
+/// and names once they hold a group state certificate, and the host takes the line of each group
+/// member.
+///
+/// Requirement: T-055
+/// Requirement: T-066
+/// Requirement: T-071
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn devices_take_the_lines_of_the_devices_they_deal_with() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let device = new_device(&mut world, TEST, "bootstrapped device", suite)?;
+        let mark = world.mark();
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"bootstrapped device")?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-055"],
+                "format C.3, 9.13",
+                "a bootstrapped device takes the line packet of the host: it reports CPB_EVENT_PEER_DISPLAY_NAME with \
+                 the host's display name",
+            ),
+            &format!("names reported: {:?}", names_reported(&world, device, mark)),
+            knows_name(&world, device, mark, &group.host),
+        )?;
+        let mut world = World::new(SEED);
+        let mark = world.mark();
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(first), Some(second)) = (group.members.first(), group.members.get(1)) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-066"],
+                "format C.3, 9.13",
+                "two group members in their sessions take each other's line packets: each reports \
+                 CPB_EVENT_PEER_DISPLAY_NAME with the other's display name",
+            ),
+            &format!(
+                "first: {:?}; second: {:?}",
+                names_reported(&world, first.device, mark),
+                names_reported(&world, second.device, mark)
+            ),
+            knows_name(&world, first.device, mark, second) && knows_name(&world, second.device, mark, first),
+        )?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-071"],
+                "format C.3, 9.13",
+                "the host takes the line packet of each group member: it reports CPB_EVENT_PEER_DISPLAY_NAME with each \
+                 group member's display name",
+            ),
+            &format!("host: {:?}", names_reported(&world, group.host.device, mark)),
+            group.members.iter().all(|member| knows_name(&world, group.host.device, mark, member)),
+        )?;
+    }
+    Ok(())
+}
+
+/// The host takes a transfer of a group member whose line permits it, each data packet once: a
+/// copy of any packet of the transfer given again is discarded.
+///
+/// Requirement: T-059
+/// Requirement: T-060
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_takes_a_transfer_of_a_member_once() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 1)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let host = group.host.device;
+        let mark = world.mark();
+        let opened = send_transfer(&mut world, TEST, &member, &group.host)?;
+        let accepted = accepted_from(&world, host, mark, &member.reference);
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-059", "T-060"],
+                "format C.3, 9.5",
+                "the host takes the setup packet of a group member whose permissions contain its line index \
+                 (CPB_EVENT_TRANSFER_OPENED) and each data packet of the transfer (CPB_EVENT_PACKET_ACCEPTED)",
+            ),
+            &format!(
+                "open_transfer {opened:?}; host: {}; accepted {accepted} of {TRANSFER_LENGTH}",
+                event_kinds(&world, Participant::Device(host), mark)
+            ),
+            opened_from(&world, host, mark, &member.reference)
+                && u32::try_from(accepted).is_ok_and(|count| count == TRANSFER_LENGTH),
+        )?;
+        for packet in packets_to(&world, member.device, mark, &group.host.reference) {
+            let claim = discard_claim(
+                TEST,
+                &["T-059", "T-060"],
+                "format C.3, 9.5",
+                "the host discards a copy of a setup or data packet it has taken: at most once for each packet",
+            );
+            if !discards(&mut world, claim, host, &packet.from_address, packet.bytes)? {
+                return Err(Failure::from(format!("{TEST}: T-060 the host took a copy of a packet again")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The host is out of reach and a group member begins a new session, in which it holds no group
+/// state certificate: it still takes the line packet of another group member, but discards that
+/// member's setup packet, which only the host may send it now.
+///
+/// Requirement: T-056
+/// Requirement: T-066
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(sender), Some(receiver)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        world.isolated.push(Participant::Device(group.host.device));
+        let mark = world.mark();
+        let call = world.start_session(receiver.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let ready = state_of(&mut world, receiver.device)?.ready;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-066"],
+                "format C.3, 9.5, 9.13",
+                "a group member that holds no group state certificate in its new session takes the line packet of \
+                 another group member: it reports CPB_EVENT_PEER_DISPLAY_NAME",
+            ),
+            &format!("ready {ready}; names reported: {:?}", names_reported(&world, receiver.device, mark)),
+            !ready && knows_name(&world, receiver.device, mark, &sender),
+        )?;
+        let mark = world.mark();
+        let opened = send_transfer(&mut world, TEST, &sender, &receiver)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-056"],
+                "format C.3, 9.5",
+                "a group member without a group state certificate discards a setup packet of a device other than \
+                 the host, and so takes none of its data packets",
+            ),
+            &format!(
+                "open_transfer {opened:?}; receiver: {}",
+                event_kinds(&world, Participant::Device(receiver.device), mark)
+            ),
+            !opened_from(&world, receiver.device, mark, &sender.reference)
+                && accepted_from(&world, receiver.device, mark, &sender.reference) == 0,
+        )?;
+    }
+    Ok(())
+}
+
+/// A group member misses a next group state while it is out of reach; the host then certifies its
+/// group state again: the member, given a certificate of a later group state, asks the host for it,
+/// and the host's answer brings it to that group state with its certificate.
+///
+/// Requirement: T-061
+/// Requirement: T-069
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 1)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        rename_group(&mut world, TEST, &group)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let behind = state_of(&mut world, member.device)?;
+        let host = state_of(&mut world, group.host.device)?;
+        let mark = world.mark();
+        let call = world.certify_group_state(group.host.device)?;
+        step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, member.device)?;
+        let accepted = reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-061", "T-069"],
+                "format C.3, 9.6, 9.7, 9.11",
+                "a group member given a group state certificate of a later group state sends the host a state request; \
+                 the host answers with a group state update packet, which brings the member to the host's group \
+                 state (CPB_EVENT_GROUP_STATE_ACCEPTED) with its group state certificate: ready",
+            ),
+            &format!(
+                "member held group state {} while the host held {}; after: group state {}, ready {}; events: {}",
+                behind.group_state_number,
+                host.group_state_number,
+                after.group_state_number,
+                after.ready,
+                event_kinds(&world, participant, mark)
+            ),
+            behind.group_state_number < host.group_state_number
+                && accepted
+                && after.group_state_number == host.group_state_number
+                && after.ready,
+        )?;
+    }
+    Ok(())
+}
+
+/// The tool approves a next group state that only renames the group; the network settles.
+fn rename_group(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_set_group_name(group.tool, NEW_GROUP_NAME)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(world, test, "api.md 8, format 6.1", call)?;
+    settle_network(world, test)
+}
+
+/// The group owner removes a group member in its session: the host's group state update packet
+/// stops the removed member, which keeps that it was removed, and brings the other group member to
+/// the new group state with its certificate.
+///
+/// Requirement: T-062
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(kept), Some(removed)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let before = state_of(&mut world, kept.device)?;
+        let mark = world.mark();
+        remove_member(&mut world, TEST, &mut group, &removed)?;
+        let gone = state_of(&mut world, removed.device)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-062"],
+                "format C.3, 7.6, 9.7",
+                "a group member given a group state update packet with own_absence keeps in nonvolatile memory that it \
+                 was removed (CPB_RECORD_REMOVED), reports CPB_EVENT_STOPPED and stops with CPB_STOP_REMOVED",
+            ),
+            &format!(
+                "role {:?}, stop reason {:?}; removal kept: {}; events: {}",
+                gone.role,
+                gone.stop_reason,
+                holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED),
+                event_kinds(&world, Participant::Device(removed.device), mark)
+            ),
+            gone.role == cpb_role::CPB_ROLE_STOPPED
+                && gone.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+                && holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED)
+                && reported_kind(&world, removed.device, mark, cpb_event_kind::CPB_EVENT_STOPPED),
+        )?;
+        let after = state_of(&mut world, kept.device)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-062"],
+                "format C.3, 6.7, 9.7",
+                "a group member given a group state update packet of a later group state with own_line takes it \
+                 (CPB_EVENT_GROUP_STATE_ACCEPTED) and its group state certificate as the first of that group state: \
+                 ready",
+            ),
+            &format!(
+                "group state {} then {}; ready {}; events: {}",
+                before.group_state_number,
+                after.group_state_number,
+                after.ready,
+                event_kinds(&world, Participant::Device(kept.device), mark)
+            ),
+            after.group_state_number > before.group_state_number
+                && after.ready
+                && reported_kind(&world, kept.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
+        )?;
+    }
+    Ok(())
+}
+
+/// A host that keeps one owner key update; a group member misses two while it is out of reach and
+/// then announces a new session in its old epoch: the host answers with an update unavailable
+/// packet, and the member keeps that it took it and stops.
+///
+/// Requirement: T-063
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_the_host_cannot_bring_forward_stops() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut config = DeviceConfig::new(suite);
+        config.limits.kept_owner_key_updates = ONE_KEPT_UPDATE;
+        let mut group = hosted_group_with(&mut world, TEST, config)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        for _ in 0..MISSED_UPDATES {
+            update_owner_key(&mut world, TEST, &group)?;
+        }
+        world.isolated.retain(|isolated| *isolated != participant);
+        let mark = world.mark();
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, member.device)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-063"],
+                "format C.3, 9.8, 13.3",
+                "a group member whose epoch is older than the oldest owner key update the host keeps takes the host's \
+                 update unavailable packet: it keeps that it took it (CPB_RECORD_UPDATE_UNAVAILABLE), reports \
+                 CPB_EVENT_STOPPED and stops with CPB_STOP_UPDATE_UNAVAILABLE",
+            ),
+            &format!(
+                "role {:?}, stop reason {:?}; kept: {}; events: {}",
+                after.role,
+                after.stop_reason,
+                holds_record(&world, member.device, cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE),
+                event_kinds(&world, participant, mark)
+            ),
+            after.role == cpb_role::CPB_ROLE_STOPPED
+                && after.stop_reason == cpb_stop_reason::CPB_STOP_UPDATE_UNAVAILABLE
+                && holds_record(&world, member.device, cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE)
+                && reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_STOPPED),
+        )?;
+    }
+    Ok(())
+}
+
+/// The host takes the first bootstrap acknowledgement of a bootstrapping exchange of its own: it
+/// holds the admission request and closes the code; a copy of any packet of the exchange given
+/// again is discarded.
+///
+/// Requirement: T-075
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let host = group.host.device;
+        let mark = world.mark();
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"new device")?;
+        let count = |kind| {
+            world.events_since(Participant::Device(host), mark).iter().filter(|event| event.kind == kind).count()
+        };
+        let held = count(cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let closed = count(cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED);
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-075"],
+                "format C.3, 8.5, 9.9",
+                "the host takes the bootstrap acknowledgement of its own exchange once: it keeps the admission request \
+                 (CPB_RECORD_ADMISSION_REQUEST) and reports CPB_EVENT_ADMISSION_REQUEST_HELD and \
+                 CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once each",
+            ),
+            &format!("held {held}, closed {closed}; host: {}", event_kinds(&world, Participant::Device(host), mark)),
+            held == 1 && closed == 1 && holds_record(&world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST),
+        )?;
+        for packet in packets_to(&world, device, mark, &group.host.reference) {
+            let claim = discard_claim(
+                TEST,
+                &["T-075"],
+                "format C.3, 9.9",
+                "the host discards a copy of a packet of the bootstrapping exchange it has taken, the bootstrap \
+                 acknowledgement included: only the first is taken",
+            );
+            if !discards(&mut world, claim, host, &packet.from_address, packet.bytes)? {
+                return Err(Failure::from(format!("{TEST}: T-075 the host took a copy of a packet again")));
+            }
+        }
+    }
+    Ok(())
+}

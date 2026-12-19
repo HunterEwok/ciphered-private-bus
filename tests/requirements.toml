@@ -1252,13 +1252,13 @@ tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_g
 id = "T-055"
 state = "Bootstrapped"
 input = "`line`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with"]
 
 [[transition]]
 id = "T-056"
 state = "Group member without a group state certificate"
 input = "`setup`, `data`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member"]
 
 [[transition]]
 id = "T-057"
@@ -1276,31 +1276,31 @@ tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 id = "T-059"
 state = "Host without a group state certificate, Host"
 input = "`setup`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
 
 [[transition]]
 id = "T-060"
 state = "Host without a group state certificate, Host"
 input = "`data`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
 
 [[transition]]
 id = "T-061"
 state = "Group member without a group state certificate, Group member"
 input = "`certificate`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
 
 [[transition]]
 id = "T-062"
 state = "Group member without a group state certificate, Group member"
 input = "`group_state_update`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member"]
 
 [[transition]]
 id = "T-063"
 state = "Group member without a group state certificate, Group member"
 input = "`update_unavailable`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
 
 [[transition]]
 id = "T-064"
@@ -1318,7 +1318,7 @@ tests = []
 id = "T-066"
 state = "Group member without a group state certificate, Group member"
 input = "`line`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with", "tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member"]
 
 [[transition]]
 id = "T-067"
@@ -1336,7 +1336,7 @@ tests = []
 id = "T-069"
 state = "Host"
 input = "`state_request`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
 
 [[transition]]
 id = "T-070"
@@ -1348,7 +1348,7 @@ tests = []
 id = "T-071"
 state = "Host without a group state certificate, Host"
 input = "`line`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with"]
 
 [[transition]]
 id = "T-072"
@@ -1372,7 +1372,7 @@ tests = []
 id = "T-075"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap_ack`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
 
 [[transition]]
 id = "T-076"

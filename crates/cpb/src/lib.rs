@@ -32,5 +32,6 @@ pub mod codec;
 pub mod crypto;
 pub mod device;
 pub mod limits;
+pub mod signed;
 pub mod status;
 pub mod tree;

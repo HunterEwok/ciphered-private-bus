@@ -58,7 +58,7 @@ under it, against the vectors of its source:
 
 | Source | Where | Algorithms |
 | --- | --- | --- |
-| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11) |
+| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), SM4-GCM (RFC 8998), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11), SM3 and SM2 (the examples of GB/T 32905 and GB/T 32918.2 in their drafts) |
 | Project Wycheproof | fetched by `tools/fetch_vector_sources.py` | HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, SM4-GCM, ECDSA P-256, ECDH P-256, X25519, ML-DSA, ML-KEM |
 | NIST ACVP server | fetched by `tools/fetch_vector_sources.py` | ML-DSA, ML-KEM, SLH-DSA-SHA2-192s |
 

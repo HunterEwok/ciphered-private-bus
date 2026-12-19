@@ -1,3 +1,6 @@
+# Libraries of the tools that write and check the cryptographic vectors, each pinned by hash:
+#   pip install --require-hashes --no-deps --only-binary :all: -r tools/requirements.txt
+
 cffi==2.1.1 \
     --hash=sha256:046bfc24911b37851ee1b51aab8bffe713d89c68c6a057b09484ce9fd5f69b4e \
     --hash=sha256:06c72bb76605a4b0cd0aad6930b69d4baf7dd5d806cfc409b824191099700e66 \
@@ -163,22 +166,22 @@ cryptography==51.0.1 \
     --hash=sha256:f6fd4281d300fcdae8e26c8de037ad750eebba51a167199542d3b231992945eb \
     --hash=sha256:f9c18c710877eb0207015c39cc5bb13d923072e3410fa21c0f8dbccd78ca4ef7 \
     --hash=sha256:fe98363c62de07fa9ac1644432df4981eeefede15d14284b75dd365493b0a4dd
-    # via -r requirements.in
+    # used by tools/cpb_crypto
 dilithium-py==1.5.1 \
     --hash=sha256:21ab0cbd56e959d22b9dca59bd8af0e2a6f73703b14ad71d483ecf70438c73d7 \
     --hash=sha256:b86b734445d1dddf41179e901f82c92412a9c22cdec98075790de8882f0bf2c1
-    # via -r requirements.in
+    # used by tools/cpb_crypto
 gmssl==3.2.2 \
     --hash=sha256:59f069a91eb19ef59b9e7be4d436ed01c92ce064d3d7d45a8778fc07fd2cd068
-    # via -r requirements.in
+    # used by tools/cpb_crypto
 gostcrypto==1.2.5 \
     --hash=sha256:1e69b5c89d22435e690307470d8f561fcc10d5edecb847b90eb572038c2b6c2e \
     --hash=sha256:5cfc8b4c33d2a110fea0cfcb693b4a5f2b021004b9cf8d6bba8b78aab23d2001
-    # via -r requirements.in
+    # used by tools/cpb_crypto
 kyber-py==1.2.0 \
     --hash=sha256:517f4c8f5009f5b4dfb8f4bfd0f6d631bf56e0cad3f709282e6450e5d8eda6aa \
     --hash=sha256:9062b7c307b4b84980ec6b775091558d60c488985c4e8081eeb66fd4bb29a354
-    # via -r requirements.in
+    # used by tools/cpb_crypto
 pycparser==3.12 \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6
@@ -283,4 +286,4 @@ slh-dsa==0.2.5 \
     --hash=sha256:f5ceb6ee84d224a71a2985af74d41bbdaa0d767e168ab7c21188beb83b398143 \
     --hash=sha256:f7c7dab477a18460b392b5124649f2e0b9356ce3aa12edcf122ad93faa69227b \
     --hash=sha256:fcb4eab246b56d1c352be9b657c30d2f56d6cf5e098f1da4b11d9029fd21b813
-    # via -r requirements.in
+    # used by tools/cpb_crypto

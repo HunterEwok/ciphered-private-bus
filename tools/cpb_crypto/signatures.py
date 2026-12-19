@@ -19,15 +19,23 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, mldsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87
+from gmssl.sm2 import CryptSM2
 from slhdsa import PublicKey as SlhDsaPublicKey
 from slhdsa import SecretKey as SlhDsaSecretKey
 from slhdsa import sha2_192s
 from slhdsa.lowlevel.addresses import Address
 from slhdsa.lowlevel.xmss import XMSS
 
+from cpb_crypto.curves import CURVE_SM2, P256_ORDER, PointError, PrimeCurve
+from cpb_crypto.hashing import SM3, hmac
+
 P256_SCALAR_LENGTH = 32
 UNCOMPRESSED_POINT = 0x04
 MLDSA_SEED_LENGTH = 32
+SM2_DEFAULT_IDENTIFIER = b"1234567812345678"
+BITS_PER_BYTE = 8
+IDENTIFIER_LENGTH_FIELD = 2
+SM2_NONCE_LABEL = b"SM2 nonce of the vector tools"
 # Public key and signature lengths in bytes, [FIPS204], Section 4, Table 2.
 MLDSA44_PUBLIC_KEY_LENGTH = 1312
 MLDSA44_SIGNATURE_LENGTH = 2420
@@ -65,7 +73,7 @@ class EcdsaP256:
     seed_length: int = 32
     public_key_length: int = 65
     signature_length: int = 64
-    order: int = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+    order: int = P256_ORDER
 
     def key_pair(self, seed: bytes) -> tuple[bytes, bytes]:
         scalar = scalar_from_seed(seed, self.order)
@@ -185,8 +193,100 @@ class SlhDsaSha2192s:
         return SlhDsaPublicKey.from_digest(public_key, sha2_192s).verify_pure(message, signature)
 
 
+@dataclass(frozen=True)
+class Sm2:
+    """SM2 with SM3 of GB/T 32918.2, Sections 6 and 7 ([RFC8998], Section 3.2.1), written out over the
+    arithmetic of curves.py: a public key is the uncompressed point and a signature is r || s, each
+    32 bytes big-endian (format.md, Section 4.8). The nonce k is this tool's own deterministic choice;
+    on curveSM2 with the default identifier, gmssl makes every signature again with the same k and
+    must give the same bytes."""
+
+    curve: PrimeCurve = CURVE_SM2
+    identifier: bytes = SM2_DEFAULT_IDENTIFIER
+    name: str = "SM2 with SM3"
+    seed_length: int = 32
+    public_key_length: int = 65
+    signature_length: int = 64
+
+    def z_value(self, public_point: tuple[int, int]) -> bytes:
+        """Z = SM3(ENTL || ID || a || b || xG || yG || xA || yA), GB/T 32918.2, Section 5.5."""
+        length = self.curve.element_length
+        fields = (self.curve.a, self.curve.b, *self.curve.generator, *public_point)
+        entl = (len(self.identifier) * BITS_PER_BYTE).to_bytes(IDENTIFIER_LENGTH_FIELD, "big")
+        return SM3.digest(entl + self.identifier + b"".join(value.to_bytes(length, "big") for value in fields))
+
+    def digest_of(self, public_point: tuple[int, int], message: bytes) -> int:
+        return int.from_bytes(SM3.digest(self.z_value(public_point) + message), "big")
+
+    def key_pair(self, seed: bytes) -> tuple[bytes, bytes]:
+        """d in [1, n - 2] (GB/T 32918.1, Section 6.1)."""
+        scalar = scalar_from_seed(seed, self.curve.order - 1)
+        public = self.curve.multiply(scalar, self.curve.generator)
+        return scalar.to_bytes(self.curve.element_length, "big"), self.curve.encode_uncompressed(public)
+
+    def sign_with_nonce(self, private_key: bytes, message: bytes, nonce: int) -> bytes | None:
+        """GB/T 32918.2, Section 6.1, with the k given; None where that k gives r = 0, r + k = n or s = 0."""
+        order = self.curve.order
+        secret = int.from_bytes(private_key, "big")
+        public_point = self.curve.multiply(secret, self.curve.generator)
+        digest = self.digest_of(public_point, message)
+        point = self.curve.multiply(nonce, self.curve.generator)
+        r = (digest + point[0]) % order
+        if r == 0 or r + nonce == order:
+            return None
+        s = pow(1 + secret, -1, order) * (nonce - r * secret) % order
+        if s == 0:
+            return None
+        length = self.curve.element_length
+        return r.to_bytes(length, "big") + s.to_bytes(length, "big")
+
+    def sign(self, private_key: bytes, message: bytes) -> bytes:
+        counter = 0
+        while True:
+            label = SM2_NONCE_LABEL + counter.to_bytes(IDENTIFIER_LENGTH_FIELD, "big")
+            nonce = scalar_from_seed(hmac(SM3, private_key, label + message), self.curve.order)
+            signature = self.sign_with_nonce(private_key, message, nonce)
+            if signature is not None:
+                self.check_with_gmssl(private_key, message, nonce, signature)
+                return signature
+            counter += 1
+
+    def check_with_gmssl(self, private_key: bytes, message: bytes, nonce: int, signature: bytes) -> None:
+        if self.curve != CURVE_SM2 or self.identifier != SM2_DEFAULT_IDENTIFIER:
+            return
+        public = self.curve.multiply(int.from_bytes(private_key, "big"), self.curve.generator)
+        public_hex = self.curve.encode_uncompressed(public)[1:].hex()
+        other = CryptSM2(private_key=private_key.hex(), public_key=public_hex)
+        digest = self.digest_of(public, message).to_bytes(self.curve.element_length, "big")
+        by_gmssl = other.sign(digest, f"{nonce:064x}")
+        if by_gmssl != signature.hex() or not other.verify_with_sm3(signature.hex(), message):
+            raise AssertionError("SM2: gmssl does not make or accept the same signature")
+
+    def verify(self, public_key: bytes, message: bytes, signature: bytes) -> bool:
+        """GB/T 32918.2, Section 7.1."""
+        if len(signature) != self.signature_length:
+            return False
+        try:
+            public_point = self.curve.decode_uncompressed(public_key)
+        except PointError:
+            return False
+        order = self.curve.order
+        length = self.curve.element_length
+        r, s = int.from_bytes(signature[:length], "big"), int.from_bytes(signature[length:], "big")
+        if not (0 < r < order and 0 < s < order):
+            return False
+        t = (r + s) % order
+        if t == 0:
+            return False
+        point = self.curve.add(self.curve.multiply(s, self.curve.generator), self.curve.multiply(t, public_point))
+        if point is None:
+            return False
+        return (self.digest_of(public_point, message) + point[0]) % order == r
+
+
 ECDSA_P256 = EcdsaP256()
 MLDSA44 = MlDsa("ML-DSA-44", MLDSA44_PUBLIC_KEY_LENGTH, MLDSA44_SIGNATURE_LENGTH)
 MLDSA65 = MlDsa("ML-DSA-65", MLDSA65_PUBLIC_KEY_LENGTH, MLDSA65_SIGNATURE_LENGTH)
 MLDSA87 = MlDsa("ML-DSA-87", MLDSA87_PUBLIC_KEY_LENGTH, MLDSA87_SIGNATURE_LENGTH)
 SLHDSA_SHA2_192S = SlhDsaSha2192s()
+SM2_WITH_SM3 = Sm2()

@@ -24,9 +24,10 @@ TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
 
 import fetch_vector_sources  # noqa: E402
-from cpb_crypto import aead, hashing, kem, signatures  # noqa: E402
+from cpb_crypto import aead, curves, hashing, kem, signatures  # noqa: E402
 from cryptography.exceptions import InvalidSignature  # noqa: E402
 from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87  # noqa: E402
+from gmssl import sm3 as gmssl_sm3  # noqa: E402
 from kyber_py.ml_kem import ML_KEM_768, ML_KEM_1024  # noqa: E402
 from slhdsa import PublicKey as SlhDsaPublicKey  # noqa: E402
 from slhdsa import SecretKey as SlhDsaSecretKey  # noqa: E402
@@ -41,6 +42,7 @@ P256_PRIVATE_LENGTH = 32
 X25519_LENGTH = 32
 MLDSA_MAXIMUM_CONTEXT = 255
 HEXADECIMAL = 16
+SAMPLE_COUNT = 8
 MLDSA_RANDOMNESS_LENGTH = 32
 
 
@@ -90,6 +92,13 @@ class Hashes(unittest.TestCase):
             with self.subTest(hash=case["hash"], test=case["test"]):
                 message = raw(case["message"]) * case["repeat"]
                 self.assertEqual(functions[case["hash"]].digest(message).hex(), case["digest"])
+
+    def test_sm3_examples(self) -> None:
+        for case in source_cases("sm3"):
+            with self.subTest(section=case["section"]):
+                message = raw(case["message"])
+                self.assertEqual(hashing.SM3.digest(message).hex(), case["digest"])
+                self.assertEqual(gmssl_sm3.sm3_hash(list(message)), case["digest"])
 
     def test_rfc4231_hmac(self) -> None:
         for case in source_cases("rfc4231"):
@@ -149,6 +158,13 @@ class AuthenticatedEncryption(unittest.TestCase):
             self.assertEqual(sealed.hex(), case["ciphertext"] + case["tag"])
             self.assertEqual(aead.CHACHA20_POLY1305.open(key, nonce, associated, sealed), plaintext)
 
+    def test_rfc8998_sm4_gcm(self) -> None:
+        for case in source_cases("rfc8998"):
+            key, nonce, associated, plaintext = (raw(case[name]) for name in ("key", "nonce", "aad", "plaintext"))
+            sealed = aead.SM4_GCM.seal(key, nonce, associated, plaintext)
+            self.assertEqual(sealed.hex(), case["ciphertext"] + case["tag"])
+            self.assertEqual(aead.SM4_GCM.open(key, nonce, associated, sealed), plaintext)
+
     def check_wycheproof_aead(self, name: str, make: Callable[[int], aead.Aead]) -> None:
         checked = 0
         for group, case in wycheproof_tests(external(self, name)):
@@ -194,6 +210,38 @@ class Signatures(unittest.TestCase):
                 accepted = signatures.ECDSA_P256.verify(public, raw(case["msg"]), raw(case["sig"]))
                 if case["result"] != ACCEPTABLE:
                     self.assertEqual(accepted, case["result"] == VALID)
+
+    def test_sm2_example(self) -> None:
+        for case in source_cases("sm2"):
+            numbers = {
+                name: int(case[name], HEXADECIMAL) for name in ("p", "a", "b", "generator_x", "generator_y", "order")
+            }
+            curve = curves.PrimeCurve("Fp-256 of the example", **numbers)
+            curve.check()
+            scheme = signatures.Sm2(curve=curve, identifier=raw(case["identifier"]))
+            public_point = curve.multiply(int(case["private_key"], HEXADECIMAL), curve.generator)
+            self.assertEqual(public_point, (int(case["public_x"], HEXADECIMAL), int(case["public_y"], HEXADECIMAL)))
+            self.assertEqual(scheme.z_value(public_point).hex(), case["z"])
+            message = raw(case["message"])
+            self.assertEqual(scheme.digest_of(public_point, message), int(case["digest"], HEXADECIMAL))
+            signature = scheme.sign_with_nonce(raw(case["private_key"]), message, int(case["nonce"], HEXADECIMAL))
+            self.assertEqual(signature.hex(), case["r"] + case["s"])
+            public = curve.encode_uncompressed(public_point)
+            self.assertTrue(scheme.verify(public, message, signature))
+            self.assertFalse(scheme.verify(public, message + b"!", signature))
+
+    def test_sm2_on_curve_sm2_agrees_with_gmssl(self) -> None:
+        """Every signature is made again by gmssl with the same nonce and checked by it (Sm2.sign)."""
+        curves.CURVE_SM2.check()
+        scheme = signatures.SM2_WITH_SM3
+        for number in range(SAMPLE_COUNT):
+            with self.subTest(sample=number):
+                private, public = scheme.key_pair(hashing.SHA256.digest(b"SM2 key %d" % number))
+                message = b"message %d" % number
+                signature = scheme.sign(private, message)
+                self.assertTrue(scheme.verify(public, message, signature))
+                tampered = bytes([signature[0] ^ 1]) + signature[1:]
+                self.assertFalse(scheme.verify(public, message, tampered))
 
     def test_acvp_mldsa_key_generation(self) -> None:
         document = external(self, "ML-DSA-keyGen-FIPS204")
@@ -323,6 +371,28 @@ class KeyEncapsulation(unittest.TestCase):
             secret, encapsulation = scheme.encap(raw(case["pkRm"]), raw(case["ikmE"]))
             self.assertEqual((secret.hex(), encapsulation.hex()), (case["shared_secret"], case["enc"]))
             self.assertEqual(scheme.decap(encapsulation, raw(case["skRm"])), secret)
+
+    def test_rfc9180_dhkem_p256_on_own_arithmetic(self) -> None:
+        """The DHKEM and the curve arithmetic that curveSM2 and the GOST curves use, on P-256."""
+        curves.P256_CURVE.check()
+        scheme = kem.Dhkem(
+            "DHKEM(P-256) on curves.py", kem.P256_OWN_ARITHMETIC, hashing.SHA256, kem.DHKEM_P256_HKDF_SHA256_IDENTIFIER
+        )
+        for case in source_cases("rfc9180"):
+            self.assertEqual(scheme.key_pair(raw(case["ikmR"])), (raw(case["skRm"]), raw(case["pkRm"])))
+            secret, encapsulation = scheme.encap(raw(case["pkRm"]), raw(case["ikmE"]))
+            self.assertEqual((secret.hex(), encapsulation.hex()), (case["shared_secret"], case["enc"]))
+            self.assertEqual(scheme.decap(encapsulation, raw(case["skRm"])), secret)
+
+    def test_wycheproof_ecdh_p256_on_own_arithmetic(self) -> None:
+        for _, case in wycheproof_tests(external(self, "ecdh_secp256r1_ecpoint_test")):
+            with self.subTest(tcId=case["tcId"]):
+                private = int(case["private"], HEXADECIMAL).to_bytes(P256_PRIVATE_LENGTH, "big")
+                shared = outcome_or_error(kem.P256_OWN_ARITHMETIC.shared_value, private, raw(case["public"]))
+                if case["result"] == VALID:
+                    self.assertEqual(shared, raw(case["shared"]))
+                elif case["result"] != ACCEPTABLE:
+                    self.assertIsInstance(shared, kem.KemError)
 
     def test_wycheproof_ecdh_p256(self) -> None:
         for _, case in wycheproof_tests(external(self, "ecdh_secp256r1_ecpoint_test")):

@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, mlkem, x25519
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from kyber_py.ml_kem import ML_KEM_768, ML_KEM_1024
 
+from cpb_crypto.curves import CURVE_SM2, P256_CURVE, P256_ORDER, PointError, PrimeCurve
 from cpb_crypto.hashing import SHA256, HashFunction, hkdf_expand, hkdf_extract
 
 HPKE_VERSION_LABEL = b"HPKE-v1"
@@ -90,7 +91,7 @@ class P256Group:
     name: str = "P-256"
     private_key_length: int = P256_ELEMENT_LENGTH
     public_key_length: int = 65
-    order: int = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+    order: int = P256_ORDER
     derive_mask: int = FULL_BYTE_MASK
 
     def public_key(self, private_key: bytes) -> bytes:
@@ -106,6 +107,59 @@ class P256Group:
             raise KemError(f"P-256 public key not on the curve: {error}") from error
         private = ec.derive_private_key(int.from_bytes(private_key, "big"), ec.SECP256R1())
         return private.exchange(ec.ECDH(), public)
+
+
+@dataclass(frozen=True)
+class WeierstrassGroup:
+    """DH on a curve of tools/cpb_crypto/curves.py: the x coordinate of (h * d) * Q, where h is the
+    cofactor; a public key not on the curve or a shared point at infinity makes it fail. Public keys
+    are uncompressed points (curveSM2, format.md, Section 4.8) or x || y little-endian (GOST,
+    Section 4.7); the x coordinate has the byte order of the public key."""
+
+    name: str
+    curve: PrimeCurve
+    little_endian: bool = False
+    derive_mask: int = FULL_BYTE_MASK
+
+    @property
+    def private_key_length(self) -> int:
+        return self.curve.element_length
+
+    @property
+    def public_key_length(self) -> int:
+        return len(self.encode(self.curve.generator))
+
+    @property
+    def order(self) -> int:
+        return self.curve.order
+
+    @property
+    def byte_order(self) -> str:
+        return "little" if self.little_endian else "big"
+
+    def encode(self, point: tuple[int, int] | None) -> bytes:
+        if self.little_endian:
+            return self.curve.encode_little_endian(point)
+        return self.curve.encode_uncompressed(point)
+
+    def decode(self, data: bytes) -> tuple[int, int] | None:
+        if self.little_endian:
+            return self.curve.decode_little_endian(data)
+        return self.curve.decode_uncompressed(data)
+
+    def public_key(self, private_key: bytes) -> bytes:
+        return self.encode(self.curve.multiply(int.from_bytes(private_key, "big"), self.curve.generator))
+
+    def shared_value(self, private_key: bytes, public_key: bytes) -> bytes:
+        try:
+            point = self.decode(public_key)
+        except PointError as error:
+            raise KemError(str(error)) from error
+        scalar = self.curve.cofactor * int.from_bytes(private_key, "big")
+        shared = self.curve.multiply(scalar, point)
+        if shared is None:
+            raise KemError(f"{self.name}: the shared point is the point at infinity")
+        return shared[0].to_bytes(self.curve.element_length, self.byte_order)
 
 
 @dataclass(frozen=True)
@@ -306,3 +360,6 @@ class XWing:
 P256 = P256Group()
 DHKEM_P256_HKDF_SHA256 = Dhkem("DHKEM(P-256, HKDF-SHA256)", P256, SHA256, DHKEM_P256_HKDF_SHA256_IDENTIFIER)
 XWING = XWing()
+P256_OWN_ARITHMETIC = WeierstrassGroup("P-256", P256_CURVE)
+"""P-256 on the arithmetic of curves.py, only to check that arithmetic and DHKEM over it."""
+SM2_GROUP = WeierstrassGroup("curveSM2", CURVE_SM2)

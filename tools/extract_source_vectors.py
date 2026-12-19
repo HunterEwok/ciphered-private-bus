@@ -300,6 +300,98 @@ def xwing(text: str) -> list[dict[str, Any]]:
     return [{"section": "Appendix C"} | case for case in cases]
 
 
+def value_after(text: str, label: str) -> str:
+    """Hex digits on the lines that follow a line that is the label, up to the first line that is
+    not groups of hex digits (blank lines just after the label are skipped)."""
+    lines = text.splitlines()
+    for number, line in enumerate(lines):
+        if line.strip() != label:
+            continue
+        digits = []
+        for following in lines[number + 1 :]:
+            if not following.strip() and not digits:
+                continue
+            if re.fullmatch(r"\s*(?:[0-9A-Fa-f]{2,8}\s*)+", following) is None:
+                break
+            digits.append(hex_digits(following))
+        if digits:
+            return "".join(digits)
+    raise SourceError(f"no value after {label!r}")
+
+
+def sm3_draft(text: str) -> list[dict[str, Any]]:
+    cases = []
+    for heading, next_heading, message_label in (
+        ("Appendix A.  Appendix A. Example 1", "Appendix B.", 'The input is "abc", which has ASCII expression:'),
+        ("Appendix B.  Appendix A. Example 2", "Appendix C.", "A message of 512 bits:"),
+    ):
+        body = section(text, heading, next_heading)
+        cases.append(
+            {
+                "section": heading.split("  ")[0].removesuffix("."),
+                "message": value_after(body, message_label),
+                "digest": value_after(body, "The hash value is:"),
+            }
+        )
+    return cases
+
+
+def sm2_draft(text: str) -> list[dict[str, Any]]:
+    introduction = section(text, "A.1.  General Introduction", "A.2.")
+    identity = re.search(r"identity be: (\S+)\.\s", introduction)
+    if identity is None:
+        raise SourceError("A.1: no identity")
+    body = section(text, "A.2.  Digital Signature of over E(Fp)", "A.3.")
+    message = re.search(r"The message M to be signed:(.+)$", body, re.MULTILINE)
+    if message is None:
+        raise SourceError("A.2: no message")
+    labels = {
+        "p": "A Prime p:",
+        "a": "The coefficient a:",
+        "b": "The coefficient b:",
+        "generator_x": "x-coordinate xG:",
+        "generator_y": "y-coordinate yG:",
+        "order": "degree n:",
+        "private_key": "The private key dA:",
+        "public_x": "x-coordinate xA:",
+        "public_y": "y-coordinate yA:",
+        "z": "ZA:",
+        "digest": "hash value e=H256(M):",
+        "nonce": "random number k:",
+        "r": "r:",
+        "s": "s:",
+    }
+    return [
+        {
+            "section": "A.2",
+            "identifier": identity.group(1).encode().hex(),
+            "message": message.group(1).strip().encode().hex(),
+        }
+        | {name: value_after(body, label) for name, label in labels.items()}
+    ]
+
+
+def rfc8998(text: str) -> list[dict[str, Any]]:
+    body = section(text, "A.1.  SM4-GCM Test Vectors", "A.2.")
+    fields = {}
+    names = {
+        "nonce": "Initialization Vector",
+        "key": "Key",
+        "plaintext": "Plaintext",
+        "aad": "Associated Data",
+        "ciphertext": "CipherText",
+        "tag": "Authentication Tag",
+    }
+    for name, label in names.items():
+        found = re.search(
+            rf"^\s+{re.escape(label)}:\s+((?:[0-9A-F]+\s*\n)(?:\s{{20,}}[0-9A-F]+\s*\n)*)", body, re.MULTILINE
+        )
+        if found is None:
+            raise SourceError(f"A.1: no {label}")
+        fields[name] = hex_digits(found.group(1))
+    return [{"section": "A.1"} | fields]
+
+
 @dataclass(frozen=True)
 class Source:
     name: str
@@ -358,6 +450,27 @@ SOURCES = (
         "https://www.ietf.org/archive/id/draft-connolly-cfrg-xwing-kem-11.txt",
         "1353f61f0d706199d86b6802eab83cabbb5195b2d99fb35bca20f5e4f83db786",
         xwing,
+    ),
+    Source(
+        "rfc8998",
+        "RFC 8998, ShangMi (SM) Cipher Suites for TLS 1.3",
+        "https://www.rfc-editor.org/rfc/rfc8998.txt",
+        "de2b7d694de1981464dacb6c3e5aaf45583a26e702fe523f25be4fd28eb85d78",
+        rfc8998,
+    ),
+    Source(
+        "sm3",
+        "SM3 Hash Function, draft-shen-sm3-hash-01 (the examples of GB/T 32905-2016)",
+        "https://www.ietf.org/archive/id/draft-shen-sm3-hash-01.txt",
+        "5533f7be468c6ecbd3bb6077d78491dbbe1411bb42dededef5ec417e54c6ee5c",
+        sm3_draft,
+    ),
+    Source(
+        "sm2",
+        "SM2 Digital Signature Algorithm, draft-shen-sm2-ecdsa-02 (the examples of GB/T 32918.2-2016)",
+        "https://www.ietf.org/archive/id/draft-shen-sm2-ecdsa-02.txt",
+        "f46cbfd74c572e33d3aa73a23777c05ccc2c32f93cc47e8a5875c8e67b2854a7",
+        sm2_draft,
     ),
 )
 

@@ -72,6 +72,10 @@ fn knows_name(world: &World, device: usize, mark: usize, peer: &Member) -> bool 
         .any(|(reference, name)| *reference == peer.reference && *name == peer.name)
 }
 
+/// The line packets of one group state one group member sends to another in one pipe when the first
+/// came too early (format 9.13: at most two).
+const LINE_PACKETS_OF_ONE_GROUP_STATE: usize = 2;
+
 /// The packets `sender` sent since `mark` to the device with `reference`.
 fn packets_to(world: &World, sender: usize, mark: usize, reference: &[u8]) -> Vec<Envelope> {
     world
@@ -655,7 +659,8 @@ fn hand_packets(world: &mut World, sender: usize, mark: usize, device: &Member) 
 /// other group member reaches it before the host's group state update packet, while it still holds
 /// the earlier group state, and it discards it. Once it takes the next group state and sends its own
 /// line packet, the other group member, which had sent its line packet to that session already,
-/// sends it once more; a transfer between them then goes through.
+/// sends it once more, and no more than that: two line packets of one group state in one pipe
+/// (format 9.13); a transfer between them then goes through.
 ///
 /// Requirement: R-060
 #[test]
@@ -680,6 +685,7 @@ fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> 
         hand_packets(&mut world, group.host.device, mark, &late)?;
         settle_network(&mut world, TEST)?;
         let after = world.mark();
+        let line_packets = packets_to(&world, sender.device, mark, &late.reference).len();
         let opened = send_transfer(&mut world, TEST, &sender, &late)?;
         let accepted = accepted_from(&world, late.device, after, &sender.reference);
         check(
@@ -689,13 +695,16 @@ fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> 
                 &["R-060"],
                 "format 9.13, 9.5",
                 "the group member whose line packet came too early sends it once more when it takes the other's line \
-                 packet of the next group state: the other then opens its transfer and accepts every data packet",
+                 packet of the next group state, two line packets in all: the other then opens its transfer and \
+                 accepts every data packet",
             ),
             &format!(
-                "open returned {opened:?}; transfer opened: {}; data packets accepted {accepted} of {TRANSFER_LENGTH}",
+                "line packets from the group member before the transfer {line_packets}; open returned {opened:?}; \
+                 transfer opened: {}; data packets accepted {accepted} of {TRANSFER_LENGTH}",
                 opened_from(&world, late.device, after, &sender.reference)
             ),
-            opened == cpb_status::CPB_STATUS_OK
+            line_packets == LINE_PACKETS_OF_ONE_GROUP_STATE
+                && opened == cpb_status::CPB_STATUS_OK
                 && opened_from(&world, late.device, after, &sender.reference)
                 && u32::try_from(accepted).ok() == Some(TRANSFER_LENGTH),
         )?;

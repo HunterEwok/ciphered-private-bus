@@ -169,3 +169,45 @@ class FileTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# The exit status of `cargo test` when a test failed.
+FAILED_RUN_STATUS = "101"
+CRASHED_OUTPUT = """\
+     Running tests/start.rs (target/debug/deps/start-0123)
+
+running 1 test
+test passes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+     Running tests/seed.rs (target/debug/deps/seed-4567)
+
+running 1 test
+error: test failed, to rerun pass `--test seed`
+"""
+
+
+class ExitStatusTest(unittest.TestCase):
+    def test_a_program_that_crashed_and_the_exit_status_are_named(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "test-output.txt"
+            output.write_text(CRASHED_OUTPUT, encoding="utf-8")
+            results = Path(folder) / "results.md"
+            write_results.main(
+                [
+                    "--commit",
+                    "abc",
+                    "--output",
+                    str(results),
+                    "--test-output",
+                    str(output),
+                    "--exit-status",
+                    FAILED_RUN_STATUS,
+                ],
+            )
+            text = results.read_text(encoding="utf-8")
+        self.assertIn(f"- Exit status of the test run: {FAILED_RUN_STATUS}.", text)
+        self.assertIn("- Test programs that ended without reporting their tests: 1.", text)
+        self.assertIn("| tests/seed.rs |", text)
+        self.assertNotIn("| tests/start.rs |", text)

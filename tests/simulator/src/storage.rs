@@ -76,7 +76,13 @@ impl RecordStore {
         Self::default()
     }
 
-    /// The records the application gives back at a startup, in the order of their names.
+    /// The names of the records the store holds, in the order of the names.
+    #[must_use]
+    pub fn names(&self) -> Vec<RecordName> {
+        self.records.keys().copied().collect()
+    }
+
+    /// The records the store holds, in the order of their names.
     pub fn records(&self) -> impl Iterator<Item = (&RecordName, &Record)> {
         self.records.iter()
     }

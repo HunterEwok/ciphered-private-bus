@@ -50,6 +50,8 @@ REPORT_LIMIT = 4000
 
 TEST_LINE = re.compile(r"^test (?P<name>\S+) \.\.\. (?P<status>ok|FAILED|ignored)")
 RUNNING_LINE = re.compile(r"^\s+Running (?P<target>\S+)")
+# The line with which a test program that ran to its end reports its tests.
+PROGRAM_RESULT_LINE = re.compile(r"^test result: ")
 FAILURE_HEADER = re.compile(r"^---- (?P<name>\S+) stdout ----$")
 FAILURE_END = re.compile(r"^(failures:|successes:)$")
 # Lines of what a failed test printed that could show its source: the place of a panic, a file
@@ -68,6 +70,9 @@ class TestRun:
 
     statuses: dict[str, str] = field(default_factory=dict)
     reports: dict[str, str] = field(default_factory=dict)
+    # Test programs that started, and those that reported their tests at their end.
+    programs: list[str] = field(default_factory=list)
+    ended: set[str] = field(default_factory=set)
 
 
 def parse_test_output(text: str) -> TestRun:
@@ -80,6 +85,10 @@ def parse_test_output(text: str) -> TestRun:
         running = RUNNING_LINE.match(line)
         if running:
             program = running.group("target")
+            run.programs.append(program)
+            continue
+        if PROGRAM_RESULT_LINE.match(line):
+            run.ended.add(program)
             continue
         header = FAILURE_HEADER.match(line)
         if header:
@@ -276,8 +285,11 @@ def write(arguments: argparse.Namespace) -> str:
     failures = [
         row for row in check_rows(results, OUTCOME_FAILED) if short_test_name(str(row[0])) not in groups.not_built
     ]
-    lines += ["## Summary", "", *summary(groups, results)]
+    unended = [program for program in run.programs if program not in run.ended]
+    lines += ["## Summary", "", *summary(groups, results)[:-1], *run_status(arguments.exit_status, unended)]
     lines += ["## Failures", "", *table(check_header, failures)]
+    lines += ["## Test Programs That Ended without Reporting Their Tests", ""]
+    lines += table(["Test program"], [[program] for program in unended])
     lines += ["## Tests That Stopped without a Result", ""]
     lines += table(["Test", "What it reported"], unreported_failures(run, results))
     lines += ["## Stopped on CPB_STATUS_NOT_BUILT", ""]
@@ -294,6 +306,17 @@ def write(arguments: argparse.Namespace) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def run_status(exit_status: int | None, unended: list[str]) -> list[str]:
+    """The exit status of `cargo test` and the test programs that ended without reporting their
+    tests, such as one whose process crashed: a run with either cannot read as clean."""
+    if exit_status is None:
+        return [""]
+    lines = [f"- Exit status of the test run: {exit_status}."]
+    if unended:
+        lines.append(f"- Test programs that ended without reporting their tests: {len(unended)}.")
+    return [*lines, ""]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--commit", required=True)
@@ -303,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--missing-functions", type=Path)
     parser.add_argument("--results-log", type=Path)
     parser.add_argument("--test-output", type=Path)
+    parser.add_argument("--exit-status", type=int)
     arguments = parser.parse_args(argv)
     arguments.output.parent.mkdir(parents=True, exist_ok=True)
     arguments.output.write_text(write(arguments), encoding="utf-8")

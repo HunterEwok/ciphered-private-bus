@@ -29,18 +29,21 @@ use cpb_conformance::group::{
     state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards, takes_nothing};
+use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_role};
+use cpb_sys::{cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0047_524f_5550_5354;
 /// The address an owner request comes from: the network does not bind it to the tool.
 const OWNER_ADDRESS: &[u8] = b"owner";
-/// The step between the number of the group state a device holds and the next one the owner signs.
-const NEXT_GROUP_STATE: u32 = 1;
+/// The step between the number of the group state a device holds and the next one the owner's
+/// application signs: one above it is the alternate group state with another host (format 6.1).
+const NEXT_GROUP_STATE: u32 = 2;
+/// The host responses a host sends to one owner request (format C.3).
+const ONE_HOST_RESPONSE: usize = 1;
 /// The maximum session lifetime of the next group state, in seconds: any value above
 /// `min_session_lifetime` that differs from the first.
 const NEXT_SESSION_LIFETIME: u32 = 1800;
@@ -180,14 +183,19 @@ fn host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizat
         let mark = world.mark();
         let participant = Participant::Device(host);
         let call = world.inject(participant, OWNER_ADDRESS, request)?;
-        let sent = world.sent_since(participant, mark).len();
+        let responses = world
+            .sent_since(participant, mark)
+            .iter()
+            .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE))
+            .count();
         step(
             &world,
             TEST,
-            "format 11.3, 11.4",
-            "the host answers an honest owner request with one authorization with a host response",
-            &format!("{} returned {:?}; sent {sent}", call.function, call.status),
-            sent > 0,
+            "format 11.3, 11.4, C.3",
+            "the host takes an honest owner request with one authorization, CPB_STATUS_OK, and answers it with one \
+             host response",
+            &format!("{} returned {:?}; host responses sent {responses}", call.function, call.status),
+            call.is_ok() && responses == ONE_HOST_RESPONSE,
         )?;
     }
     fail_if_any(TEST, SEED, &failed)

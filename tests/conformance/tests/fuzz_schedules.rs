@@ -172,7 +172,9 @@ fn defects(world: &World, mark: usize) -> Vec<String> {
         .unwrap_or_default()
         .iter()
         .filter_map(|entry| match &entry.happening {
-            Happening::Call(call) if call.status == cpb_status::CPB_STATUS_INTERNAL => {
+            Happening::Call(call) | Happening::Delivered { call, .. }
+                if call.status == cpb_status::CPB_STATUS_INTERNAL =>
+            {
                 Some(format!("{:?}: {}", entry.participant, call.function))
             }
             _ => None,

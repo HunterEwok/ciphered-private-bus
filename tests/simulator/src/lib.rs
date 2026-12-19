@@ -26,4 +26,4 @@ pub use commands::{GroupBinding, IssuedCode};
 pub use device::{Call, Device, DeviceConfig, Outputs};
 pub use network::{Envelope, Network, Participant};
 pub use random::Random;
-pub use world::{Answer, Faults, QuietDelivery, Start, StorePolicy, World};
+pub use world::{Answer, Faults, Heard, QuietDelivery, RecordOrder, Start, StorePolicy, World};

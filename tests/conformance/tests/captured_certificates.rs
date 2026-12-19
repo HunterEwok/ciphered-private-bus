@@ -56,6 +56,10 @@ const ANOTHER_NAME: &[u8] = b"another name";
 const ONCE: usize = 1;
 /// An event not reported.
 const NEVER: usize = 0;
+/// The flag of a device event: the device is now suspended, or its key revoked.
+const SET: bool = true;
+/// The flag of a device event: the device is no longer suspended, or its key no longer revoked.
+const CLEARED: bool = false;
 
 /// What a device did with one message the test gave it.
 struct Given {
@@ -318,15 +322,36 @@ fn certify(
     Ok(mark)
 }
 
-/// The events one certificate made `device` report, each counted: `CPB_EVENT_READY`,
-/// `CPB_EVENT_SUSPENSION_CHANGED` and `CPB_EVENT_KEY_REVOCATION_CHANGED`.
-fn certificate_events(world: &World, device: usize, mark: usize) -> [usize; 3] {
-    [
-        cpb_event_kind::CPB_EVENT_READY,
-        cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED,
-        cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED,
-    ]
-    .map(|kind| reported_count(world, device, mark, kind))
+/// The events one certificate made `device` report: how many `CPB_EVENT_READY`, and each
+/// `CPB_EVENT_SUSPENSION_CHANGED` and `CPB_EVENT_KEY_REVOCATION_CHANGED` with its device and flag.
+fn certificate_events(world: &World, device: usize, mark: usize) -> CertificateEvents {
+    let changes_of = |kind: cpb_event_kind| -> Vec<(Vec<u8>, bool)> {
+        world
+            .events_since(Participant::Device(device), mark)
+            .iter()
+            .filter(|event| event.kind == kind)
+            .map(|event| match &event.detail {
+                EventDetail::Device { device, suspended, .. } => (device.clone(), *suspended),
+                _ => (Vec::new(), false),
+            })
+            .collect()
+    };
+    CertificateEvents {
+        ready: reported_count(world, device, mark, cpb_event_kind::CPB_EVENT_READY),
+        suspensions: changes_of(cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED),
+        revocations: changes_of(cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED),
+    }
+}
+
+/// What a group member reports of the group state certificates it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CertificateEvents {
+    /// How many `CPB_EVENT_READY`.
+    ready: usize,
+    /// Each `CPB_EVENT_SUSPENSION_CHANGED`: the device and whether it is now suspended.
+    suspensions: Vec<(Vec<u8>, bool)>,
+    /// Each `CPB_EVENT_KEY_REVOCATION_CHANGED`: the device and whether its key is now revoked.
+    revocations: Vec<(Vec<u8>, bool)>,
 }
 
 /// A group member that takes group state certificates reports `CPB_EVENT_READY` once in each own
@@ -361,17 +386,24 @@ fn taken_certificates_report_ready_once_and_what_they_change() -> Result<(), Fai
             "a certificate that lifts the suspension and revokes the key",
             certificate_events(&world, member.device, mark),
         ));
-        // READY once; SUSPENSION_CHANGED and KEY_REVOCATION_CHANGED where the certificate changes them.
-        let wanted = [[ONCE, NEVER, NEVER], [NEVER, ONCE, NEVER], [NEVER, NEVER, NEVER], [NEVER, ONCE, ONCE]];
-        let held = seen.iter().zip(wanted).all(|((_, counts), want)| *counts == want);
+        // READY once; SUSPENSION_CHANGED and KEY_REVOCATION_CHANGED where the certificate changes them,
+        // each naming the other member and the flag as it is now.
+        let other_now = |flag: bool| vec![(other.reference.clone(), flag)];
+        let wanted = [
+            CertificateEvents { ready: ONCE, suspensions: Vec::new(), revocations: Vec::new() },
+            CertificateEvents { ready: NEVER, suspensions: other_now(SET), revocations: Vec::new() },
+            CertificateEvents { ready: NEVER, suspensions: Vec::new(), revocations: Vec::new() },
+            CertificateEvents { ready: NEVER, suspensions: other_now(CLEARED), revocations: other_now(SET) },
+        ];
+        let held = seen.iter().zip(wanted).all(|((_, events), want)| *events == want);
         let claim = required(
             TEST,
             &[],
             "format 6.7, 9.6; api.md A.2",
             "a group member reports CPB_EVENT_READY once in its session, at the first group state certificate it \
              takes, and CPB_EVENT_SUSPENSION_CHANGED or CPB_EVENT_KEY_REVOCATION_CHANGED once for each certificate \
-             that changes the suspensions or the key revocations, none for one that changes neither (counts: READY, \
-             SUSPENSION_CHANGED, KEY_REVOCATION_CHANGED)",
+             that changes the suspensions or the key revocations, each naming the other member with the flag as it \
+             is now (suspended, then released while its key is revoked), none for one that changes neither",
         );
         let observed = format!("{seen:?}");
         if record(&world, claim, &observed, held)? == Outcome::Failed {

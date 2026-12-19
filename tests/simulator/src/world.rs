@@ -5,16 +5,17 @@
 //! (api.md 11.3). A test drives it step by step or lets it run; every input and output goes into
 //! the history, from which a failed run is told and repeated.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_status, cpb_tool_event_kind};
 
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
-use crate::interface::{Destination, Event, LogRecord, SignatureRequest};
+use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
 use crate::network::{Envelope, Network, Participant};
 use crate::random::Random;
-use crate::storage::{AfterPowerLoss, Pending};
+use crate::storage::{AfterPowerLoss, Pending, RecordName};
 use crate::tool::{KeyErasure, Tool, ToolEvent};
 
 /// The part size of messages and records the simulator gives whole.
@@ -164,6 +165,17 @@ impl Signer for HoldingSigner {
     }
 }
 
+/// A message the world delivered: to whom, from which address, and who put it in flight.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Heard {
+    /// Who was given it.
+    pub recipient: Participant,
+    /// The address it came from.
+    pub address: Vec<u8>,
+    /// Who put it in flight: the attacker for a message given by `inject`.
+    pub origin: Participant,
+}
+
 /// How a device starts (api.md 3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Start {
@@ -173,12 +185,28 @@ pub struct Start {
     pub generate_key: Option<cpb_cipher_suite>,
     /// The part size in which records are given back.
     pub record_part: usize,
+    /// The order in which records are given back.
+    pub record_order: RecordOrder,
 }
 
 impl Default for Start {
     fn default() -> Self {
-        Self { entropy: CPB_MIN_ENTROPY_LENGTH as usize, generate_key: None, record_part: WHOLE }
+        Self {
+            entropy: CPB_MIN_ENTROPY_LENGTH as usize,
+            generate_key: None,
+            record_part: WHOLE,
+            record_order: RecordOrder::FromTheSeed,
+        }
     }
+}
+
+/// The order in which the application gives back the records at a startup: api.md 3.1 allows any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordOrder {
+    /// An order drawn from the seed of the run.
+    FromTheSeed,
+    /// The reverse of the order of the names.
+    Reversed,
 }
 
 /// A check run after every step of a run, with the world as it is then: what a test holds to of
@@ -227,6 +255,8 @@ pub struct World {
     pub observer: Option<Box<dyn Observer>>,
     /// The captured devices, which the test runs itself.
     pub captured: Vec<CapturedSlot>,
+    /// Who was delivered a message from which address, and who put that message in flight.
+    pub heard: BTreeSet<Heard>,
     /// What answers the messages given to the captured devices.
     pub captured_devices: Option<Box<dyn CapturedDevices>>,
     random: Random,
@@ -252,6 +282,7 @@ impl World {
             isolated: Vec::new(),
             observer: None,
             captured: Vec::new(),
+            heard: BTreeSet::new(),
             captured_devices: None,
             random: Random::new(seed),
         }
@@ -405,7 +436,9 @@ impl World {
             }
         }
         let empty = self.device(position)?.store.is_empty();
-        let call = self.device(position)?.load_records(start.record_part)?;
+        let names = self.device(position)?.store.names();
+        let order = self.record_order(names, start.record_order);
+        let call = self.device(position)?.load_records(start.record_part, &order)?;
         if !self.called(participant, call).is_ok() {
             return Ok(call);
         }
@@ -450,6 +483,22 @@ impl World {
         Ok(call)
     }
 
+    /// The record names in the order `order` asks for; an order from the seed is a shuffle by the
+    /// generator of the run (Fisher and Yates).
+    fn record_order(&mut self, mut names: Vec<RecordName>, order: RecordOrder) -> Vec<RecordName> {
+        match order {
+            RecordOrder::Reversed => names.reverse(),
+            RecordOrder::FromTheSeed => {
+                for last in (1..names.len()).rev() {
+                    let bound = u64::try_from(last).unwrap_or(u64::MAX).saturating_add(1);
+                    let chosen = usize::try_from(self.random.below(bound)).unwrap_or(0);
+                    names.swap(last, chosen);
+                }
+            }
+        }
+        names
+    }
+
     /// Starts a tool: memory and init, random bytes and records.
     ///
     /// # Errors
@@ -466,7 +515,9 @@ impl World {
         if !self.called(participant, call).is_ok() {
             return Ok(call);
         }
-        let call = self.tool(position)?.load_records()?;
+        let names = self.tool(position)?.store.names();
+        let order = self.record_order(names, RecordOrder::FromTheSeed);
+        let call = self.tool(position)?.load_records(&order)?;
         self.called(participant, call);
         self.settle(participant)?;
         Ok(call)
@@ -486,7 +537,7 @@ impl World {
                     if let Some(slot) = self.deadlines.get_mut(position) {
                         *slot = outputs.deadline;
                     }
-                    self.take_device_outputs(position, outputs)
+                    self.take_device_outputs(position, outputs)?
                 }
                 Participant::Tool(position) => {
                     let outputs = self.tool(position)?.poll()?;
@@ -526,10 +577,11 @@ impl World {
         }
     }
 
-    fn take_device_outputs(&mut self, position: usize, outputs: Outputs) -> Vec<StoreRequest> {
+    fn take_device_outputs(&mut self, position: usize, outputs: Outputs) -> Result<Vec<StoreRequest>, String> {
         let participant = Participant::Device(position);
         let address = self.devices.get(position).map(|device| device.address.clone()).unwrap_or_default();
         for transmit in outputs.transmits {
+            self.check_device_address(position, &transmit.destination)?;
             self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
         }
         for event in outputs.events {
@@ -541,7 +593,56 @@ impl World {
         for request in outputs.signature_requests {
             self.held_signatures.push((participant, request));
         }
-        outputs.stores
+        Ok(outputs.stores)
+    }
+
+    /// A message for one device carries the address the last message of that device came from, or
+    /// none (api.md 5.1): an address the sender was never given a message from, or one only other
+    /// participants sent from, breaks the rule.
+    fn check_device_address(&mut self, position: usize, destination: &Destination) -> Result<(), String> {
+        let Destination::Device { key_reference, address } = destination else {
+            return Ok(());
+        };
+        if address.is_empty() {
+            return Ok(());
+        }
+        let sender = Participant::Device(position);
+        let device = self.devices.get(position).ok_or("no such device")?;
+        let never_given = !device.heard_from.contains(address);
+        let origins: Vec<Participant> = self
+            .heard
+            .iter()
+            .filter(|heard| heard.recipient == sender && &heard.address == address)
+            .map(|heard| heard.origin)
+            .collect();
+        let mut of_that_device = false;
+        for origin in &origins {
+            of_that_device |= match *origin {
+                Participant::Attacker => true,
+                Participant::Device(other) => self
+                    .devices
+                    .get_mut(other)
+                    .is_some_and(|device| device.key_reference().is_ok_and(|reference| &reference == key_reference)),
+                Participant::Captured(other) => {
+                    self.captured.get(other).is_some_and(|slot| &slot.key_reference == key_reference)
+                }
+                Participant::Tool(_) => false,
+            };
+        }
+        if never_given || (!origins.is_empty() && !of_that_device) {
+            let violation = Violation {
+                function: "cpb_core_poll_transmit",
+                detail: format!(
+                    "a message for the device {key_reference:02x?} carries the address {address:02x?}, from which \
+                     the sender was given no message of that device"
+                ),
+            };
+            let device = self.devices.get_mut(position).ok_or("no such device")?;
+            let message = format!("{}: {violation}", device.name);
+            device.violations.push(violation);
+            return Err(message);
+        }
+        Ok(())
     }
 
     fn put_in_flight(&mut self, participant: Participant, address: &[u8], destination: Destination, bytes: Vec<u8>) {
@@ -870,6 +971,7 @@ impl World {
     /// The participant broke a rule of the interface or has no power.
     pub fn deliver_to(&mut self, envelope: &Envelope, recipient: Participant) -> Result<Call, String> {
         let now = self.now;
+        self.heard.insert(Heard { recipient, address: envelope.from_address.clone(), origin: envelope.from });
         let call = match recipient {
             Participant::Device(position) => {
                 self.device(position)?.receive(now, &envelope.from_address, &envelope.bytes, WHOLE)?
@@ -941,7 +1043,7 @@ impl World {
                 !outputs.events.is_empty() || !outputs.stores.is_empty() || !outputs.signature_requests.is_empty();
             delivery.more |= delivery.changed || !outputs.transmits.is_empty();
             delivery.transmits.extend(outputs.transmits.iter().cloned());
-            let stores = self.take_device_outputs(position, outputs);
+            let stores = self.take_device_outputs(position, outputs)?;
             if stores.is_empty() || self.store_policy.hold {
                 return Ok(delivery);
             }

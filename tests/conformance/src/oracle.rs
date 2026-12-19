@@ -107,6 +107,8 @@ struct View {
     state_epoch: u16,
     /// The last snapshot.
     last: Option<cpb_core_state>,
+    /// It gave a snapshot since it was last powered or wiped.
+    snapshot_given: bool,
     /// The last group state number it reported accepting.
     accepted_number: u32,
 }
@@ -191,6 +193,7 @@ impl Oracle {
                 }
                 (Participant::Device(device), Happening::PowerLost) => {
                     let view = self.view(device);
+                    view.snapshot_given = false;
                     view.ready = false;
                     view.held.clear();
                     view.incoming.clear();
@@ -341,7 +344,10 @@ impl Oracle {
         }
     }
 
-    fn snapshots(&mut self, world: &mut World) -> Vec<Broken> {
+    /// Reads the snapshot of every device with power. A device that gave a snapshot since it was
+    /// last powered or wiped gives one on every later step: a refusal there breaks the interface
+    /// (api.md 5.3), and is returned as the error of the step.
+    fn snapshots(&mut self, world: &mut World) -> Result<Vec<Broken>, String> {
         let mut broken = Vec::new();
         for device in 0..world.devices.len() {
             let Some(holder) = world.devices.get_mut(device) else {
@@ -350,11 +356,19 @@ impl Oracle {
             if !holder.is_powered() {
                 continue;
             }
-            let Ok(state) = holder.state() else {
-                continue;
+            let state = match holder.state() {
+                Ok(state) => state,
+                Err(error) if self.views.get(&device).is_some_and(|view| view.snapshot_given) => {
+                    return Err(format!(
+                        "{}: device {device} gave a snapshot before and now refuses: {error}",
+                        self.test
+                    ));
+                }
+                Err(_) => continue,
             };
             let honest = self.honest(device);
             let view = self.view(device);
+            view.snapshot_given = true;
             if view.reference.is_empty() {
                 let length = usize::from(state.device.length).min(state.device.bytes.len());
                 view.reference = state.device.bytes.get(..length).unwrap_or_default().to_vec();
@@ -364,7 +378,7 @@ impl Oracle {
             }
             view.last = Some(state);
         }
-        broken
+        Ok(broken)
     }
 }
 
@@ -666,7 +680,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
 
 impl Observer for Oracle {
     fn after_step(&mut self, world: &mut World) -> Result<(), String> {
-        let mut broken = self.snapshots(world);
+        let mut broken = self.snapshots(world)?;
         broken.extend(self.read_history(world));
         let Some(first) = broken.into_iter().next() else {
             return Ok(());

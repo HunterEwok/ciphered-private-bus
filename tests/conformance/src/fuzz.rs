@@ -20,6 +20,8 @@ use cpb_simulator::results::{CheckResult, Outcome};
 
 /// Inputs of one fuzzer in a run that is not long: what the run of the tests gives it.
 pub const SHORT_RUN_INPUTS: u64 = 200;
+/// The fewest inputs a fuzzer gives in a run.
+const FEWEST_INPUTS: u64 = 1;
 /// The variable that sets the number of inputs of each fuzzer, for the long runs on a server.
 pub const INPUTS_VARIABLE: &str = "CPB_FUZZ_INPUTS";
 /// The longest a call on one input may take, in seconds, unless `CPB_FUZZ_INPUT_SECONDS` says
@@ -67,10 +69,16 @@ pub fn progress(test: &str, given: u64, total: u64) {
     }
 }
 
-/// The number of inputs of each fuzzer in this run: `CPB_FUZZ_INPUTS`, or the short run.
+/// The number of inputs of each fuzzer in this run: `CPB_FUZZ_INPUTS`, or the short run. A run
+/// gives at least one input: zero would let a fuzzer pass without trying anything, and the result
+/// line of each fuzzer names how many it gave.
 #[must_use]
 pub fn inputs() -> u64 {
-    std::env::var(INPUTS_VARIABLE).ok().and_then(|value| value.parse().ok()).unwrap_or(SHORT_RUN_INPUTS)
+    std::env::var(INPUTS_VARIABLE)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(SHORT_RUN_INPUTS)
+        .max(FEWEST_INPUTS)
 }
 
 /// One kind of change of an input.

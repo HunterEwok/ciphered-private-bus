@@ -11,7 +11,7 @@ use cpb_sys::{
 
 use crate::device::{Call, StoreRequest, StructSize, struct_size};
 use crate::interface::{
-    Destination, LogRecord, Parts, SignatureRequest, Transmit, Violation, copy_bytes, transport_address,
+    Destination, LogRecord, Part, Parts, SignatureRequest, Transmit, Violation, copy_bytes, transport_address,
 };
 use crate::memory::Memory;
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
@@ -179,15 +179,15 @@ impl Tool {
         Ok(Call { function: "cpb_tool_init", status })
     }
 
-    /// Gives back every record, each whole.
+    /// Gives back the records of `order` that the tool holds, in that order, each whole.
     ///
     /// # Errors
     ///
     /// The tool has no power.
-    pub fn load_records(&mut self) -> Result<Call, String> {
+    pub fn load_records(&mut self, order: &[RecordName]) -> Result<Call, String> {
         let tool = self.tool()?;
         let records: Vec<(RecordName, Record)> =
-            self.store.records().map(|(name, record)| (*name, record.clone())).collect();
+            order.iter().filter_map(|name| self.store.get(*name).map(|record| (*name, record.clone()))).collect();
         for (name, record) in records {
             let whole = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
             // SAFETY: the tool is live; the bytes are valid for the call.
@@ -375,8 +375,18 @@ impl Tool {
             }
             // SAFETY: lent by the call that just returned.
             let part = unsafe { copy_bytes(FUNCTION, &store.part) }.map_err(|violation| self.record(violation))?;
+            let lent = Part {
+                whole_length: store.record_length,
+                offset: store.offset,
+                bytes: &part,
+                fields: format!(
+                    "record kind {} index {}, store id {}, version {}, secret {}",
+                    name.kind, name.index, store.store_id, store.record_version, store.secret
+                ),
+                largest: DEFAULT_TOOL_MAX_MESSAGE_PART,
+            };
             let powered = self.powered.as_mut().ok_or("no power")?;
-            match powered.store_parts.add(FUNCTION, store.record_length, store.offset, &part) {
+            match powered.store_parts.add(FUNCTION, &lent) {
                 Ok(Some(bytes)) => {
                     let record = Record { version: store.record_version, secret: store.secret, bytes };
                     return Ok(Some(StoreRequest {
@@ -406,8 +416,15 @@ impl Tool {
                 .map_err(|violation| self.record(violation))?;
             // SAFETY: lent by the call that just returned.
             let part = unsafe { copy_bytes(FUNCTION, &transmit.part) }.map_err(|violation| self.record(violation))?;
+            let lent = Part {
+                whole_length: transmit.message_length,
+                offset: transmit.offset,
+                bytes: &part,
+                fields: format!("destination {destination:?}"),
+                largest: DEFAULT_TOOL_MAX_MESSAGE_PART,
+            };
             let powered = self.powered.as_mut().ok_or("no power")?;
-            match powered.transmit_parts.add(FUNCTION, transmit.message_length, transmit.offset, &part) {
+            match powered.transmit_parts.add(FUNCTION, &lent) {
                 Ok(Some(bytes)) => return Ok(Some(Transmit { destination, bytes })),
                 Ok(None) => {}
                 Err(violation) => return Err(self.record(violation)),

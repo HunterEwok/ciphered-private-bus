@@ -4,6 +4,8 @@
 //! One device: a core of the library under test, the memory the application gives it, and the
 //! records it keeps. Every call goes through `include/cpb.h`.
 
+use std::collections::BTreeSet;
+
 use cpb_sys::{
     CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits, cpb_core_state,
     cpb_event, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_signature_request, cpb_status, cpb_store,
@@ -11,7 +13,7 @@ use cpb_sys::{
 };
 
 use crate::interface::{
-    Destination, Event, LogRecord, Parts, SignatureRequest, Transmit, Violation, copy_bytes, key_reference_bytes,
+    Destination, Event, LogRecord, Part, Parts, SignatureRequest, Transmit, Violation, copy_bytes, key_reference_bytes,
     transport_address,
 };
 use crate::memory::Memory;
@@ -175,6 +177,8 @@ pub struct Device {
     pub store: RecordStore,
     /// Rules of the interface its library broke.
     pub violations: Vec<Violation>,
+    /// Every transport address the device was given a message from, through any path.
+    pub heard_from: BTreeSet<Vec<u8>>,
     powered: Option<Powered>,
 }
 
@@ -209,6 +213,7 @@ impl Device {
             config,
             store: RecordStore::new(),
             violations: Vec::new(),
+            heard_from: BTreeSet::new(),
             powered: None,
         }
     }
@@ -256,16 +261,17 @@ impl Device {
         Ok(call("cpb_core_init", status))
     }
 
-    /// Gives back every record the device holds, each in parts of `part_size` bytes (api.md 3.1,
-    /// step 3); stops at the first call that does not return `CPB_STATUS_OK`.
+    /// Gives back the records of `order` that the device holds, in that order, each in parts of
+    /// `part_size` bytes (api.md 3.1, step 3: in any order of records); stops at the first call
+    /// that does not return `CPB_STATUS_OK`.
     ///
     /// # Errors
     ///
     /// The device has no power.
-    pub fn load_records(&mut self, part_size: usize) -> Result<Call, String> {
+    pub fn load_records(&mut self, part_size: usize, order: &[RecordName]) -> Result<Call, String> {
         let core = self.core()?;
         let records: Vec<(RecordName, Record)> =
-            self.store.records().map(|(name, record)| (*name, record.clone())).collect();
+            order.iter().filter_map(|name| self.store.get(*name).map(|record| (*name, record.clone()))).collect();
         for (name, record) in records {
             let whole = u64::try_from(record.bytes.len()).unwrap_or(u64::MAX);
             let mut offset = 0usize;
@@ -338,6 +344,7 @@ impl Device {
     pub fn receive(&mut self, now: u64, from: &[u8], message: &[u8], part_size: usize) -> Result<Call, String> {
         let core = self.core()?;
         let address = transport_address(from).ok_or_else(|| format!("address of {} bytes", from.len()))?;
+        self.heard_from.insert(from.to_vec());
         let whole = u64::try_from(message.len()).unwrap_or(u64::MAX);
         let mut offset = 0usize;
         loop {
@@ -378,6 +385,7 @@ impl Device {
     ) -> Result<Call, String> {
         let core = self.core()?;
         let address = transport_address(from).ok_or_else(|| format!("address of {} bytes", from.len()))?;
+        self.heard_from.insert(from.to_vec());
         // SAFETY: the core is live; the address and the part are valid for the call.
         let status = unsafe {
             cpb_sys::cpb_core_receive(core, now, &raw const address, message_length, offset, part.as_ptr(), part.len())
@@ -520,8 +528,18 @@ impl Device {
             }
             // SAFETY: lent by the call that just returned.
             let part = unsafe { copy_bytes(FUNCTION, &store.part) }.map_err(|violation| self.record(violation))?;
+            let lent = Part {
+                whole_length: store.record_length,
+                offset: store.offset,
+                bytes: &part,
+                fields: format!(
+                    "record kind {} index {}, store id {}, version {}, secret {}",
+                    name.kind, name.index, store.store_id, store.record_version, store.secret
+                ),
+                largest: self.config.limits.max_message_part,
+            };
             let powered = self.powered.as_mut().ok_or("no power")?;
-            match powered.store_parts.add(FUNCTION, store.record_length, store.offset, &part) {
+            match powered.store_parts.add(FUNCTION, &lent) {
                 Ok(Some(bytes)) => {
                     let record = Record { version: store.record_version, secret: store.secret, bytes };
                     return Ok(Some(StoreRequest {
@@ -552,8 +570,15 @@ impl Device {
                 .map_err(|violation| self.record(violation))?;
             // SAFETY: lent by the call that just returned.
             let part = unsafe { copy_bytes(FUNCTION, &transmit.part) }.map_err(|violation| self.record(violation))?;
+            let lent = Part {
+                whole_length: transmit.message_length,
+                offset: transmit.offset,
+                bytes: &part,
+                fields: format!("destination {destination:?}"),
+                largest: self.config.limits.max_message_part,
+            };
             let powered = self.powered.as_mut().ok_or("no power")?;
-            match powered.transmit_parts.add(FUNCTION, transmit.message_length, transmit.offset, &part) {
+            match powered.transmit_parts.add(FUNCTION, &lent) {
                 Ok(Some(bytes)) => return Ok(Some(Transmit { destination, bytes })),
                 Ok(None) => {}
                 Err(violation) => return Err(self.record(violation)),

@@ -49,15 +49,19 @@ pub fn milliseconds(seconds: u32) -> u64 {
     u64::from(seconds) * u64::from(CPB_MILLISECONDS_PER_SECOND)
 }
 
-/// The kinds of the messages a device sent since `mark`, in order.
+/// The kinds of the messages a device sent since `mark`, in order, one for each message sent.
 #[must_use]
 pub fn sent_kinds(world: &World, device: usize, mark: usize) -> Vec<cpb_message_kind> {
     world
         .sent_since(Participant::Device(device), mark)
         .iter()
-        .filter_map(|envelope| message_kind(&envelope.bytes))
+        .map(|envelope| message_kind(&envelope.bytes).unwrap_or(TOO_SHORT_FOR_A_KIND))
         .collect()
 }
+
+/// The kind `sent_kinds` gives a message shorter than the header byte that holds its kind: no
+/// message kind of one byte has this value, so the message still counts as sent.
+pub const TOO_SHORT_FOR_A_KIND: cpb_message_kind = cpb_message_kind(u32::MAX);
 
 /// Whether a device holds a record of `kind`.
 #[must_use]

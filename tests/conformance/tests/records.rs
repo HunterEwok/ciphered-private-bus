@@ -18,7 +18,7 @@ use cpb_conformance::group::{Group, hosted_group, settle_network};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::Call;
 use cpb_simulator::storage::{Record, RecordName};
-use cpb_simulator::{DeviceConfig, Participant, Start, World};
+use cpb_simulator::{DeviceConfig, Participant, RecordOrder, Start, World};
 use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_log_level, cpb_record_kind, cpb_status};
 
 /// The seed of every run in this file.
@@ -491,4 +491,51 @@ fn a_refused_record_leaves_the_tool_able_only_to_report_and_be_wiped() -> Result
         check(&world, claim, &observed, held)?;
     }
     Ok(())
+}
+
+/// What a state snapshot keeps across a restart: role, cipher suite, epoch, group state, host and
+/// device key reference.
+fn kept_across_a_restart(state: &cpb_sys::cpb_core_state) -> String {
+    let reference = state.device.bytes.get(..usize::from(state.device.length)).unwrap_or_default();
+    format!(
+        "role {:?}, cipher suite {:?}, epoch {}, group state {}, host {}, device key reference {reference:02x?}",
+        state.role, state.cipher_suite, state.epoch, state.group_state_number, state.host_number
+    )
+}
+
+/// The application may give back the records in any order (api.md 3.1, step 3): a host started
+/// with its records in the reverse order of their names starts as it was, with a boot count one
+/// higher.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn records_given_back_in_reverse_order_start_the_same_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::records_given_back_in_reverse_order_start_the_same_device";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let host = group.host.device;
+    let before = cpb_conformance::group::state_of(&mut world, host)?;
+    let records = world.devices.get(host).ok_or("the group has no host")?.store.len();
+    world.lose_power(host)?;
+    let call = world.start_device(host, Start { record_order: RecordOrder::Reversed, ..Start::default() })?;
+    let after = cpb_conformance::group::state_of(&mut world, host)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 3.1",
+        expected: "a host given back its records in the reverse order of their names starts with CPB_STATUS_OK, \
+                   keeps its role, cipher suite, epoch, group state, host and device key reference, and counts one \
+                   more boot",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "{records} records; {} returned {:?}; before: {}, boot count {}; after: {}, boot count {}",
+        call.function,
+        call.status,
+        kept_across_a_restart(&before),
+        before.boot_count,
+        kept_across_a_restart(&after),
+        after.boot_count
+    );
+    let same = kept_across_a_restart(&before) == kept_across_a_restart(&after);
+    check(&world, claim, &observed, call.is_ok() && same && after.boot_count == before.boot_count.saturating_add(1))
 }

@@ -192,26 +192,17 @@ fn group_members_send_a_transfer() -> Result<(), Failure> {
                 if *peer == sender.reference && *number == transfer_number
                     && numbers.first() == Some(&u64::from(TRANSFER_LENGTH)))
     });
-    let accepted: Vec<(u64, Vec<u8>)> = events
-        .iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED)
-        .filter_map(|event| match &event.detail {
-            EventDetail::Transfer { numbers, payload, .. } => {
-                Some((numbers.first().copied().unwrap_or(0), payload.clone()))
-            }
-            _ => None,
-        })
-        .collect();
+    let accepted = accepted_packets(&world, receiver.device, mark);
     let all_ok = sent.iter().all(|call| call.is_ok());
-    let expected_packets: Vec<(u64, Vec<u8>)> =
-        (1..).zip(PAYLOADS).map(|(number, payload): (u64, &[u8])| (number, payload.to_vec())).collect();
+    let expected_packets = packets_of_the_transfer(&sender.reference, transfer_number);
     let claim = Claim {
         test: TEST,
         requirements: &["T-014", "T-016", "T-057", "T-058", "T-100", "T-101"],
         section: "format C.3, 7.2, 7.5, 9.5; api.md 6",
         expected: "cpb_core_open_transfer and cpb_core_send_data return CPB_STATUS_OK; the receiver reports \
                    CPB_EVENT_TRANSFER_OPENED with the sender, the transfer number and the length, then \
-                   CPB_EVENT_PACKET_ACCEPTED for packets 1 and 2 with their payloads",
+                   CPB_EVENT_PACKET_ACCEPTED for packets 1 and 2, each with the sender, the transfer number, its \
+                   payload and the end-of-transfer flag set on packet 2 only",
         strength: Strength::Required,
     };
     let statuses: Vec<String> = sent.iter().map(|call| format!("{} {:?}", call.function, call.status)).collect();
@@ -219,7 +210,7 @@ fn group_members_send_a_transfer() -> Result<(), Failure> {
         "{}; receiver: {}; packets accepted: {:?}",
         statuses.join(", "),
         event_kinds(&world, Participant::Device(receiver.device), mark),
-        accepted.iter().map(|(number, _)| *number).collect::<Vec<_>>()
+        accepted.iter().map(AcceptedPacket::described).collect::<Vec<_>>()
     );
     check(&world, claim, &observed, all_ok && opened_event && accepted == expected_packets)
 }
@@ -246,19 +237,84 @@ fn transfer_arrives(world: &mut World, sender: &Member, receiver: &Member) -> Re
         )?);
     }
     world.run_messages(cpb_conformance::group::SETTLE_STEPS)?;
-    let payloads: Vec<Vec<u8>> = world
-        .events_since(Participant::Device(receiver.device), mark)
+    let accepted = accepted_packets(world, receiver.device, mark);
+    let expected = packets_of_the_transfer(&sender.reference, transfer_number);
+    let arrived = statuses.iter().all(|call| call.is_ok()) && accepted == expected;
+    let calls: Vec<String> = statuses.iter().map(|call| format!("{} {:?}", call.function, call.status)).collect();
+    let described: Vec<String> = accepted.iter().map(AcceptedPacket::described).collect();
+    Ok((arrived, format!("{}; packets accepted [{}]", calls.join(", "), described.join("; "))))
+}
+
+/// Where `CPB_EVENT_PACKET_ACCEPTED` puts the packet number among its numbers.
+const PACKET_NUMBER_AT: usize = 0;
+/// Where `CPB_EVENT_PACKET_ACCEPTED` puts the end-of-transfer flag among its numbers.
+const END_FLAG_AT: usize = 1;
+/// The end-of-transfer flag of the last packet.
+const LAST_PACKET: u64 = 1;
+/// The end-of-transfer flag of every other packet.
+const NOT_THE_LAST_PACKET: u64 = 0;
+
+/// What `CPB_EVENT_PACKET_ACCEPTED` reports of one data packet (api.md 6.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AcceptedPacket {
+    /// The key reference of the sender.
+    sender: Vec<u8>,
+    /// The transfer number.
+    transfer_number: u32,
+    /// The packet number.
+    packet_number: Option<u64>,
+    /// The end-of-transfer flag.
+    end: Option<u64>,
+    /// The payload.
+    payload: Vec<u8>,
+}
+
+impl AcceptedPacket {
+    fn described(&self) -> String {
+        format!(
+            "packet {:?} of transfer {} from {:02x?}, end flag {:?}, {} payload bytes",
+            self.packet_number,
+            self.transfer_number,
+            self.sender,
+            self.end,
+            self.payload.len()
+        )
+    }
+}
+
+/// The data packets `receiver` reported as accepted since `mark`.
+fn accepted_packets(world: &World, receiver: usize, mark: usize) -> Vec<AcceptedPacket> {
+    world
+        .events_since(Participant::Device(receiver), mark)
         .iter()
         .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED)
         .filter_map(|event| match &event.detail {
-            EventDetail::Transfer { peer, payload, .. } if *peer == sender.reference => Some(payload.clone()),
+            EventDetail::Transfer { peer, transfer_number, numbers, payload, .. } => Some(AcceptedPacket {
+                sender: peer.clone(),
+                transfer_number: *transfer_number,
+                packet_number: numbers.get(PACKET_NUMBER_AT).copied(),
+                end: numbers.get(END_FLAG_AT).copied(),
+                payload: payload.clone(),
+            }),
             _ => None,
         })
-        .collect();
-    let expected: Vec<Vec<u8>> = PAYLOADS.iter().map(|payload| payload.to_vec()).collect();
-    let arrived = statuses.iter().all(|call| call.is_ok()) && payloads == expected;
-    let calls: Vec<String> = statuses.iter().map(|call| format!("{} {:?}", call.function, call.status)).collect();
-    Ok((arrived, format!("{}; payloads accepted {}", calls.join(", "), payloads.len())))
+        .collect()
+}
+
+/// The packets of a transfer of `PAYLOADS` from `sender` as the receiver reports them: in order,
+/// the end-of-transfer flag on the last one only.
+fn packets_of_the_transfer(sender: &[u8], transfer_number: u32) -> Vec<AcceptedPacket> {
+    let length = u64::from(TRANSFER_LENGTH);
+    (1..)
+        .zip(PAYLOADS)
+        .map(|(number, payload): (u64, &[u8])| AcceptedPacket {
+            sender: sender.to_vec(),
+            transfer_number,
+            packet_number: Some(number),
+            end: Some(if number == length { LAST_PACKET } else { NOT_THE_LAST_PACKET }),
+            payload: payload.to_vec(),
+        })
+        .collect()
 }
 
 /// One stage of the life: a transfer between `sender` and `receiver` goes through.
@@ -272,12 +328,12 @@ fn stage_transfer(
     let (arrived, observed) = transfer_arrives(world, sender, receiver)?;
     let expected = format!(
         "{stage}: a transfer of two data packets between two group members goes through, each packet accepted with \
-         its payload"
+         the sender, the transfer number and its payload, the end-of-transfer flag set on the last packet only"
     );
     let claim = Claim {
         test,
         requirements: &[],
-        section: "format 7, 9.5; api.md 6",
+        section: "format 7, 9.5; api.md 6, 6.2",
         expected: &expected,
         strength: Strength::Required,
     };

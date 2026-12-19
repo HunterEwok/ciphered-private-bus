@@ -502,17 +502,35 @@ pub(crate) struct Parts {
     whole_length: u64,
     bytes: Vec<u8>,
     open: bool,
+    fields: String,
+}
+
+/// One part as a poll function lends it (api.md 2.6).
+pub(crate) struct Part<'a> {
+    /// The length of the whole message or record.
+    pub(crate) whole_length: u64,
+    /// The offset of the first byte of the part.
+    pub(crate) offset: u64,
+    /// The bytes of the part.
+    pub(crate) bytes: &'a [u8],
+    /// The other fields of the output, which every part of one whole repeats unchanged: the
+    /// destination of a message; the kind, index, store id, version and secret flag of a record.
+    pub(crate) fields: String,
+    /// The longest part the configuration allows (`max_message_part`).
+    pub(crate) largest: u32,
 }
 
 impl Parts {
     /// Adds a part; gives the whole once its last part has come.
-    pub(crate) fn add(
-        &mut self,
-        function: &'static str,
-        whole_length: u64,
-        offset: u64,
-        part: &[u8],
-    ) -> Result<Option<Vec<u8>>, Violation> {
+    pub(crate) fn add(&mut self, function: &'static str, part: &Part<'_>) -> Result<Option<Vec<u8>>, Violation> {
+        let Part { whole_length, offset, bytes, ref fields, largest } = *part;
+        let part_length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if part_length > u64::from(largest) {
+            return Err(Violation {
+                function,
+                detail: format!("a part of {part_length} bytes, where max_message_part is {largest}"),
+            });
+        }
         if offset == 0 {
             if self.open {
                 return Err(Violation {
@@ -522,6 +540,7 @@ impl Parts {
             }
             self.open = true;
             self.whole_length = whole_length;
+            self.fields.clone_from(fields);
             self.bytes.clear();
         }
         let expected = u64::try_from(self.bytes.len()).unwrap_or(u64::MAX);
@@ -534,7 +553,13 @@ impl Parts {
                 ),
             });
         }
-        self.bytes.extend_from_slice(part);
+        if *fields != self.fields {
+            return Err(Violation {
+                function,
+                detail: format!("a part with {fields} continues a whole begun with {}", self.fields),
+            });
+        }
+        self.bytes.extend_from_slice(bytes);
         let length = u64::try_from(self.bytes.len()).unwrap_or(u64::MAX);
         if length > self.whole_length {
             return Err(Violation {
@@ -552,21 +577,43 @@ impl Parts {
 
 #[cfg(test)]
 mod tests {
-    use super::{Parts, key_reference, transport_address};
+    use super::{Part, Parts, key_reference, transport_address};
+
+    /// The longest part the tests of this module allow.
+    const LARGEST: u32 = 4;
+    /// The fields every part of the first whole repeats.
+    const FIELDS: &str = "destination host";
+
+    fn part<'bytes>(whole_length: u64, offset: u64, bytes: &'bytes [u8], fields: &str) -> Part<'bytes> {
+        Part { whole_length, offset, bytes, fields: fields.into(), largest: LARGEST }
+    }
 
     #[test]
     fn parts_in_order_make_the_whole() {
         let mut parts = Parts::default();
-        assert_eq!(parts.add("test", 5, 0, &[1, 2]), Ok(None));
-        assert_eq!(parts.add("test", 5, 2, &[3, 4, 5]), Ok(Some(vec![1, 2, 3, 4, 5])));
-        assert_eq!(parts.add("test", 1, 0, &[9]), Ok(Some(vec![9])));
+        assert_eq!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)), Ok(None));
+        assert_eq!(parts.add("test", &part(5, 2, &[3, 4, 5], FIELDS)), Ok(Some(vec![1, 2, 3, 4, 5])));
+        assert_eq!(parts.add("test", &part(1, 0, &[9], "another destination")), Ok(Some(vec![9])));
     }
 
     #[test]
     fn a_part_out_of_order_is_a_violation() {
         let mut parts = Parts::default();
-        assert_eq!(parts.add("test", 5, 0, &[1, 2]), Ok(None));
-        assert!(parts.add("test", 5, 3, &[4, 5]).is_err());
+        assert_eq!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)), Ok(None));
+        assert!(parts.add("test", &part(5, 3, &[4, 5], FIELDS)).is_err());
+    }
+
+    #[test]
+    fn a_part_with_other_fields_is_a_violation() {
+        let mut parts = Parts::default();
+        assert_eq!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)), Ok(None));
+        assert!(parts.add("test", &part(5, 2, &[3, 4, 5], "destination another device")).is_err());
+    }
+
+    #[test]
+    fn a_part_above_the_largest_is_a_violation() {
+        let mut parts = Parts::default();
+        assert!(parts.add("test", &part(5, 0, &[1, 2, 3, 4, 5], FIELDS)).is_err());
     }
 
     #[test]

@@ -873,31 +873,29 @@ class Cases:
 
     def heavier_packet_case(self) -> None:
         """In suite 0x0005 a packet one block heavier than the longest, P, is malformed before any key is
-        looked up; one of weight P is read (Sections 9.1 and 9.10)."""
+        looked up (Sections 9.1 and 9.10). A packet of weight P is read; its vector would carry its
+        30 MB as its value, so the tests of the reader show it instead."""
         packet = self.write(rules.PACKET_TYPE, self.sample(rules.PACKET_TYPE))
         header = packet[: len(packet) - len(self.sample(rules.PACKET_TYPE)["sealed"])]
         tag = int(self.schema.suites[self.suite]["Nt"] or 0)
-        longest = rules.WEIGHT_BLOCK_LENGTH * (rules.LONGEST_PACKET_WEIGHT_SESPAKE - rules.WEIGHT_BEYOND_PLAINTEXT)
-        for name, plaintext, outcome in (
-            ("weight-of-the-longest", longest, ACCEPT),
-            ("one-block-heavier-than-the-longest", longest + 1, DISCARD),
-        ):
-            self.out.add(
-                Vector(
-                    f"Packet/{name}",
-                    READ_AS_MESSAGE,
-                    rules.PACKET_TYPE,
-                    header,
-                    outcome,
-                    section="9.1",
-                    requirements=(),
-                    description=f"a packet whose sealed part holds {plaintext} bytes before its tag, all zero: "
-                    "weight "
-                    f"{rules.packet_weight(plaintext + tag, tag)}, P = {rules.LONGEST_PACKET_WEIGHT_SESPAKE}",
-                    check=rules.CHECK_MALFORMED if outcome == DISCARD else None,
-                    repeated=Repeated(FILLER_BYTE, plaintext + tag),
-                )
+        plaintext = (
+            rules.WEIGHT_BLOCK_LENGTH * (rules.LONGEST_PACKET_WEIGHT_SESPAKE - rules.WEIGHT_BEYOND_PLAINTEXT) + 1
+        )
+        self.out.add(
+            Vector(
+                "Packet/one-block-heavier-than-the-longest",
+                READ_AS_MESSAGE,
+                rules.PACKET_TYPE,
+                header,
+                DISCARD,
+                section="9.1",
+                requirements=(),
+                description=f"a packet whose sealed part holds {plaintext} bytes before its tag, all zero: weight "
+                f"{rules.packet_weight(plaintext + tag, tag)}, above P = {rules.LONGEST_PACKET_WEIGHT_SESPAKE}",
+                check=rules.CHECK_MALFORMED,
+                repeated=Repeated(FILLER_BYTE, plaintext + tag),
             )
+        )
 
     def host_line_cases(self) -> None:
         self.malformed(

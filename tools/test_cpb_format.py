@@ -157,6 +157,32 @@ class LineSetTest(unittest.TestCase):
             self.assertEqual(raised.exception.check, rules.CHECK_MALFORMED)
 
 
+class PacketWeightTest(unittest.TestCase):
+    """Suite 0x0005: a packet of weight P is read, one block heavier is malformed (format 9.1, 9.10)."""
+
+    def packet_of_weight(self, weight: int, suite: int) -> bytes:
+        schema = load()
+        sample = samples.sample(rules.PACKET_TYPE, suite, rules.PACKET_TYPE, schema)
+        written = codec.write(rules.PACKET_TYPE, sample, codec.Context(suite), schema)
+        header = written[: len(written) - len(sample["sealed"])]
+        tag = int(schema.suites[suite]["Nt"] or 0)
+        plaintext = rules.WEIGHT_BLOCK_LENGTH * (weight - rules.WEIGHT_BEYOND_PLAINTEXT)
+        return header + bytes(plaintext + tag)
+
+    def test_the_longest_packet_is_read(self) -> None:
+        packet = self.packet_of_weight(rules.LONGEST_PACKET_WEIGHT_SESPAKE, rules.SESPAKE_SUITE)
+        codec.read_any_message(packet, codec.Context(rules.SESPAKE_SUITE), load())
+
+    def test_a_heavier_packet_is_malformed_only_in_suite_0x0005(self) -> None:
+        heavier = rules.LONGEST_PACKET_WEIGHT_SESPAKE + 1
+        with self.assertRaises(FormatError) as raised:
+            codec.read_any_message(
+                self.packet_of_weight(heavier, rules.SESPAKE_SUITE), codec.Context(rules.SESPAKE_SUITE), load()
+            )
+        self.assertEqual((raised.exception.check, raised.exception.section), (rules.CHECK_MALFORMED, "9.1"))
+        codec.read_any_message(self.packet_of_weight(heavier, SUITES[0]), codec.Context(SUITES[0]), load())
+
+
 class VectorFileTest(unittest.TestCase):
     """The files of vectors/format/ say what the reader does, and the generator writes them as they are."""
 

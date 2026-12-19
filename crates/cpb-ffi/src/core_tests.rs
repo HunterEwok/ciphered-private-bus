@@ -1,0 +1,492 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The functions of the life of a core, called as a C program calls them: through pointers into
+//! memory of the test's own, null, misaligned or too small where a test says so.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+#![allow(unsafe_code, reason = "each test calls the exported functions with the pointers it makes")]
+
+use core::ffi::{CStr, c_char, c_void};
+use core::ptr::{null, null_mut};
+
+use cpb::codec::{CipherSuite, REGISTERED_SUITES};
+use cpb::crypto::suite_crypto;
+use cpb::device::names::{KeyLocation, RecordKind, Rule};
+use cpb::status::Status;
+
+use crate::core_api::*;
+use crate::{SuiteLengths, cpb_get_suite_lengths};
+
+/// Random bytes the application gives: the least a core takes for its first seed.
+const ENTROPY_LENGTH: usize = 48;
+/// The random bytes of these tests.
+const ENTROPY_BYTE: u8 = 0x5A;
+/// The longest part of a record the cores of these tests lend.
+const TEST_MESSAGE_PART: u32 = 16;
+/// Records and events a core of these tests holds waiting.
+const TEST_QUEUED_OUTPUTS: u32 = 4;
+/// Log records a core of these tests holds waiting.
+const TEST_LOG_RECORDS: u32 = 8;
+/// Transport addresses per device.
+const TEST_ADDRESSES_PER_PEER: u32 = 1;
+/// The time the tests start their sessions at, in milliseconds.
+const START_TIME: u64 = 1_000;
+/// The value of a store that names no record.
+const NO_SUCH_STORE: u32 = 0xFFFF;
+/// A byte of a public key held outside the core: the core checks only its length.
+const EXTERNAL_KEY_BYTE: u8 = 0x04;
+/// The capacity of the buffer for a description, enough for one in debug mode.
+const DESCRIPTION_CAPACITY: usize = 1024;
+
+/// A block of memory with the alignment the header asks for.
+#[derive(Clone, Copy)]
+#[repr(C, align(16))]
+struct Block([u8; MEMORY_ALIGNMENT]);
+
+const _: () = assert!(align_of::<Block>() == MEMORY_ALIGNMENT, "a block has the alignment of the memory");
+
+/// Memory for a core, aligned to `CPB_MEMORY_ALIGNMENT` and filled with a byte that is not zero.
+struct Memory {
+    blocks: Vec<Block>,
+    length: usize,
+}
+
+impl Memory {
+    const FILL: u8 = 0xA5;
+
+    fn new(size: usize) -> Self {
+        Self { blocks: vec![Block([Self::FILL; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)], length: size }
+    }
+
+    fn start(&mut self) -> *mut c_void {
+        self.blocks.as_mut_ptr().cast()
+    }
+
+    /// The `length` bytes asked for, without the rest of the last block.
+    fn bytes(&self) -> &[u8] {
+        // SAFETY: the blocks are plain bytes, at least `length` of them, read while nothing writes them.
+        unsafe { core::slice::from_raw_parts(self.blocks.as_ptr().cast::<u8>(), self.length) }
+    }
+}
+
+/// The first suite of this build.
+fn first_suite() -> CipherSuite {
+    REGISTERED_SUITES.into_iter().find(|suite| suite_crypto(*suite).is_some()).unwrap()
+}
+
+/// The suite values of a configuration with the first suite of this build.
+fn suite_values() -> [u32; 1] {
+    [u32::from(first_suite().value())]
+}
+
+/// A configuration of the first minor version for `suites`, with the key at `location`.
+fn config(suites: &[u32], location: KeyLocation) -> CoreConfig {
+    CoreConfig {
+        struct_size: u32::try_from(size_of::<CoreConfig>()).unwrap(),
+        cipher_suites: suites.as_ptr(),
+        cipher_suite_count: u32::try_from(suites.len()).unwrap(),
+        limits: CoreLimits {
+            max_message_part: TEST_MESSAGE_PART,
+            max_queued_outputs: TEST_QUEUED_OUTPUTS,
+            max_log_records: TEST_LOG_RECORDS,
+            max_addresses_per_peer: TEST_ADDRESSES_PER_PEER,
+            ..CoreLimits::default()
+        },
+        device_key_location: location.value(),
+        default_receive_limit: 0,
+    }
+}
+
+/// The memory size for `config`, or the status.
+fn memory_size(config: &CoreConfig) -> Result<usize, u32> {
+    let mut size = 0;
+    // SAFETY: both pointers are to values of the test.
+    let status = unsafe { cpb_core_memory_size(config, &raw mut size) };
+    if status == Status::Ok.value() { Ok(size) } else { Err(status) }
+}
+
+/// A core made in new memory of the size it needs.
+fn make_core(config: &CoreConfig) -> (Memory, *mut CoreHandle) {
+    let size = memory_size(config).unwrap();
+    let mut memory = Memory::new(size);
+    let mut handle = null_mut();
+    // SAFETY: the memory is aligned, has `size` bytes and lives as long as the test uses the core.
+    let status = unsafe { cpb_core_init(&raw mut handle, memory.start(), size, config) };
+    assert_eq!(status, Status::Ok.value());
+    assert_eq!(handle.cast::<c_void>(), memory.start());
+    (memory, handle)
+}
+
+/// Nkd of the first suite, from the interface.
+fn device_public_key_length() -> usize {
+    let mut lengths =
+        SuiteLengths { struct_size: u32::try_from(size_of::<SuiteLengths>()).unwrap(), ..Default::default() };
+    // SAFETY: a structure of the test of the size it states.
+    assert_eq!(unsafe { cpb_get_suite_lengths(suite_values()[0], &raw mut lengths) }, Status::Ok.value());
+    usize::try_from(lengths.device_public_key).unwrap()
+}
+
+/// An empty `cpb_store` of the first minor version.
+fn empty_store() -> Store {
+    Store {
+        struct_size: u32::try_from(size_of::<Store>()).unwrap(),
+        store_id: 0,
+        operation: 0,
+        secret: false,
+        record_version: 0,
+        record_kind: 0,
+        record_index: 0,
+        record_length: 0,
+        offset: 0,
+        part: LentBytes { bytes: null(), length: 0 },
+    }
+}
+
+/// An empty `cpb_log_record` of the first minor version.
+fn empty_log_record() -> LogRecordFields {
+    LogRecordFields {
+        struct_size: u32::try_from(size_of::<LogRecordFields>()).unwrap(),
+        level: 0,
+        status: 0,
+        check: 0,
+        section: null(),
+        message_kind: 0,
+        packet_kind: 0,
+        device: KeyReferenceFields { length: 0, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] },
+        transfer_number: 0,
+        packet_number: 0,
+        underlying_code: 0,
+        source_location: null(),
+        dropped_before: 0,
+        time: 0,
+        diagnostics: 0,
+    }
+}
+
+/// An empty `cpb_core_state` of the first minor version.
+fn empty_state() -> CoreStateFields {
+    CoreStateFields {
+        struct_size: u32::try_from(size_of::<CoreStateFields>()).unwrap(),
+        role: 0,
+        stop_reason: 0,
+        cipher_suite: 0,
+        epoch: 0,
+        group_state_number: 0,
+        host_number: 0,
+        boot_count: 0,
+        ready: false,
+        suspended: false,
+        device: KeyReferenceFields { length: 0, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] },
+        state_version: 0,
+        peer_count: 0,
+    }
+}
+
+/// One record polled whole through the interface.
+struct PolledRecord {
+    store_id: u32,
+    kind: u32,
+    secret: bool,
+    bytes: Vec<u8>,
+}
+
+/// Polls every part of the next record, `None` when none waits.
+fn poll_record(handle: *mut CoreHandle) -> Option<PolledRecord> {
+    let mut polled: Option<PolledRecord> = None;
+    loop {
+        let mut store = empty_store();
+        // SAFETY: a live core and a structure of the test of the size it states.
+        let status = unsafe { cpb_core_poll_store(handle, &raw mut store) };
+        if status == Status::Empty.value() {
+            assert!(polled.is_none(), "a record stops before its end");
+            return None;
+        }
+        assert_eq!(status, Status::Ok.value());
+        let length = store.part.length;
+        assert!(length <= usize::try_from(TEST_MESSAGE_PART).unwrap());
+        // SAFETY: the core lends `length` bytes there until the next call into it.
+        let part = unsafe { core::slice::from_raw_parts(store.part.bytes, length) };
+        let record = polled.get_or_insert_with(|| PolledRecord {
+            store_id: store.store_id,
+            kind: store.record_kind,
+            secret: store.secret,
+            bytes: Vec::new(),
+        });
+        assert_eq!(record.store_id, store.store_id);
+        assert_eq!(u64::try_from(record.bytes.len()).unwrap(), store.offset);
+        record.bytes.extend_from_slice(part);
+        if u64::try_from(record.bytes.len()).unwrap() == store.record_length {
+            return polled;
+        }
+    }
+}
+
+/// Polls every waiting record and confirms each as written; gives their kinds in order.
+fn store_all(handle: *mut CoreHandle) -> Vec<PolledRecord> {
+    let mut records = Vec::new();
+    while let Some(record) = poll_record(handle) {
+        // SAFETY: a live core.
+        let status = unsafe { cpb_core_confirm_store(handle, record.store_id, Status::Ok.value(), 0) };
+        assert_eq!(status, Status::Ok.value());
+        records.push(record);
+    }
+    records
+}
+
+/// Gives the core the random bytes of these tests.
+fn add_entropy(handle: *mut CoreHandle) {
+    let entropy = [ENTROPY_BYTE; ENTROPY_LENGTH];
+    // SAFETY: a live core and bytes of the test.
+    assert_eq!(unsafe { cpb_core_add_entropy(handle, entropy.as_ptr(), entropy.len()) }, Status::Ok.value());
+}
+
+/// Names a public key held outside the core.
+fn set_external_key(handle: *mut CoreHandle) -> Vec<u8> {
+    let key = vec![EXTERNAL_KEY_BYTE; device_public_key_length()];
+    // SAFETY: a live core and bytes of the test.
+    let status = unsafe { cpb_core_set_external_device_key(handle, suite_values()[0], key.as_ptr(), key.len()) };
+    assert_eq!(status, Status::Ok.value());
+    key
+}
+
+/// The description of a log record, through the interface.
+fn describe(record: &LogRecordFields) -> String {
+    let mut text = [c_char::default(); DESCRIPTION_CAPACITY];
+    let mut length = 0;
+    // SAFETY: a record the library filled, a buffer of the test of the capacity given.
+    let status = unsafe { cpb_describe_log_record(record, text.as_mut_ptr(), text.len(), &raw mut length) };
+    assert_eq!(status, Status::Ok.value());
+    // SAFETY: the library wrote a NUL-terminated text into the buffer.
+    let described = unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().unwrap().to_owned();
+    assert_eq!(described.len(), length);
+    described
+}
+
+#[test]
+fn the_memory_size_refuses_what_is_not_a_configuration() {
+    let suites = suite_values();
+    let good = config(&suites, KeyLocation::External);
+    let size = memory_size(&good).unwrap();
+    assert!(size > size_of::<CoreLimits>());
+
+    let mut size_out = 0;
+    // SAFETY: null pointers, which the function refuses.
+    assert_eq!(unsafe { cpb_core_memory_size(null(), &raw mut size_out) }, Status::InvalidArgument.value());
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_memory_size(&raw const good, null_mut()) }, Status::InvalidArgument.value());
+
+    let mut short = good;
+    short.struct_size = u32::try_from(size_of::<CoreConfig>()).unwrap().checked_sub(1).unwrap();
+    assert_eq!(memory_size(&short), Err(Status::InvalidArgument.value()));
+
+    let mut no_suites = good;
+    no_suites.cipher_suites = null();
+    assert_eq!(memory_size(&no_suites), Err(Status::InvalidArgument.value()));
+
+    let unknown = [u32::from(u16::MAX)];
+    assert_eq!(memory_size(&config(&unknown, KeyLocation::External)), Err(Status::UnsupportedCipherSuite.value()));
+
+    let twice = [suites[0], suites[0]];
+    assert_eq!(memory_size(&config(&twice, KeyLocation::External)), Err(Status::InvalidArgument.value()));
+
+    let mut no_location = good;
+    no_location.device_key_location = u32::MAX;
+    assert_eq!(memory_size(&no_location), Err(Status::InvalidArgument.value()));
+
+    let mut no_part = good;
+    no_part.limits.max_message_part = 0;
+    assert_eq!(memory_size(&no_part), Err(Status::InvalidArgument.value()));
+}
+
+#[test]
+fn init_refuses_memory_that_is_misaligned_or_too_small() {
+    let suites = suite_values();
+    let config = config(&suites, KeyLocation::External);
+    let size = memory_size(&config).unwrap();
+    let larger = size.checked_add(MEMORY_ALIGNMENT).unwrap();
+    let mut memory = Memory::new(larger);
+    let mut handle = null_mut();
+
+    // SAFETY: the memory has `larger` bytes; a pointer one byte in is misaligned and refused.
+    let misaligned = unsafe { memory.start().byte_add(1) };
+    // SAFETY: as above.
+    let status = unsafe { cpb_core_init(&raw mut handle, misaligned, size, &raw const config) };
+    assert_eq!(status, Status::MisalignedMemory.value());
+
+    let short = size.checked_sub(1).unwrap();
+    // SAFETY: the memory has more than `short` bytes.
+    let status = unsafe { cpb_core_init(&raw mut handle, memory.start(), short, &raw const config) };
+    assert_eq!(status, Status::MemoryTooSmall.value());
+
+    // SAFETY: a null pointer for the handle, which the function refuses.
+    let status = unsafe { cpb_core_init(null_mut(), memory.start(), size, &raw const config) };
+    assert_eq!(status, Status::InvalidArgument.value());
+    // SAFETY: null memory, which the function refuses.
+    let status = unsafe { cpb_core_init(&raw mut handle, null_mut(), size, &raw const config) };
+    assert_eq!(status, Status::InvalidArgument.value());
+    assert!(handle.is_null(), "a refused init gives no core");
+    assert!(memory.bytes().iter().all(|byte| *byte == Memory::FILL), "a refused init writes nothing");
+}
+
+#[test]
+fn memory_that_holds_no_core_is_refused() {
+    let mut memory = Memory::new(size_of::<Block>());
+    let handle = memory.start().cast::<CoreHandle>();
+    // SAFETY: the memory has at least the four bytes of a mark, which are not one.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::InvalidArgument.value());
+    // SAFETY: a null handle, which the function refuses.
+    assert_eq!(unsafe { cpb_core_wipe(null_mut()) }, Status::InvalidArgument.value());
+}
+
+#[test]
+fn a_core_lives_through_its_key_its_session_and_its_wipe() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    add_entropy(handle);
+    let key = set_external_key(handle);
+
+    let mut buffer = vec![0; key.len()];
+    let mut length = 0;
+    // SAFETY: a live core, a buffer one byte short of the key.
+    let status = unsafe { cpb_core_get_device_key(handle, buffer.as_mut_ptr(), key.len() - 1, &raw mut length) };
+    assert_eq!((status, length), (Status::BufferTooSmall.value(), key.len()));
+    // SAFETY: a live core, a buffer of the key's length.
+    let status = unsafe { cpb_core_get_device_key(handle, buffer.as_mut_ptr(), buffer.len(), &raw mut length) };
+    assert_eq!((status, length), (Status::Ok.value(), key.len()));
+    assert_eq!(buffer, key);
+
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::Ok.value());
+    let records = store_all(handle);
+    let kinds: Vec<u32> = records.iter().map(|record| record.kind).collect();
+    assert_eq!(kinds, [RecordKind::DeviceKey.value(), RecordKind::BootCountAndSeed.value()]);
+    assert!(!records[0].secret, "a key held outside is no secret");
+    assert!(records[1].secret, "the seed is a secret");
+
+    let mut state = empty_state();
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_get_state(handle, &raw mut state) }, Status::Ok.value());
+    assert_eq!(state.boot_count, 1);
+    assert_eq!(state.struct_size, u32::try_from(size_of::<CoreStateFields>()).unwrap());
+    assert_ne!(state.device.length, 0, "the device key has a key reference");
+
+    // SAFETY: a live core.
+    let wiped = unsafe { cpb_core_wipe(handle) };
+    assert_eq!(wiped, Status::Ok.value());
+    let bytes = memory.bytes();
+    assert_eq!(bytes[..size_of::<u32>()], WIPED_MARK.to_ne_bytes());
+    assert!(bytes[size_of::<u32>()..].iter().all(|byte| *byte == 0), "the wipe leaves only the mark");
+    // SAFETY: a wiped core: its mark stays.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::WrongState.value());
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::WrongState.value());
+    let mut state = empty_state();
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_get_state(handle, &raw mut state) }, Status::WrongState.value());
+    drop(memory);
+}
+
+#[test]
+fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    let mut record = empty_log_record();
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_last_error(handle, &raw mut record) }, Status::Empty.value());
+
+    // SAFETY: a live core; the store names no record.
+    let status = unsafe { cpb_core_confirm_store(handle, NO_SUCH_STORE, Status::Ok.value(), 0) };
+    assert_eq!(status, Status::InvalidArgument.value());
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_last_error(handle, &raw mut record) }, Status::Ok.value());
+    assert_eq!(record.status, Status::InvalidArgument.value());
+    assert_eq!(record.check, Rule::None.value(), "no check of the format names a wrong argument");
+    assert!(!record.section.is_null() && !record.source_location.is_null());
+    assert_eq!(record.struct_size, u32::try_from(size_of::<LogRecordFields>()).unwrap());
+
+    let mut polled = empty_log_record();
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_poll_log(handle, &raw mut polled) }, Status::Ok.value());
+    assert_eq!(polled.status, record.status);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_poll_log(handle, &raw mut polled) }, Status::Empty.value());
+
+    let release = describe(&record);
+    assert!(!release.is_empty());
+    let mut debug = record;
+    debug.diagnostics = cpb::device::names::DiagnosticsMode::Debug.value();
+    let described = describe(&debug);
+    assert!(described.starts_with(&release));
+    assert!(described.contains("CPB_STATUS_INVALID_ARGUMENT"), "{described}");
+
+    let mut length = 0;
+    let mut short = [c_char::default(); 1];
+    // SAFETY: a record the library filled and a buffer of one byte.
+    let status =
+        unsafe { cpb_describe_log_record(&raw const record, short.as_mut_ptr(), short.len(), &raw mut length) };
+    assert_eq!(status, Status::BufferTooSmall.value());
+    assert_eq!(length, release.len().checked_add(1).unwrap(), "the size needed counts the NUL");
+
+    // SAFETY: a live core; a null structure is refused and logged.
+    assert_eq!(unsafe { cpb_core_poll_log(handle, null_mut()) }, Status::InvalidArgument.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+#[test]
+fn structures_smaller_than_the_first_version_are_refused() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    let mut store = empty_store();
+    store.struct_size = u32::try_from(size_of::<Store>()).unwrap().checked_sub(1).unwrap();
+    // SAFETY: a live core and a structure of the test that states a smaller size.
+    assert_eq!(unsafe { cpb_core_poll_store(handle, &raw mut store) }, Status::InvalidArgument.value());
+    let mut state = empty_state();
+    state.struct_size = 0;
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_get_state(handle, &raw mut state) }, Status::InvalidArgument.value());
+    // SAFETY: a live core; bytes that are null with a length are refused.
+    assert_eq!(unsafe { cpb_core_add_entropy(handle, null(), ENTROPY_LENGTH) }, Status::InvalidArgument.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+#[cfg(feature = "key-in-library")]
+#[test]
+fn a_key_made_in_the_library_waits_for_its_seed_to_be_stored() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::InLibrary));
+    // SAFETY: a live core without random bytes yet.
+    assert_eq!(unsafe { cpb_core_generate_device_key(handle, suites[0]) }, Status::NeedsEntropy.value());
+    add_entropy(handle);
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_generate_device_key(handle, suites[0]) }, Status::SeedNotStored.value());
+    let seed = store_all(handle);
+    assert_eq!(seed.iter().map(|record| record.kind).collect::<Vec<_>>(), [RecordKind::BootCountAndSeed.value()]);
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_generate_device_key(handle, suites[0]) }, Status::Ok.value());
+    let key = store_all(handle);
+    assert_eq!(key.iter().map(|record| record.kind).collect::<Vec<_>>(), [RecordKind::DeviceKey.value()]);
+    assert!(key[0].secret, "a key in the library is a secret record");
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+#[cfg(not(feature = "key-in-library"))]
+#[test]
+fn a_build_without_keys_in_the_library_refuses_them() {
+    let suites = suite_values();
+    let config = config(&suites, KeyLocation::InLibrary);
+    assert_eq!(memory_size(&config), Err(Status::NotBuilt.value()));
+}

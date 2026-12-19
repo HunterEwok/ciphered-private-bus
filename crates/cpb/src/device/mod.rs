@@ -315,6 +315,16 @@ impl<'m> Core<'m> {
         })
     }
 
+    /// Reports a failure found outside the core, at the boundary of the interface, such as a
+    /// null pointer or a structure too small: queues its log record, keeps it as the last error
+    /// and returns its status (`api.md` 9.2).
+    pub fn refuse(&mut self, failure: Failure) -> Status {
+        match self.finish::<()>(Err(failure)) {
+            Ok(()) => Status::Internal,
+            Err(status) => status,
+        }
+    }
+
     /// Queues a record of a step at `CPB_LOG_DEBUG`, in debug mode only (`api.md` 9.3).
     fn step(&mut self, section: &'static core::ffi::CStr, source_location: &'static core::ffi::CStr) {
         if self.effective_diagnostics() == DiagnosticsMode::Debug {
@@ -1017,6 +1027,12 @@ impl<'m> Core<'m> {
     pub const fn plan(&self) -> &MemoryPlan {
         &self.plan
     }
+}
+
+/// Overwrites `bytes` with zeros, with writes the compiler may not remove (`api.md` 3.4), as the
+/// `zeroize` crate does.
+pub fn erase(bytes: &mut [u8]) {
+    bytes.zeroize();
 }
 
 impl Drop for Core<'_> {

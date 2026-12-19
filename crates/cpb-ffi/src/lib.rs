@@ -38,6 +38,8 @@ use core::ffi::c_char;
 use cpb::codec::CipherSuite;
 use cpb::status::{ErrorClass, Status};
 
+pub mod core_api;
+
 /// `CPB_API_VERSION_MAJOR`.
 pub const API_VERSION_MAJOR: u32 = 0;
 /// `CPB_API_VERSION_MINOR`.
@@ -231,3 +233,6 @@ fn stop_on_panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod core_tests;

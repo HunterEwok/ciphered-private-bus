@@ -16,3 +16,8 @@ A program has one copy of this library. A Rust program uses the crate `cpb` dire
 this static library: the library defines the symbols that the Rust runtime of a hosted target
 otherwise brings (`rust_eh_personality`), so two Rust static libraries in one program would
 define them twice.
+
+A core lives in the memory the application gives to `cpb_core_init`, aligned to
+`CPB_MEMORY_ALIGNMENT`; the library allocates nothing. After `cpb_core_wipe` every byte of that
+memory is zero but a four-byte mark at its start, by which every later call on the core returns
+`CPB_STATUS_WRONG_STATE`.

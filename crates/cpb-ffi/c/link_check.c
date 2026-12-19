@@ -7,6 +7,7 @@
  */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cpb.h"
@@ -27,6 +28,31 @@
 #define SUITE_0X0001_DEVICE_SIGNATURE 64u
 #define SUITE_0X0001_HASH 32u
 
+/* The limits of the cores of this check: short parts, so that a record comes in parts. */
+#define CHECK_MESSAGE_PART 16u
+#define CHECK_QUEUED_OUTPUTS 4u
+#define CHECK_LOG_RECORDS 8u
+#define CHECK_ADDRESSES_PER_PEER 1u
+
+/* The monotonic time the session starts at, in milliseconds. */
+#define CHECK_START_TIME 1000u
+
+/* A random byte, the same each time: the check looks at the interface, not at the randomness. */
+#define CHECK_ENTROPY_BYTE 0x5Au
+
+/* A byte of a public key held outside the core: the core checks only its length. */
+#define CHECK_EXTERNAL_KEY_BYTE 0x04u
+
+/* A store_id that names no record. */
+#define CHECK_NO_SUCH_STORE 0xFFFFu
+
+/* The size of the buffers for a key and for a description. */
+#define CHECK_KEY_CAPACITY 2048u
+#define CHECK_TEXT_CAPACITY 1024u
+
+/* The most parts the check polls before it calls a record endless. */
+#define CHECK_MOST_PARTS 64u
+
 static int failures = 0;
 
 static void expect(int condition, const char *what)
@@ -35,6 +61,169 @@ static void expect(int condition, const char *what)
         fprintf(stderr, "link_check: %s\n", what);
         failures++;
     }
+}
+
+/* The configuration of the cores of this check, with one suite and the key where it says. */
+static cpb_core_config check_config(const cpb_cipher_suite *suite, cpb_key_location location)
+{
+    cpb_core_config config;
+    memset(&config, 0, sizeof config);
+    config.struct_size = (uint32_t)sizeof config;
+    config.cipher_suites = suite;
+    config.cipher_suite_count = 1u;
+    config.limits.max_message_part = CHECK_MESSAGE_PART;
+    config.limits.max_queued_outputs = CHECK_QUEUED_OUTPUTS;
+    config.limits.max_log_records = CHECK_LOG_RECORDS;
+    config.limits.max_addresses_per_peer = CHECK_ADDRESSES_PER_PEER;
+    config.device_key_location = location;
+    return config;
+}
+
+/*
+ * Polls every part of every waiting record, checks that the parts come in order and confirms each
+ * record once it is whole. Returns the number of records, and the kind of the last one.
+ */
+static unsigned store_all(cpb_core *core, cpb_record_kind *last_kind, bool *last_secret)
+{
+    unsigned records = 0u;
+    unsigned parts = 0u;
+    uint64_t expected_offset = 0u;
+    cpb_store store;
+
+    for (;;) {
+        cpb_status status;
+        memset(&store, 0, sizeof store);
+        store.struct_size = (uint32_t)sizeof store;
+        status = cpb_core_poll_store(core, &store);
+        if (status == CPB_STATUS_EMPTY) {
+            expect(expected_offset == 0u, "no record stops before its end");
+            return records;
+        }
+        expect(status == CPB_STATUS_OK, "cpb_core_poll_store gives a part or CPB_STATUS_EMPTY");
+        if (status != CPB_STATUS_OK || ++parts > CHECK_MOST_PARTS) {
+            expect(0, "the records end");
+            return records;
+        }
+        expect(store.operation == CPB_STORE_WRITE, "the core writes its records");
+        expect(store.offset == expected_offset, "the parts of a record come in order");
+        expect(store.part.length <= CHECK_MESSAGE_PART, "no part is longer than max_message_part");
+        expect(store.part.length == 0u || store.part.bytes != NULL, "a part with bytes points to them");
+        expected_offset += store.part.length;
+        if (expected_offset == store.record_length) {
+            expect(cpb_core_confirm_store(core, store.store_id, CPB_STATUS_OK, 0) == CPB_STATUS_OK,
+                   "cpb_core_confirm_store takes a record polled whole");
+            *last_kind = store.record_kind;
+            *last_secret = store.secret;
+            expected_offset = 0u;
+            records++;
+        }
+    }
+}
+
+/* Gives the core CPB_MIN_ENTROPY_LENGTH random bytes. */
+static void add_entropy(cpb_core *core)
+{
+    uint8_t entropy[CPB_MIN_ENTROPY_LENGTH];
+    memset(entropy, CHECK_ENTROPY_BYTE, sizeof entropy);
+    expect(cpb_core_add_entropy(core, entropy, sizeof entropy) == CPB_STATUS_OK, "cpb_core_add_entropy takes bytes");
+}
+
+/* Memory of at least size bytes, aligned to CPB_MEMORY_ALIGNMENT, or NULL. */
+static void *aligned_memory(size_t size)
+{
+    size_t rounded = (size + CPB_MEMORY_ALIGNMENT - 1u) / CPB_MEMORY_ALIGNMENT * CPB_MEMORY_ALIGNMENT;
+    return aligned_alloc(CPB_MEMORY_ALIGNMENT, rounded);
+}
+
+/*
+ * One life of a core with its key outside: memory, init, random bytes, the public key, a session
+ * and its records, the state, a failed call with its log record and description, and the wipe.
+ */
+static void check_life_with_external_key(void)
+{
+    static const cpb_cipher_suite suite = CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
+    cpb_core_config config = check_config(&suite, CPB_KEY_EXTERNAL);
+    cpb_suite_lengths lengths;
+    cpb_core *core = NULL;
+    cpb_core_state state;
+    cpb_log_record record;
+    cpb_record_kind kind = CPB_RECORD_DEVICE_KEY;
+    bool secret = true;
+    uint8_t key[CHECK_KEY_CAPACITY];
+    uint8_t copied[CHECK_KEY_CAPACITY];
+    char text[CHECK_TEXT_CAPACITY];
+    size_t size = 0u;
+    size_t length = 0u;
+    size_t position;
+    unsigned char *memory;
+    int only_mark = 1;
+    uint32_t mark;
+
+    memset(&lengths, 0, sizeof lengths);
+    lengths.struct_size = (uint32_t)sizeof lengths;
+    expect(cpb_get_suite_lengths(suite, &lengths) == CPB_STATUS_OK, "suite 0x0001 has lengths");
+    expect(cpb_core_memory_size(&config, &size) == CPB_STATUS_OK && size > 0u,
+           "cpb_core_memory_size gives a size for a configuration");
+    memory = aligned_memory(size);
+    if (memory == NULL) {
+        expect(0, "the check has memory for a core");
+        return;
+    }
+    expect(cpb_core_init(&core, memory + 1, size, &config) == CPB_STATUS_MISALIGNED_MEMORY,
+           "cpb_core_init refuses memory that is not aligned");
+    expect(cpb_core_init(&core, memory, size - 1u, &config) == CPB_STATUS_MEMORY_TOO_SMALL,
+           "cpb_core_init refuses memory that is too small");
+    expect(cpb_core_init(&core, memory, size, &config) == CPB_STATUS_OK && core != NULL,
+           "cpb_core_init makes a core");
+    if (core == NULL) {
+        free(memory);
+        return;
+    }
+
+    add_entropy(core);
+    memset(key, CHECK_EXTERNAL_KEY_BYTE, sizeof key);
+    expect(cpb_core_set_external_device_key(core, suite, key, lengths.device_public_key) == CPB_STATUS_OK,
+           "cpb_core_set_external_device_key takes a key of Nkd bytes");
+    expect(cpb_core_get_device_key(core, copied, 1u, &length) == CPB_STATUS_BUFFER_TOO_SMALL &&
+               length == lengths.device_public_key,
+           "cpb_core_get_device_key names the length a small buffer needs");
+    expect(cpb_core_get_device_key(core, copied, sizeof copied, &length) == CPB_STATUS_OK &&
+               length == lengths.device_public_key && memcmp(copied, key, length) == 0,
+           "cpb_core_get_device_key copies the key");
+
+    expect(cpb_core_start_session(core, CHECK_START_TIME) == CPB_STATUS_OK, "cpb_core_start_session starts");
+    expect(store_all(core, &kind, &secret) == 2u, "a new device stores its key and its boot count");
+    expect(kind == CPB_RECORD_BOOT_COUNT_AND_SEED && secret, "the boot count and the seed are a secret record");
+
+    memset(&state, 0, sizeof state);
+    state.struct_size = (uint32_t)sizeof state;
+    expect(cpb_core_get_state(core, &state) == CPB_STATUS_OK, "cpb_core_get_state answers");
+    expect(state.boot_count == 1u && state.device.length == lengths.hash && state.cipher_suite == 0,
+           "the state names the first session and the key reference of the device, and no group");
+
+    expect(cpb_core_confirm_store(core, CHECK_NO_SUCH_STORE, CPB_STATUS_OK, 0) == CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_confirm_store refuses a store that names no record");
+    memset(&record, 0, sizeof record);
+    record.struct_size = (uint32_t)sizeof record;
+    expect(cpb_core_last_error(core, &record) == CPB_STATUS_OK && record.status == CPB_STATUS_INVALID_ARGUMENT &&
+               record.level == CPB_LOG_ERROR && record.section != NULL && record.source_location != NULL,
+           "cpb_core_last_error gives the record of the failed call");
+    record.diagnostics = CPB_DIAGNOSTICS_DEBUG;
+    expect(cpb_describe_log_record(&record, text, sizeof text, &length) == CPB_STATUS_OK &&
+               length == strlen(text) && strstr(text, "CPB_STATUS_INVALID_ARGUMENT") != NULL,
+           "cpb_describe_log_record names the status in debug mode");
+
+    expect(cpb_core_wipe(core) == CPB_STATUS_OK, "cpb_core_wipe wipes");
+    memcpy(&mark, memory, sizeof mark);
+    for (position = sizeof mark; position < size; position++) {
+        if (memory[position] != 0u) {
+            only_mark = 0;
+        }
+    }
+    expect(mark != 0u && only_mark, "the wipe leaves only the mark");
+    expect(cpb_core_start_session(core, CHECK_START_TIME) == CPB_STATUS_WRONG_STATE,
+           "every call after the wipe gives CPB_STATUS_WRONG_STATE");
+    free(memory);
 }
 
 int main(void)
@@ -65,6 +254,8 @@ int main(void)
     expect(text != NULL && text[0] != '\0', "cpb_status_text has a text for CPB_STATUS_OK");
     text = cpb_status_text(NOT_A_STATUS);
     expect(text != NULL && text[0] != '\0', "cpb_status_text has a text for a value that is not a status");
+
+    check_life_with_external_key();
 
     if (failures != 0) {
         return 1;

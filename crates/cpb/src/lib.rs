@@ -33,3 +33,4 @@ pub mod crypto;
 pub mod device;
 pub mod limits;
 pub mod status;
+pub mod tree;

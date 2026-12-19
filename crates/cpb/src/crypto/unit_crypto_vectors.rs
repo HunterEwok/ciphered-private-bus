@@ -21,7 +21,7 @@ use super::hpke::HpkeContext;
 use super::schedule::{
     HostResponseKeys, PacketKeyInput, PacketKeys, binder, expand_with_label, packet_nonce, ref_hash,
 };
-use super::unit_support::{hex_value as hex, source};
+use super::unit_support::{HEX_RADIX, hex_value as hex, source};
 use super::{Signer, SuiteCrypto, suite_crypto};
 use crate::codec::{
     BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, OwnerRequestInfo, PACKET_HEADER_LENGTH,
@@ -368,7 +368,7 @@ fn owner_requests(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
 fn check_suite(suite: CipherSuite, text: &str) {
     let vectors = source(text);
     assert_eq!(
-        u16::from_str_radix(vectors["cipher_suite"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap(),
+        u16::from_str_radix(vectors["cipher_suite"].as_str().unwrap().trim_start_matches("0x"), HEX_RADIX).unwrap(),
         suite.value()
     );
     let crypto = suite_crypto(suite).unwrap();

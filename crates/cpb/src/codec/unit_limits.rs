@@ -21,6 +21,62 @@ const LENGTH_FIELD: core::ops::Range<usize> = 3..MESSAGE_HEADER_LENGTH;
 const FIRST_SUITE_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + 2;
 /// A value of `cipher_suite` that no suite has.
 const UNREGISTERED_SUITE: u16 = 0x0007;
+/// Message kinds that format 3.1 reserves, and two that it does not assign: the first past the
+/// last assigned one and the largest.
+const RESERVED_MESSAGE_KINDS: [u8; 3] = [0x00, 0x06, 0x15];
+const UNASSIGNED_MESSAGE_KINDS: [u8; 2] = [0x20, 0xFF];
+/// The packet kind that format 9.4 reserves, and two that it does not assign.
+const RESERVED_PACKET_KIND: u8 = 0x00;
+const UNASSIGNED_PACKET_KINDS: [u8; 2] = [0x0B, 0xFF];
+/// The tail of a later minor version: any bytes serve.
+const TAIL_OF_A_LATER_VERSION: &[u8] = &[0xC0, 0xDE];
+/// A `max_session_lifetime` that marks where the host and the line count end in the bytes.
+const LIFETIME_MARKER: u32 = 0x0BAD_F00D;
+/// Bytes of a two-byte and of a four-byte number.
+const U16_BYTES: usize = size_of::<u16>();
+const U32_BYTES: usize = size_of::<u32>();
+/// Hashes that follow `line_count` in a `GroupState` before the owner signature (format 6.1).
+const HASHES_AFTER_LINE_COUNT: usize = 2;
+/// Line counts in which line 1 is in the middle, or the last (format 6.8).
+const LINE_ONE_IN_THE_MIDDLE: u16 = 3;
+const LINE_ONE_LAST: u16 = 2;
+/// Indexes this far apart form no run longer than one line.
+const APART_WITHOUT_RUNS: u16 = 2;
+/// Runs of this many lines, each starting this far after the one before.
+const RUN_LINES: u16 = 3;
+const RUN_START_STEP: u16 = 4;
+/// Bytes of a run in the bytes of a line set: its first index and its length (format 5).
+const RUN_BYTES: usize = 2 * U16_BYTES;
+/// Bytes of the bitmap of `MAX_MEMBERS` lines (format 5).
+const LARGEST_BITMAP_BYTES: usize = 8192;
+/// A byte of a bitmap: any value serves.
+const BITMAP_FILLER: u8 = 0xAA;
+/// A key pointer byte and a sequence number of a packet header: any values serve.
+const KEY_POINTER_BYTE: u8 = 7;
+const SEQUENCE_NUMBER: u64 = 9;
+/// Offsets in the bytes of a setup and a data packet content (format 9.5, 9.6): the packet kind,
+/// four-byte numbers (the group state number, the transfer number, then `max_transfer_length` or
+/// `packet_number`), then `end_of_transfer` of a data packet.
+const TRANSFER_NUMBER_AT: usize = 1 + U32_BYTES;
+const THIRD_NUMBER_AT: usize = TRANSFER_NUMBER_AT + U32_BYTES;
+const END_OF_TRANSFER_AT: usize = THIRD_NUMBER_AT + U32_BYTES;
+/// The boot count of the receiver, other than that of the sender.
+const RECEIVER_BOOT_COUNT: u32 = 2;
+/// A value written through a function: any bytes serve.
+const WRITTEN_VALUE: [u8; 3] = [1, 2, 3];
+/// Pieces of a text split at quotes, per quoted piece: the text before it and the piece.
+const PIECES_PER_QUOTED_LABEL: usize = 2;
+/// Lines of the groups of the tests of format 6.2.
+const TWO_LINES: usize = 2;
+const THREE_LINES: usize = 3;
+/// Key bytes of three lines: distinct, and with a repeated key.
+const DISTINCT_KEY_BYTES: [u8; THREE_LINES] = [3, 1, 2];
+const REPEATED_KEY_BYTES: [u8; THREE_LINES] = [2, 1, 2];
+
+/// `line_count` of `lines` lines.
+fn line_count(lines: usize) -> u16 {
+    u16::try_from(lines).unwrap()
+}
 
 /// Replaces the one occurrence of `from` in `bytes` with `to`.
 fn patch(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
@@ -64,9 +120,15 @@ fn assert_content_refused(bytes: &[u8], suite: CipherSuite, check: Check, field:
 
 #[test]
 fn another_major_version_is_refused_after_three_bytes() {
-    assert_eq!(read_message_header(&[2, 0, 1]).unwrap_err().check, Check::MajorVersion);
-    assert_eq!(read_message_header(&[0, 0, 0x12]).unwrap_err().check, Check::MajorVersion);
-    assert_eq!(read_message_header(&[1, 0]).unwrap_err().check, Check::Length);
+    assert_eq!(
+        read_message_header(&[OWN_MAJOR_VERSION + 1, 0, MessageKind::GroupState.value()]).unwrap_err().check,
+        Check::MajorVersion
+    );
+    assert_eq!(
+        read_message_header(&[OWN_MAJOR_VERSION - 1, 0, MessageKind::Packet.value()]).unwrap_err().check,
+        Check::MajorVersion
+    );
+    assert_eq!(read_message_header(&[OWN_MAJOR_VERSION, 0]).unwrap_err().check, Check::Length);
     let samples = Samples::new(CHACHA);
     let mut bytes = message_bytes(CHACHA, &AnyMessage::GroupState(samples.group_state(1)));
     bytes[0] = OWN_MAJOR_VERSION + 1;
@@ -75,10 +137,12 @@ fn another_major_version_is_refused_after_three_bytes() {
 
 #[test]
 fn reserved_and_unknown_kinds_are_refused() {
-    for kind in [0x00, 0x06, 0x15, 0x20, 0xFF] {
-        assert_eq!(read_message_header(&[1, 0, kind, 0, 0, 0, 0]).unwrap_err().check, Check::UnknownKind);
+    for kind in RESERVED_MESSAGE_KINDS.into_iter().chain(UNASSIGNED_MESSAGE_KINDS) {
+        let header = [OWN_MAJOR_VERSION, 0, kind, 0, 0, 0, 0];
+        assert_eq!(header.len(), MESSAGE_HEADER_LENGTH);
+        assert_eq!(read_message_header(&header).unwrap_err().check, Check::UnknownKind);
     }
-    for kind in [0x00, 0x0B, 0xFF] {
+    for kind in [RESERVED_PACKET_KIND].into_iter().chain(UNASSIGNED_PACKET_KINDS) {
         assert_content_refused(&[kind], CHACHA, Check::UnknownKind, "packet_kind");
     }
 }
@@ -147,7 +211,7 @@ fn the_cipher_suite_is_checked_before_the_length() {
 #[test]
 fn a_tail_is_read_only_in_a_later_minor_version() {
     let samples = Samples::new(CHACHA);
-    let tail: &[u8] = &[0xC0, 0xDE];
+    let tail = TAIL_OF_A_LATER_VERSION;
     let later = SessionAnnouncement { minor_version: OWN_MINOR_VERSION + 1, tail, ..samples.session_announcement() };
     let bytes = message_bytes(CHACHA, &AnyMessage::SessionAnnouncement(later));
     let read = AnyMessage::decode(&bytes, CHACHA).unwrap();
@@ -270,17 +334,17 @@ fn line_count_and_host_at_their_bounds() {
     let state = GroupState { line_count: lines, host, ..samples.group_state(1) };
     let bytes = message_bytes(CHACHA, &AnyMessage::GroupState(state));
     let mut host_and_lines = host.to_be_bytes().to_vec();
-    host_and_lines.extend_from_slice(&0x0BAD_F00D_u32.to_be_bytes());
-    let state = GroupState { line_count: lines, host, max_session_lifetime: 0x0BAD_F00D, ..samples.group_state(1) };
+    host_and_lines.extend_from_slice(&LIFETIME_MARKER.to_be_bytes());
+    let state = GroupState { line_count: lines, host, max_session_lifetime: LIFETIME_MARKER, ..samples.group_state(1) };
     let bytes_with_marker = message_bytes(CHACHA, &AnyMessage::GroupState(state));
     assert!(AnyMessage::decode(&bytes, CHACHA).is_ok());
 
     // The host is the last line, then one past it.
     let mut last_host = host_and_lines.clone();
-    last_host[..2].copy_from_slice(&(lines - 1).to_be_bytes());
+    last_host[..U16_BYTES].copy_from_slice(&(lines - 1).to_be_bytes());
     assert!(AnyMessage::decode(&patch(&bytes_with_marker, &host_and_lines, &last_host), CHACHA).is_ok());
     let mut past_host = host_and_lines.clone();
-    past_host[..2].copy_from_slice(&lines.to_be_bytes());
+    past_host[..U16_BYTES].copy_from_slice(&lines.to_be_bytes());
     assert_refused(&patch(&bytes_with_marker, &host_and_lines, &past_host), CHACHA, Check::Malformed, "host");
 
     // At least one line, at most max_members.
@@ -290,9 +354,12 @@ fn line_count_and_host_at_their_bounds() {
     assert!(encode_any(CHACHA, &AnyMessage::GroupState(none)).is_err());
     let one = GroupState { line_count: 1, host: 0, ..samples.group_state(1) };
     let one_bytes = message_bytes(CHACHA, &AnyMessage::GroupState(one));
-    let line_count_at = one_bytes.len() - CHACHA.lengths().owner_signature - 2 * CHACHA.lengths().hash - 2;
+    let line_count_at = one_bytes.len()
+        - CHACHA.lengths().owner_signature
+        - HASHES_AFTER_LINE_COUNT * CHACHA.lengths().hash
+        - U16_BYTES;
     let mut zero = one_bytes;
-    zero[line_count_at..line_count_at + 2].copy_from_slice(&0_u16.to_be_bytes());
+    zero[line_count_at..line_count_at + U16_BYTES].copy_from_slice(&0_u16.to_be_bytes());
     assert_refused(&zero, CHACHA, Check::Malformed, "line_count");
 }
 
@@ -367,7 +434,8 @@ fn own_line_holds_at_most_one_line_and_absence_two_neighbors() {
         Check::Malformed
     );
     let key = ProvenKey { key: samples.hash(), proof: samples.proof(0, 0) };
-    let three = [key, ProvenKey { proof: samples.proof(1, 0), ..key }, ProvenKey { proof: samples.proof(2, 0), ..key }];
+    let three: [ProvenKey<'_>; MAX_ABSENCE_NEIGHBORS + 1] =
+        core::array::from_fn(|leaf| ProvenKey { proof: samples.proof(line_count(leaf), 0), ..key });
     let mut sink = VecSink::default();
     assert!(
         write_elements(&mut sink, CHACHA, &three, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, Place::new("t", "t", "t"))
@@ -393,10 +461,12 @@ fn own_line_and_absence_combine_only_one_way() {
     // A single neighbor stands only at the first or the last leaf (format 6.8).
     let key = ProvenKey { key: samples.hash(), proof: samples.proof(1, 0) };
     let middle = KeyAbsenceProof { neighbors: list_of(CHACHA, &[key], MAX_ABSENCE_NEIGHBORS) };
-    assert_eq!(middle.check_absence_shape(3).unwrap_err().check, Check::Malformed);
-    assert!(middle.check_absence_shape(2).is_ok());
-    let first = KeyAbsenceProof { neighbors: list_of(CHACHA, &[ProvenKey { proof: samples.proof(0, 0), ..key }], 2) };
-    assert!(first.check_absence_shape(3).is_ok());
+    assert_eq!(middle.check_absence_shape(LINE_ONE_IN_THE_MIDDLE).unwrap_err().check, Check::Malformed);
+    assert!(middle.check_absence_shape(LINE_ONE_LAST).is_ok());
+    let first = KeyAbsenceProof {
+        neighbors: list_of(CHACHA, &[ProvenKey { proof: samples.proof(0, 0), ..key }], MAX_ABSENCE_NEIGHBORS),
+    };
+    assert!(first.check_absence_shape(LINE_ONE_IN_THE_MIDDLE).is_ok());
 }
 
 /// A list of `count` copies of `element`, with its four-byte length.
@@ -440,47 +510,49 @@ fn member_lists_hold_at_most_65535_elements() {
 fn line_set_forms_at_their_maxima() {
     let line_count = MAX_MEMBERS;
     // `list`: 4096 indexes that form no run longer than one.
-    let indexes: Vec<u16> = (0..u16::try_from(MAX_LINE_LIST_ENTRIES).unwrap()).map(|i| i * 2).collect();
+    let indexes: Vec<u16> =
+        (0..u16::try_from(MAX_LINE_LIST_ENTRIES).unwrap()).map(|i| i * APART_WITHOUT_RUNS).collect();
     let mut sink = VecSink::default();
     encode_line_set(&mut sink, &indexes, line_count).unwrap();
     let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
     assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::List);
     assert_eq!(set.indexes().count(), MAX_LINE_LIST_ENTRIES);
     // 4097 entries do not fit the list.
-    let mut bytes = u16::try_from((MAX_LINE_LIST_ENTRIES + 1) * 2).unwrap().to_be_bytes().to_vec();
+    let mut bytes = u16::try_from((MAX_LINE_LIST_ENTRIES + 1) * U16_BYTES).unwrap().to_be_bytes().to_vec();
     for index in 0..=u16::try_from(MAX_LINE_LIST_ENTRIES).unwrap() {
-        bytes.extend_from_slice(&(index * 2).to_be_bytes());
+        bytes.extend_from_slice(&(index * APART_WITHOUT_RUNS).to_be_bytes());
     }
     bytes.extend_from_slice(&[0, 0, 0, 0]);
     assert_eq!(LineSet::read(&mut Reader::new(&bytes)).unwrap_err().check, Check::Malformed);
 
     // `runs`: 2047 runs of three lines.
-    let runs: Vec<u16> =
-        (0..u16::try_from(MAX_LINE_RUNS).unwrap()).flat_map(|run| [run * 4, run * 4 + 1, run * 4 + 2]).collect();
+    let runs: Vec<u16> = (0..u16::try_from(MAX_LINE_RUNS).unwrap())
+        .flat_map(|run| (0..RUN_LINES).map(move |line| run * RUN_START_STEP + line))
+        .collect();
     let mut sink = VecSink::default();
     encode_line_set(&mut sink, &runs, line_count).unwrap();
     let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
     assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::Runs);
     // 2048 runs do not fit.
     let mut bytes = vec![0, 0];
-    bytes.extend_from_slice(&u16::try_from((MAX_LINE_RUNS + 1) * 4).unwrap().to_be_bytes());
+    bytes.extend_from_slice(&u16::try_from((MAX_LINE_RUNS + 1) * RUN_BYTES).unwrap().to_be_bytes());
     for run in 0..=u16::try_from(MAX_LINE_RUNS).unwrap() {
-        bytes.extend_from_slice(&(run * 4).to_be_bytes());
-        bytes.extend_from_slice(&3_u16.to_be_bytes());
+        bytes.extend_from_slice(&(run * RUN_START_STEP).to_be_bytes());
+        bytes.extend_from_slice(&RUN_LINES.to_be_bytes());
     }
     bytes.extend_from_slice(&[0, 0]);
     assert_eq!(LineSet::read(&mut Reader::new(&bytes)).unwrap_err().check, Check::Malformed);
 
     // `bitmap`: 8192 bytes for 65 535 lines, one byte more is refused.
-    let every_other: Vec<u16> = (0..line_count).filter(|index| index % 2 == 0).collect();
+    let every_other: Vec<u16> = (0..line_count).filter(|index| index % APART_WITHOUT_RUNS == 0).collect();
     let mut sink = VecSink::default();
     encode_line_set(&mut sink, &every_other, line_count).unwrap();
     let set = LineSet::read(&mut Reader::new(&sink.0)).unwrap();
     assert_eq!(set.shape(line_count).unwrap().form(line_count), LineSetForm::Bitmap);
-    assert_eq!(bitmap_length(line_count), 8192);
+    assert_eq!(bitmap_length(line_count), LARGEST_BITMAP_BYTES);
     let mut bytes = vec![0, 0, 0, 0];
     bytes.extend_from_slice(&u16::try_from(bitmap_length(line_count) + 1).unwrap().to_be_bytes());
-    bytes.extend(core::iter::repeat_n(0xAA, bitmap_length(line_count) + 1));
+    bytes.extend(core::iter::repeat_n(BITMAP_FILLER, bitmap_length(line_count) + 1));
     assert_eq!(LineSet::read(&mut Reader::new(&bytes)).unwrap_err().check, Check::Malformed);
 }
 
@@ -507,7 +579,7 @@ fn pbkdf_iterations_at_their_bounds() {
         assert_refused(&patched, MGM, Check::Malformed, "pbkdf_iterations");
     }
     let salt_length = MGM.lengths().short_code_salt.unwrap();
-    let zero_salt = ShortCodeAnnouncement { pbkdf_salt: &[0; 32][..salt_length], ..gost.short_code_announcement() };
+    let zero_salt = ShortCodeAnnouncement { pbkdf_salt: keep(vec![0; salt_length]), ..gost.short_code_announcement() };
     assert!(encode_any(MGM, &AnyMessage::ShortCodeAnnouncement(zero_salt)).is_err());
 }
 
@@ -517,12 +589,16 @@ fn pbkdf_iterations_at_their_bounds() {
 fn sealed_bytes_hold_at_least_the_tag() {
     for suite in REGISTERED_SUITES {
         let tag = suite.lengths().aead_tag;
-        let mut bytes = PacketHeader { minor_version: 0, key_pointer: [7; KEY_POINTER_LENGTH], sequence_number: 9 }
-            .to_bytes()
-            .to_vec();
+        let mut bytes = PacketHeader {
+            minor_version: 0,
+            key_pointer: [KEY_POINTER_BYTE; KEY_POINTER_LENGTH],
+            sequence_number: SEQUENCE_NUMBER,
+        }
+        .to_bytes()
+        .to_vec();
         bytes.extend_from_slice(Samples::bytes(tag));
         let packet = Packet::decode(&bytes, suite).unwrap();
-        assert_eq!(packet.header.sequence_number, 9);
+        assert_eq!(packet.header.sequence_number, SEQUENCE_NUMBER);
         assert_eq!(packet.sealed.len(), tag);
         bytes.pop();
         assert_eq!(Packet::decode(&bytes, suite).unwrap_err().check, Check::Length);
@@ -570,8 +646,8 @@ fn transfer_and_packet_numbers_at_their_bounds() {
         assert!(content.encode(suite, &mut Counter::new()).is_err());
         let valid = content_bytes(suite, &setup(1, 1));
         let mut bytes = valid.clone();
-        let at = if field == "transfer_number" { 5 } else { 9 };
-        bytes[at..at + 4].copy_from_slice(&0_u32.to_be_bytes());
+        let at = if field == "transfer_number" { TRANSFER_NUMBER_AT } else { THIRD_NUMBER_AT };
+        bytes[at..at + U32_BYTES].copy_from_slice(&0_u32.to_be_bytes());
         assert_content_refused(&bytes, suite, Check::Malformed, field);
     }
 
@@ -594,14 +670,14 @@ fn transfer_and_packet_numbers_at_their_bounds() {
     longer.push(0);
     assert_content_refused(&longer, suite, Check::Malformed, "payload");
     let mut zero = valid.clone();
-    zero[9..13].copy_from_slice(&0_u32.to_be_bytes());
+    zero[THIRD_NUMBER_AT..END_OF_TRANSFER_AT].copy_from_slice(&0_u32.to_be_bytes());
     assert_content_refused(&zero, suite, Check::Malformed, "packet_number");
     let mut zero_transfer = valid.clone();
-    zero_transfer[5..9].copy_from_slice(&0_u32.to_be_bytes());
+    zero_transfer[TRANSFER_NUMBER_AT..THIRD_NUMBER_AT].copy_from_slice(&0_u32.to_be_bytes());
     assert_content_refused(&zero_transfer, suite, Check::Malformed, "transfer_number");
     for end in [END_OF_TRANSFER + 1, u8::MAX] {
         let mut bytes = valid.clone();
-        bytes[13] = end;
+        bytes[END_OF_TRANSFER_AT] = end;
         assert_content_refused(&bytes, suite, Check::Malformed, "end_of_transfer");
     }
 }
@@ -637,7 +713,7 @@ fn labels_and_contexts_at_their_bounds() {
         sender_encapsulation: samples.hash(),
         receiver: samples.hash(),
         receiver_session: samples.hash(),
-        receiver_boot_count: 2,
+        receiver_boot_count: RECEIVER_BOOT_COUNT,
         receiver_encapsulation: samples.hash(),
     };
     let kdf = KdfLabel { length: KEY_LENGTH, label: label::PACKET_KEY, context: KdfContext::Key(context) };
@@ -652,11 +728,13 @@ fn labels_and_contexts_at_their_bounds() {
     expected.extend_from_slice(&context_bytes.0);
     assert_eq!(sink.0, expected);
     // A written value is counted, then written after its length.
-    let write = |sink: &mut dyn Sink| sink.put(&[1, 2, 3], Place::new("t", "t", "t"));
+    let write = |sink: &mut dyn Sink| sink.put(&WRITTEN_VALUE, Place::new("t", "t", "t"));
     let input = RefHashInput { label: label::GROUP_STATE, value: RefHashValue::Written(&write) };
     let mut sink = VecSink::default();
     input.write(&mut sink).unwrap();
-    assert!(sink.0.ends_with(&[0, 0, 0, 3, 1, 2, 3]));
+    let mut expected = u32::try_from(WRITTEN_VALUE.len()).unwrap().to_be_bytes().to_vec();
+    expected.extend_from_slice(&WRITTEN_VALUE);
+    assert!(sink.0.ends_with(&expected));
     // A function that writes another number of bytes the second time is refused.
     let calls = core::cell::Cell::new(0_usize);
     let unsteady = |sink: &mut dyn Sink| {
@@ -671,7 +749,7 @@ fn labels_and_contexts_at_their_bounds() {
 fn labels_of_the_text() -> Vec<Vec<u8>> {
     const FORMAT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.md"));
     let table = FORMAT.split("### A.5. Labels").nth(1).unwrap().split("### A.6.").next().unwrap();
-    table.split('"').skip(1).step_by(2).map(|label| label.as_bytes().to_vec()).collect()
+    table.split('"').skip(1).step_by(PIECES_PER_QUOTED_LABEL).map(|label| label.as_bytes().to_vec()).collect()
 }
 
 #[test]
@@ -706,14 +784,13 @@ fn key_of(samples: Samples, byte: u8) -> &'static [u8] {
 
 #[test]
 fn lines_of_a_full_group_state_have_distinct_keys() {
-    const LINES: u16 = 3;
     for suite in REGISTERED_SUITES {
         let samples = Samples::new(suite);
-        let with_keys = |keys: [u8; 3]| {
+        let with_keys = |keys: [u8; THREE_LINES]| {
             let lines = keys.map(|byte| GroupStateLine { member_key: key_of(samples, byte), ..samples.line() });
-            let names = [Samples::salted_name(1); 3];
+            let names = [Samples::salted_name(1); THREE_LINES];
             FullGroupState {
-                group_state: samples.group_state(LINES),
+                group_state: samples.group_state(line_count(THREE_LINES)),
                 lines: list_of(suite, &lines, MAX_MEMBER_LIST_ELEMENTS),
                 display_names: DisplayNames {
                     member_names: list_of(suite, &names, MAX_MEMBER_LIST_ELEMENTS),
@@ -722,12 +799,15 @@ fn lines_of_a_full_group_state_have_distinct_keys() {
                 ..samples.full_group_state()
             }
         };
-        let mut order = [0_u32; 3];
-        assert_eq!(with_keys([3, 1, 2]).check_distinct_member_keys(suite, &mut order), Some(Ok(())));
-        let repeated = with_keys([2, 1, 2]).check_distinct_member_keys(suite, &mut order);
+        let mut order = [0_u32; THREE_LINES];
+        assert_eq!(with_keys(DISTINCT_KEY_BYTES).check_distinct_member_keys(suite, &mut order), Some(Ok(())));
+        let repeated = with_keys(REPEATED_KEY_BYTES).check_distinct_member_keys(suite, &mut order);
         assert_eq!(repeated.map(|result| result.unwrap_err().check), Some(Check::Malformed));
         // Too little working memory: no answer, rather than a wrong one.
-        assert_eq!(with_keys([3, 1, 2]).check_distinct_member_keys(suite, &mut order[..2]), None);
+        assert_eq!(
+            with_keys(DISTINCT_KEY_BYTES).check_distinct_member_keys(suite, &mut order[..THREE_LINES - 1]),
+            None
+        );
     }
 }
 
@@ -736,16 +816,16 @@ fn host_line_has_no_permission() {
     let suite = CHACHA;
     let samples = Samples::new(suite);
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &[1], 2).unwrap();
+    encode_line_set(&mut sink, &[1], line_count(TWO_LINES)).unwrap();
     let permitted = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
     let with_permission = GroupStateLine { permissions: permitted, ..samples.line() };
     let refused_place = |result: Result<(), EncodeError>| result.unwrap_err().place;
     let host_rule = Place::new("GroupStateLine", "permissions", "6.2");
     // Two lines: the host's, line 0, may not send to line 1; a member's line may send to line 0.
     let other = GroupStateLine { member_key: key_of(samples, 1), ..samples.line() };
-    let names = [Samples::salted_name(1); 2];
-    let full = |lines: [GroupStateLine<'static>; 2]| FullGroupState {
-        group_state: samples.group_state(2),
+    let names = [Samples::salted_name(1); TWO_LINES];
+    let full = |lines: [GroupStateLine<'static>; TWO_LINES]| FullGroupState {
+        group_state: samples.group_state(line_count(TWO_LINES)),
         lines: list_of(suite, &lines, MAX_MEMBER_LIST_ELEMENTS),
         display_names: DisplayNames {
             member_names: list_of(suite, &names, MAX_MEMBER_LIST_ELEMENTS),
@@ -756,7 +836,7 @@ fn host_line_has_no_permission() {
     let refused = full([with_permission, other]);
     assert_eq!(refused_place(refused.write(suite, &mut VecSink::default())), host_rule);
     let mut sink = VecSink::default();
-    encode_line_set(&mut sink, &[0], 2).unwrap();
+    encode_line_set(&mut sink, &[0], line_count(TWO_LINES)).unwrap();
     let permitted_to_host = LineSet::read(&mut Reader::new(keep(sink.0))).unwrap();
     let member_with_permission =
         GroupStateLine { member_key: key_of(samples, 1), permissions: permitted_to_host, ..samples.line() };
@@ -786,7 +866,7 @@ fn update_packet_lines_of_two_indexes_have_two_keys() {
     // Another index with the host's key.
     let mut own = samples.named_line(0, 1);
     own.line.proof = samples.proof(1, 0);
-    update.group_state.line_count = 2;
+    update.group_state.line_count = line_count(TWO_LINES);
     update.own_line = list_of(suite, &[own], MAX_OWN_LINE_ELEMENTS);
     assert!(content(update).is_err());
     own.line.line.member_key = key_of(samples, 1);

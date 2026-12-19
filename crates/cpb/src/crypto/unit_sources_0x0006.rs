@@ -30,8 +30,16 @@ const TAG: usize = 16;
 const SCALAR: usize = 32;
 const POINT: usize = 65;
 const SIGNATURE: usize = 64;
+/// Bytes of the randomness of a signature: twice those of a scalar, reduced modulo `n`.
+const SIGNATURE_RANDOMNESS: usize = 2 * SCALAR;
 /// Hexadecimal digits of a number of a 256-bit curve.
 const DIGITS_256: usize = 64;
+
+/// Bytes that fill the seed of a signing key and the randomness of two signatures: any values
+/// serve, and the two signatures differ only by their randomness.
+const SEED_BYTE: u8 = 3;
+const FIRST_RANDOMNESS_BYTE: u8 = 4;
+const SECOND_RANDOMNESS_BYTE: u8 = 5;
 
 fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
@@ -88,10 +96,11 @@ fn sm4_gcm_of_rfc_8998() {
 #[test]
 fn identity_hash_of_the_sm2_example() {
     for case in cases(include_str!("../../testdata/vectors-0118233/sources/sm2.json")) {
-        let curve = ["a", "b", "generator_x", "generator_y"].map(|field| number(&case[field]));
+        let [a, b, generator_x, generator_y] =
+            ["a", "b", "generator_x", "generator_y"].map(|field| number(&case[field]));
         let z = identity_hash(
             &hex_value(&case["identifier"]),
-            [&curve[0], &curve[1], &curve[2], &curve[3]],
+            [&a, &b, &generator_x, &generator_y],
             &number(&case["public_x"]),
             &number(&case["public_y"]),
         )
@@ -115,12 +124,12 @@ fn both_signers_sign_and_verify() {
     let message: &[&[u8]] = &[b"signature ", b"content"];
     for signer in [Signer::Device, Signer::Owner] {
         let sizes = lengths.signature(signer);
-        assert_eq!((sizes.private_key, sizes.randomness), (SCALAR, 2 * SCALAR));
+        assert_eq!((sizes.private_key, sizes.randomness), (SCALAR, SIGNATURE_RANDOMNESS));
         let (mut private, mut public) = (vec![0; sizes.private_key], vec![0; POINT]);
-        crypto.signature_key_pair(signer, &vec![3; sizes.candidate], &mut private, &mut public).unwrap();
+        crypto.signature_key_pair(signer, &vec![SEED_BYTE; sizes.candidate], &mut private, &mut public).unwrap();
         let (mut first, mut second) = ([0; SIGNATURE], [0; SIGNATURE]);
-        crypto.sign(signer, &private, message, &vec![4; sizes.randomness], &mut first).unwrap();
-        crypto.sign(signer, &private, message, &vec![5; sizes.randomness], &mut second).unwrap();
+        crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first).unwrap();
+        crypto.sign(signer, &private, message, &vec![SECOND_RANDOMNESS_BYTE; sizes.randomness], &mut second).unwrap();
         assert_ne!(first, second);
         assert_eq!(crypto.verify(signer, &public, message, &first), Ok(()));
         assert_eq!(crypto.verify(signer, &public, &[b"signature content"], &second), Ok(()), "parts are concatenated");
@@ -134,7 +143,7 @@ fn both_signers_sign_and_verify() {
         let zero = vec![0; sizes.candidate];
         assert_eq!(crypto.signature_key_pair(signer, &zero, &mut private, &mut public), Err(CryptoError::NotAKey));
         assert_eq!(
-            crypto.sign(signer, &zero, message, &vec![4; sizes.randomness], &mut first),
+            crypto.sign(signer, &zero, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first),
             Err(CryptoError::Encoding)
         );
         assert!(crypto.verify(signer, &public, message, &[0; SIGNATURE]).is_err());
@@ -145,12 +154,12 @@ fn both_signers_sign_and_verify() {
 /// curve is refused.
 #[test]
 fn key_encapsulation_round_trip() {
-    const SEED_BYTE: u8 = 7;
+    const KEM_SEED_BYTE: u8 = 7;
     const RANDOMNESS_BYTE: u8 = 9;
     let crypto = crypto();
     let lengths = crypto.private_lengths();
     let (mut private, mut public) = ([0; SCALAR], [0; POINT]);
-    crypto.kem_derive_key_pair(&vec![SEED_BYTE; lengths.kem_seed], &mut private, &mut public).unwrap();
+    crypto.kem_derive_key_pair(&vec![KEM_SEED_BYTE; lengths.kem_seed], &mut private, &mut public).unwrap();
     let (mut signing_private, mut expected) = ([0; SCALAR], [0; POINT]);
     crypto.signature_key_pair(Signer::Device, &private, &mut signing_private, &mut expected).unwrap();
     assert_eq!(public, expected, "the public key of the derived scalar");

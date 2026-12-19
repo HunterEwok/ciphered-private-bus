@@ -402,6 +402,8 @@ mod tests {
     use crate::codec::CipherSuite;
 
     const LIMBS: usize = U256::LIMBS;
+    /// The scalar of `2 P`.
+    const TWO: u8 = 2;
     type Gc256a = Curve<LIMBS>;
 
     /// `x | y` of the base point `P`, of `2 P`, and the y coordinate of `-P = (q - 1) P`.
@@ -441,7 +443,7 @@ mod tests {
         let curve = curve();
         let base = curve.decode(&hex(BASE)).unwrap();
         assert_eq!(encoded(&curve.multiply(&base, &U256::ONE)), Ok(hex(BASE)));
-        assert_eq!(encoded(&curve.multiply(&base, &U256::from_u8(2))), Ok(hex(TWICE_BASE)));
+        assert_eq!(encoded(&curve.multiply(&base, &U256::from_u8(TWO))), Ok(hex(TWICE_BASE)));
         let negated = [hex(BASE)[..Gc256a::BYTES].to_vec(), hex(NEGATED_BASE_Y)].concat();
         let below_order = order().wrapping_sub(&U256::ONE);
         assert_eq!(encoded(&curve.multiply(&base, &below_order)), Ok(negated));

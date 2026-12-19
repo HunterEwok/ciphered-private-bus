@@ -29,6 +29,14 @@ const SHARED_SECRET: usize = 32;
 /// The cases of Appendix C of the X-Wing draft.
 const XWING_CASES: usize = 3;
 
+/// Bytes that fill the seed of a signing key and the randomness of two signatures: any values
+/// serve, and the two signatures differ only by their randomness.
+const SEED_BYTE: u8 = 3;
+const FIRST_RANDOMNESS_BYTE: u8 = 4;
+const SECOND_RANDOMNESS_BYTE: u8 = 5;
+/// The byte that fills the randomness of `Encap`.
+const ENCAPSULATION_RANDOMNESS_BYTE: u8 = 2;
+
 fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
 }
@@ -60,7 +68,14 @@ fn derived_key_pairs_and_hedged_signatures_round_trip() {
     let (mut private, mut public) = ([0; XWING_PRIVATE_KEY], [0; XWING_PUBLIC_KEY]);
     crypto.kem_derive_key_pair(b"input keying material", &mut private, &mut public).unwrap();
     let (mut shared, mut enc) = ([0; SHARED_SECRET], [0; XWING_CIPHERTEXT]);
-    crypto.kem_encap(&public, &vec![2; lengths.kem_encapsulation_randomness], &mut shared, &mut enc).unwrap();
+    crypto
+        .kem_encap(
+            &public,
+            &vec![ENCAPSULATION_RANDOMNESS_BYTE; lengths.kem_encapsulation_randomness],
+            &mut shared,
+            &mut enc,
+        )
+        .unwrap();
     let mut decapsulated = [0; SHARED_SECRET];
     crypto.kem_decap(&enc, &private, &public, &mut decapsulated).unwrap();
     assert_eq!(decapsulated, shared);
@@ -70,10 +85,10 @@ fn derived_key_pairs_and_hedged_signatures_round_trip() {
     {
         let sizes = lengths.signature(signer);
         let (mut private, mut public) = (vec![0; sizes.private_key], vec![0; public_length]);
-        crypto.signature_key_pair(signer, &vec![3; sizes.candidate], &mut private, &mut public).unwrap();
+        crypto.signature_key_pair(signer, &vec![SEED_BYTE; sizes.candidate], &mut private, &mut public).unwrap();
         let (mut first, mut second) = (vec![0; signature_length], vec![0; signature_length]);
-        crypto.sign(signer, &private, message, &vec![4; sizes.randomness], &mut first).unwrap();
-        crypto.sign(signer, &private, message, &vec![5; sizes.randomness], &mut second).unwrap();
+        crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first).unwrap();
+        crypto.sign(signer, &private, message, &vec![SECOND_RANDOMNESS_BYTE; sizes.randomness], &mut second).unwrap();
         // Other randomness gives another signature; both verify, and over the whole message only.
         assert_ne!(first, second);
         for signature in [&first, &second] {
@@ -82,7 +97,13 @@ fn derived_key_pairs_and_hedged_signatures_round_trip() {
         }
         // Randomness of another length is refused, not padded.
         assert_eq!(
-            crypto.sign(signer, &private, message, &vec![4; sizes.randomness.checked_add(1).unwrap()], &mut first),
+            crypto.sign(
+                signer,
+                &private,
+                message,
+                &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness.checked_add(1).unwrap()],
+                &mut first
+            ),
             Err(CryptoError::Length)
         );
     }

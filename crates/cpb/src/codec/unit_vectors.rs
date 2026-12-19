@@ -23,6 +23,11 @@ use super::*;
 const RELEASE: &str = "vectors-0118233";
 const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-0118233/format");
 
+/// Characters of one byte written in hexadecimal.
+const HEX_DIGITS_PER_BYTE: usize = 2;
+/// The base of hexadecimal.
+const HEX_RADIX: u32 = 16;
+
 /// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out: the release,
 /// the file and the id. Each must still be in its file, so that the list is emptied when they go.
 const WITHDRAWN: &[(&str, &str, &str)] = &[
@@ -75,10 +80,10 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> &'static [u8] {
-    assert_eq!(text.len() % 2, 0, "hexadecimal of whole bytes");
+    assert_eq!(text.len() % HEX_DIGITS_PER_BYTE, 0, "hexadecimal of whole bytes");
     let bytes = (0..text.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&text[at..add(at, 2)], 16).unwrap())
+        .step_by(HEX_DIGITS_PER_BYTE)
+        .map(|at| u8::from_str_radix(&text[at..add(at, HEX_DIGITS_PER_BYTE)], HEX_RADIX).unwrap())
         .collect::<Vec<u8>>();
     keep(bytes)
 }
@@ -723,7 +728,8 @@ const SHOWN_CHARACTERS: usize = 300;
 fn run_file(name: &str) -> Outcome {
     let path = format!("{VECTOR_DIRECTORY}/{name}.json");
     let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    let suite_value = u16::from_str_radix(file["cipher_suite"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+    let suite_value =
+        u16::from_str_radix(file["cipher_suite"].as_str().unwrap().trim_start_matches("0x"), HEX_RADIX).unwrap();
     let suite = CipherSuite::from_value(suite_value).unwrap();
     let mut outcome = Outcome::default();
     for raw in file["vectors"].as_array().unwrap() {

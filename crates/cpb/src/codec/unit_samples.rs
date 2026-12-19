@@ -10,6 +10,15 @@ use super::*;
 const FILLER_LENGTH: usize = 1 << 16;
 /// The byte of the filler: not zero, so that a salt of suite 0x0005 is allowed (format 8.6).
 const FILLER_BYTE: u8 = 0x5A;
+/// Bytes of the length in front of a list with a four-byte length (format 2.2).
+pub(super) const FOUR_BYTE_LENGTH: usize = 4;
+/// `line_count` of a group whose lines are the two neighbors of a missing line.
+const TWO_NEIGHBOR_LINES: u16 = 2;
+/// Owner key updates and hashes of an inclusion path in the samples of every kind: any number
+/// above one serves.
+const SOME_UPDATES: usize = 2;
+const SOME_PATH_HASHES: usize = 2;
+const MORE_PATH_HASHES: usize = 3;
 static FILLER: [u8; FILLER_LENGTH] = [FILLER_BYTE; FILLER_LENGTH];
 
 /// A sink that keeps what is written.
@@ -62,7 +71,7 @@ pub(super) fn list_of<T: Element<'static>>(
     write_elements(&mut sink, suite, elements, LengthWidth::Four, max_elements, Place::new("test", "list", "2.2"))
         .unwrap();
     // `write_elements` puts the length first; the list keeps only the elements.
-    let bytes = keep(sink.0.split_off(4));
+    let bytes = keep(sink.0.split_off(FOUR_BYTE_LENGTH));
     List::from_encoded(bytes, suite, max_elements, Place::new("test", "list", "2.2")).unwrap()
 }
 
@@ -253,7 +262,7 @@ impl Samples {
         let (own, absence, line_count) = if own_line {
             (list_of(self.suite, &[self.proven_line(path_hashes)], MAX_OWN_LINE_ELEMENTS), self.no_absence(), 1)
         } else {
-            (List::empty(self.suite), self.two_neighbors(path_hashes), 2)
+            (List::empty(self.suite), self.two_neighbors(path_hashes), TWO_NEIGHBOR_LINES)
         };
         HostLine {
             minor_version: OWN_MINOR_VERSION,
@@ -458,7 +467,7 @@ impl Samples {
     }
 
     pub(super) fn owner_request(self, messages_length: usize) -> OwnerRequest<'static> {
-        let ciphertext_length = add(add(4, messages_length), self.lengths.aead_tag);
+        let ciphertext_length = add(add(FOUR_BYTE_LENGTH, messages_length), self.lengths.aead_tag);
         OwnerRequest {
             minor_version: OWN_MINOR_VERSION,
             recipient: self.hash(),
@@ -484,7 +493,7 @@ impl Samples {
             minor_version: OWN_MINOR_VERSION,
             request_ref: self.hash(),
             response_nonce: Self::bytes(self.lengths.response_nonce),
-            ciphertext: Self::bytes(add(add(4, requests_length), self.lengths.aead_tag)),
+            ciphertext: Self::bytes(add(add(FOUR_BYTE_LENGTH, requests_length), self.lengths.aead_tag)),
         }
     }
 
@@ -572,11 +581,11 @@ impl Samples {
             AnyMessage::OwnerRequest(self.owner_request(authorization.len())),
             AnyMessage::HostResponse(self.host_response(0)),
             AnyMessage::OwnerRequestAuthorization(self.authorization()),
-            AnyMessage::HostLine(self.host_line(2, 3, true)),
+            AnyMessage::HostLine(self.host_line(SOME_UPDATES, MORE_PATH_HASHES, true)),
             AnyMessage::HostLine(self.host_line(0, 1, false)),
-            AnyMessage::AnnouncementWithLine(self.announcement_with_line(2)),
+            AnyMessage::AnnouncementWithLine(self.announcement_with_line(SOME_PATH_HASHES)),
             AnyMessage::KeyNotInGroup(self.key_not_in_group()),
-            AnyMessage::AnnouncementWithState(self.announcement_with_state(2)),
+            AnyMessage::AnnouncementWithState(self.announcement_with_state(SOME_PATH_HASHES)),
         ];
         if self.lengths.short_code_element.is_some() {
             messages.extend([

@@ -36,6 +36,14 @@ const TAG: usize = 16;
 const UNCOMPRESSED_POINT: u8 = 0x04;
 /// Blocks of output of HKDF-SHA256 at most (RFC 5869, Section 2.3).
 const MAX_EXPAND_BLOCKS: usize = 255;
+/// A byte with every bit set.
+const ALL_BITS_SET: u8 = 0xFF;
+
+/// Bytes that fill the seed of a signing key and the randomness of two signatures: any values
+/// serve, and the two signatures differ only by their randomness.
+const SEED_BYTE: u8 = 3;
+const FIRST_RANDOMNESS_BYTE: u8 = 4;
+const SECOND_RANDOMNESS_BYTE: u8 = 5;
 #[test]
 fn dhkem_and_hpke_of_rfc_9180() {
     let file = source(include_str!("../../testdata/vectors-0118233/sources/rfc9180.json"));
@@ -98,11 +106,11 @@ fn dhkem_and_hpke_of_rfc_9180() {
 fn hedged_signatures_verify_and_differ() {
     let crypto = crypto();
     let (mut private, mut public) = ([0; SCALAR], [0; POINT]);
-    crypto.signature_key_pair(Signer::Device, &[7; SCALAR], &mut private, &mut public).unwrap();
+    crypto.signature_key_pair(Signer::Device, &[SEED_BYTE; SCALAR], &mut private, &mut public).unwrap();
     let message: &[&[u8]] = &[b"signature content", b" in two parts"];
     let (mut first, mut second) = ([0; SIGNATURE], [0; SIGNATURE]);
-    crypto.sign(Signer::Device, &private, message, &[1; SCALAR], &mut first).unwrap();
-    crypto.sign(Signer::Device, &private, message, &[2; SCALAR], &mut second).unwrap();
+    crypto.sign(Signer::Device, &private, message, &[FIRST_RANDOMNESS_BYTE; SCALAR], &mut first).unwrap();
+    crypto.sign(Signer::Device, &private, message, &[SECOND_RANDOMNESS_BYTE; SCALAR], &mut second).unwrap();
     // Another additional input gives another k, so another signature; both verify.
     assert_ne!(first, second);
     for signature in [first, second] {
@@ -110,7 +118,7 @@ fn hedged_signatures_verify_and_differ() {
         assert_eq!(crypto.verify(Signer::Owner, &public, &[b"another message"], &signature), Err(CryptoError::Verify));
     }
     // A candidate that is not a scalar from 1 to n - 1 is refused: the caller draws again.
-    for candidate in [[0; SCALAR], [0xFF; SCALAR]] {
+    for candidate in [[0; SCALAR], [ALL_BITS_SET; SCALAR]] {
         assert_eq!(
             crypto.signature_key_pair(Signer::Owner, &candidate, &mut private, &mut public),
             Err(CryptoError::NotAKey)

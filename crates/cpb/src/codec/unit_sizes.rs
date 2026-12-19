@@ -8,10 +8,28 @@ use super::*;
 
 /// One size per suite, in the order of [`REGISTERED_SUITES`]; `None` where the suite has no such
 /// message (format 13.4, "none").
-type PerSuite = [Option<usize>; 6];
+type PerSuite = [Option<usize>; SUITE_COUNT];
 
-const fn all(sizes: [usize; 6]) -> PerSuite {
-    [Some(sizes[0]), Some(sizes[1]), Some(sizes[2]), Some(sizes[3]), Some(sizes[4]), Some(sizes[5])]
+/// The number of registered suites.
+const SUITE_COUNT: usize = REGISTERED_SUITES.len();
+/// The largest number of owner key updates and of hashes of an inclusion path measured: enough to
+/// see that each adds its own size and nothing else.
+const TRIED_UPDATES: usize = 2;
+const TRIED_PATH_HASHES: usize = 2;
+/// Inclusion paths in a `HostLine`: of the host's line and the receiver's line, or of the host's
+/// line and the two neighbors of the receiver's missing line.
+const PATHS_WITH_THE_RECEIVERS_LINE: usize = 2;
+const PATHS_WITH_TWO_NEIGHBORS: usize = 3;
+
+/// The same size in every suite where the suite has the message.
+fn all(sizes: [usize; SUITE_COUNT]) -> PerSuite {
+    sizes.map(Some)
+}
+
+/// The size of the sample packet whose content `is_kind` picks.
+fn sample_packet(s: Samples, is_kind: fn(&PacketContent<'static>) -> bool) -> usize {
+    let content = s.packet_contents().into_iter().find(is_kind).unwrap();
+    s.packet_size(&content)
 }
 
 fn check(name: &str, expected: PerSuite, measure: impl Fn(Samples) -> Option<usize>) {
@@ -52,7 +70,7 @@ fn session_messages_have_the_sizes_of_13_4() {
         Some(size(s.suite, &s.evidence(true)))
     });
     check("KeyNotInGroup", all([71, 71, 71, 103, 71, 71]), |s| Some(size(s.suite, &s.key_not_in_group())));
-    for hashes in 0..=2 {
+    for hashes in 0..=TRIED_PATH_HASHES {
         check("AnnouncementWithLine", all([292, 5046, 6575, 8917, 290, 292]), |s| {
             Some(size(s.suite, &s.announcement_with_line(hashes)) - s.lengths.hash * hashes)
         });
@@ -61,16 +79,24 @@ fn session_messages_have_the_sizes_of_13_4() {
         });
     }
     let per_update = all([271, 16_397, 9888, 9920, 461, 271]);
-    for updates in 0..=2 {
-        for hashes in 0..=2 {
+    for updates in 0..=TRIED_UPDATES {
+        for hashes in 0..=TRIED_PATH_HASHES {
             check("HostLine with the receiver's line", all([509, 19_146, 11_373, 12_749, 634, 509]), |s| {
                 let measured = size(s.suite, &s.host_line(updates, hashes, true));
                 let update = s.owner_key_update();
-                Some(measured - updates * size(s.suite, &update) - 2 * s.lengths.hash * hashes)
+                Some(
+                    measured
+                        - updates * size(s.suite, &update)
+                        - PATHS_WITH_THE_RECEIVERS_LINE * s.lengths.hash * hashes,
+                )
             });
             check("HostLine with two neighbors", all([474, 17_864, 9451, 10_203, 600, 474]), |s| {
                 let measured = size(s.suite, &s.host_line(updates, hashes, false));
-                Some(measured - updates * size(s.suite, &s.owner_key_update()) - 3 * s.lengths.hash * hashes)
+                Some(
+                    measured
+                        - updates * size(s.suite, &s.owner_key_update())
+                        - PATHS_WITH_TWO_NEIGHBORS * s.lengths.hash * hashes,
+                )
             });
         }
     }
@@ -142,13 +168,19 @@ fn tool_messages_have_the_sizes_of_13_4() {
 
 #[test]
 fn packets_have_the_sizes_of_13_4() {
-    let same = |size| all([size; 6]);
-    check("Setup packet", same(50), |s| Some(s.packet_size(&s.packet_contents()[0])));
-    check("Data packet of the largest payload", same(1073), |s| Some(s.packet_size(&s.packet_contents()[1])));
-    check("Update unavailable packet", same(36), |s| Some(s.packet_size(&s.packet_contents()[6])));
-    check("State request packet", same(40), |s| Some(s.packet_size(&s.packet_contents()[7])));
+    let same = |size| all([size; SUITE_COUNT]);
+    check("Setup packet", same(50), |s| Some(sample_packet(s, |content| matches!(content, PacketContent::Setup(_)))));
+    check("Data packet of the largest payload", same(1073), |s| {
+        Some(sample_packet(s, |content| matches!(content, PacketContent::Data(_))))
+    });
+    check("Update unavailable packet", same(36), |s| {
+        Some(sample_packet(s, |content| matches!(content, PacketContent::UpdateUnavailable(_))))
+    });
+    check("State request packet", same(40), |s| {
+        Some(sample_packet(s, |content| matches!(content, PacketContent::StateRequest(_))))
+    });
     for name_length in [1, MAX_DISPLAY_NAME_LENGTH] {
-        for hashes in 0..=2 {
+        for hashes in 0..=TRIED_PATH_HASHES {
             check("Line packet", all([180, 1427, 2067, 2723, 179, 180]), |s| {
                 let content = PacketContent::Line(LinePacketContent {
                     group_state_number: 1,
@@ -201,16 +233,18 @@ fn every_packet_content_reads_back_to_itself_and_its_bytes() {
 fn owner_request_and_host_response_contents_read_back() {
     for suite in REGISTERED_SUITES {
         let samples = Samples::new(suite);
-        let mut messages = Vec::new();
-        messages.extend(encode(suite, &samples.full_group_state()));
-        messages.extend(encode(suite, &samples.owner_key_update()));
-        messages.extend(encode(suite, &samples.group_closure()));
-        messages.extend(encode(suite, &samples.authorization()));
+        let parts = [
+            encode(suite, &samples.full_group_state()),
+            encode(suite, &samples.owner_key_update()),
+            encode(suite, &samples.group_closure()),
+            encode(suite, &samples.authorization()),
+        ];
+        let messages = parts.concat();
         let content = OwnerRequestContent::from_messages(&messages, suite).unwrap();
         let mut sink = VecSink::default();
         content.encode(&mut sink).unwrap();
         let read = OwnerRequestContent::decode(&sink.0, suite).unwrap();
-        assert_eq!(read.iter().count(), 4);
+        assert_eq!(read.iter().count(), parts.len());
         assert_eq!(read.encoded(), &messages[..]);
 
         let request = samples.admission_request(1);

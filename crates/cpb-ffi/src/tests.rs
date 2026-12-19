@@ -77,7 +77,8 @@ fn statuses_and_classes_are_those_of_the_description() {
     let mut described = 0;
     for line in DESCRIPTION.lines().filter(|line| line.trim_start().starts_with("{ name = \"CPB_STATUS_")) {
         let field = |key: &str| {
-            let start = line.find(&format!("{key} = ")).unwrap() + key.len() + 3;
+            let pattern = format!("{key} = ");
+            let start = line.find(&pattern).unwrap() + pattern.len();
             line[start..].split([',', ' ']).next().unwrap().trim_matches('"').to_string()
         };
         let value: u32 = field("value").parse().unwrap();

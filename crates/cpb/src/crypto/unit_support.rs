@@ -20,7 +20,7 @@ use serde_json::Value;
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
 /// The base of hexadecimal.
-const HEX_RADIX: u32 = 16;
+pub(super) const HEX_RADIX: u32 = 16;
 
 /// The bytes of a hexadecimal string.
 pub(super) fn hex(text: &str) -> Vec<u8> {

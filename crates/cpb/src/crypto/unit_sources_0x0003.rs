@@ -20,6 +20,12 @@ const MLDSA_65_SIGNATURE: usize = 3309;
 const MLDSA_87_PUBLIC_KEY: usize = 2592;
 const MLDSA_87_SIGNATURE: usize = 4627;
 
+/// Bytes that fill the seed of a signing key and the randomness of two signatures: any values
+/// serve, and the two signatures differ only by their randomness.
+const SEED_BYTE: u8 = 3;
+const FIRST_RANDOMNESS_BYTE: u8 = 4;
+const SECOND_RANDOMNESS_BYTE: u8 = 5;
+
 fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
 }
@@ -39,17 +45,23 @@ fn each_signer_has_its_parameter_set_and_hedged_signatures() {
         let sizes = lengths.signature(signer);
         assert_eq!((sizes.private_key, sizes.candidate), (mldsa::SEED_LENGTH, mldsa::SEED_LENGTH));
         let (mut private, mut public) = (vec![0; sizes.private_key], vec![0; public_length]);
-        crypto.signature_key_pair(signer, &vec![3; sizes.candidate], &mut private, &mut public).unwrap();
+        crypto.signature_key_pair(signer, &vec![SEED_BYTE; sizes.candidate], &mut private, &mut public).unwrap();
         let (mut first, mut second) = (vec![0; signature_length], vec![0; signature_length]);
-        crypto.sign(signer, &private, message, &vec![4; sizes.randomness], &mut first).unwrap();
-        crypto.sign(signer, &private, message, &vec![5; sizes.randomness], &mut second).unwrap();
+        crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first).unwrap();
+        crypto.sign(signer, &private, message, &vec![SECOND_RANDOMNESS_BYTE; sizes.randomness], &mut second).unwrap();
         assert_ne!(first, second);
         for signature in [&first, &second] {
             assert_eq!(crypto.verify(signer, &public, message, signature), Ok(()));
             assert_eq!(crypto.verify(signer, &public, &[b"signature content"], signature), Err(CryptoError::Verify));
         }
         assert_eq!(
-            crypto.sign(signer, &private, message, &vec![4; sizes.randomness.checked_add(1).unwrap()], &mut first),
+            crypto.sign(
+                signer,
+                &private,
+                message,
+                &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness.checked_add(1).unwrap()],
+                &mut first
+            ),
             Err(CryptoError::Length)
         );
     }

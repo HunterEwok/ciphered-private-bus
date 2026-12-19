@@ -56,6 +56,16 @@ const SIGNED_PADDING_BYTE: u8 = 0x20;
 const SIGNED_PADDING_LENGTH: usize = 64;
 const SERVER_CONTEXT: &[u8] = b"TLS 1.3, server CertificateVerify";
 const CONTEXT_SEPARATOR: u8 = 0;
+/// A byte with every bit set.
+const ALL_BITS_SET: u8 = 0xFF;
+/// The numbers of a curve: p, a, b, q and the coordinates of its base point.
+const CURVE_NUMBERS: usize = 6;
+
+/// Bytes that fill the seed of a signing key and the randomness of two signatures: any values
+/// serve, and the two signatures differ only by their randomness.
+const SEED_BYTE: u8 = 3;
+const FIRST_RANDOMNESS_BYTE: u8 = 4;
+const SECOND_RANDOMNESS_BYTE: u8 = 5;
 
 /// id-tc26-gost-3410-2012-256-paramSetB, the curve of id-GostR3410-2001-CryptoPro-A-ParamSet
 /// (RFC 9215, Section 5.2): `a`, `b`, `p`, `q`, `x` and `y` as RFC 4357, Section 11.4, prints them.
@@ -122,13 +132,13 @@ fn reversed(value: &Value) -> Vec<u8> {
 }
 
 /// The parameter set `name` of RFC 7836, Appendix A, as the curve of a test.
-fn parameter_set(name: &str, digits: usize) -> [String; 6] {
+fn parameter_set(name: &str, digits: usize) -> [String; CURVE_NUMBERS] {
     let cases = rfc7836();
     let set = cases.iter().find(|case| case["name"].as_str() == Some(name)).unwrap();
     ["p", "a", "b", "q", "x", "y"].map(|field| number_text(&set[field], digits))
 }
 
-fn values(numbers: &[String; 6], cofactor_doublings: u32) -> CurveValues<'_> {
+fn values(numbers: &[String; CURVE_NUMBERS], cofactor_doublings: u32) -> CurveValues<'_> {
     let [prime, a_coefficient, b_coefficient, order, base_x, base_y] = numbers;
     CurveValues { p: prime, a: a_coefficient, b: b_coefficient, q: order, x: base_x, y: base_y, cofactor_doublings }
 }
@@ -405,10 +415,10 @@ fn both_signers_sign_and_verify() {
         let sizes = lengths.signature(signer);
         assert_eq!(sizes.randomness, point_length, "twice the bytes of a scalar");
         let (mut private, mut public) = (vec![0; sizes.private_key], vec![0; point_length]);
-        crypto.signature_key_pair(signer, &vec![3; sizes.candidate], &mut private, &mut public).unwrap();
+        crypto.signature_key_pair(signer, &vec![SEED_BYTE; sizes.candidate], &mut private, &mut public).unwrap();
         let (mut first, mut second) = (vec![0; point_length], vec![0; point_length]);
-        crypto.sign(signer, &private, message, &vec![4; sizes.randomness], &mut first).unwrap();
-        crypto.sign(signer, &private, message, &vec![5; sizes.randomness], &mut second).unwrap();
+        crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first).unwrap();
+        crypto.sign(signer, &private, message, &vec![SECOND_RANDOMNESS_BYTE; sizes.randomness], &mut second).unwrap();
         assert_ne!(first, second);
         assert_eq!(crypto.verify(signer, &public, message, &first), Ok(()));
         assert_eq!(crypto.verify(signer, &public, &[b"signature content"], &second), Ok(()), "parts are concatenated");
@@ -418,13 +428,13 @@ fn both_signers_sign_and_verify() {
             *byte ^= 1;
         }
         assert_eq!(crypto.verify(signer, &off_curve, message, &first), Err(CryptoError::Encoding));
-        let beyond = vec![0xFF; point_length];
+        let beyond = vec![ALL_BITS_SET; point_length];
         assert_eq!(crypto.verify(signer, &beyond, message, &first), Err(CryptoError::Encoding));
         let zero = vec![0; sizes.candidate];
         let result = crypto.signature_key_pair(signer, &zero, &mut private, &mut public);
         assert_eq!(result, Err(CryptoError::NotAKey));
         assert_eq!(
-            crypto.sign(signer, &zero, message, &vec![4; sizes.randomness], &mut first),
+            crypto.sign(signer, &zero, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first),
             Err(CryptoError::Encoding)
         );
         assert_eq!(crypto.verify(signer, &public, message, &vec![0; point_length]), Err(CryptoError::Verify));
@@ -435,13 +445,13 @@ fn both_signers_sign_and_verify() {
 /// public key of that scalar; `Encap` and `Decap` agree; a key off the curve is refused.
 #[test]
 fn key_encapsulation_round_trip() {
-    const SEED_BYTE: u8 = 7;
+    const KEM_SEED_BYTE: u8 = 7;
     const RANDOMNESS_BYTE: u8 = 9;
     const TOP_BIT: u8 = 0x80;
     let crypto = crypto();
     let lengths = crypto.private_lengths();
     let (mut private, mut public) = ([0; SCALAR_256], [0; POINT_256]);
-    crypto.kem_derive_key_pair(&vec![SEED_BYTE; lengths.kem_seed], &mut private, &mut public).unwrap();
+    crypto.kem_derive_key_pair(&vec![KEM_SEED_BYTE; lengths.kem_seed], &mut private, &mut public).unwrap();
     assert_eq!(private.last().map(|byte| byte & TOP_BIT), Some(0));
     let curve = Curve::<LIMBS_256>::new(&GC256A);
     let mut expected = [0; POINT_256];

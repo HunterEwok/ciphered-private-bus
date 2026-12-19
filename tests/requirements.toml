@@ -202,6 +202,7 @@ section = "9.2"
 phrase = "A sender also counts, for each key, the packets it seals under it, each weighted by its length as a failed packet is (Section 9.10), and MUST NOT seal a packet that would bring the count above Nseal of the cipher suite; it begins a new session instead, which brings new keys."
 party = "core"
 tests = []
+outside = "the limit cannot be reached in a run through the interface: Nseal is 2^36 - 1 blocks or more under one key"
 
 [[keyword]]
 id = "F-024"

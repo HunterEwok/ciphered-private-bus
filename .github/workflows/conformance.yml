@@ -2,8 +2,9 @@
 # Copyright (C) 2026 HunterEwok
 
 # Checks that every requirement of the message format and the interface has its row in
-# tests/requirements.toml and a test that checks it, and that no change touches both the
-# implementation (crates/) and its conformance suite (tests/, tools/, vectors/).
+# tests/requirements.toml and a test that checks it, that the message vectors are what
+# tools/make_vectors.py writes, and that no change touches both the implementation (crates/) and its
+# conformance suite (tests/, tools/, vectors/).
 
 name: conformance
 
@@ -32,6 +33,28 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_requirements.py'
       - name: Check that every requirement has its row and a test
         run: python3 .github/scripts/check_requirements.py
+
+  vectors:
+    name: vectors
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the second reader of the message format and the vectors
+        run: python3 -m unittest discover -s tools -p 'test_*.py'
+      - name: Check that the vectors are what the generator writes, byte for byte
+        run: python3 tools/make_vectors.py --check
+      - name: Install the validator
+        run: |
+          python3 -m venv "$RUNNER_TEMP/vectors"
+          "$RUNNER_TEMP/vectors/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r .github/citation/requirements.txt
+      - name: Check the vectors against their schema
+        run: |
+          "$RUNNER_TEMP/vectors/bin/check-jsonschema" --check-metaschema vectors/schema.json
+          "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile vectors/schema.json vectors/format/*.json
 
   change-scope:
     name: change scope

@@ -716,7 +716,7 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_traces.pyv.part"
 number = 48
 says = "a device is captured; an end mark it never made is accepted in a transfer it opened in the session in which it was captured"
-awaits = "a sender that seals and signs under the keys of a captured device or host what an honest one does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data_packets_with_an_end_of_transfer_beyond_its_values"]
 
 [[run]]
 file = "bus_traces.pyv.part"

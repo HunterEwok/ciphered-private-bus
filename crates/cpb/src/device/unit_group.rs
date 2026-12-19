@@ -136,6 +136,98 @@ fn a_member_starts_from_its_records_given_in_any_order() {
     assert_eq!(held.certificate, None);
 }
 
+/// The record index of the second generation of the records of a group state and its lines.
+const SECOND_INDEX: u32 = group::NEXT_INDEX;
+/// A generation after [`FIRST_GENERATION`].
+const LATER_GENERATION: u32 = FIRST_GENERATION + 1;
+
+/// The records of the group state of `group` and the lines of `OWN_INDEX` and of the host, of
+/// `generation`.
+fn generation_records(group: &TestGroup, generation: u32) -> Vec<(RecordKind, Vec<u8>)> {
+    vec![
+        (RecordKind::GroupState, group.group_state_record_of(generation, true)),
+        (RecordKind::OwnLine, group.own_line_record_of(OWN_INDEX, generation, true)),
+        (RecordKind::HostLine, group.host_line_record_of(HOST_INDEX, generation)),
+    ]
+}
+
+/// Gives back `records` under `index`.
+fn load_all_at(core: &mut Core<'_>, index: u32, records: &[(RecordKind, Vec<u8>)]) {
+    for (kind, bytes) in records {
+        load_at(core, *kind, index, bytes, LOAD_PART).unwrap();
+    }
+}
+
+#[test]
+fn the_generations_held_are_the_record_indexes_written() {
+    assert_eq!(usize::try_from(group::GENERATION_INDEXES), Ok(group::GENERATIONS));
+    assert_eq!(group::NEXT_INDEX.checked_add(1), Some(group::GENERATION_INDEXES));
+}
+
+#[test]
+fn of_two_whole_generations_the_later_one_is_taken_under_either_index() {
+    for (first_index, later_index) in [(0, SECOND_INDEX), (SECOND_INDEX, 0)] {
+        let mut memory = Memory::new(&test_config(), FILL_BYTE);
+        let (mut core, public) = device_with_key(&mut memory);
+        let mut group = group_of(&public);
+        load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
+        load_all_at(&mut core, first_index, &generation_records(&group, FIRST_GENERATION));
+        group.group_state_number += 1;
+        group.sign();
+        load_all_at(&mut core, later_index, &generation_records(&group, LATER_GENERATION));
+        core.start_session(NOW).unwrap();
+        assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER + 1, "later under {later_index}");
+        assert_eq!(core.held_index, later_index);
+        assert_eq!(core.group.unwrap().generation, LATER_GENERATION);
+    }
+}
+
+#[test]
+fn a_generation_cut_short_by_a_restart_leaves_the_one_before() {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, public) = device_with_key(&mut memory);
+    let mut group = group_of(&public);
+    load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
+    load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
+    group.group_state_number += 1;
+    group.sign();
+    // The lines of the next generation were written, its group state not yet.
+    let cut = generation_records(&group, LATER_GENERATION);
+    load_all_at(&mut core, SECOND_INDEX, &cut[1..]);
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(core.held_index, 0);
+}
+
+#[test]
+fn records_of_one_group_state_with_other_generations_are_refused() {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, public) = device_with_key(&mut memory);
+    let group = group_of(&public);
+    let mut records = group.member_records(OWN_INDEX);
+    *record_of(&mut records, RecordKind::OwnLine) = group.own_line_record_of(OWN_INDEX, LATER_GENERATION, true);
+    load_all(&mut core, &records);
+    assert_refused(&mut core, Rule::None);
+}
+
+#[test]
+fn only_the_records_of_a_group_state_and_its_lines_take_a_second_index() {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, public) = device_with_key(&mut memory);
+    let group = group_of(&public);
+    let third_index = group::GENERATION_INDEXES;
+    assert_eq!(
+        load_at(&mut core, RecordKind::GroupState, third_index, &group.group_state_record(), LOAD_PART),
+        Err(Status::InvalidRecord)
+    );
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, _) = device_with_key(&mut memory);
+    assert_eq!(
+        load_at(&mut core, RecordKind::Group, SECOND_INDEX, &group.group_record(), LOAD_PART),
+        Err(Status::InvalidRecord)
+    );
+}
+
 #[test]
 fn the_host_keeps_no_line_of_the_host_and_holds_the_role() {
     let mut memory = Memory::new(&test_config(), FILL_BYTE);
@@ -263,7 +355,7 @@ fn a_line_whose_proof_does_not_lead_to_the_root_is_refused() {
                 // name; of the host's line, the last byte.
                 let record = record_of(records, kind);
                 let offset = match kind {
-                    RecordKind::OwnLine => record.len() - group.salted_name(OWN_INDEX).len() - 1,
+                    RecordKind::OwnLine => record.len() - group.salted_name(OWN_INDEX).len() - size_of::<u8>() - 1,
                     _ => record.len() - 1,
                 };
                 record[offset] ^= FLIPPED_BIT;
@@ -277,8 +369,7 @@ fn a_line_whose_proof_does_not_lead_to_the_root_is_refused() {
 fn a_line_of_the_host_at_another_index_or_with_a_permission_is_refused() {
     refused_with(
         |group, records| {
-            *record_of(records, RecordKind::HostLine) =
-                group.record(RecordKind::HostLine, &group.proven_line(OTHER_INDEX));
+            *record_of(records, RecordKind::HostLine) = group.host_line_record_of(OTHER_INDEX, FIRST_GENERATION);
         },
         Rule::Host,
     );

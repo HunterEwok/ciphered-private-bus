@@ -27,7 +27,7 @@
 
 use crate::codec::{
     CipherSuite, Element, FullGroupState, GroupState, GroupStateCertificate, GroupStateLine, InclusionProof,
-    MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, ProvenLine, Reader, RefHashValue, Sink, bitmap_length, label,
+    MAX_MEMBERS, MAX_PATH_HASHES, MESSAGE_HEADER_LENGTH, ProvenLine, Reader, RefHashValue, bitmap_length, label,
     split_signature,
 };
 use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
@@ -37,12 +37,12 @@ use crate::tree::{TreeHash, inclusion_path, leaf_hash, root_of};
 use super::config::{Config, Limits};
 use super::failure::{Failure, here};
 use super::group::{
-    EMPTY_LINE_SET, HeldGroup, LONGEST_SALTED_NAME, TAIL_ALLOWANCE, close, encode_group_record, group_state_length,
-    internal, open, place, reference, refused, refused_set, with_header,
+    EMPTY_LINE_SET, HeldGroup, LONGEST_SALTED_NAME, TAIL_ALLOWANCE, close, encode_group_state_record,
+    encode_own_line_record, group_state_length, internal, open, reference, refused, refused_set, with_header,
 };
 use super::log::MAX_HASH_LENGTH;
 use super::messages::longest_certificate;
-use super::names::{RecordKind, Rule};
+use super::names::Rule;
 use super::records::RecordRefusal;
 
 /// The form of `CPB_RECORD_FULL_GROUP_STATE` that this library writes.
@@ -606,6 +606,8 @@ pub fn take_hosted_group(
         group_state_hash,
         // The host takes no group state certificate: it issues them (format 6.7).
         certificate: None,
+        generation: HOSTED_GENERATION,
+        names: true,
     };
     Ok(TakenHostGroup {
         held,
@@ -689,6 +691,10 @@ fn issued_for(
     Ok(Some(IssuedCertificate { host_number: certificate.host_number, record_length: bytes.len(), stored: true }))
 }
 
+/// The generation of the records of the group state and the own line the host makes in memory from
+/// its full group state: they are never written.
+const HOSTED_GENERATION: u32 = 0;
+
 /// Makes in `areas` the records of the group state and of the own line at `own_index`, with its
 /// proof and display name, as a group member keeps them (format 6.1, 6.2); gives their lengths.
 fn make_member_records(
@@ -699,13 +705,10 @@ fn make_member_records(
     areas: &mut HostAreas<'_>,
 ) -> Result<(usize, usize), Failure> {
     let suite = crypto.suite();
-    let group_state_length = encode_group_record(
-        RecordKind::GroupState,
-        suite,
-        &|sink| sink.put(state_bytes, place(FULL_GROUP_STATE_RECORD, "group_state")),
-        areas.group_state,
-    )
-    .map_err(|_| internal(here!()))?;
+    let group_name = &full.display_names.group_name;
+    let group_state_length =
+        encode_group_state_record(suite, HOSTED_GENERATION, Some(group_name), state_bytes, areas.group_state)
+            .map_err(|_| internal(here!()))?;
     let own_line = line_at(full, own_index).ok_or_else(|| internal(here!()))?;
     let own_name = full
         .display_names
@@ -726,16 +729,8 @@ fn make_member_records(
             path: path.get(..path_length).ok_or_else(|| internal(here!()))?,
         },
     };
-    let own_line_length = encode_group_record(
-        RecordKind::OwnLine,
-        suite,
-        &|sink: &mut dyn Sink| {
-            proven.write(suite, sink)?;
-            own_name.write(suite, sink)
-        },
-        areas.own_line,
-    )
-    .map_err(|_| internal(here!()))?;
+    let own_line_length = encode_own_line_record(suite, HOSTED_GENERATION, &proven, Some(&own_name), areas.own_line)
+        .map_err(|_| internal(here!()))?;
     Ok((group_state_length, own_line_length))
 }
 

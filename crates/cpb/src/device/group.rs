@@ -22,6 +22,24 @@
 //!
 //! A group state the core holds whole is at most the size of a `GroupState` of this minor version
 //! and [`TAIL_ALLOWANCE`] more (format 3.3).
+//!
+//! The records of the group state, the own line and the host's line belong together: each of them
+//! carries a `generation`, one number for the three, and is written under the record index of its
+//! generation, 0 or 1, in turn. A group member that takes a new group state writes the three
+//! records of it under the other index, the record of the group state last, and acts on the new
+//! group state only once that one is confirmed; a restart in between finds the earlier three whole
+//! and takes them. Of two whole sets the core takes the one with the higher `generation`.
+//!
+//! The forms this library writes, after the record header and the cipher suite:
+//!
+//! - `CPB_RECORD_GROUP_STATE`: `uint32 generation`, `uint8 has_group_name` (0 or 1), the
+//!   `SaltedName` of the group if it is 1, and the `GroupState` message as it came;
+//! - `CPB_RECORD_OWN_LINE`: `uint32 generation`, the `ProvenLine`, `uint8 has_name` (0 or 1), and
+//!   the `SaltedName` of the device if it is 1;
+//! - `CPB_RECORD_HOST_LINE`: `uint32 generation` and the `ProvenLine`.
+//!
+//! A group state taken from a `HostLine` comes without names (format 7.4); the names come with the
+//! group state update packet of the same group state (format 9.7).
 
 use crate::codec::{
     CipherSuite, DecodeError, Element, EncodeError, Group, GroupState, GroupStateLine, InclusionProof, Label,
@@ -77,6 +95,21 @@ pub const EMPTY_LINE_SET: usize = LINE_SET_LISTS * TWO_BYTE_LENGTH;
 
 /// Bytes of the longest `SaltedName` (format 5).
 pub const LONGEST_SALTED_NAME: usize = SALT_LENGTH + DISPLAY_NAME_LENGTH_FIELD + MAX_DISPLAY_NAME_LENGTH;
+
+/// Bytes of the `generation` of the records of a group state and its lines.
+const GENERATION_FIELD: usize = 4;
+/// Bytes of the mark that a name follows.
+const NAME_MARK_FIELD: usize = 1;
+/// The mark of a record that holds no name.
+const NAME_ABSENT: u8 = 0;
+/// The mark of a record that holds a name.
+const NAME_PRESENT: u8 = 1;
+/// The record indexes under which the records of a group state and its lines are written in turn.
+pub const GENERATION_INDEXES: u32 = 2;
+/// The record index of the second of the two.
+pub const NEXT_INDEX: u32 = 1;
+/// The generations the core holds at once, [`GENERATION_INDEXES`] as a count of areas.
+pub const GENERATIONS: usize = 2;
 
 /// The names of the records in the places of their fields.
 const GROUP_RECORD: &str = "GroupRecord";
@@ -151,19 +184,27 @@ pub fn group_record_length(suite: CipherSuite) -> usize {
 /// Bytes of the longest record of a group state of `suite`.
 #[must_use]
 pub fn longest_group_state_record(suite: CipherSuite) -> usize {
-    with_header(group_state_length(suite).saturating_add(TAIL_ALLOWANCE))
+    with_header(
+        [GENERATION_FIELD, NAME_MARK_FIELD, LONGEST_SALTED_NAME, group_state_length(suite), TAIL_ALLOWANCE]
+            .into_iter()
+            .fold(0, usize::saturating_add),
+    )
 }
 
 /// Bytes of the longest record of the device's own line of `suite`.
 #[must_use]
 pub fn longest_own_line_record(suite: CipherSuite) -> usize {
-    with_header(longest_line(suite).saturating_add(longest_proof(suite)).saturating_add(LONGEST_SALTED_NAME))
+    with_header(
+        [GENERATION_FIELD, longest_line(suite), longest_proof(suite), NAME_MARK_FIELD, LONGEST_SALTED_NAME]
+            .into_iter()
+            .fold(0, usize::saturating_add),
+    )
 }
 
 /// Bytes of the longest record of the host's line of `suite`.
 #[must_use]
 pub fn longest_host_line_record(suite: CipherSuite) -> usize {
-    with_header(longest_line(suite).saturating_add(longest_proof(suite)))
+    with_header(GENERATION_FIELD.saturating_add(longest_line(suite)).saturating_add(longest_proof(suite)))
 }
 
 /// Bytes of the record of the host number and the hash of a group state certificate of `suite`.
@@ -244,19 +285,90 @@ pub fn decode_group<'a>(bytes: &'a [u8], config: &Config) -> Result<(CipherSuite
     Ok((suite, group))
 }
 
-/// Reads the record of a group state whose header is checked: the suite, the whole message as it
-/// came, and the message read.
+/// The record of a group state as read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GroupStateRecord<'a> {
+    /// The cipher suite.
+    pub suite: CipherSuite,
+    /// The generation of the record and of the lines that belong to it.
+    pub generation: u32,
+    /// The display name of the group, once the core holds it (format 6.3, 9.7).
+    pub group_name: Option<SaltedName<'a>>,
+    /// The whole `GroupState` message as it came.
+    pub message: &'a [u8],
+    /// The message read.
+    pub state: GroupState<'a>,
+}
+
+/// The record of the device's own line as read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnLineRecord<'a> {
+    /// The cipher suite.
+    pub suite: CipherSuite,
+    /// The generation of the group state the line belongs to.
+    pub generation: u32,
+    /// The line with its proof.
+    pub line: ReadLine<'a>,
+    /// The device's display name, once the core holds it (format 6.3, 9.7).
+    pub name: Option<SaltedName<'a>>,
+}
+
+/// The record of the host's line as read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostLineRecord<'a> {
+    /// The cipher suite.
+    pub suite: CipherSuite,
+    /// The generation of the group state the line belongs to.
+    pub generation: u32,
+    /// The line with its proof.
+    pub line: ReadLine<'a>,
+}
+
+/// Reads the generation of a record of `record`.
+fn read_generation(reader: &mut Reader<'_>, record: &'static str) -> Result<u32, RecordRefusal> {
+    reader.u32(place(record, "generation")).map_err(refused)
+}
+
+/// Reads a mark and the `SaltedName` that follows it if the mark says so.
+fn read_optional_name<'a>(
+    reader: &mut Reader<'a>,
+    suite: CipherSuite,
+    record: &'static str,
+) -> Result<Option<SaltedName<'a>>, RecordRefusal> {
+    match reader.u8(place(record, "has_name")).map_err(refused)? {
+        NAME_ABSENT => Ok(None),
+        NAME_PRESENT => SaltedName::read(reader, suite).map(Some).map_err(refused),
+        _ => Err(RecordRefusal::invalid("has_name")),
+    }
+}
+
+/// Writes the mark of `name` and the name if there is one.
+fn write_optional_name(
+    sink: &mut dyn Sink,
+    suite: CipherSuite,
+    name: Option<&SaltedName<'_>>,
+    record: &'static str,
+) -> Result<(), EncodeError> {
+    match name {
+        None => sink.put(&[NAME_ABSENT], place(record, "has_name")),
+        Some(name) => {
+            sink.put(&[NAME_PRESENT], place(record, "has_name"))?;
+            name.write(suite, sink)
+        }
+    }
+}
+
+/// Reads the record of a group state whose header is checked.
 ///
 /// # Errors
 ///
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for a group state that is malformed, longer than the core holds, or
 /// followed by other bytes.
-pub fn decode_group_state<'a>(
-    bytes: &'a [u8],
-    config: &Config,
-) -> Result<(CipherSuite, &'a [u8], GroupState<'a>), RecordRefusal> {
+pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupStateRecord<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, GROUP_STATE_RECORD, config)?;
+    let generation = read_generation(&mut reader, GROUP_STATE_RECORD)?;
+    let group_name = read_optional_name(&mut reader, suite, GROUP_STATE_RECORD)?;
     let message = reader.take_rest();
     if message.len() > group_state_length(suite).saturating_add(TAIL_ALLOWANCE) {
         return Err(RecordRefusal::invalid("group_state"));
@@ -264,7 +376,7 @@ pub fn decode_group_state<'a>(
     let mut fields = Reader::new(message);
     let state = GroupState::read(&mut fields, suite).map_err(refused)?;
     close(&fields)?;
-    Ok((suite, message, state))
+    Ok(GroupStateRecord { suite, generation, group_name, message, state })
 }
 
 /// A line read from a record, with the bytes it was read from: the leaf of the tree of lines is
@@ -289,22 +401,20 @@ fn read_line<'a>(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<ReadLine
 }
 
 /// Reads the record of the device's own line whose header is checked: its line, the proof and the
-/// display name.
+/// display name if the record holds it.
 ///
 /// # Errors
 ///
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for a field out of its range or a length other than that of the
 /// fields.
-pub fn decode_own_line<'a>(
-    bytes: &'a [u8],
-    config: &Config,
-) -> Result<(CipherSuite, ReadLine<'a>, SaltedName<'a>), RecordRefusal> {
+pub fn decode_own_line<'a>(bytes: &'a [u8], config: &Config) -> Result<OwnLineRecord<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, OWN_LINE_RECORD, config)?;
+    let generation = read_generation(&mut reader, OWN_LINE_RECORD)?;
     let line = read_line(&mut reader, suite)?;
-    let name = SaltedName::read(&mut reader, suite).map_err(refused)?;
+    let name = read_optional_name(&mut reader, suite, OWN_LINE_RECORD)?;
     close(&reader)?;
-    Ok((suite, line, name))
+    Ok(OwnLineRecord { suite, generation, line, name })
 }
 
 /// Reads the record of the host's line whose header is checked.
@@ -312,11 +422,84 @@ pub fn decode_own_line<'a>(
 /// # Errors
 ///
 /// As [`decode_own_line`].
-pub fn decode_host_line<'a>(bytes: &'a [u8], config: &Config) -> Result<(CipherSuite, ReadLine<'a>), RecordRefusal> {
+pub fn decode_host_line<'a>(bytes: &'a [u8], config: &Config) -> Result<HostLineRecord<'a>, RecordRefusal> {
     let (mut reader, suite) = open(bytes, HOST_LINE_RECORD, config)?;
+    let generation = read_generation(&mut reader, HOST_LINE_RECORD)?;
     let line = read_line(&mut reader, suite)?;
     close(&reader)?;
-    Ok((suite, line))
+    Ok(HostLineRecord { suite, generation, line })
+}
+
+/// Writes the record of a group state of `generation`: the whole `GroupState` message `message`
+/// and the group's display name if the core holds it.
+///
+/// # Errors
+///
+/// As [`encode_group_record`].
+pub fn encode_group_state_record(
+    suite: CipherSuite,
+    generation: u32,
+    group_name: Option<&SaltedName<'_>>,
+    message: &[u8],
+    out: &mut [u8],
+) -> Result<usize, Status> {
+    encode_group_record(
+        RecordKind::GroupState,
+        suite,
+        &|sink| {
+            sink.put(&generation.to_be_bytes(), place(GROUP_STATE_RECORD, "generation"))?;
+            write_optional_name(sink, suite, group_name, GROUP_STATE_RECORD)?;
+            sink.put(message, place(GROUP_STATE_RECORD, "group_state"))
+        },
+        out,
+    )
+}
+
+/// Writes the record of the device's own line of `generation`, with its display name if the core
+/// holds it.
+///
+/// # Errors
+///
+/// As [`encode_group_record`].
+pub fn encode_own_line_record(
+    suite: CipherSuite,
+    generation: u32,
+    line: &ProvenLine<'_>,
+    name: Option<&SaltedName<'_>>,
+    out: &mut [u8],
+) -> Result<usize, Status> {
+    encode_group_record(
+        RecordKind::OwnLine,
+        suite,
+        &|sink| {
+            sink.put(&generation.to_be_bytes(), place(OWN_LINE_RECORD, "generation"))?;
+            line.write(suite, sink)?;
+            write_optional_name(sink, suite, name, OWN_LINE_RECORD)
+        },
+        out,
+    )
+}
+
+/// Writes the record of the host's line of `generation`.
+///
+/// # Errors
+///
+/// As [`encode_group_record`].
+pub fn encode_host_line_record(
+    suite: CipherSuite,
+    generation: u32,
+    line: &ProvenLine<'_>,
+    out: &mut [u8],
+) -> Result<usize, Status> {
+    encode_group_record(
+        RecordKind::HostLine,
+        suite,
+        &|sink| {
+            sink.put(&generation.to_be_bytes(), place(HOST_LINE_RECORD, "generation"))?;
+            line.write(suite, sink)
+        },
+        out,
+    )
 }
 
 /// Reads the record of the host number and the hash of a group state certificate whose header is
@@ -451,6 +634,10 @@ pub struct HeldGroup {
     pub group_state_hash: [u8; MAX_HASH_LENGTH],
     /// The last group state certificate accepted for this group state, if any.
     pub certificate: Option<AcceptedCertificate>,
+    /// The generation of the records of this group state and its lines.
+    pub generation: u32,
+    /// Whether the core holds the group's display name and its own (format 9.7).
+    pub names: bool,
 }
 
 impl HeldGroup {
@@ -542,11 +729,16 @@ pub fn take_group(
     };
     let refusal = |refusal: RecordRefusal| Failure::new(refusal.status, SECTION_RECORDS, here!());
     let (suite, group) = decode_group(group, config).map_err(refusal)?;
-    let (state_suite, message, state) = decode_group_state(group_state, config).map_err(refusal)?;
-    let (line_suite, own, name) = decode_own_line(own_line, config).map_err(refusal)?;
-    if state_suite != suite || line_suite != suite || device_suite != suite {
+    let state_record = decode_group_state(group_state, config).map_err(refusal)?;
+    let own_record = decode_own_line(own_line, config).map_err(refusal)?;
+    if state_record.suite != suite || own_record.suite != suite || device_suite != suite {
         return Err(refused_set(Rule::CipherSuite, here!()));
     }
+    // The three records of one group state carry one generation.
+    if own_record.generation != state_record.generation {
+        return Err(refused_set(Rule::None, here!()));
+    }
+    let (message, state, own) = (state_record.message, state_record.state, own_record.line);
     let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
 
     // The group state: of the Group the device holds, signed with its owner key (format 3.4, 6.1).
@@ -565,9 +757,7 @@ pub fn take_group(
         return Err(refused_set(Rule::LineNotHeld, here!()));
     }
     own.line.check_permissions(Some(state.line_count)).map_err(|_| refused_set(Rule::Malformed, here!()))?;
-    let mut name_hash = [0; MAX_HASH_LENGTH];
-    reference(crypto, label::DISPLAY_NAME, RefHashValue::Written(&|sink| name.write(suite, sink)), &mut name_hash)?;
-    if name_hash.get(..lengths.hash) != Some(own.line.line.display_name_hash) {
+    if !names_match(crypto, &state, &own, state_record.group_name.as_ref(), own_record.name.as_ref())? {
         return Err(refused_set(Rule::Malformed, here!()));
     }
     if !line_leads_to_root(crypto, &own, &state)? {
@@ -578,10 +768,14 @@ pub fn take_group(
     match (own_index == state.host, records.host_line) {
         (true, None) => {}
         (false, Some(host_line)) => {
-            let (host_suite, host) = decode_host_line(host_line, config).map_err(refusal)?;
-            if host_suite != suite {
+            let host_record = decode_host_line(host_line, config).map_err(refusal)?;
+            if host_record.suite != suite {
                 return Err(refused_set(Rule::CipherSuite, here!()));
             }
+            if host_record.generation != state_record.generation {
+                return Err(refused_set(Rule::None, here!()));
+            }
+            let host = host_record.line;
             if host.line.proof.line_index != state.host {
                 return Err(refused_set(Rule::Host, here!()));
             }
@@ -619,5 +813,38 @@ pub fn take_group(
         max_session_lifetime: state.max_session_lifetime,
         group_state_hash,
         certificate,
+        generation: state_record.generation,
+        names: state_record.group_name.is_some() && own_record.name.is_some(),
     }))
+}
+
+/// Whether the names held hash to the hashes of `state` and of the own line `own`: the group's
+/// name and the device's own, each if the core holds it (format 6.3).
+///
+/// # Errors
+///
+/// The provider fails, a defect.
+pub(super) fn names_match(
+    crypto: &dyn SuiteCrypto,
+    state: &GroupState<'_>,
+    own: &ReadLine<'_>,
+    group_name: Option<&SaltedName<'_>>,
+    own_name: Option<&SaltedName<'_>>,
+) -> Result<bool, Failure> {
+    let suite = crypto.suite();
+    let hash = suite.lengths().hash;
+    let mut name_hash = [0; MAX_HASH_LENGTH];
+    if let Some(name) = group_name {
+        reference(crypto, label::GROUP_NAME, RefHashValue::Written(&|sink| name.write(suite, sink)), &mut name_hash)?;
+        if name_hash.get(..hash) != Some(state.group_name_hash) {
+            return Ok(false);
+        }
+    }
+    if let Some(name) = own_name {
+        reference(crypto, label::DISPLAY_NAME, RefHashValue::Written(&|sink| name.write(suite, sink)), &mut name_hash)?;
+        if name_hash.get(..hash) != Some(own.line.line.display_name_hash) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

@@ -324,7 +324,7 @@ impl Core<'_> {
             .own_line
             .and_then(|length| self.areas.own_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
-        let (_, line, _) = group::decode_own_line(bytes, &self.config).map_err(|_| internal(here!()))?;
+        let line = group::decode_own_line(bytes, &self.config).map_err(|_| internal(here!()))?.line;
         Ok((line, held.line_count))
     }
 
@@ -348,7 +348,7 @@ impl Core<'_> {
             .host_line
             .and_then(|length| self.areas.host_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
-        let (_, host) = group::decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?;
+        let host = group::decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?.line;
         let host_reference = self.reference(label::KEY_REFERENCE, host.line.line.member_key)?;
         if host_reference != device {
             return Err(Discard::new(Rule::LineNotHeld, SECTION_ANNOUNCEMENT, here!()).of(device).into());
@@ -625,7 +625,7 @@ impl Core<'_> {
             .group_state
             .and_then(|length| self.areas.group_state.get(..length))
             .ok_or_else(|| internal(here!()))?;
-        let (_, _, state) = group::decode_group_state(state_bytes, &self.config).map_err(|_| internal(here!()))?;
+        let state = group::decode_group_state(state_bytes, &self.config).map_err(|_| internal(here!()))?.state;
         group::proven_line_leads_to_root(crypto, line, &state)
     }
 
@@ -651,7 +651,7 @@ impl Core<'_> {
                     .host_line
                     .and_then(|length| areas.host_line.get(..length))
                     .ok_or_else(|| internal(here!()))?;
-                host_line = group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.1;
+                host_line = group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.line;
                 host_line.line.line.member_key
             }
             MemberKey::Hosted(line_index) => {

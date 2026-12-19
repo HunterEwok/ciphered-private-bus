@@ -18,7 +18,8 @@ use super::group::{self, CertificateNumber};
 use super::names::RecordKind;
 use crate::codec::{
     CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupState, List, MAX_MEMBER_LIST_ELEMENTS,
-    OWN_MINOR_VERSION, Place, Reader, RefHashInput, RefHashValue, SALT_LENGTH, Sink, encode_line_set, label,
+    OWN_MINOR_VERSION, Place, Reader, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set,
+    label,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -54,6 +55,13 @@ impl Sink for Bytes {
 }
 
 /// A key pair of `signer`, from the first candidate that is a key: (private, public).
+/// The generation of the records a test gives back first.
+pub(super) const FIRST_GENERATION: u32 = 0;
+/// The mark in a record that a name follows.
+pub(super) const NAME_PRESENT_MARK: u8 = 1;
+/// The mark in a record that no name follows.
+pub(super) const NAME_ABSENT_MARK: u8 = 0;
+
 pub(super) fn key_pair(crypto: &dyn SuiteCrypto, signer: Signer) -> (Vec<u8>, Vec<u8>) {
     let lengths = crypto.private_lengths().signature(signer);
     let mut private = vec![0; lengths.private_key];
@@ -313,21 +321,52 @@ impl TestGroup {
         self.record(RecordKind::Group, &body.0)
     }
 
-    /// `CPB_RECORD_GROUP_STATE`.
+    /// `CPB_RECORD_GROUP_STATE` of the first generation, with the group's name.
     pub(super) fn group_state_record(&self) -> Vec<u8> {
-        self.record(RecordKind::GroupState, &self.state)
+        self.group_state_record_of(FIRST_GENERATION, true)
     }
 
-    /// `CPB_RECORD_OWN_LINE` of line `index`.
+    /// `CPB_RECORD_GROUP_STATE` of `generation`, with the group's name if `named`.
+    pub(super) fn group_state_record_of(&self, generation: u32, named: bool) -> Vec<u8> {
+        let name = Self::group_name();
+        let mut reader = Reader::new(&name);
+        let name = <SaltedName<'_> as crate::codec::Element<'_>>::read(&mut reader, self.suite).unwrap();
+        let mut out = vec![0; RECORD_BUFFER];
+        let length =
+            group::encode_group_state_record(self.suite, generation, named.then_some(&name), &self.state, &mut out)
+                .unwrap();
+        out.truncate(length);
+        out
+    }
+
+    /// `CPB_RECORD_OWN_LINE` of line `index`, of the first generation, with its name.
     pub(super) fn own_line_record(&self, index: u16) -> Vec<u8> {
-        let mut body = self.proven_line(index);
-        body.extend_from_slice(&self.salted_name(index));
+        self.own_line_record_of(index, FIRST_GENERATION, true)
+    }
+
+    /// `CPB_RECORD_OWN_LINE` of line `index` and `generation`, with its name if `named`.
+    pub(super) fn own_line_record_of(&self, index: u16, generation: u32, named: bool) -> Vec<u8> {
+        let mut body = generation.to_be_bytes().to_vec();
+        body.extend_from_slice(&self.proven_line(index));
+        if named {
+            body.push(NAME_PRESENT_MARK);
+            body.extend_from_slice(&self.salted_name(index));
+        } else {
+            body.push(NAME_ABSENT_MARK);
+        }
         self.record(RecordKind::OwnLine, &body)
     }
 
-    /// `CPB_RECORD_HOST_LINE`.
+    /// `CPB_RECORD_HOST_LINE` of the first generation.
     pub(super) fn host_line_record(&self) -> Vec<u8> {
-        self.record(RecordKind::HostLine, &self.proven_line(self.host))
+        self.host_line_record_of(self.host, FIRST_GENERATION)
+    }
+
+    /// `CPB_RECORD_HOST_LINE` holding line `index`, of `generation`.
+    pub(super) fn host_line_record_of(&self, index: u16, generation: u32) -> Vec<u8> {
+        let mut body = generation.to_be_bytes().to_vec();
+        body.extend_from_slice(&self.proven_line(index));
+        self.record(RecordKind::HostLine, &body)
     }
 
     /// `CPB_RECORD_CERTIFICATE_NUMBER` of a group state certificate of the group state whose

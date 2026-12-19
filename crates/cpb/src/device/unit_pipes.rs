@@ -528,6 +528,46 @@ fn a_message_is_read_by_its_header_before_the_state_of_the_core() {
 }
 
 #[test]
+fn a_cipher_suite_the_library_does_not_hold_is_named_before_the_state_at_member_and_host() {
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, config);
+    // A group state whose `cipher_suite` names no suite the format assigns, and one that names
+    // a suite this library holds but the group does not use.
+    let length = MESSAGE_HEADER_LENGTH + size_of::<u16>() + 1;
+    let unassigned = message_of(MessageKind::GroupState, length);
+    let held = nodes[HOST].core.group.unwrap().suite;
+    let other_suite = crate::codec::REGISTERED_SUITES
+        .iter()
+        .copied()
+        .find(|suite| *suite != held && nodes[HOST].core.config.supports(*suite));
+    for index in [HOST, FIRST] {
+        let core = &mut nodes[index].core;
+        assert_eq!(discarded_whole_and_in_parts(core, &unassigned), Rule::CipherSuite, "node {index}");
+        if let Some(other_suite) = other_suite {
+            let mut other = unassigned.clone();
+            other[MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + size_of::<u16>()]
+                .copy_from_slice(&other_suite.value().to_be_bytes());
+            assert_eq!(discarded_whole_and_in_parts(core, &other), Rule::CipherSuite, "node {index}");
+        }
+    }
+}
+
+#[test]
+fn a_stopped_core_is_wiped_and_refuses_every_later_call() {
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, config);
+    let core = &mut nodes[FIRST].core;
+    core.stop(super::StopReason::BootCountExhausted).unwrap();
+    assert_eq!(core.start_session(MESSAGE_TIME), Err(Status::Stopped));
+    assert_eq!(core.wipe(), Ok(()));
+    assert!(core.is_wiped());
+    assert_eq!(core.start_session(MESSAGE_TIME), Err(Status::WrongState));
+    assert_eq!(core.wipe(), Err(Status::WrongState));
+}
+
+#[test]
 fn a_message_longer_than_the_core_holds_is_discarded() {
     let config = test_config();
     let mut memories = memories(&config, DEVICES);

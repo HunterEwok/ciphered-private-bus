@@ -323,7 +323,7 @@ impl Core<'_> {
             .host_line
             .and_then(|length| self.areas.host_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
-        let (_, host) = decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?;
+        let host = decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?.line;
         if verify_signed(crypto, Signer::Device, host.line.line.member_key, &group, to_be_signed, signature).is_err() {
             return Err(discard(Rule::Signature, c"format 3.4", here!()));
         }
@@ -524,7 +524,8 @@ impl Core<'_> {
             return Ok(Some(sent));
         }
         let ready = self.is_ready();
-        let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && (peer.link.is_host || ready)) else {
+        let names = held.names;
+        let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && names && (peer.link.is_host || ready)) else {
             return self.write_next_transfer_packet();
         };
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
@@ -542,7 +543,9 @@ impl Core<'_> {
             .own_line
             .and_then(|length| self.areas.own_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
-        let (_, line, name) = decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
+        let record = decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
+        // Line packets are owed only once the core holds its own display name.
+        let (line, name) = (record.line, record.name.ok_or_else(|| internal(here!()))?);
         let content = PacketContent::Line(LinePacketContent {
             group_state_number: held.group_state_number,
             named_line: NamedLine { line: line.line, name },

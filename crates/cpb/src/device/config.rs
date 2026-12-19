@@ -174,9 +174,9 @@ impl Config {
             device_private: largest(device_private_length),
             device_public: largest(|suite| suite.lengths().device_key),
             group: largest(group::group_record_length),
-            group_state: largest(group::longest_group_state_record),
-            own_line: largest(group::longest_own_line_record),
-            host_line: largest(group::longest_host_line_record),
+            group_state: generations(largest(group::longest_group_state_record)),
+            own_line: generations(largest(group::longest_own_line_record)),
+            host_line: generations(largest(group::longest_host_line_record)),
             certificate_number: largest(group::certificate_number_record_length),
             full_group_state: largest_hosted(host::longest_full_group_state_record),
             hosted_keys: largest_hosted(host::hosted_keys_length),
@@ -257,11 +257,12 @@ pub struct ByteAreas {
     pub device_public: usize,
     /// The record of the Group the device holds.
     pub group: usize,
-    /// The record of the signed group state, tail included.
+    /// The record of the signed group state, tail included, of the generation held and of the
+    /// next one.
     pub group_state: usize,
-    /// The record of the device's own line, its proof and its display name.
+    /// The record of the device's own line, its proof and its display name, of both generations.
     pub own_line: usize,
-    /// The record of the host's line and its proof.
+    /// The record of the host's line and its proof, of both generations.
     pub host_line: usize,
     /// The record of the host number and the hash of the last group state certificate.
     pub certificate_number: usize,
@@ -303,6 +304,12 @@ pub struct ByteAreas {
     /// The payload of each accepted data packet until its event is polled, `max_queued_outputs`
     /// times `CPB_MAX_PAYLOAD_LENGTH`.
     pub event_payloads: usize,
+}
+
+/// Bytes of an area that holds one record of each generation of the records of a group state
+/// ([`group::GENERATIONS`]), each of `record` bytes.
+const fn generations(record: usize) -> usize {
+    record.saturating_mul(group::GENERATIONS)
 }
 
 impl ByteAreas {

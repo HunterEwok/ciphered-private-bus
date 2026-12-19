@@ -174,10 +174,21 @@ pub(super) fn store_next(core: &mut Core<'_>) -> Polled {
 
 /// Gives back `bytes` as the record `kind` with index 0, in parts of `part` bytes.
 pub(super) fn load(core: &mut Core<'_>, kind: RecordKind, bytes: &[u8], part: usize) -> Result<(), Status> {
+    load_at(core, kind, 0, bytes, part)
+}
+
+/// Gives back the record `bytes` of `kind` under `index` in parts of `part` bytes.
+pub(super) fn load_at(
+    core: &mut Core<'_>,
+    kind: RecordKind,
+    index: u32,
+    bytes: &[u8],
+    part: usize,
+) -> Result<(), Status> {
     let length = u64::try_from(bytes.len()).unwrap();
     let mut offset: usize = 0;
     for chunk in bytes.chunks(part) {
-        core.load_record(kind.value(), 0, length, u64::try_from(offset).unwrap(), chunk)?;
+        core.load_record(kind.value(), index, length, u64::try_from(offset).unwrap(), chunk)?;
         offset = offset.checked_add(chunk.len()).unwrap();
     }
     Ok(())

@@ -227,7 +227,7 @@ impl Core<'_> {
                 .own_line
                 .and_then(|length| areas.own_line.get(..length))
                 .ok_or_else(|| internal(here!()))?;
-            let (_, line, _) = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
+            let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {
                 minor_version: OWN_MINOR_VERSION,
                 group_state_number: held.group_state_number,
@@ -278,7 +278,7 @@ impl Core<'_> {
                 .own_line
                 .and_then(|length| areas.own_line.get(..length))
                 .ok_or_else(|| internal(here!()))?;
-            let (_, line, _) = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
+            let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {
                 minor_version: OWN_MINOR_VERSION,
                 group_state_number: held.group_state_number,

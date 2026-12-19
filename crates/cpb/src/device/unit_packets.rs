@@ -254,7 +254,8 @@ fn a_certificate_suspends_and_revokes_and_a_later_one_lifts_both() {
 fn line_packet_of(nodes: &mut [Node<'_>], from: usize, to: usize) -> Vec<u8> {
     let records = nodes[from].core.group_records.own_line.unwrap();
     let own_line = nodes[from].core.areas.own_line[..records].to_vec();
-    let (_, line, name) = super::group::decode_own_line(&own_line, nodes[from].core.config()).unwrap();
+    let record = super::group::decode_own_line(&own_line, nodes[from].core.config()).unwrap();
+    let (line, name) = (record.line, record.name.unwrap());
     let content = PacketContent::Line(LinePacketContent {
         group_state_number: TEST_GROUP_STATE_NUMBER,
         named_line: NamedLine { line: line.line, name },
@@ -449,8 +450,10 @@ fn a_line_packet_is_taken_only_as_format_9_13_says() {
     let (mut nodes, group) = settled(&mut memories);
     let config = *nodes[FIRST].core.config();
     let (first_record, second_record) = (own_line_of(&nodes, FIRST), own_line_of(&nodes, SECOND));
-    let (_, line, name) = super::group::decode_own_line(&first_record, &config).unwrap();
-    let (_, second_line, second_name) = super::group::decode_own_line(&second_record, &config).unwrap();
+    let record = super::group::decode_own_line(&first_record, &config).unwrap();
+    let (line, name) = (record.line, record.name.unwrap());
+    let record = super::group::decode_own_line(&second_record, &config).unwrap();
+    let (second_line, second_name) = (record.line, record.name.unwrap());
     let good = LinePacketContent {
         group_state_number: TEST_GROUP_STATE_NUMBER,
         named_line: NamedLine { line: line.line, name },
@@ -480,7 +483,8 @@ fn a_line_packet_is_taken_only_as_format_9_13_says() {
     // The line of another device under the index of the sender: the host's line, which permits
     // nothing.
     let host_record = own_line_of(&nodes, HOST);
-    let (_, host_line, host_name) = super::group::decode_own_line(&host_record, &config).unwrap();
+    let record = super::group::decode_own_line(&host_record, &config).unwrap();
+    let (host_line, host_name) = (record.line, record.name.unwrap());
     let mut other_key = LinePacketContent {
         group_state_number: TEST_GROUP_STATE_NUMBER,
         named_line: NamedLine { line: host_line.line, name: host_name },

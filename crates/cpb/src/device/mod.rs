@@ -94,6 +94,7 @@ use self::peers::{AddressSlot, PeerSlot};
 use self::pipes::Answering;
 use self::random::{NotReady, RandomSource};
 use self::receive::Receiving;
+use self::group::NEXT_INDEX;
 use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
 use self::session::{Announcing, OwnSession};
 use self::store::{StoreContent, StoreQueue, StoreSlot};
@@ -136,6 +137,12 @@ struct Areas<'m> {
     group_state: &'m mut [u8],
     own_line: &'m mut [u8],
     host_line: &'m mut [u8],
+    /// The records of the group state, the own line and the host's line of the other generation:
+    /// given back under the other record index, or of a group state being taken until its record
+    /// is confirmed (see [`group`]).
+    next_group_state: &'m mut [u8],
+    next_own_line: &'m mut [u8],
+    next_host_line: &'m mut [u8],
     certificate_number: &'m mut [u8],
     full_group_state: &'m mut [u8],
     hosted_keys: &'m mut [u8],
@@ -155,6 +162,29 @@ struct Areas<'m> {
     event_payloads: &'m mut [u8],
 }
 
+/// The generation of the records of a group state and its lines whose lengths are `lengths` in the
+/// areas `areas`, if they are whole: the group state and the own line of one generation, and the
+/// host's line of that generation or none. Each was read alone when it was given back.
+fn whole_generation(
+    config: &Config,
+    lengths: (Option<usize>, Option<usize>, Option<usize>),
+    areas: (&[u8], &[u8], &[u8]),
+) -> Option<u32> {
+    let state = group::decode_group_state(areas.0.get(..lengths.0?)?, config).ok()?;
+    let own = group::decode_own_line(areas.1.get(..lengths.1?)?, config).ok()?;
+    let host_matches = match lengths.2 {
+        None => true,
+        Some(length) => group::decode_host_line(areas.2.get(..length)?, config).ok()?.generation == state.generation,
+    };
+    (own.generation == state.generation && host_matches).then_some(state.generation)
+}
+
+/// The two equal halves of `area`.
+fn halves(area: &mut [u8]) -> Option<(&mut [u8], &mut [u8])> {
+    let half = area.len().checked_div(group::GENERATIONS)?;
+    area.split_at_mut_checked(half)
+}
+
 impl<'m> Areas<'m> {
     /// Splits `bytes` into the areas of `plan`.
     fn split(bytes: &'m mut [u8], plan: &MemoryPlan) -> Option<Self> {
@@ -166,8 +196,11 @@ impl<'m> Areas<'m> {
         let (device_public, rest) = rest.split_at_mut_checked(areas.device_public)?;
         let (group, rest) = rest.split_at_mut_checked(areas.group)?;
         let (group_state, rest) = rest.split_at_mut_checked(areas.group_state)?;
+        let (group_state, next_group_state) = halves(group_state)?;
         let (own_line, rest) = rest.split_at_mut_checked(areas.own_line)?;
+        let (own_line, next_own_line) = halves(own_line)?;
         let (host_line, rest) = rest.split_at_mut_checked(areas.host_line)?;
+        let (host_line, next_host_line) = halves(host_line)?;
         let (certificate_number, rest) = rest.split_at_mut_checked(areas.certificate_number)?;
         let (full_group_state, rest) = rest.split_at_mut_checked(areas.full_group_state)?;
         let (hosted_keys, rest) = rest.split_at_mut_checked(areas.hosted_keys)?;
@@ -195,6 +228,9 @@ impl<'m> Areas<'m> {
             group_state,
             own_line,
             host_line,
+            next_group_state,
+            next_own_line,
+            next_host_line,
             certificate_number,
             full_group_state,
             hosted_keys,
@@ -244,12 +280,27 @@ impl<'m> Areas<'m> {
         self.group_state.zeroize();
         self.own_line.zeroize();
         self.host_line.zeroize();
+        self.erase_next_generation();
         self.certificate_number.zeroize();
         self.certificate.zeroize();
         self.full_group_state.zeroize();
         self.hosted_keys.zeroize();
         self.issued_certificate.zeroize();
         self.hosted_marks.zeroize();
+    }
+
+    /// Erases the records of the other generation.
+    fn erase_next_generation(&mut self) {
+        self.next_group_state.zeroize();
+        self.next_own_line.zeroize();
+        self.next_host_line.zeroize();
+    }
+
+    /// Swaps the records of the two generations.
+    fn swap_generations(&mut self) {
+        self.group_state.swap_with_slice(self.next_group_state);
+        self.own_line.swap_with_slice(self.next_own_line);
+        self.host_line.swap_with_slice(self.next_host_line);
     }
 
     /// The area a record of `kind` is given back into: the records of a full group state and of
@@ -264,14 +315,18 @@ impl<'m> Areas<'m> {
     }
 
     /// Copies the first `length` bytes of the record given back into the area of the group record
-    /// of `kind`; `None` if `kind` is no record of the group or the area is shorter.
-    fn keep_group_record(&mut self, kind: RecordKind, length: usize) -> Option<()> {
-        let area = match kind {
-            RecordKind::Group => &mut *self.group,
-            RecordKind::GroupState => &mut *self.group_state,
-            RecordKind::OwnLine => &mut *self.own_line,
-            RecordKind::HostLine => &mut *self.host_line,
-            RecordKind::CertificateNumber => &mut *self.certificate_number,
+    /// of `kind` and `index`; `None` if `kind` is no record of the group or the area is shorter.
+    fn keep_group_record(&mut self, kind: RecordKind, index: u32, length: usize) -> Option<()> {
+        let next = index != ONLY_INDEX;
+        let area = match (kind, next) {
+            (RecordKind::Group, false) => &mut *self.group,
+            (RecordKind::GroupState, false) => &mut *self.group_state,
+            (RecordKind::OwnLine, false) => &mut *self.own_line,
+            (RecordKind::HostLine, false) => &mut *self.host_line,
+            (RecordKind::GroupState, true) => &mut *self.next_group_state,
+            (RecordKind::OwnLine, true) => &mut *self.next_own_line,
+            (RecordKind::HostLine, true) => &mut *self.next_host_line,
+            (RecordKind::CertificateNumber, false) => &mut *self.certificate_number,
             _ => return None,
         };
         area.get_mut(..length)?.copy_from_slice(self.record_in.get(..length)?);
@@ -289,21 +344,35 @@ struct GroupRecordLengths {
     certificate_number: Option<usize>,
     full_group_state: Option<usize>,
     issued_certificate: Option<usize>,
+    next_group_state: Option<usize>,
+    next_own_line: Option<usize>,
+    next_host_line: Option<usize>,
 }
 
 impl GroupRecordLengths {
-    /// The length held for `kind`, if it is a record of the group.
-    const fn of(&mut self, kind: RecordKind) -> Option<&mut Option<usize>> {
-        match kind {
-            RecordKind::Group => Some(&mut self.group),
-            RecordKind::GroupState => Some(&mut self.group_state),
-            RecordKind::OwnLine => Some(&mut self.own_line),
-            RecordKind::HostLine => Some(&mut self.host_line),
-            RecordKind::CertificateNumber => Some(&mut self.certificate_number),
-            RecordKind::FullGroupState => Some(&mut self.full_group_state),
-            RecordKind::GroupStateCertificate => Some(&mut self.issued_certificate),
+    /// The length held for `kind` given back under `index`, if it is a record of the group that
+    /// may have that index.
+    const fn of(&mut self, kind: RecordKind, index: u32) -> Option<&mut Option<usize>> {
+        match (kind, index) {
+            (RecordKind::Group, ONLY_INDEX) => Some(&mut self.group),
+            (RecordKind::GroupState, ONLY_INDEX) => Some(&mut self.group_state),
+            (RecordKind::OwnLine, ONLY_INDEX) => Some(&mut self.own_line),
+            (RecordKind::HostLine, ONLY_INDEX) => Some(&mut self.host_line),
+            (RecordKind::GroupState, NEXT_INDEX) => Some(&mut self.next_group_state),
+            (RecordKind::OwnLine, NEXT_INDEX) => Some(&mut self.next_own_line),
+            (RecordKind::HostLine, NEXT_INDEX) => Some(&mut self.next_host_line),
+            (RecordKind::CertificateNumber, ONLY_INDEX) => Some(&mut self.certificate_number),
+            (RecordKind::FullGroupState, ONLY_INDEX) => Some(&mut self.full_group_state),
+            (RecordKind::GroupStateCertificate, ONLY_INDEX) => Some(&mut self.issued_certificate),
             _ => None,
         }
+    }
+
+    /// Swaps the lengths of the records of the two generations.
+    const fn swap_generations(&mut self) {
+        core::mem::swap(&mut self.group_state, &mut self.next_group_state);
+        core::mem::swap(&mut self.own_line, &mut self.next_own_line);
+        core::mem::swap(&mut self.host_line, &mut self.next_host_line);
     }
 }
 
@@ -422,6 +491,9 @@ pub struct Core<'m> {
     boot_count: u32,
     boot_record_loaded: bool,
     group_records: GroupRecordLengths,
+    /// The record index under which the records of the group state held and its lines are
+    /// written; the next generation goes under the other one (see [`group`]).
+    held_index: u32,
     group: Option<HeldGroup>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
@@ -493,6 +565,7 @@ impl<'m> Core<'m> {
             boot_count: 0,
             boot_record_loaded: false,
             group_records: GroupRecordLengths::default(),
+            held_index: ONLY_INDEX,
             group: None,
             hosted: None,
             session: None,
@@ -715,13 +788,14 @@ impl<'m> Core<'m> {
                     return Err(Failure::new(Status::WrongState, SECTION_RANDOMNESS, here!()));
                 }
                 let length = usize::try_from(record_length).map_err(|_| refused(here!()))?;
-                if records::current_form(kind).is_none() || record_index != ONLY_INDEX {
+                if records::current_form(kind).is_none() {
                     return Err(refused(here!()));
                 }
+                // Only the records of a group state and its lines have two indexes (see [`group`]).
                 let loaded_before = match kind {
-                    RecordKind::DeviceKey => self.device_key.is_some(),
-                    RecordKind::BootCountAndSeed => self.boot_record_loaded,
-                    _ => self.group_records.of(kind).is_none_or(|length| length.is_some()),
+                    RecordKind::DeviceKey => self.device_key.is_some() || record_index != ONLY_INDEX,
+                    RecordKind::BootCountAndSeed => self.boot_record_loaded || record_index != ONLY_INDEX,
+                    _ => self.group_records.of(kind, record_index).is_none_or(|length| length.is_some()),
                 };
                 if loaded_before || length < RECORD_HEADER_LENGTH {
                     return Err(refused(here!()));
@@ -766,7 +840,7 @@ impl<'m> Core<'m> {
             return Ok(());
         }
         self.loading = None;
-        let applied = self.apply_record(kind, loading.length);
+        let applied = self.apply_record(kind, loading.index, loading.length);
         self.areas.record_in.zeroize();
         applied?;
         self.step(SECTION_RECORDS, here!());
@@ -774,7 +848,7 @@ impl<'m> Core<'m> {
     }
 
     /// Takes a whole record of `length` bytes, at the start of the area of records given back.
-    fn apply_record(&mut self, kind: RecordKind, length: usize) -> Result<(), Failure> {
+    fn apply_record(&mut self, kind: RecordKind, index: u32, length: usize) -> Result<(), Failure> {
         let area: &[u8] = match kind {
             RecordKind::FullGroupState => self.areas.full_group_state,
             RecordKind::GroupStateCertificate => self.areas.issued_certificate,
@@ -823,8 +897,8 @@ impl<'m> Core<'m> {
                 read.map_err(|refusal| record_failure(refusal, here!()))?;
                 let internal = || Failure::new(Status::Internal, SECTION_RECORDS, here!());
                 // The area of each kind holds the longest record of its kind in the suites configured.
-                self.areas.keep_group_record(kind, length).ok_or_else(internal)?;
-                let held = self.group_records.of(kind).ok_or_else(internal)?;
+                self.areas.keep_group_record(kind, index, length).ok_or_else(internal)?;
+                let held = self.group_records.of(kind, index).ok_or_else(internal)?;
                 *held = Some(length);
                 Ok(())
             }
@@ -842,7 +916,7 @@ impl<'m> Core<'m> {
                 }
                 let held = self
                     .group_records
-                    .of(kind)
+                    .of(kind, index)
                     .ok_or_else(|| Failure::new(Status::Internal, SECTION_RECORDS, here!()))?;
                 *held = Some(length);
                 Ok(())
@@ -873,6 +947,7 @@ impl<'m> Core<'m> {
     /// the records of the other are left as they are until the core writes them again.
     fn take_group_set(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
+        self.choose_generation();
         let lengths = self.group_records;
         let public_length = key.suite.lengths().device_key;
         self.hosted = None;
@@ -920,6 +995,41 @@ impl<'m> Core<'m> {
         group::take_group(&records, &self.config, key.suite, public)
     }
 
+    /// Chooses of the two generations of the records of a group state and its lines given back the
+    /// newer whole one and moves it into the areas of the generation held (see [`group`]); a set
+    /// that is not whole is checked, and refused, only when no other one is.
+    fn choose_generation(&mut self) {
+        let lengths = self.group_records;
+        let main = (lengths.group_state, lengths.own_line, lengths.host_line);
+        let next = (lengths.next_group_state, lengths.next_own_line, lengths.next_host_line);
+        let areas = &self.areas;
+        let main_generation = whole_generation(
+            &self.config,
+            main,
+            (&*areas.group_state, &*areas.own_line, &*areas.host_line),
+        );
+        let next_generation = whole_generation(
+            &self.config,
+            next,
+            (&*areas.next_group_state, &*areas.next_own_line, &*areas.next_host_line),
+        );
+        let main_given = main.0.is_some() || main.1.is_some() || main.2.is_some();
+        let next_given = next.0.is_some() || next.1.is_some() || next.2.is_some();
+        let take_next = match (main_generation, next_generation) {
+            (Some(main), Some(next)) => next > main,
+            (None, Some(_)) => true,
+            (Some(_), None) => false,
+            (None, None) => !main_given && next_given,
+        };
+        if take_next {
+            self.areas.swap_generations();
+            self.group_records.swap_generations();
+            self.held_index = NEXT_INDEX;
+        } else {
+            self.held_index = ONLY_INDEX;
+        }
+    }
+
     /// Whether the records of a group member name a later group state than the full group state
     /// given back.
     fn member_set_is_later(&self) -> Result<bool, Failure> {
@@ -931,7 +1041,7 @@ impl<'m> Core<'m> {
         let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
         let full = self.areas.full_group_state.get(..full_length).ok_or_else(|| internal(here!()))?;
         // Both were read alone when they were given back.
-        let (_, _, member) = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
+        let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
         let (_, hosted, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
         Ok(member.group_state_number > hosted.group_state.group_state_number)
     }
@@ -1442,6 +1552,7 @@ impl<'m> Core<'m> {
         self.boot_count = 0;
         self.boot_record_loaded = false;
         self.group_records = GroupRecordLengths::default();
+        self.held_index = ONLY_INDEX;
         self.group = None;
         self.hosted = None;
         self.session = None;

@@ -392,7 +392,9 @@ fn every_failure_is_a_log_record_and_the_last_error() {
     assert_eq!(core.generate_device_key(u32::from(u16::MAX)), Err(Status::UnsupportedCipherSuite));
     let last = *core.last_error().unwrap();
     assert_eq!((last.status, last.section, last.time), (Status::UnsupportedCipherSuite, c"format 4.11", NOW));
-    assert!(last.source_location.to_str().unwrap().starts_with("crates/cpb/src/device/"));
+    // The place is the path the compiler gives, with the separator of the system that builds it.
+    let place = last.source_location.to_str().unwrap().replace('\\', "/");
+    assert!(place.starts_with("crates/cpb/src/device/"), "{place}");
     // Three failures, two places: the oldest is dropped and the next record says so.
     let second = core.poll_log().unwrap().unwrap();
     assert_eq!((second.status, second.dropped_before), (Status::WrongState, 1));

@@ -21,6 +21,7 @@ request.
 | `tools/run_conformance.sh`, `tools/write_results.py` | a run against one commit of the implementation, and its results file | shell, Python |
 | `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json` | Python |
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
+| `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner's key store, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
 | `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
 | `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
@@ -153,6 +154,25 @@ The simulator reads every output the library gives and checks the rules of the i
 such as the order of the parts of a message (Section 2.6); a library that breaks one fails the test
 that met it.
 
+## Captured Devices
+
+The goals leave outside the bus a device whose keys the attacker holds: what it sends under its own
+keys is its own. What the other devices do with it is not: a core must still discard what the text
+says it discards, whoever sealed it. `tools/cpb_device/` is such a device, written from the format
+alone with `tools/cpb_format` and `tools/cpb_crypto`, apart from the implementation under test. It
+joins a group as any device does: it bootstraps with a code, takes its group state, announces its
+sessions and exchanges packets; it can also be the host. A test then has it seal, under the keys
+it holds, what an honest device does not send: a packet of a kind its key does not carry, a group
+state certificate under a number it already used, a group state update packet that is malformed, a
+packet under the keys of a session it has ended. It also holds owner keys for a tool that keeps
+them outside the library ([interface](../docs/spec/api.md), Section 5.4), and the device key of a
+core that keeps its key outside, so that a test signs what the owner or that device never signed.
+
+`tools/captured_device.py` serves these devices to the simulator, one JSON line for each request
+and each answer; the simulator delivers what they send and gives them what is sent to them, as for
+any other participant. It runs in the Python of `CPB_PYTHON`, which has the libraries of
+`tools/requirements.txt`, each pinned by hash.
+
 ## Tests of the Bus
 
 A test in `tests/conformance/` names its requirement rows and section, says what the text expects
@@ -165,7 +185,7 @@ those that any library passes run on the stub:
 
 ```sh
 sh tools/build_stub.sh /tmp/cpb-stub
-cd tests && CPB_LIBRARY_DIR=/tmp/cpb-stub cargo test --workspace
+cd tests && CPB_PYTHON=/tmp/cpb-crypto/bin/python CPB_LIBRARY_DIR=/tmp/cpb-stub cargo test --workspace
 ```
 
 ## Models of the Bus

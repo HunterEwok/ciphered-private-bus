@@ -455,7 +455,7 @@ impl Tool {
     /// # Errors
     ///
     /// The tool has no power.
-    pub fn wipe(&mut self) -> Result<(Call, usize), String> {
+    pub(crate) fn wipe(&mut self) -> Result<(Call, usize), String> {
         let tool = self.tool()?;
         // SAFETY: the tool is live.
         let status = unsafe { cpb_sys::cpb_tool_wipe(tool) };

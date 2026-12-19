@@ -891,7 +891,7 @@ impl Device {
     /// # Errors
     ///
     /// The device has no power.
-    pub fn wipe(&mut self) -> Result<(Call, usize), String> {
+    pub(crate) fn wipe(&mut self) -> Result<(Call, usize), String> {
         let core = self.core()?;
         // SAFETY: the core is live.
         let status = unsafe { cpb_sys::cpb_core_wipe(core) };

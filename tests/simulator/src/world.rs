@@ -872,6 +872,29 @@ impl World {
             .collect()
     }
 
+    /// `cpb_core_wipe` on a device (api.md 3.4): the call and the number of bytes of its memory
+    /// still not zero. The call enters the history, so the oracle forgets what the device was.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power.
+    pub fn wipe_device(&mut self, position: usize) -> Result<(Call, usize), String> {
+        let (call, nonzero) = self.device(position)?.wipe()?;
+        let call = self.called(Participant::Device(position), call);
+        Ok((call, nonzero))
+    }
+
+    /// `cpb_tool_wipe` on a tool, entered in the history as `wipe_device` enters a device's.
+    ///
+    /// # Errors
+    ///
+    /// The tool does not exist or has no power.
+    pub fn wipe_tool(&mut self, position: usize) -> Result<(Call, usize), String> {
+        let (call, nonzero) = self.tools.get_mut(position).ok_or("no such tool")?.wipe()?;
+        let call = self.called(Participant::Tool(position), call);
+        Ok((call, nonzero))
+    }
+
     /// Takes the power away from a device at this point: its core is gone, and each store request
     /// it has not confirmed is lost or written whole, chosen at random (api.md 5.2).
     ///

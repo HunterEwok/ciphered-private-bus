@@ -245,7 +245,7 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
         let last_status = last.status;
         let state = holder.state().is_ok();
         let logs = holder.poll_logs().is_ok();
-        let (wiped, _) = holder.wipe()?;
+        let (wiped, _) = world.wipe_device(device)?;
         let claim = Claim {
             test: TEST,
             requirements: &[],
@@ -476,7 +476,7 @@ fn a_refused_record_leaves_the_tool_able_only_to_report_and_be_wiped() -> Result
         world.tools.get_mut(tool).ok_or("the tool was not added")?.store.restore(&copy);
         let loaded = world.start_tool(tool)?;
         let begun = world.draft_begin(tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-        let (wiped, _) = world.tools.get_mut(tool).ok_or("no such tool")?.wipe()?;
+        let (wiped, _) = world.wipe_tool(tool)?;
         let claim = Claim {
             test: TEST,
             requirements: &[],

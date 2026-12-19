@@ -189,8 +189,8 @@ fn wiped_core_answers_wrong_state() -> Result<(), Failure> {
     let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let core = world.devices.get_mut(device).ok_or("the device was not added")?;
     let made = core.power_on()?;
-    let (wiped, _) = core.wipe()?;
-    let (again, _) = core.wipe()?;
+    let (wiped, _) = world.wipe_device(device)?;
+    let (again, _) = world.wipe_device(device)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
@@ -213,9 +213,8 @@ fn a_stopped_device_is_wiped() -> Result<(), Failure> {
     let mut world = World::new(SEED);
     let subject = reach(&mut world, TEST, DeviceState::Stopped, life_cycle_suite())?;
     let role = cpb_conformance::group::state_of(&mut world, subject.device)?.role;
-    let core = world.devices.get_mut(subject.device).ok_or("no such device")?;
-    let (wiped, _) = core.wipe()?;
-    let (again, _) = core.wipe()?;
+    let (wiped, _) = world.wipe_device(subject.device)?;
+    let (again, _) = world.wipe_device(subject.device)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],

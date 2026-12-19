@@ -17,7 +17,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   and the wipe; and, for a group member, the group it keeps in its records, the announcement
   of its session and the sessions of other devices, the pipes between devices with their packet
   keys, group state certificate and line packets, and transfers of data packets with flow
-  control and receive limits. `crates/cpb-ffi` exports the functions of `include/cpb.h` for
+  control and receive limits; for a host, the whole group state, group state certificates with
+  suspensions and key revocations, the host lines, update packets and requests for the group
+  state it answers, and the removal notice to a device its group state no longer names; and,
+  for every device, a later group state taken from an update packet or a host line, which ends
+  the transfers open under the earlier one, and the evidence of a copied device key, kept in
+  its records, passed on to the host and its members, and refusing that device for good, the
+  device itself stopping on evidence of its own key. `crates/cpb-ffi` exports the functions of `include/cpb.h` for
   these; a function not yet written returns `CPB_STATUS_NOT_BUILT`. CI
   builds both crates for a microcontroller without an operating system, links the library into
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README

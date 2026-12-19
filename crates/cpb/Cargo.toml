@@ -19,7 +19,21 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["suite-0x0001"]
+# Each cipher suite of the format (format 4) is built only with its feature.
+suite-0x0001 = ["dep:p256", "dep:ecdsa", "dep:chacha20poly1305"]
+
 [dependencies]
+# Every version is pinned; one crate and one version for each primitive.
+sha2 = { version = "=0.11.3", default-features = false }
+hmac = { version = "=0.13.0", default-features = false }
+hkdf = { version = "=0.13.0", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
+zeroize = { version = "=1.9.2", default-features = false }
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"], optional = true }
+ecdsa = { version = "=0.17.1", default-features = false, features = ["algorithm"], optional = true }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, optional = true }
 
 [dev-dependencies]
 # Reads the message vectors of the unit tests; never part of the library.

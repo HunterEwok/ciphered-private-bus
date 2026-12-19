@@ -11,6 +11,8 @@
 //! comes from.
 //!
 //! - [`codec`] reads and writes the bytes of every message and packet of the message format.
+//! - [`crypto`] holds the cryptography of each cipher suite behind one interface, and the
+//!   generator of every key and random value.
 //! - [`status`] holds the status codes of the interface and their classes.
 //! - [`limits`] counts toward the limits of the format and says what follows when one is reached.
 
@@ -21,5 +23,6 @@
 // may stop at the first unexpected value through the test exceptions of `clippy.toml`.
 
 pub mod codec;
+pub mod crypto;
 pub mod limits;
 pub mod status;

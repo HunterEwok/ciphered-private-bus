@@ -8,6 +8,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Reference implementation of the core in development: `crates/cpb` reads and writes every
+  message and packet of the format, counts toward its limits, and provides the six cipher suites
+  (0x0001 to 0x0004 by default, 0x0005 and 0x0006 by Cargo feature) with the key derivation of the
+  format, checked against the vectors of the format and of the sources of each algorithm;
+  `crates/cpb-ffi` exports the first functions of `include/cpb.h`. The crate README states the
+  known timing limitation of the table-based Kuznyechik, SM4 and GOST R 34.11-2012.
 - Skeletons of two second, independent models in `models/`, in development and proving nothing
   yet: `models/bus-ivy/`, the rules of the bus in Ivy, and `models/keys-proverif/`, the keys and
   messages of the bus in ProVerif, each to be written from the specification. The table of models gains a status

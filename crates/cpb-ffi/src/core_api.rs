@@ -686,6 +686,23 @@ pub(crate) unsafe fn with_core(
     }
 }
 
+/// The answer of a function of a part this build leaves out: `CPB_STATUS_NOT_BUILT` whatever the
+/// arguments, as the functions this version of the library does not carry give it; a live core also
+/// keeps `failure` for `cpb_core_last_error`.
+///
+/// # Safety
+///
+/// As [`with_core`].
+#[allow(unsafe_code, reason = "uses the core behind a handle for one call")]
+pub(crate) unsafe fn left_out(handle: *mut CoreHandle, failure: Failure) -> u32 {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    match unsafe { live_object(handle) } {
+        // SAFETY: a live object holds a core, and no other reference to it exists during the call.
+        Ok(object) => unsafe { (*object).core.refuse(failure) }.value(),
+        Err(_) => Status::NotBuilt.value(),
+    }
+}
+
 /// Runs `work` on the core behind a handle the header passes as `const`.
 ///
 /// # Safety
@@ -795,13 +812,11 @@ pub unsafe extern "C" fn cpb_core_load_record(
 pub unsafe extern "C" fn cpb_core_generate_device_key(core: *mut CoreHandle, cipher_suite: u32) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
-        with_core(core, |core| {
-            if cfg!(feature = "key-in-library") {
-                core.generate_device_key(cipher_suite)
-            } else {
-                Err(core.refuse(Failure::new(Status::NotBuilt, cpb::device::failure::SECTION_START, here!())))
-            }
-        })
+        if cfg!(feature = "key-in-library") {
+            with_core(core, |core| core.generate_device_key(cipher_suite))
+        } else {
+            left_out(core, Failure::new(Status::NotBuilt, cpb::device::failure::SECTION_START, here!()))
+        }
     }
 }
 

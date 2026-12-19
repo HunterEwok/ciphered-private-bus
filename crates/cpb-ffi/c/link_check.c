@@ -392,18 +392,36 @@ int main(void)
     cpb_suite_lengths lengths;
     const char *text = NULL;
     uint32_t written = 0;
+    uint32_t named = 0;
 
     expect(cpb_api_version() == CPB_API_VERSION, "cpb_api_version is the version of the header");
-    /* A part is named once its functions are written: until then they answer NOT_BUILT. */
+    /*
+     * A part is named only once every function of it is written; while it is being written some of
+     * them answer NOT_BUILT and the part is not named yet. A part left out of the build is never
+     * named, and all its functions answer NOT_BUILT.
+     */
     written = CPB_BUILD_FEATURE_KEY_IN_LIBRARY;
-    if (cpb_core_certify_group_state(NULL, 0) != CPB_STATUS_NOT_BUILT) {
+    if (cpb_core_suspend_member(NULL, 0, NULL) != CPB_STATUS_NOT_BUILT &&
+        cpb_core_cancel_suspension(NULL, 0, NULL) != CPB_STATUS_NOT_BUILT &&
+        cpb_core_certify_group_state(NULL, 0) != CPB_STATUS_NOT_BUILT) {
         written |= CPB_BUILD_FEATURE_HOST;
     }
     if (cpb_tool_wipe(NULL) != CPB_STATUS_NOT_BUILT) {
         written |= CPB_BUILD_FEATURE_TOOL;
     }
-    expect(cpb_build_features() == ((uint32_t)(EXPECTED_BUILD_FEATURES) & written),
-           "cpb_build_features names exactly the parts of this build that are written");
+    named = cpb_build_features();
+    expect((named & ~(uint32_t)(EXPECTED_BUILD_FEATURES)) == 0u,
+           "cpb_build_features names no part this build leaves out");
+    expect((named & ~written) == 0u, "cpb_build_features names a part only once all its functions are written");
+    expect((named & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) ==
+               ((uint32_t)(EXPECTED_BUILD_FEATURES) & CPB_BUILD_FEATURE_KEY_IN_LIBRARY),
+           "cpb_build_features names keys in the library exactly when the build has them");
+    if (((uint32_t)(EXPECTED_BUILD_FEATURES) & CPB_BUILD_FEATURE_HOST) == 0u) {
+        expect(cpb_core_suspend_member(NULL, 0, NULL) == CPB_STATUS_NOT_BUILT &&
+                   cpb_core_cancel_suspension(NULL, 0, NULL) == CPB_STATUS_NOT_BUILT &&
+                   cpb_core_certify_group_state(NULL, 0) == CPB_STATUS_NOT_BUILT,
+               "every host function of a build without the host answers CPB_STATUS_NOT_BUILT");
+    }
 
     memset(&lengths, 0, sizeof lengths);
     lengths.struct_size = (uint32_t)sizeof lengths;

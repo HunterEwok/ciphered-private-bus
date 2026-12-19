@@ -449,6 +449,22 @@ fn the_host_functions_answer_a_core_that_is_no_host() {
 }
 
 #[test]
+fn a_function_of_a_part_left_out_answers_not_built_whatever_its_arguments() {
+    let (not_host, no_key) = (
+        if cfg!(feature = "host") { Status::InvalidArgument.value() } else { Status::NotBuilt.value() },
+        if cfg!(feature = "key-in-library") { Status::InvalidArgument.value() } else { Status::NotBuilt.value() },
+    );
+    // SAFETY: a null core, which the functions read only when their part is built.
+    assert_eq!(unsafe { cpb_core_certify_group_state(null_mut(), START_TIME) }, not_host);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_suspend_member(null_mut(), START_TIME, null()) }, not_host);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_cancel_suspension(null_mut(), START_TIME, null()) }, not_host);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_generate_device_key(null_mut(), u32::from(first_suite().value())) }, no_key);
+}
+
+#[test]
 fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
     let suites = suite_values();
     let (memory, handle) = make_core(&config(&suites, KeyLocation::External));

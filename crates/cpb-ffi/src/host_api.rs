@@ -10,7 +10,7 @@ use cpb::device::Core;
 use cpb::device::failure::Failure;
 use cpb::status::Status;
 
-use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, with_core};
+use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, left_out, with_core};
 use crate::transfer_api::{bytes_of, reference_of};
 
 /// The place in this file, as `cpb` names its own.
@@ -42,10 +42,10 @@ unsafe fn on_member(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        if !cfg!(feature = "host") {
+            return left_out(core, Failure::new(Status::NotBuilt, SECTION_HOST, here!()));
+        }
         with_core(core, |core| {
-            if !cfg!(feature = "host") {
-                return Err(core.refuse(Failure::new(Status::NotBuilt, SECTION_HOST, here!())));
-            }
             let reference =
                 reference_of(member).ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
             let device = bytes_of(&reference).ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
@@ -98,12 +98,10 @@ pub unsafe extern "C" fn cpb_core_cancel_suspension(
 pub unsafe extern "C" fn cpb_core_certify_group_state(core: *mut CoreHandle, now: u64) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
-        with_core(core, |core| {
-            if cfg!(feature = "host") {
-                core.certify_group_state(now)
-            } else {
-                Err(core.refuse(Failure::new(Status::NotBuilt, SECTION_HOST, here!())))
-            }
-        })
+        if cfg!(feature = "host") {
+            with_core(core, |core| core.certify_group_state(now))
+        } else {
+            left_out(core, Failure::new(Status::NotBuilt, SECTION_HOST, here!()))
+        }
     }
 }

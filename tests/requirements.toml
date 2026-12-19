@@ -1462,8 +1462,7 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 id = "T-085"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`failed_packet_limit`"
-tests = []
-outside = "the limit of failed packets of a key (format 4.2, 9.10) is 2^46 blocks or more, or 2^21 packets in suite 0x0005; no run of the tests reaches it through the interface"
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005"]
 
 [[transition]]
 id = "T-086"

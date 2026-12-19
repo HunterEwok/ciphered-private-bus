@@ -5,9 +5,11 @@
 # Runs the conformance suite against the library of one commit of the implementation and writes
 # the results file: builds the library without showing its sources (tools/build_core_library.sh),
 # checks that it exports every function of include/cpb.h, runs every test, those that wait for an
-# implementation included, and writes RESULTS_FILE (tools/write_results.py).
+# implementation included, and writes RESULTS_FILE (tools/write_results.py). The long tests, whose
+# names begin with long_, run only with CPB_CONFORMANCE_LONG=1.
 #
 #   sh tools/run_conformance.sh COMMIT RESULTS_FILE
+#   CPB_CONFORMANCE_LONG=1 sh tools/run_conformance.sh COMMIT RESULTS_FILE
 
 set -eu
 
@@ -41,9 +43,17 @@ if [ -s "$work/missing.txt" ]; then
     exit 1
 fi
 
+# Without CPB_CONFORMANCE_LONG=1 the long tests are left out.
+long_tests_prefix=long_
+if [ "${CPB_CONFORMANCE_LONG:-0}" = 1 ]; then
+    set -- --include-ignored
+else
+    set -- --include-ignored --skip "$long_tests_prefix"
+fi
 status=0
 (cd "$root/tests" && CPB_LIBRARY_DIR=$library CPB_RESULTS_LOG=$work/results.jsonl \
-    cargo test --workspace --no-fail-fast -- --include-ignored) >"$work/test-output.txt" 2>&1 || status=$?
+    cargo test --workspace --no-fail-fast -- "$@") \
+    >"$work/test-output.txt" 2>&1 || status=$?
 python3 "$root/tools/write_results.py" --commit "$commit" --output "$results_file" \
     --build-info "$library/build-info.txt" --results-log "$work/results.jsonl" --test-output "$work/test-output.txt"
 exit "$status"

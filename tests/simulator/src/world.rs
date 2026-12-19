@@ -21,6 +21,17 @@ pub const WHOLE: usize = usize::MAX;
 /// A failed write is confirmed with this code of the platform unless a test chooses another.
 pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
 
+/// What a device did with a message given quietly (`World::inject_quietly`).
+#[derive(Clone, Debug)]
+pub struct QuietDelivery {
+    /// The call of `receive`.
+    pub call: Call,
+    /// The checks its log records named, in order.
+    pub checks: Vec<cpb_sys::cpb_check>,
+    /// Whether it did anything else: a message, an event, a write or a signature request.
+    pub more: bool,
+}
+
 /// What happened, in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Happening {
@@ -730,6 +741,43 @@ impl World {
         let envelope = self.network.in_flight().last().cloned().ok_or("the message did not go in flight")?;
         self.network.take(envelope.id);
         self.deliver_to(&envelope, recipient)
+    }
+
+    /// Gives a device a message from `from_address` as `inject` does, without keeping the message
+    /// or the log records it gave in the history: for runs of millions of messages. The checks
+    /// those log records name are given back; everything else the device does (messages, events,
+    /// writes) is kept and answered as usual.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or broke a rule of the interface.
+    pub fn inject_quietly(
+        &mut self,
+        position: usize,
+        from_address: &[u8],
+        bytes: &[u8],
+    ) -> Result<QuietDelivery, String> {
+        let now = self.now;
+        let call = self.device(position)?.receive(now, from_address, bytes, WHOLE)?;
+        let mut delivery = QuietDelivery { call, checks: Vec::new(), more: false };
+        loop {
+            let mut outputs = self.device(position)?.poll()?;
+            if let Some(slot) = self.deadlines.get_mut(position) {
+                *slot = outputs.deadline;
+            }
+            delivery.checks.extend(outputs.logs.drain(..).map(|record| record.check));
+            delivery.more |= !outputs.transmits.is_empty()
+                || !outputs.events.is_empty()
+                || !outputs.stores.is_empty()
+                || !outputs.signature_requests.is_empty();
+            let stores = self.take_device_outputs(position, outputs);
+            if stores.is_empty() || self.store_policy.hold {
+                return Ok(delivery);
+            }
+            for store in stores {
+                self.answer_store(Participant::Device(position), &store)?;
+            }
+        }
     }
 
     /// Moves the time to the earliest deadline of a device and tells that device; false if no

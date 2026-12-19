@@ -4,9 +4,10 @@
 //! Packets that fail to open (format 9.10, 13.3): each is discarded and counted against its key,
 //! and below the limit the key stays; in suite 0x0005 a packet heavier than the longest one is
 //! discarded before any key is looked up. A group state update packet whose tag is broken leaves
-//! the receiver as if it never came, though the owner key updates in it are valid. The limits
-//! themselves (2^46 and 2^63 blocks, 2^21 packets) are out of reach through the interface. Each
-//! failed packet is a real packet of the pipe with its header kept and its sealed bytes replaced.
+//! the receiver as if it never came, though the owner key updates in it are valid. The limit of
+//! suite 0x0005, 2^21 packets, is reached by a long run; those of the other suites (2^46 and 2^63
+//! blocks) are out of reach through the interface. Each failed packet is a real packet of the pipe
+//! with its header kept and its sealed bytes replaced.
 
 #![deny(
     clippy::unwrap_used,
@@ -351,5 +352,132 @@ fn an_update_packet_with_a_broken_tag_leaves_the_epoch() -> Result<(), Failure> 
                 && reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED),
         )?;
     }
+    Ok(())
+}
+
+/// The limit of failed packets under one key in suite 0x0005, counted one per packet whatever its
+/// length (format 9.10).
+const FAILED_PACKET_LIMIT_KUZNYECHIK_MGM: u64 = 1 << 21;
+
+/// Gives the host one failed packet quietly; a description of what it did when it did other than
+/// discard it with `expected` and nothing more.
+fn quietly_discarded(
+    world: &mut World,
+    host: usize,
+    from: &[u8],
+    bytes: &[u8],
+    expected: cpb_check,
+) -> Result<Option<String>, Failure> {
+    let delivery = world.inject_quietly(host, from, bytes)?;
+    let held = delivery.call.status == cpb_status::CPB_STATUS_DISCARDED
+        && !delivery.more
+        && delivery.checks.contains(&expected);
+    Ok((!held).then(|| {
+        format!(
+            "{:?}; checks logged {:?}; did more than discard it: {}",
+            delivery.call.status, delivery.checks, delivery.more
+        )
+    }))
+}
+
+/// In suite 0x0005 the host is given 2^21 - 1 short packets that fail to open under the key of a
+/// group member's pipe and three heavier than the longest packet, which do not count: it keeps the
+/// key, and the member's next transfer is taken. The failed packet that makes 2^21 drops the key:
+/// the host reports `CPB_EVENT_KEY_DROPPED` and takes no transfer under it, until the member begins a
+/// new session. A long run: `tools/run_conformance.sh` runs it only when asked.
+///
+/// Requirement: T-085
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005";
+    const SECTION: &str = "format 9.10, C.3";
+    if !supported_suites().contains(&KUZNYECHIK_MGM_SUITE) {
+        return Err(Failure::from(format!(
+            "{TEST}: the library does not support suite 0x0005, the one suite whose limit of failed packets a run \
+             reaches, so nothing was checked"
+        )));
+    }
+    let mut world = World::new(SEED);
+    let (host, member, real) = pipe_to_the_host(&mut world, TEST, KUZNYECHIK_MGM_SUITE)?;
+    let mut first_failure = None;
+    for offset in 0..FAILED_PACKET_LIMIT_KUZNYECHIK_MGM - 1 {
+        let bytes = failed_packet(&real.bytes, FAILED_SEQUENCE_START + offset, SHORTEST_PLAINTEXT)
+            .ok_or("the real packet is shorter than its header")?;
+        if let Some(observed) =
+            quietly_discarded(&mut world, host.device, &real.from_address, &bytes, cpb_check::CPB_CHECK_PACKET_KEY)?
+        {
+            first_failure = Some(format!("failed packet {}: {observed}", offset + 1));
+            break;
+        }
+    }
+    for offset in 1..=HEAVIER_PACKETS {
+        let heavier = failed_packet(
+            &real.bytes,
+            FAILED_SEQUENCE_START + FAILED_PACKET_LIMIT_KUZNYECHIK_MGM + offset,
+            plaintext_of_weight(LONGEST_PACKET_WEIGHT + 1),
+        )
+        .ok_or("the real packet is shorter than its header")?;
+        if let Some(observed) =
+            quietly_discarded(&mut world, host.device, &real.from_address, &heavier, cpb_check::CPB_CHECK_MALFORMED)?
+        {
+            first_failure.get_or_insert(format!("packet {offset} of weight P + 1: {observed}"));
+        }
+    }
+    let kept = transfer_taken(&mut world, TEST, &member, &host)?;
+    check(
+        &world,
+        required(
+            TEST,
+            &["T-085"],
+            SECTION,
+            "the host discards 2^21 - 1 short failed packets under the key of a group member's pipe naming \
+             CPB_CHECK_PACKET_KEY, and three of weight P + 1 naming CPB_CHECK_MALFORMED, doing nothing more; it keeps \
+             the key: the member's next transfer is taken",
+        ),
+        &format!(
+            "{}; next transfer taken: {kept}",
+            first_failure.as_deref().unwrap_or("every packet discarded as expected")
+        ),
+        first_failure.is_none() && kept,
+    )?;
+    let last =
+        failed_packet(&real.bytes, FAILED_SEQUENCE_START + FAILED_PACKET_LIMIT_KUZNYECHIK_MGM - 1, SHORTEST_PLAINTEXT)
+            .ok_or("the real packet is shorter than its header")?;
+    let mark = world.mark();
+    let call = world.inject(Participant::Device(host.device), &real.from_address, last)?;
+    let dropped = reported_kind(&world, host.device, mark, cpb_event_kind::CPB_EVENT_KEY_DROPPED);
+    let refused = !transfer_taken(&mut world, TEST, &member, &host)?;
+    check(
+        &world,
+        required(
+            TEST,
+            &["T-085"],
+            SECTION,
+            "the failed packet that makes 2^21 drops the key: CPB_STATUS_DISCARDED, CPB_EVENT_KEY_DROPPED, and the \
+             member's next transfer under that key is not taken",
+        ),
+        &format!(
+            "{:?}; events: {}; next transfer refused: {refused}",
+            call.status,
+            event_kinds(&world, Participant::Device(host.device), mark)
+        ),
+        call.status == cpb_status::CPB_STATUS_DISCARDED && dropped && refused,
+    )?;
+    let call = world.start_session(member.device)?;
+    step_ok(&world, TEST, "api.md 4.3", call)?;
+    settle_network(&mut world, TEST)?;
+    let taken = transfer_taken(&mut world, TEST, &member, &host)?;
+    check(
+        &world,
+        required(
+            TEST,
+            &["T-085"],
+            SECTION,
+            "once the member begins a new session, its transfer to the host is taken again",
+        ),
+        &format!("transfer taken: {taken}"),
+        taken,
+    )?;
     Ok(())
 }

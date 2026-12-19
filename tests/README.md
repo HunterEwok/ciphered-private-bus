@@ -180,6 +180,10 @@ the section, what the text expects, what the library did, and the seed; the test
 without a result; the deviations from a SHOULD; and the requirements on the implementation that no
 test can check through the interface.
 
+The long tests, whose names begin with `long_`, such as the one that brings a key of suite 0x0005
+to its limit of 2^21 failed packets, are left out of that run and are run with
+`CPB_CONFORMANCE_LONG=1` before the command.
+
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows
 nothing of the build's output, since the warnings and errors of a compiler quote the sources; a

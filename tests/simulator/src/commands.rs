@@ -718,6 +718,38 @@ impl World {
         })
     }
 
+    /// `cpb_tool_confirm_key_erasure`: the application's answer to a key erasure request, `result`
+    /// being `CPB_STATUS_OK` or `CPB_STATUS_KEY_NOT_ERASED` with the key store's `underlying_code`.
+    ///
+    /// # Errors
+    ///
+    /// As `tool_command`.
+    pub fn confirm_key_erasure(
+        &mut self,
+        position: usize,
+        request_id: u32,
+        result: cpb_status,
+        underlying_code: i32,
+    ) -> Result<Call, String> {
+        self.tool_command(position, "cpb_tool_confirm_key_erasure", |tool| {
+            // SAFETY: the tool is live.
+            unsafe { cpb_sys::cpb_tool_confirm_key_erasure(tool, request_id, result, underlying_code) }
+        })
+    }
+
+    /// `cpb_tool_set_external_next_owner_key`: the public key of the owner key after the one the
+    /// next owner key update reveals, for owner keys held outside the library.
+    ///
+    /// # Errors
+    ///
+    /// As `tool_command`.
+    pub fn set_external_next_owner_key(&mut self, position: usize, public_key: &[u8]) -> Result<Call, String> {
+        self.tool_command(position, "cpb_tool_set_external_next_owner_key", |tool| {
+            // SAFETY: the tool is live; the key is valid for the call and the tool keeps no pointer.
+            unsafe { cpb_sys::cpb_tool_set_external_next_owner_key(tool, public_key.as_ptr(), public_key.len()) }
+        })
+    }
+
     /// `cpb_tool_close_group`.
     ///
     /// # Errors

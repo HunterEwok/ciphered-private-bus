@@ -15,7 +15,7 @@ use crate::interface::{Destination, Event, LogRecord, SignatureRequest};
 use crate::network::{Envelope, Network, Participant};
 use crate::random::Random;
 use crate::storage::{AfterPowerLoss, Pending};
-use crate::tool::{Tool, ToolEvent};
+use crate::tool::{KeyErasure, Tool, ToolEvent};
 
 /// The part size of messages and records the simulator gives whole.
 pub const WHOLE: usize = usize::MAX;
@@ -72,6 +72,9 @@ pub enum Happening {
         /// Whether the write succeeded.
         written: bool,
     },
+    /// A request of a tool to delete an owner key of an ended epoch from its outside store; the
+    /// test answers it.
+    KeyErasure(KeyErasure),
     /// A signature request the signer answered or held.
     SignatureRequest {
         /// The request.
@@ -472,6 +475,9 @@ impl World {
                     for request in outputs.signature_requests {
                         self.ask_signer(participant, request)?;
                     }
+                    for erasure in outputs.key_erasures {
+                        self.log(participant, Happening::KeyErasure(erasure));
+                    }
                     outputs.stores
                 }
                 Participant::Attacker | Participant::Captured(_) => return Ok(()),
@@ -645,10 +651,26 @@ impl World {
     ///
     /// The device does not exist or has no power, or its outputs broke a rule of the interface.
     pub fn answer_held_stores(&mut self, position: usize) -> Result<(), String> {
-        let participant = Participant::Device(position);
-        let unconfirmed: Vec<StoreRequest> = self
-            .device(position)?
-            .store
+        self.answer_held(Participant::Device(position))
+    }
+
+    /// Answers every store request a tool holds unconfirmed, as `answer_held_stores` does for a
+    /// device.
+    ///
+    /// # Errors
+    ///
+    /// The tool does not exist or has no power, or its outputs broke a rule of the interface.
+    pub fn answer_held_tool_stores(&mut self, position: usize) -> Result<(), String> {
+        self.answer_held(Participant::Tool(position))
+    }
+
+    fn answer_held(&mut self, participant: Participant) -> Result<(), String> {
+        let store = match participant {
+            Participant::Device(position) => &self.device(position)?.store,
+            Participant::Tool(position) => &self.tool(position)?.store,
+            Participant::Attacker | Participant::Captured(_) => return Ok(()),
+        };
+        let unconfirmed: Vec<StoreRequest> = store
             .pending()
             .iter()
             .map(|pending| StoreRequest {
@@ -1027,6 +1049,20 @@ impl World {
                 _ => None,
             }
         })
+    }
+
+    /// The key erasure requests a tool gave since `mark`, in order.
+    #[must_use]
+    pub fn key_erasures_since(&self, participant: Participant, mark: usize) -> Vec<&KeyErasure> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::KeyErasure(erasure) => Some(erasure),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The events of a tool since `mark`, in order.

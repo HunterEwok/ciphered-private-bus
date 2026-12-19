@@ -404,7 +404,8 @@ fn bootstrapped_answered_empty(
             &["T-046"],
             "format C.3, 11.3, 11.4",
             "a bootstrapped device answers an owner request it opens with one HostResponse with an empty list, \
-             since it is not the host (the tool reports CPB_TOOL_EVENT_REQUEST_ANSWERED and no admission request), \
+             since it is not the host (the tool takes it with cpb_tool_receive and reports \
+             CPB_TOOL_EVENT_REQUEST_ANSWERED and no admission request), \
              takes no group state from it and stays bootstrapped",
         ),
         &format!(

@@ -47,6 +47,21 @@ pub const SUITES: [cpb_sys::cpb_cipher_suite; 6] = [
     cpb_sys::cpb_cipher_suite::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3,
 ];
 
+/// The version of the interface the library was built with (`cpb_api_version`).
+#[must_use]
+pub fn library_version() -> u32 {
+    // SAFETY: the function takes nothing and keeps nothing.
+    unsafe { cpb_sys::cpb_api_version() }
+}
+
+/// The parts of the interface the build of the library has, as `cpb_build_feature` bits
+/// (`cpb_build_features`).
+#[must_use]
+pub fn build_features() -> u32 {
+    // SAFETY: the function takes nothing and keeps nothing.
+    unsafe { cpb_sys::cpb_build_features() }
+}
+
 /// Whether the library supports a cipher suite, as `cpb_get_suite_lengths` says, with the status
 /// it returned.
 #[must_use]

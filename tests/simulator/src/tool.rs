@@ -44,6 +44,17 @@ pub struct ToolEvent {
     pub admission_code_number: Vec<u8>,
 }
 
+/// A request of the tool to delete an owner key of an ended epoch from its outside store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyErasure {
+    /// The number to answer with.
+    pub request_id: u32,
+    /// The epoch the key was the owner key of.
+    pub epoch: u16,
+    /// Its public key.
+    pub public_key: Vec<u8>,
+}
+
 /// Everything the tool gave in one round of polls.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ToolOutputs {
@@ -55,8 +66,8 @@ pub struct ToolOutputs {
     pub events: Vec<ToolEvent>,
     /// Signatures asked of an owner key held outside the library.
     pub signature_requests: Vec<SignatureRequest>,
-    /// Owner keys of ended epochs to erase from an outside store: request number and epoch.
-    pub key_erasures: Vec<(u32, u16)>,
+    /// Owner keys of ended epochs to erase from an outside store.
+    pub key_erasures: Vec<KeyErasure>,
     /// Log records.
     pub logs: Vec<LogRecord>,
 }
@@ -297,7 +308,15 @@ impl Tool {
             while let Some(erasure) = self.poll_one(
                 "cpb_tool_poll_key_erasure",
                 cpb_sys::cpb_tool_poll_key_erasure,
-                |request: &cpb_key_erasure_request| Ok((request.request_id, request.epoch)),
+                |request: &cpb_key_erasure_request| {
+                    Ok(KeyErasure {
+                        request_id: request.request_id,
+                        epoch: request.epoch,
+                        // SAFETY: filled by the call that just returned; what it lends stays valid
+                        // until the next call into the tool.
+                        public_key: unsafe { copy_bytes("cpb_tool_poll_key_erasure", &request.public_key)? },
+                    })
+                },
             )? {
                 round.key_erasures.push(erasure);
             }

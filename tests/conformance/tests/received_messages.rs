@@ -6,8 +6,19 @@
 //! from an address the device does not know. The device returns `CPB_STATUS_DISCARDED`, sends,
 //! stores and tells nothing, and queues a log record that names the check the format names.
 //!
+//! The vectors name the rows they show; those whose message vectors this test delivers:
+//!
 //! Requirement: F-001
 //! Requirement: F-002
+//! Requirement: F-011
+//! Requirement: F-012
+//! Requirement: R-012
+//! Requirement: R-013
+//! Requirement: R-014
+//! Requirement: R-020
+//! Requirement: R-021
+//! Requirement: R-022
+//! Requirement: R-025
 
 #![deny(
     clippy::unwrap_used,

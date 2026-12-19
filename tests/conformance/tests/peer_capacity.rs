@@ -3,7 +3,9 @@
 
 //! The stated limit of the sessions a core holds at once (`cpb_core_limits.max_peers`; format 7.5,
 //! 9.5): a core whose table of sessions is full takes no new announcement, and it keeps the
-//! sessions it holds until they end.
+//! sessions it holds until they end. The test checks that a stated limit holds; the measurements
+//! on which the limits of memory and time are stated are made on the devices and are outside these
+//! tests.
 
 #![deny(
     clippy::unwrap_used,
@@ -77,7 +79,8 @@ fn a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds() -> Resul
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "api.md cpb_core_limits.max_peers; format 7.5",
+            section: "api.md cpb_core_limits.max_peers; format 7.5; the measurements behind the limits are \
+                      outside these tests",
             expected: "a group member whose cpb_core_limits.max_peers gives room for the host and one other device \
                        takes the session of the first other member, takes none of the second and logs \
                        CPB_CHECK_CAPACITY for it",

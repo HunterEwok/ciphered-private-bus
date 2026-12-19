@@ -18,8 +18,8 @@ use cpb_conformance::{Claim, Failure, Strength, build_features, check, library_v
 use cpb_simulator::device::Call;
 use cpb_simulator::{DeviceConfig, Start, World};
 use cpb_sys::{
-    CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, cpb_build_feature, cpb_cipher_suite,
-    cpb_status,
+    CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, CPB_API_VERSION_MINOR,
+    CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -36,9 +36,9 @@ fn as_built(built: bool, call: Call) -> bool {
     (call.status == cpb_status::CPB_STATUS_NOT_BUILT) != built
 }
 
-/// The library states the version of the interface it was built with, and it is the version of
-/// this header: an application compares the major version with `CPB_API_VERSION_MAJOR` at start
-/// (api.md 2.3).
+/// The library states the version of the interface it was built with: its major version is the
+/// one of this header, and its minor version is not below the header's, since a later minor version
+/// only adds (api.md 2.3).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_library_states_the_version_of_its_interface() -> Result<(), Failure> {
@@ -46,16 +46,18 @@ fn the_library_states_the_version_of_its_interface() -> Result<(), Failure> {
     let world = World::new(SEED);
     let version = library_version();
     let major = version >> CPB_API_VERSION_MAJOR_SHIFT;
+    let minor = (version & !(major << CPB_API_VERSION_MAJOR_SHIFT)) >> CPB_API_VERSION_MINOR_SHIFT;
     let claim = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 2.3",
-        expected: "cpb_api_version gives the version of the header the library was built with, CPB_API_VERSION, so \
-                   that its major version is CPB_API_VERSION_MAJOR",
+        expected: "cpb_api_version gives a major version equal to CPB_API_VERSION_MAJOR and a minor version not \
+                   below CPB_API_VERSION_MINOR",
         strength: Strength::Required,
     };
-    let observed = format!("cpb_api_version {version:#x}, major {major}; the header {CPB_API_VERSION:#x}");
-    check(&world, claim, &observed, version == CPB_API_VERSION && major == CPB_API_VERSION_MAJOR)
+    let observed =
+        format!("cpb_api_version {version:#x}: major {major}, minor {minor}; the header {CPB_API_VERSION:#x}");
+    check(&world, claim, &observed, major == CPB_API_VERSION_MAJOR && minor >= CPB_API_VERSION_MINOR)
 }
 
 /// The build states which parts of the interface it has (api.md 2.7): the tool, hosting a group and

@@ -19,29 +19,35 @@
 
 pub mod drbg;
 pub mod hpke;
-#[cfg(feature = "suite-0x0002")]
+#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
 mod mldsa;
 #[cfg(feature = "suite-0x0002")]
 mod mldsa44_slhdsa192s_xwing;
-#[cfg(feature = "suite-0x0002")]
+#[cfg(feature = "suite-0x0003")]
+mod mldsa65_mldsa87_xwing;
+#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
 mod one_shot_random;
 #[cfg(feature = "suite-0x0001")]
 mod p256_chacha20poly1305;
 pub mod schedule;
 mod secrets;
-#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002"))]
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003"))]
 mod sha256_chacha20poly1305;
 #[cfg(feature = "suite-0x0002")]
 mod slhdsa;
-#[cfg(feature = "suite-0x0002")]
+#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
 mod xwing;
 
 #[cfg(test)]
 mod unit_crypto_vectors;
 #[cfg(test)]
+mod unit_mldsa;
+#[cfg(test)]
 mod unit_sources;
 #[cfg(test)]
 mod unit_sources_0x0002;
+#[cfg(test)]
+mod unit_sources_0x0003;
 #[cfg(test)]
 mod unit_support;
 
@@ -141,7 +147,7 @@ impl PrivateLengths {
 pub const MAX_SIGNED_PARTS: usize = 8;
 
 /// Copies `bytes` into `out` of the same length, and refuses any other length.
-#[cfg(feature = "suite-0x0002")]
+#[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
 fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
     if out.len() != bytes.len() {
         return Err(CryptoError::Length);
@@ -151,7 +157,7 @@ fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
 }
 
 /// Refuses a signed message in more than [`MAX_SIGNED_PARTS`] parts, in every suite alike.
-#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002"))]
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003"))]
 const fn check_signed_parts(message: &[&[u8]]) -> Result<(), CryptoError> {
     if message.len() > MAX_SIGNED_PARTS { Err(CryptoError::Length) } else { Ok(()) }
 }
@@ -316,6 +322,8 @@ pub fn suite_crypto(suite: CipherSuite) -> Option<&'static dyn SuiteCrypto> {
         CipherSuite::P256ChaCha20Poly1305Sha256 => Some(&p256_chacha20poly1305::SUITE),
         #[cfg(feature = "suite-0x0002")]
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256 => Some(&mldsa44_slhdsa192s_xwing::SUITE),
+        #[cfg(feature = "suite-0x0003")]
+        CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256 => Some(&mldsa65_mldsa87_xwing::SUITE),
         _ => None,
     }
 }

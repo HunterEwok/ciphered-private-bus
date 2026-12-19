@@ -8,9 +8,9 @@
 
 #![cfg(feature = "suite-0x0002")]
 
-use ml_dsa::{ExpandedSigningKey, ExpandedSigningKeyBytes, MlDsa44};
-use serde_json::Value;
+use ml_dsa::MlDsa44;
 
+use super::unit_mldsa::{self, MlDsaVectors, acvp_tests};
 use super::unit_support::{hex_value as hex, source, wycheproof_where_applicable};
 use super::{CryptoError, Signer, SuiteCrypto, mldsa, slhdsa, suite_crypto, xwing};
 use crate::codec::CipherSuite;
@@ -38,113 +38,50 @@ const MLKEM_CIPHERTEXT: usize = 1088;
 const X25519_PART: usize = 32;
 /// The cases of Appendix C of the X-Wing draft.
 const XWING_CASES: usize = 3;
-/// The deterministic `rnd` of ML-DSA (FIPS 204, Algorithm 2, step 6 to 7).
-const DETERMINISTIC_RND: [u8; mldsa::RANDOMNESS_LENGTH] = [0; mldsa::RANDOMNESS_LENGTH];
 
 fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
 }
 
-/// Every test of the groups of an ACVP file, with its group.
-fn acvp_tests(text: &str) -> Vec<(Value, Value)> {
-    let groups = source(text);
-    let mut tests = Vec::new();
-    for group in groups.as_array().unwrap() {
-        for test in group["tests"].as_array().unwrap() {
-            tests.push((group.clone(), test.clone()));
-        }
-    }
-    assert!(!tests.is_empty());
-    tests
-}
+const MLDSA_44: MlDsaVectors = MlDsaVectors {
+    name: "ML-DSA-44",
+    public_key: MLDSA_PUBLIC_KEY,
+    signature: MLDSA_SIGNATURE,
+    acvp_key_generation: include_str!("../../testdata/sources/acvp-ml-dsa-44-keygen.json"),
+    acvp_signatures: include_str!("../../testdata/sources/acvp-ml-dsa-44-siggen-pure.json"),
+    acvp_verification: include_str!("../../testdata/sources/acvp-ml-dsa-44-sigver-pure.json"),
+    wycheproof_signatures: include_str!("../../testdata/sources/mldsa_44_sign_seed_test.json"),
+    wycheproof_verification: include_str!("../../testdata/sources/mldsa_44_verify_test.json"),
+};
 
 #[test]
 fn mldsa_44_key_generation_of_acvp() {
-    for (_, test) in acvp_tests(include_str!("../../testdata/sources/acvp-ml-dsa-44-keygen.json")) {
-        let (mut private, mut public) = ([0; mldsa::SEED_LENGTH], [0; MLDSA_PUBLIC_KEY]);
-        crypto().signature_key_pair(Signer::Device, &hex(&test["seed"]), &mut private, &mut public).unwrap();
-        assert_eq!(public.to_vec(), hex(&test["pk"]), "test {}", test["tcId"]);
-        assert_eq!(private.to_vec(), hex(&test["seed"]));
-    }
+    unit_mldsa::key_generation_of_acvp::<MlDsa44>(&MLDSA_44);
+    // The device key of the suite is ML-DSA-44, made from the same seed.
+    let (_, test) = acvp_tests(MLDSA_44.acvp_key_generation).swap_remove(0);
+    let (mut private, mut public) = ([0; mldsa::SEED_LENGTH], [0; MLDSA_PUBLIC_KEY]);
+    crypto().signature_key_pair(Signer::Device, &hex(&test["seed"]), &mut private, &mut public).unwrap();
+    assert_eq!(public.to_vec(), hex(&test["pk"]));
 }
 
 #[test]
 fn mldsa_44_signatures_of_acvp() {
-    for (group, test) in acvp_tests(include_str!("../../testdata/sources/acvp-ml-dsa-44-siggen-pure.json")) {
-        let encoded = ExpandedSigningKeyBytes::<MlDsa44>::try_from(hex(&test["sk"]).as_slice()).unwrap();
-        #[expect(deprecated, reason = "the vectors of ACVP give the expanded key, not its seed")]
-        let key = ExpandedSigningKey::<MlDsa44>::from_expanded(&encoded);
-        let randomness =
-            if group["deterministic"].as_bool().unwrap() { DETERMINISTIC_RND.to_vec() } else { hex(&test["rnd"]) };
-        let mut signature = vec![0; MLDSA_SIGNATURE];
-        mldsa::sign_with_key(&key, &[&hex(&test["message"])], &hex(&test["context"]), &randomness, &mut signature)
-            .unwrap();
-        assert_eq!(signature, hex(&test["signature"]), "test {}", test["tcId"]);
-    }
+    unit_mldsa::signatures_of_acvp::<MlDsa44>(&MLDSA_44);
 }
 
 #[test]
 fn mldsa_44_verification_of_acvp() {
-    for (_, test) in acvp_tests(include_str!("../../testdata/sources/acvp-ml-dsa-44-sigver-pure.json")) {
-        let verified = mldsa::verify_with_context::<MlDsa44>(
-            &hex(&test["pk"]),
-            &[&hex(&test["message"])],
-            &hex(&test["context"]),
-            &hex(&test["signature"]),
-        );
-        assert_eq!(
-            verified.is_ok(),
-            test["testPassed"].as_bool().unwrap(),
-            "test {}: {}",
-            test["tcId"],
-            test["reason"]
-        );
-    }
+    unit_mldsa::verification_of_acvp::<MlDsa44>(&MLDSA_44);
 }
 
 #[test]
 fn mldsa_44_signatures_of_wycheproof() {
-    let count = wycheproof_where_applicable(
-        "ML-DSA-44 sign",
-        include_str!("../../testdata/sources/mldsa_44_sign_seed_test.json"),
-        |group, test| {
-            // A test that gives only mu is for an interface this crate does not have.
-            let message = test.get("msg").map(hex)?;
-            let seed = hex(&group["privateSeed"]);
-            let context = test.get("ctx").map(hex).unwrap_or_default();
-            let randomness = test.get("rnd").map_or_else(|| DETERMINISTIC_RND.to_vec(), hex);
-            let mut signature = vec![0; MLDSA_SIGNATURE];
-            let signed = mldsa::sign_with_context::<MlDsa44>(&seed, &[&message], &context, &randomness, &mut signature);
-            if signed.is_err() {
-                return Some(false);
-            }
-            let (mut private, mut public) = ([0; mldsa::SEED_LENGTH], [0; MLDSA_PUBLIC_KEY]);
-            mldsa::key_pair::<MlDsa44>(&seed, &mut private, &mut public).unwrap();
-            Some(signature == hex(&test["sig"]) && public.to_vec() == hex(&group["publicKey"]))
-        },
-    );
-    assert!(count > 0);
+    unit_mldsa::signatures_of_wycheproof::<MlDsa44>(&MLDSA_44);
 }
 
 #[test]
 fn mldsa_44_verification_of_wycheproof() {
-    let count = wycheproof_where_applicable(
-        "ML-DSA-44 verify",
-        include_str!("../../testdata/sources/mldsa_44_verify_test.json"),
-        |group, test| {
-            let context = test.get("ctx").map(hex).unwrap_or_default();
-            Some(
-                mldsa::verify_with_context::<MlDsa44>(
-                    &hex(&group["publicKey"]),
-                    &[&hex(&test["msg"])],
-                    &context,
-                    &hex(&test["sig"]),
-                )
-                .is_ok(),
-            )
-        },
-    );
-    assert!(count > 0);
+    unit_mldsa::verification_of_wycheproof::<MlDsa44>(&MLDSA_44);
 }
 
 #[test]

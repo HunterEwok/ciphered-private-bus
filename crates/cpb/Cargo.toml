@@ -21,12 +21,21 @@ workspace = true
 
 [features]
 # A general-purpose implementation supports the suites 0x0001 to 0x0004 (format 4.11).
-default = ["suite-0x0001", "suite-0x0002"]
+default = ["suite-0x0001", "suite-0x0002", "suite-0x0003"]
 # Each cipher suite of the format (format 4) is built only with its feature.
 suite-0x0001 = ["dep:p256", "dep:ecdsa", "dep:chacha20poly1305"]
 suite-0x0002 = [
     "dep:ml-dsa",
     "dep:slh-dsa",
+    "dep:ml-kem",
+    "dep:x25519-dalek",
+    "dep:sha3",
+    "dep:shake",
+    "dep:rand_core",
+    "dep:chacha20poly1305",
+]
+suite-0x0003 = [
+    "dep:ml-dsa",
     "dep:ml-kem",
     "dep:x25519-dalek",
     "dep:sha3",

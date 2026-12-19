@@ -31,6 +31,10 @@ path = [
   "crates/cpb/testdata/sources/hmac_sha256_test.json",
   "crates/cpb/testdata/sources/mldsa_44_sign_seed_test.json",
   "crates/cpb/testdata/sources/mldsa_44_verify_test.json",
+  "crates/cpb/testdata/sources/mldsa_65_sign_seed_test.json",
+  "crates/cpb/testdata/sources/mldsa_65_verify_test.json",
+  "crates/cpb/testdata/sources/mldsa_87_sign_seed_test.json",
+  "crates/cpb/testdata/sources/mldsa_87_verify_test.json",
   "crates/cpb/testdata/sources/mlkem_768_encaps_test.json",
 ]
 precedence = "override"

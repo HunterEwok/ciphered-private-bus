@@ -79,7 +79,7 @@ jobs:
         run: |
           cargo build -p cpb --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb --target thumbv7em-none-eabihf --release --locked --no-default-features
-          for feature in suite-0x0001 suite-0x0002; do
+          for feature in suite-0x0001 suite-0x0002 suite-0x0003; do
             cargo build -p cpb --target thumbv7em-none-eabihf --release --locked --no-default-features --features "$feature"
           done
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
@@ -88,7 +88,7 @@ jobs:
   features:
     name: each build feature alone
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,14 +99,14 @@ jobs:
       - name: Test without any feature and with each feature alone
         run: |
           cargo test -p cpb-ffi --locked --no-default-features
-          for feature in host tool key-in-library suite-0x0001 suite-0x0002; do
+          for feature in host tool key-in-library suite-0x0001 suite-0x0002 suite-0x0003; do
             cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
           done
       # No cipher suite may build or pass only because another suite is switched on.
       - name: Test the core without any suite and with each suite alone
         run: |
           cargo test -p cpb --locked --no-default-features
-          for feature in suite-0x0001 suite-0x0002; do
+          for feature in suite-0x0001 suite-0x0002 suite-0x0003; do
             cargo test -p cpb --locked --no-default-features --features "$feature"
           done
 

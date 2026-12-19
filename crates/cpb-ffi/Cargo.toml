@@ -22,7 +22,7 @@ crate-type = ["staticlib", "rlib"]
 doctest = false
 
 [features]
-default = ["host", "tool", "key-in-library", "suite-0x0001", "suite-0x0002"]
+default = ["host", "tool", "key-in-library", "suite-0x0001", "suite-0x0002", "suite-0x0003"]
 # The parts of the interface a build may leave out (api.md 2.7, cpb_build_feature).
 host = []
 tool = []
@@ -30,6 +30,7 @@ key-in-library = []
 # The cipher suites a build carries, as in the `cpb` crate.
 suite-0x0001 = ["cpb/suite-0x0001"]
 suite-0x0002 = ["cpb/suite-0x0002"]
+suite-0x0003 = ["cpb/suite-0x0003"]
 
 [dependencies]
 cpb = { path = "../cpb", default-features = false }

@@ -36,6 +36,12 @@ pub struct ToolEvent {
     pub group_state_number: u32,
     /// The device of an admission request, or empty.
     pub admission_device: Vec<u8>,
+    /// The public key of that device, or empty.
+    pub admission_device_key: Vec<u8>,
+    /// The display name it proposed, or empty.
+    pub admission_display_name: Vec<u8>,
+    /// The number of the bootstrapping code it was bootstrapped with, or empty.
+    pub admission_code_number: Vec<u8>,
 }
 
 /// Everything the tool gave in one round of polls.
@@ -117,6 +123,12 @@ impl Tool {
             max_queued_outputs: DEFAULT_TOOL_MAX_QUEUED_OUTPUTS,
             max_log_records: DEFAULT_TOOL_MAX_LOG_RECORDS,
         }
+    }
+
+    /// Whether the tool has power and a tool object.
+    #[must_use]
+    pub fn is_powered(&self) -> bool {
+        self.powered.is_some()
     }
 
     /// The tool object, for a call this type does not wrap.
@@ -254,6 +266,19 @@ impl Tool {
                             "cpb_tool_poll_event",
                             &event.admission_request.device,
                         )?,
+                        // SAFETY: the event was filled by the call that just returned, and what it
+                        // lends stays valid until the next call into the tool.
+                        admission_device_key: unsafe {
+                            copy_bytes("cpb_tool_poll_event", &event.admission_request.device_key)?
+                        },
+                        // SAFETY: as above.
+                        admission_display_name: unsafe {
+                            copy_bytes("cpb_tool_poll_event", &event.admission_request.proposed_display_name)?
+                        },
+                        // SAFETY: as above.
+                        admission_code_number: unsafe {
+                            copy_bytes("cpb_tool_poll_event", &event.admission_request.code_number)?
+                        },
                     })
                 })?
             {

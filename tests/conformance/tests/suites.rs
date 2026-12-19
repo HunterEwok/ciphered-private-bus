@@ -3,9 +3,6 @@
 
 //! The cipher suites a library supports (format 4.11), as `cpb_get_suite_lengths` states them
 //! (api.toml).
-//!
-//! Requirement: F-008
-//! Requirement: F-009
 
 #![deny(
     clippy::unwrap_used,
@@ -26,6 +23,9 @@ fn statuses() -> Vec<String> {
     SUITES.iter().map(|suite| format!("{:?}: {:?}", suite, supports(*suite).1)).collect()
 }
 
+/// The library supports at least one of the suites of the format.
+///
+/// Requirement: F-008
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn library_supports_at_least_one_suite() -> Result<(), Failure> {
@@ -41,6 +41,9 @@ fn library_supports_at_least_one_suite() -> Result<(), Failure> {
     check(&world, claim, &statuses().join("; "), held)
 }
 
+/// A general-purpose library supports the suites 0x0001 to 0x0004.
+///
+/// Requirement: F-009
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn library_supports_general_purpose_suites() -> Result<(), Failure> {

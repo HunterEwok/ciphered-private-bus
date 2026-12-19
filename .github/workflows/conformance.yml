@@ -34,6 +34,8 @@ jobs:
           persist-credentials: false
       - name: Test the checker of the requirement table
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_requirements.py'
+      - name: Check that every test citing a requirement is in its row
+        run: python3 tools/link_requirements.py --check
       - name: Check that every requirement has its row and a test
         run: python3 .github/scripts/check_requirements.py
 

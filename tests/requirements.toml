@@ -1006,7 +1006,7 @@ tests = []
 id = "T-014"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`addressed_session_announcement`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-015"
@@ -1018,7 +1018,7 @@ tests = []
 id = "T-016"
 state = "Group member without a group state certificate, Group member"
 input = "`announcement_with_line`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-017"
@@ -1126,13 +1126,13 @@ tests = []
 id = "T-034"
 state = "Host without a group state certificate, Host"
 input = "`new_device_announcement`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
 
 [[transition]]
 id = "T-035"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap_device_announcement`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
 
 [[transition]]
 id = "T-036"
@@ -1162,7 +1162,7 @@ tests = []
 id = "T-040"
 state = "New device"
 input = "`bootstrap_host_announcement`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
 
 [[transition]]
 id = "T-041"
@@ -1192,7 +1192,7 @@ tests = []
 id = "T-045"
 state = "First host without a group state"
 input = "`owner_request`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it"]
 
 [[transition]]
 id = "T-046"
@@ -1210,7 +1210,7 @@ tests = []
 id = "T-048"
 state = "Host without a group state certificate, Host"
 input = "`owner_request`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[transition]]
 id = "T-049"
@@ -1228,7 +1228,7 @@ tests = []
 id = "T-051"
 state = "New device"
 input = "`bootstrap`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
 
 [[transition]]
 id = "T-052"
@@ -1246,7 +1246,7 @@ tests = []
 id = "T-054"
 state = "Bootstrapped"
 input = "`group_state_update`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[transition]]
 id = "T-055"
@@ -1264,13 +1264,13 @@ tests = []
 id = "T-057"
 state = "Group member"
 input = "`setup`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-058"
 state = "Group member"
 input = "`data`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-059"
@@ -1522,13 +1522,13 @@ tests = []
 id = "T-100"
 state = "Group member, Host without a group state certificate, Host"
 input = "`cpb_core_open_transfer`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-101"
 state = "Group member, Host without a group state certificate, Host"
 input = "`cpb_core_send_data`"
-tests = []
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-102"

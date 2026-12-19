@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_tool_event_kind};
 
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest};
@@ -176,6 +176,9 @@ pub struct World {
     pub held_signatures: Vec<(Participant, SignatureRequest)>,
     /// The next deadline of each device, by position.
     pub deadlines: Vec<Option<u64>>,
+    /// Every message put in flight, in order, as the attacker who owns the network saw it, to
+    /// repeat it later or deliver it elsewhere.
+    pub seen: Vec<Envelope>,
     random: Random,
 }
 
@@ -195,6 +198,7 @@ impl World {
             signer: Box::new(HoldingSigner),
             held_signatures: Vec::new(),
             deadlines: Vec::new(),
+            seen: Vec::new(),
             random: Random::new(seed),
         }
     }
@@ -236,6 +240,11 @@ impl World {
     fn called(&mut self, participant: Participant, call: Call) -> Call {
         self.log(participant, Happening::Call(call));
         call
+    }
+
+    /// Records a call made outside the methods of the world, as `core_command` makes them.
+    pub(crate) fn record_call(&mut self, participant: Participant, call: Call) {
+        self.log(participant, Happening::Call(call));
     }
 
     /// Starts a device as api.md 3.1 says: `prepare_device`, then `start_session`. Returns the
@@ -344,8 +353,15 @@ impl World {
                     for transmit in outputs.transmits {
                         self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
                     }
+                    let mut wanted_from = None;
                     for event in outputs.events {
+                        if event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED.0 {
+                            wanted_from = Some(event.epoch);
+                        }
                         self.log(participant, Happening::ToolEvent(event));
+                    }
+                    if let Some(epoch) = wanted_from {
+                        self.give_owner_key_updates(position, epoch)?;
                     }
                     for record in outputs.logs {
                         self.log(participant, Happening::Log(record));
@@ -387,7 +403,33 @@ impl World {
     fn put_in_flight(&mut self, participant: Participant, address: &[u8], destination: Destination, bytes: Vec<u8>) {
         let length = bytes.len();
         let id = self.network.send(participant, address, destination, bytes, self.now);
+        if let Some(envelope) = self.network.in_flight().find(|envelope| envelope.id == id) {
+            self.seen.push(envelope.clone());
+        }
         self.log(participant, Happening::Sent { id, length });
+    }
+
+    /// The application's answer to `CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED`: every owner key update
+    /// the tool asked to store, from `epoch` on, in the order of the epochs (api.md 8).
+    fn give_owner_key_updates(&mut self, position: usize, epoch: u16) -> Result<(), String> {
+        let participant = Participant::Tool(position);
+        let mut updates: Vec<(u32, Vec<u8>)> = self
+            .tool(position)?
+            .store
+            .records()
+            .filter(|(name, _)| {
+                name.kind == cpb_record_kind::CPB_RECORD_TOOL_OWNER_KEY_UPDATE.0 && name.index >= u32::from(epoch)
+            })
+            .map(|(name, record)| (name.index, record.bytes.clone()))
+            .collect();
+        updates.sort_by_key(|(index, _)| *index);
+        for (_, bytes) in updates {
+            let tool = self.tool(position)?.tool()?;
+            // SAFETY: the tool is live; the bytes are valid for the call.
+            let status = unsafe { cpb_sys::cpb_tool_give_owner_key_update(tool, bytes.as_ptr(), bytes.len()) };
+            self.called(participant, Call { function: "cpb_tool_give_owner_key_update", status });
+        }
+        Ok(())
     }
 
     fn ask_signer(&mut self, participant: Participant, request: SignatureRequest) -> Result<(), String> {
@@ -558,10 +600,18 @@ impl World {
     /// device with that key reference, or the participant with that address.
     pub fn recipients(&mut self, envelope: &Envelope) -> Vec<Participant> {
         match &envelope.destination {
+            // A tool takes the session announcements of the host to seal its requests to
+            // (format 11.1), so a message for all devices reaches the tools too.
             Destination::AllDevices => (0..self.devices.len())
                 .map(Participant::Device)
                 .filter(|participant| *participant != envelope.from)
                 .filter(|participant| matches!(participant, Participant::Device(position) if self.devices.get(*position).is_some_and(Device::is_powered)))
+                .chain(
+                    (0..self.tools.len())
+                        .filter(|position| self.tools.get(*position).is_some_and(Tool::is_powered))
+                        .map(Participant::Tool)
+                        .filter(|participant| *participant != envelope.from),
+                )
                 .collect(),
             Destination::Device { key_reference, .. } => (0..self.devices.len())
                 .filter(|position| {
@@ -685,6 +735,86 @@ impl World {
         }
         self.deliver(id)?;
         Ok(true)
+    }
+
+    /// Delivers messages in flight, as `faults` says, until none is left or `steps` are taken,
+    /// without moving the time: deadlines wait for the test. Gives the steps taken.
+    ///
+    /// # Errors
+    ///
+    /// A participant broke a rule of the interface.
+    pub fn run_messages(&mut self, steps: usize) -> Result<usize, String> {
+        for taken in 0..steps {
+            if self.network.is_empty() {
+                return Ok(taken);
+            }
+            self.step()?;
+        }
+        Ok(steps)
+    }
+
+    /// The place in the history now, from which `events_since` and the others read.
+    #[must_use]
+    pub fn mark(&self) -> usize {
+        self.history.len()
+    }
+
+    /// The events of a core since `mark`, in order.
+    #[must_use]
+    pub fn events_since(&self, participant: Participant, mark: usize) -> Vec<&Event> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The events of a tool since `mark`, in order.
+    #[must_use]
+    pub fn tool_events_since(&self, participant: Participant, mark: usize) -> Vec<&ToolEvent> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::ToolEvent(event) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The log records of a participant since `mark`, in order.
+    #[must_use]
+    pub fn logs_since(&self, participant: Participant, mark: usize) -> Vec<&LogRecord> {
+        self.history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match &entry.happening {
+                Happening::Log(record) => Some(record),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The messages a participant put in flight since `mark`, as the attacker saw them.
+    #[must_use]
+    pub fn sent_since(&self, participant: Participant, mark: usize) -> Vec<&Envelope> {
+        let ids: Vec<u64> = self
+            .history
+            .iter()
+            .skip(mark)
+            .filter(|entry| entry.participant == participant)
+            .filter_map(|entry| match entry.happening {
+                Happening::Sent { id, .. } => Some(id),
+                _ => None,
+            })
+            .collect();
+        self.seen.iter().filter(|envelope| ids.contains(&envelope.id)).collect()
     }
 
     /// Runs at most `steps` steps, or until nothing is left to do; gives the steps taken.

@@ -3,9 +3,10 @@
 
 # Checks that every requirement of the message format and the interface has its row in
 # tests/requirements.toml and a test that checks it, that the message vectors are what
-# tools/make_vectors.py writes, that the simulator and the tests of the bus build and run on the
-# stub library, and that no change touches both the implementation (crates/) and its conformance
-# suite (tests/, tools/, vectors/).
+# tools/make_vectors.py writes, that every algorithm of the cipher suites in tools/cpb_crypto
+# passes the vectors of its defining text and of the published collections, that the simulator and
+# the tests of the bus build and run on the stub library, and that no change touches both the
+# implementation (crates/) and its conformance suite (tests/, tools/, vectors/).
 
 name: conformance
 
@@ -56,6 +57,26 @@ jobs:
         run: |
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --check-metaschema vectors/schema.json
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile vectors/schema.json vectors/format/*.json
+
+  crypto:
+    name: crypto
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the libraries of the tools, each pinned by hash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/crypto"
+          "$RUNNER_TEMP/crypto/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r tools/requirements.txt
+      - name: Check that the vectors copied from the defining texts are what those texts print
+        run: python3 tools/extract_source_vectors.py --check
+      - name: Fetch the published vectors at their pinned commits
+        run: python3 tools/fetch_vector_sources.py
+      - name: Check every algorithm of the cipher suites against the vectors of its source
+        run: '"$RUNNER_TEMP/crypto/bin/python" -m unittest discover -s tools/crypto_tests'
 
   simulator:
     name: simulator

@@ -21,6 +21,10 @@ request.
 | `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json` | Python |
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
+| `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
+| `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
+| `tools/extract_source_vectors.py`, `vectors/sources/` | the vectors that the defining texts print, copied from those texts by a program | Python, JSON |
+| `tools/fetch_vector_sources.py` | the vectors of Project Wycheproof and the NIST ACVP server, each file pinned by commit and SHA-256 | Python |
 
 ## Requirements
 
@@ -38,6 +42,35 @@ says why no test can check it through the interface. A test names the rows it ch
 of the texts has its row, that every row names a place that is in the text, and that every row
 names a test that exists; `check_requirements.py --missing` prints a row for each requirement that
 has none.
+
+## Algorithms of the Cipher Suites
+
+`tools/cpb_crypto/` gives every algorithm of the cipher suites of the
+[message format](../docs/spec/format.md), Section 4, to the tools that write vectors. Each one is
+taken from a library pinned by hash in `tools/requirements.txt` or written in `tools/cpb_crypto/`
+from the text that defines it, apart from the implementation under test. Keys come from
+seeds, and every signature and encapsulation is deterministic, so that a vector is the same every
+time it is written: ML-DSA and ML-KEM are made by pure Python libraries and checked again by OpenSSL,
+whose own signatures and encapsulations are randomized.
+
+Before any algorithm writes a vector of the bus, `tools/crypto_tests/` checks it, and the library
+under it, against the vectors of its source:
+
+| Source | Where | Algorithms |
+| --- | --- | --- |
+| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11) |
+| Project Wycheproof | fetched by `tools/fetch_vector_sources.py` | HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, SM4-GCM, ECDSA P-256, ECDH P-256, X25519, ML-DSA, ML-KEM |
+| NIST ACVP server | fetched by `tools/fetch_vector_sources.py` | ML-DSA, ML-KEM, SLH-DSA-SHA2-192s |
+
+```sh
+python3 tools/fetch_vector_sources.py
+python3 -m venv /tmp/cpb-crypto
+/tmp/cpb-crypto/bin/pip install --require-hashes --no-deps --only-binary :all: -r tools/requirements.txt
+/tmp/cpb-crypto/bin/python -m unittest discover -s tools/crypto_tests
+```
+
+The fetched files are kept in `target/vector-sources/`, outside the repository. A file that cannot
+be fetched skips its test with "source unavailable"; a file that is not the one pinned fails.
 
 ## Message Vectors
 

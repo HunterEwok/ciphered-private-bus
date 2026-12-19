@@ -427,8 +427,8 @@ impl<'a> HostResponseContent<'a> {
     ///
     /// # Errors
     ///
-    /// The list is too long, or the sink is full.
-    pub fn encode<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        self.admission_requests.write(sink, LengthWidth::Four, MAX_MEMBER_LIST_ELEMENTS, RESPONSE_REQUESTS)
+    /// The list is too long or was read in another suite than `suite`, or the sink is full.
+    pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        self.admission_requests.write(sink, suite, LengthWidth::Four, MAX_MEMBER_LIST_ELEMENTS, RESPONSE_REQUESTS)
     }
 }

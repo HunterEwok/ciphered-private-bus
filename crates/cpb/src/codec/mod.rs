@@ -40,8 +40,8 @@ pub use common::{
     ProvenLine, SaltedName,
 };
 pub use derived::{
-    BinderInput, KdfContext, KdfLabel, KeyContext, NewDeviceContentNamed, NewDeviceContentUnnamed, OwnerRequestInfo,
-    RefHashInput, RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
+    BinderInput, KdfContext, KdfLabel, KeyContext, Label, NewDeviceContentNamed, NewDeviceContentUnnamed,
+    OwnerRequestInfo, RefHashInput, RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
 };
 pub use error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
 pub use frame::{AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, read_message_header, split_signature};

@@ -6,7 +6,9 @@
 
 use super::common::{DisplayName, Group};
 use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
-use super::frame::{Extent, SignatureField, read_frame, read_suite, read_tail, write_message, write_suite};
+use super::frame::{
+    Extent, SignatureField, check_suite_for, read_frame, read_suite, read_tail, write_message, write_suite,
+};
 use super::kinds::MessageKind;
 use super::list::Element;
 use super::numbers::{CODE_SECRET_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PBKDF_ITERATIONS, SESPAKE_PBKDF_ITERATIONS};
@@ -60,6 +62,7 @@ impl<'a> Element<'a> for BootstrappingCode<'a> {
             Extent::Whole,
             &|sink| {
                 put_fixed(sink, self.code_secret, CODE_SECRET_LENGTH, CODE_SECRET)?;
+                check_suite_for(self.cipher_suite, suite)?;
                 write_suite(sink, self.cipher_suite)?;
                 self.group.write(suite, sink)?;
                 put_fixed(sink, self.host, suite.lengths().hash, CODE_HOST)
@@ -115,6 +118,7 @@ impl<'a> Element<'a> for BootstrappingCodeNamedDevice<'a> {
             Extent::Whole,
             &|sink| {
                 put_fixed(sink, self.code_secret, CODE_SECRET_LENGTH, CODE_SECRET)?;
+                check_suite_for(self.cipher_suite, suite)?;
                 write_suite(sink, self.cipher_suite)?;
                 self.group.write(suite, sink)?;
                 put_fixed(sink, self.host, hash, CODE_HOST)?;
@@ -359,7 +363,8 @@ impl<'a> Element<'a> for BootstrapHostAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }
@@ -548,7 +553,8 @@ impl<'a> Element<'a> for AdmissionRequest<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }
@@ -785,7 +791,8 @@ impl<'a> Element<'a> for ShortCodeHostAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }

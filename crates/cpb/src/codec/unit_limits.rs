@@ -192,7 +192,7 @@ fn packets_and_sealed_contents_have_no_tail_in_any_minor_version() {
 
     let response = HostResponseContent { admission_requests: List::empty(CHACHA) };
     let mut sink = VecSink::default();
-    response.encode(&mut sink).unwrap();
+    response.encode(CHACHA, &mut sink).unwrap();
     sink.0.push(0);
     assert_eq!(HostResponseContent::decode(&sink.0, CHACHA).unwrap_err().check, Check::Malformed);
 }
@@ -610,12 +610,22 @@ fn transfer_and_packet_numbers_at_their_bounds() {
 
 #[test]
 fn labels_and_contexts_at_their_bounds() {
+    const KEY_LENGTH: u16 = 32;
     let samples = Samples::new(CHACHA);
-    let long_label: &'static [u8] = Samples::bytes(ONE_BYTE_LIST_CEILING);
-    let too_long: &'static [u8] = Samples::bytes(ONE_BYTE_LIST_CEILING + 1);
-    for (label, allowed) in [(&b""[..], false), (long_label, true), (too_long, false)] {
-        let input = RefHashInput { label, value: RefHashValue::Bytes(&[]) };
-        assert_eq!(input.write(&mut Counter::new()).is_ok(), allowed);
+    // Every label fits its one-byte length and carries the prefix of the bus.
+    for label in label::ALL {
+        let length = label.bytes().len();
+        assert!((MIN_LABEL_LENGTH..=ONE_BYTE_LIST_CEILING).contains(&length), "{label:?}");
+        assert!(label.bytes().starts_with(b"CPB "), "{label:?}");
+        let input = RefHashInput { label: *label, value: RefHashValue::Bytes(&[]) };
+        assert!(input.write(&mut Counter::new()).is_ok());
+    }
+    // A context of 2^16 - 1 bytes is the longest the label holds.
+    let longest_context: &'static [u8] = Samples::bytes(TWO_BYTE_LIST_CEILING);
+    let too_long_context: &'static [u8] = Samples::bytes(TWO_BYTE_LIST_CEILING + 1);
+    for (context, allowed) in [(longest_context, true), (too_long_context, false)] {
+        let kdf = KdfLabel { length: KEY_LENGTH, label: label::PACKET_KEY, context: KdfContext::Bytes(context) };
+        assert_eq!(kdf.write(&mut Counter::new()).is_ok(), allowed);
     }
     let context = KeyContext {
         exchange: Exchange::Pair,
@@ -630,14 +640,14 @@ fn labels_and_contexts_at_their_bounds() {
         receiver_boot_count: 2,
         receiver_encapsulation: samples.hash(),
     };
-    let kdf = KdfLabel { length: 32, label: label::PACKET_KEY, context: KdfContext::Key(context) };
+    let kdf = KdfLabel { length: KEY_LENGTH, label: label::PACKET_KEY, context: KdfContext::Key(context) };
     let mut sink = VecSink::default();
     kdf.write(&mut sink).unwrap();
     let mut context_bytes = VecSink::default();
     context.write(&mut context_bytes).unwrap();
-    let mut expected = 32_u16.to_be_bytes().to_vec();
-    expected.push(u8::try_from(label::PACKET_KEY.len()).unwrap());
-    expected.extend_from_slice(label::PACKET_KEY);
+    let mut expected = KEY_LENGTH.to_be_bytes().to_vec();
+    expected.push(u8::try_from(label::PACKET_KEY.bytes().len()).unwrap());
+    expected.extend_from_slice(label::PACKET_KEY.bytes());
     expected.extend_from_slice(&u16::try_from(context_bytes.0.len()).unwrap().to_be_bytes());
     expected.extend_from_slice(&context_bytes.0);
     assert_eq!(sink.0, expected);
@@ -647,6 +657,44 @@ fn labels_and_contexts_at_their_bounds() {
     let mut sink = VecSink::default();
     input.write(&mut sink).unwrap();
     assert!(sink.0.ends_with(&[0, 0, 0, 3, 1, 2, 3]));
+    // A function that writes another number of bytes the second time is refused.
+    let calls = core::cell::Cell::new(0_usize);
+    let unsteady = |sink: &mut dyn Sink| {
+        calls.set(calls.get() + 1);
+        sink.put(&vec![0; calls.get()], Place::new("t", "t", "t"))
+    };
+    let input = RefHashInput { label: label::GROUP_STATE, value: RefHashValue::Written(&unsteady) };
+    assert_eq!(input.write(&mut VecSink::default()).unwrap_err().problem, EncodeProblem::FieldLength);
+}
+
+/// The labels of format A.5, each between quotes in its table.
+fn labels_of_the_text() -> Vec<Vec<u8>> {
+    const FORMAT: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/spec/format.md"));
+    let table = FORMAT.split("### A.5. Labels").nth(1).unwrap().split("### A.6.").next().unwrap();
+    table.split('"').skip(1).step_by(2).map(|label| label.as_bytes().to_vec()).collect()
+}
+
+#[test]
+fn labels_are_those_of_the_text() {
+    let text = labels_of_the_text();
+    let core: Vec<Vec<u8>> = label::ALL.iter().map(|label| label.bytes().to_vec()).collect();
+    for label in &text {
+        assert!(core.contains(label), "{} is in the text but not in the core", String::from_utf8_lossy(label));
+    }
+    // The one label the core has beyond the table: the reference of an encapsulation in the
+    // key context (format 10.2).
+    let beyond: Vec<&Vec<u8>> = core.iter().filter(|label| !text.contains(label)).collect();
+    assert_eq!(beyond, [&label::ENCAPSULATION_REFERENCE.bytes().to_vec()]);
+    assert_eq!(label::ENCAPSULATION_REFERENCE.bytes(), b"CPB encapsulation reference");
+}
+
+#[test]
+fn short_code_context_only_in_a_suite_with_the_short_code() {
+    for suite in REGISTERED_SUITES {
+        let context = ShortCodeContext { cipher_suite: suite, group: Samples::new(suite).group() };
+        let written = context.write(&mut Counter::new());
+        assert_eq!(written.is_ok(), suite.lengths().short_code_digits.is_some(), "{suite:?}");
+    }
 }
 
 // Format 6.2: the keys of the lines and the host's line.
@@ -769,13 +817,14 @@ fn host_line_bytes(suite: CipherSuite, message: &HostLine<'_>) -> Vec<u8> {
         &|sink| {
             message.owner_key_updates.write(
                 sink,
+                suite,
                 LengthWidth::Four,
                 MAX_OWNER_KEY_UPDATE_ELEMENTS,
                 Place::new("t", "t", "t"),
             )?;
             message.group_state.write(suite, sink)?;
             message.host_line.write(suite, sink)?;
-            message.own_line.write(sink, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, Place::new("t", "t", "t"))?;
+            message.own_line.write(sink, suite, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, Place::new("t", "t", "t"))?;
             message.own_absence.write(suite, sink)
         },
     )
@@ -897,4 +946,54 @@ fn display_names_name_at_least_one_member() {
     empty_bytes[LENGTH_FIELD].copy_from_slice(&shorter.to_be_bytes());
     let error = refused(&empty_bytes, suite);
     assert_eq!((error.check, error.place), (Check::Malformed, rule));
+}
+
+/// An element that reads no byte.
+#[derive(Debug)]
+struct ReadsNothing;
+
+impl Element<'_> for ReadsNothing {
+    fn read(_reader: &mut Reader<'_>, _suite: CipherSuite) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+
+    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, _sink: &mut S) -> Result<(), EncodeError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_list_refuses_an_element_that_reads_no_byte() {
+    const ANY_ELEMENTS: usize = usize::MAX;
+    let place = Place::new("t", "t", "t");
+    let error = List::<ReadsNothing>::from_encoded(&[0], CHACHA, ANY_ELEMENTS, place).unwrap_err();
+    assert_eq!(error, DecodeError::malformed(place));
+}
+
+#[test]
+fn a_list_of_one_suite_is_not_written_into_another() {
+    let samples = Samples::new(CHACHA);
+    let mut host_line = samples.host_line(1, 0, true);
+    host_line.owner_key_updates = list_of(MGM, &[Samples::new(MGM).owner_key_update()], MAX_OWNER_KEY_UPDATE_ELEMENTS);
+    assert!(host_line.write(CHACHA, &mut VecSink::default()).is_err());
+    // A value whose cipher suite is not the one it is written for.
+    let update = Samples::new(MGM).owner_key_update();
+    assert_eq!(update.write(CHACHA, &mut VecSink::default()).unwrap_err().place.field, "cipher_suite");
+    let code = samples.bootstrapping_code();
+    assert_eq!(code.write(MGM, &mut VecSink::default()).unwrap_err().place.field, "cipher_suite");
+}
+
+#[test]
+fn a_packet_is_not_written_with_sealed_bytes_shorter_than_the_tag() {
+    for suite in REGISTERED_SUITES {
+        let tag = suite.lengths().aead_tag;
+        let header =
+            PacketHeader { minor_version: OWN_MINOR_VERSION, key_pointer: [0; KEY_POINTER_LENGTH], sequence_number: 0 };
+        let short = Packet { header, sealed: Samples::bytes(tag - 1) };
+        assert!(short.encode(suite, &mut VecSink::default()).is_err());
+        let shortest = Packet { header, sealed: Samples::bytes(tag) };
+        let mut sink = VecSink::default();
+        shortest.encode(suite, &mut sink).unwrap();
+        assert_eq!(Packet::decode(&sink.0, suite).unwrap(), shortest);
+    }
 }

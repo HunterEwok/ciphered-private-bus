@@ -6,7 +6,9 @@
 
 use super::common::{Group, GroupStateLine, NextOwnerKey, SaltedName};
 use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
-use super::frame::{Extent, SignatureField, read_frame, read_suite, read_tail, write_message, write_suite};
+use super::frame::{
+    Extent, SignatureField, check_suite_for, read_frame, read_suite, read_tail, write_message, write_suite,
+};
 use super::kinds::MessageKind;
 use super::line_set::LineSet;
 use super::list::{Element, LengthWidth, List};
@@ -128,7 +130,8 @@ impl<'a> Element<'a> for GroupState<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }
@@ -181,7 +184,7 @@ impl<'a> Element<'a> for DisplayNames<'a> {
         self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::DisplayNames, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.group_name.write(suite, sink)?;
-            self.member_names.write(sink, LengthWidth::Four, MAX_MEMBER_LIST_ELEMENTS, DISPLAY_NAMES_MEMBERS)
+            self.member_names.write(sink, suite, LengthWidth::Four, MAX_MEMBER_LIST_ELEMENTS, DISPLAY_NAMES_MEMBERS)
         })
     }
 }
@@ -286,7 +289,7 @@ impl<'a> Element<'a> for FullGroupState<'a> {
         self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::FullGroupState, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.group_state.write(suite, sink)?;
-            self.lines.write(sink, LengthWidth::Four, MAX_MEMBER_LIST_ELEMENTS, FULL_GROUP_STATE_LINES)?;
+            self.lines.write(sink, suite, LengthWidth::Four, MAX_MEMBER_LIST_ELEMENTS, FULL_GROUP_STATE_LINES)?;
             self.display_names.write(suite, sink)
         })
     }
@@ -368,7 +371,8 @@ impl<'a> Element<'a> for OwnerKeyUpdate<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }
@@ -442,7 +446,8 @@ impl<'a> Element<'a> for GroupClosure<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }
@@ -565,7 +570,8 @@ impl<'a> Element<'a> for GroupStateCertificate<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
 }

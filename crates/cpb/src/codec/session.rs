@@ -7,7 +7,8 @@
 use super::common::{Group, KeyAbsenceProof, ProvenLine};
 use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{
-    Extent, SignatureField, read_frame, read_message_header, read_suite, read_tail, write_message, write_suite,
+    Extent, SignatureField, check_suite_for, read_frame, read_message_header, read_suite, read_tail, write_message,
+    write_suite,
 };
 use super::group_state::{GroupState, OwnerKeyUpdate};
 use super::kinds::MessageKind;
@@ -358,6 +359,7 @@ impl<'a> Element<'a> for CopiedKeyEvidence<'a> {
             None,
             Extent::Whole,
             &|sink| {
+                check_suite_for(self.cipher_suite, suite)?;
                 write_suite(sink, self.cipher_suite)?;
                 put_fixed(sink, self.device_key, suite.lengths().device_key, EVIDENCE_DEVICE_KEY)?;
                 self.first.write(suite, sink)?;
@@ -443,10 +445,16 @@ impl<'a> Element<'a> for HostLine<'a> {
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::HostLine, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
-            self.owner_key_updates.write(sink, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, HOST_LINE_UPDATES)?;
+            self.owner_key_updates.write(
+                sink,
+                suite,
+                LengthWidth::Four,
+                MAX_OWNER_KEY_UPDATE_ELEMENTS,
+                HOST_LINE_UPDATES,
+            )?;
             self.group_state.write(suite, sink)?;
             self.host_line.write(suite, sink)?;
-            self.own_line.write(sink, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, HOST_LINE_OWN_LINE)?;
+            self.own_line.write(sink, suite, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, HOST_LINE_OWN_LINE)?;
             self.own_absence.write(suite, sink)
         })
     }

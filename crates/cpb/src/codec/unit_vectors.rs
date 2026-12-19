@@ -487,7 +487,9 @@ fn read(vector: &Vector<'_>, suite: CipherSuite) -> Option<Reading> {
             reading(OwnerRequestContent::decode(bytes, suite), suite, |content, sink| content.encode(sink).unwrap())
         }
         ("structure", Some("HostResponseContent")) => {
-            reading(HostResponseContent::decode(bytes, suite), suite, |content, sink| content.encode(sink).unwrap())
+            reading(HostResponseContent::decode(bytes, suite), suite, |content, sink| {
+                content.encode(suite, sink).unwrap();
+            })
         }
         _ => return None,
     })
@@ -525,8 +527,11 @@ fn group_of(value: &Value) -> Group<'static> {
 }
 
 /// `bytes` with the label the core writes, `fixed`, replaced by `label`: a one-byte length and
-/// the label start each structure that carries one (format 10.1, 10.3, 11.3, 8.6).
-fn with_label(bytes: &[u8], fixed: &[u8], label: &[u8]) -> Vec<u8> {
+/// the label start each structure that carries one (format 10.1, 10.3, 10.4, 11.3, 8.6). The
+/// vectors give each structure a label of their own to check its form; the labels of the core
+/// are checked against the text by `labels_are_those_of_the_text`.
+fn with_label(bytes: &[u8], fixed: Label, label: &[u8]) -> Vec<u8> {
+    let fixed = fixed.bytes();
     let mut written = vec![u8::try_from(fixed.len()).unwrap()];
     written.extend_from_slice(fixed);
     assert!(bytes.starts_with(&written), "the core writes its own label first");
@@ -563,19 +568,26 @@ fn build(name: &str, value: &Value, suite: CipherSuite) -> Option<Vec<u8>> {
             sink.0.extend_from_slice(bytes_of(&value["to_be_signed"]));
         }
         "ShortCodeContext" => {
-            ShortCodeContext { cipher_suite: suite_of(&value["cipher_suite"]), group: group_of(&value["group"]) }
-                .write(&mut sink)
-                .unwrap();
+            let context =
+                ShortCodeContext { cipher_suite: suite_of(&value["cipher_suite"]), group: group_of(&value["group"]) };
+            // A suite without the short code has no such context: the codec refuses to write it,
+            // and the empty bytes then differ from the vector's.
+            if context.write(&mut sink).is_err() {
+                return Some(Vec::new());
+            }
             return Some(with_label(&sink.0, label::SHORT_CODE, bytes_of(&value["label"])));
         }
         "KDFLabel" => {
             KdfLabel {
                 length: number(&value["length"]),
-                label: bytes_of(&value["label"]),
+                label: label::PACKET_KEY,
                 context: KdfContext::Bytes(bytes_of(&value["context"])),
             }
             .write(&mut sink)
             .unwrap();
+            let length_field = sink.0.split_off(size_of::<u16>());
+            let relabeled = with_label(&length_field, label::PACKET_KEY, bytes_of(&value["label"]));
+            sink.0.extend_from_slice(&relabeled);
         }
         "KeyContext" => {
             let exchange = Exchange::ALL
@@ -610,9 +622,10 @@ fn build(name: &str, value: &Value, suite: CipherSuite) -> Option<Vec<u8>> {
             return Some(with_label(&sink.0, label::BINDER, bytes_of(&value["label"])));
         }
         "RefHashInput" => {
-            RefHashInput { label: bytes_of(&value["label"]), value: RefHashValue::Bytes(bytes_of(&value["value"])) }
+            RefHashInput { label: label::KEY_REFERENCE, value: RefHashValue::Bytes(bytes_of(&value["value"])) }
                 .write(&mut sink)
                 .unwrap();
+            return Some(with_label(&sink.0, label::KEY_REFERENCE, bytes_of(&value["label"])));
         }
         "OwnerRequestInfo" => {
             OwnerRequestInfo {

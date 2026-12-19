@@ -308,6 +308,12 @@ pub(crate) fn read_suite(reader: &mut Reader<'_>, suite: CipherSuite) -> Result<
 /// Length in bytes of a `CipherSuite` field (format 4.2: `uint16`).
 const SUITE_FIELD_LENGTH: usize = 2;
 
+/// Refuses a value whose `cipher_suite` is not `suite`, the suite of the message or structure it
+/// is written into: the reader of that suite would refuse it (format 3.5, 4.1).
+pub(crate) fn check_suite_for(value: CipherSuite, suite: CipherSuite) -> Result<(), EncodeError> {
+    if value == suite { Ok(()) } else { Err(EncodeError::new(EncodeProblem::ValueOutOfRange, SUITE_PLACE)) }
+}
+
 /// Writes a `CipherSuite` field.
 pub(crate) fn write_suite<S: Sink + ?Sized>(sink: &mut S, suite: CipherSuite) -> Result<(), EncodeError> {
     put_u16(sink, suite.value(), SUITE_PLACE)
@@ -462,7 +468,7 @@ impl<'a> AnyMessage<'a> {
             Self::BootstrapHostAnnouncement(message) => message.write(suite, sink),
             Self::BootstrapDeviceAnnouncement(message) => message.write(suite, sink),
             Self::AdmissionRequest(message) => message.write(suite, sink),
-            Self::Packet(message) => message.encode(sink),
+            Self::Packet(message) => message.encode(suite, sink),
             Self::OwnerRequest(message) => message.write(suite, sink),
             Self::HostResponse(message) => message.write(suite, sink),
             Self::OwnerRequestAuthorization(message) => message.write(suite, sink),

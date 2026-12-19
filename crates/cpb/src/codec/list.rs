@@ -155,7 +155,12 @@ impl<'a, T: Element<'a>> List<'a, T> {
         let mut elements = Reader::new(bytes);
         let mut count: usize = 0;
         while !elements.is_empty() {
+            let before = elements.remaining();
             T::read(&mut elements, suite)?;
+            // An element that reads no byte would be read again forever.
+            if elements.remaining() >= before {
+                return Err(DecodeError::malformed(place));
+            }
             count = count.checked_add(1).ok_or(DecodeError::malformed(place))?;
             if count > max_elements {
                 return Err(DecodeError::malformed(place));
@@ -196,14 +201,18 @@ impl<'a, T: Element<'a>> List<'a, T> {
 
     /// Writes the list with its length; a list of more than `max_elements` elements has no
     /// encoding in its field.
+    ///
+    /// The elements were read in the suite of the list; written into a value of another `suite`
+    /// they would be read in that suite, so the list has no encoding there.
     pub(crate) fn write<S: Sink + ?Sized>(
         &self,
         sink: &mut S,
+        suite: CipherSuite,
         width: LengthWidth,
         max_elements: usize,
         place: Place,
     ) -> Result<(), EncodeError> {
-        if self.count > max_elements {
+        if self.count > max_elements || self.suite != suite {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, place));
         }
         width.write(sink, self.bytes.len(), place)?;

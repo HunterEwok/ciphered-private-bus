@@ -18,52 +18,92 @@ use super::numbers::{MIN_LABEL_LENGTH, NO_SUITE, ONE_BYTE_LIST_CEILING, TWO_BYTE
 use super::suite::CipherSuite;
 use super::writer::{Counter, Sink, put_fixed, put_u8, put_u16, put_u32};
 
+/// A label of the bus (format A.5): one of the constants of [`label`], each with its prefix
+/// "CPB ". No other value of the type can be made, so no input is written with a label the
+/// format does not have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Label(&'static [u8]);
+
+impl Label {
+    /// The bytes of the label, its prefix included.
+    #[must_use]
+    pub const fn bytes(self) -> &'static [u8] {
+        self.0
+    }
+}
+
 /// The labels of the bus (format A.5), each with its prefix "CPB ".
 pub mod label {
+    use super::Label;
+
     /// `ExpandWithLabel` of the packet key (format 10.2).
-    pub const PACKET_KEY: &[u8] = b"CPB packet key";
+    pub const PACKET_KEY: Label = Label(b"CPB packet key");
     /// `ExpandWithLabel` of the packet IV (format 10.2).
-    pub const PACKET_IV: &[u8] = b"CPB packet iv";
+    pub const PACKET_IV: Label = Label(b"CPB packet iv");
     /// `ExpandWithLabel` of the key pointer (format 10.2).
-    pub const KEY_POINTER: &[u8] = b"CPB key pointer";
+    pub const KEY_POINTER: Label = Label(b"CPB key pointer");
     /// `BinderInput` (format 10.3).
-    pub const BINDER: &[u8] = b"CPB binder";
+    pub const BINDER: Label = Label(b"CPB binder");
     /// `OwnerRequestInfo` (format 11.3).
-    pub const OWNER_REQUEST: &[u8] = b"CPB owner request";
+    pub const OWNER_REQUEST: Label = Label(b"CPB owner request");
     /// `ShortCodeContext` (format 8.6).
-    pub const SHORT_CODE: &[u8] = b"CPB short code";
+    pub const SHORT_CODE: Label = Label(b"CPB short code");
     /// `RefHash` of `request_ref` (format 11.3, 11.4).
-    pub const REQUEST_REFERENCE: &[u8] = b"CPB request reference";
+    pub const REQUEST_REFERENCE: Label = Label(b"CPB request reference");
     /// HPKE Export of the host response (format 11.4).
-    pub const HOST_RESPONSE: &[u8] = b"CPB host response";
+    pub const HOST_RESPONSE: Label = Label(b"CPB host response");
     /// `ExpandWithLabel` of the response key (format 11.4).
-    pub const RESPONSE_KEY: &[u8] = b"CPB response key";
+    pub const RESPONSE_KEY: Label = Label(b"CPB response key");
     /// `ExpandWithLabel` of the response nonce (format 11.4).
-    pub const RESPONSE_NONCE: &[u8] = b"CPB response nonce";
+    pub const RESPONSE_NONCE: Label = Label(b"CPB response nonce");
     /// `RefHash` of a key reference (format 10.4).
-    pub const KEY_REFERENCE: &[u8] = b"CPB key reference";
+    pub const KEY_REFERENCE: Label = Label(b"CPB key reference");
     /// `RefHash` of a session reference (format 10.4).
-    pub const SESSION_REFERENCE: &[u8] = b"CPB session reference";
+    pub const SESSION_REFERENCE: Label = Label(b"CPB session reference");
     /// `RefHash` of a code number (format 10.4).
-    pub const CODE_NUMBER: &[u8] = b"CPB code number";
+    pub const CODE_NUMBER: Label = Label(b"CPB code number");
     /// `RefHash` of a display name hash (format 10.4).
-    pub const DISPLAY_NAME: &[u8] = b"CPB display name";
+    pub const DISPLAY_NAME: Label = Label(b"CPB display name");
     /// `RefHash` of a group name hash (format 10.4).
-    pub const GROUP_NAME: &[u8] = b"CPB group name";
+    pub const GROUP_NAME: Label = Label(b"CPB group name");
     /// `RefHash` of a group state hash (format 10.4).
-    pub const GROUP_STATE: &[u8] = b"CPB group state";
+    pub const GROUP_STATE: Label = Label(b"CPB group state");
     /// `RefHash` of a group state certificate hash (format 10.4).
-    pub const GROUP_STATE_CERTIFICATE: &[u8] = b"CPB group state certificate";
+    pub const GROUP_STATE_CERTIFICATE: Label = Label(b"CPB group state certificate");
     /// `RefHash` of a next owner key hash (format 10.4).
-    pub const NEXT_OWNER_KEY: &[u8] = b"CPB next owner key";
+    pub const NEXT_OWNER_KEY: Label = Label(b"CPB next owner key");
     /// `RefHash` of the `encapsulation` field that carried one side's secret (format 10.2, 10.4).
-    pub const ENCAPSULATION_REFERENCE: &[u8] = b"CPB encapsulation reference";
+    pub const ENCAPSULATION_REFERENCE: Label = Label(b"CPB encapsulation reference");
+
+    /// Every label: those of format A.5 in its order, then the reference of an encapsulation in
+    /// the key context (format 10.2).
+    pub const ALL: &[Label] = &[
+        PACKET_KEY,
+        PACKET_IV,
+        KEY_POINTER,
+        BINDER,
+        OWNER_REQUEST,
+        SHORT_CODE,
+        REQUEST_REFERENCE,
+        HOST_RESPONSE,
+        RESPONSE_KEY,
+        RESPONSE_NONCE,
+        KEY_REFERENCE,
+        SESSION_REFERENCE,
+        CODE_NUMBER,
+        DISPLAY_NAME,
+        GROUP_NAME,
+        GROUP_STATE,
+        GROUP_STATE_CERTIFICATE,
+        NEXT_OWNER_KEY,
+        ENCAPSULATION_REFERENCE,
+    ];
 }
 
 const LABEL: Place = Place::new("label", "label", "10.1");
 
-fn write_label<S: Sink + ?Sized>(sink: &mut S, label: &[u8]) -> Result<(), EncodeError> {
-    write_opaque_list(sink, label, LengthWidth::One, MIN_LABEL_LENGTH, ONE_BYTE_LIST_CEILING, LABEL)
+fn write_label<S: Sink + ?Sized>(sink: &mut S, label: Label) -> Result<(), EncodeError> {
+    write_opaque_list(sink, label.bytes(), LengthWidth::One, MIN_LABEL_LENGTH, ONE_BYTE_LIST_CEILING, LABEL)
 }
 
 /// The start of `SignatureContent` (format 3.4): the cipher suite and the Group in which a
@@ -154,6 +194,8 @@ pub struct ShortCodeContext<'a> {
     pub group: Group<'a>,
 }
 
+const SHORT_CODE_SUITE: Place = Place::new("ShortCodeContext", "cipher_suite", "8.6");
+
 impl ShortCodeContext<'_> {
     /// Writes the context.
     ///
@@ -161,6 +203,10 @@ impl ShortCodeContext<'_> {
     ///
     /// A field of `group` has the wrong length, or the sink is full.
     pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+        // A suite without the short bootstrapping code has no context for it (format 8.6).
+        if self.cipher_suite.lengths().short_code_digits.is_none() {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, SHORT_CODE_SUITE));
+        }
         write_label(sink, label::SHORT_CODE)?;
         write_suite(sink, self.cipher_suite)?;
         self.group.write(self.cipher_suite, sink)
@@ -248,7 +294,7 @@ pub struct KdfLabel<'a> {
     /// `length` of the output, in bytes.
     pub length: u16,
     /// `label`, with its prefix "CPB " (one of [`label`]).
-    pub label: &'static [u8],
+    pub label: Label,
     /// `context`.
     pub context: KdfContext<'a>,
 }
@@ -318,7 +364,7 @@ const REF_VALUE: Place = Place::new("RefHashInput", "value", "10.4");
 #[derive(Clone, Copy, Debug)]
 pub struct RefHashInput<'a> {
     /// `label`, one of the `RefHash` labels of [`label`].
-    pub label: &'static [u8],
+    pub label: Label,
     /// `value`.
     pub value: RefHashValue<'a>,
 }
@@ -359,19 +405,30 @@ impl RefHashInput<'_> {
                 let length =
                     u32::try_from(counter.total()).map_err(|_| EncodeError::new(EncodeProblem::TooLong, REF_VALUE))?;
                 put_u32(sink, length, REF_VALUE)?;
-                let mut forward = ForwardSink(sink);
-                write(&mut forward)
+                let mut forward = CountingSink { sink, total: 0 };
+                write(&mut forward)?;
+                // A function that writes another number of bytes the second time would leave a
+                // length that does not match its value.
+                if forward.total == counter.total() {
+                    Ok(())
+                } else {
+                    Err(EncodeError::new(EncodeProblem::FieldLength, REF_VALUE))
+                }
             }
         }
     }
 }
 
-/// Passes `dyn Sink` writes through to a sink of any type.
-struct ForwardSink<'s, S: Sink + ?Sized>(&'s mut S);
+/// Passes `dyn Sink` writes through to a sink of any type, and counts their bytes.
+struct CountingSink<'s, S: Sink + ?Sized> {
+    sink: &'s mut S,
+    total: usize,
+}
 
-impl<S: Sink + ?Sized> Sink for ForwardSink<'_, S> {
+impl<S: Sink + ?Sized> Sink for CountingSink<'_, S> {
     fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
-        self.0.put(bytes, place)
+        self.total = self.total.checked_add(bytes.len()).ok_or(EncodeError::new(EncodeProblem::TooLong, place))?;
+        self.sink.put(bytes, place)
     }
 }
 

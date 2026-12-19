@@ -217,7 +217,7 @@ fn owner_request_and_host_response_contents_read_back() {
         let requests = list_of(suite, &[request, request], MAX_MEMBER_LIST_ELEMENTS);
         let response = HostResponseContent { admission_requests: requests };
         let mut sink = VecSink::default();
-        response.encode(&mut sink).unwrap();
+        response.encode(suite, &mut sink).unwrap();
         assert_eq!(HostResponseContent::decode(&sink.0, suite).unwrap(), response);
     }
 }

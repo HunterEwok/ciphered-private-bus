@@ -75,12 +75,12 @@ pub struct Packet<'a> {
 
 impl<'a> Packet<'a> {
     /// Reads a packet that the transport delivered whole (format 9.1, 12): the header, then the
-    /// sealed bytes to the end, which hold at least the tag and one byte of plaintext.
+    /// sealed bytes to the end, which hold at least the tag of the suite.
     ///
     /// # Errors
     ///
-    /// Another major version, a kind other than `packet`, a header cut short, or sealed bytes too
-    /// short for a plaintext of one byte and the tag of the suite.
+    /// Another major version, a kind other than `packet`, a header cut short, or sealed bytes
+    /// shorter than the tag of the suite.
     pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
         let header = read_message_header(bytes)?;
         if header.kind != MessageKind::Packet {
@@ -100,12 +100,16 @@ impl<'a> Packet<'a> {
         Ok(Self { header: PacketHeader { minor_version: header.minor_version, key_pointer, sequence_number }, sealed })
     }
 
-    /// Writes the packet: its header, then the sealed bytes.
+    /// Writes the packet of a key of `suite`: its header, then the sealed bytes.
     ///
     /// # Errors
     ///
-    /// The sink is full.
-    pub fn encode<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    /// The sealed bytes are shorter than the tag of `suite`, which no reader takes, or the sink is
+    /// full.
+    pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        if self.sealed.len() < suite.lengths().aead_tag {
+            return Err(EncodeError::new(EncodeProblem::FieldLength, PACKET_SEALED));
+        }
         sink.put(&self.header.to_bytes(), PACKET_HEADER)?;
         sink.put(self.sealed, PACKET_SEALED)
     }
@@ -441,11 +445,11 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
     fn write_fields<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         self.check_shape().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         put_u32(sink, self.group_state_number, UPDATE_NUMBER)?;
-        self.owner_key_updates.write(sink, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;
+        self.owner_key_updates.write(sink, suite, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;
         self.group_state.write(suite, sink)?;
         self.group_name.write(suite, sink)?;
         self.host_line.write(suite, sink)?;
-        self.own_line.write(sink, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, UPDATE_OWN_LINE)?;
+        self.own_line.write(sink, suite, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, UPDATE_OWN_LINE)?;
         self.own_absence.write(suite, sink)?;
         self.group_state_certificate.write(suite, sink)
     }

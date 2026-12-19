@@ -4,7 +4,7 @@
 //! Structures shared by many messages (format 5, 6.2, 6.5, 6.8).
 
 use super::error::{DecodeError, EncodeError, Place};
-use super::frame::{read_suite, write_suite};
+use super::frame::{check_suite_for, read_suite, write_suite};
 use super::line_set::LineSet;
 use super::list::{Element, LengthWidth, List, read_opaque_list, write_opaque_list};
 use super::numbers::{
@@ -64,7 +64,8 @@ impl<'a> Element<'a> for NextOwnerKey<'a> {
         Ok(Self { cipher_suite, owner_key: reader.bytes(cipher_suite.lengths().owner_key, NEXT_OWNER_KEY)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        check_suite_for(self.cipher_suite, suite)?;
         write_suite(sink, self.cipher_suite)?;
         put_fixed(sink, self.owner_key, self.cipher_suite.lengths().owner_key, NEXT_OWNER_KEY)
     }
@@ -349,7 +350,7 @@ impl<'a> Element<'a> for KeyAbsenceProof<'a> {
         Ok(Self { neighbors: List::read(reader, suite, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, NEIGHBORS)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
-        self.neighbors.write(sink, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, NEIGHBORS)
+    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        self.neighbors.write(sink, suite, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, NEIGHBORS)
     }
 }

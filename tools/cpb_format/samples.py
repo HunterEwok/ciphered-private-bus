@@ -67,6 +67,9 @@ NEXT_OWNER_KEY_TYPE = "NextOwnerKey"
 LINE_TYPE = "GroupStateLine"
 # Fields that hold the whole public key, or the key reference, of the device that signs.
 DEVICE_KEY_FIELDS = frozenset({"device_key", "member_key"})
+# A message that holds the host's line and the device's own line, each with its inclusion proof.
+HOST_LINE_FIELD = "host_line"
+HOST_AND_OWN_LINE_FIELDS = frozenset({HOST_LINE_FIELD, "own_line"})
 DEVICE_REFERENCE_FIELDS = frozenset({"device"})
 DEVICE_REFERENCE_FIELDS_BY_TYPE = {"AdmissionRequest": "host"}
 KEY_REFERENCE_LABEL = b"CPB key reference"
@@ -190,8 +193,17 @@ class SampleMaker:
                 value["pbkdf_iterations"] = self.schema.numbers["min_pbkdf_iterations"]
         if self.signer is not None:
             self.bind_keys(type_name, value, self.signer)
+            self.give_host_line_its_own_key(value)
             self.sign(type_name, value, self.signer)
         return value
+
+    def give_host_line_its_own_key(self, value: dict[str, Any]) -> None:
+        """The host's line beside the device's own line holds another key than the signer's: no two
+        lines of a group state have the same `member_key` (Section 6.2)."""
+        if not value.keys() >= HOST_AND_OWN_LINE_FIELDS:
+            return
+        host_line = value[HOST_LINE_FIELD]["line"]
+        host_line["member_key"] = self.filler(len(host_line["member_key"]))
 
     def bind_keys(self, type_name: str, value: dict[str, Any], signer: Signer) -> None:
         """Puts the signer's keys, and the references to them, in the fields that name them."""

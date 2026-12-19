@@ -61,7 +61,7 @@ Each section of a file of `crypto/` is a list of cases of one operation of the s
 | `ref_hash` | `RefHash(label, value)`, Section 10.4 | `ref_hash_input` and `hash` equal |
 | `packet_keys` | the key schedule of each exchange, in each direction, Section 10.2 | `key_context`, `ikm`, `prk`, `key`, `iv` and `key_pointer` equal; each `secret_of_*` is what `Decap` of `encapsulation_of_*` gives under the session private key of the other device in `keys` |
 | `binders` | the binder of Section 10.3 | `binder_input` and `binder` equal |
-| `signatures` | `Verify(public_key, signature_content, signature)`, Section 4.9 | as `result` says |
+| `signatures` | `Verify(public_key, signature_content, signature)`, Section 4.9 | as `result` says; in a suite whose keys are points, `Verify` also refuses a public key off the curve, with a coordinate not below p or, in suite 0x0005, outside the subgroup of order q: no check of form refuses such a key before it |
 | `key_encapsulation` | `Decap(encapsulation, private_key)`, or `Encap(public_key)` where `operation` is `Encap` | as `result` says; a valid `Decap` gives `shared_secret` |
 | `packets` | `AEAD-Open(record_key, nonce, header, ciphertext)` of Section 9.2 | as `result` says; a valid case gives `content`. `nonce` and `record_key` come from `key`, `iv` and `sequence_number` (in suite 0x0005 `record_key` is `TLSTREE(key, sequence_number)`) |
 | `owner_requests` | the recipient's side of Sections 11.3 and 11.4 | as `result` says; a valid case opens to `content`, and `host_response` opens with the key the request exports |

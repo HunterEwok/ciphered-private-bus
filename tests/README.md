@@ -176,7 +176,9 @@ the tests. It has a row for each `safety` line of `models/bus/bus.pyv`, for each
 take, for each `executable_` lemma of `models/keys/keys.spthy` and for each variant its header
 lists. A row names the tests that reproduce the run or check the property, or says what the tests
 still need (`awaits`) or why the interface does not show it (`outside`); a row of an impossible run
-with tests also says how the core refuses it (`refused_by`). A variant of the keys model leaves out
+with tests also says how the core refuses it (`refused_by`). A test named by a run passes through
+the steps that make the run what it is and checks its outcome; it does not repeat the run step by
+step. A variant of the keys model leaves out
 one check of a device: the tests of its row make sure the core makes that check.
 `.github/scripts/check_model_table.py` checks that every property, run, lemma and variant has
 exactly one row, that the description of a run or a variant is the one of the model, and that every

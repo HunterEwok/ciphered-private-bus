@@ -340,9 +340,14 @@ class GostSignature:
         length = self.parameters.length
         if len(signature) != self.signature_length:
             return False
+        curve = self.parameters.curve
         try:
-            public = self.parameters.curve.decode_little_endian(public_key)
+            public = curve.decode_little_endian(public_key)
         except PointError:
+            return False
+        if curve.multiply(curve.order, public) is not None:
+            # A point outside the subgroup of order q is no key of the algorithm: [RFC7091] makes
+            # the public key Q = dP, which always lies in it.
             return False
         r = int.from_bytes(signature[:length], "little")
         s = int.from_bytes(signature[length:], "little")

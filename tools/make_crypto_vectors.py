@@ -26,10 +26,11 @@ import functools
 import hashlib
 import json
 import sys
+from collections.abc import Callable, Iterator
 from typing import Any
 
-from cpb_crypto import curves, kem, pake, suites
-from cpb_crypto.curves import P256_ORDER
+from cpb_crypto import curves, gost, kem, pake, signatures, suites
+from cpb_crypto.curves import P256_ORDER, Point, PrimeCurve
 from cpb_crypto.suites import CipherSuite
 from cpb_format import codec
 from cpb_format.schema import ROOT, Schema, load, suite_name
@@ -89,6 +90,35 @@ def flip(data: bytes, position: int) -> bytes:
     """The bytes with the lowest bit of one byte changed; a negative position counts from the end."""
     index = position % len(data)
     return data[:index] + bytes([data[index] ^ LOW_BIT]) + data[index + 1 :]
+
+
+def key_curve(scheme: Any) -> tuple[PrimeCurve, Callable[[Point], bytes]] | None:
+    """The curve of a signature scheme whose public key is a point, and how the point is written
+    (format.md, Sections 4.3, 4.7 and 4.8); None for a scheme of another kind."""
+    if scheme is signatures.ECDSA_P256:
+        return curves.P256_CURVE, curves.P256_CURVE.encode_uncompressed
+    if isinstance(scheme, signatures.Sm2):
+        return scheme.curve, scheme.curve.encode_uncompressed
+    if isinstance(scheme, gost.GostSignature):
+        curve = scheme.parameters.curve
+        return curve, curve.encode_little_endian
+    return None
+
+
+def square_root(curve: PrimeCurve, value: int) -> int | None:
+    """A square root modulo p, where p is 3 modulo 4, as every curve here has; None if there is none."""
+    if curve.p % curves.SQUARE_ROOT_MODULUS != curves.SQUARE_ROOT_REMAINDER:
+        raise ValueError(f"{curve.name}: p is not 3 modulo 4")
+    root = pow(value, (curve.p + 1) // curves.SQUARE_ROOT_MODULUS, curve.p)
+    return root if root * root % curve.p == value % curve.p else None
+
+
+def points_by_x(curve: PrimeCurve, below: int) -> Iterator[tuple[int, int]]:
+    """The points of the curve with x = 0, 1, 2, ... below `below`, one for each x that has one."""
+    for x in range(below):
+        y = square_root(curve, x * x * x + curve.a * x + curve.b)
+        if y is not None:
+            yield x, y
 
 
 class SuiteVectors:
@@ -545,21 +575,88 @@ class SuiteVectors:
                 variants.append(
                     ("s replaced by n - s (format.md, Section 3.4)", high_s(signature), content, ACCEPTABLE)
                 )
-            for description, candidate, verified_content, result in variants:
-                if result != ACCEPTABLE and scheme.verify(public, verified_content, candidate) != (result == VALID):
+            keyed = [(description, public, *rest) for description, *rest in variants]
+            keyed += self.verification_key_cases(scheme, private, public, content, signature)
+            for description, key, candidate, verified_content, result in keyed:
+                if result != ACCEPTABLE and scheme.verify(key, verified_content, candidate) != (result == VALID):
                     raise AssertionError(f"{self.label(signer)}: {description} does not verify as {result}")
                 cases.append(
                     {
                         "section": "3.4",
                         "signer": signer,
                         "description": description,
-                        "public_key": public.hex(),
+                        "public_key": key.hex(),
                         "signature_content": verified_content.hex(),
                         "signature": candidate.hex(),
                         "result": result,
                     }
                 )
         return cases
+
+    def verification_key_cases(
+        self, scheme: Any, private: bytes, public: bytes, content: bytes, signature: bytes
+    ) -> list[tuple[str, bytes, bytes, bytes, str]]:
+        """Verification under a public key that is no key of its algorithm, which no check of form
+        refuses before Verify: a point off the curve, a coordinate not below p and, on a curve with a
+        cofactor, a point outside the subgroup of order q. Verify refuses each."""
+        found = key_curve(scheme)
+        if found is None:
+            return []
+        curve, encode = found
+        little_endian = isinstance(scheme, gost.GostSignature)
+        point = curve.decode_little_endian(public) if little_endian else curve.decode_uncompressed(public)
+        x, y = point
+        cases = [
+            ("the public key is a point off the curve", encode((x, (y + 1) % curve.p)), signature, content, INVALID)
+        ]
+        room = (1 << (curve.element_length * BITS_PER_BYTE)) - curve.p
+        small = next(points_by_x(curve, room), None)
+        if small is not None:
+            cases.append(
+                (
+                    "x of the public key is p more than x of a point on the curve",
+                    encode((small[0] + curve.p, small[1])),
+                    signature,
+                    content,
+                    INVALID,
+                )
+            )
+        if curve.cofactor != 1:
+            cases.append(self.outside_subgroup_case(scheme, curve, private, point, content))
+        return cases
+
+    def outside_subgroup_case(
+        self, scheme: gost.GostSignature, curve: PrimeCurve, private: bytes, point: tuple[int, int], content: bytes
+    ) -> tuple[str, bytes, bytes, bytes, str]:
+        """The public key plus a point T of small order, with a signature whose u2 of [RFC7091],
+        Section 6.2, is a multiple of the order of T: without the check of the subgroup, u2 * T
+        vanishes and the signature verifies under that key."""
+        torsion = next(
+            torsion
+            for torsion in (curve.multiply(curve.order, candidate) for candidate in points_by_x(curve, curve.p))
+            if torsion is not None
+        )
+        torsion_order = next(order for order in range(1, curve.cofactor + 1) if curve.multiply(order, torsion) is None)
+        outside = curve.add(point, torsion)
+        digest = scheme.digest_number(content)
+        length = scheme.parameters.length
+        for nonce in range(1, curve.order):
+            signature = scheme.sign_with_nonce(private, content, nonce)
+            r = int.from_bytes(signature[:length], "little")
+            s = int.from_bytes(signature[length:], "little")
+            if (-r * pow(digest, -1, curve.order)) % curve.order % torsion_order == 0:
+                break
+        if not scheme.verify_number(outside, digest, r, s):
+            raise AssertionError(
+                f"{self.label('outside the subgroup')}: the signature does not verify without the check"
+            )
+        return (
+            f"the public key is a point outside the subgroup of order q (plus a point of order {torsion_order})",
+            curve.encode_little_endian(outside),
+            signature,
+            content,
+            INVALID,
+        )
 
     def key_encapsulation(self) -> list[dict[str, Any]]:
         scheme = self.suite.kem

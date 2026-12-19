@@ -1137,6 +1137,16 @@ class Cases:
             description="own_absence has a neighbor beside own_line",
         )
         self.malformed(
+            "GroupStateUpdatePacketContent",
+            "two-lines-same-key",
+            lambda value: value["host_line"]["line"].update(
+                member_key=value["own_line"][0]["line"]["line"]["member_key"]
+            ),
+            section="6.2",
+            requirements=("R-014",),
+            description="host_line and own_line with the same member_key",
+        )
+        self.malformed(
             "BootstrapPacketContent",
             "host-line-has-permissions",
             lambda value: host_line_permission(value, value["group_state"], value["host_line"]["permissions"]),

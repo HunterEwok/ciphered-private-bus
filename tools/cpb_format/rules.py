@@ -337,6 +337,11 @@ def _check_group_state_update(schema: Schema, value: dict[str, Any], suite: int)
     line_count = value["group_state"]["line_count"]
     for named in value["own_line"]:
         _check_proven_line(named["line"], line_count)
+    keys = [value["host_line"]["line"]["member_key"]] + [
+        named["line"]["line"]["member_key"] for named in value["own_line"]
+    ]
+    if len(set(keys)) != len(keys):
+        raise _malformed("6.2", "two lines have the same member_key")
     certificate = value["group_state_certificate"]
     if certificate["host"] >= line_count:
         raise _malformed("9.6", "the host of group_state_certificate is not below line_count")

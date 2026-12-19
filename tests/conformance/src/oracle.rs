@@ -68,10 +68,9 @@ const TAKING: [cpb_event_kind; 9] = [
     cpb_event_kind::CPB_EVENT_BOOTSTRAPPED,
     cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD,
 ];
-/// Of those, what a host that took the group closure may still report: it starts sessions and
-/// moves through the epochs it brings others to.
-const CLOSING_HOST_STEPS: [cpb_event_kind; 2] =
-    [cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, cpb_event_kind::CPB_EVENT_SESSION_STARTED];
+/// Of those, what a host that took the group closure may still report: it starts sessions with the
+/// members it brings. It discards owner key updates, so it never moves to another epoch.
+const CLOSING_HOST_STEPS: [cpb_event_kind; 1] = [cpb_event_kind::CPB_EVENT_SESSION_STARTED];
 
 /// What the oracle keeps of one device.
 #[derive(Clone, Debug, Default)]

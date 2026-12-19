@@ -5,9 +5,9 @@
 //! packets (format 9.13), setup and data packets to the host and from a group member to one without
 //! a group state certificate (9.5), a certificate of a later group state and the state request it
 //! brings (9.6, 9.11, 9.7), a group state update that removes the receiver (7.6), an update
-//! unavailable packet (9.8) and the bootstrap acknowledgement (9.9). Packets of kinds that no honest
-//! device sends to the receiver are not made here: the test has no session private key under which
-//! to seal them.
+//! unavailable packet (9.8), an evidence packet (9.14) and the bootstrap acknowledgement (9.9).
+//! Packets of kinds that no honest device sends to the receiver are not made here: the test has no
+//! session private key under which to seal them.
 
 #![deny(
     clippy::unwrap_used,
@@ -16,7 +16,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::{remove_member, update_owner_key};
+use cpb_conformance::catalog::{remove_member, start_from_older_records, update_owner_key};
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
     group_with_members, hosted_group, hosted_group_with, new_device, settle_network, state_of, step_ok,
@@ -34,6 +34,7 @@ use cpb_sys::{
 const SEED: u64 = 0x5041_434B_4554_5321;
 
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
+const COPIED_KEY_EVIDENCE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE;
 
 /// The data packets of a transfer in these tests.
 const TRANSFER_LENGTH: u32 = 3;
@@ -47,6 +48,9 @@ const FIRST_DATA_PACKET: u32 = 1;
 const ONE_KEPT_UPDATE: u32 = 1;
 /// Owner key updates a group member misses while it is out of reach: more than the host keeps.
 const MISSED_UPDATES: usize = 2;
+/// Group members of the evidence test: the receiver of the evidence and the device whose key is
+/// copied.
+const MEMBERS_FOR_EVIDENCE: usize = 2;
 /// The new display name of the group in a next group state.
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
 
@@ -548,6 +552,61 @@ fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
                 return Err(Failure::from(format!("{TEST}: T-075 the host took a copy of a packet again")));
             }
         }
+    }
+    Ok(())
+}
+
+/// A group member is out of reach while another group member starts again from an older copy of
+/// its records; the host revokes the copied key. Once reachable, the group member is given the
+/// host's certificate and evidence packets: it takes the evidence as format 7.3 says, keeping the
+/// key reference, and sends nothing of it back to the host.
+///
+/// Requirement: T-067
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_takes_evidence_from_the_host_without_sending_it_back() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, MEMBERS_FOR_EVIDENCE)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(receiver), Some(copied)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let participant = Participant::Device(receiver.device);
+        world.isolated.push(participant);
+        start_from_older_records(&mut world, TEST, copied.device)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let mark = world.mark();
+        let call = world.certify_group_state(group.host.device)?;
+        step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        settle_network(&mut world, TEST)?;
+        let sent_back = world
+            .sent_since(participant, mark)
+            .iter()
+            .any(|envelope| message_kind(&envelope.bytes) == Some(COPIED_KEY_EVIDENCE));
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-067"],
+                "format C.3, 7.3, 9.14",
+                "a group member given an evidence packet from the host about a device whose session it holds takes the \
+                 evidence: it reports CPB_EVENT_COPIED_KEY_EVIDENCE and keeps the key reference \
+                 (CPB_RECORD_COPIED_KEY_REFERENCE); it sends no copied key evidence back",
+            ),
+            &format!(
+                "events: {}; key reference kept: {}; sent evidence back: {sent_back}",
+                event_kinds(&world, participant, mark),
+                holds_record(&world, receiver.device, cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE)
+            ),
+            reported_kind(&world, receiver.device, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE)
+                && holds_record(&world, receiver.device, cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE)
+                && !sent_back,
+        )?;
     }
     Ok(())
 }

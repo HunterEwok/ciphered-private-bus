@@ -1324,7 +1324,7 @@ tests = ["tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devi
 id = "T-067"
 state = "Group member without a group state certificate, Group member"
 input = "`evidence`"
-tests = []
+tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
 
 [[transition]]
 id = "T-068"

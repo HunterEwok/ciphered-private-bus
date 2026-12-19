@@ -333,3 +333,87 @@ fn a_forgotten_transfer_number_is_taken_again_after_a_restart() -> Result<(), Fa
     }
     Ok(())
 }
+
+/// A transfer the receiver took whole stays remembered, and raises no threshold (format 9.5; goals
+/// 3 and 4): the setup packet of an earlier transfer of the same sender, delayed by the network
+/// until the later transfer was taken whole, is still taken while there is room; the setup packet
+/// of the transfer taken whole, given again in the same sessions and group state, is not.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_transfer_taken_whole_is_remembered_and_an_earlier_one_still_taken() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_transfers.rs::a_transfer_taken_whole_is_remembered_and_an_earlier_one_still_taken";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, TWO_MEMBERS)?;
+    begin_member_sessions(&mut world, TEST, &group)?;
+    let (sender, receiver) = sender_and_receiver(&group)?;
+    let receiver_participant = Participant::Device(receiver.device);
+    let (earlier_opened, earlier) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+    let delayed = take_sent_by(&mut world, sender.device);
+    let mark = world.mark();
+    let (later_opened, later) = open_run_transfer(&mut world, &sender, &receiver, RUN_TRANSFER_LENGTH)?;
+    for packet in FIRST_DATA_PACKET..=LAST_DATA_PACKET {
+        let status = send_run_packet(&mut world, &sender, &receiver, later, packet, packet == LAST_DATA_PACKET)?;
+        step(&world, TEST, "api.md 6.1", "cpb_core_send_data returns CPB_STATUS_OK", &format!("{status:?}"), {
+            status == cpb_status::CPB_STATUS_OK
+        })?;
+    }
+    let later_messages = take_sent_by(&mut world, sender.device);
+    for envelope in &later_messages {
+        world.deliver_to(envelope, receiver_participant)?;
+    }
+    settle_network(&mut world, TEST)?;
+    let (_, packets) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    let whole: Vec<u64> =
+        packets.iter().filter(|(transfer, _)| *transfer == later).map(|(_, packet)| *packet).collect();
+    step(
+        &world,
+        TEST,
+        "format 9.5",
+        "the receiver takes the later transfer whole, both of its data packets",
+        &format!("open {earlier_opened:?} and {later_opened:?}; packets of the later transfer taken {whole:?}"),
+        earlier_opened == cpb_status::CPB_STATUS_OK
+            && later_opened == cpb_status::CPB_STATUS_OK
+            && whole.len() == usize::try_from(RUN_TRANSFER_LENGTH).unwrap_or(usize::MAX),
+    )?;
+
+    let mark = world.mark();
+    for envelope in &delayed {
+        world.deliver_to(envelope, receiver_participant)?;
+    }
+    settle_network(&mut world, TEST)?;
+    let (opened, _) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "goals 3 and 4; format 9.5",
+            "the setup packet of the earlier transfer, delivered after the later transfer was taken whole, is taken: \
+             a transfer taken whole raises no threshold of transfer numbers while there is room",
+        ),
+        &format!("earlier transfer {earlier}, later {later}; transfers taken now {opened:?}"),
+        opened.contains(&earlier),
+    )?;
+
+    let setup = later_messages.first().ok_or("the later transfer sent no setup packet")?;
+    let mark = world.mark();
+    let call = world.deliver_to(setup, receiver_participant)?;
+    settle_network(&mut world, TEST)?;
+    let (opened, _) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "goal 4; format 9.5",
+            "the setup packet of the transfer taken whole, given again in the same sessions and group state, is \
+             discarded and opens nothing",
+        ),
+        &format!(
+            "{:?}; transfers taken {opened:?}; receiver: {}",
+            call.status,
+            event_kinds(&world, receiver_participant, mark)
+        ),
+        call.status == cpb_status::CPB_STATUS_DISCARDED && !opened.contains(&later),
+    )
+}

@@ -1099,20 +1099,25 @@ fn a_packet_is_not_written_with_sealed_bytes_shorter_than_the_tag() {
 /// Bytes of associated data of a packet in blocks: the 19-byte header, rounded up (format 9.10).
 const PACKET_HEADER_BLOCKS: usize = 2;
 
+/// P of format 9.2, written here apart from the constant of the code, so that a change of that
+/// constant fails this test: "P = 1 889 921", the blocks of associated data and plaintext of the
+/// longest packet of suite 0x0005.
+const LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT: u64 = 1_889_921;
+
 /// Suite 0x0005: a packet of exactly P blocks of associated data and plaintext is read and
 /// written; one of P + 1 blocks is refused as malformed before its key is looked for, and is not
 /// written. No other suite has this limit (format 9.2, 9.10).
 #[test]
 fn a_packet_longer_than_the_longest_of_suite_0x0005_is_malformed() {
     let tag = MGM.lengths().aead_tag;
-    let longest_blocks = usize::try_from(MGM_LONGEST_PACKET_BLOCKS).unwrap();
+    let longest_blocks = usize::try_from(LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT).unwrap();
     let longest_plaintext = mul(longest_blocks - PACKET_HEADER_BLOCKS, PACKET_BLOCK_LENGTH);
     let header =
         PacketHeader { minor_version: OWN_MINOR_VERSION, key_pointer: [0; KEY_POINTER_LENGTH], sequence_number: 0 };
     let sealed = vec![0; add(add(longest_plaintext, 1), tag)];
     let (longest, longer) = (&sealed[..add(longest_plaintext, tag)], sealed.as_slice());
-    assert_eq!(packet_blocks(longest.len(), tag), MGM_LONGEST_PACKET_BLOCKS);
-    assert_eq!(packet_blocks(longer.len(), tag), MGM_LONGEST_PACKET_BLOCKS + 1);
+    assert_eq!(packet_blocks(longest.len(), tag), LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT);
+    assert_eq!(packet_blocks(longer.len(), tag), LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT + 1);
 
     let mut sink = VecSink::default();
     Packet { header, sealed: longest }.encode(MGM, &mut sink).unwrap();

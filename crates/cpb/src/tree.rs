@@ -6,6 +6,7 @@
 //! `Hash(0x00 || line)` and a node `Hash(0x01 || left || right)`; an inclusion proof is checked as
 //! in RFC 9162, Section 2.1.3.2.
 
+use crate::codec::{EncodeError, Place, Sink};
 use crate::crypto::{CryptoError, SuiteCrypto};
 
 /// The byte before a leaf (RFC 9162, Section 2.1.1).
@@ -56,6 +57,43 @@ impl TreeHash {
 /// [`CryptoError`] if the suite's hash fails.
 pub fn leaf_hash(crypto: &dyn SuiteCrypto, line: &[u8]) -> Result<TreeHash, CryptoError> {
     TreeHash::of(crypto, &[&[LEAF_PREFIX], line])
+}
+
+/// Passes what a writer of the codec writes on to the hash being fed.
+struct FeedSink<'f> {
+    feed: &'f mut dyn FnMut(&[u8]),
+}
+
+impl Sink for FeedSink<'_> {
+    fn put(&mut self, bytes: &[u8], _place: Place) -> Result<(), EncodeError> {
+        (self.feed)(bytes);
+        Ok(())
+    }
+}
+
+/// The hash of a leaf whose line `write` writes, without holding the line whole: a line with
+/// the longest permissions is longer than any area the core lends to hashing.
+///
+/// # Errors
+///
+/// [`CryptoError`] if the suite's hash fails; [`CryptoError::Length`] if the line cannot be
+/// written, which a line read by the codec always can.
+pub fn written_leaf_hash(
+    crypto: &dyn SuiteCrypto,
+    write: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
+) -> Result<TreeHash, CryptoError> {
+    let length = crypto.suite().lengths().hash;
+    let mut hash = TreeHash { bytes: [0; MAX_TREE_HASH], length };
+    let mut written = Ok(());
+    crypto.hash_fed(
+        &mut |feed| {
+            feed(&[LEAF_PREFIX]);
+            written = write(&mut FeedSink { feed });
+        },
+        hash.bytes.get_mut(..length).ok_or(CryptoError::Length)?,
+    )?;
+    written.map_err(|_| CryptoError::Length)?;
+    Ok(hash)
 }
 
 /// The hash of a node: `Hash(0x01 || left || right)`.

@@ -142,7 +142,7 @@ impl TestGroup {
         Group { owner_key: &self.owner_public, epoch: self.epoch, next_owner_key_hash: &self.next_owner_key_hash }
     }
 
-    fn line_count(&self) -> u16 {
+    pub(super) fn line_count(&self) -> u16 {
         u16::try_from(self.lines.len()).unwrap()
     }
 

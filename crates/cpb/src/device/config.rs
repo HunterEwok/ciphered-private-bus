@@ -11,6 +11,8 @@
 //! | records to store | `max_queued_outputs` | [`StoreSlot`] |
 //! | events | `max_queued_outputs` | [`EventSlot`] |
 //! | log records | `max_log_records` | [`LogRecord`] |
+//! | devices whose sessions the core holds | `max_peers` | [`PeerSlot`] |
+//! | their transport addresses | `max_peers` x `max_addresses_per_peer` | [`AddressSlot`] |
 //! | bytes | the sum of the areas of [`ByteAreas`] | `u8` |
 //!
 //! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
@@ -21,6 +23,7 @@ use super::group;
 use super::log::LogRecord;
 use super::messages;
 use super::names::KeyLocation;
+use super::peers::{self, AddressSlot, PeerSlot};
 use super::records;
 use super::session;
 use super::store::StoreSlot;
@@ -174,11 +177,23 @@ impl Config {
             session_signature: largest(|suite| suite.lengths().device_signature),
             signature_content: largest(session::longest_signature_content),
             message_out: largest(messages::longest_message_sent),
+            message_in: largest(messages::longest_message_taken),
+            answer_signature: largest(|suite| suite.lengths().device_signature),
+            peer_bytes: count(self.limits.max_peers)?
+                .checked_mul(largest(peers::peer_bytes_length))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            certificate: largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE),
         };
+        let peer_slots = count(self.limits.max_peers)?;
+        let address_slots = peer_slots
+            .checked_mul(count(self.limits.max_addresses_per_peer)?)
+            .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
         Ok(MemoryPlan {
             store_slots: count(self.limits.max_queued_outputs)?,
             event_slots: count(self.limits.max_queued_outputs)?,
             log_slots: count(self.limits.max_log_records)?,
+            peer_slots,
+            address_slots,
             areas,
         })
     }
@@ -238,6 +253,16 @@ pub struct ByteAreas {
     pub signature_content: usize,
     /// The message the core lends in parts.
     pub message_out: usize,
+    /// A message the application gives in parts, held whole until its last part.
+    pub message_in: usize,
+    /// The signature of the addressed session announcement being made.
+    pub answer_signature: usize,
+    /// The bytes of each device whose session the core holds, `max_peers` times the longest
+    /// [`peers::peer_bytes_length`].
+    pub peer_bytes: usize,
+    /// The group state certificate taken for the group state held (format 6.7), its tail
+    /// included.
+    pub certificate: usize,
 }
 
 impl ByteAreas {
@@ -262,6 +287,10 @@ impl ByteAreas {
             self.session_signature,
             self.signature_content,
             self.message_out,
+            self.message_in,
+            self.answer_signature,
+            self.peer_bytes,
+            self.certificate,
         ]
         .into_iter()
         .try_fold(self.record_in, usize::checked_add)
@@ -278,6 +307,10 @@ pub struct MemoryPlan {
     pub event_slots: usize,
     /// Entries of the table of log records.
     pub log_slots: usize,
+    /// Entries of the table of devices whose sessions the core holds.
+    pub peer_slots: usize,
+    /// Entries of the table of their transport addresses.
+    pub address_slots: usize,
     /// The areas of bytes.
     pub areas: ByteAreas,
 }
@@ -300,6 +333,10 @@ pub struct Layout {
     pub events: Placement,
     /// The log records.
     pub log: Placement,
+    /// The devices whose sessions the core holds.
+    pub peers: Placement,
+    /// Their transport addresses.
+    pub addresses: Placement,
     /// The bytes.
     pub bytes: Placement,
     /// The size of the whole memory.
@@ -323,7 +360,9 @@ impl MemoryPlan {
         let store = place(self.store_slots, size_of::<StoreSlot>(), align_of::<StoreSlot>())?;
         let events = place(self.event_slots, size_of::<EventSlot>(), align_of::<EventSlot>())?;
         let log = place(self.log_slots, size_of::<LogRecord>(), align_of::<LogRecord>())?;
+        let peers = place(self.peer_slots, size_of::<PeerSlot>(), align_of::<PeerSlot>())?;
+        let addresses = place(self.address_slots, size_of::<AddressSlot>(), align_of::<AddressSlot>())?;
         let bytes = place(self.areas.total()?, 1, 1)?;
-        Ok(Layout { store, events, log, bytes, size: end })
+        Ok(Layout { store, events, log, peers, addresses, bytes, size: end })
     }
 }

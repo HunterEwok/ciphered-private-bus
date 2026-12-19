@@ -32,7 +32,7 @@ use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
 use crate::signed::verify_signed;
 use crate::status::Status;
-use crate::tree::{leaf_hash, proves_inclusion};
+use crate::tree::{leaf_hash, proves_inclusion, written_leaf_hash};
 
 use super::config::Config;
 use super::failure::{Failure, SECTION_RECORDS, here};
@@ -444,6 +444,8 @@ pub struct HeldGroup {
     pub own_index: u16,
     /// `max_session_lifetime`, in seconds.
     pub max_session_lifetime: u32,
+    /// `RefHash("CPB group state", to_be_signed)` of the group state, its first Nh bytes.
+    pub group_state_hash: [u8; MAX_HASH_LENGTH],
     /// The last group state certificate accepted for this group state, if any.
     pub certificate: Option<AcceptedCertificate>,
 }
@@ -471,6 +473,24 @@ const fn internal(source_location: &'static core::ffi::CStr) -> Failure {
 fn line_leads_to_root(crypto: &dyn SuiteCrypto, line: &ReadLine<'_>, state: &GroupState<'_>) -> Result<bool, Failure> {
     let leaf = leaf_hash(crypto, line.encoded).map_err(|_| internal(here!()))?;
     let proof = &line.line.proof;
+    proves_inclusion(crypto, &leaf, u64::from(proof.line_index), u64::from(state.line_count), proof.path, state.root)
+        .map_err(|_| internal(here!()))
+}
+
+/// Whether `line` leads at the index of its proof to the root of `state` (format 6.2). The line is
+/// hashed as it is written, so that a line of any length needs no area of its own.
+///
+/// # Errors
+///
+/// The provider fails, a defect.
+pub fn proven_line_leads_to_root(
+    crypto: &dyn SuiteCrypto,
+    line: &ProvenLine<'_>,
+    state: &GroupState<'_>,
+) -> Result<bool, Failure> {
+    let suite = crypto.suite();
+    let leaf = written_leaf_hash(crypto, &|sink| line.line.write(suite, sink)).map_err(|_| internal(here!()))?;
+    let proof = &line.proof;
     proves_inclusion(crypto, &leaf, u64::from(proof.line_index), u64::from(state.line_count), proof.path, state.root)
         .map_err(|_| internal(here!()))
 }
@@ -568,14 +588,14 @@ pub fn take_group(
 
     // The last group state certificate accepted, if it certifies this group state (format 6.7).
     let mut certificate = None;
+    let mut group_state_hash = [0; MAX_HASH_LENGTH];
+    reference(crypto, label::GROUP_STATE, RefHashValue::Bytes(to_be_signed), &mut group_state_hash)?;
     if let Some(bytes) = records.certificate_number {
         let (number_suite, number) = decode_certificate_number(bytes, config).map_err(refusal)?;
         if number_suite != suite {
             return Err(refused_set(Rule::CipherSuite, here!()));
         }
-        let mut state_hash = [0; MAX_HASH_LENGTH];
-        reference(crypto, label::GROUP_STATE, RefHashValue::Bytes(to_be_signed), &mut state_hash)?;
-        if state_hash.get(..lengths.hash) == Some(number.group_state_hash) {
+        if group_state_hash.get(..lengths.hash) == Some(number.group_state_hash) {
             let mut hash = [0; MAX_HASH_LENGTH];
             hash.get_mut(..lengths.hash).ok_or_else(|| internal(here!()))?.copy_from_slice(number.certificate_hash);
             certificate = Some(AcceptedCertificate { host_number: number.host_number, hash });
@@ -590,6 +610,7 @@ pub fn take_group(
         line_count: state.line_count,
         own_index,
         max_session_lifetime: state.max_session_lifetime,
+        group_state_hash,
         certificate,
     }))
 }

@@ -364,7 +364,7 @@ fn owner_requests(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     cases.len()
 }
 
-/// Reads the vectors of `suite` and checks every part this milestone of the core has.
+/// Reads the vectors of `suite` and checks every part the core has.
 fn check_suite(suite: CipherSuite, text: &str) {
     let vectors = source(text);
     assert_eq!(

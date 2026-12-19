@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Helpers of the unit tests of pipes: cores of real devices that pass their messages to each
+//! other, as a transport would.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::Core;
+use super::config::Config;
+use super::events::Event;
+use super::log::KeyReference;
+use super::names::Rule;
+use super::transmit::{Destination, TransportAddress};
+use super::unit_group_support::TestGroup;
+use super::unit_session_support::{START, join, poll_message};
+use super::unit_support::{Memory, entropy, first_suite, store_next};
+use crate::codec::{RefHashInput, RefHashValue, label};
+use crate::crypto::schedule::ref_hash;
+use crate::crypto::suite_crypto;
+use crate::status::Status;
+
+/// A byte of the memory of each core before it is made.
+pub(super) const PIPE_FILL_BYTE: u8 = 0xC3;
+/// The first byte of the entropy of the devices; each adds its position.
+const FIRST_ENTROPY_BYTE: u8 = 0x31;
+/// The time of the messages the tests pass, after [`START`].
+pub(super) const MESSAGE_TIME: u64 = START + 5;
+
+/// A device of a test: its core, the key of its device and its transport address.
+pub(super) struct Node<'m> {
+    pub(super) core: Core<'m>,
+    pub(super) public: Vec<u8>,
+    pub(super) address: TransportAddress,
+    /// The events polled from the core while messages passed, oldest first.
+    pub(super) events: Vec<Event>,
+}
+
+impl Node<'_> {
+    /// The kinds of the events the node reported since this was last asked, oldest first.
+    pub(super) fn event_kinds(&mut self) -> Vec<u32> {
+        self.take_events();
+        self.events.drain(..).map(Event::kind).collect()
+    }
+
+    /// Moves the events of the core into [`Node::events`], as an application polls them.
+    pub(super) fn take_events(&mut self) {
+        while let Some((event, _)) = self.core.poll_event().unwrap() {
+            self.events.push(event);
+        }
+    }
+
+    /// Its key reference.
+    pub(super) fn device(&self) -> KeyReference {
+        reference(label::KEY_REFERENCE, &self.public)
+    }
+}
+
+/// `RefHash(label, value)` in the first suite.
+pub(super) fn reference(label: crate::codec::Label, value: &[u8]) -> KeyReference {
+    let suite = first_suite();
+    let mut hash = vec![0; suite.lengths().hash];
+    ref_hash(suite_crypto(suite).unwrap(), &RefHashInput { label, value: RefHashValue::Bytes(value) }, &mut hash)
+        .unwrap();
+    KeyReference::new(&hash).unwrap()
+}
+
+/// A core with a device key of its own, made from entropy that depends on `position`.
+pub(super) fn device_core(memory: &mut Memory, config: Config, position: usize) -> Node<'_> {
+    let mut core = memory.core(config);
+    let byte = FIRST_ENTROPY_BYTE.wrapping_add(u8::try_from(position).unwrap());
+    core.add_entropy(&entropy(byte)).unwrap();
+    assert!(core.generate_device_key(u32::from(first_suite().value())).is_err(), "the seed is stored first");
+    store_next(&mut core);
+    core.generate_device_key(u32::from(first_suite().value())).unwrap();
+    store_next(&mut core);
+    let public = core.device_public_key().unwrap().to_vec();
+    let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
+    Node { core, public, address, events: Vec::new() }
+}
+
+/// The group of the keys of `nodes`, in order, with the host at `host`.
+pub(super) fn group_of(nodes: &[Node<'_>], host: u16) -> TestGroup {
+    let members: Vec<Vec<u8>> = nodes.iter().map(|node| node.public.clone()).collect();
+    TestGroup::new(first_suite(), &members, host)
+}
+
+/// Gives each node its records of `group` and starts its session.
+pub(super) fn join_all(nodes: &mut [Node<'_>], group: &TestGroup) {
+    for (index, node) in nodes.iter_mut().enumerate() {
+        join(&mut node.core, group, u16::try_from(index).unwrap());
+    }
+}
+
+/// A message one node sent.
+#[derive(Clone, Debug)]
+pub(super) struct Passed {
+    pub(super) from: usize,
+    pub(super) destination: Destination,
+    pub(super) bytes: Vec<u8>,
+}
+
+/// Every message the nodes send now, in order of the nodes.
+pub(super) fn collect(nodes: &mut [Node<'_>]) -> Vec<Passed> {
+    let mut passed = Vec::new();
+    for (from, node) in nodes.iter_mut().enumerate() {
+        while let Some(sent) = poll_message(&mut node.core) {
+            passed.push(Passed { from, destination: sent.destination, bytes: sent.bytes });
+        }
+    }
+    passed
+}
+
+/// Whether node `to` is a receiver of `message`.
+pub(super) fn reaches(nodes: &[Node<'_>], message: &Passed, to: usize) -> bool {
+    to != message.from
+        && match message.destination {
+            Destination::AllDevices => true,
+            Destination::Device { device, .. } => device == nodes[to].device(),
+            Destination::Reply { .. } => false,
+        }
+}
+
+/// Gives `bytes` to `core` whole, as from `from`.
+pub(super) fn give(core: &mut Core<'_>, from: &TransportAddress, bytes: &[u8]) -> Result<(), Status> {
+    let length = u64::try_from(bytes.len()).unwrap();
+    core.receive(MESSAGE_TIME, from, length, 0, bytes)
+}
+
+/// Passes messages among the nodes until none sends; gives the node and the check of each message
+/// discarded.
+pub(super) fn settle(nodes: &mut [Node<'_>]) -> Vec<(usize, Rule)> {
+    let mut discarded = Vec::new();
+    loop {
+        let passed = collect(nodes);
+        if passed.is_empty() {
+            return discarded;
+        }
+        for node in nodes.iter_mut() {
+            node.take_events();
+        }
+        for message in &passed {
+            for to in 0..nodes.len() {
+                if reaches(nodes, message, to) {
+                    let from = nodes[message.from].address;
+                    match give(&mut nodes[to].core, &from, &message.bytes) {
+                        Ok(()) => {}
+                        Err(Status::Discarded) => discarded.push((to, discarded_by(&nodes[to].core))),
+                        Err(status) => panic!("node {to} refused a message: {status:?}"),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The check of the last error of `core`, which must be a discard.
+pub(super) fn discarded_by(core: &Core<'_>) -> Rule {
+    let record = core.last_error().unwrap();
+    assert_eq!(record.status, Status::Discarded);
+    record.rule
+}
+
+/// The devices of most tests: two group members and the host.
+pub(super) const DEVICES: usize = 3;
+/// The first group member.
+pub(super) const FIRST: usize = 0;
+/// The second group member.
+pub(super) const SECOND: usize = 1;
+/// The host.
+pub(super) const HOST: usize = 2;
+/// The line of the host.
+pub(super) const HOST_LINE: u16 = 2;
+/// The part length of the test that gives a message in parts.
+pub(super) const RECEIVE_PART: usize = 7;
+/// A byte of the random input of the signatures the tests make.
+pub(super) const RANDOMNESS_BYTE: u8 = 0x29;
+
+/// The memories of `count` cores of `config`.
+pub(super) fn memories(config: &Config, count: usize) -> Vec<Memory> {
+    (0..count).map(|_| Memory::new(config, PIPE_FILL_BYTE)).collect()
+}
+
+/// Cores in `memories`, one device each.
+pub(super) fn nodes_in(memories: &mut [Memory], config: Config) -> Vec<Node<'_>> {
+    memories.iter_mut().enumerate().map(|(position, memory)| device_core(memory, config, position)).collect()
+}
+
+/// The slot of `device` in `core`.
+pub(super) fn slot_of(core: &Core<'_>, device: &KeyReference) -> usize {
+    core.peer_slot(device.as_bytes()).unwrap()
+}
+
+/// Three devices of one group: two members and the host, their sessions started.
+pub(super) fn started_group(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes = nodes_in(memories, config);
+    let group = group_of(&nodes, HOST_LINE);
+    join_all(&mut nodes, &group);
+    (nodes, group)
+}
+
+/// The messages of the first round: each device's own announcement.
+pub(super) fn announcements(nodes: &mut [Node<'_>]) -> Vec<Passed> {
+    let passed = collect(nodes);
+    assert!(passed.iter().all(|message| message.destination == Destination::AllDevices));
+    passed
+}
+
+/// The message of `from` in `passed`.
+pub(super) fn from_node(passed: &[Passed], from: usize) -> Vec<u8> {
+    passed.iter().find(|message| message.from == from).unwrap().bytes.clone()
+}
+
+/// Gives `bytes` to node `to` as from node `from`; the status.
+pub(super) fn give_to(nodes: &mut [Node<'_>], to: usize, from: usize, bytes: &[u8]) -> Result<(), Status> {
+    let address = nodes[from].address;
+    give(&mut nodes[to].core, &address, bytes)
+}

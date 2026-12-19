@@ -7,10 +7,13 @@
 
 use super::failure::{Failure, SECTION_SESSION, SECTION_TRANSMIT, here};
 use super::log::KeyReference;
+use super::peers::peer_bytes;
+use super::pipes::{AnswerFrom, AnswerStage, SECTION_PIPES, answer};
 use super::session::{Announcing, held_group};
 use super::{Core, Phase, group};
 use crate::codec::{Announcement, AnnouncementWithLine, Element, OWN_MINOR_VERSION, SessionAnnouncement, SliceWriter};
 use crate::status::Status;
+use zeroize::Zeroize;
 
 /// `CPB_MAX_TRANSPORT_ADDRESS_LENGTH`: the longest transport address the core keeps.
 pub const MAX_TRANSPORT_ADDRESS_LENGTH: usize = 64;
@@ -164,16 +167,84 @@ impl Core<'_> {
         if !matches!(self.phase, Phase::Started) {
             return Ok(None);
         }
-        let Some(session) = self.session.filter(|session| session.announcing == Announcing::Made { queued: true })
-        else {
+        let Some(session) = self.session.filter(|session| matches!(session.announcing, Announcing::Made { .. })) else {
             return Ok(None);
         };
+        if session.announcing == (Announcing::Made { queued: false }) {
+            if let Some(answer) = self.write_answer()? {
+                return Ok(Some(answer));
+            }
+            return self.write_next_packet();
+        }
         let length = self.write_own_announcement(session.boot_count)?;
         if let Some(own) = self.session.as_mut() {
             own.announcing = Announcing::Made { queued: false };
         }
         self.step(SECTION_TRANSMIT, here!());
         Ok(Some((Destination::AllDevices, length)))
+    }
+
+    /// Writes the own addressed session announcement that is signed, if any, to its device with
+    /// the address of its last message (format 7.2, `api.md` 5.1); its encapsulation is erased
+    /// then.
+    fn write_answer(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_PIPES, location);
+        let Some(answering) = self.answering.filter(|answering| answering.stage == AnswerStage::Signed) else {
+            return Ok(None);
+        };
+        let slot = answering.slot;
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let suite = held.suite;
+        let device = self.device_reference().ok_or_else(|| internal(here!()))?;
+        let session = self.session.ok_or_else(|| internal(here!()))?;
+        let address = self.latest_address(slot);
+        let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
+        let destination = Destination::Device { device: peer.device, address };
+        let areas = &mut self.areas;
+        let group = held_group(areas.group, self.group_records.group, &self.config)?;
+        let signature =
+            areas.answer_signature.get(..suite.lengths().device_signature).ok_or_else(|| internal(here!()))?;
+        let announcement = answer(
+            suite,
+            &AnswerFrom {
+                group: &group,
+                device: &device,
+                boot_count: session.boot_count,
+                session_key: areas.session_public,
+            },
+            peer,
+            areas.peer_bytes,
+            slot,
+            signature,
+        )
+        .ok_or_else(|| internal(here!()))?;
+        let mut writer = SliceWriter::new(areas.message_out);
+        if held.is_host() {
+            announcement.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+        } else {
+            let own_line = self
+                .group_records
+                .own_line
+                .and_then(|length| areas.own_line.get(..length))
+                .ok_or_else(|| internal(here!()))?;
+            let (_, line, _) = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
+            let message = AnnouncementWithLine {
+                minor_version: OWN_MINOR_VERSION,
+                group_state_number: held.group_state_number,
+                line: line.line,
+                announcement: Announcement::Addressed(announcement),
+                tail: &[],
+            };
+            message.write(suite, &mut writer).map_err(|_| internal(here!()))?;
+        }
+        let length = writer.written();
+        self.answering = None;
+        self.areas.answer_signature.zeroize();
+        if let Some(bytes) = peer_bytes(self.areas.peer_bytes, suite, slot) {
+            bytes.own_encapsulation.zeroize();
+        }
+        self.step(SECTION_PIPES, here!());
+        Ok(Some((destination, length)))
     }
 
     /// Writes the own session announcement: a group member's inside an `AnnouncementWithLine`

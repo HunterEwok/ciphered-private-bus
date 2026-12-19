@@ -134,3 +134,27 @@ fn every_leaf_of_every_tree_is_proved_and_nothing_else() {
         }
     }
 }
+
+/// Bytes of a line longer than any area the core lends to hashing: the longest permissions of a
+/// line are a bitmap of 8 KiB (format 5).
+const LONG_LINE: usize = 9000;
+/// The byte the long line is made of.
+const LINE_BYTE: u8 = 0x5A;
+/// Bytes a writer gives at a time, so that the line comes in several pieces.
+const PIECE: usize = 1000;
+
+#[test]
+fn a_line_hashed_as_it_is_written_has_the_hash_of_the_line_held_whole() {
+    let whole = vec![LINE_BYTE; LONG_LINE];
+    let written = written_leaf_hash(crypto(), &|sink| {
+        for piece in whole.chunks(PIECE) {
+            sink.put(piece, Place::new("test", "line", "6.2"))?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(written, leaf_hash(crypto(), &whole).unwrap());
+    let mut other = whole.clone();
+    other[LONG_LINE - 1] ^= FLIPPED_BIT;
+    assert_ne!(written, leaf_hash(crypto(), &other).unwrap());
+}

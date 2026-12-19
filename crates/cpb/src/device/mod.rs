@@ -30,7 +30,11 @@ pub mod group;
 pub mod log;
 pub mod messages;
 pub mod names;
+mod packets;
+pub mod peers;
+pub mod pipes;
 pub mod random;
+mod receive;
 pub mod records;
 pub mod session;
 pub mod store;
@@ -46,6 +50,14 @@ mod unit_group;
 mod unit_group_support;
 #[cfg(test)]
 mod unit_no_suite;
+#[cfg(test)]
+mod unit_packets;
+#[cfg(test)]
+mod unit_packets_support;
+#[cfg(test)]
+mod unit_pipes;
+#[cfg(test)]
+mod unit_pipes_support;
 #[cfg(test)]
 mod unit_records;
 #[cfg(test)]
@@ -66,12 +78,15 @@ use self::failure::{
 use self::group::HeldGroup;
 use self::log::{KeyReference, LogQueue, LogRecord};
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
+use self::peers::{AddressSlot, PeerSlot};
+use self::pipes::Answering;
 use self::random::{NotReady, RandomSource};
+use self::receive::Receiving;
 use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
 use self::session::{Announcing, OwnSession};
 use self::store::{StoreContent, StoreQueue, StoreSlot};
 use self::transmit::Lending;
-use crate::codec::{CipherSuite, Label, RefHashInput, RefHashValue, label};
+use crate::codec::{CipherSuite, Label, MessageKind, RefHashInput, RefHashValue, label};
 use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::status::Status;
 
@@ -84,6 +99,10 @@ pub struct Tables<'m> {
     pub events: &'m mut [EventSlot],
     /// The log records, `max_log_records` entries.
     pub log: &'m mut [LogRecord],
+    /// The devices whose sessions the core holds, `max_peers` entries.
+    pub peers: &'m mut [PeerSlot],
+    /// Their transport addresses, `max_addresses_per_peer` entries for each.
+    pub addresses: &'m mut [AddressSlot],
     /// The areas of bytes, [`config::ByteAreas::total`] bytes.
     pub bytes: &'m mut [u8],
 }
@@ -106,6 +125,10 @@ struct Areas<'m> {
     session_signature: &'m mut [u8],
     signature_content: &'m mut [u8],
     message_out: &'m mut [u8],
+    message_in: &'m mut [u8],
+    answer_signature: &'m mut [u8],
+    peer_bytes: &'m mut [u8],
+    certificate: &'m mut [u8],
 }
 
 impl<'m> Areas<'m> {
@@ -127,6 +150,10 @@ impl<'m> Areas<'m> {
         let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
         let (signature_content, rest) = rest.split_at_mut_checked(areas.signature_content)?;
         let (message_out, rest) = rest.split_at_mut_checked(areas.message_out)?;
+        let (message_in, rest) = rest.split_at_mut_checked(areas.message_in)?;
+        let (answer_signature, rest) = rest.split_at_mut_checked(areas.answer_signature)?;
+        let (peer_bytes, rest) = rest.split_at_mut_checked(areas.peer_bytes)?;
+        let (certificate, rest) = rest.split_at_mut_checked(areas.certificate)?;
         rest.is_empty().then_some(Self {
             record_in,
             record_out,
@@ -143,6 +170,10 @@ impl<'m> Areas<'m> {
             session_signature,
             signature_content,
             message_out,
+            message_in,
+            answer_signature,
+            peer_bytes,
+            certificate,
         })
     }
 
@@ -156,6 +187,9 @@ impl<'m> Areas<'m> {
         self.session_signature.zeroize();
         self.signature_content.zeroize();
         self.message_out.zeroize();
+        self.message_in.zeroize();
+        self.answer_signature.zeroize();
+        self.peer_bytes.zeroize();
     }
 
     fn erase_device_key(&mut self) {
@@ -170,6 +204,7 @@ impl<'m> Areas<'m> {
         self.own_line.zeroize();
         self.host_line.zeroize();
         self.certificate_number.zeroize();
+        self.certificate.zeroize();
     }
 
     /// Copies the first `length` bytes of the record given back into the area of the group record
@@ -293,12 +328,16 @@ pub struct CoreState {
     pub host_number: u32,
     /// The boot count of its session, or the last one stored before it.
     pub boot_count: u32,
-    /// Whether it may send transfers.
+    /// Whether it took a group state certificate in this session, and so may send transfers.
     pub ready: bool,
+    /// Whether the group state certificate it holds suspends its outgoing transfers.
+    pub suspended: bool,
     /// The key reference of the device key; none without a device key.
     pub device: KeyReference,
     /// The number of the last event the snapshot includes.
     pub state_version: u64,
+    /// The devices whose sessions the core holds.
+    pub peer_count: u32,
 }
 
 /// The core of one device (`cpb_core`).
@@ -309,6 +348,8 @@ pub struct Core<'m> {
     store_table: &'m mut [StoreSlot],
     event_table: &'m mut [EventSlot],
     log_table: &'m mut [LogRecord],
+    peer_table: &'m mut [PeerSlot],
+    address_table: &'m mut [AddressSlot],
     areas: Areas<'m>,
     phase: Phase,
     diagnostics: DiagnosticsMode,
@@ -323,6 +364,11 @@ pub struct Core<'m> {
     transmit: Option<Lending>,
     last_request_id: u32,
     session_lifetime: Option<u32>,
+    answering: Option<Answering>,
+    receiving: Option<Receiving>,
+    receiving_kind: Option<MessageKind>,
+    state_request_owed: bool,
+    certificate: packets::CertificateHeld,
     loading: Option<Loading>,
     store: StoreQueue,
     events: EventQueue,
@@ -340,13 +386,15 @@ impl<'m> Core<'m> {
     /// `CPB_STATUS_MEMORY_TOO_SMALL` if a table is shorter than the plan of `config` needs, and
     /// `CPB_STATUS_INVALID_ARGUMENT` if one is longer.
     pub fn new(config: Config, tables: Tables<'m>) -> Result<Self, Failure> {
-        let Tables { store, events, log, bytes } = tables;
+        let Tables { store, events, log, peers, addresses, bytes } = tables;
         let plan = config.plan()?;
         let too_small = |location| Failure::new(Status::MemoryTooSmall, failure::SECTION_MEMORY, location);
         let sizes = [
             (store.len(), plan.store_slots),
             (events.len(), plan.event_slots),
             (log.len(), plan.log_slots),
+            (peers.len(), plan.peer_slots),
+            (addresses.len(), plan.address_slots),
             (bytes.len(), plan.areas.total()?),
         ];
         for (given, needed) in sizes {
@@ -365,6 +413,8 @@ impl<'m> Core<'m> {
             store_table: store,
             event_table: events,
             log_table: log,
+            peer_table: peers,
+            address_table: addresses,
             areas,
             phase: Phase::Loading,
             diagnostics: DiagnosticsMode::FollowBuild,
@@ -379,6 +429,11 @@ impl<'m> Core<'m> {
             transmit: None,
             last_request_id: 0,
             session_lifetime: None,
+            answering: None,
+            receiving: None,
+            receiving_kind: None,
+            state_request_owed: false,
+            certificate: packets::CertificateHeld::default(),
             loading: None,
             store: StoreQueue::default(),
             events: EventQueue::default(),
@@ -926,6 +981,7 @@ impl<'m> Core<'m> {
         self.state_version = state_version;
         self.phase = Phase::Stopped(reason);
         self.end_own_session();
+        self.forget_peers();
         self.transmit = None;
         Ok(())
     }
@@ -956,6 +1012,9 @@ impl<'m> Core<'m> {
                     ),
                     StoreContent::BootCountAndSeed { .. } => {
                         (RecordKind::BootCountAndSeed, records::BOOT_COUNT_AND_SEED_FORM, true)
+                    }
+                    StoreContent::CertificateNumber => {
+                        (RecordKind::CertificateNumber, group::CERTIFICATE_NUMBER_FORM, false)
                     }
                 };
                 let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
@@ -1022,6 +1081,18 @@ impl<'m> Core<'m> {
                 let length = records::encode_boot_count_and_seed(boot_count, persistent, self.areas.record_out)?;
                 Ok((StoreContent::BootCountAndSeed { boot_count, seed_number: self.random.latest_seed() }, length))
             }
+            StoreContent::CertificateNumber => {
+                let held = self.group.ok_or(Status::Internal)?;
+                let certificate = held.certificate.ok_or(Status::Internal)?;
+                let hash = held.suite.lengths().hash;
+                let number = group::CertificateNumber {
+                    group_state_hash: held.group_state_hash.get(..hash).ok_or(Status::Internal)?,
+                    host_number: certificate.host_number,
+                    certificate_hash: certificate.hash.get(..hash).ok_or(Status::Internal)?,
+                };
+                let length = group::encode_certificate_number(held.suite, &number, self.areas.record_out)?;
+                Ok((content, length))
+            }
         }
     }
 
@@ -1078,6 +1149,10 @@ impl<'m> Core<'m> {
                     self.session = None;
                 }
             }
+            // The core goes on with the group state certificate it took: a number not stored lets
+            // it take, after a restart, only the certificate stored before or a later one
+            // (format 6.7).
+            (StoreContent::CertificateNumber, _) => {}
         }
         if written {
             self.step(SECTION_RECORDS, here!());
@@ -1149,11 +1224,13 @@ impl<'m> Core<'m> {
             cipher_suite: group.map(|group| group.suite),
             epoch: group.map_or(0, |group| group.epoch),
             group_state_number: group.map_or(0, |group| group.group_state_number),
-            host_number: 0,
+            host_number: group.and_then(|group| group.certificate).map_or(0, |certificate| certificate.host_number),
             boot_count: self.boot_count,
-            ready: false,
+            ready: self.certificate.in_session && self.phase != Phase::Wiped,
+            suspended: self.certificate.own_suspended && self.phase != Phase::Wiped,
             device: self.device_reference().unwrap_or(KeyReference::NONE),
             state_version: self.state_version,
+            peer_count: if self.phase == Phase::Wiped { 0 } else { self.peer_count() },
         }
     }
 
@@ -1184,6 +1261,7 @@ impl<'m> Core<'m> {
         let result = self.check_not_wiped();
         self.finish(result)?;
         self.random.erase();
+        self.forget_peers();
         self.areas.erase();
         self.clear_tables();
         self.device_key = None;
@@ -1195,6 +1273,11 @@ impl<'m> Core<'m> {
         self.transmit = None;
         self.last_request_id = 0;
         self.session_lifetime = None;
+        self.answering = None;
+        self.receiving = None;
+        self.receiving_kind = None;
+        self.state_request_owed = false;
+        self.certificate = packets::CertificateHeld::default();
         self.loading = None;
         self.store = StoreQueue::default();
         self.events = EventQueue::default();
@@ -1212,6 +1295,10 @@ impl<'m> Core<'m> {
         self.store_table.fill(StoreSlot::default());
         self.event_table.fill(EventSlot::default());
         self.log_table.fill(LogRecord::default());
+        for slot in self.peer_table.iter_mut() {
+            *slot = PeerSlot::default();
+        }
+        self.address_table.fill(AddressSlot::default());
     }
 
     /// The memory plan of the configuration.

@@ -585,8 +585,7 @@ fn pbkdf_iterations_at_their_bounds() {
 
 // Format 9.1, 9.5: packets.
 
-/// Reading (5) of the text in suite 0x0005: a sequence number above 2^42 - 1 is not checked before
-/// opening. The packet is read, and goes on to `AEAD-Open` (format 9.2, 9.10).
+/// In suite 0x0005 a sequence number above 2^42 - 1 is not checked before opening. The packet is read, and goes on to `AEAD-Open` (format 9.2, 9.10).
 #[test]
 fn a_sequence_number_above_the_largest_of_mgm_is_read() {
     for sequence_number in [crate::limits::MGM_MAX_SEQUENCE_NUMBER + 1, u64::MAX] {

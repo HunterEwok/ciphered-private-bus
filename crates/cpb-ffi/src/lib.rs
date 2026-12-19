@@ -40,6 +40,7 @@ use cpb::status::{ErrorClass, Status};
 
 pub mod core_api;
 pub mod not_built;
+pub mod peer_api;
 pub mod session_api;
 
 /// `CPB_API_VERSION_MAJOR`.

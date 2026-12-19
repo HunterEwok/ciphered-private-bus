@@ -25,6 +25,9 @@ pub enum StoreContent {
         /// polled.
         seed_number: u32,
     },
+    /// `CPB_RECORD_CERTIFICATE_NUMBER`, from the group state certificate the core holds when it
+    /// is written (format 6.7).
+    CertificateNumber,
 }
 
 /// Where a record is in its life.
@@ -156,6 +159,13 @@ impl StoreQueue {
         let content = slot.content.ok_or(Status::InvalidArgument)?;
         *slot = StoreSlot::default();
         Ok(content)
+    }
+
+    /// Whether a record that `wanted` picks is queued and none of its parts polled yet: written
+    /// later, it will hold what the core holds then.
+    #[must_use]
+    pub fn queued(&self, table: &[StoreSlot], wanted: fn(&StoreContent) -> bool) -> bool {
+        table.iter().any(|slot| slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(wanted))
     }
 
     /// Whether a record that holds the device key waits to be written or confirmed.

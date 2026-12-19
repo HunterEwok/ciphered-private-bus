@@ -59,6 +59,9 @@
 /* A request number the core never gave. */
 #define CHECK_NO_SUCH_REQUEST 0xFFFFu
 
+/* Bytes of the message the check gives a device outside any group. */
+#define CHECK_MESSAGE_LENGTH 4u
+
 /* A pointer to any function; void (*)(void) converts to and from every function pointer type. */
 typedef void (*generic_function)(void);
 
@@ -250,6 +253,11 @@ static void check_life_with_external_key(void)
     cpb_event event;
     cpb_transmit transmit;
     cpb_signature_request request;
+    cpb_peer_state peer;
+    cpb_transport_address from;
+    cpb_key_reference unknown;
+    const uint8_t message[CHECK_MESSAGE_LENGTH] = {0u};
+    uint64_t last_received = 0u;
     uint64_t deadline = 0u;
     cpb_record_kind kind = CPB_RECORD_DEVICE_KEY;
     bool secret = true;
@@ -326,6 +334,33 @@ static void check_life_with_external_key(void)
            "cpb_core_cancel_signature_request refuses a request never given");
     expect(cpb_core_supply_signature(core, CHECK_NO_SUCH_REQUEST, NULL, 0u) == CPB_STATUS_INVALID_ARGUMENT,
            "cpb_core_supply_signature refuses a request never given");
+
+    memset(&from, 0, sizeof from);
+    from.length = 1u;
+    expect(cpb_core_receive(core, CHECK_START_TIME, NULL, sizeof message, 0u, message, sizeof message) ==
+               CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_receive refuses a message from no address");
+    expect(cpb_core_receive(core, CHECK_START_TIME, &from, sizeof message, 1u, message, sizeof message) ==
+               CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_receive refuses a part past the length of its message");
+    expect(cpb_core_receive(core, CHECK_START_TIME, &from, sizeof message, 0u, message, sizeof message) ==
+               CPB_STATUS_DISCARDED,
+           "a device outside any group discards a message of a group");
+    memset(&record, 0, sizeof record);
+    record.struct_size = (uint32_t)sizeof record;
+    expect(cpb_core_last_error(core, &record) == CPB_STATUS_OK && record.status == CPB_STATUS_DISCARDED &&
+               record.level == CPB_LOG_NOTICE,
+           "a discarded message leaves a notice as the last error");
+    memset(&peer, 0, sizeof peer);
+    peer.struct_size = (uint32_t)sizeof peer;
+    expect(state.peer_count == 0u && cpb_core_get_peer(core, 0u, &peer) == CPB_STATUS_INVALID_ARGUMENT,
+           "a device outside any group holds no session of another device");
+    memset(&unknown, 0, sizeof unknown);
+    unknown.length = (uint8_t)lengths.hash;
+    expect(cpb_core_get_peer_address(core, &unknown, 0u, &from, &last_received) == CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_get_peer_address refuses a device whose session the core does not hold");
+    expect(cpb_core_get_peer_address(core, NULL, 0u, &from, &last_received) == CPB_STATUS_INVALID_ARGUMENT,
+           "cpb_core_get_peer_address refuses no device");
 
     expect(cpb_core_confirm_store(core, CHECK_NO_SUCH_STORE, CPB_STATUS_OK, 0) == CPB_STATUS_INVALID_ARGUMENT,
            "cpb_core_confirm_store refuses a store that names no record");

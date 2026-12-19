@@ -17,6 +17,7 @@ use super::config::{Config, Limits};
 use super::events::EventSlot;
 use super::log::LogRecord;
 use super::names::{KeyLocation, RecordKind};
+use super::peers::{AddressSlot, PeerSlot};
 use super::records::RECORD_HEADER_LENGTH;
 use super::store::StoreSlot;
 use super::{Core, Tables};
@@ -35,6 +36,8 @@ pub(super) const TEST_QUEUED_OUTPUTS: u32 = 4;
 pub(super) const TEST_LOG_RECORDS: u32 = 32;
 /// Transport addresses per device.
 pub(super) const TEST_ADDRESSES_PER_PEER: u32 = 1;
+/// The devices whose sessions a core of the tests holds.
+pub(super) const TEST_PEERS: u32 = 4;
 
 /// The suites of this build.
 pub(super) fn built_suites() -> Vec<CipherSuite> {
@@ -53,6 +56,7 @@ pub(super) fn test_limits() -> Limits {
         max_queued_outputs: TEST_QUEUED_OUTPUTS,
         max_log_records: TEST_LOG_RECORDS,
         max_addresses_per_peer: TEST_ADDRESSES_PER_PEER,
+        max_peers: TEST_PEERS,
         ..Limits::default()
     }
 }
@@ -72,6 +76,8 @@ pub(super) struct Memory {
     pub(super) store: Vec<StoreSlot>,
     pub(super) events: Vec<EventSlot>,
     pub(super) log: Vec<LogRecord>,
+    pub(super) peers: Vec<PeerSlot>,
+    pub(super) addresses: Vec<AddressSlot>,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -83,14 +89,22 @@ impl Memory {
             store: vec![StoreSlot::default(); plan.store_slots],
             events: vec![EventSlot::default(); plan.event_slots],
             log: vec![LogRecord::default(); plan.log_slots],
+            peers: (0..plan.peer_slots).map(|_| PeerSlot::default()).collect(),
+            addresses: vec![AddressSlot::default(); plan.address_slots],
             bytes: vec![fill; plan.areas.total().unwrap()],
         }
     }
 
     /// A core in this memory.
     pub(super) fn core(&mut self, config: Config) -> Core<'_> {
-        let tables =
-            Tables { store: &mut self.store, events: &mut self.events, log: &mut self.log, bytes: &mut self.bytes };
+        let tables = Tables {
+            store: &mut self.store,
+            events: &mut self.events,
+            log: &mut self.log,
+            peers: &mut self.peers,
+            addresses: &mut self.addresses,
+            bytes: &mut self.bytes,
+        };
         Core::new(config, tables).unwrap()
     }
 }

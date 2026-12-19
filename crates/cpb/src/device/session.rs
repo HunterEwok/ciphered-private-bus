@@ -19,7 +19,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::events::Event;
 use super::failure::{Failure, SECTION_RANDOMNESS, SECTION_SESSION, SECTION_SIGNATURES, SECTION_TIME, here};
 use super::group;
-use super::log::LogRecord;
+use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel};
 use super::{Core, Phase};
 use crate::codec::{
@@ -81,12 +81,21 @@ pub(super) struct OwnSession {
     pub(super) began: u64,
     /// Where its announcement stands.
     pub(super) announcing: Announcing,
+    /// `RefHash("CPB session reference", session_key)` once the key pair is made; none before.
+    pub(super) reference: KeyReference,
 }
 
 impl OwnSession {
     /// A session begun at `began` whose boot count is queued as `store_id`.
     pub(super) const fn new(boot_count: u32, store_id: u32, began: u64) -> Self {
-        Self { boot_count, store_id, stored: false, began, announcing: Announcing::WaitsForRecord }
+        Self {
+            boot_count,
+            store_id,
+            stored: false,
+            began,
+            announcing: Announcing::WaitsForRecord,
+            reference: KeyReference::NONE,
+        }
     }
 }
 
@@ -189,6 +198,8 @@ impl Core<'_> {
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
         self.session = None;
+        self.certificate.in_session = false;
+        self.end_pipes();
     }
 
     /// Makes the key pair and the announcement of the own session once its record is confirmed,
@@ -252,6 +263,11 @@ impl Core<'_> {
             self.areas.session_public.zeroize();
             return Err(internal());
         }
+        let public = self.areas.session_public.get(..suite.lengths().session_key).ok_or_else(internal)?;
+        let reference = self.reference(crate::codec::label::SESSION_REFERENCE, public)?;
+        if let Some(session) = self.session.as_mut() {
+            session.reference = reference;
+        }
         Ok(())
     }
 
@@ -304,7 +320,9 @@ impl Core<'_> {
     /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
-        if let Err(failure) = self.advance_own_session() {
+        let advanced =
+            self.advance_own_session().and_then(|()| self.advance_answers()).and_then(|()| self.complete_pipes());
+        if let Err(failure) = advanced {
             let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
             self.log.push(self.log_table, record);
         }
@@ -323,7 +341,7 @@ impl Core<'_> {
     pub fn poll_signature_request(&mut self) -> Result<Option<SignatureRequest<'_>>, Status> {
         let result =
             self.check_not_wiped().map(|()| self.advance_and_log()).and_then(|()| self.next_signature_request());
-        let Some((request_id, content_length)) = self.finish(result)? else {
+        let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
         let suite = self.group.map(|group| group.suite).ok_or(Status::Internal)?;
@@ -334,23 +352,31 @@ impl Core<'_> {
             cipher_suite: suite,
             signing_key: SIGNING_KEY_DEVICE,
             public_key,
-            message_kind: MessageKind::SessionAnnouncement,
-            purpose: PURPOSE_SESSION_ANNOUNCEMENT,
+            message_kind,
+            purpose,
             signed_content,
         }))
     }
 
-    /// Opens the next signature request: writes its content and gives its number and length.
-    fn next_signature_request(&mut self) -> Result<Option<(u32, usize)>, Failure> {
+    /// Opens the next signature request: writes its content and gives its number, its length,
+    /// the kind of the message and the purpose. The own announcement comes before any answer.
+    fn next_signature_request(&mut self) -> Result<Option<(u32, usize, MessageKind, &'static CStr)>, Failure> {
         let Some(session) = self.session.filter(|session| session.announcing == Announcing::SignatureNeeded) else {
-            return Ok(None);
+            return Ok(self.next_answer_request()?.map(|(request_id, length)| {
+                (
+                    request_id,
+                    length,
+                    MessageKind::AddressedSessionAnnouncement,
+                    super::pipes::PURPOSE_ADDRESSED_ANNOUNCEMENT,
+                )
+            }));
         };
         let content_length = self.write_own_announcement_content(session.boot_count)?;
         self.last_request_id = self.last_request_id.wrapping_add(1);
         let request_id = self.last_request_id;
         self.set_announcing(Announcing::SignatureRequested(request_id));
         self.step(SECTION_SIGNATURES, here!());
-        Ok(Some((request_id, content_length)))
+        Ok(Some((request_id, content_length, MessageKind::SessionAnnouncement, PURPOSE_SESSION_ANNOUNCEMENT)))
     }
 
     /// Takes the signature for request `request_id` (`cpb_core_supply_signature`): the message that
@@ -372,7 +398,7 @@ impl Core<'_> {
         let Some(session) =
             self.session.filter(|session| session.announcing == Announcing::SignatureRequested(request_id))
         else {
-            return Err(invalid(here!()));
+            return self.take_answer_signature(request_id, signature).unwrap_or_else(|| Err(invalid(here!())));
         };
         let (suite, crypto) = self.group_crypto()?;
         if signature.len() != suite.lengths().device_signature {
@@ -417,7 +443,9 @@ impl Core<'_> {
     fn drop_signature_request(&mut self, request_id: u32) -> Result<(), Failure> {
         self.check_not_wiped()?;
         if !self.session.is_some_and(|session| session.announcing == Announcing::SignatureRequested(request_id)) {
-            return Err(Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, here!()));
+            return self
+                .drop_answer_request(request_id)
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, here!()));
         }
         self.set_announcing(Announcing::Unannounced);
         self.areas.signature_content.zeroize();

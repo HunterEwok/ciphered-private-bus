@@ -4,18 +4,68 @@
 //! Events for the application (`api.md` 5.3 and Appendix A.2), in the order they happen. Each
 //! event carries the `state_version` of the state snapshot after it.
 
+use super::log::KeyReference;
 use super::names::StopReason;
 
 /// `CPB_EVENT_SESSION_STARTED`, the value of `cpb_event_kind` of [`Event::SessionStarted`].
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
 /// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
 pub const EVENT_KIND_STOPPED: u32 = 11;
+/// `CPB_EVENT_PEER_SESSION_STARTED`.
+pub const EVENT_KIND_PEER_SESSION_STARTED: u32 = 4;
+/// `CPB_EVENT_READY`.
+pub const EVENT_KIND_READY: u32 = 1;
+/// `CPB_EVENT_PEER_DISPLAY_NAME`.
+pub const EVENT_KIND_PEER_DISPLAY_NAME: u32 = 5;
+/// `CPB_EVENT_SUSPENSION_CHANGED`.
+pub const EVENT_KIND_SUSPENSION_CHANGED: u32 = 9;
+/// `CPB_EVENT_KEY_DROPPED`.
+pub const EVENT_KIND_KEY_DROPPED: u32 = 12;
+/// `CPB_EVENT_KEY_REVOCATION_CHANGED`.
+pub const EVENT_KIND_KEY_REVOCATION_CHANGED: u32 = 18;
 
 /// What happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// `CPB_EVENT_SESSION_STARTED`: a new session began and was announced (format 7.1).
     SessionStarted,
+    /// `CPB_EVENT_PEER_SESSION_STARTED`: the keys of a pipe with a session of `device` are
+    /// derived; transfers with it can begin (format 7.2, 10.2).
+    PeerSessionStarted {
+        /// The device.
+        device: KeyReference,
+    },
+    /// `CPB_EVENT_READY`: the core took a group state certificate in this session (format 6.7,
+    /// 9.6).
+    Ready,
+    /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its line packet and
+    /// matches the hash in its line (format 9.13).
+    PeerDisplayName {
+        /// The device.
+        device: KeyReference,
+    },
+    /// `CPB_EVENT_SUSPENSION_CHANGED`: a group state certificate suspended or released `device`,
+    /// this device included (format 6.7).
+    SuspensionChanged {
+        /// The device.
+        device: KeyReference,
+        /// Whether it is suspended now.
+        suspended: bool,
+    },
+    /// `CPB_EVENT_KEY_REVOCATION_CHANGED`: a group state certificate revoked the key of `device`
+    /// or no longer revokes it (format 6.7).
+    KeyRevocationChanged {
+        /// The device.
+        device: KeyReference,
+        /// Whether its key is revoked now.
+        revoked: bool,
+    },
+    /// `CPB_EVENT_KEY_DROPPED`: the key of the pipe from `device` reached its limit of failed
+    /// packets and was dropped (format 9.10).
+    KeyDropped {
+        /// The device.
+        device: KeyReference,
+    },
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -29,6 +79,12 @@ impl Event {
     pub const fn kind(self) -> u32 {
         match self {
             Self::SessionStarted => EVENT_KIND_SESSION_STARTED,
+            Self::PeerSessionStarted { .. } => EVENT_KIND_PEER_SESSION_STARTED,
+            Self::Ready => EVENT_KIND_READY,
+            Self::PeerDisplayName { .. } => EVENT_KIND_PEER_DISPLAY_NAME,
+            Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,
+            Self::KeyRevocationChanged { .. } => EVENT_KIND_KEY_REVOCATION_CHANGED,
+            Self::KeyDropped { .. } => EVENT_KIND_KEY_DROPPED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }
@@ -52,6 +108,12 @@ impl EventQueue {
     #[must_use]
     pub const fn has_room(&self, table: &[EventSlot]) -> bool {
         self.length < table.len()
+    }
+
+    /// The number of events the table has room for.
+    #[must_use]
+    pub const fn room(&self, table: &[EventSlot]) -> usize {
+        table.len().saturating_sub(self.length)
     }
 
     /// Queues `event` with `state_version`; `false` if the table is full.

@@ -616,6 +616,8 @@ pub unsafe extern "C" fn cpb_core_init(
             store: place_table(memory, layout.store.offset, layout.store.count),
             events: place_table(memory, layout.events.offset, layout.events.count),
             log: place_table(memory, layout.log.offset, layout.log.count),
+            peers: place_table(memory, layout.peers.offset, layout.peers.count),
+            addresses: place_table(memory, layout.addresses.offset, layout.addresses.count),
             bytes: place_table(memory, layout.bytes.offset, layout.bytes.count),
         }
     };
@@ -912,10 +914,24 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
 
 /// The fields of an event, with the caller's `struct_size`: the member its kind names, and zeros
 /// in the bytes of the detail that member leaves.
-fn event_fields(event: Event, state_version: u64, struct_size: u32) -> EventFields {
+pub(crate) fn event_fields(event: Event, state_version: u64, struct_size: u32, display_name: &[u8]) -> EventFields {
     let mut detail = EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } };
+    let about = |device: &KeyReference, name: &[u8], suspended: bool| EventDevice {
+        device: KeyReferenceFields::from(device),
+        display_name: LentBytes {
+            bytes: if name.is_empty() { core::ptr::null() } else { name.as_ptr() },
+            length: name.len(),
+        },
+        suspended,
+    };
     match event {
-        Event::SessionStarted => {}
+        Event::SessionStarted | Event::Ready => {}
+        Event::PeerSessionStarted { device } | Event::KeyDropped { device } => {
+            detail.device = about(&device, &[], false);
+        }
+        Event::PeerDisplayName { device } => detail.device = about(&device, display_name, false),
+        Event::SuspensionChanged { device, suspended } => detail.device = about(&device, &[], suspended),
+        Event::KeyRevocationChanged { device, revoked } => detail.device = about(&device, &[], revoked),
         Event::Stopped { reason } => detail.stopped = EventStopped { reason: reason.value() },
     }
     EventFields { struct_size, kind: event.kind(), state_version, detail }
@@ -934,7 +950,12 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
         with_core(core, |core| {
             let struct_size = struct_size_of(event).map_err(|status| core.refuse(boundary(status, here!())))?;
             let (polled, state_version) = core.poll_event()?.ok_or(Status::Empty)?;
-            event.write(event_fields(polled, state_version, struct_size));
+            // The name lies in the core until the next call into it, as every byte it lends.
+            let display_name = match polled {
+                Event::PeerDisplayName { device } => core.peer_display_name(&device),
+                _ => &[],
+            };
+            event.write(event_fields(polled, state_version, struct_size, display_name));
             Ok(())
         })
     }
@@ -1031,10 +1052,10 @@ fn state_fields(snapshot: &CoreState, struct_size: u32) -> CoreStateFields {
         host_number: snapshot.host_number,
         boot_count: snapshot.boot_count,
         ready: snapshot.ready,
-        suspended: false,
+        suspended: snapshot.suspended,
         device: KeyReferenceFields::from(&snapshot.device),
         state_version: snapshot.state_version,
-        peer_count: 0,
+        peer_count: snapshot.peer_count,
     }
 }
 

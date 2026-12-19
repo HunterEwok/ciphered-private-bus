@@ -459,13 +459,32 @@ fn a_table_of_another_size_is_refused() {
         store: &mut memory.store,
         events: &mut memory.events,
         log: &mut memory.log,
+        peers: &mut memory.peers,
+        addresses: &mut memory.addresses,
         bytes: &mut memory.bytes[..short],
     };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::MemoryTooSmall);
     let mut longer = vec![0; short + ONE + ONE];
-    let tables =
-        Tables { store: &mut memory.store, events: &mut memory.events, log: &mut memory.log, bytes: &mut longer };
+    let tables = Tables {
+        store: &mut memory.store,
+        events: &mut memory.events,
+        log: &mut memory.log,
+        peers: &mut memory.peers,
+        addresses: &mut memory.addresses,
+        bytes: &mut longer,
+    };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::InvalidArgument);
+    // A table of peers of another length is refused as the bytes are.
+    let mut no_peers = Vec::new();
+    let tables = Tables {
+        store: &mut memory.store,
+        events: &mut memory.events,
+        log: &mut memory.log,
+        peers: &mut no_peers,
+        addresses: &mut memory.addresses,
+        bytes: &mut memory.bytes,
+    };
+    assert_eq!(Core::new(config, tables).unwrap_err().status, Status::MemoryTooSmall);
     let _: (Config, CipherSuite) = (config, first_suite());
 }
 

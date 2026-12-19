@@ -18,41 +18,6 @@ pub extern "C" fn cpb_core_bind_group(_core: *mut c_void, _group: *const c_void)
     Status::NotBuilt.value()
 }
 
-/// `cpb_core_receive`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_receive(
-    _core: *mut c_void,
-    _now: u64,
-    _from: *const c_void,
-    _message_length: u64,
-    _offset: u64,
-    _bytes: *const u8,
-    _length: usize,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_get_peer`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_get_peer(_core: *const c_void, _position: u32, _peer: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_get_peer_address`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_get_peer_address(
-    _core: *const c_void,
-    _device: *const c_void,
-    _position: u32,
-    _address: *mut c_void,
-    _last_received: *mut u64,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
 /// `cpb_core_open_transfer`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]

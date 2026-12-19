@@ -560,3 +560,39 @@ fn a_build_without_keys_in_the_library_refuses_them() {
     let config = config(&suites, KeyLocation::InLibrary);
     assert_eq!(memory_size(&config), Err(Status::NotBuilt.value()));
 }
+
+/// Bytes of the key reference of the event tests.
+const EVENT_REFERENCE: [u8; 32] = [0x3C; 32];
+/// The display name of the event tests.
+const EVENT_NAME: &[u8] = b"kitchen";
+/// A `state_version` of the event tests.
+const EVENT_VERSION: u64 = 9;
+
+#[test]
+fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
+    use cpb::device::events::{
+        EVENT_KIND_KEY_DROPPED, EVENT_KIND_KEY_REVOCATION_CHANGED, EVENT_KIND_PEER_DISPLAY_NAME, EVENT_KIND_READY,
+        EVENT_KIND_SUSPENSION_CHANGED, Event,
+    };
+    use cpb::device::log::KeyReference;
+    let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
+    let cases = [
+        (Event::PeerDisplayName { device }, EVENT_KIND_PEER_DISPLAY_NAME, EVENT_NAME, false),
+        (Event::SuspensionChanged { device, suspended: true }, EVENT_KIND_SUSPENSION_CHANGED, &[][..], true),
+        (Event::KeyRevocationChanged { device, revoked: true }, EVENT_KIND_KEY_REVOCATION_CHANGED, &[][..], true),
+        (Event::KeyDropped { device }, EVENT_KIND_KEY_DROPPED, &[][..], false),
+    ];
+    for (event, kind, name, mark) in cases {
+        let fields = event_fields(event, EVENT_VERSION, u32::MAX, EVENT_NAME);
+        assert_eq!((fields.kind, fields.state_version, fields.struct_size), (kind, EVENT_VERSION, u32::MAX));
+        // SAFETY: every event about a device fills the `device` member of the union.
+        let detail = unsafe { fields.detail.device };
+        assert_eq!(&detail.device.bytes[..EVENT_REFERENCE.len()], EVENT_REFERENCE);
+        assert_eq!(detail.display_name.length, name.len(), "only the event of the name gives it");
+        if !name.is_empty() {
+            assert_eq!(detail.display_name.bytes, EVENT_NAME.as_ptr());
+        }
+        assert_eq!(detail.suspended, mark);
+    }
+    assert_eq!(event_fields(Event::Ready, EVENT_VERSION, u32::MAX, &[]).kind, EVENT_KIND_READY);
+}

@@ -988,19 +988,19 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_
 id = "T-011"
 state = "First host without a group state"
 input = "`session_announcement`, `addressed_session_announcement`"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::first_host_discards_announcements_of_other_devices"]
 
 [[transition]]
 id = "T-012"
 state = "Bootstrapped"
 input = "`session_announcement`"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session"]
 
 [[transition]]
 id = "T-013"
 state = "Group member without a group state certificate, Group member"
 input = "`session_announcement`"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session"]
 
 [[transition]]
 id = "T-014"
@@ -1018,31 +1018,31 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-016"
 state = "Group member without a group state certificate, Group member"
 input = "`announcement_with_line`"
-tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-017"
 state = "Host without a group state certificate"
 input = "`session_announcement`, `addressed_session_announcement`, `announcement_with_line`"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
 
 [[transition]]
 id = "T-018"
 state = "Host"
 input = "`session_announcement`, `announcement_with_line`"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
 
 [[transition]]
 id = "T-019"
 state = "Host"
 input = "`addressed_session_announcement`"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all", "tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
 
 [[transition]]
 id = "T-020"
 state = "Host after the group closure"
 input = "`session_announcement`, `addressed_session_announcement`, `announcement_with_line`"
-tests = []
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end"]
 
 [[transition]]
 id = "T-021"

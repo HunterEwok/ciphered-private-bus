@@ -9,6 +9,7 @@
 //! the bus model. Everything comes from the seed of the run, so a finding repeats with its seed and
 //! the number of its input.
 
+use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -21,11 +22,18 @@ use cpb_simulator::results::{CheckResult, Outcome};
 pub const SHORT_RUN_INPUTS: u64 = 200;
 /// The variable that sets the number of inputs of each fuzzer, for the long runs on a server.
 pub const INPUTS_VARIABLE: &str = "CPB_FUZZ_INPUTS";
-/// The longest a call on one input may take. The inputs are messages and records of a run of the
-/// bus, changed a little: none is longer than a few times the longest message of the run, and a
-/// core takes a message in one pass (format 13.3). A call that takes longer hangs or does work out
-/// of proportion to its input.
-pub const INPUT_TIME_LIMIT: Duration = Duration::from_secs(5);
+/// The longest a call on one input may take, in seconds, unless `CPB_FUZZ_INPUT_SECONDS` says
+/// otherwise. The inputs are messages and records of a run of the bus, changed a little: none is
+/// longer than a few times the longest message of the run, and a core takes a message in one pass
+/// (format 13.3). A call that takes longer hangs or does work out of proportion to its input. A
+/// library built without optimisations signs slowly in some suites: give it a larger limit.
+pub const DEFAULT_INPUT_SECONDS: u64 = 5;
+/// The variable that sets the time limit of one input, in seconds.
+pub const INPUT_SECONDS_VARIABLE: &str = "CPB_FUZZ_INPUT_SECONDS";
+/// The variable that names a file to which the fuzzers append how far they are.
+pub const PROGRESS_VARIABLE: &str = "CPB_FUZZ_PROGRESS";
+/// A fuzzer notes how far it is after this many inputs.
+const PROGRESS_EVERY: u64 = 1000;
 /// How often the watchdog looks at the call under way.
 const WATCH_INTERVAL: Duration = Duration::from_millis(100);
 /// The changes one input gets, at most.
@@ -36,6 +44,28 @@ const NUMBER_WIDTHS: [usize; 3] = [1, 2, 4];
 const LONGEST_SPAN: u64 = 64;
 /// Bits in a byte.
 const BITS_PER_BYTE: u64 = 8;
+
+/// The time limit of a call on one input in this run: `CPB_FUZZ_INPUT_SECONDS`, or the default.
+#[must_use]
+pub fn input_time_limit() -> Duration {
+    let seconds = std::env::var(INPUT_SECONDS_VARIABLE).ok().and_then(|value| value.parse().ok());
+    Duration::from_secs(seconds.unwrap_or(DEFAULT_INPUT_SECONDS))
+}
+
+/// Appends to the file `CPB_FUZZ_PROGRESS` names, if any, how many of its inputs `test` has given,
+/// every `PROGRESS_EVERY` inputs and at the last: a long run shows how far it is.
+pub fn progress(test: &str, given: u64, total: u64) {
+    if given % PROGRESS_EVERY != 0 && given != total {
+        return;
+    }
+    let Ok(path) = std::env::var(PROGRESS_VARIABLE) else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        // A note that cannot be written leaves the run as it is.
+        let _ = writeln!(file, "{test}: {given} of {total} inputs");
+    }
+}
 
 /// The number of inputs of each fuzzer in this run: `CPB_FUZZ_INPUTS`, or the short run.
 #[must_use]
@@ -185,20 +215,22 @@ pub fn mutate(random: &mut Random, seed: &[u8], others: &[Vec<u8>]) -> (Vec<u8>,
 /// The call under way: when it began, and the result line that names it if it runs too long.
 type Watched = Arc<Mutex<Option<(Instant, CheckResult)>>>;
 
-/// A thread that ends the run when a call on one input takes longer than `INPUT_TIME_LIMIT`: it
+/// A thread that ends the run when a call on one input takes longer than the limit: it
 /// writes the result line of that input and aborts the process, as a fuzzer does with a hang (a
 /// call that never returns cannot be judged after it returns).
 #[derive(Debug)]
 pub struct Watchdog {
+    limit: Duration,
     watched: Watched,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Watchdog {
-    /// Starts the watchdog.
+    /// Starts the watchdog with the limit of this run (`input_time_limit`).
     #[must_use]
     pub fn start() -> Self {
+        let limit = input_time_limit();
         let watched: Watched = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
@@ -209,7 +241,7 @@ impl Watchdog {
                     std::thread::sleep(WATCH_INTERVAL);
                     let guard = watched.lock().unwrap_or_else(PoisonError::into_inner);
                     if let Some((began, result)) = guard.as_ref() {
-                        if began.elapsed() > INPUT_TIME_LIMIT {
+                        if began.elapsed() > limit {
                             // The line is the finding; nothing is left to do if it cannot be written.
                             let _ = result.log();
                             std::process::abort();
@@ -218,7 +250,13 @@ impl Watchdog {
                 }
             })
         };
-        Self { watched, stop, thread: Some(thread) }
+        Self { limit, watched, stop, thread: Some(thread) }
+    }
+
+    /// The limit it holds a call to.
+    #[must_use]
+    pub const fn limit(&self) -> Duration {
+        self.limit
     }
 
     /// Watches the call that follows, with the result line it writes if the call runs too long.
@@ -250,7 +288,10 @@ pub fn too_long(test: &str, section: &str, seed: u64, input: &str) -> CheckResul
         test: test.to_owned(),
         requirements: Vec::new(),
         section: section.to_owned(),
-        expected: format!("a call on one input returns within {} seconds", INPUT_TIME_LIMIT.as_secs()),
+        expected: format!(
+            "a call on one input returns within the limit of this run, {} seconds",
+            input_time_limit().as_secs()
+        ),
         observed: format!("{input}: the call had not returned when the limit passed; the run was ended"),
         seed,
         outcome: Outcome::Failed,

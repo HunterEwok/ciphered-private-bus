@@ -6,8 +6,8 @@
 //! message, record or code of a run of the bus, changed (`cpb_conformance::fuzz`); a run gives
 //! `CPB_FUZZ_INPUTS` inputs to each, 200 unless set.
 //!
-//! On every input: the call returns within `fuzz::INPUT_TIME_LIMIT`, else the run ends with the
-//! result line of that input; it returns no status the text gives for a defect of the library
+//! On every input: the call returns within the time limit of the run (`CPB_FUZZ_INPUT_SECONDS`,
+//! 5 unless set), else the run ends with the result line of that input, which names the limit; it returns no status the text gives for a defect of the library
 //! (`CPB_STATUS_INTERNAL`); the simulator's checks of the interface hold; and the oracle of the bus
 //! model holds after it. A message the core does not accept is discarded (api.md 4.1, format 3.5):
 //! `cpb_core_receive` returns `CPB_STATUS_DISCARDED` or takes it, and a discarded one changes
@@ -59,8 +59,8 @@ fn finding(world: &World, claim: Claim<'_>, observed: &str) -> Result<String, Fa
     Ok(format!("{}: {observed}", claim.expected))
 }
 
-/// The line that says the fuzzer ran its inputs.
-fn ran(world: &World, test: &str, section: &str, inputs: u64) -> Result<(), Failure> {
+/// The line that says the fuzzer ran its inputs, with the time limit of each.
+fn ran(world: &World, test: &str, section: &str, inputs: u64, watchdog: &Watchdog) -> Result<(), Failure> {
     let claim = Claim {
         test,
         requirements: &[],
@@ -68,7 +68,8 @@ fn ran(world: &World, test: &str, section: &str, inputs: u64) -> Result<(), Fail
         expected: "every input is judged as the text says",
         strength: Strength::Required,
     };
-    record(world, claim, &format!("{inputs} inputs given"), true)?;
+    let limit = watchdog.limit().as_secs();
+    record(world, claim, &format!("{inputs} inputs given, each within a limit of {limit} seconds"), true)?;
     Ok(())
 }
 
@@ -104,8 +105,23 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
             let label = format!("{}, input {input} (message {index} changed by {changes:?})", state.name());
             let before = snapshot(&mut world, device)?;
             watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
-            let delivery = world.inject_quietly(device, FUZZ_ADDRESS, &bytes)?;
+            let delivered = world.inject_quietly(device, FUZZ_ADDRESS, &bytes);
             watchdog.end();
+            fuzz::progress(TEST, input.saturating_add(1), inputs);
+            let delivery = match delivered {
+                Ok(delivery) => delivery,
+                Err(error) => {
+                    let claim = Claim {
+                        test: TEST,
+                        requirements: &[],
+                        section: "api.md 4.1, 9.1",
+                        expected: "a call on a message keeps the rules of the interface",
+                        strength: Strength::Required,
+                    };
+                    failed.push(finding(&world, claim, &format!("{label}: {error}"))?);
+                    continue;
+                }
+            };
             world.observe()?;
             world.take_in_flight();
             let status = delivery.call.status;
@@ -130,13 +146,14 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
                     requirements: &[],
                     section: SECTION,
                     expected: "cpb_core_receive takes a message (CPB_STATUS_OK), discards it (CPB_STATUS_DISCARDED) or \
-                               finds a table full (CPB_STATUS_CAPACITY, api.md 2.2)",
+                               finds a table full (CPB_STATUS_CAPACITY, api.md 2.2); any other status, such as one of a \
+                               device that stopped, is listed with the input and the run goes on",
                     strength: Strength::Required,
                 };
                 failed.push(finding(&world, claim, &format!("{label}: {status:?}"))?);
             }
         }
-        ran(&world, TEST, SECTION, inputs)?;
+        ran(&world, TEST, SECTION, inputs, &watchdog)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }
@@ -164,6 +181,7 @@ fn fuzz_messages_to_the_tool() -> Result<(), Failure> {
         watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
         let call = world.inject(tool, FUZZ_ADDRESS, bytes)?;
         watchdog.end();
+        fuzz::progress(TEST, input.saturating_add(1), inputs);
         world.take_in_flight();
         let answers = [cpb_status::CPB_STATUS_OK, cpb_status::CPB_STATUS_DISCARDED, cpb_status::CPB_STATUS_CAPACITY];
         if !answers.contains(&call.status) {
@@ -178,7 +196,7 @@ fn fuzz_messages_to_the_tool() -> Result<(), Failure> {
             failed.push(finding(&world, claim, &format!("{label}: {:?}", call.status))?);
         }
     }
-    ran(&world, TEST, SECTION, inputs)?;
+    ran(&world, TEST, SECTION, inputs, &watchdog)?;
     fail_if_any(TEST, SEED, &failed)
 }
 
@@ -238,6 +256,7 @@ fn fuzz_records_given_back_at_a_start() -> Result<(), Failure> {
             watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
             world.start_device(copy, Start::default())?;
             watchdog.end();
+            fuzz::progress(TEST, input.saturating_add(1), inputs);
             world.take_in_flight();
             let (loads, internal) = load_statuses(&world, copy, mark);
             let named = loads.iter().all(|status| {
@@ -265,7 +284,7 @@ fn fuzz_records_given_back_at_a_start() -> Result<(), Failure> {
                 device.power_off();
             }
         }
-        ran(&world, TEST, SECTION, inputs)?;
+        ran(&world, TEST, SECTION, inputs, &watchdog)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }
@@ -298,6 +317,7 @@ fn fuzz_bootstrapping_codes() -> Result<(), Failure> {
         let started = world.start_bootstrapping(device, &bytes, PROPOSED_NAME)?;
         let (accepted, _) = world.accept_bootstrapping_code(host, CODE_SECONDS, &bytes)?;
         watchdog.end();
+        fuzz::progress(TEST, input.saturating_add(1), inputs);
         world.take_in_flight();
         if started.status == cpb_status::CPB_STATUS_INTERNAL || accepted.status == cpb_status::CPB_STATUS_INTERNAL {
             let claim = Claim {
@@ -311,6 +331,6 @@ fn fuzz_bootstrapping_codes() -> Result<(), Failure> {
             failed.push(finding(&world, claim, &observed)?);
         }
     }
-    ran(&world, TEST, SECTION, inputs)?;
+    ran(&world, TEST, SECTION, inputs, &watchdog)?;
     fail_if_any(TEST, SEED, &failed)
 }

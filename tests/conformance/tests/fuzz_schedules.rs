@@ -6,7 +6,8 @@
 //! jumps to the next deadline, suspensions, next group states and owner key updates), each chosen
 //! by the seed of the schedule. The oracle of the bus model (`cpb_conformance::oracle`) checks its
 //! properties after every step; the simulator checks the rules of the interface; no call returns
-//! `CPB_STATUS_INTERNAL`; and no step takes longer than `fuzz::INPUT_TIME_LIMIT`.
+//! `CPB_STATUS_INTERNAL`; and no step takes longer than the time limit of the run
+//! (`CPB_FUZZ_INPUT_SECONDS`, 5 unless set).
 //!
 //! Whether the group still gets anywhere is not judged: a network that loses messages may stop it.
 //! A run gives `CPB_FUZZ_INPUTS` steps in all, 200 unless set, in schedules of `SCHEDULE_STEPS`.
@@ -188,6 +189,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     let suite = run_suite(TEST)?;
     let watchdog = Watchdog::start();
     let schedules = fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1);
+    let all_steps = schedules.saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
     for schedule in 0..schedules {
         let mut world = World::new(SEED ^ schedule);
@@ -203,7 +205,25 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
             let outcome = take(&mut world, &mut random, &group, action, round);
             watchdog.end();
-            outcome.map_err(|error| Failure::from(format!("{TEST} ({label}, seed {}): {error}", world.seed)))?;
+            fuzz::progress(
+                TEST,
+                schedule.saturating_mul(SCHEDULE_STEPS).saturating_add(round).saturating_add(1),
+                all_steps,
+            );
+            if let Err(error) = outcome {
+                let claim = Claim {
+                    test: TEST,
+                    requirements: &[],
+                    section: SECTION,
+                    expected: "a step of a schedule keeps the rules of the interface and the properties of the bus \
+                               model; a schedule that breaks one ends there and the next begins",
+                    strength: Strength::Required,
+                };
+                let observed = format!("{label}: {error}");
+                record(&world, claim, &observed, false)?;
+                failed.push(observed);
+                break;
+            }
         }
         let found = defects(&world, mark);
         let claim = Claim {
@@ -214,8 +234,12 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
                        CPB_STATUS_INTERNAL",
             strength: Strength::Required,
         };
-        let observed =
-            format!("schedule {schedule}: {} steps; calls that returned CPB_STATUS_INTERNAL: {found:?}", taken.len());
+        let observed = format!(
+            "schedule {schedule}: {} steps, each within a limit of {} seconds; calls that returned \
+             CPB_STATUS_INTERNAL: {found:?}",
+            taken.len(),
+            watchdog.limit().as_secs()
+        );
         if !found.is_empty() {
             failed.push(observed.clone());
         }

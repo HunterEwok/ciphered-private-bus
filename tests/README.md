@@ -256,8 +256,11 @@ group: deliveries in any order, lost and repeated messages, transfers, new sessi
 the next deadline, suspensions, next group states and owner key updates, with the oracle of the bus
 model after every step. Everything comes from the seed of the run, so an input repeats from the seed
 and its number in the result line. Each fuzzer gives 200 inputs in that run; `CPB_FUZZ_INPUTS` before
-the command sets another number for a long run. A call on one input that has not returned after five
-seconds ends the run with the result line of that input, as a fuzzer does with a hang.
+the command sets another number for a long run, and `CPB_CONFORMANCE_FILTER=fuzz_` runs the fuzzers
+alone. A call on one input that has not returned within the limit, five seconds unless
+`CPB_FUZZ_INPUT_SECONDS` sets another, ends the run with the result line of that input, which names
+the limit, as a fuzzer does with a hang. With `CPB_FUZZ_PROGRESS` naming a file, each fuzzer appends
+to it how many of its inputs it has given, every thousand.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

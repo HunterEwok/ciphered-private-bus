@@ -8163,7 +8163,7 @@
    "description": "the same ShortCodeDeviceConfirmation with a length one above the bytes delivered: the kind comes first in the order of Section 3.5"
   },
   {
-   "id": "DisplayNames/length-of-DisplayName-at-39-beyond-input",
+   "id": "DisplayNames/length-of-display-name-at-39-beyond-input",
    "read_as": "message",
    "type": "DisplayNames",
    "receiver_minor_version": 0,
@@ -8177,7 +8177,7 @@
    "description": "the length of DisplayName set to 66, with 65 bytes after it"
   },
   {
-   "id": "DisplayNames/length-of-DisplayName-at-39-at-type-maximum",
+   "id": "DisplayNames/length-of-display-name-at-39-at-type-maximum",
    "read_as": "message",
    "type": "DisplayNames",
    "receiver_minor_version": 0,
@@ -8191,7 +8191,7 @@
    "description": "the length of DisplayName set to 255, with 65 bytes after it"
   },
   {
-   "id": "DisplayNames/length-of-member_names-at-54-beyond-input",
+   "id": "DisplayNames/length-of-member-names-at-54-beyond-input",
    "read_as": "message",
    "type": "DisplayNames",
    "receiver_minor_version": 0,
@@ -8205,7 +8205,7 @@
    "description": "the length of member_names set to 48, with 47 bytes after it"
   },
   {
-   "id": "DisplayNames/length-of-member_names-at-54-at-type-maximum",
+   "id": "DisplayNames/length-of-member-names-at-54-at-type-maximum",
    "read_as": "message",
    "type": "DisplayNames",
    "receiver_minor_version": 0,
@@ -8219,7 +8219,7 @@
    "description": "the length of member_names set to 4294967295, with 47 bytes after it"
   },
   {
-   "id": "DisplayNames/length-of-DisplayName-at-90-beyond-input",
+   "id": "DisplayNames/length-of-display-name-at-90-beyond-input",
    "read_as": "message",
    "type": "DisplayNames",
    "receiver_minor_version": 0,
@@ -8233,7 +8233,7 @@
    "description": "the length of DisplayName set to 15, with 14 bytes after it"
   },
   {
-   "id": "DisplayNames/length-of-DisplayName-at-90-at-type-maximum",
+   "id": "DisplayNames/length-of-display-name-at-90-at-type-maximum",
    "read_as": "message",
    "type": "DisplayNames",
    "receiver_minor_version": 0,
@@ -8359,7 +8359,7 @@
    "description": "the length of bitmap set to 65535, with 137 bytes after it"
   },
   {
-   "id": "FullGroupState/length-of-DisplayName-at-433-beyond-input",
+   "id": "FullGroupState/length-of-display-name-at-433-beyond-input",
    "read_as": "message",
    "type": "FullGroupState",
    "receiver_minor_version": 0,
@@ -8373,7 +8373,7 @@
    "description": "the length of DisplayName set to 66, with 65 bytes after it"
   },
   {
-   "id": "FullGroupState/length-of-DisplayName-at-433-at-type-maximum",
+   "id": "FullGroupState/length-of-display-name-at-433-at-type-maximum",
    "read_as": "message",
    "type": "FullGroupState",
    "receiver_minor_version": 0,
@@ -8387,7 +8387,7 @@
    "description": "the length of DisplayName set to 255, with 65 bytes after it"
   },
   {
-   "id": "FullGroupState/length-of-member_names-at-448-beyond-input",
+   "id": "FullGroupState/length-of-member-names-at-448-beyond-input",
    "read_as": "message",
    "type": "FullGroupState",
    "receiver_minor_version": 0,
@@ -8401,7 +8401,7 @@
    "description": "the length of member_names set to 48, with 47 bytes after it"
   },
   {
-   "id": "FullGroupState/length-of-member_names-at-448-at-type-maximum",
+   "id": "FullGroupState/length-of-member-names-at-448-at-type-maximum",
    "read_as": "message",
    "type": "FullGroupState",
    "receiver_minor_version": 0,
@@ -8415,7 +8415,7 @@
    "description": "the length of member_names set to 4294967295, with 47 bytes after it"
   },
   {
-   "id": "FullGroupState/length-of-DisplayName-at-484-beyond-input",
+   "id": "FullGroupState/length-of-display-name-at-484-beyond-input",
    "read_as": "message",
    "type": "FullGroupState",
    "receiver_minor_version": 0,
@@ -8429,7 +8429,7 @@
    "description": "the length of DisplayName set to 15, with 14 bytes after it"
   },
   {
-   "id": "FullGroupState/length-of-DisplayName-at-484-at-type-maximum",
+   "id": "FullGroupState/length-of-display-name-at-484-at-type-maximum",
    "read_as": "message",
    "type": "FullGroupState",
    "receiver_minor_version": 0,
@@ -8611,7 +8611,7 @@
    "description": "the length of bitmap set to 65535, with 64 bytes after it"
   },
   {
-   "id": "HostLine/length-of-owner_key_updates-at-7-beyond-input",
+   "id": "HostLine/length-of-owner-key-updates-at-7-beyond-input",
    "read_as": "message",
    "type": "HostLine",
    "receiver_minor_version": 0,
@@ -8625,7 +8625,7 @@
    "description": "the length of owner_key_updates set to 834, with 833 bytes after it"
   },
   {
-   "id": "HostLine/length-of-owner_key_updates-at-7-at-type-maximum",
+   "id": "HostLine/length-of-owner-key-updates-at-7-at-type-maximum",
    "read_as": "message",
    "type": "HostLine",
    "receiver_minor_version": 0,
@@ -8751,7 +8751,7 @@
    "description": "the length of path set to 65535, with 175 bytes after it"
   },
   {
-   "id": "HostLine/length-of-own_line-at-701-beyond-input",
+   "id": "HostLine/length-of-own-line-at-701-beyond-input",
    "read_as": "message",
    "type": "HostLine",
    "receiver_minor_version": 0,
@@ -8765,7 +8765,7 @@
    "description": "the length of own_line set to 142, with 141 bytes after it"
   },
   {
-   "id": "HostLine/length-of-own_line-at-701-at-type-maximum",
+   "id": "HostLine/length-of-own-line-at-701-at-type-maximum",
    "read_as": "message",
    "type": "HostLine",
    "receiver_minor_version": 0,
@@ -9143,7 +9143,7 @@
    "description": "the length of path set to 65535, with 206 bytes after it"
   },
   {
-   "id": "AdmissionRequest/length-of-DisplayName-at-237-beyond-input",
+   "id": "AdmissionRequest/length-of-display-name-at-237-beyond-input",
    "read_as": "message",
    "type": "AdmissionRequest",
    "receiver_minor_version": 0,
@@ -9157,7 +9157,7 @@
    "description": "the length of DisplayName set to 79, with 78 bytes after it"
   },
   {
-   "id": "AdmissionRequest/length-of-DisplayName-at-237-at-type-maximum",
+   "id": "AdmissionRequest/length-of-display-name-at-237-at-type-maximum",
    "read_as": "message",
    "type": "AdmissionRequest",
    "receiver_minor_version": 0,

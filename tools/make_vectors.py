@@ -290,6 +290,11 @@ class SuiteVectors:
         }
 
 
+def identifier_part(name: str) -> str:
+    """A name of a field or a type as a part of a vector identifier: lowercase words joined by hyphens."""
+    return re.sub("(?<=[a-z0-9])(?=[A-Z])", "-", name).replace("_", "-").lower()
+
+
 def length_prefixes(type_name: str, data: bytes, context: codec.Context, schema: Schema) -> list[tuple[int, int, str]]:
     """Every length prefix of a list that the reader reads in a message, nested messages included:
     where it stands in `data`, its width and the name of its field.
@@ -658,7 +663,7 @@ class Cases:
                     else:
                         continue
                     self.out.discard(
-                        f"{type_name}/length-of-{name}-at-{offset}-{case}",
+                        f"{type_name}/length-of-{identifier_part(name)}-at-{offset}-{case}",
                         READ_AS_MESSAGE,
                         type_name,
                         changed,

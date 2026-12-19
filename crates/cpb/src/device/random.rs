@@ -249,6 +249,17 @@ impl RandomSource {
     pub fn erase(&mut self) {
         *self = Self::new();
     }
+
+    /// Whether the source holds nothing: no generator, no byte of the application, no seed made.
+    #[cfg(test)]
+    pub(super) fn holds_nothing(&self) -> bool {
+        self.persistent.is_none()
+            && self.gathered_length == 0
+            && self.gathered.iter().all(|byte| *byte == 0)
+            && matches!(self.pool, Pool::Gathering)
+            && matches!(self.startup, Startup::None)
+            && self.made_seeds == 0
+    }
 }
 
 /// Takes `bytes` into `generator` as the additional input of a `Generate` that returns no bits.

@@ -211,7 +211,6 @@ fn a_record_given_twice_or_parts_out_of_order_are_told_apart() {
     let length = u64::try_from(key.bytes.len()).unwrap();
     let kind = RecordKind::DeviceKey.value();
     let (first, rest) = key.bytes.split_at(LOAD_PART);
-    assert_eq!(core.load_record(UNKNOWN_KIND, 0, length, 0, first), Err(Status::InvalidArgument));
     assert_eq!(
         core.load_record(kind, 0, length, u64::try_from(LOAD_PART).unwrap(), first),
         Err(Status::InvalidArgument)
@@ -269,8 +268,13 @@ fn a_failed_write_leaves_nothing_that_depended_on_it() {
     assert_ne!(second_seed.bytes, first_seed.bytes);
     core.generate_device_key(suite).unwrap();
     let first_key = poll_record(&mut core).unwrap();
+    assert!(core.areas.device_private.iter().any(|byte| *byte != 0));
+    let last_error = core.last_error().copied();
     core.confirm_store(first_key.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
     assert!(core.device_public_key().is_none(), "a key not stored is erased");
+    let areas = [&core.areas.device_candidate, &core.areas.device_private, &core.areas.device_public];
+    assert!(areas.iter().all(|area| area.iter().all(|byte| *byte == 0)), "its bytes are zero");
+    assert_eq!(core.last_error().copied(), last_error, "a failed write is no failed call");
     core.generate_device_key(suite).unwrap();
     let second_key = store_next(&mut core);
     assert_ne!(second_key.bytes, first_key.bytes);
@@ -427,8 +431,10 @@ fn the_wipe_leaves_only_zeros_and_every_later_call_is_refused() {
         store_next(&mut core);
         core.generate_device_key(suite).unwrap();
         let _ = core.poll_store().unwrap();
+        assert!(!core.random.holds_nothing());
         core.wipe().unwrap();
         assert!(core.is_wiped());
+        assert!(core.random.holds_nothing(), "the wipe erases the generators and the waiting bytes");
         assert_eq!(core.wipe(), Err(Status::WrongState));
         assert_eq!(core.add_entropy(&[ENTROPY_BYTE]), Err(Status::WrongState));
         assert_eq!(core.start_session(NOW), Err(Status::WrongState));
@@ -461,4 +467,19 @@ fn a_table_of_another_size_is_refused() {
         Tables { store: &mut memory.store, events: &mut memory.events, log: &mut memory.log, bytes: &mut longer };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::InvalidArgument);
     let _: (Config, CipherSuite) = (config, first_suite());
+}
+
+#[test]
+fn a_record_of_a_kind_this_library_does_not_name_is_too_new() {
+    let (key, _) = first_startup(ENTROPY_BYTE);
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    let length = u64::try_from(key.bytes.len()).unwrap();
+    assert_eq!(core.load_record(UNKNOWN_KIND, 0, length, 0, &key.bytes), Err(Status::RecordTooNew));
+    let record = core.poll_log().unwrap().unwrap();
+    assert_eq!(record.status, Status::RecordTooNew);
+    // Written by a later library: this one goes no further (`api.md` 5.2).
+    assert_eq!(load(&mut core, RecordKind::DeviceKey, &key.bytes, LOAD_PART), Err(Status::WrongState));
+    assert_eq!(core.start_session(NOW), Err(Status::WrongState));
 }

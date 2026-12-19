@@ -423,11 +423,12 @@ impl<'m> Core<'m> {
     ///
     /// - `CPB_STATUS_WRONG_STATE` after the session started, after a refused record, after
     ///   [`Self::wipe`], or for the record of the random seed once the seed of this startup is made.
-    /// - `CPB_STATUS_INVALID_ARGUMENT` for a kind that names no record, or a part out of order or
-    ///   past the length of the record.
+    /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order, past the length of the record or
+    ///   of another record begun before; the call changes nothing.
     /// - `CPB_STATUS_INVALID_RECORD`, `CPB_STATUS_RECORD_TOO_NEW` or
     ///   `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a record that is refused (see [`records`]); the
-    ///   core then takes no further step.
+    ///   core then takes no further step. A kind this library does not name is too new: only a
+    ///   later library wrote it.
     pub fn load_record(
         &mut self,
         record_kind: u32,
@@ -461,7 +462,9 @@ impl<'m> Core<'m> {
         }
         let invalid_argument = |location| Failure::new(Status::InvalidArgument, SECTION_PARTS, location);
         let refused = |location| Failure::new(Status::InvalidRecord, SECTION_RECORDS, location);
-        let kind = RecordKind::from_value(record_kind).ok_or_else(|| invalid_argument(here!()))?;
+        // A kind this library does not name was written by a later one: no way back (`api.md` 5.2).
+        let kind = RecordKind::from_value(record_kind)
+            .ok_or_else(|| Failure::new(Status::RecordTooNew, SECTION_RECORDS, here!()))?;
         let offset = usize::try_from(offset).map_err(|_| invalid_argument(here!()))?;
         let mut loading = match self.loading {
             None => {

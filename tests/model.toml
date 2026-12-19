@@ -458,7 +458,7 @@ tests = ["tests/conformance/tests/model_runs.rs::member_sends_again_after_a_new_
 file = "bus_traces.pyv.part"
 number = 5
 says = "after a restart a member accepts a setup packet of the host before it holds a group state certificate"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -584,7 +584,7 @@ tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_tran
 file = "bus_traces.pyv.part"
 number = 26
 says = "a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has ended, older than the one it held before, and accepts a setup packet made in it"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+outside = "the run needs a setup packet made for a session of the receiver that the sender never took: the model lets a sender that holds no session of a receiver name any session number in it, while the core opens a transfer only to a session it holds (api.md 4.4, CPB_STATUS_NO_PEER_SESSION; format 9.5), so no core makes that packet; a receiver that restarted and takes the sender's transfer to its new session is checked by tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -710,7 +710,7 @@ awaits = "a test of this run, which needs a chosen order of delivery or of resta
 file = "bus_traces.pyv.part"
 number = 47
 says = "the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it and sends again"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::a_session_that_runs_out_is_followed_by_one_that_sends_again"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -788,7 +788,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group", "te
 file = "bus_traces.pyv.part"
 number = 60
 says = "the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a member and opens a transfer to it"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::a_session_that_runs_out_is_followed_by_one_that_sends_again"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -908,7 +908,7 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_
 file = "bus_traces.pyv.part"
 number = 80
 says = "after a restart a device takes again the group state certificate it held: the same one, under the same number"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1102,7 +1102,8 @@ refused_by = "the end of a transfer is inside the sealed packet: a packet change
 file = "bus_impossible.pyv.part"
 number = 22
 says = "the receiver took the announcement of a newer session of a sender and still accepts a setup packet of its older session"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
+refused_by = "once it holds the newer session of the sender, the receiver discards packets under the keys of the session before it (format 7.1, 7.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1122,13 +1123,15 @@ refused_by = "the tool numbers every full group state below 2^32 - 1, which only
 file = "bus_impossible.pyv.part"
 number = 25
 says = "a device took the announcement of a newer session of the host and still accepts a certificate packet made in the session the host ended"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
+refused_by = "once it holds the newer session of its host, a group member discards a certificate packet under the keys of the host's session before it (format 7.1, 9.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 26
 says = "a device accepts a certificate packet of the host and holds no session of the host"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
+refused_by = "a device that holds no session of the host cannot open its certificate packet, sealed for a session pair it does not hold, and discards it (format 7.5, 9.4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1162,7 +1165,8 @@ refused_by = "the host sends no packet to its own key; the oracle's no_own_state
 file = "bus_impossible.pyv.part"
 number = 31
 says = "an uncaptured host answers a session with a group state certificate that is not its last"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
+refused_by = "an uncaptured host answers a session only with the last group state certificate it issued, which it keeps in nonvolatile memory (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1532,13 +1536,15 @@ refused_by = "the command is refused by the row of the device's state (format C.
 file = "bus_impossible.pyv.part"
 number = 86
 says = "the host sends a certificate packet to a device its group state does not name"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/schedule_sessions.rs::host_certifies_nothing_to_a_device_its_group_state_does_not_name"]
+refused_by = "the host sends certificate packets only to the group members its group state names (format 9.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 87
 says = "a member takes a newer group state and opens a transfer to a device other than the host before it takes the group state certificate of its host"
-awaits = "a test of this run, which needs a chosen order of delivery or of restarts; the runs of the simulator with a chosen schedule have none yet"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "a group member without a group state certificate in its session opens no transfer to a device other than the host: CPB_STATUS_NOT_READY (format C.3; api.md 4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"

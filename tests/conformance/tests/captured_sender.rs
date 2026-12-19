@@ -24,7 +24,8 @@
 
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, PAIR, bootstrap_captured, bootstrap_with_captured_code,
-    bytes_change, bytes_of, captured_host_group, captured_host_with_members, device_with_held_key, join, sealed,
+    bytes_change, bytes_of, captured_host_group, captured_host_with_members, device_with_held_key, group_value, join,
+    sealed, supported_suites,
 };
 use cpb_conformance::group::{
     admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
@@ -32,10 +33,10 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards};
-use cpb_conformance::{Claim, Failure, SUITES, Strength, fail_if_any, record, supports};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role};
+use cpb_sys::{cpb_event_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4150_5455_5245;
@@ -62,15 +63,6 @@ const ONLY_FROM_THE_HOST: [&str; 5] = [
     "EvidencePacketContent",
     "BootstrapPacketContent",
 ];
-
-/// The suites the library supports, or a failure if it supports none.
-fn supported_suites(test: &str, failed: &mut Vec<String>) -> Vec<cpb_cipher_suite> {
-    let suites: Vec<cpb_cipher_suite> = SUITES.iter().copied().filter(|suite| supports(*suite).0).collect();
-    if suites.is_empty() {
-        failed.push(format!("{test}: the library supports no cipher suite (format 4.11)"));
-    }
-    suites
-}
 
 /// Seals each content of `type_names` under the key of `exchange` from `sender` to the device and
 /// checks that the device discards it and changes nothing.
@@ -269,12 +261,7 @@ fn device_raised_to_the_largest_boot_count_starts_no_other_session() -> Result<(
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
         let binding = world.group_of_tool(group.tool)?;
-        let held_group = json::object([
-            ("owner_key", json::hex(&binding.owner_key)),
-            ("epoch", Value::Number(i128::from(binding.epoch))),
-            ("next_owner_key_hash", json::hex(&binding.next_owner_key_hash)),
-        ]);
-        captured.command(&mut world, &holder, "bind_group", [("group", held_group)])?;
+        captured.command(&mut world, &holder, "bind_group", [("group", group_value(&binding))])?;
         let largest = Value::Number(i128::from(u32::MAX - 1));
         captured.command(
             &mut world,
@@ -351,7 +338,8 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
         let rejected = captured.command(&mut world, &sender, "rejected_session_key", [])?;
         let changes = json::object([("session_key", bytes_change(&bytes_of(&rejected, "key")?))]);
         let announcement = captured.command(&mut world, &sender, "announcement", [("changes", changes)])?;
-        let expected = "a group member discards a session announcement whose session public key Encap rejects:                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let expected = "a group member discards a session announcement whose session public key Encap rejects: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["R-011"], "format 4.9, 3.5", expected);
         if !discards(&mut world, claim, member, &sender.address, bytes_of(&announcement, "bytes")?)? {
             failed.push(format!("R-011 {suite:?}: not discarded, or something changed"));
@@ -362,7 +350,8 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
             let changes = json::object([("encapsulation", bytes_change(&bytes_of(&rejected, "encapsulation")?))]);
             let members = [("peer", json::hex(&reference)), ("changes", changes)];
             let announcement = captured.command(&mut world, &sender, "announcement", members)?;
-            let expected = "a group member discards an addressed session announcement whose encapsulation Decap                             rejects: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+            let expected = "a group member discards an addressed session announcement whose encapsulation Decap \
+                            rejects: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
             let claim = discard_claim(TEST, &["R-009"], "format 4.9, 3.5", expected);
             if !discards(&mut world, claim, member, &sender.address, bytes_of(&announcement, "bytes")?)? {
                 failed.push(format!("R-009 {suite:?}: not discarded, or something changed"));

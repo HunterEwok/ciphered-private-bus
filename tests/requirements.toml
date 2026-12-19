@@ -609,8 +609,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-015"
 section = "6.3"
 phrase = "The receiver takes a DisplayNames only if the hash of `group_name` equals `group_name_hash` of the GroupState and the hash of each entry equals `display_name_hash` of the line of the same index (Section 6.2)."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match"]
 
 [[receiver_check]]
 id = "R-016"
@@ -628,15 +627,13 @@ tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epoch
 id = "R-018"
 section = "6.7"
 phrase = "For the group state it holds, it takes a group state certificate only if its `host_number` is above that number, or equals it with the same hash while it has taken none in its current session, so that no host can swap one group state certificate for another under the same number."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 
 [[receiver_check]]
 id = "R-019"
 section = "6.7"
 phrase = "A group state certificate it does not take applies neither its suspensions nor its key revocations; evidence packets are taken as Section 7.3 says, whatever group state certificate they follow (Section 9.14)."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 
 [[receiver_check]]
 id = "R-020"
@@ -678,8 +675,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-026"
 section = "7.4"
 phrase = "The receiver checks it in this order, and discards the whole message at the first check that fails:"
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails"]
 
 [[receiver_check]]
 id = "R-027"
@@ -703,8 +699,7 @@ tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_whe
 id = "R-030"
 section = "7.4"
 phrase = "`host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to `group_state.root` (Section 6.2)."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails"]
 
 [[receiver_check]]
 id = "R-031"
@@ -812,8 +807,7 @@ tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyon
 id = "R-048"
 section = "9.5"
 phrase = "`end_of_transfer` is 1 on the last packet of a transfer; any value other than 0 or 1 makes the packet malformed."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data_packets_with_an_end_of_transfer_beyond_its_values"]
 
 [[receiver_check]]
 id = "R-049"
@@ -825,15 +819,13 @@ tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_
 id = "R-050"
 section = "9.6"
 phrase = "It does not hold the `line_count` of that group state, so it checks `host`, `suspended` and `revoked` (Section 5) only when it takes the group state certificate from the group state update packet, and discards that packet if any of them is malformed."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[receiver_check]]
 id = "R-051"
 section = "9.7"
 phrase = "`own_absence` has no neighbors if `own_line` is not empty, and is otherwise the proof that the receiver's key reference is not in `group_state` (Section 6.8); any other combination makes the packet malformed."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[receiver_check]]
 id = "R-052"
@@ -845,8 +837,7 @@ tests = ["tests/conformance/tests/group_states.rs::a_state_without_a_bootstrappe
 id = "R-053"
 section = "9.7"
 phrase = "The receiver takes `group_name` and `own_line` only if their hashes equal `group_name_hash` of `group_state` and `display_name_hash` of the line (Section 6.3); otherwise it discards the packet."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[receiver_check]]
 id = "R-054"
@@ -858,29 +849,25 @@ tests = ["tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_bro
 id = "R-055"
 section = "9.7"
 phrase = "It takes `group_state_certificate` as Section 6.7 says; one it does not take is neither an error nor a second acceptance."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 
 [[receiver_check]]
 id = "R-056"
 section = "9.7"
 phrase = "If `group_state` is earlier than the one the receiver holds, it takes nothing from the packet."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[receiver_check]]
 id = "R-057"
 section = "9.8"
 phrase = "A group member takes it only from a session of the host of the group state it holds, under the key of a pipe whose Group is the Group it holds, and discards it under the key of any other session."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[receiver_check]]
 id = "R-058"
 section = "9.9"
 phrase = "The new device takes it only if the owner signature of `group_state` verifies over the Group of the bootstrap host announcement or of the short code host announcement (for a code issued by the host, the Group of the code, Section 8.3), `host_line_proof.line_index` equals `group_state.host`, `host_line.member_key` equals `device_key` of the bootstrap host announcement or the short code host announcement, and the proof leads to `group_state.root`."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[receiver_check]]
 id = "R-059"
@@ -923,8 +910,7 @@ tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_g
 id = "R-065"
 section = "11.3"
 phrase = "`messages` holds whole FullGroupState, OwnerKeyUpdate, GroupClosure and OwnerRequestAuthorization messages, each read by its own header; a message of another kind, or more than one OwnerRequestAuthorization, makes the request malformed."
-tests = []
-awaits = "a sender that seals under its own keys what an honest device does not send; the tests have none yet"
+tests = ["tests/conformance/tests/captured_group_states.rs::host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizations"]
 
 [[receiver_check]]
 id = "R-066"

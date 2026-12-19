@@ -291,6 +291,38 @@ pub fn discards(
     Ok(held)
 }
 
+/// As `discards`, for a message the text says the device takes nothing from without naming it a
+/// discard: whatever status `cpb_core_receive` returns, the device sends nothing, reports no event,
+/// asks to write nothing, and its snapshot and records stay as they were.
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn takes_nothing(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    from_address: &[u8],
+    bytes: Vec<u8>,
+) -> Result<bool, Failure> {
+    let before = snapshot(world, device)?;
+    let mark = world.mark();
+    let participant = Participant::Device(device);
+    let call = world.inject(participant, from_address, bytes)?;
+    let after = snapshot(world, device)?;
+    let sent = world.sent_since(participant, mark).len();
+    let events = event_kinds(world, participant, mark);
+    let held = sent == 0 && world.events_since(participant, mark).is_empty() && before == after;
+    let observed = format!(
+        "{} returned {:?}; sent {sent}; events: {events}; snapshot and records unchanged: {}",
+        call.function,
+        call.status,
+        before == after
+    );
+    record(world, claim, &observed, held)?;
+    Ok(held)
+}
+
 /// The claim of one `discards` check, for a row of C.3 or a sentence of the format.
 #[must_use]
 pub fn discard_claim<'a>(test: &'a str, requirements: &'a [&'a str], section: &'a str, expected: &'a str) -> Claim<'a> {

@@ -34,6 +34,9 @@ from cpb_device.wire import (
 )
 
 PAIR = "pair"
+# The change that flips the last bit of bytes (`merge`).
+FLIP = {"flip": True}
+LAST_BIT = 0x01
 BOOTSTRAPPING = "bootstrapping"
 ALL_DEVICES = {"kind": "all"}
 EMPTY_LINE_SET = {"list": [], "runs": [], "bitmap": b""}
@@ -76,7 +79,12 @@ def line_set_holds(line_set: dict[str, Any], index: int) -> bool:
 
 def merge(value: Any, changes: Any) -> Any:
     """`value` with `changes` laid over it: a dictionary changes field by field, anything else is
-    replaced whole."""
+    replaced whole, but a list of as many changes as the list has items changes item by item;
+    {"flip": true} over bytes changes the last bit of the bytes."""
+    if isinstance(value, bytes) and changes == FLIP:
+        return value[:-1] + bytes((value[-1] ^ LAST_BIT,))
+    if isinstance(value, list) and isinstance(changes, list) and len(value) == len(changes):
+        return [merge(item, change) for item, change in zip(value, changes, strict=True)]
     if isinstance(value, dict) and isinstance(changes, dict):
         merged = dict(value)
         for name, change in changes.items():
@@ -194,6 +202,12 @@ class Device:
         # Answer a session it takes with an addressed session announcement; a test turns this off
         # to make the addressed announcement itself.
         self.answer_announcements = True
+        # As the host: send new devices their group state update packet, and the bootstrap packet
+        # when a bootstrapping exchange is ready; a test turns these off to send its own.
+        self.send_updates = True
+        self.send_bootstrap = True
+        # The group states it hosted before the one it hosts, by number.
+        self.hosted: dict[int, HostState] = {}
         self.transfer_number = FIRST_TRANSFER_NUMBER - 1
         self.outputs: list[tuple[dict[str, Any], bytes]] = []
         self.events: list[dict[str, Any]] = []
@@ -688,6 +702,8 @@ class Device:
             self.tell("group_state_taken", group_state_number=state["group_state_number"], named=own_index is not None)
             return
         earlier = self.host
+        if earlier is not None:
+            self.hosted[earlier.full["group_state"]["group_state_number"]] = earlier
         self.host = HostState(value, value["lines"])
         self.own_line = self.proven_line(own_index)
         self.own_name = value["display_names"]["member_names"][own_index]
@@ -697,9 +713,10 @@ class Device:
         for pipe in list(self.pipes.values()):
             if pipe.exchange == PAIR and pipe.ready and self.line_of(pipe.peer.device) is not None:
                 if pipe.peer.device in self.new_devices:
-                    held = self.new_devices[pipe.peer.device].get("group_state_number", 0)
-                    self.seal_content(pipe, self.group_state_update(pipe.peer.device, held))
-                else:
+                    if self.send_updates:
+                        held = self.new_devices[pipe.peer.device].get("group_state_number", 0)
+                        self.seal_content(pipe, self.group_state_update(pipe.peer.device, held))
+                elif self.send_certificates:
                     self.seal_content(pipe, self.certificate_packet())
 
     def certify(self, earlier: HostState | None, changes: dict[str, Any] | None = None) -> None:
@@ -727,9 +744,20 @@ class Device:
             "revoked": EMPTY_LINE_SET,
             "host_signature": b"",
         }
-        value = merge(value, changes)
+        value = merge(value, self.with_line_sets(changes))
         data = self.wire.signed("GroupStateCertificate", value, self.private_key, value["group"])
         return self.wire.read("GroupStateCertificate", data)
+
+    def with_line_sets(self, changes: dict[str, Any]) -> dict[str, Any]:
+        """`changes` with each {"lines": [...]} written as the one encoding of that set of line
+        indexes under the line count of the group state it hosts (Section 5)."""
+        line_count = self.group_state["line_count"] if self.group_state else 0
+        return {
+            name: rules.line_set_of(change["lines"], line_count)
+            if isinstance(change, dict) and set(change) == {"lines"}
+            else change
+            for name, change in changes.items()
+        }
 
     def certificate_packet(self, certificate: dict[str, Any] | None = None) -> bytes:
         if self.host is None or self.host.certificate is None:
@@ -847,7 +875,8 @@ class Device:
             return
         pipe.taken_secret, pipe.taken_encapsulation = taken, value["encapsulation"]
         self.complete(pipe)
-        self.seal_content(pipe, self.bootstrap_packet())
+        if self.send_bootstrap:
+            self.seal_content(pipe, self.bootstrap_packet())
 
     def bootstrap_packet(self, changes: dict[str, Any] | None = None) -> bytes:
         if self.group_state is None or self.host is None:
@@ -995,6 +1024,53 @@ class Device:
             value = {**value, **addressed, "device_signature": b""}
             type_name = "AddressedSessionAnnouncement"
         return self.with_line(self.wire.signed(type_name, merge(value, changes), self.private_key, group))
+
+    def certificate_to(self, device: bytes, changes: dict[str, Any]) -> bytes:
+        """Seals to `device` a certificate packet with a group state certificate of the group state
+        it hosts with `changes`, signed with its device key, without keeping it."""
+        content = {"packet_kind": "certificate", "group_state_certificate": self.make_certificate(changes)}
+        return self.seal_content(self.pipe_with(device), self.wire.write("CertificatePacketContent", content))
+
+    def update_to(
+        self,
+        device: bytes,
+        changes: dict[str, Any],
+        certificate_changes: dict[str, Any],
+        held_number: int = 0,
+    ) -> bytes:
+        """Seals to `device` a group state update packet with `changes`, whose group state certificate
+        has `certificate_changes` and is signed with its device key."""
+        value = self.group_state_update_value(device, held_number)
+        value["group_state_certificate"] = self.make_certificate(certificate_changes)
+        content = self.wire.write("GroupStateUpdatePacketContent", merge(value, changes))
+        return self.seal_content(self.pipe_with(device), content)
+
+    def earlier_update_to(self, device: bytes, number: int) -> bytes:
+        """Seals to `device` the group state update packet of a group state it hosted before, under
+        the group state certificate it issued for it."""
+        current, current_state = self.host, self.group_state
+        self.host = self.hosted[number]
+        self.group_state = self.host.full["group_state"]
+        try:
+            content = self.group_state_update(device, number)
+        finally:
+            self.host, self.group_state = current, current_state
+        return self.seal_content(self.pipe_with(device), content)
+
+    def host_line_message(self, device: bytes, changes: dict[str, Any]) -> bytes:
+        """A HostLine for `device` with `changes` (Section 7.4): the group state it hosts, its line
+        and the device's own line, or the proof that its key is absent."""
+        value = self.group_state_update_value(device, 0)
+        own = value["own_line"][0]["line"] if value["own_line"] else None
+        message = {
+            "header": {},
+            "owner_key_updates": [],
+            "group_state": value["group_state"],
+            "host_line": value["host_line"],
+            "own_line": [own] if own else [],
+            "own_absence": value["own_absence"],
+        }
+        return self.wire.write("HostLine", merge(message, changes))
 
     def sign(self, content: bytes) -> bytes:
         """A signature with the device key over `content`, for a core that holds this key outside

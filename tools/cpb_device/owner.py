@@ -13,6 +13,7 @@ from typing import Any
 from cpb_format import rules
 
 from cpb_device import tree
+from cpb_device.device import merge
 from cpb_device.wire import (
     DISPLAY_NAME,
     GROUP_NAME,
@@ -67,7 +68,14 @@ class Owner:
     def salted(self, name: bytes) -> dict[str, Any]:
         return {"salt": self.random.take("salt", self.wire.schema.numbers["Nsalt"]), "name": name}
 
-    def full_group_state(self, number: int, members: list[tuple[bytes, bytes]]) -> bytes:
+    def full_group_state(
+        self,
+        number: int,
+        members: list[tuple[bytes, bytes]],
+        *,
+        state_changes: dict[str, Any] | None = None,
+        full_changes: dict[str, Any] | None = None,
+    ) -> bytes:
         """The first key is the host's; every other line may send to every line but its own."""
         names = [self.salted(name) for _, name in members]
         lines = []
@@ -97,6 +105,7 @@ class Owner:
             "key_root": tree.root(self.wire.digest, keys),
             "owner_signature": b"",
         }
+        state = merge(state, state_changes or {})
         signed = self.wire.signed("GroupState", state, self.private_key, self.group, by_owner=True)
         full = {
             "header": {},
@@ -104,11 +113,19 @@ class Owner:
             "lines": lines,
             "display_names": {"header": {}, "group_name": group_name, "member_names": names},
         }
-        return self.wire.write("FullGroupState", full)
+        return self.wire.write("FullGroupState", merge(full, full_changes or {}))
 
     def request(
-        self, announcement: bytes, host_key: bytes, messages: list[bytes], *, authorized: bool = False
+        self,
+        announcement: bytes,
+        host_key: bytes,
+        messages: list[bytes],
+        *,
+        authorized: bool = False,
+        authorizations: int = 0,
     ) -> bytes:
+        """An owner request to the session of `announcement` with `messages` and, after them, as many
+        authorizations as asked (one if `authorized`) (Section 11.3)."""
         value = self.wire.read("SessionAnnouncement", announcement)
         if not self.wire.verifies("SessionAnnouncement", announcement, host_key, self.group):
             raise ValueError("the session announcement is not signed by the host")
@@ -124,7 +141,7 @@ class Owner:
         )
         randomness = self.random.take("hpke", self.wire.suite.kem.randomness_length)
         enc, sender = self.wire.suite.hpke.setup_base_sender(value["session_key"], info, randomness)
-        if authorized:
+        for _ in range(max(authorizations, int(authorized))):
             authorization = {
                 "header": {},
                 "recipient": value["device"],

@@ -18,7 +18,7 @@ from io import StringIO
 from typing import Any
 
 from cpb_device import tree
-from cpb_device.device import ALL_DEVICES, Device, split_messages
+from cpb_device.device import ALL_DEVICES, FLIP, Device, split_messages
 from cpb_device.owner import Owner
 from cpb_device.server import serve
 from cpb_device.wire import CODE_NUMBER, Wire
@@ -95,7 +95,9 @@ class GroupLifeTest(unittest.TestCase):
             with self.subTest(suite=suite):
                 self.life_of_a_group(suite)
 
-    def life_of_a_group(self, suite: int) -> None:
+    def joined_group(self, suite: int) -> tuple[Owner, Device, Device, Network, bytes]:
+        """A host and a group member that joined it with a code the host issued, and the host's
+        session announcement that owner requests answer."""
         owner = Owner(suite)
         host = Device(suite, b"host", b"host")
         member = Device(suite, b"member", b"member")
@@ -129,6 +131,11 @@ class GroupLifeTest(unittest.TestCase):
         self.assertIsNotNone(member.own_line)
         self.assertTrue(member.certificate_in_session)
 
+        return owner, host, member, network, announcement
+
+    def life_of_a_group(self, suite: int) -> None:
+        _, host, member, network, _ = self.joined_group(suite)
+
         member.start_session()
         network.run()
         self.assertTrue(host.pipes[(member.reference, "pair")].ready)
@@ -139,6 +146,56 @@ class GroupLifeTest(unittest.TestCase):
         for sender, data in network.sent:
             with self.subTest(sender=sender, kind=data[2]):
                 member.wire.read_any(data)
+
+    def test_messages_no_honest_device_sends_are_written(self) -> None:
+        for suite in SUITES:
+            with self.subTest(suite=suite):
+                self.messages_no_honest_device_sends(suite)
+
+    def messages_no_honest_device_sends(self, suite: int) -> None:
+        owner, host, member, network, announcement = self.joined_group(suite)
+        member.start_session()
+        network.run()
+        held = member.group_state["group_state_number"]
+        honest_update = host.update_to(member.reference, {}, {}, held)
+        member_line = host.index_of(member.reference)
+        changed_updates = [
+            ({}, {"suspended": {"lines": [member_line]}}),
+            ({}, {"suspended": {"list": [LARGEST_TREE_TRIED], "runs": [], "bitmap": b""}}),
+            ({"own_line": []}, {}),
+            ({"group_name": {"salt": FLIP}}, {}),
+            ({"own_line": [{"name": {"salt": FLIP}}]}, {}),
+        ]
+        for changes, certificate_changes in changed_updates:
+            changed = host.update_to(member.reference, changes, certificate_changes, held)
+            self.assertNotEqual(changed, honest_update)
+        self.assertTrue(host.certificate_to(member.reference, {"host_number": FIRST_STATE}))
+        for changes in ({"host_line": {"proof": {"line_index": 1}}}, {"host_line": {"proof": {"path": [FLIP]}}}):
+            changed = member.wire.read("HostLine", host.host_line_message(member.reference, changes))
+            self.assertNotEqual(changed["host_line"], host.proven_line(host.group_state["host"]))
+        honest_bootstrap = host.bootstrap_packet()
+        for changes in (
+            {"group_state": {"owner_signature": FLIP}},
+            {"host_line_proof": {"line_index": 1}},
+            {"host_line": {"member_key": FLIP}},
+        ):
+            self.assertNotEqual(host.bootstrap_packet(changes), honest_bootstrap)
+
+        third = owner.full_group_state(
+            held + NEXT_STATE_STEP,
+            [(host.public_key, b"host"), (member.public_key, b"member")],
+            full_changes={"display_names": {"group_name": {"salt": FLIP}}},
+        )
+        read = member.wire.read("FullGroupState", third)
+        self.assertNotEqual(read["display_names"]["group_name"]["salt"], host.group_name["salt"])
+        for messages, authorizations in (([announcement], 0), ([], NEXT_STATE_STEP)):
+            self.assertTrue(owner.request(announcement, host.public_key, messages, authorizations=authorizations))
+        both = [(host.public_key, b"host"), (member.public_key, b"member")]
+        honest = owner.full_group_state(held + NEXT_STATE_STEP, both)
+        host.receive(OWNER_ADDRESS, owner.request(announcement, host.public_key, [honest]))
+        network.run()
+        self.assertEqual(member.group_state["group_state_number"], held + NEXT_STATE_STEP)
+        self.assertTrue(host.earlier_update_to(member.reference, held))
 
     def test_the_server_answers_line_by_line(self) -> None:
         requests = [

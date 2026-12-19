@@ -31,6 +31,7 @@ use crate::group::{
 };
 use crate::json::{self, Value};
 use crate::oracle::ensure_oracle;
+use crate::states::message_kind;
 
 /// The script that runs the captured devices.
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/captured_device.py");
@@ -253,6 +254,20 @@ impl Captured {
         Ok(bytes_of(&answer.result, "key")?)
     }
 
+    /// Makes the key store `owner` sign over the Group the tool holds, as its tool would.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn bind_owner_group(&self, owner: &OwnerKeys, binding: &GroupBinding) -> Result<(), Failure> {
+        self.request(&json::object([
+            ("command", Value::Text("owner_group".to_owned())),
+            ("device", Value::Text(owner.name.clone())),
+            ("group", group_value(binding)),
+        ]))?;
+        Ok(())
+    }
+
     /// A signature over `content` by the captured device or owner key store that holds the key of
     /// `public_key`, if one does.
     fn sign_with(&self, public_key: &[u8], content: &[u8]) -> Option<Vec<u8>> {
@@ -270,6 +285,16 @@ impl Captured {
     /// devices and owner key stores hold; a request for any other key waits.
     pub fn sign_for(&self, world: &mut World) {
         world.signer = Box::new(CapturedSigner { captured: self.clone() });
+    }
+
+    /// Sets a switch or a number of a captured device (`set` of `tools/cpb_device/server.py`).
+    ///
+    /// # Errors
+    ///
+    /// The process failed or refused the name.
+    pub fn set(&self, world: &mut World, device: &CapturedDevice, name: &str, value: Value) -> Result<(), Failure> {
+        self.command(world, device, "set", [("name", Value::Text(name.to_owned())), ("value", value)])?;
+        Ok(())
     }
 
     /// Sends one request and reads its answer.
@@ -369,6 +394,23 @@ fn destination_of(value: &Value) -> Result<Destination, String> {
         Some("reply") => Ok(Destination::Reply { address: bytes_of(value, "address")? }),
         other => Err(format!("a destination of kind {other:?}")),
     }
+}
+
+/// The change that flips the last bit of bytes, as a captured device takes it.
+#[must_use]
+pub fn flip() -> Value {
+    json::object([("flip", Value::Bool(true))])
+}
+
+/// The cipher suites the library supports, or a failure in `failed` if it supports none.
+#[must_use]
+pub fn supported_suites(test: &str, failed: &mut Vec<String>) -> Vec<cpb_cipher_suite> {
+    let suites: Vec<cpb_cipher_suite> =
+        crate::SUITES.iter().copied().filter(|suite| crate::supports(*suite).0).collect();
+    if suites.is_empty() {
+        failed.push(format!("{test}: the library supports no cipher suite (format 4.11)"));
+    }
+    suites
 }
 
 /// Bytes as a value of the changes a captured device takes: `{"hex": "..."}`.
@@ -505,6 +547,110 @@ pub fn device_with_held_key(
     Ok((device, holder))
 }
 
+/// A group whose tool keeps its owner keys outside the library (`CPB_KEY_EXTERNAL`, api.md 5.4)
+/// in a key store of the captured devices' process, with a core host that holds its first group
+/// state and certificate: the test can then sign as the group owner what the tool never wrote.
+///
+/// # Errors
+///
+/// A step did not give what the text says, or the process failed.
+pub fn owner_held_group(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+) -> Result<(Group, OwnerKeys), Failure> {
+    ensure_oracle(world, test);
+    captured.sign_for(world);
+    let owner = captured.new_owner(world, "owner", suite)?;
+    let tool = world.add_tool("tool", suite);
+    if let Some(holder) = world.tools.get_mut(tool) {
+        holder.owner_key_location = cpb_key_location::CPB_KEY_EXTERNAL;
+    }
+    let call = world.start_tool(tool)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let (key, next) = (owner.owner_key.clone(), owner.next_owner_key.clone());
+    let call = world.tool_command(tool, "cpb_tool_set_external_owner_keys", |handle| {
+        // SAFETY: the tool is live; both keys are valid for the call and the tool keeps no pointer.
+        unsafe { cpb_sys::cpb_tool_set_external_owner_keys(handle, key.as_ptr(), key.len(), next.as_ptr(), next.len()) }
+    })?;
+    step_ok(world, test, "api.md 5.4, 8", call)?;
+    let host = new_device(world, test, "host", suite)?;
+    let host_key = world.device_key(host)?;
+    let reference = world.key_reference_of(host)?;
+    let call = world.create_group(tool, &host_key, HOST_NAME)?;
+    step_ok(world, test, "api.md 8, format 11.1", call)?;
+    let call = world.draft_set_group_name(tool, GROUP_NAME)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.approve_draft(tool)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let binding: GroupBinding = world.group_of_tool(tool)?;
+    captured.bind_owner_group(&owner, &binding)?;
+    let call = world.bind_group(host, &binding)?;
+    step_ok(world, test, "api.md 8, format 11.1", call)?;
+    let call = world.start_session(host)?;
+    step_ok(world, test, "api.md 3.1, format 11.1", call)?;
+    settle_network(world, test)?;
+    let state = world.devices.get_mut(host).ok_or("no host")?.state()?;
+    step(
+        world,
+        test,
+        "format 6.7, 11.1; api.md 5.4, 7.1",
+        "a tool whose owner keys are held outside the library has every signature made by the key store; the first \
+         host takes the first full group state and issues its first group state certificate",
+        &format!("role {:?}, ready {}", state.role, state.ready),
+        state.role == cpb_sys::cpb_role::CPB_ROLE_HOST && state.ready,
+    )?;
+    let member = Member { device: host, key: host_key, reference, line: 0, name: HOST_NAME.to_vec() };
+    let group = Group { suite, tool, host: member, members: Vec::new(), captured: Vec::new(), captured_host: false };
+    Ok((group, owner))
+}
+
+/// A Group as the captured devices take it.
+#[must_use]
+pub fn group_value(binding: &GroupBinding) -> Value {
+    json::object([
+        ("owner_key", json::hex(&binding.owner_key)),
+        ("epoch", Value::Number(i128::from(binding.epoch))),
+        ("next_owner_key_hash", json::hex(&binding.next_owner_key_hash)),
+    ])
+}
+
+/// The last session announcement a device sent alone, which an owner request answers.
+#[must_use]
+pub fn latest_announcement(world: &World, device: usize) -> Option<Vec<u8>> {
+    world
+        .seen
+        .iter()
+        .rev()
+        .find(|envelope| {
+            envelope.from == Participant::Device(device)
+                && message_kind(&envelope.bytes) == Some(cpb_sys::cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)
+        })
+        .map(|envelope| envelope.bytes.clone())
+}
+
+impl Captured {
+    /// A message the key store `owner` makes with its owner key: `owner_full_group_state` or
+    /// `owner_request`, with the members given (`tools/cpb_device/server.py`).
+    ///
+    /// # Errors
+    ///
+    /// The process failed or refused the command.
+    pub fn owner_message<'a>(
+        &self,
+        owner: &OwnerKeys,
+        command: &str,
+        members: impl IntoIterator<Item = (&'a str, Value)>,
+    ) -> Result<Vec<u8>, Failure> {
+        let mut request =
+            vec![("command", Value::Text(command.to_owned())), ("device", Value::Text(owner.name.clone()))];
+        request.extend(members);
+        let answer = self.request(&json::object(request))?;
+        Ok(bytes_of(&answer.result, "bytes")?)
+    }
+}
+
 /// The exchange of the keys between two group members, or a group member and its host.
 pub const PAIR: &str = "pair";
 /// The exchange of the keys of a bootstrapping (format 9.9).
@@ -601,12 +747,7 @@ pub fn captured_host_group(
     let call = world.approve_draft(tool)?;
     step_ok(world, test, "api.md 8", call)?;
     let binding: GroupBinding = world.group_of_tool(tool)?;
-    let group = json::object([
-        ("owner_key", json::hex(&binding.owner_key)),
-        ("epoch", Value::Number(i128::from(binding.epoch))),
-        ("next_owner_key_hash", json::hex(&binding.next_owner_key_hash)),
-    ]);
-    captured.command(world, &host, "bind_group", [("group", group)])?;
+    captured.command(world, &host, "bind_group", [("group", group_value(&binding))])?;
     let mark = world.mark();
     captured.command(world, &host, "start_session", [])?;
     settle_network(world, test)?;

@@ -23,8 +23,19 @@ from cpb_device.device import PAIR, Device
 from cpb_device.owner import Owner
 
 HEX_FIELD = "hex"
+# The commands of a group owner's key store, by the name the test gives it.
+OWNER_COMMANDS = frozenset(("owner_full_group_state", "owner_request"))
 # What a test may set on a device with the command "set".
-SETTABLE = frozenset(("boot_count", "answer_everyone", "answer_announcements", "send_certificates"))
+SETTABLE = frozenset(
+    (
+        "boot_count",
+        "answer_everyone",
+        "answer_announcements",
+        "send_certificates",
+        "send_updates",
+        "send_bootstrap",
+    )
+)
 
 
 def to_json(value: Any) -> Any:
@@ -72,6 +83,23 @@ class Server:
             "state": self.state,
             "set": self.set_value,
             "sign": lambda device, request: {"signature": device.sign(raw(request, "content")).hex()},
+            "certificate_to": lambda device, request: {
+                "packet": device.certificate_to(raw(request, "peer"), from_changes(request.get("changes", {}))).hex()
+            },
+            "update_to": lambda device, request: {
+                "packet": device.update_to(
+                    raw(request, "peer"),
+                    from_changes(request.get("changes", {})),
+                    from_changes(request.get("certificate_changes", {})),
+                    request.get("held_number", 0),
+                ).hex()
+            },
+            "earlier_update_to": lambda device, request: {
+                "packet": device.earlier_update_to(raw(request, "peer"), request["number"]).hex()
+            },
+            "host_line": lambda device, request: {
+                "bytes": device.host_line_message(raw(request, "peer"), from_changes(request.get("changes", {}))).hex()
+            },
             "announcement": lambda device, request: {
                 "bytes": device.announcement(
                     raw(request, "peer") if "peer" in request else None, from_changes(request.get("changes", {}))
@@ -94,8 +122,19 @@ class Server:
             self.owners[request["device"]] = owner
             result = {"group": to_json(owner.group), "next_owner_key": owner.next_key.hex()}
             return {"ok": True, "result": result}
+        if command == "owner_group":
+            group = request["group"]
+            self.owners[request["device"]].group = {
+                "owner_key": bytes.fromhex(group["owner_key"]),
+                "epoch": group["epoch"],
+                "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
+            }
+            return {"ok": True, "result": {}}
         if command == "new_owner_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
+        if command in OWNER_COMMANDS:
+            owner = self.owners[request["device"]]
+            return {"ok": True, "result": {"bytes": self.owner_command(owner, command, request).hex()}}
         if command == "sign_with":
             signature = self.sign_with(raw(request, "public_key"), raw(request, "content"))
             if signature is None:
@@ -127,6 +166,23 @@ class Server:
                 "epoch": group["epoch"],
                 "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
             }
+        )
+
+    @staticmethod
+    def owner_command(owner: Owner, command: str, request: dict[str, Any]) -> bytes:
+        if command == "owner_full_group_state":
+            members = [(bytes.fromhex(member["key"]), bytes.fromhex(member["name"])) for member in request["members"]]
+            return owner.full_group_state(
+                request["number"],
+                members,
+                state_changes=from_changes(request.get("state_changes", {})),
+                full_changes=from_changes(request.get("full_changes", {})),
+            )
+        return owner.request(
+            raw(request, "announcement"),
+            raw(request, "host_key"),
+            [bytes.fromhex(message) for message in request.get("messages", [])],
+            authorizations=request.get("authorizations", 0),
         )
 
     def sign_with(self, public_key: bytes, content: bytes) -> bytes | None:

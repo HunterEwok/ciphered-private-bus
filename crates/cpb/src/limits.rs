@@ -8,10 +8,7 @@
 //! No number wraps (format 13.2). Each counter refuses the step that would pass its limit and
 //! says what the text asks instead: a new session, dropping a key, or no further step.
 
-use crate::codec::{CipherSuite, FailureUnit, PACKET_HEADER_LENGTH};
-
-/// Bytes of a block in the weighted counts (format 9.2, 9.10).
-const BLOCK_LENGTH: usize = 16;
+use crate::codec::{CipherSuite, FailureUnit, packet_blocks};
 
 /// The largest sequence number under a key (format 9.2, 13.1).
 pub const MAX_SEQUENCE_NUMBER: u64 = u64::MAX;
@@ -28,12 +25,7 @@ pub const MGM_MAX_SEQUENCE_NUMBER: u64 = (1 << 42) - 1;
 /// counts as an empty plaintext; such a packet is not read (format 9.1).
 #[must_use]
 pub fn packet_weight(sealed_length: usize, tag_length: usize) -> u64 {
-    let plaintext_length = sealed_length.saturating_sub(tag_length);
-    let blocks = PACKET_HEADER_LENGTH
-        .div_ceil(BLOCK_LENGTH)
-        .saturating_add(plaintext_length.div_ceil(BLOCK_LENGTH))
-        .saturating_add(1);
-    u64::try_from(blocks).unwrap_or(u64::MAX)
+    packet_blocks(sealed_length, tag_length).saturating_add(1)
 }
 
 /// Why a key seals no further packet: its sender begins a new session, which brings new keys
@@ -308,7 +300,9 @@ pub const fn next_boot_count(current: u32) -> Result<NextBootCount, NumberLimit>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{CLOSURE_STATE_NUMBER, MAX_EPOCH, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
+    use crate::codec::{
+        CLOSURE_STATE_NUMBER, MAX_EPOCH, MAX_PAYLOAD_LENGTH, PACKET_BLOCK_LENGTH as BLOCK_LENGTH, REGISTERED_SUITES,
+    };
 
     const GCM: CipherSuite = CipherSuite::MlDsa87MlKem1024Aes256GcmSha384;
     const MGM: CipherSuite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
@@ -403,9 +397,6 @@ mod tests {
         }
     }
 
-    /// Blocks of associated data and plaintext in the longest packet of suite 0x0005, a group
-    /// state update packet (format 9.2, 9.10).
-    const LONGEST_MGM_PACKET_BLOCKS: usize = 1_889_921;
     /// Blocks of associated data of a packet: its 19-byte header, rounded up (format 9.10).
     const HEADER_BLOCKS: usize = 2;
 
@@ -414,7 +405,8 @@ mod tests {
     #[test]
     fn mgm_counts_failed_packets_one_by_one() {
         let tag = MGM.lengths().aead_tag;
-        let longest_sealed = (LONGEST_MGM_PACKET_BLOCKS - HEADER_BLOCKS) * BLOCK_LENGTH + tag;
+        let longest_blocks = usize::try_from(crate::codec::MGM_LONGEST_PACKET_BLOCKS).unwrap();
+        let longest_sealed = (longest_blocks - HEADER_BLOCKS) * BLOCK_LENGTH + tag;
         let mut counter = FailedOpenCounter::new(MGM);
         assert_eq!(counter.count_failure(longest_sealed), FailedOpen::KeepKey);
         assert_eq!(counter.failed(), ONE_PACKET);

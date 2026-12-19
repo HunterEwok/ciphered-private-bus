@@ -139,6 +139,10 @@ pub struct SuiteLengths {
     pub failure_limit: u64,
     /// `Nseal`: blocks sealed under one key.
     pub sealed_blocks_limit: Option<u64>,
+    /// P: the most 16-byte blocks of associated data and plaintext that a packet of the suite
+    /// holds, where a receiver discards a longer packet before it looks for its key (format 9.2,
+    /// 9.10; suite 0x0005 only).
+    pub packet_blocks_limit: Option<u64>,
 }
 
 /// The digits of a short bootstrapping code in the suites with SPAKE2+ (format 8.6).
@@ -156,6 +160,9 @@ const MGM_FAILED_PACKETS: u64 = 1 << 21;
 const GCM_SEALED_BLOCKS: u64 = (1 << 36) - 1;
 /// `2^42`, Nseal of the suite with Kuznyechik-MGM (format 9.2).
 const MGM_SEALED_BLOCKS: u64 = 1 << 42;
+/// P = 1 889 921: the blocks of associated data and plaintext of the longest packet of the suite
+/// with Kuznyechik-MGM, a group state update packet (format 9.2, 9.10).
+pub const MGM_LONGEST_PACKET_BLOCKS: u64 = 1_889_921;
 
 const LENGTHS_0001: SuiteLengths = SuiteLengths {
     suite: CipherSuite::P256ChaCha20Poly1305Sha256,
@@ -180,6 +187,7 @@ const LENGTHS_0001: SuiteLengths = SuiteLengths {
     failure_unit: FailureUnit::WeightedBlocks,
     failure_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
     sealed_blocks_limit: None,
+    packet_blocks_limit: None,
 };
 
 const LENGTHS_0002: SuiteLengths = SuiteLengths {
@@ -205,6 +213,7 @@ const LENGTHS_0002: SuiteLengths = SuiteLengths {
     failure_unit: FailureUnit::WeightedBlocks,
     failure_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
     sealed_blocks_limit: None,
+    packet_blocks_limit: None,
 };
 
 const LENGTHS_0003: SuiteLengths = SuiteLengths {
@@ -230,6 +239,7 @@ const LENGTHS_0003: SuiteLengths = SuiteLengths {
     failure_unit: FailureUnit::WeightedBlocks,
     failure_limit: CHACHA20_POLY1305_FAILED_BLOCKS,
     sealed_blocks_limit: None,
+    packet_blocks_limit: None,
 };
 
 const LENGTHS_0004: SuiteLengths = SuiteLengths {
@@ -255,6 +265,7 @@ const LENGTHS_0004: SuiteLengths = SuiteLengths {
     failure_unit: FailureUnit::WeightedBlocks,
     failure_limit: GCM_FAILED_BLOCKS,
     sealed_blocks_limit: Some(GCM_SEALED_BLOCKS),
+    packet_blocks_limit: None,
 };
 
 const LENGTHS_0005: SuiteLengths = SuiteLengths {
@@ -280,6 +291,7 @@ const LENGTHS_0005: SuiteLengths = SuiteLengths {
     failure_unit: FailureUnit::Packet,
     failure_limit: MGM_FAILED_PACKETS,
     sealed_blocks_limit: Some(MGM_SEALED_BLOCKS),
+    packet_blocks_limit: Some(MGM_LONGEST_PACKET_BLOCKS),
 };
 
 const LENGTHS_0006: SuiteLengths = SuiteLengths {
@@ -305,6 +317,7 @@ const LENGTHS_0006: SuiteLengths = SuiteLengths {
     failure_unit: FailureUnit::WeightedBlocks,
     failure_limit: GCM_FAILED_BLOCKS,
     sealed_blocks_limit: Some(GCM_SEALED_BLOCKS),
+    packet_blocks_limit: None,
 };
 
 #[cfg(test)]

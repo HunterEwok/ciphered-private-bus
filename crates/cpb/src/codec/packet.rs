@@ -27,6 +27,30 @@ use super::writer::{Sink, put_u8, put_u16, put_u32};
 /// Bytes of `sequence_number` (format 9.1).
 const SEQUENCE_NUMBER_LENGTH: usize = 8;
 
+/// Bytes of a block in the counts of packets (format 9.2, 9.10).
+pub const PACKET_BLOCK_LENGTH: usize = 16;
+
+/// L of a packet: the 16-byte blocks of its associated data, the 19-byte header, and of its
+/// plaintext, each rounded up: 2 + ceil((length of `sealed` - Nt) / 16) (format 9.10).
+///
+/// `sealed_length` is the length of `sealed`: plaintext and tag. A length shorter than the tag
+/// counts as an empty plaintext; such a packet is not read (format 9.1).
+#[must_use]
+pub fn packet_blocks(sealed_length: usize, tag_length: usize) -> u64 {
+    let plaintext_length = sealed_length.saturating_sub(tag_length);
+    let blocks = PACKET_HEADER_LENGTH
+        .div_ceil(PACKET_BLOCK_LENGTH)
+        .saturating_add(plaintext_length.div_ceil(PACKET_BLOCK_LENGTH));
+    u64::try_from(blocks).unwrap_or(u64::MAX)
+}
+
+/// Whether a packet with `sealed_length` bytes of `sealed` is longer than the longest packet of
+/// `suite`, where the suite sets one (format 9.2, 9.10).
+fn longer_than_any_packet(sealed_length: usize, suite: CipherSuite) -> bool {
+    let lengths = suite.lengths();
+    lengths.packet_blocks_limit.is_some_and(|limit| packet_blocks(sealed_length, lengths.aead_tag) > limit)
+}
+
 /// Bytes of `PacketHeader`: the two versions, the kind, the key pointer and the sequence number
 /// (format 9.1). The whole header is the associated data of the sealing.
 pub const PACKET_HEADER_LENGTH: usize = INVARIANT_HEADER_LENGTH + KEY_POINTER_LENGTH + SEQUENCE_NUMBER_LENGTH;
@@ -79,8 +103,10 @@ impl<'a> Packet<'a> {
     ///
     /// # Errors
     ///
-    /// Another major version, a kind other than `packet`, a header cut short, or sealed bytes
-    /// shorter than the tag of the suite.
+    /// Another major version, a kind other than `packet`, a header cut short, sealed bytes
+    /// shorter than the tag of the suite, or, in a suite that sets the most blocks of a packet,
+    /// a packet longer than that: it is not opened and does not count as a failed packet, which
+    /// is a check of form made before the key is looked for (format 9.2, 9.10).
     pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
         let header = read_message_header(bytes)?;
         if header.kind != MessageKind::Packet {
@@ -97,6 +123,9 @@ impl<'a> Packet<'a> {
         if sealed.len() < suite.lengths().aead_tag {
             return Err(DecodeError::new(Check::Length, PACKET_SEALED));
         }
+        if longer_than_any_packet(sealed.len(), suite) {
+            return Err(DecodeError::malformed(PACKET_SEALED));
+        }
         Ok(Self { header: PacketHeader { minor_version: header.minor_version, key_pointer, sequence_number }, sealed })
     }
 
@@ -104,11 +133,14 @@ impl<'a> Packet<'a> {
     ///
     /// # Errors
     ///
-    /// The sealed bytes are shorter than the tag of `suite`, which no reader takes, or the sink is
-    /// full.
+    /// The sealed bytes are shorter than the tag of `suite` or longer than the longest packet
+    /// of `suite`, which no reader takes, or the sink is full.
     pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         if self.sealed.len() < suite.lengths().aead_tag {
             return Err(EncodeError::new(EncodeProblem::FieldLength, PACKET_SEALED));
+        }
+        if longer_than_any_packet(self.sealed.len(), suite) {
+            return Err(EncodeError::new(EncodeProblem::TooLong, PACKET_SEALED));
         }
         sink.put(&self.header.to_bytes(), PACKET_HEADER)?;
         sink.put(self.sealed, PACKET_SEALED)

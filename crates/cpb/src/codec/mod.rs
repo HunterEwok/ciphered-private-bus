@@ -52,8 +52,9 @@ pub use list::{Element, LengthWidth, List, ListIter, write_elements};
 pub use numbers::*;
 pub use packet::{
     BootstrapAckPacketContent, BootstrapPacketContent, CertificatePacketContent, DataPacketContent,
-    EvidencePacketContent, GroupStateUpdatePacketContent, LinePacketContent, PACKET_HEADER_LENGTH, Packet,
-    PacketContent, PacketHeader, SetupPacketContent, StateRequestPacketContent, UpdateUnavailablePacketContent,
+    EvidencePacketContent, GroupStateUpdatePacketContent, LinePacketContent, PACKET_BLOCK_LENGTH, PACKET_HEADER_LENGTH,
+    Packet, PacketContent, PacketHeader, SetupPacketContent, StateRequestPacketContent, UpdateUnavailablePacketContent,
+    packet_blocks,
 };
 pub use reader::Reader;
 pub use session::{
@@ -61,7 +62,8 @@ pub use session::{
     CopiedKeyEvidence, HostLine, KeyNotInGroup, SessionAnnouncement,
 };
 pub use suite::{
-    CipherSuite, FailureUnit, REGISTERED_SUITES, SESPAKE_CODE_DIGITS, SPAKE2_PLUS_CODE_DIGITS, SuiteLengths,
+    CipherSuite, FailureUnit, MGM_LONGEST_PACKET_BLOCKS, REGISTERED_SUITES, SESPAKE_CODE_DIGITS,
+    SPAKE2_PLUS_CODE_DIGITS, SuiteLengths,
 };
 pub use tool::{
     HostResponse, HostResponseContent, OwnerRequest, OwnerRequestAuthorization, OwnerRequestContent,

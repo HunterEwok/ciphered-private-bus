@@ -2,7 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The life of a group through the interface (format Appendix C, api.md 7 and 8): creation by the
-//! group owner's tool, bootstrapping with a code, admission, sessions and transfers.
+//! group owner's tool, bootstrapping with a code, admission, sessions and transfers; and the whole
+//! life of one group, from its creation to its closure, with bootstrapping by a short code last.
 
 #![deny(
     clippy::unwrap_used,
@@ -11,14 +12,17 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::{
+    bootstrap_with_short_code, remove_member, rename_group, short_code_digits, update_owner_key,
+};
 use cpb_conformance::group::{
-    admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
-    new_device, reported, state_of,
+    Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
+    hosted_group, new_device, reported, settle_network, state_of, step_ok,
 };
 use cpb_conformance::{Claim, Failure, LIFE_CYCLE_SUITE, Strength, check};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_role, cpb_tool_event_kind};
+use cpb_sys::{cpb_event_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_tool_event_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4C49_4645;
@@ -218,4 +222,144 @@ fn group_members_send_a_transfer() -> Result<(), Failure> {
         accepted.iter().map(|(number, _)| *number).collect::<Vec<_>>()
     );
     check(&world, claim, &observed, all_ok && opened_event && accepted == expected_packets)
+}
+
+/// The display names the group takes in the whole life.
+const RENAMED_GROUP: &[u8] = b"renamed group";
+
+/// `sender` sends `receiver` a transfer of `TRANSFER_LENGTH` data packets; gives whether the
+/// receiver opened it and accepted each packet with its payload, and what was seen.
+fn transfer_arrives(world: &mut World, sender: &Member, receiver: &Member) -> Result<(bool, String), Failure> {
+    let mark = world.mark();
+    let (opened, transfer_number) =
+        world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, PROTOCOL)?;
+    let mut statuses = vec![opened];
+    for (packet_number, payload) in (1..).zip(PAYLOADS) {
+        let last = packet_number == TRANSFER_LENGTH;
+        statuses.push(world.send_data(
+            sender.device,
+            &receiver.reference,
+            transfer_number,
+            packet_number,
+            last,
+            payload,
+        )?);
+    }
+    world.run_messages(cpb_conformance::group::SETTLE_STEPS)?;
+    let payloads: Vec<Vec<u8>> = world
+        .events_since(Participant::Device(receiver.device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Transfer { peer, payload, .. } if *peer == sender.reference => Some(payload.clone()),
+            _ => None,
+        })
+        .collect();
+    let expected: Vec<Vec<u8>> = PAYLOADS.iter().map(|payload| payload.to_vec()).collect();
+    let arrived = statuses.iter().all(|call| call.is_ok()) && payloads == expected;
+    let calls: Vec<String> = statuses.iter().map(|call| format!("{} {:?}", call.function, call.status)).collect();
+    Ok((arrived, format!("{}; payloads accepted {}", calls.join(", "), payloads.len())))
+}
+
+/// One stage of the life: a transfer between `sender` and `receiver` goes through.
+fn stage_transfer(
+    world: &mut World,
+    test: &str,
+    stage: &str,
+    sender: &Member,
+    receiver: &Member,
+) -> Result<(), Failure> {
+    let (arrived, observed) = transfer_arrives(world, sender, receiver)?;
+    let expected = format!(
+        "{stage}: a transfer of two data packets between two group members goes through, each packet accepted with \
+         its payload"
+    );
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "format 7, 9.5; api.md 6",
+        expected: &expected,
+        strength: Strength::Required,
+    };
+    check(world, claim, &observed, arrived)
+}
+
+/// A group from its creation to its closure: the tool creates it with a first host; two devices
+/// bootstrap with codes the host issues and are admitted; they send each other transfers after each
+/// change of the group: a next group state, an owner key update, the removal of a third group
+/// member; a device bootstraps with a short code last and is admitted; the group owner closes the
+/// group, and every group member stops while the host takes the closure.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_whole_life_of_a_group() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group";
+    let mut world = World::new(SEED);
+    let mut group = group_with_members(&mut world, TEST, LIFE_CYCLE_SUITE, 3)?;
+    begin_member_sessions(&mut world, TEST, &group)?;
+    let (Some(first), Some(second), Some(third)) =
+        (group.members.first().cloned(), group.members.get(1).cloned(), group.members.get(2).cloned())
+    else {
+        return Err(Failure::from("the group has fewer than three group members"));
+    };
+    stage_transfer(&mut world, TEST, "after the admission", &first, &second)?;
+
+    rename_group(&mut world, TEST, &group, RENAMED_GROUP)?;
+    stage_transfer(&mut world, TEST, "in the next group state", &second, &first)?;
+
+    update_owner_key(&mut world, TEST, &group)?;
+    settle_network(&mut world, TEST)?;
+    stage_transfer(&mut world, TEST, "in the next epoch", &first, &second)?;
+
+    remove_member(&mut world, TEST, &mut group, &third)?;
+    let removed = state_of(&mut world, third.device)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 7.6, 9.7",
+        expected: "the removed group member stops: role CPB_ROLE_STOPPED, CPB_STOP_REMOVED",
+        strength: Strength::Required,
+    };
+    let observed = format!("role {:?}, stop reason {:?}", removed.role, removed.stop_reason);
+    check(
+        &world,
+        claim,
+        &observed,
+        removed.role == cpb_role::CPB_ROLE_STOPPED && removed.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED,
+    )?;
+    stage_transfer(&mut world, TEST, "after the removal", &second, &first)?;
+
+    if short_code_digits(LIFE_CYCLE_SUITE) > 0 {
+        let device = new_device(&mut world, TEST, "short code member", LIFE_CYCLE_SUITE)?;
+        bootstrap_with_short_code(&mut world, TEST, &group, device, b"short code member")?;
+        let added = admit_held_devices(&mut world, TEST, &mut group)?;
+        let newest = added.first().cloned().ok_or("the tool admitted no device")?;
+        let call = world.start_session(newest.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        stage_transfer(&mut world, TEST, "after bootstrapping by a short code", &newest, &first)?;
+    }
+
+    let mark = world.mark();
+    let call = world.close_group(group.tool)?;
+    step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
+    settle_network(&mut world, TEST)?;
+    let mut stopped = Vec::new();
+    for member in &group.members {
+        let state = state_of(&mut world, member.device)?;
+        stopped.push((state.role, state.stop_reason));
+    }
+    let host_closed =
+        reported(&world, Participant::Device(group.host.device), mark, cpb_event_kind::CPB_EVENT_GROUP_CLOSED);
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 6.6; api.md 8",
+        expected: "at the closure every group member stops with CPB_STOP_GROUP_CLOSED and the host reports \
+                   CPB_EVENT_GROUP_CLOSED",
+        strength: Strength::Required,
+    };
+    let all_stopped = stopped
+        .iter()
+        .all(|(role, reason)| *role == cpb_role::CPB_ROLE_STOPPED && *reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED);
+    check(&world, claim, &format!("group members {stopped:?}; host closed: {host_closed}"), all_stopped && host_closed)
 }

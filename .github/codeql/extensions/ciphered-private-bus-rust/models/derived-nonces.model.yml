@@ -13,7 +13,8 @@
 # Only the return values of these two functions are barriers: a fixed nonce that reaches an AEAD
 # call any other way is still reported. That the derivation itself is right is shown by the
 # RFC 9180 test vectors and the vectors of the format, not by this query. If a function is
-# renamed or moved, its row no longer matches and the reports come back.
+# renamed or moved, its row no longer matches and the reports come back. The check
+# .github/scripts/check_test_layout.py names each row and refuses any other model.
 
 extensions:
   - addsTo:

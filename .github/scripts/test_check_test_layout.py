@@ -83,9 +83,41 @@ other = { path = "../other" }
 """
 
 
+PACK_MANIFEST = """# The pack of models.
+
+name: hunterewok/ciphered-private-bus-rust
+version: 0.0.1
+library: true
+extensionTargets:
+  codeql/rust-all: "*"
+dataExtensions:
+  - models/**/*.yml
+"""
+
+MODEL = """# Barriers.
+
+extensions:
+  - addsTo:
+      pack: codeql/rust-all
+      extensible: barrierModel
+    data:
+      - ["<cpb::crypto::hpke::HpkeContext>::nonce", "ReturnValue", "credentials-nonce", "manual"]
+  # A second block of the same form.
+  - addsTo:
+      pack: codeql/rust-all
+      extensible: barrierModel
+    data:
+      - ["<cpb::crypto::schedule::HostResponseKeys>::nonce", "ReturnValue", "credentials-nonce", "manual"]
+"""
+
+HPKE_ROW = '["<cpb::crypto::hpke::HpkeContext>::nonce", "ReturnValue", "credentials-nonce", "manual"]'
+
+
 def clean_tree(root: Path) -> None:
     """A repository that keeps every rule."""
     write(root / t.CONFIG, CONFIG)
+    write(root / t.CODEQL_FOLDER / t.MODEL_PACK_MANIFEST_FILE, PACK_MANIFEST)
+    write(root / t.CODEQL_FOLDER / t.MODEL_FOLDER / "nonces.model.yml", MODEL)
     write(root / "crates" / "core" / "Cargo.toml", MANIFEST)
     src = root / "crates" / "core" / "src"
     write(src / "lib.rs", LIB)
@@ -248,6 +280,97 @@ class LayoutTest(unittest.TestCase):
     def test_a_missing_configuration_fails(self) -> None:
         (self.root / t.CONFIG).unlink()
         self.assert_one_error(str(t.CONFIG))
+
+
+class ExtensionsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        clean_tree(self.root)
+        self.codeql = self.root / t.CODEQL_FOLDER
+        self.model = self.codeql / t.MODEL_FOLDER / "nonces.model.yml"
+
+    def tearDown(self) -> None:
+        self.folder.cleanup()
+
+    def assert_one_error(self, *parts: str) -> None:
+        errors = t.check(self.root)
+        self.assertEqual(len(errors), 1, errors)
+        for part in parts:
+            self.assertIn(part, errors[0])
+
+    def test_the_named_barriers_pass(self) -> None:
+        self.assertEqual(t.check(self.root), [])
+
+    def test_the_repository_models_pass(self) -> None:
+        self.assertEqual(t.codeql_folder_errors(t.REPO_ROOT), [])
+
+    def test_another_file_in_the_folder_fails(self) -> None:
+        for extra in (
+            Path("queries.qls"),
+            Path("extensions") / "other-pack" / "codeql-pack.yml",
+            t.MODEL_FOLDER / "nested" / "more.model.yml",
+            t.MODEL_FOLDER / "notes.md",
+            t.MODEL_PACK / "README.md",
+        ):
+            with self.subTest(extra=extra):
+                write(self.codeql / extra, "extensions: []\n")
+                self.assert_one_error(str((t.CODEQL_FOLDER / extra).as_posix()), "extensions:", "holds only")
+                (self.codeql / extra).unlink()
+
+    def test_another_manifest_of_the_pack_fails(self) -> None:
+        for changed in (
+            PACK_MANIFEST.replace("models/**/*.yml", "../../**/*.yml"),
+            PACK_MANIFEST.replace("codeql/rust-all", "codeql/cpp-all"),
+            PACK_MANIFEST + "dependencies:\n  codeql/rust-all: '*'\n",
+        ):
+            with self.subTest(changed=changed):
+                write(self.codeql / t.MODEL_PACK_MANIFEST_FILE, changed)
+                self.assert_one_error("codeql-pack.yml", "extensions:", "manifest")
+
+    def test_a_model_of_another_extensible_fails(self) -> None:
+        for extensible in ("neutralModel", "sinkModel", "sourceModel", "summaryModel", "barrierGuardModel"):
+            with self.subTest(extensible=extensible):
+                write(self.model, MODEL.replace("extensible: barrierModel", f"extensible: {extensible}", 1))
+                self.assert_one_error("nonces.model.yml:6:", "extensions:", "extensible: barrierModel")
+
+    def test_a_model_for_another_library_fails(self) -> None:
+        write(self.model, MODEL.replace("pack: codeql/rust-all", "pack: codeql/cpp-all", 1))
+        self.assert_one_error("nonces.model.yml:5:", "pack: codeql/rust-all")
+
+    def test_a_barrier_of_another_kind_fails(self) -> None:
+        for kind in ("credentials-key", "credentials-password", "log-injection"):
+            with self.subTest(kind=kind):
+                write(self.model, MODEL.replace("credentials-nonce", kind, 1))
+                self.assert_one_error("nonces.model.yml:8:", "extensions:", f"the kind {kind}")
+
+    def test_a_new_barrier_row_fails(self) -> None:
+        row = '      - ["<cpb::crypto::drbg::HmacDrbg>::generate", "ReturnValue", "credentials-nonce", "manual"]\n'
+        write(self.model, MODEL.replace(HPKE_ROW + "\n", HPKE_ROW + "\n" + row, 1))
+        self.assert_one_error("nonces.model.yml:9:", "<cpb::crypto::drbg::HmacDrbg>::generate", "not one this check")
+
+    def test_a_barrier_on_another_value_or_by_another_provenance_fails(self) -> None:
+        for old, new, part in (
+            ('"ReturnValue"', '"Argument[0]"', "takes Argument[0]"),
+            ('"manual"', '"df-generated"', "provenance df-generated"),
+        ):
+            with self.subTest(new=new):
+                write(self.model, MODEL.replace(old, new, 1))
+                self.assert_one_error("nonces.model.yml:8:", part)
+
+    def test_a_model_in_another_form_fails(self) -> None:
+        for changed, part in (
+            ("extensions: []\n", "does not start"),
+            (MODEL.replace("    data:\n", "    data: []\n", 1), "expected `data:`"),
+            (MODEL.replace("  # A second block", "      - not a row\n  # A second block", 1), "expected `- addsTo:`"),
+            (MODEL.replace(HPKE_ROW, '["<cpb::crypto::hpke::HpkeContext>::nonce", "ReturnValue"]', 1), "not 4"),
+            (MODEL.replace(HPKE_ROW, "[<cpb::crypto::hpke::HpkeContext>::nonce]", 1), "quoted strings"),
+            (MODEL.split("  # A second block")[0] + "  - addsTo:\n", "expected `pack"),
+            ("\n".join(MODEL.splitlines()[:7]) + "\n", "without rows"),
+        ):
+            with self.subTest(changed=changed):
+                write(self.model, changed)
+                self.assert_one_error("nonces.model.yml:", "extensions:", part)
 
 
 class ConfigTest(unittest.TestCase):

@@ -2,7 +2,8 @@
 # Copyright (C) 2026 HunterEwok
 
 """Checks that the unit tests of the Rust crates live in their own files, the files that code
-scanning leaves out, and that no other code lives there.
+scanning leaves out, and that no other code lives there; and that the models code scanning reads
+stop no flow but the ones named here.
 
 The file name patterns are those of paths-ignore in .github/codeql/codeql-config.yml; each one
 lies under crates/ and names .rs files, and the configuration has no other setting that leaves
@@ -23,6 +24,15 @@ code out. Every .rs file under crates/ then keeps these rules:
   cfg_attr or another attribute, and include! takes one string literal, so that the check
   reads every file a module or include! can bring in.
 
+One more rule holds for the folder .github/codeql:
+
+- extensions: the folder holds only codeql-config.yml, the manifest of the pack of models
+  extensions/ciphered-private-bus-rust/codeql-pack.yml, written as MODEL_PACK_MANIFEST, and the
+  model files models/*.yml of that pack. A model file only adds rows to barrierModel of
+  codeql/rust-all, and each row is a barrier of a kind in BARRIER_KINDS on the ReturnValue of a
+  function named in ALLOWED_BARRIERS. A new barrier, or a model of any other kind, needs a change
+  of this check.
+
 A module counts as being under cfg(test) when one of its attributes is cfg(test) or
 cfg(all(test, ...)). The modules that a test file declares are test code too: the rules inline
 and unmatched do not apply inside a test file, the rules hidden and form do.
@@ -33,6 +43,7 @@ Run: python3 .github/scripts/check_test_layout.py [ROOT]
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from dataclasses import dataclass
@@ -76,6 +87,44 @@ CARGO_MANIFEST = "Cargo.toml"
 TARGET_FILES = ("src/lib.rs", "src/main.rs", "build.rs")
 TARGET_FOLDERS = ("src/bin", "tests", "benches", "examples")
 MANIFEST_PATH_RE = re.compile(r'(?<![\w-])path\s*=\s*"((?:\\.|[^"\\])*)"')
+
+
+CODEQL_FOLDER = Path(".github") / "codeql"
+MODEL_PACK = Path("extensions") / "ciphered-private-bus-rust"
+MODEL_PACK_MANIFEST_FILE = MODEL_PACK / "codeql-pack.yml"
+MODEL_FOLDER = MODEL_PACK / "models"
+MODEL_SUFFIX = ".yml"
+# The manifest of the pack of models, line by line, without comments and blank lines.
+MODEL_PACK_MANIFEST = (
+    "name: hunterewok/ciphered-private-bus-rust",
+    "version: 0.0.1",
+    "library: true",
+    "extensionTargets:",
+    '  codeql/rust-all: "*"',
+    "dataExtensions:",
+    "  - models/**/*.yml",
+)
+# The one form of a block of a model file: rows added to the barriers of the Rust library.
+MODEL_TOP_LINE = "extensions:"
+MODEL_BLOCK_LINES = (
+    "  - addsTo:",
+    "      pack: codeql/rust-all",
+    "      extensible: barrierModel",
+    "    data:",
+)
+MODEL_ROW_RE = re.compile(r"^      - (?P<row>\[.*\])$")
+# A barrier row: the function, where its value is taken, the kind of value, and who wrote it.
+BARRIER_ROW_LENGTH = 4
+BARRIER_OUTPUT = "ReturnValue"
+BARRIER_PROVENANCE = "manual"
+# The kinds of value that a barrier may stop: the queries for hard-coded cryptographic values.
+BARRIER_KINDS = ("credentials-nonce",)
+# Every function whose return value may be a barrier. Each is named here so that a new barrier
+# is a change of this check, with its reason in the model file.
+ALLOWED_BARRIERS = (
+    "<cpb::crypto::hpke::HpkeContext>::nonce",
+    "<cpb::crypto::schedule::HostResponseKeys>::nonce",
+)
 
 
 class ConfigError(Exception):
@@ -327,12 +376,100 @@ def crate_targets(root: Path) -> list[tuple[Path, Path]]:
     return found
 
 
+def model_lines(text: str) -> list[tuple[int, str]]:
+    """The lines of a YAML file other than comments and blank ones, with their numbers."""
+    return [
+        (number, raw.rstrip())
+        for number, raw in enumerate(text.splitlines(), start=1)
+        if raw.strip() and not raw.lstrip().startswith("#")
+    ]
+
+
+def barrier_row_errors(row: str) -> list[str]:
+    """What is wrong with a row of barrierModel, written as a flow list of strings."""
+    try:
+        fields = json.loads(row)
+    except json.JSONDecodeError:
+        return ["the row is not a list of quoted strings"]
+    if not isinstance(fields, list) or len(fields) != BARRIER_ROW_LENGTH or not all(isinstance(f, str) for f in fields):
+        return [f"the row is not {BARRIER_ROW_LENGTH} quoted strings"]
+    function, output, kind, provenance = fields
+    errors = []
+    if function not in ALLOWED_BARRIERS:
+        errors.append(f"the barrier on {function} is not one this check names")
+    if output != BARRIER_OUTPUT:
+        errors.append(f"the barrier takes {output}, not {BARRIER_OUTPUT}")
+    if kind not in BARRIER_KINDS:
+        errors.append(f"the kind {kind} is not one this check allows")
+    if provenance != BARRIER_PROVENANCE:
+        errors.append(f"the provenance {provenance} is not {BARRIER_PROVENANCE}")
+    return errors
+
+
+def model_errors(text: str) -> list[tuple[int, str]]:
+    """What is wrong with a model file, by line: it holds blocks of the one form, each with at
+    least one row."""
+    lines = model_lines(text)
+    if not lines or lines[0][1] != MODEL_TOP_LINE:
+        return [(lines[0][0] if lines else 1, f"the file does not start with `{MODEL_TOP_LINE}`")]
+    errors: list[tuple[int, str]] = []
+    index = 1
+    while index < len(lines):
+        for expected in MODEL_BLOCK_LINES:
+            if index >= len(lines) or lines[index][1] != expected:
+                number = lines[index][0] if index < len(lines) else lines[-1][0]
+                return [*errors, (number, f"expected `{expected.strip()}` in its place")]
+            index += 1
+        rows = 0
+        while index < len(lines):
+            row = MODEL_ROW_RE.match(lines[index][1])
+            if not row:
+                break
+            errors.extend((lines[index][0], error) for error in barrier_row_errors(row["row"]))
+            rows += 1
+            index += 1
+        if not rows:
+            number = lines[index][0] if index < len(lines) else lines[-1][0]
+            return [*errors, (number, "a block of the model without rows")]
+    return errors
+
+
+def codeql_folder_errors(root: Path) -> list[str]:
+    """Every breach of the rule extensions under `root`, as messages."""
+    folder = root / CODEQL_FOLDER
+    if not folder.is_dir():
+        return []
+    errors = []
+    for path in sorted(p for p in folder.rglob("*") if not p.is_dir()):
+        inside = path.relative_to(folder)
+        shown = (CODEQL_FOLDER / inside).as_posix()
+        if inside == CONFIG.relative_to(CODEQL_FOLDER):
+            continue
+        if inside == MODEL_PACK_MANIFEST_FILE:
+            manifest = tuple(line for _, line in model_lines(path.read_text(encoding="utf-8")))
+            if manifest != MODEL_PACK_MANIFEST:
+                errors.append(f"{shown}: extensions: the manifest of the pack of models is not the one named here")
+            continue
+        if inside.parent == MODEL_FOLDER and inside.suffix == MODEL_SUFFIX and path.is_file() and not path.is_symlink():
+            errors.extend(
+                f"{shown}:{number}: extensions: {error}"
+                for number, error in model_errors(path.read_text(encoding="utf-8"))
+            )
+            continue
+        errors.append(
+            f"{shown}: extensions: {CODEQL_FOLDER.as_posix()} holds only the configuration, the manifest "
+            "of the pack of models and its model files"
+        )
+    return errors
+
+
 def check(root: Path) -> list[str]:
     """Every breach of the rules under `root`, as messages."""
+    folder_errors = codeql_folder_errors(root)
     try:
         patterns = [pattern_regex(p) for p in read_patterns((root / CONFIG).read_text(encoding="utf-8"))]
     except (OSError, ConfigError) as error:
-        return [f"{CONFIG}: {error}"]
+        return [f"{CONFIG}: {error}", *folder_errors]
 
     def relative_of(path: Path) -> str:
         return path.resolve().relative_to(root.resolve()).as_posix()
@@ -340,7 +477,7 @@ def check(root: Path) -> list[str]:
     def is_test_file(path: Path) -> bool:
         return any(p.match(relative_of(path)) for p in patterns)
 
-    errors = []
+    errors = folder_errors
     # The test files that each file brings in: those of its modules under cfg(test), and in a
     # test file those of all its modules.
     brought_in: dict[Path, list[Path]] = {}

@@ -1,0 +1,17 @@
+#lang ivy1.8
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+
+# Skeleton of the bus model: the types of the bus, named by the terms of the glossary.
+# It has no relations, actions or invariants yet, so it proves nothing.
+
+type device
+type group_state
+type group_state_certificate
+type host_number
+type epoch
+type owner_key
+type session
+type boot_count
+type transfer
+type packet

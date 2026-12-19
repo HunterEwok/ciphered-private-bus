@@ -42,7 +42,9 @@ specification version 1.0.0:
   [api.toml](docs/spec/api.toml).
 
 The [models](models/README.md) of the bus and of its keys and messages are checked by the
-commands listed there. The reference implementation in Rust has no code yet.
+commands listed there. Second, independent models of the bus in Ivy and of its keys and
+messages in ProVerif, written from the specification, are in development and prove nothing yet.
+The reference implementation in Rust has no code yet.
 
 ## Repository layout
 

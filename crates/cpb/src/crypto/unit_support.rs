@@ -3,18 +3,24 @@
 
 //! Helpers of the unit tests of the cryptography.
 
-#![cfg_attr(
-    not(any(
-        feature = "suite-0x0001",
-        feature = "suite-0x0002",
-        feature = "suite-0x0003",
-        feature = "suite-0x0004",
-        feature = "suite-0x0005",
-        feature = "suite-0x0006"
-    )),
-    allow(dead_code, reason = "only the vectors of a cipher suite read JSON")
-)]
+#![cfg(any(
+    cpb_published_vectors,
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
 
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
 use serde_json::Value;
 
 /// Characters of one byte written in hexadecimal.
@@ -32,6 +38,14 @@ pub(super) fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
 /// The JSON of a source file.
 pub(super) fn source(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
@@ -157,6 +171,14 @@ pub(super) fn wycheproof_where_applicable(
     count
 }
 
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
 /// The bytes of a hexadecimal JSON string.
 pub(super) fn hex_value(value: &Value) -> Vec<u8> {
     hex(value.as_str().unwrap())

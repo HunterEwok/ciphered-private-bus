@@ -216,7 +216,8 @@ mod tests {
                 if !in_sha_256 {
                     continue;
                 }
-                let Some((name, value)) = line.split_once(" = ").or_else(|| line.strip_suffix(" =").map(|name| (name, "")))
+                let Some((name, value)) =
+                    line.split_once(" = ").or_else(|| line.strip_suffix(" =").map(|name| (name, "")))
                 else {
                     continue;
                 };

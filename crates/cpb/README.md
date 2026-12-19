@@ -28,5 +28,5 @@ sh crates/cpb/testdata/fetch-sources.sh
 RUSTFLAGS="--cfg cpb_published_vectors" cargo test -p cpb --all-features
 ```
 
-The files go to `target/published-vectors`, or to the folder that `CPB_PUBLISHED_VECTORS` names
-for both commands. A missing file, or one whose SHA-256 differs, fails its test.
+The files go to the folder published-vectors in the target directory of Cargo, or to the folder
+that the environment variable `CPB_PUBLISHED_VECTORS` names for both commands. A missing file, or one whose SHA-256 differs, fails its test.

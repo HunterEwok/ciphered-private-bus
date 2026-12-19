@@ -18,7 +18,7 @@ use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{require_suites, required, sent_by_device, sent_kinds, supported_suites};
-use cpb_conformance::states::{DeviceState, discard_claim, discards, reach, seen_of_kind};
+use cpb_conformance::states::{DeviceState, discard_claim, discards, reach};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_role, cpb_stop_reason};

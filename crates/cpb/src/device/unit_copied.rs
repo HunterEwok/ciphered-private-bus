@@ -156,8 +156,9 @@ fn stranger_evidence(group: &TestGroup, first: &[u8], second: &[u8]) -> Vec<u8> 
     evidence_of(group, &public, &announced(first), &announced(second))
 }
 
-/// The first byte of the candidates of the stranger's key: not the key of a node.
-const STRANGER_KEY_CANDIDATE: u8 = 0x40;
+/// The first byte of the candidates of the stranger's key: not the key of a node, and below the
+/// group order of every suite.
+const STRANGER_KEY_CANDIDATE: u8 = 0x20;
 
 /// The valid evidence about the second group member: its first announcement and a second session.
 fn evidence_about_second(nodes: &[Node<'_>], group: &TestGroup, first_round: &[Passed]) -> Vec<u8> {

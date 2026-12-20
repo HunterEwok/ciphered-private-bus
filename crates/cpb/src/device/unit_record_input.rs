@@ -194,8 +194,9 @@ const RECORD_BOOT_COUNT: u32 = 3;
 const FIRST_SESSION_BYTE: u8 = 0x11;
 /// A byte of the second.
 const SECOND_SESSION_BYTE: u8 = 0x22;
-/// The first byte of the candidates of the key the evidence is about: not the device's own.
-const COPIED_KEY_CANDIDATE: u8 = 0x40;
+/// The first byte of the candidates of the key the evidence is about: not the device's own, and
+/// below the group order of every suite.
+const COPIED_KEY_CANDIDATE: u8 = 0x20;
 /// A byte of the random input of the signatures of that evidence.
 const RANDOMNESS_BYTE: u8 = 0x33;
 /// The fewest cores the test starts.

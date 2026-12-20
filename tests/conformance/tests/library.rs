@@ -152,18 +152,19 @@ fn host_record_loads(world: &mut World, device: usize) -> Result<Vec<cpb_status>
 }
 
 /// In a build without the host part, `cpb_core_load_record` of a record only a host keeps returns
-/// `CPB_STATUS_NOT_BUILT`; and a function of a part the build left out returns it on a wiped core
-/// too (api.md 2.7, 3.4).
+/// `CPB_STATUS_NOT_BUILT`. On a wiped core `cpb_core_load_record`, which is no function of the host
+/// part, returns `CPB_STATUS_WRONG_STATE` for every record, those of a host too, in any build; a
+/// function of a part the build left out still returns `CPB_STATUS_NOT_BUILT` (api.md 2.7, 3.4).
 fn left_out_on_a_wiped_core_too(
     world: &mut World,
     test: &str,
     device: usize,
     (host_built, key_built): (bool, bool),
 ) -> Result<(), Failure> {
-    let not_built = |statuses: &[cpb_status]| statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_NOT_BUILT);
+    let all_are = |statuses: &[cpb_status], wanted: cpb_status| statuses.iter().all(|status| *status == wanted);
     let loaded = if host_built { Vec::new() } else { host_record_loads(world, device)? };
     let (wiped, _) = world.wipe_device(device)?;
-    let loaded_wiped = if host_built { Vec::new() } else { host_record_loads(world, device)? };
+    let loaded_wiped = host_record_loads(world, device)?;
     let generated = if key_built {
         None
     } else {
@@ -176,7 +177,8 @@ fn left_out_on_a_wiped_core_too(
         requirements: &[],
         section: "api.md 2.7, 3.4, 5.2",
         expected: "in a build without the host part, cpb_core_load_record of each record only a host keeps returns \
-                   CPB_STATUS_NOT_BUILT; after cpb_core_wipe, a function of a part the build left out still returns \
+                   CPB_STATUS_NOT_BUILT; after cpb_core_wipe, cpb_core_load_record of each of them returns \
+                   CPB_STATUS_WRONG_STATE in any build, and a function of a part the build left out still returns \
                    CPB_STATUS_NOT_BUILT",
         strength: Strength::Required,
     };
@@ -186,8 +188,8 @@ fn left_out_on_a_wiped_core_too(
          {generated:?}",
         wiped.status
     );
-    let held = not_built(&loaded)
-        && not_built(&loaded_wiped)
+    let held = all_are(&loaded, cpb_status::CPB_STATUS_NOT_BUILT)
+        && all_are(&loaded_wiped, cpb_status::CPB_STATUS_WRONG_STATE)
         && generated.is_none_or(|status| status == cpb_status::CPB_STATUS_NOT_BUILT);
     check(world, claim, &observed, held)
 }

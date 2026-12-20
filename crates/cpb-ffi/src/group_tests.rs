@@ -318,8 +318,9 @@ fn settle(devices: &[Device], now: u64) -> usize {
     panic!("the group does not settle");
 }
 
-/// The kinds of the events `core` has waiting, polled.
-fn event_kinds(core: *mut CoreHandle) -> Vec<(u32, EventFields)> {
+/// The events `core` has waiting, polled, each with a copy of the payload it lends: the bytes stay
+/// valid only until the next call into the core.
+fn event_kinds(core: *mut CoreHandle) -> Vec<(u32, EventFields, Vec<u8>)> {
     let mut events = Vec::new();
     loop {
         // SAFETY: plain data, filled by the call.
@@ -331,7 +332,17 @@ fn event_kinds(core: *mut CoreHandle) -> Vec<(u32, EventFields)> {
             return events;
         }
         assert_eq!(polled, Status::Ok);
-        events.push((event.kind, event));
+        let payload = if event.kind == EVENT_KIND_PACKET_ACCEPTED {
+            // SAFETY: the kind names the member of the union the core wrote; its payload is lent
+            // until the next call on the core.
+            unsafe {
+                let payload = event.detail.packet_accepted.payload;
+                core::slice::from_raw_parts(payload.bytes, payload.length).to_vec()
+            }
+        } else {
+            Vec::new()
+        };
+        events.push((event.kind, event, payload));
     }
 }
 
@@ -426,27 +437,29 @@ fn send_a_transfer_to_the_second_member(devices: &[Device]) {
     assert_eq!(status(sent), Status::Ok);
     settle(devices, LATER_TIME);
     let events = event_kinds(second);
-    let (_, opened) = events.iter().find(|(kind, _)| *kind == EVENT_KIND_TRANSFER_OPENED).unwrap();
+    let (_, opened, _) = events.iter().find(|(kind, _, _)| *kind == EVENT_KIND_TRANSFER_OPENED).unwrap();
     // SAFETY: the kind names the member of the union the core wrote.
     let opened = unsafe { opened.detail.transfer_opened };
     assert!(same_device(&opened.transfer.peer, &from_first));
     assert_eq!((opened.transfer.transfer_number, opened.application_protocol), (number, PROTOCOL));
     assert_eq!((opened.max_transfer_length, opened.receive_limit), (TRANSFER_LENGTH, RECEIVE_LIMIT));
-    let (_, accepted) = events.iter().find(|(kind, _)| *kind == EVENT_KIND_PACKET_ACCEPTED).unwrap();
+    let (_, accepted, payload) = events.iter().find(|(kind, _, _)| *kind == EVENT_KIND_PACKET_ACCEPTED).unwrap();
     // SAFETY: the kind names the member of the union the core wrote.
     let accepted = unsafe { accepted.detail.packet_accepted };
     assert_eq!(
         (accepted.transfer.transfer_number, accepted.packet_number, accepted.end_of_transfer),
         (number, FIRST_PACKET, true)
     );
-    // SAFETY: the payload is lent until the next call on the core.
-    assert_eq!(unsafe { core::slice::from_raw_parts(accepted.payload.bytes, accepted.payload.length) }, PAYLOAD);
+    assert_eq!(payload, PAYLOAD);
     // The receiver forgets the packets and the transfers of the first member up to that number.
     // SAFETY: the core is live and the pointer is to a value of the test.
     let forgotten = unsafe { cpb_core_forget_packets(second, &raw const from_first, number, FIRST_PACKET) };
     assert_eq!(status(forgotten), Status::Ok);
     // SAFETY: as above.
     assert_eq!(status(unsafe { cpb_core_forget_transfers(second, &raw const from_first, number) }), Status::Ok);
+    // SAFETY: as above.
+    let forgotten = unsafe { cpb_core_forget_packets(second, &raw const from_first, number, FIRST_PACKET) };
+    assert_eq!(status(forgotten), Status::UnknownTransfer, "a transfer forgotten is gone");
     // The sender holds no transfer it sent whole; it cancels the next one it opens, once.
     let cancel = |number: u32| {
         // SAFETY: the core is live and the pointer is to a value of the test.
@@ -473,7 +486,7 @@ fn suspend_and_lift_the_first_member(devices: &[Device]) {
     assert_eq!(status(unsafe { cpb_core_suspend_member(host, LATER_TIME, &raw const from_first) }), Status::Ok);
     store_all(host);
     settle(devices, LATER_TIME);
-    let kinds: Vec<u32> = event_kinds(first).into_iter().map(|(kind, _)| kind).collect();
+    let kinds: Vec<u32> = event_kinds(first).into_iter().map(|(kind, _, _)| kind).collect();
     assert!(kinds.contains(&EVENT_KIND_SUSPENSION_CHANGED), "{kinds:?}");
     assert!(state_of(first).suspended);
     // SAFETY: as above.
@@ -491,7 +504,7 @@ fn a_group_lives_through_the_exported_functions() {
     cancel_the_signature_request(&devices);
     assert!(settle(&devices, START_TIME) > 0);
     for member in [FIRST_MEMBER, SECOND_MEMBER] {
-        let kinds: Vec<u32> = event_kinds(devices[member].core).into_iter().map(|(kind, _)| kind).collect();
+        let kinds: Vec<u32> = event_kinds(devices[member].core).into_iter().map(|(kind, _, _)| kind).collect();
         assert!(kinds.contains(&EVENT_KIND_READY), "member {member}: {kinds:?}");
     }
     check_the_peers_of_the_first_member(&devices);

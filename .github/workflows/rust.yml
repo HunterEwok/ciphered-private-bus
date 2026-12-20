@@ -126,7 +126,7 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic -I include crates/cpb-ffi/c/link_check.c \
             target/release/libcpb_ffi.a -o "$RUNNER_TEMP/link_check"
-          "$RUNNER_TEMP/link_check"
+          "$RUNNER_TEMP/link_check" crates/cpb-ffi/testdata/group-of-four.bin
 
   miri:
     name: Miri on the C boundary

@@ -209,6 +209,13 @@ impl Core<'_> {
         self.areas.signature_content.zeroize();
         self.session = None;
         self.certificate.in_session = false;
+        // A certificate taken in the session ends with it, also one that waits for its group
+        // state to be written (format 9.5, 9.6).
+        if let Some(pending) = self.pending_state.as_mut() {
+            pending.certificate = None;
+        }
+        self.next_certificate_length = None;
+        self.areas.next_certificate.zeroize();
         self.end_transfers(None, super::transfers::EndReason::SessionEnded);
         self.transfers.last_number = None;
         self.end_pipes();

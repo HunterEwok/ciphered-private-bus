@@ -313,3 +313,15 @@ fn a_new_group_state_starts_with_no_suspensions_and_no_key_revocations() {
     let host = nodes[HOST].device();
     nodes[FIRST].core.open_transfer(MESSAGE_TIME, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
 }
+
+#[test]
+fn a_certificate_that_came_with_a_group_state_is_not_taken_in_a_later_own_session() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = super::unit_state::members_behind(&mut memories);
+    // The update with the later group state and its certificate comes; its records wait.
+    super::unit_state::settle_apart(&mut nodes);
+    // A new own session begins before they are written: the certificate is of the session before.
+    nodes[FIRST].core.start_session(super::unit_session_support::START + 1).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+}

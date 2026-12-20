@@ -480,6 +480,55 @@ fn a_function_of_a_part_left_out_answers_not_built_whatever_its_arguments() {
     assert_eq!(unsafe { cpb_core_cancel_suspension(null_mut(), START_TIME, null()) }, not_host);
     // SAFETY: as above.
     assert_eq!(unsafe { cpb_core_generate_device_key(null_mut(), u32::from(first_suite().value())) }, no_key);
+
+    // Also on a wiped core, which answers every other function WRONG_STATE.
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    let wrong_state = Status::WrongState.value();
+    let (not_host, no_key) = (
+        if cfg!(feature = "host") { wrong_state } else { Status::NotBuilt.value() },
+        if cfg!(feature = "key-in-library") { wrong_state } else { Status::NotBuilt.value() },
+    );
+    // SAFETY: a wiped core.
+    assert_eq!(unsafe { cpb_core_certify_group_state(handle, START_TIME) }, not_host);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_suspend_member(handle, START_TIME, null()) }, not_host);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_cancel_suspension(handle, START_TIME, null()) }, not_host);
+    // SAFETY: as above.
+    assert_eq!(unsafe { cpb_core_generate_device_key(handle, u32::from(first_suite().value())) }, no_key);
+    drop(memory);
+}
+
+#[test]
+fn a_build_without_the_host_takes_no_record_of_a_host() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    let host_records = [
+        RecordKind::FullGroupState,
+        RecordKind::GroupStateCertificate,
+        RecordKind::OwnerKeyUpdate,
+        RecordKind::OldestKeptEpoch,
+        RecordKind::HostedGroup,
+        RecordKind::AdmissionRequest,
+    ];
+    let record = [0_u8; LOAD_PART];
+    for kind in RecordKind::ALL {
+        let status = load(handle, kind.value(), &record);
+        let left_out = !cfg!(feature = "host") && host_records.contains(&kind);
+        assert_eq!(status == Status::NotBuilt.value(), left_out, "{kind:?}");
+        if left_out {
+            let mut logged = empty_log_record();
+            // SAFETY: a live core and a structure of the test.
+            assert_eq!(unsafe { cpb_core_last_error(handle, &raw mut logged) }, Status::Ok.value());
+            assert_eq!(logged.status, Status::NotBuilt.value());
+        }
+    }
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
 }
 
 #[test]

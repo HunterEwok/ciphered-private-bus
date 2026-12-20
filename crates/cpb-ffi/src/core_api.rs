@@ -26,7 +26,7 @@ use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES};
 use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
-use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, Rule};
+use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
 use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
 use cpb::status::Status;
@@ -791,7 +791,8 @@ pub unsafe extern "C" fn cpb_core_add_entropy(core: *mut CoreHandle, bytes: *con
     }
 }
 
-/// `cpb_core_load_record`.
+/// `cpb_core_load_record`; `CPB_STATUS_NOT_BUILT` for a record of a host in a build without the
+/// host.
 ///
 /// # Safety
 ///
@@ -809,12 +810,31 @@ pub unsafe extern "C" fn cpb_core_load_record(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
-        with_core(core, |core| match given_bytes(bytes, length) {
-            Ok(bytes) => core.load_record(record_kind, record_index, record_length, offset, bytes),
-            Err(status) => Err(core.refuse(boundary(status, here!()))),
+        with_core(core, |core| {
+            if !cfg!(feature = "host") && HOST_RECORDS.iter().any(|kind| kind.value() == record_kind) {
+                return Err(core.refuse(Failure::new(Status::NotBuilt, SECTION_BUILDS, here!())));
+            }
+            match given_bytes(bytes, length) {
+                Ok(bytes) => core.load_record(record_kind, record_index, record_length, offset, bytes),
+                Err(status) => Err(core.refuse(boundary(status, here!()))),
+            }
         })
     }
 }
+
+/// `api.md` 2.7: the parts a build may leave out.
+const SECTION_BUILDS: &CStr = c"api 2.7";
+
+/// The records only a host keeps: a build without the host part takes none of them (`api.md` 2.7,
+/// Appendix A.4).
+const HOST_RECORDS: [RecordKind; 6] = [
+    RecordKind::FullGroupState,
+    RecordKind::GroupStateCertificate,
+    RecordKind::OwnerKeyUpdate,
+    RecordKind::OldestKeptEpoch,
+    RecordKind::HostedGroup,
+    RecordKind::AdmissionRequest,
+];
 
 /// `cpb_core_generate_device_key`; `CPB_STATUS_NOT_BUILT` in a build without private keys in the
 /// library.

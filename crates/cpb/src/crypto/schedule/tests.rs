@@ -18,8 +18,9 @@ fn the_kdf_label_buffer_holds_the_largest_key_context_of_every_suite() {
         let lengths = suite.lengths();
         let owner_key = vec![0; lengths.owner_key];
         let hash = vec![0; lengths.hash];
+        // Every exchange gives a context of one length; each suite has bootstrapping.
         let context = KeyContext {
-            exchange: Exchange::ShortCode,
+            exchange: Exchange::Bootstrapping,
             cipher_suite: suite,
             group: Group { owner_key: &owner_key, epoch: u16::MAX, next_owner_key_hash: &hash },
             sender: &hash,

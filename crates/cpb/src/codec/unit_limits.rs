@@ -808,6 +808,30 @@ fn labels_are_those_of_the_text() {
 }
 
 #[test]
+fn key_context_of_a_short_code_only_in_a_suite_with_the_short_code() {
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        for exchange in [Exchange::Pair, Exchange::Bootstrapping, Exchange::ShortCode] {
+            let context = KeyContext {
+                exchange,
+                cipher_suite: suite,
+                group: samples.group(),
+                sender: samples.hash(),
+                sender_session: samples.hash(),
+                sender_boot_count: 1,
+                sender_encapsulation: samples.hash(),
+                receiver: samples.hash(),
+                receiver_session: samples.hash(),
+                receiver_boot_count: RECEIVER_BOOT_COUNT,
+                receiver_encapsulation: samples.hash(),
+            };
+            let allowed = exchange != Exchange::ShortCode || suite.lengths().short_code_digits.is_some();
+            assert_eq!(context.write(&mut Counter::new()).is_ok(), allowed, "{suite:?} {exchange:?}");
+        }
+    }
+}
+
+#[test]
 fn short_code_context_only_in_a_suite_with_the_short_code() {
     for suite in REGISTERED_SUITES {
         let context = ShortCodeContext { cipher_suite: suite, group: Samples::new(suite).group() };

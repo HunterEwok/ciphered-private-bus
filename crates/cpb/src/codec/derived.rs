@@ -257,9 +257,15 @@ impl KeyContext<'_> {
     ///
     /// # Errors
     ///
-    /// A field has the wrong length, or the sink is full.
+    /// A field has the wrong length, the exchange is by a short code in a suite without one, or
+    /// the sink is full.
     pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        let hash = self.cipher_suite.lengths().hash;
+        let lengths = self.cipher_suite.lengths();
+        // A suite without the short bootstrapping code has no exchange by it (format 4.2).
+        if self.exchange == Exchange::ShortCode && lengths.short_code_digits.is_none() {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, KEY_CONTEXT_EXCHANGE));
+        }
+        let hash = lengths.hash;
         put_u8(sink, self.exchange.value(), KEY_CONTEXT_EXCHANGE)?;
         write_suite(sink, self.cipher_suite)?;
         self.group.write(self.cipher_suite, sink)?;

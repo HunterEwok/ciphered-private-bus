@@ -16,8 +16,8 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 use super::hpke::{HpkeContext, MAX_HASH_LENGTH, MAX_KEY_LENGTH, MAX_NONCE_LENGTH};
 use super::{CryptoError, SuiteCrypto};
 use crate::codec::{
-    BinderInput, CipherSuite, EncodeError, Exchange, KEY_POINTER_LENGTH, KdfContext, KdfLabel, KeyContext, Label,
-    Place, REGISTERED_SUITES, RefHashInput, Sink, SliceWriter, SuiteLengths, label,
+    BinderInput, CODE_SECRET_LENGTH, CipherSuite, EncodeError, Exchange, KEY_POINTER_LENGTH, KdfContext, KdfLabel,
+    KeyContext, Label, Place, REGISTERED_SUITES, RefHashInput, Sink, SliceWriter, SuiteLengths, label,
 };
 
 /// Bytes of the `length` of `KDFLabel` and of the length of its `context` (format 10.1).
@@ -135,8 +135,10 @@ pub enum ScheduleError {
     Crypto(CryptoError),
     /// An input could not be encoded: a field of the wrong length, or longer than its buffer.
     Encode(EncodeError),
-    /// The inputs of a packet key do not match its exchange: a third secret in a pair exchange,
-    /// or none in bootstrapping (format 10.2).
+    /// The inputs of a packet key do not match its exchange (format 10.2): a third secret in a
+    /// pair exchange; none, or one of another length than `code_secret` (format 8.1) or than
+    /// `K_shared` (Npc, format 4.2), in bootstrapping by a long or short code; a short code in a
+    /// suite without one.
     ThirdSecret,
 }
 
@@ -303,7 +305,8 @@ impl PacketKeys {
         }
         let third: &[u8] = match (input.context.exchange, input.third_secret) {
             (Exchange::Pair, None) => &[],
-            (Exchange::Bootstrapping | Exchange::ShortCode, Some(third)) if !third.is_empty() => third,
+            (Exchange::Bootstrapping, Some(third)) if third.len() == CODE_SECRET_LENGTH => third,
+            (Exchange::ShortCode, Some(third)) if Some(third.len()) == lengths.short_code_host_confirmation => third,
             _ => return Err(ScheduleError::ThirdSecret),
         };
         let mut prk = Zeroizing::new([0; MAX_HASH_LENGTH]);

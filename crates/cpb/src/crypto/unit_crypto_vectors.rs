@@ -486,3 +486,58 @@ fn a_third_secret_in_a_pair_exchange_is_refused() {
     let short_secret = PacketKeyInput { secret_of_sender: &secret[1..], third_secret: None, ..with_third };
     assert_eq!(PacketKeys::derive(crypto, &short_secret).unwrap_err(), ScheduleError::Crypto(CryptoError::Length));
 }
+
+/// A third secret of the length its exchange takes, and of no other: `code_secret` (format 8.1)
+/// in bootstrapping by a long code, `K_shared` (Npc, format 4.2) by a short code, which a suite
+/// without a short code does not take at all.
+#[test]
+fn a_third_secret_has_the_length_of_its_exchange() {
+    use super::schedule::ScheduleError;
+    use crate::codec::CODE_SECRET_LENGTH;
+    for crypto in crate::codec::REGISTERED_SUITES.into_iter().filter_map(suite_crypto) {
+        let suite = crypto.suite();
+        let lengths = suite.lengths();
+        let owner_key = vec![0; lengths.owner_key];
+        let hash = vec![0; lengths.hash];
+        let secret = vec![0; lengths.shared_secret];
+        let context = KeyContext {
+            exchange: Exchange::Bootstrapping,
+            cipher_suite: suite,
+            group: Group { owner_key: &owner_key, epoch: 0, next_owner_key_hash: &hash },
+            sender: &hash,
+            sender_session: &hash,
+            sender_boot_count: 0,
+            sender_encapsulation: &hash,
+            receiver: &hash,
+            receiver_session: &hash,
+            receiver_boot_count: 0,
+            receiver_encapsulation: &hash,
+        };
+        let derived = |exchange, third: &[u8]| {
+            let input = PacketKeyInput {
+                secret_of_sender: &secret,
+                secret_of_receiver: &secret,
+                third_secret: Some(third),
+                context: KeyContext { exchange, ..context },
+            };
+            PacketKeys::derive(crypto, &input).map(|_| ())
+        };
+        let code_secret = vec![0; CODE_SECRET_LENGTH];
+        assert_eq!(derived(Exchange::Bootstrapping, &code_secret), Ok(()), "{suite:?}");
+        for wrong in [&code_secret[1..], &[code_secret.as_slice(), &[0]].concat()] {
+            assert_eq!(derived(Exchange::Bootstrapping, wrong), Err(ScheduleError::ThirdSecret), "{suite:?}");
+        }
+        match lengths.short_code_host_confirmation {
+            Some(shared_length) => {
+                let shared = vec![0; shared_length];
+                assert_eq!(derived(Exchange::ShortCode, &shared), Ok(()), "{suite:?}");
+                for wrong in [&shared[1..], &[shared.as_slice(), &[0]].concat()] {
+                    assert_eq!(derived(Exchange::ShortCode, wrong), Err(ScheduleError::ThirdSecret), "{suite:?}");
+                }
+            }
+            None => {
+                assert_eq!(derived(Exchange::ShortCode, &code_secret), Err(ScheduleError::ThirdSecret), "{suite:?}");
+            }
+        }
+    }
+}

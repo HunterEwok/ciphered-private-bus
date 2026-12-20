@@ -393,6 +393,13 @@ fn a_core_lives_through_its_key_its_session_and_its_wipe() {
     let status = unsafe { cpb_core_get_device_key(handle, buffer.as_mut_ptr(), buffer.len(), &raw mut length) };
     assert_eq!((status, length), (Status::Ok.value(), key.len()));
     assert_eq!(buffer, key);
+    for (buffer, capacity, length) in
+        [(buffer.as_mut_ptr(), buffer.len(), null_mut()), (null_mut(), 1, &raw mut length)]
+    {
+        // SAFETY: a live core; the pointers are null or to values of the test.
+        let status = unsafe { cpb_core_get_device_key(handle, buffer, capacity, length) };
+        assert_eq!(status, Status::InvalidArgument.value());
+    }
 
     // SAFETY: a live core.
     assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::Ok.value());
@@ -422,6 +429,13 @@ fn a_core_lives_through_its_key_its_session_and_its_wipe() {
     let mut state = empty_state();
     // SAFETY: as above.
     assert_eq!(unsafe { cpb_core_get_state(handle, &raw mut state) }, Status::WrongState.value());
+    // Also with arguments a live core would refuse.
+    let mut length = 0_usize;
+    for (buffer, capacity, length) in [(null_mut(), 0, null_mut()), (null_mut(), 1, &raw mut length)] {
+        // SAFETY: as above; the pointers are null or to a value of the test.
+        let status = unsafe { cpb_core_get_device_key(handle, buffer, capacity, length) };
+        assert_eq!(status, Status::WrongState.value());
+    }
     drop(memory);
 }
 

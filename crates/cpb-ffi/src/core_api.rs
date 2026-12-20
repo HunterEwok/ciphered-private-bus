@@ -857,12 +857,13 @@ pub unsafe extern "C" fn cpb_core_get_device_key(
     capacity: usize,
     length: *mut usize,
 ) -> u32 {
-    if length.is_null() || !length.is_aligned() || buffer.is_null() && capacity != 0 {
-        return Status::InvalidArgument.value();
-    }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
+        // A wiped core answers WRONG_STATE whatever the other arguments (`api.md` 3.4).
         with_core_read(core, |core| {
+            if length.is_null() || !length.is_aligned() || buffer.is_null() && capacity != 0 {
+                return Err(Status::InvalidArgument);
+            }
             let key = core.device_public_key().ok_or(Status::WrongState)?;
             length.write(key.len());
             if capacity < key.len() {

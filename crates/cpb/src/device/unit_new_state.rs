@@ -196,6 +196,40 @@ fn a_new_group_state_restarts_the_transfer_numbers_of_both_sides() {
     give_to(&mut nodes, FIRST, HOST, &setup).unwrap();
 }
 
+/// Events the first member has room for when the later group state is written: fewer than the
+/// acceptance, the readiness and its own suspension.
+const ROOM_FOR_TWO: usize = 2;
+
+#[test]
+fn a_new_group_state_and_its_certificate_wait_for_room_for_every_event_they_report() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    nodes[FIRST].take_events();
+    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    // The certificate that comes with it suspends the first member.
+    let host_private = device_private(&nodes[HOST].core);
+    let update = update_with(&host_private, &later, FIRST, |parts| {
+        parts.number = EARLIER;
+        parts.certificate = CertificateFields { suspended: vec![FIRST_LINE], ..fields_of(&later) };
+    });
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    fill_events(&mut nodes[FIRST].core);
+    for _ in 0..ROOM_FOR_TWO {
+        nodes[FIRST].core.poll_event().unwrap();
+    }
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true), "nothing changes without room");
+    // Polled, the events make room: the group state is taken with its certificate.
+    nodes[FIRST].take_events();
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
+    let events = &nodes[FIRST].events;
+    let accepted = events.iter().position(|event| event.kind() == EVENT_KIND_GROUP_STATE_ACCEPTED).unwrap();
+    let after = &events[accepted..];
+    assert!(after.contains(&Event::Ready));
+    assert!(after.contains(&Event::SuspensionChanged { device: nodes[FIRST].device(), suspended: true }));
+}
+
 /// What the certificate of the later group state of the tests of marks says of the second member.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mark {

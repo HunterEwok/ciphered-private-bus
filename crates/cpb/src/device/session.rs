@@ -424,7 +424,9 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a request that is not open, or a signature that is not Nsd
     /// bytes or does not verify with the device key over the content asked (`CPB_CHECK_SIGNATURE`);
-    /// the request stays open. `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
+    /// the request stays open. `CPB_STATUS_CAPACITY` when the table of events has no room for
+    /// `CPB_EVENT_SESSION_STARTED` of a signed announcement; the request stays open.
+    /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`].
     pub fn supply_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Status> {
         let result = self.take_signature(request_id, signature);
         self.finish(result)
@@ -457,6 +459,11 @@ impl Core<'_> {
             .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
         if crypto.verify(Signer::Device, public, &[content], signature).is_err() {
             return Err(invalid(here!()).with_rule(super::names::Rule::Signature));
+        }
+        // The announcement is made only with `CPB_EVENT_SESSION_STARTED`: nothing changes without
+        // room for it, and the request stays open.
+        if self.events.room(self.event_table) == 0 {
+            return Err(Failure::new(Status::Capacity, super::failure::SECTION_LIMITS, here!()));
         }
         self.areas
             .session_signature

@@ -507,6 +507,33 @@ fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its
 }
 
 #[test]
+fn the_names_of_the_group_state_held_wait_for_room_only_for_what_their_certificate_reports() {
+    // The certificate that came with the names is taken in this session already, or, as after a
+    // restart, not: then taking it reports the readiness.
+    for taken_in_session in [true, false] {
+        let mut memories = memories(&host_config(), DEVICES);
+        let (mut nodes, later) = members_behind(&mut memories);
+        let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+        give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+        confirm_with(&mut nodes[FIRST].core, Status::Ok);
+        settle(&mut nodes);
+        // The names and the certificate that came with them are being written.
+        nodes[FIRST].core.certificate.in_session = taken_in_session;
+        nodes[FIRST].take_events();
+        fill_events(&mut nodes[FIRST].core);
+        confirm_with(&mut nodes[FIRST].core, Status::Ok);
+        let named = |nodes: &[Node<'_>]| {
+            let (own, group_name) = nodes[FIRST].core.held_names();
+            !own.is_empty() && !group_name.is_empty()
+        };
+        assert_eq!(named(&nodes), taken_in_session, "taken at once only if it reports nothing");
+        nodes[FIRST].take_events();
+        assert!(named(&nodes));
+        assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true), "with the certificate taken");
+    }
+}
+
+#[test]
 fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_changes_nothing() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);

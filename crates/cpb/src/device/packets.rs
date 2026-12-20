@@ -356,6 +356,30 @@ impl Core<'_> {
         self.apply_certificate(device, &certificate, message, hash)
     }
 
+    /// The events taking `certificate` reports where the own line is `own_index`, as the core
+    /// stands: the own suspension, the readiness, and the marks of each device whose place is known.
+    pub(super) fn certificate_events(&self, certificate: &GroupStateCertificate<'_>, own_index: u16) -> usize {
+        let own_suspended = certificate.suspended.contains(own_index);
+        let mut events = usize::from(own_suspended != self.certificate.own_suspended);
+        events = events.saturating_add(usize::from(!self.certificate.in_session));
+        for entry in self.peer_table.iter() {
+            if let Some(peer) = entry.peer.as_ref().filter(|peer| !peer.place_unknown) {
+                let marks = marks_of(certificate, peer.line_index);
+                events = events
+                    .saturating_add(usize::from(marks.suspended != peer.marks.suspended))
+                    .saturating_add(usize::from(marks.revoked != peer.marks.key_revoked));
+            }
+        }
+        events
+    }
+
+    /// The events taking `certificate` reports just after a new group state in which the own line
+    /// is `own_index`: no certificate is held then and nothing is marked; only the host is placed,
+    /// which a certificate never marks (format 6.7, 7.2, 9.13).
+    pub(super) fn new_certificate_events(certificate: &GroupStateCertificate<'_>, own_index: u16) -> usize {
+        READINESS_EVENTS.saturating_add(usize::from(certificate.suspended.contains(own_index)))
+    }
+
     /// Takes `certificate`, written as `message`, whose hash is `hash` and which every check
     /// passed: it is held whole, its number kept, its marks applied and reported.
     fn apply_certificate(
@@ -372,16 +396,7 @@ impl Core<'_> {
         // Room for every event and the record, before anything changes.
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
         let own_suspended = certificate.suspended.contains(held.own_index);
-        let mut events = usize::from(own_suspended != self.certificate.own_suspended);
-        events = events.saturating_add(usize::from(!self.certificate.in_session));
-        for entry in self.peer_table.iter() {
-            if let Some(peer) = entry.peer.as_ref().filter(|peer| !peer.place_unknown) {
-                let marks = marks_of(certificate, peer.line_index);
-                events = events
-                    .saturating_add(usize::from(marks.suspended != peer.marks.suspended))
-                    .saturating_add(usize::from(marks.revoked != peer.marks.key_revoked));
-            }
-        }
+        let events = self.certificate_events(certificate, held.own_index);
         let record_queued = self.store.queued(self.store_table, |content| *content == StoreContent::CertificateNumber);
         if self.events.room(self.event_table) < events || (!record_queued && !self.store.has_room(self.store_table, 1))
         {
@@ -727,6 +742,9 @@ pub(super) fn seal_written(
     crypto.aead_seal(record_key, nonce, &header_bytes, sealed)?;
     Ok(Some(PACKET_HEADER_LENGTH.checked_add(sealed_length).ok_or(CryptoError::Length)?))
 }
+
+/// Events the first group state certificate of a session reports for the readiness it brings.
+const READINESS_EVENTS: usize = 1;
 
 /// What `certificate` says of line `line_index`.
 fn marks_of(certificate: &GroupStateCertificate<'_>, line_index: u16) -> Marks {

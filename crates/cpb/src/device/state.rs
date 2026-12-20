@@ -61,10 +61,9 @@ const SECTION_LATER: &core::ffi::CStr = c"api 7.4";
 
 /// The records of a group state and its lines, written together.
 const GENERATION_RECORDS: u8 = 3;
-/// Events the commit of a group state may report at once: the acceptance, and the readiness that
-/// the group state certificate that came with it brings. The transfers it ends are reported as the
-/// table of events has room.
-const COMMIT_EVENTS: usize = 2;
+/// Events the commit of a new group state reports at once: its acceptance. The transfers it ends
+/// are reported as the table of events has room.
+const ACCEPTANCE_EVENTS: usize = 1;
 
 /// The records a removal writes: `CPB_RECORD_REMOVED`.
 const REMOVAL_RECORDS: usize = 1;
@@ -662,10 +661,40 @@ impl Core<'_> {
         let Some(pending) = self.pending_state.filter(|pending| pending.unconfirmed == 0) else {
             return Ok(());
         };
-        if self.events.room(self.event_table) < COMMIT_EVENTS {
+        if self.events.room(self.event_table) < self.commit_events(pending)? {
             return Ok(());
         }
         self.commit_group_state(pending)
+    }
+
+    /// The events the commit of `pending` reports at once, and of the group state certificate that
+    /// came with it, so that nothing changes without room for them; at most as many as the table
+    /// of events holds.
+    fn commit_events(&self, pending: PendingState) -> Result<usize, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let acceptance = if pending.names_only { 0 } else { ACCEPTANCE_EVENTS };
+        let certificate = pending
+            .certificate
+            .and_then(|length| self.areas.next_certificate.get(..length))
+            .map(|message| AnyMessage::decode(message, held.suite));
+        let Some(Ok(AnyMessage::GroupStateCertificate(certificate))) = certificate else {
+            // None came, or one that is refused when it is taken: it reports nothing.
+            return Ok(acceptance.min(self.event_table.len()));
+        };
+        let events = if pending.names_only {
+            // The group state held, with its names: the certificate reports as the core stands.
+            self.certificate_events(&certificate, held.own_index)
+        } else {
+            let own = self
+                .group_records
+                .next_own_line
+                .and_then(|length| self.areas.next_own_line.get(..length))
+                .ok_or_else(|| internal(here!()))?;
+            let own = group::decode_own_line(own, &self.config).map_err(|_| internal(here!()))?.line.line;
+            Self::new_certificate_events(&certificate, own.proof.line_index)
+        };
+        Ok(acceptance.saturating_add(events).min(self.event_table.len()))
     }
 
     /// Holds the next generation as the group state held (format 7.4, 9.5, 9.7, 9.13).

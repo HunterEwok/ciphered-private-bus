@@ -231,6 +231,11 @@ fn an_external_device_key_is_asked_for_the_signature_of_the_announcement() {
     assert_eq!(core.supply_signature(request_id, &other), Err(Status::InvalidArgument));
     assert_eq!(core.last_error().unwrap().rule, Rule::Signature);
     assert!(poll_message(&mut core).is_none(), "a refused signature changes nothing");
+    // Without room for the event of the session, nothing changes and the request stays open.
+    super::unit_pipes_support::fill_events(&mut core);
+    assert_eq!(core.supply_signature(request_id, &signature), Err(Status::Capacity));
+    assert!(poll_message(&mut core).is_none());
+    assert!(!event_kinds(&mut core).contains(&EVENT_KIND_SESSION_STARTED));
 
     core.supply_signature(request_id, &signature).unwrap();
     assert_eq!(event_kinds(&mut core), [EVENT_KIND_SESSION_STARTED]);

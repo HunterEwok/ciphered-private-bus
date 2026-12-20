@@ -50,6 +50,12 @@ fn each_signer_has_its_parameter_set_and_hedged_signatures() {
         crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first).unwrap();
         crypto.sign(signer, &private, message, &vec![SECOND_RANDOMNESS_BYTE; sizes.randomness], &mut second).unwrap();
         assert_ne!(first, second);
+        // Hedged (FIPS 204, Algorithm 2): the randomness is `rnd`, the only random input, which
+        // the algorithm mixes with the key and the message; the same randomness signs the same
+        // message the same way.
+        let mut again = vec![0; signature_length];
+        crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut again).unwrap();
+        assert_eq!(again, first);
         for signature in [&first, &second] {
             assert_eq!(crypto.verify(signer, &public, message, signature), Ok(()));
             assert_eq!(crypto.verify(signer, &public, &[b"signature content"], signature), Err(CryptoError::Verify));

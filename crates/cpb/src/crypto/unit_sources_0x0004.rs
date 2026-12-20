@@ -6,12 +6,13 @@
 //! (`crates/cpb/testdata/vectors-a79b218/sources/hpke_pq.json`), and, built with the cfg
 //! `cpb_published_vectors`, ACVP of NIST and Project Wycheproof for ML-DSA-87 and Project
 //! Wycheproof for ML-KEM-1024, AES-256-GCM, HMAC-SHA384 and HKDF-SHA384
-//! (`crates/cpb/testdata/sources.txt`).
+//! (`crates/cpb/testdata/sources.txt`). SHA-384 and HMAC-SHA384 also against RFC 6234 and
+//! RFC 4231.
 
 #![cfg(feature = "suite-0x0004")]
 
 use super::hpke::HpkeContext;
-use super::unit_support::{hex_value as hex, source};
+use super::unit_support::{cases, hex_value as hex, in_two, source};
 use super::{CryptoError, Signer, SuiteCrypto, mldsa, suite_crypto};
 use crate::codec::CipherSuite;
 
@@ -38,6 +39,42 @@ fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
 }
 
+/// Bytes of an output of SHA-384.
+const SHA384_OUTPUT: usize = 48;
+
+#[test]
+fn sha384_gives_the_digests_of_rfc_6234() {
+    let crypto = crypto();
+    let mut checked = 0_usize;
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc6234.json")) {
+        if case["hash"] != "SHA-384" {
+            continue;
+        }
+        let repeat = usize::try_from(case["repeat"].as_u64().unwrap()).unwrap();
+        let message = hex(&case["message"]).repeat(repeat);
+        let mut digest = [0; SHA384_OUTPUT];
+        crypto.hash(&in_two(&message), &mut digest).unwrap();
+        assert_eq!(digest.to_vec(), hex(&case["digest"]), "test {}", case["test"]);
+        checked = checked.checked_add(1).unwrap();
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn hmac_sha384_gives_the_codes_of_rfc_4231() {
+    let crypto = crypto();
+    let mut checked = 0_usize;
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc4231.json")) {
+        // Section 4.6 gives a code cut to its first bytes: the full code begins with them.
+        let expected = hex(&case["hmac_sha384"]);
+        let mut code = [0; SHA384_OUTPUT];
+        crypto.hmac(&hex(&case["key"]), &in_two(&hex(&case["data"])), &mut code).unwrap();
+        assert_eq!(code[..expected.len()], expected[..], "section {}", case["section"]);
+        checked = checked.checked_add(1).unwrap();
+    }
+    assert!(checked > 0);
+}
+
 /// Both signatures of the suite are ML-DSA-87, by the lengths of their keys and signatures, and
 /// hedged.
 #[test]
@@ -54,6 +91,12 @@ fn both_signers_are_mldsa_87_and_hedged() {
         crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut first).unwrap();
         crypto.sign(signer, &private, message, &vec![SECOND_RANDOMNESS_BYTE; sizes.randomness], &mut second).unwrap();
         assert_ne!(first, second);
+        // Hedged (FIPS 204, Algorithm 2): the randomness is `rnd`, the only random input, which
+        // the algorithm mixes with the key and the message; the same randomness signs the same
+        // message the same way.
+        let mut again = vec![0; MLDSA_87_SIGNATURE];
+        crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut again).unwrap();
+        assert_eq!(again, first);
         assert_eq!(crypto.verify(signer, &public, message, &first), Ok(()));
         assert_eq!(crypto.verify(signer, &public, &[b"another"], &second), Err(CryptoError::Verify));
     }

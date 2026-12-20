@@ -75,6 +75,14 @@ fn private_scalar(bytes: &[u8]) -> Result<Zeroizing<NonZeroScalar>, CryptoError>
     NonZeroScalar::from_repr(*repr).into_option().map(Zeroizing::new).ok_or(CryptoError::NotAKey)
 }
 
+/// The signature `r || s` of `digest` with `k` of RFC 6979, Section 3.2, and `additional` as the
+/// additional data of Section 3.6: the randomness of a hedged signature, or none for the
+/// deterministic signature of the RFC.
+pub(super) fn sign_digest(scalar: &NonZeroScalar, digest: &[u8], additional: &[u8]) -> [u8; SIGNATURE_LENGTH] {
+    let (value, _) = ecdsa::hazmat::sign_prehashed_rfc6979::<p256::NistP256, Sha256>(scalar, digest, additional);
+    value.to_bytes().into()
+}
+
 /// Writes the uncompressed point of `public` into `out`.
 fn write_point(public: &PublicKey, out: &mut [u8]) -> Result<(), CryptoError> {
     check_length(out, POINT_LENGTH)?;
@@ -239,9 +247,7 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
             CryptoError::NotAKey => CryptoError::Encoding,
             other => other,
         })?;
-        let digest = sha256(message);
-        let (value, _) = ecdsa::hazmat::sign_prehashed_rfc6979::<p256::NistP256, Sha256>(&scalar, &digest, randomness);
-        signature.copy_from_slice(&value.to_bytes());
+        signature.copy_from_slice(&sign_digest(&scalar, &sha256(message), randomness));
         Ok(())
     }
 

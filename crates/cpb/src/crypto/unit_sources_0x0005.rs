@@ -19,7 +19,7 @@ use serde_json::Value;
 use super::gost_curve::{Curve, CurveValues};
 use super::gost256_gost512_kuznyechikmgm::{GC256A, GC512A, signed_digest};
 use super::streebog_kuznyechik::kdf_256;
-use super::unit_support::{hex, hex_value, source};
+use super::unit_support::{cases, hex, hex_value};
 use super::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::codec::CipherSuite;
 
@@ -81,10 +81,6 @@ const PARAM_SET_B_256: CurveValues<'static> = CurveValues {
 
 fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
-}
-
-fn cases(text: &str) -> Vec<Value> {
-    source(text)["cases"].as_array().unwrap().clone()
 }
 
 fn rfc7836() -> Vec<Value> {

@@ -12,7 +12,8 @@
 #![cfg(feature = "suite-0x0001")]
 
 use super::hpke::HpkeContext;
-use super::unit_support::{hex as hex_text, hex_value as hex, source};
+use super::p256_chacha20poly1305::sign_digest;
+use super::unit_support::{cases, hex_value as hex, in_two, source};
 use super::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::codec::CipherSuite;
 
@@ -44,29 +45,96 @@ const ALL_BITS_SET: u8 = 0xFF;
 const SEED_BYTE: u8 = 3;
 const FIRST_RANDOMNESS_BYTE: u8 = 4;
 const SECOND_RANDOMNESS_BYTE: u8 = 5;
-/// RFC 5869, Appendix A.1: the input keying material, salt and info of test case 1.
-const RFC5869_IKM: &str = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
-const RFC5869_SALT: &str = "000102030405060708090a0b0c";
-const RFC5869_INFO: &str = "f0f1f2f3f4f5f6f7f8f9";
-/// Where the test splits the info into two parts.
-const RFC5869_INFO_SPLIT: usize = 3;
-/// Its pseudorandom key and its output keying material of 42 bytes, two blocks of SHA-256.
-const RFC5869_PRK: &str = "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5";
-const RFC5869_OKM: &str = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865";
+#[test]
+fn sha256_gives_the_digests_of_rfc_6234() {
+    let crypto = crypto();
+    let mut checked = 0_usize;
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc6234.json")) {
+        if case["hash"] != "SHA-256" {
+            continue;
+        }
+        let repeat = usize::try_from(case["repeat"].as_u64().unwrap()).unwrap();
+        let message = hex(&case["message"]).repeat(repeat);
+        let mut digest = [0; SCALAR];
+        crypto.hash(&in_two(&message), &mut digest).unwrap();
+        assert_eq!(digest.to_vec(), hex(&case["digest"]), "test {}", case["test"]);
+        checked = checked.checked_add(1).unwrap();
+    }
+    assert!(checked > 0);
+}
 
 #[test]
-fn hkdf_sha256_gives_the_test_case_of_its_rfc_over_two_blocks() {
+fn hmac_sha256_gives_the_codes_of_rfc_4231() {
     let crypto = crypto();
-    let mut prk = [0; SCALAR];
-    crypto.hkdf_extract(&hex_text(RFC5869_SALT), &[&hex_text(RFC5869_IKM)], &mut prk).unwrap();
-    assert_eq!(prk.to_vec(), hex_text(RFC5869_PRK));
-    let expected = hex_text(RFC5869_OKM);
-    let mut okm = vec![0; expected.len()];
-    // The info in two parts is the same info.
-    let info = hex_text(RFC5869_INFO);
-    let (first, second) = info.split_at(RFC5869_INFO_SPLIT);
-    crypto.hkdf_expand(&prk, &[first, second], &mut okm).unwrap();
-    assert_eq!(okm, expected);
+    let mut checked = 0_usize;
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc4231.json")) {
+        // Section 4.6 gives a code cut to its first bytes: the full code begins with them.
+        let expected = hex(&case["hmac_sha256"]);
+        let mut code = [0; SCALAR];
+        crypto.hmac(&hex(&case["key"]), &in_two(&hex(&case["data"])), &mut code).unwrap();
+        assert_eq!(code[..expected.len()], expected[..], "section {}", case["section"]);
+        checked = checked.checked_add(1).unwrap();
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn hkdf_sha256_gives_the_test_cases_of_rfc_5869() {
+    let crypto = crypto();
+    let mut checked = 0_usize;
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc5869.json")) {
+        assert_eq!(case["hash"], "SHA-256");
+        let mut prk = [0; SCALAR];
+        crypto.hkdf_extract(&hex(&case["salt"]), &[&hex(&case["ikm"])], &mut prk).unwrap();
+        assert_eq!(prk.to_vec(), hex(&case["prk"]), "section {}", case["section"]);
+        let mut okm = vec![0; usize::try_from(case["length"].as_u64().unwrap()).unwrap()];
+        // The info in two parts is the same info.
+        crypto.hkdf_expand(&prk, &in_two(&hex(&case["info"])), &mut okm).unwrap();
+        assert_eq!(okm, hex(&case["okm"]), "section {}", case["section"]);
+        checked = checked.checked_add(1).unwrap();
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn chacha20_poly1305_seals_and_opens_the_example_of_rfc_8439() {
+    let crypto = crypto();
+    let mut checked = 0_usize;
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc8439.json")) {
+        let (key, nonce, aad) = (hex(&case["key"]), hex(&case["nonce"]), hex(&case["aad"]));
+        let sealed = [hex(&case["ciphertext"]), hex(&case["tag"])].concat();
+        let mut buffer = hex(&case["plaintext"]);
+        buffer.extend_from_slice(&[0; TAG]);
+        crypto.aead_seal(&key, &nonce, &aad, &mut buffer).unwrap();
+        assert_eq!(buffer, sealed, "section {}", case["section"]);
+        crypto.aead_open(&key, &nonce, &aad, &mut buffer).unwrap();
+        let plaintext = hex(&case["plaintext"]);
+        assert_eq!(buffer[..plaintext.len()], plaintext[..]);
+        checked = checked.checked_add(1).unwrap();
+    }
+    assert!(checked > 0);
+}
+
+#[test]
+fn ecdsa_gives_the_deterministic_signatures_of_rfc_6979_and_verifies_them() {
+    let crypto = crypto();
+    let mut checked = 0_usize;
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc6979.json")) {
+        assert_eq!((case["curve"].as_str(), case["hash"].as_str()), (Some("P-256"), Some("SHA-256")));
+        let (private, message, signature) = (hex(&case["private_key"]), hex(&case["message"]), hex(&case["signature"]));
+        // The key pair from the private key as its candidate.
+        let (mut derived_private, mut public) = ([0; SCALAR], [0; POINT]);
+        crypto.signature_key_pair(Signer::Device, &private, &mut derived_private, &mut public).unwrap();
+        assert_eq!((derived_private.to_vec(), public.to_vec()), (private.clone(), hex(&case["public_key"])));
+        // The signing of the provider, without additional data, is that of the RFC.
+        let scalar = p256::NonZeroScalar::try_from(private.as_slice()).unwrap();
+        let mut digest = [0; SCALAR];
+        crypto.hash(&[&message], &mut digest).unwrap();
+        assert_eq!(sign_digest(&scalar, &digest, &[]).to_vec(), signature, "section {}", case["section"]);
+        assert_eq!(crypto.verify(Signer::Device, &public, &[&message], &signature), Ok(()));
+        checked = checked.checked_add(1).unwrap();
+    }
+    assert!(checked > 0);
 }
 
 #[test]
@@ -138,6 +206,14 @@ fn hedged_signatures_verify_and_differ() {
     crypto.sign(Signer::Device, &private, message, &[SECOND_RANDOMNESS_BYTE; SCALAR], &mut second).unwrap();
     // Another additional input gives another k, so another signature; both verify.
     assert_ne!(first, second);
+    // Hedged (RFC 6979, Section 3.6): k comes from the key, the message and the randomness. The
+    // same randomness signs the same message the same way, and another message with another k,
+    // so another r.
+    let (mut again, mut other) = ([0; SIGNATURE], [0; SIGNATURE]);
+    crypto.sign(Signer::Device, &private, message, &[FIRST_RANDOMNESS_BYTE; SCALAR], &mut again).unwrap();
+    assert_eq!(again, first);
+    crypto.sign(Signer::Device, &private, &[b"another message"], &[FIRST_RANDOMNESS_BYTE; SCALAR], &mut other).unwrap();
+    assert_ne!(other[..SCALAR], first[..SCALAR]);
     for signature in [first, second] {
         assert_eq!(crypto.verify(Signer::Device, &public, message, &signature), Ok(()));
         assert_eq!(crypto.verify(Signer::Owner, &public, &[b"another message"], &signature), Err(CryptoError::Verify));

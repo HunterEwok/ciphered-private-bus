@@ -91,6 +91,12 @@ fn derived_key_pairs_and_hedged_signatures_round_trip() {
         crypto.sign(signer, &private, message, &vec![SECOND_RANDOMNESS_BYTE; sizes.randomness], &mut second).unwrap();
         // Other randomness gives another signature; both verify, and over the whole message only.
         assert_ne!(first, second);
+        // Hedged (FIPS 204, Algorithm 2; FIPS 205, Algorithm 22): the randomness is `rnd` or
+        // `opt_rand`, the only random input, which the algorithm mixes with the key and the
+        // message; the same randomness signs the same message the same way.
+        let mut again = vec![0; signature_length];
+        crypto.sign(signer, &private, message, &vec![FIRST_RANDOMNESS_BYTE; sizes.randomness], &mut again).unwrap();
+        assert_eq!(again, first);
         for signature in [&first, &second] {
             assert_eq!(crypto.verify(signer, &public, message, signature), Ok(()));
             assert_eq!(crypto.verify(signer, &public, &[b"signature content"], signature), Err(CryptoError::Verify));

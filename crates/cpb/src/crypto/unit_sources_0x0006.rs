@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use super::sm2_sm4gcm::{DISTINGUISHING_IDENTIFIER, identity_hash};
 use super::sm3_sm4gcm::sm3;
-use super::unit_support::{hex, hex_value, source};
+use super::unit_support::{cases, hex, hex_value};
 use super::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::codec::CipherSuite;
 
@@ -43,10 +43,6 @@ const SECOND_RANDOMNESS_BYTE: u8 = 5;
 
 fn crypto() -> &'static dyn SuiteCrypto {
     suite_crypto(SUITE).unwrap()
-}
-
-fn cases(text: &str) -> Vec<Value> {
-    source(text)["cases"].as_array().unwrap().clone()
 }
 
 /// The 32 big-endian bytes of a hexadecimal number of a source.

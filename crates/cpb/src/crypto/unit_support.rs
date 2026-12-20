@@ -51,6 +51,28 @@ pub(super) fn source(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+/// The cases of a source file under `crates/cpb/testdata/vectors-a79b218/sources/`.
+pub(super) fn cases(text: &str) -> Vec<Value> {
+    source(text)["cases"].as_array().unwrap().clone()
+}
+
+/// Where the tests split an input into two parts: the parts give the same output as the whole.
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0004"))]
+const SPLIT_AT: usize = 3;
+
+/// An input in two parts, split where the tests split, or whole if it is shorter.
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0004"))]
+pub(super) fn in_two(bytes: &[u8]) -> [&[u8]; 2] {
+    let (first, second) = bytes.split_at(SPLIT_AT.min(bytes.len()));
+    [first, second]
+}
+
 /// The list of the published vector files: the name, the SHA-256 and the source of each.
 #[cfg(cpb_published_vectors)]
 const PUBLISHED_LIST: &str = include_str!("../../testdata/sources.txt");

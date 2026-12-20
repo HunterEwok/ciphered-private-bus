@@ -873,3 +873,40 @@ fn a_session_key_encap_refuses_is_discarded_and_the_session_held_stays() {
     assert_eq!(peer.boot_count, held_boot);
     assert_eq!(pipe_key(&nodes[FIRST].core, &second, true).unwrap(), keys);
 }
+
+#[cfg(feature = "suite-0x0005")]
+#[test]
+fn a_packet_heavier_than_any_of_its_suite_is_malformed_however_long_the_area_for_messages() {
+    use crate::codec::{CipherSuite, PACKET_HEADER_LENGTH, longer_than_any_packet};
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, config);
+    let core = &mut nodes[FIRST].core;
+    // Only the suite of the group sets a weight packets may not pass; nothing else of the group
+    // is read before the packet is discarded.
+    let suite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
+    core.group = core.group.map(|held| super::group::HeldGroup { suite, ..held });
+    // The most sealed bytes a packet of the suite holds, found by halving.
+    let (mut held, mut past) = (suite.lengths().aead_tag, usize::MAX / 2);
+    while past - held > 1 {
+        let middle = held + (past - held) / 2;
+        if longer_than_any_packet(middle, suite) { past = middle } else { held = middle }
+    }
+    let area = core.areas.message_in.len();
+    assert!(PACKET_HEADER_LENGTH + held > area, "both packets are longer than the area");
+    let from = TransportAddress::new(b"far").unwrap();
+    let mut header = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, MessageKind::Packet.value()];
+    header.resize(PACKET_HEADER_LENGTH, 0);
+    for (sealed, rule) in [(held, Rule::Capacity), (past, Rule::Malformed)] {
+        let length = u64::try_from(PACKET_HEADER_LENGTH + sealed).unwrap();
+        core.receive(MESSAGE_TIME, &from, length, 0, &header).unwrap();
+        let rest = vec![0; sealed];
+        let offset = u64::try_from(PACKET_HEADER_LENGTH).unwrap();
+        assert_eq!(core.receive(MESSAGE_TIME, &from, length, offset, &rest), Err(Status::Discarded));
+        assert_eq!(discarded_by(core), rule, "{sealed} sealed bytes");
+    }
+    // A message other than a packet as long is only longer than the area.
+    let other = message_of(MessageKind::GroupState, PACKET_HEADER_LENGTH + past);
+    assert_eq!(give(core, &from, &other), Err(Status::Discarded));
+    assert_eq!(discarded_by(core), Rule::Capacity);
+}

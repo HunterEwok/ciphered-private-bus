@@ -27,8 +27,9 @@ use super::session::held_group;
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Check, DecodeError, Element, Group,
-    MESSAGE_HEADER_LENGTH, MessageKind, SliceWriter, label, named_cipher_suite, read_message_header,
+    AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError,
+    Element, Group, MESSAGE_HEADER_LENGTH, MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label,
+    longer_than_any_packet, named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -140,6 +141,14 @@ fn check_header(header: &[u8], message_length: u64) -> Result<(), Rule> {
         return Err(Rule::Length);
     }
     Ok(())
+}
+
+/// Whether the message of `message_length` bytes whose header `header` holds is a packet longer
+/// than any packet of `suite` (format 9.2, 9.10): malformed however long the area for messages.
+fn packet_past_its_limit(header: &[u8], message_length: u64, suite: Option<CipherSuite>) -> bool {
+    let packet = read_message_header(header).is_ok_and(|read| read.kind == MessageKind::Packet);
+    let sealed_length = usize::try_from(message_length).unwrap_or(usize::MAX).saturating_sub(PACKET_HEADER_LENGTH);
+    packet && suite.is_some_and(|suite| longer_than_any_packet(sealed_length, suite))
 }
 
 /// The facts of a line that checked: whose line, and what the group state says of the two.
@@ -256,6 +265,9 @@ impl Core<'_> {
             zeroize::Zeroize::zeroize(&mut *self.areas.message_in);
             if let Err(rule) = check_header(&receiving.header, message_length) {
                 return Ok(Some(Discard::new(rule, SECTION_READING, here!()).into()));
+            }
+            if packet_past_its_limit(&receiving.header, message_length, self.group.map(|held| held.suite)) {
+                return Ok(Some(Discard::new(Rule::Malformed, SECTION_READING, here!()).into()));
             }
             return Ok(Some(Discard::new(Rule::Capacity, SECTION_PARTS, here!()).into()));
         }

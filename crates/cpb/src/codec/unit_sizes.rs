@@ -229,6 +229,40 @@ fn every_packet_content_reads_back_to_itself_and_its_bytes() {
     }
 }
 
+/// What the test below does to one byte: every bit of it flipped.
+const FLIPPED: u8 = 0xFF;
+
+/// Reads every cut of `bytes` and every copy with one byte changed, with `read`, which says whether
+/// the bytes read; none may panic. A cut of a message never reads; a packet content may end in
+/// bytes of its own length, as a data packet's payload does. Beside the proofs of `mod proofs`,
+/// which try every input of a few bytes, this reaches every field of every sample.
+fn read_every_cut_and_change(bytes: &[u8], cut_reads: bool, read: impl Fn(&[u8]) -> bool) {
+    for at in 0..bytes.len() {
+        let read_cut = read(&bytes[..at]);
+        assert!(cut_reads || !read_cut, "a cut at {at} of {} bytes reads", bytes.len());
+        let mut changed = bytes.to_vec();
+        changed[at] ^= FLIPPED;
+        let _ = read(&changed);
+    }
+}
+
+#[test]
+fn every_cut_and_every_changed_byte_of_a_sample_reads_without_panic() {
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        for message in samples.messages() {
+            let mut sink = VecSink::default();
+            message.encode(suite, &mut sink).unwrap();
+            read_every_cut_and_change(&sink.0, false, |bytes| AnyMessage::decode(bytes, suite).is_ok());
+        }
+        for content in samples.packet_contents() {
+            let mut sink = VecSink::default();
+            content.encode(suite, &mut sink).unwrap();
+            read_every_cut_and_change(&sink.0, true, |bytes| PacketContent::decode(bytes, suite).is_ok());
+        }
+    }
+}
+
 #[test]
 fn owner_request_and_host_response_contents_read_back() {
     for suite in REGISTERED_SUITES {

@@ -5,6 +5,7 @@
 
 use super::super::drbg::OUTPUT_LENGTH;
 use super::*;
+use crate::device::random::MIN_ENTROPY_LENGTH;
 
 /// A byte that the secrets below are filled with, to be looked for in their `Debug`.
 const MARK: u8 = 0xA7;
@@ -29,4 +30,13 @@ fn debug_of_every_secret_type_shows_only_its_name() {
     let response = HostResponseKeys::filled_for_tests(MARK);
     shows_no_secret(&format!("{response:?}"));
     assert_eq!(format!("{response:?}"), "HostResponseKeys");
+    // The source of random values, with bytes waiting as they came and then with its generators.
+    let mut random = RandomSource::new();
+    random.add_entropy(&[MARK; MIN_ENTROPY_LENGTH - 1]).unwrap();
+    shows_no_secret(&format!("{random:?}"));
+    assert_eq!(format!("{random:?}"), "RandomSource");
+    random.load(HmacDrbg::from_state([MARK; OUTPUT_LENGTH], [MARK; OUTPUT_LENGTH], 1));
+    random.add_entropy(&[MARK; MIN_ENTROPY_LENGTH]).unwrap();
+    shows_no_secret(&format!("{random:?}"));
+    assert_eq!(format!("{random:?}"), "RandomSource");
 }

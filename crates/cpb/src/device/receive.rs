@@ -36,6 +36,8 @@ use crate::status::Status;
 
 /// The section of the rules of announcements.
 const SECTION_ANNOUNCEMENT: &core::ffi::CStr = c"format 7.5";
+/// The events an announcement of a session held reports beside what its line changes: none.
+const NO_MORE_EVENTS: usize = 0;
 /// The section of the rules of addressed session announcements.
 const SECTION_ADDRESSED: &core::ffi::CStr = c"format 7.2";
 /// The section of the announcement sent back.
@@ -594,6 +596,14 @@ impl Core<'_> {
             }
             _ => false,
         };
+        // The line of a session held, which came in the announcement, gives the place of the
+        // device in a later group state held (format 9.13).
+        let place_unknown =
+            self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| peer.place_unknown);
+        if !new_session && place_unknown && !self.take_place(slot, facts.line_index, facts.link, NO_MORE_EVENTS)? {
+            self.step(SECTION_ANNOUNCEMENT, here!());
+            return Ok(());
+        }
         if new_session {
             // A new session of the other device ends the transfers with its old one (goal 3).
             self.end_transfers(Some(device), super::transfers::EndReason::PeerRestarted);
@@ -659,6 +669,7 @@ impl Core<'_> {
             display_name,
             announcement_length: 0,
             line_held: false,
+            place_unknown: false,
             lines_owed: 0,
             lines_sent: 0,
             certificate_owed: false,

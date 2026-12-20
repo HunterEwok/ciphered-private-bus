@@ -680,9 +680,16 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         while let Some(peer_slot) = self.sending_slot(|peer| peer.evidence_from.is_some()) {
             let peer = self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref());
-            let (start, receiver_line) =
-                peer.and_then(|peer| Some((peer.evidence_from?, peer.line_index))).ok_or_else(|| internal(here!()))?;
-            let next = self.next_evidence_for(start, receiver_line, held.host, issued.record_length, suite)?;
+            let (start, receiver) =
+                peer.and_then(|peer| Some((peer.evidence_from?, peer.device))).ok_or_else(|| internal(here!()))?;
+            // The receiver's line is the one of its key in the group state hosted; a device that
+            // group state no longer names exchanges packets with none (format 9.14).
+            let next = match self.hosted_line_of(receiver.as_bytes()) {
+                Some(receiver_line) => {
+                    self.next_evidence_for(start, receiver_line, held.host, issued.record_length, suite)?
+                }
+                None => None,
+            };
             let peer = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut());
             let peer = peer.ok_or_else(|| internal(here!()))?;
             let Some((slot, length)) = next else {

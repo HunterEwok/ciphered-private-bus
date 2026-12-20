@@ -62,6 +62,8 @@ mod unit_group_support;
 #[cfg(test)]
 mod unit_host;
 #[cfg(test)]
+mod unit_new_state;
+#[cfg(test)]
 mod unit_no_suite;
 #[cfg(test)]
 mod unit_offer;

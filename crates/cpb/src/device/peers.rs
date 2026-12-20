@@ -259,6 +259,9 @@ pub(super) struct Peer {
     pub(super) announcement_length: usize,
     /// Its line in the group state held came in a line packet of this session (format 9.13).
     pub(super) line_held: bool,
+    /// A later group state is held whose line of it is not taken yet: its index, the permissions
+    /// and the marks are not known, and the pipe carries only line packets (format 7.2, 9.13).
+    pub(super) place_unknown: bool,
     /// The own line packets owed to it in this pipe (format 9.13).
     pub(super) lines_owed: u8,
     /// The own line packets sent to it in this pipe.

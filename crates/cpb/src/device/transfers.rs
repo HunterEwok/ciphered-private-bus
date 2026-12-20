@@ -305,6 +305,11 @@ impl Core<'_> {
         if !self.is_ready() && !peer.is_some_and(|peer| peer.link.is_host) {
             return Err(refuse(Status::NotReady, here!()));
         }
+        // After a new group state, nothing goes to a device before its line in it is taken
+        // (format 9.13).
+        if peer.is_some_and(|peer| peer.place_unknown) {
+            return Err(refuse(Status::NotReady, here!()));
+        }
         if self.sends_suspended() {
             return Err(refuse(Status::Suspended, here!()));
         }

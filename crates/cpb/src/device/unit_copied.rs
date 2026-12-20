@@ -729,6 +729,14 @@ fn the_host_sends_evidence_only_to_members_that_exchange_packets_with_the_copied
         }
     }
     settle(&mut nodes);
+    // The host finds the receiver's line by its key in the group state it hosts, not by the index
+    // it kept of the session, which a later group state may have moved: here the two members
+    // are kept under each other's index.
+    for (member, other) in [(APART, BESIDE), (BESIDE, APART)] {
+        let device = nodes[member].device();
+        let slot = slot_of(&nodes[EVIDENCE_HOST].core, &device);
+        nodes[EVIDENCE_HOST].core.peer_table[slot].peer.as_mut().unwrap().line_index = line(other);
+    }
     let earlier = from_node(&first_round, FIRST);
     let later = second_session(&nodes[FIRST], &group, &earlier);
     assert_eq!(give_to(&mut nodes, EVIDENCE_HOST, FIRST, &later), Err(Status::Discarded));

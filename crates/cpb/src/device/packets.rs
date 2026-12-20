@@ -23,7 +23,7 @@ use super::failure::{Failure, here};
 use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, decode_host_line, decode_own_line};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
-use super::peers::{ONCE_KINDS, Peer, PeerLink, PipeKeys, peer_bytes};
+use super::peers::{ONCE_KINDS, Peer, PeerLink, PeerMarks, PipeKeys, peer_bytes};
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::session::held_group;
 use super::store::StoreContent;
@@ -56,6 +56,9 @@ const SECTION_CERTIFICATE_PACKET: &core::ffi::CStr = c"format 9.6";
 const SECTION_CERTIFICATE: &core::ffi::CStr = c"format 6.7";
 /// The section of the line packet.
 const SECTION_LINE: &core::ffi::CStr = c"format 9.13";
+/// The event the first line of a device in the group state held reports:
+/// `CPB_EVENT_PEER_DISPLAY_NAME`.
+const DISPLAY_NAME_EVENTS: usize = 1;
 /// The section of the state request packet.
 const SECTION_STATE_REQUEST: &core::ffi::CStr = c"format 9.11";
 /// The section of the kinds of packet this version of the library does not take yet.
@@ -229,7 +232,8 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
         let device = peer.device;
-        let (sender_is_host, key_revoked) = (peer.link.is_host, peer.marks.key_revoked);
+        let (sender_is_host, key_revoked, place_unknown) =
+            (peer.link.is_host, peer.marks.key_revoked, peer.place_unknown);
         let taken = peer.pipe.keys.as_ref().and_then(|keys| keys.receive.as_ref()).map(|receive| receive.taken);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let content = PacketContent::decode(plaintext, held.suite)
@@ -242,6 +246,11 @@ impl Core<'_> {
         // (format 6.7).
         if key_revoked {
             return Err(discard(Rule::KeyRevoked, SECTION_CERTIFICATE, here!()));
+        }
+        // After a new group state, only the line of the sender in it comes before its place there
+        // is known (format 9.13).
+        if place_unknown && kind != PacketKind::Line {
+            return Err(discard(Rule::LineNotHeld, SECTION_LINE, here!()));
         }
         let once = once_place(kind);
         if let Some(place) = once {
@@ -365,7 +374,7 @@ impl Core<'_> {
         let mut events = usize::from(own_suspended != self.certificate.own_suspended);
         events = events.saturating_add(usize::from(!self.certificate.in_session));
         for entry in self.peer_table.iter() {
-            if let Some(peer) = entry.peer.as_ref() {
+            if let Some(peer) = entry.peer.as_ref().filter(|peer| !peer.place_unknown) {
                 let marks = marks_of(certificate, peer.line_index);
                 events = events
                     .saturating_add(usize::from(marks.suspended != peer.marks.suspended))
@@ -394,7 +403,13 @@ impl Core<'_> {
             self.report(Event::SuspensionChanged { device: own, suspended: own_suspended })?;
         }
         for peer_slot in 0..self.peer_table.len() {
-            let Some(peer) = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut()) else {
+            // A device whose line in the group state held is not taken yet gets its marks with it.
+            let Some(peer) = self
+                .peer_table
+                .get_mut(peer_slot)
+                .and_then(|entry| entry.peer.as_mut())
+                .filter(|peer| !peer.place_unknown)
+            else {
                 continue;
             };
             let marks = marks_of(certificate, peer.line_index);
@@ -491,8 +506,9 @@ impl Core<'_> {
         if line.line.display_name_hash.get(..lengths.hash) != Some(name_hash.as_bytes()) {
             return Err(discard(Rule::Malformed, c"format 6.3", here!()));
         }
-        if !line_was_held && !self.events.has_room(self.event_table) {
-            return Err(discard(Rule::Capacity, SECTION_TABLES, here!()));
+        if !line_was_held && !self.take_place(slot, their_index, place_link, DISPLAY_NAME_EVENTS)? {
+            self.step(SECTION_LINE, here!());
+            return Ok(());
         }
         let name = named.name.name.0;
         let bytes = peer_bytes(self.areas.peer_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
@@ -501,8 +517,6 @@ impl Core<'_> {
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         peer.display_name = Some(name.len());
         peer.line_held = true;
-        peer.line_index = their_index;
-        peer.link = place_link;
         if !line_was_held {
             // The own line packet sent before may have come while the other device held an
             // earlier group state, which discarded it: it goes once more.
@@ -512,6 +526,50 @@ impl Core<'_> {
             self.report(Event::PeerDisplayName { device })?;
         }
         Ok(())
+    }
+
+    /// Takes line `index` of the group state held, which gives `link`, as the place of the device
+    /// of slot `slot`, with the marks the certificate held gives that line, and reports what
+    /// changes, with room for `more_events` events the caller reports after (format 7.2, 9.13).
+    /// A line that lets the two exchange no packets ends their pipe (format 7.2). Gives whether
+    /// the pipe goes on.
+    pub(super) fn take_place(
+        &mut self,
+        slot: usize,
+        index: u16,
+        link: PeerLink,
+        more_events: usize,
+    ) -> Result<bool, Refusal> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
+        let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
+        let (device, held_marks) = (peer.device, peer.marks);
+        let (suspended, key_revoked) = self.certificate_marks(index);
+        let marks = PeerMarks { suspended, key_revoked, key_copied: held_marks.key_copied };
+        let changes = usize::from(marks.suspended != held_marks.suspended)
+            .saturating_add(usize::from(marks.key_revoked != held_marks.key_revoked));
+        if self.events.room(self.event_table) < changes.saturating_add(more_events) {
+            return Err(Discard::new(Rule::Capacity, SECTION_TABLES, here!()).of(device).into());
+        }
+        let goes_on = link.is_host || link.may_send_to || link.may_receive_from;
+        if !goes_on {
+            self.end_pipe(slot);
+        }
+        let peer =
+            self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
+        peer.line_index = index;
+        peer.link = link;
+        peer.place_unknown = false;
+        if !goes_on {
+            return Ok(false);
+        }
+        peer.marks = marks;
+        if marks.suspended != held_marks.suspended {
+            self.report(Event::SuspensionChanged { device, suspended: marks.suspended })?;
+        }
+        if marks.key_revoked != held_marks.key_revoked {
+            self.report(Event::KeyRevocationChanged { device, revoked: marks.key_revoked })?;
+        }
+        Ok(true)
     }
 
     // ---------------------------------------------------------------------------------------

@@ -10,8 +10,11 @@
 //! group state and of its lines as the next generation (see [`super::group`]) and acts on the new
 //! group state only once they are confirmed. Then it holds the new group state as after its start:
 //! its transfers end with `CPB_TRANSFER_END_GROUP_STATE_CHANGED`, it holds no group state
-//! certificate until it takes one in this session, the lines of the other devices come again in line
-//! packets, and it sends its own line again. It reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, then
+//! certificate until it takes one in this session, and no suspension or key revocation. The host
+//! is the one the host's line names; every other device gets its place anew once its line in the
+//! new group state comes, in a line packet or an announcement, and until then the pipe with it
+//! carries only line packets; a line that lets the two exchange nothing ends the pipe. The core
+//! sends its own line again. It reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, then
 //! `CPB_EVENT_READY` if the offer brought the certificate (format 9.5).
 //!
 //! While one group state is being written, the core takes no other: it discards the offer with
@@ -29,6 +32,7 @@ use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, nam
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::{CertificateHeld, seal_written};
+use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
 use super::removal::absence_neighbors;
 use super::session::held_group;
@@ -703,25 +707,22 @@ impl Core<'_> {
         self.group_records.next_host_line = None;
         self.group = Some(held);
         if !pending.names_only {
-            // As after its start: no group state certificate in this session (format 9.5). The
-            // marks of the last one stay until the next one, which reports what it changes
-            // (format 6.7).
-            self.certificate =
-                CertificateHeld { own_suspended: self.certificate.own_suspended, ..CertificateHeld::default() };
+            // As after its start: no group state certificate in this session (format 9.5), and a
+            // new group state starts with no suspensions and no key revocations (goal 9). The
+            // acceptance reports that change of what the core shows; each certificate after it
+            // reports the marks it sets (format 6.7).
+            self.certificate = CertificateHeld::default();
             self.areas.certificate.zeroize();
             self.end_transfers(None, EndReason::GroupStateChanged);
             let role = if held.is_host() { Role::Host } else { Role::Member };
             let accepted =
                 Event::GroupStateAccepted { epoch: held.epoch, group_state_number: held.group_state_number, role };
             self.report(accepted)?;
+            self.place_peers_anew()?;
         }
         for entry in self.peer_table.iter_mut() {
             let Some(peer) = entry.peer.as_mut() else { continue };
-            // The lines of a new group state come again; the own line goes again, once the core
-            // holds its name (format 9.13).
-            if !pending.names_only {
-                peer.line_held = false;
-            }
+            // The own line goes again on every pipe, once the core holds its name (format 9.13).
             peer.lines_sent = 0;
             peer.lines_owed = u8::from(peer.pipe.keys.is_some());
         }
@@ -737,6 +738,44 @@ impl Core<'_> {
             }
         }
         self.step(SECTION_UPDATE, here!());
+        Ok(())
+    }
+
+    /// After a new group state, the place of every other device in it is decided anew (format
+    /// 7.2, 9.13): the host of the new group state by the host's line held, every other device
+    /// once its line in the new group state is taken. Until then the pipe with it carries only
+    /// line packets. Every suspension and key revocation ends with the group state that held it
+    /// (goal 9); a key kept as copied stays refused (format 7.3).
+    fn place_peers_anew(&mut self) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let host_line = self
+            .group_records
+            .host_line
+            .and_then(|length| self.areas.host_line.get(..length))
+            .ok_or_else(|| internal(here!()))?;
+        let host = group::decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?.line;
+        let host_reference = self.reference(label::KEY_REFERENCE, host.line.line.member_key)?;
+        let (own, _) = self.own_line_facts()?;
+        let link_to_host = PeerLink {
+            is_host: true,
+            may_send_to: own.line.line.permissions.contains(held.host),
+            may_receive_from: true,
+        };
+        for slot in 0..self.peer_table.len() {
+            let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { continue };
+            peer.marks.suspended = false;
+            peer.marks.key_revoked = false;
+            peer.line_held = false;
+            if peer.device == host_reference {
+                peer.line_index = held.host;
+                peer.link = link_to_host;
+                peer.place_unknown = false;
+            } else {
+                peer.link = PeerLink::default();
+                peer.place_unknown = true;
+            }
+        }
         Ok(())
     }
 

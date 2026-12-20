@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Helpers of the unit tests of packets: a test that plays the host's part this version of
+//! the library does not make yet, the group state certificate, with the host core's own device key and
+//! the keys of its pipes.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::Core;
+use super::log::KeyReference;
+use super::names::RecordKind;
+use super::packets::seal_into;
+use super::unit_group_support::{Bytes, TEST_GROUP_STATE_NUMBER, TestGroup};
+use super::unit_pipes_support::RANDOMNESS_BYTE;
+use super::unit_support::first_suite;
+use crate::codec::{
+    CertificatePacketContent, Element, Group, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PacketContent, Reader,
+    encode_line_set,
+};
+use crate::crypto::{Signer, suite_crypto};
+use crate::signed::sign_signed;
+
+/// A minor version later than the library's own, whose messages may carry a tail (format 3.3).
+pub(super) const LATER_MINOR_VERSION: u8 = OWN_MINOR_VERSION + 1;
+
+/// What a group state certificate of the tests says.
+#[derive(Clone, Debug)]
+pub(super) struct CertificateFields {
+    /// `group_state_number`.
+    pub(super) group_state_number: u32,
+    /// `host`.
+    pub(super) host: u16,
+    /// `host_number`.
+    pub(super) host_number: u32,
+    /// The lines in `suspended`.
+    pub(super) suspended: Vec<u16>,
+    /// The lines in `revoked`.
+    pub(super) revoked: Vec<u16>,
+    /// The number of lines both sets are written for: that of the group state, unless a test
+    /// writes them for another.
+    pub(super) set_lines: u16,
+    /// The `next_owner_key_hash` of its group: that of the group of the tests, unless a test
+    /// names another.
+    pub(super) next_owner_key_hash: Vec<u8>,
+    /// Its tail; a certificate with a tail is of a later minor version (format 3.3).
+    pub(super) tail: Vec<u8>,
+}
+
+impl CertificateFields {
+    /// A certificate of the group state of the tests by its host, numbered `host_number`, that
+    /// suspends and revokes nothing.
+    pub(super) fn of(group: &TestGroup, host_number: u32) -> Self {
+        Self {
+            group_state_number: TEST_GROUP_STATE_NUMBER,
+            host: group.host,
+            host_number,
+            suspended: Vec::new(),
+            revoked: Vec::new(),
+            set_lines: group.line_count(),
+            next_owner_key_hash: group.next_owner_key_hash.clone(),
+            tail: Vec::new(),
+        }
+    }
+}
+
+/// The encoded `LineSet` of `indexes` in a group state of `line_count` lines.
+pub(super) fn line_set(indexes: &[u16], line_count: u16) -> Vec<u8> {
+    let mut bytes = Bytes::default();
+    encode_line_set(&mut bytes, indexes, line_count).unwrap();
+    bytes.0
+}
+
+/// The `GroupStateCertificate` of `fields` for `group`, signed with the device key `private`.
+pub(super) fn certificate(group: &TestGroup, fields: &CertificateFields, private: &[u8]) -> Vec<u8> {
+    let suite = group.suite;
+    let crypto = suite_crypto(suite).unwrap();
+    let suspended_bytes = line_set(&fields.suspended, fields.set_lines);
+    let revoked_bytes = line_set(&fields.revoked, fields.set_lines);
+    let placeholder = vec![0; suite.lengths().device_signature];
+    let named_group = Group { next_owner_key_hash: &fields.next_owner_key_hash, ..group.group() };
+    let mut message = GroupStateCertificate {
+        minor_version: if fields.tail.is_empty() { OWN_MINOR_VERSION } else { LATER_MINOR_VERSION },
+        cipher_suite: suite,
+        group: named_group,
+        group_state_number: fields.group_state_number,
+        host: fields.host,
+        host_number: fields.host_number,
+        suspended: LineSet::read(&mut Reader::new(&suspended_bytes)).unwrap(),
+        revoked: LineSet::read(&mut Reader::new(&revoked_bytes)).unwrap(),
+        tail: &fields.tail,
+        host_signature: &placeholder,
+    };
+    let mut to_be_signed = Bytes::default();
+    message.write_to_be_signed(&mut to_be_signed).unwrap();
+    let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
+    let mut signature = vec![0; suite.lengths().device_signature];
+    sign_signed(crypto, Signer::Device, private, &named_group, &to_be_signed.0, &randomness, &mut signature).unwrap();
+    message.host_signature = &signature;
+    let mut whole = Bytes::default();
+    message.write(suite, &mut whole).unwrap();
+    whole.0
+}
+
+/// The private device key `core` holds in the library.
+pub(super) fn device_private(core: &Core<'_>) -> Vec<u8> {
+    let crypto = suite_crypto(first_suite()).unwrap();
+    core.areas.device_private[..crypto.private_lengths().signature(Signer::Device).private_key].to_vec()
+}
+
+/// `content` sealed by `sender` under the key of its pipe to `to`, as the next packet of that
+/// key.
+pub(super) fn sealed_by(sender: &mut Core<'_>, to: &KeyReference, content: &PacketContent<'_>) -> Vec<u8> {
+    let suite = first_suite();
+    let crypto = suite_crypto(suite).unwrap();
+    let slot = sender.peer_slot(to.as_bytes()).unwrap();
+    let keys = sender.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
+    // As long as any message a core takes, of any suite built.
+    let mut out = vec![0; sender.areas.message_in.len()];
+    let length = seal_into(crypto, suite, keys, content, &mut out).unwrap().unwrap();
+    out.truncate(length);
+    out
+}
+
+/// A certificate packet with `certificate`, sealed by `host` for `to`.
+pub(super) fn certificate_packet(host: &mut Core<'_>, to: &KeyReference, certificate: &[u8]) -> Vec<u8> {
+    let message = GroupStateCertificate::read(&mut Reader::new(certificate), first_suite()).unwrap();
+    sealed_by(host, to, &PacketContent::Certificate(CertificatePacketContent { group_state_certificate: message }))
+}
+
+/// The record of a group state certificate of `fields`, signed with `private`.
+pub(super) fn issued_record(group: &TestGroup, fields: &CertificateFields, private: &[u8]) -> Vec<u8> {
+    group.record(RecordKind::GroupStateCertificate, &certificate(group, fields, private))
+}

@@ -1,0 +1,16 @@
+{
+ "source": "RFC 8998, ShangMi (SM) Cipher Suites for TLS 1.3",
+ "url": "https://www.rfc-editor.org/rfc/rfc8998.txt",
+ "sha256": "de2b7d694de1981464dacb6c3e5aaf45583a26e702fe523f25be4fd28eb85d78",
+ "cases": [
+  {
+   "section": "A.1",
+   "nonce": "00001234567800000000abcd",
+   "key": "0123456789abcdeffedcba9876543210",
+   "plaintext": "aaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbccccccccccccccccddddddddddddddddeeeeeeeeeeeeeeeeffffffffffffffffeeeeeeeeeeeeeeeeaaaaaaaaaaaaaaaa",
+   "aad": "feedfacedeadbeeffeedfacedeadbeefabaddad2",
+   "ciphertext": "17f399f08c67d5ee19d0dc9969c4bb7d5fd46fd3756489069157b282bb200735d82710ca5c22f0ccfa7cbf93d496ac15a56834cbcf98c397b4024a2691233b8d",
+   "tag": "83de3541e4c2b58177e065a9bf7b62ec"
+  }
+ ]
+}

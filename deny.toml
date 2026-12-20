@@ -30,7 +30,9 @@ allow = [
 ]
 
 [bans]
-multiple-versions = "warn"
+# Two versions of one crate, above all of a cryptographic primitive, would mean two implementations
+# of one algorithm in the build, each to be reviewed and kept up to date.
+multiple-versions = "deny"
 wildcards = "deny"
 allow-wildcard-paths = true
 

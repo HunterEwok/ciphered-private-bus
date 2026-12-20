@@ -60,6 +60,139 @@ jobs:
       - name: Test
         run: cargo test --workspace --all-features --locked
 
+  bare-metal:
+    name: build without the standard library
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # A Cortex-M4F or Cortex-M7 microcontroller: no operating system, no allocator, a hardware
+      # floating-point unit the core does not use; the smallest common class of device the bus
+      # serves.
+      - name: Add the bare-metal target
+        run: rustup target add thumbv7em-none-eabihf
+      - name: Build the core and the static library for the bare-metal target
+        run: |
+          cargo build -p cpb --target thumbv7em-none-eabihf --release --locked
+          cargo build -p cpb --target thumbv7em-none-eabihf --release --locked --no-default-features
+          for feature in suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
+            cargo build -p cpb --target thumbv7em-none-eabihf --release --locked --no-default-features --features "$feature"
+          done
+          cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
+          cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
+
+  features:
+    name: each build feature alone
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # No part of the interface may build or pass only because another part is switched on.
+      - name: Test without any feature and with each feature alone
+        run: |
+          cargo test -p cpb-ffi --locked --no-default-features
+          for feature in host tool key-in-library suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
+            cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
+          done
+      # No cipher suite may build or pass only because another suite is switched on.
+      - name: Test the core without any suite and with each suite alone
+        run: |
+          cargo test -p cpb --locked --no-default-features
+          for feature in suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
+            cargo test -p cpb --locked --no-default-features --features "$feature"
+          done
+
+  c-link:
+    name: link from C
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the static library
+        run: cargo build -p cpb-ffi --release --locked
+      - name: Link a C11 program through include/cpb.h and run it
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -I include crates/cpb-ffi/c/link_check.c \
+            target/release/libcpb_ffi.a -o "$RUNNER_TEMP/link_check"
+          "$RUNNER_TEMP/link_check" crates/cpb-ffi/testdata/group-of-four.bin
+
+  miri:
+    name: Miri on the C boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Miri needs a nightly toolchain; a dated one keeps the result reproducible.
+      MIRI_TOOLCHAIN: nightly-2026-12-18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain with Miri
+        run: rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri
+      - name: Run the tests of the C interface under Miri
+        run: cargo "+$MIRI_TOOLCHAIN" miri test -p cpb-ffi --locked
+
+  published-vectors:
+    name: published vectors of the algorithms
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: --cfg cpb_published_vectors
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      # Each file at a pinned commit, checked against its SHA-256 in crates/cpb/testdata/sources.txt.
+      - name: Fetch the published vectors
+        run: sh crates/cpb/testdata/fetch-sources.sh
+      - name: Clippy with the tests of the published vectors
+        run: cargo clippy -p cpb --all-targets --all-features --locked -- -D warnings
+      - name: Test against the published vectors
+        run: cargo test -p cpb --all-features --locked
+
+  kani:
+    name: Kani proofs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KANI_VERSION: 0.68.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install Kani
+        run: |
+          cargo install --locked kani-verifier --version "$KANI_VERSION"
+          cargo kani setup
+      # The proofs that fit in the memory of a hosted runner: the counters at the limits of the
+      # format, packets of up to 12 bytes, and the list and runs forms of a line set.
+      - name: Prove the counters and the reading of packets and line sets
+        working-directory: crates/cpb
+        run: >-
+          cargo kani
+          --harness seal_counter_keeps_its_limits
+          --harness failed_open_counter_never_forgets
+          --harness numbers_do_not_wrap
+          --harness reading_any_packet_never_panics
+          --harness checking_any_list_never_panics
+          --harness checking_any_run_never_panics
+
   msrv:
     name: MSRV
     runs-on: ubuntu-latest

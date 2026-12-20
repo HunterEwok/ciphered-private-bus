@@ -1,0 +1,49 @@
+{
+ "source": "RFC 8133, The Security Evaluated Standardized Password-Authenticated Key Exchange (SESPAKE) Protocol",
+ "url": "https://www.rfc-editor.org/rfc/rfc8133.txt",
+ "sha256": "a402ca3afe1c311a8a89a8318c021a458a506308970863a7365f9c47fc09bfde",
+ "cases": [
+  {
+   "section": "A.2.6",
+   "curve": "id-tc26-gost-3410-2012-256-paramSetA",
+   "id_a": "00000000",
+   "id_b": "00000000",
+   "password": "313233343536",
+   "salt": "2923be84e16cd6ae529049f1f1bbe9eb",
+   "f": "bd04673f7149b18e98155bd1e2724e71d0099aa25174f792d3326c6f18127067",
+   "src": "a339a0b89cef1a6ffd4ca128049e0684df4a9775b689a337841bf7d791207f35118628f7288eaa0f7ec81da20a24ff1e6993c63d9dd26a90b74dd1a266280663",
+   "k_b": "7df71ac327ed517d0de403e817c6204bc19165b9d1002b9f1088a6cda6eacf27",
+   "k_a": "7df71ac327ed517d0de403e817c6204bc19165b9d1002b9f1088a6cda6eacf27",
+   "mac_a": "f929b61a3c833985b829f268557fa811009f820ab1a730b5aa334c3e6ba3177f",
+   "mac_b": "a2928a5cf620bbc4900de403f7fc59a5e980b68be046d0b5d9b4ae6abfa80bd6",
+   "q_ind": {
+    "x": "b51adf93a40ab15792164fad3352f95b66369eb2a4ef5efae32829320363350e",
+    "y": "74a358cc08593612f5955d249c96afb7e8b0bb6d8bd2bbe491046650d822be18"
+   },
+   "q_pw": {
+    "x": "dbf99827078956812fa48c6e695df589def1d18a2d4d35a96d75bf6854237629",
+    "y": "9fddd48bfbc57bee1da0cff282884f284d471b388893c48f5ecb02fc18d67589"
+   },
+   "alpha_p": {
+    "x": "33fbac14eae538275a769417829c431bd9fa622b6f02427ef55bd60ee6bc2888",
+    "y": "22f2ebcf960a82e6cdb4042d3ddda511b2fba925383c2273d952ea2d406eae46"
+   },
+   "u_1": {
+    "x": "e569ab544e3a13c41077de97d659a1b7a13f61ddd808b633a5621fe2583a2c43",
+    "y": "a21a743a08f4d715661297ecd6f86553a808925bf34802bf7ec34c548a40b2c0"
+   },
+   "beta_p": {
+    "x": "2b2d89fab735433970564f2f28cfa1b57d640cb902bc6334a538f44155022cb2",
+    "y": "10ef6a82eef1e70f942aa81d6b4ce5dec0ddb9447512962874870e6f2849a96f"
+   },
+   "u_2": {
+    "x": "190d2f283f7e861065db53227d7fbdf429cebf93791262cb29569bdf63c86ca4",
+    "y": "b3f1715721e9221897ccde046c9b843a8386dbf7818a112f15a02bc820ac8f6d"
+   },
+   "alpha": "147b72f6684fb8fd1b418a899f7dbecaf5fce60b13685baa95328654a7f0707f",
+   "beta": "30d5cfadaa0e31b405e6734c03ec4c5df0f02f4ba25c9a3b320ee6453567b4cb",
+   "n": 1,
+   "ind": 1
+  }
+ ]
+}

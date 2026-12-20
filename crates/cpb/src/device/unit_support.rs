@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Helpers of the unit tests of the core: a configuration with the suites of the build, memory
+//! for its tables, and the records it gives and takes back.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::config::{Config, Limits};
+use super::copied::CopiedSlot;
+use super::events::EventSlot;
+use super::log::LogRecord;
+use super::names::{KeyLocation, RecordKind, StoreOperation};
+use super::peers::{AddressSlot, PeerSlot};
+use super::records::RECORD_HEADER_LENGTH;
+use super::store::StoreSlot;
+use super::transfers::{QueueSlot, TransferSlot};
+use super::{Core, Tables};
+use crate::codec::{CipherSuite, REGISTERED_SUITES};
+use crate::crypto::suite_crypto;
+use crate::status::Status;
+
+/// Bytes of `kind` at the start of a record.
+pub(super) const KIND_LENGTH: usize = 2;
+
+/// The longest part of a record the tests' cores lend: short, so that a record comes in parts.
+pub(super) const TEST_MESSAGE_PART: u32 = 16;
+/// Records and events a test's core holds waiting.
+pub(super) const TEST_QUEUED_OUTPUTS: u32 = 4;
+/// Outputs a test core queues when the test leaves them unpolled for a while.
+pub(super) const ROOMY_QUEUED_OUTPUTS: u32 = 32;
+/// Log records a test's core holds waiting.
+pub(super) const TEST_LOG_RECORDS: u32 = 32;
+/// Transport addresses per device.
+pub(super) const TEST_ADDRESSES_PER_PEER: u32 = 1;
+/// The devices whose sessions a core of the tests holds.
+pub(super) const TEST_PEERS: u32 = 4;
+
+/// The most lines of a group a host of the tests holds.
+pub(super) const TEST_HOSTED_MEMBERS: u32 = 8;
+
+/// The suites of this build.
+pub(super) fn built_suites() -> Vec<CipherSuite> {
+    REGISTERED_SUITES.into_iter().filter(|suite| suite_crypto(*suite).is_some()).collect()
+}
+
+/// The first suite of this build; the tests of this module are built only with one.
+pub(super) fn first_suite() -> CipherSuite {
+    built_suites()[0]
+}
+
+/// The limits of a test's core.
+pub(super) fn test_limits() -> Limits {
+    Limits {
+        max_message_part: TEST_MESSAGE_PART,
+        max_queued_outputs: TEST_QUEUED_OUTPUTS,
+        max_log_records: TEST_LOG_RECORDS,
+        max_addresses_per_peer: TEST_ADDRESSES_PER_PEER,
+        max_peers: TEST_PEERS,
+        max_hosted_members: TEST_HOSTED_MEMBERS,
+        ..Limits::default()
+    }
+}
+
+/// A configuration with every suite of the build.
+pub(super) fn config_with(limits: Limits, location: KeyLocation) -> Config {
+    Config::new(&built_suites(), limits, location, 0).unwrap()
+}
+
+/// The configuration of a core that can host a group of the tests.
+pub(super) fn host_config() -> Config {
+    config_with(Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() }, KeyLocation::InLibrary)
+}
+
+/// The configuration of most tests: every suite, the key in the core.
+pub(super) fn test_config() -> Config {
+    config_with(test_limits(), KeyLocation::InLibrary)
+}
+
+/// The memory of the tables of a core.
+pub(super) struct Memory {
+    pub(super) store: Vec<StoreSlot>,
+    pub(super) events: Vec<EventSlot>,
+    pub(super) log: Vec<LogRecord>,
+    pub(super) peers: Vec<PeerSlot>,
+    pub(super) addresses: Vec<AddressSlot>,
+    pub(super) copied: Vec<CopiedSlot>,
+    pub(super) transfers: Vec<TransferSlot>,
+    pub(super) queue: Vec<QueueSlot>,
+    pub(super) bytes: Vec<u8>,
+}
+
+impl Memory {
+    /// The memory `config` needs, its bytes filled with `fill` to show what the core writes.
+    pub(super) fn new(config: &Config, fill: u8) -> Self {
+        let plan = config.plan().unwrap();
+        Self {
+            store: vec![StoreSlot::default(); plan.store_slots],
+            events: vec![EventSlot::default(); plan.event_slots],
+            log: vec![LogRecord::default(); plan.log_slots],
+            peers: (0..plan.peer_slots).map(|_| PeerSlot::default()).collect(),
+            addresses: vec![AddressSlot::default(); plan.address_slots],
+            copied: vec![CopiedSlot::default(); plan.copied_slots],
+            transfers: (0..plan.transfer_slots).map(|_| TransferSlot::default()).collect(),
+            queue: vec![QueueSlot::default(); plan.queue_slots],
+            bytes: vec![fill; plan.areas.total().unwrap()],
+        }
+    }
+
+    /// A core in this memory.
+    pub(super) fn core(&mut self, config: Config) -> Core<'_> {
+        let tables = Tables {
+            store: &mut self.store,
+            events: &mut self.events,
+            log: &mut self.log,
+            peers: &mut self.peers,
+            addresses: &mut self.addresses,
+            copied: &mut self.copied,
+            transfers: &mut self.transfers,
+            queue: &mut self.queue,
+            bytes: &mut self.bytes,
+        };
+        Core::new(config, tables).unwrap()
+    }
+}
+
+/// One record polled whole.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Polled {
+    pub(super) store_id: u32,
+    pub(super) kind: RecordKind,
+    pub(super) index: u32,
+    pub(super) version: u16,
+    pub(super) secret: bool,
+    pub(super) operation: StoreOperation,
+    pub(super) bytes: Vec<u8>,
+}
+
+/// Polls the parts of the next record and checks that they come in order, none longer than the
+/// limit, each with the same length of the whole; `None` if no record waits.
+pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
+    let most = usize::try_from(core.config().limits().max_message_part).unwrap();
+    let first = core.poll_store().unwrap()?;
+    let mut polled = Polled {
+        store_id: first.store_id,
+        kind: first.record_kind,
+        index: first.record_index,
+        version: first.record_version,
+        secret: first.secret,
+        operation: first.operation,
+        bytes: first.part.to_vec(),
+    };
+    let length = usize::try_from(first.record_length).unwrap();
+    assert_eq!(first.offset, 0);
+    assert!(first.part.len() <= most);
+    while polled.bytes.len() < length {
+        let part = core.poll_store().unwrap().unwrap();
+        assert_eq!(part.store_id, polled.store_id);
+        assert_eq!(usize::try_from(part.offset).unwrap(), polled.bytes.len());
+        assert_eq!(usize::try_from(part.record_length).unwrap(), length);
+        assert!(!part.part.is_empty() && part.part.len() <= most);
+        polled.bytes.extend_from_slice(part.part);
+    }
+    // A deletion has no bytes.
+    if polled.operation == StoreOperation::Delete {
+        assert_eq!(length, 0);
+        return Some(polled);
+    }
+    let (kind, form) = polled.bytes[..RECORD_HEADER_LENGTH].split_at(KIND_LENGTH);
+    assert_eq!(kind, u16::try_from(polled.kind.value()).unwrap().to_be_bytes());
+    assert_eq!(form, polled.version.to_be_bytes());
+    Some(polled)
+}
+
+/// Polls the next record and confirms it as written.
+pub(super) fn store_next(core: &mut Core<'_>) -> Polled {
+    let polled = poll_record(core).unwrap();
+    core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+    polled
+}
+
+/// Gives back `bytes` as the record `kind` with index 0, in parts of `part` bytes.
+pub(super) fn load(core: &mut Core<'_>, kind: RecordKind, bytes: &[u8], part: usize) -> Result<(), Status> {
+    load_at(core, kind, 0, bytes, part)
+}
+
+/// Gives back the record `bytes` of `kind` under `index` in parts of `part` bytes.
+pub(super) fn load_at(
+    core: &mut Core<'_>,
+    kind: RecordKind,
+    index: u32,
+    bytes: &[u8],
+    part: usize,
+) -> Result<(), Status> {
+    let length = u64::try_from(bytes.len()).unwrap();
+    let mut offset: usize = 0;
+    for chunk in bytes.chunks(part) {
+        core.load_record(kind.value(), index, length, u64::try_from(offset).unwrap(), chunk)?;
+        offset = offset.checked_add(chunk.len()).unwrap();
+    }
+    Ok(())
+}
+
+/// Bytes of the application's random source, all equal to `byte`.
+pub(super) fn entropy(byte: u8) -> [u8; super::random::MIN_ENTROPY_LENGTH] {
+    [byte; super::random::MIN_ENTROPY_LENGTH]
+}

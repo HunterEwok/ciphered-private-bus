@@ -468,12 +468,13 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_UNKNOWN_TRANSFER` for a transfer the core does not hold;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
+    /// [`Self::wipe`] or a refused record.
     pub fn cancel_transfer(&mut self, now: u64, receiver: &[u8], transfer_number: u32) -> Result<(), Status> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.check_not_wiped().and_then(|()| {
+        let result = self.check_going(SECTION_SENDING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
             let device = KeyReference::new(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
@@ -494,9 +495,10 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_CAPACITY` when [`RECEIVE_LIMIT_ENTRIES`] other application protocols have a
-    /// limit; `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// limit; `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
+    /// [`Self::wipe`] or a refused record.
     pub fn set_receive_limit(&mut self, application_protocol: u16, max_packets: u32) -> Result<(), Status> {
-        let result = self.check_not_wiped().and_then(|()| {
+        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
             let limits = &mut self.transfers.limits;
             let held =
                 limits.iter().position(|limit| limit.is_some_and(|l| l.application_protocol == application_protocol));
@@ -524,9 +526,10 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_NO_PEER_SESSION` if the core holds no session of `sender`;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
+    /// [`Self::wipe`] or a refused record.
     pub fn forget_transfers(&mut self, sender: &[u8], threshold: u32) -> Result<(), Status> {
-        let result = self.check_not_wiped().and_then(|()| {
+        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = KeyReference::new(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let peer = self
@@ -568,9 +571,10 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_UNKNOWN_TRANSFER` for a transfer the core does not hold;
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key reference of a wrong length;
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`].
+    /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
+    /// [`Self::wipe`] or a refused record.
     pub fn forget_packets(&mut self, sender: &[u8], transfer_number: u32, threshold: u32) -> Result<(), Status> {
-        let result = self.check_not_wiped().and_then(|()| {
+        let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
             let device = KeyReference::new(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self

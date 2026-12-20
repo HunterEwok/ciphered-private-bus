@@ -326,6 +326,60 @@ fn a_full_table_of_records_refuses_and_changes_nothing() {
     assert_eq!((seed.kind, key.kind), (RecordKind::BootCountAndSeed, RecordKind::DeviceKey));
 }
 
+/// An application protocol of the tests.
+const TEST_PROTOCOL: u16 = 7;
+/// A limit of received packets of the tests.
+const TEST_RECEIVE_LIMIT: u32 = 3;
+/// A transfer number of the tests.
+const TEST_TRANSFER: u32 = 1;
+/// The bytes of entropy an application gives in the tests.
+const ENTROPY: [u8; MIN_ENTROPY_LENGTH] = [ENTROPY_BYTE; MIN_ENTROPY_LENGTH];
+
+/// The commands of `commands_of_the_bus`.
+const BUS_COMMANDS: usize = 7;
+
+/// What each command a core that goes no further refuses gives on `core`.
+fn commands_of_the_bus(core: &mut Core<'_>) -> [Result<(), Status>; BUS_COMMANDS] {
+    let reference = vec![0; first_suite().lengths().hash];
+    [
+        core.set_session_lifetime(crate::codec::MIN_SESSION_LIFETIME),
+        core.handle_timeout(NOW),
+        core.add_entropy(&ENTROPY),
+        core.cancel_transfer(NOW, &reference, TEST_TRANSFER),
+        core.set_receive_limit(TEST_PROTOCOL, TEST_RECEIVE_LIMIT),
+        core.forget_transfers(&reference, TEST_TRANSFER),
+        core.forget_packets(&reference, TEST_TRANSFER, TEST_TRANSFER),
+    ]
+}
+
+#[test]
+fn a_core_that_stopped_or_refused_a_record_refuses_the_commands_of_the_bus() {
+    let (key, seed) = first_startup(ENTROPY_BYTE);
+    // Stopped: the session with the largest boot count has ended.
+    let mut last = seed.bytes.clone();
+    last[BOOT_COUNT_OFFSET..BOOT_COUNT_OFFSET + BOOT_COUNT_LENGTH].copy_from_slice(&u32::MAX.to_be_bytes());
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    load(&mut core, RecordKind::DeviceKey, &key.bytes, LOAD_PART).unwrap();
+    load(&mut core, RecordKind::BootCountAndSeed, &last, LOAD_PART).unwrap();
+    assert_eq!(core.start_session(NOW), Err(Status::Stopped));
+    for result in commands_of_the_bus(&mut core) {
+        assert_eq!(result, Err(Status::Stopped));
+    }
+    // A record refused: the core goes no further.
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    assert_eq!(
+        load(&mut core, RecordKind::DeviceKey, &key.bytes[..key.bytes.len() - ONE], LOAD_PART),
+        Err(Status::InvalidRecord)
+    );
+    for result in commands_of_the_bus(&mut core) {
+        assert_eq!(result, Err(Status::WrongState));
+    }
+}
+
 #[test]
 fn at_the_largest_boot_count_the_device_stops() {
     let (key, seed) = first_startup(ENTROPY_BYTE);

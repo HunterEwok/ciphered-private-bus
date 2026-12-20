@@ -746,6 +746,16 @@ impl<'m> Core<'m> {
         Ok(())
     }
 
+    /// Refuses a command on a core that goes no further: `CPB_STATUS_STOPPED` on a stopped core,
+    /// `CPB_STATUS_WRONG_STATE` on a wiped core or one that refused a record (`api.md` 3.3, 9.2).
+    const fn check_going(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
+        match self.phase {
+            Phase::Stopped(_) => Err(Failure::new(Status::Stopped, section, here!())),
+            Phase::RecordRefused | Phase::Wiped => Err(Failure::new(Status::WrongState, section, here!())),
+            Phase::Loading | Phase::Started => Ok(()),
+        }
+    }
+
     // ---------------------------------------------------------------------------------------
     // Diagnostics and randomness.
 
@@ -769,10 +779,11 @@ impl<'m> Core<'m> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`]; `CPB_STATUS_NUMBER_EXHAUSTED` if a generator
+    /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
+    /// [`Self::wipe`] or a refused record; `CPB_STATUS_NUMBER_EXHAUSTED` if a generator
     /// has served its last request.
     pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), Status> {
-        let result = self.check_not_wiped().and_then(|()| {
+        let result = self.check_going(SECTION_RANDOMNESS).and_then(|()| {
             self.random
                 .add_entropy(bytes)
                 .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))

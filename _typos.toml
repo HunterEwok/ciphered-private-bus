@@ -14,6 +14,11 @@ COSE = "COSE"
 # suites of RFC 9367.
 gost = "gost"
 
+[default]
+# Hexadecimal byte strings of the vector files (vectors/): typos reads the letters between their
+# digits as words.
+extend-ignore-re = ['"([0-9a-f]{2})+"']
+
 [files]
 # Test vectors of the core, kept byte for byte as they are published: their hexadecimal strings
 # are not words.

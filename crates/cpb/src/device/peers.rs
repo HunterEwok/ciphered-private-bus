@@ -332,8 +332,15 @@ impl Core<'_> {
     }
 
     /// Puts `from` first among the addresses of slot `slot`, at time `now` (`api.md` 4.1: most
-    /// recent first); the oldest goes when all are taken.
+    /// recent first); the oldest goes when all are taken. An empty address is none: only the
+    /// time of the last message changes.
     pub(super) fn remember_address(&mut self, slot: usize, from: &TransportAddress, now: u64) {
+        if from.length() == 0 {
+            if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+                peer.last_received = now;
+            }
+            return;
+        }
         let Some(addresses) = self.addresses_of(slot) else { return };
         let used = addresses.iter().take_while(|entry| entry.address.length() > 0).count();
         let place = addresses.iter().take(used).position(|entry| entry.address == *from);
@@ -384,6 +391,9 @@ impl Core<'_> {
             peer.line_held = false;
             peer.lines_owed = 0;
             peer.lines_sent = 0;
+            // What the host owed in the pipe: a new pipe asks again.
+            peer.update_owed = None;
+            peer.evidence_from = None;
         }
         if self.answering.is_some_and(|answering| answering.slot == slot) {
             self.answering = None;

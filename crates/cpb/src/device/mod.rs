@@ -577,6 +577,8 @@ pub struct Core<'m> {
     answering: Option<Answering>,
     receiving: Option<Receiving>,
     receiving_kind: Option<MessageKind>,
+    /// The kind of the opened packet being taken, for the log record of its discard.
+    receiving_packet_kind: Option<crate::codec::PacketKind>,
     state_request_owed: bool,
     /// A group state whose records are being written (see [`state`]).
     pending_state: Option<state::PendingState>,
@@ -664,6 +666,7 @@ impl<'m> Core<'m> {
             answering: None,
             receiving: None,
             receiving_kind: None,
+            receiving_packet_kind: None,
             state_request_owed: false,
             pending_state: None,
             pending_removal: None,
@@ -1830,6 +1833,7 @@ impl<'m> Core<'m> {
         self.answering = None;
         self.receiving = None;
         self.receiving_kind = None;
+        self.receiving_packet_kind = None;
         self.state_request_owed = false;
         self.pending_state = None;
         self.pending_removal = None;

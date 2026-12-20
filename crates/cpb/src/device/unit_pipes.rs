@@ -655,6 +655,9 @@ fn a_message_longer_than_the_core_holds_is_discarded() {
     let too_long = message_of(MessageKind::GroupState, longest + 1);
     assert_eq!(give(core, &from, &too_long), Err(Status::Discarded));
     assert_eq!(discarded_by(core), Rule::Capacity);
+    // Its record names the kind its header gives.
+    let record = core.last_error().unwrap();
+    assert_eq!((record.message_kind, record.packet_kind), (u32::from(MessageKind::GroupState.value()), 0));
     // Its header is read first, though the core holds no more of it.
     let mut other_major = too_long.clone();
     other_major[MAJOR_VERSION_PLACE] = OWN_MAJOR_VERSION + 1;
@@ -710,6 +713,12 @@ fn a_device_remembers_the_addresses_of_a_peer_most_recent_first() {
     assert_eq!(core.peer_address(device.as_bytes(), 0).unwrap(), (addresses[1], MESSAGE_TIME + 3));
     assert_eq!(core.peer_address(device.as_bytes(), 1).unwrap(), (addresses[2], MESSAGE_TIME + 2));
     assert_eq!(core.peer(0).unwrap().last_received, MESSAGE_TIME + 3);
+    // A message from no address leaves the addresses as they are.
+    core.receive(MESSAGE_TIME + 4, &TransportAddress::EMPTY, length, 0, &host).unwrap();
+    assert_eq!(core.peer(0).unwrap().address_count, 2);
+    assert_eq!(core.peer_address(device.as_bytes(), 0).unwrap(), (addresses[1], MESSAGE_TIME + 3));
+    assert_eq!(core.peer_address(device.as_bytes(), 1).unwrap(), (addresses[2], MESSAGE_TIME + 2));
+    assert_eq!(core.peer(0).unwrap().last_received, MESSAGE_TIME + 4);
 }
 
 /// Signs `content` with the device key `private` held outside the core.
@@ -909,4 +918,31 @@ fn a_packet_heavier_than_any_of_its_suite_is_malformed_however_long_the_area_for
     let other = message_of(MessageKind::GroupState, PACKET_HEADER_LENGTH + past);
     assert_eq!(give(core, &from, &other), Err(Status::Discarded));
     assert_eq!(discarded_by(core), Rule::Capacity);
+}
+
+#[test]
+fn a_pipe_that_ends_leaves_nothing_the_host_owed_in_it() {
+    /// A group state number a member named in a state request.
+    const REQUESTED: u32 = 1;
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, config);
+    settle(&mut nodes);
+    let member = nodes[FIRST].device();
+    let core = &mut nodes[HOST].core;
+    let slot = slot_of(core, &member);
+    let owing = |core: &mut Core<'_>| {
+        let peer = core.peer_table[slot].peer.as_mut().unwrap();
+        peer.update_owed = Some(REQUESTED);
+        peer.evidence_from = Some(0);
+    };
+    owing(core);
+    core.end_pipe(slot);
+    let peer = core.peer_table[slot].peer.as_ref().unwrap();
+    assert_eq!((peer.update_owed, peer.evidence_from), (None, None));
+    // The same when the host's own session ends.
+    owing(core);
+    core.start_session(MESSAGE_TIME).unwrap();
+    let peer = core.peer_table[slot].peer.as_ref().unwrap();
+    assert_eq!((peer.update_owed, peer.evidence_from), (None, None));
 }

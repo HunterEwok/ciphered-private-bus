@@ -240,6 +240,7 @@ impl Core<'_> {
         let content = PacketContent::decode(plaintext, held.suite)
             .map_err(|error| discard(rule_of(&error), SECTION_READING, here!()))?;
         let kind = content.kind();
+        self.receiving_packet_kind = Some(kind);
         if !kind_fits_key(kind, sender_is_host, held.is_host()) {
             return Err(discard(Rule::PacketKindForKey, SECTION_KINDS, here!()));
         }

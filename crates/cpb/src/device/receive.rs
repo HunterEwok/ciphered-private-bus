@@ -196,6 +196,7 @@ impl Core<'_> {
         let failure = Failure::new(Status::Discarded, discard.section, discard.source_location).with_rule(discard.rule);
         let mut record = LogRecord::of_failure(&failure, LogLevel::Notice, self.time, self.effective_diagnostics());
         record.message_kind = self.receiving_kind.map_or(0, |kind| u32::from(kind.value()));
+        record.packet_kind = self.receiving_packet_kind.map_or(0, |kind| u32::from(kind.value()));
         record.device = discard.device;
         record.transfer_number = discard.transfer_number;
         record.packet_number = discard.packet_number;
@@ -239,7 +240,8 @@ impl Core<'_> {
             }
         };
         self.time = now;
-        let start = usize::try_from(offset).map_err(|_| invalid(here!()))?;
+        // Past what `usize` counts the part lies beyond the header and the area: only counted.
+        let start = usize::try_from(offset).unwrap_or(usize::MAX);
         for (place, byte) in receiving.header.iter_mut().skip(start).zip(part) {
             *place = *byte;
         }
@@ -257,7 +259,8 @@ impl Core<'_> {
             return Ok(None);
         }
         self.receiving = None;
-        self.receiving_kind = None;
+        self.receiving_kind = read_message_header(&receiving.header).ok().map(|header| header.kind);
+        self.receiving_packet_kind = None;
         if message_length > area_length {
             // Held whole up to the longest message of this minor version and the tail allowance
             // (`group::TAIL_ALLOWANCE`); its header is read first (format 3.5). Nothing of it is
@@ -291,6 +294,7 @@ impl Core<'_> {
     /// first, in every state (format 3.5).
     fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         self.receiving_kind = read_message_header(bytes).ok().map(|header| header.kind);
+        self.receiving_packet_kind = None;
         let stopped = matches!(self.phase, Phase::Stopped(_));
         let Some(held) = self.group.filter(|_| !stopped) else {
             self.read_without_taking(bytes)?;

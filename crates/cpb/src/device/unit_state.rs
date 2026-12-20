@@ -31,8 +31,8 @@ use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join};
 use super::unit_support::*;
 use crate::codec::{
-    Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, OWN_MINOR_VERSION, PacketContent,
-    PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
+    Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, MessageKind, OWN_MINOR_VERSION,
+    PacketContent, PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
 };
 use crate::status::Status;
 
@@ -306,6 +306,12 @@ fn an_update_is_taken_only_as_format_7_4_and_9_7_allow() {
     let packet = sealed_between(&mut nodes, SECOND, FIRST, &update);
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &packet), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::PacketKindForKey);
+    // Its record names the packet and the kind of its content.
+    let record = nodes[FIRST].core.last_error().unwrap();
+    assert_eq!(
+        (record.message_kind, record.packet_kind),
+        (u32::from(MessageKind::Packet.value()), u32::from(PacketKind::GroupStateUpdate.value()))
+    );
     // The offer that breaks none is written, now under the first record index.
     let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();

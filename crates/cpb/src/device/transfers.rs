@@ -285,6 +285,24 @@ impl Core<'_> {
         result
     }
 
+    /// A key reference the application gives: `Nh` bytes of the suite of the group held
+    /// (`cpb_key_reference`).
+    fn reference_given(&self, bytes: &[u8]) -> Option<KeyReference> {
+        let hash_length = self.group.map(|held| held.suite.lengths().hash);
+        KeyReference::new(bytes).filter(|_| hash_length.is_none_or(|length| bytes.len() == length))
+    }
+
+    /// Whether `device` is the host of the group state held, by the host's line a member holds.
+    fn names_the_host(&self, device: KeyReference) -> Result<bool, Failure> {
+        let Some(bytes) = self.group_records.host_line.and_then(|length| self.areas.host_line.get(..length)) else {
+            return Ok(false);
+        };
+        let host = super::group::decode_host_line(bytes, &self.config)
+            .map_err(|_| Failure::new(Status::Internal, SECTION_SENDING, here!()))?
+            .line;
+        Ok(self.reference(crate::codec::label::KEY_REFERENCE, host.line.line.member_key)? == device)
+    }
+
     fn open_transfer_checked(
         &mut self,
         receiver: &[u8],
@@ -296,7 +314,7 @@ impl Core<'_> {
         if max_transfer_length < MIN_TRANSFER_LENGTH {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
-        let device = KeyReference::new(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+        let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
         let peer = self
             .peer_slot(device.as_bytes())
             .and_then(|slot| self.peer_table.get(slot))
@@ -307,9 +325,15 @@ impl Core<'_> {
             return Err(refuse(Status::PeerKeyCopied, here!()));
         }
         // Before a group state certificate is taken in the session, a member sends only to the
-        // host (format 9.5; goal 9).
-        if !self.is_ready() && !peer.is_some_and(|peer| peer.link.is_host) {
-            return Err(refuse(Status::NotReady, here!()));
+        // host (format 9.5; goal 9); the host is known by its line before its session is.
+        if !self.is_ready() {
+            let to_host = match peer {
+                Some(peer) => peer.link.is_host,
+                None => self.names_the_host(device)?,
+            };
+            if !to_host {
+                return Err(refuse(Status::NotReady, here!()));
+            }
         }
         // After a new group state, nothing goes to a device before its line in it is taken
         // (format 9.13).
@@ -402,7 +426,7 @@ impl Core<'_> {
         if payload.len() > MAX_PAYLOAD_LENGTH || packet_number < MIN_PACKET_NUMBER {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
-        let device = KeyReference::new(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+        let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
         let slot = self
             .find_transfer(&device, Direction::Outgoing, transfer_number)
             .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
@@ -451,10 +475,12 @@ impl Core<'_> {
             .ok_or_else(|| refuse(Status::Internal, here!()))?;
         let bits = window_bits(self.areas.windows, width, slot).ok_or_else(|| refuse(Status::Internal, here!()))?;
         transfer.window.mark(bits, width, packet_number);
-        if let Side::Outgoing { end_given, highest_given, .. } = &mut transfer.side {
+        if let Side::Outgoing { end_given, highest_given, blocked, .. } = &mut transfer.side {
             *highest_given = (*highest_given).max(packet_number);
             if end_of_transfer {
+                // The last packet is given: room in the queue makes nothing more writable.
                 *end_given = Some(packet_number);
+                *blocked = false;
             }
         }
         self.step(SECTION_SENDING, here!());
@@ -476,7 +502,7 @@ impl Core<'_> {
         }
         let result = self.check_going(SECTION_SENDING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_SENDING, location);
-            let device = KeyReference::new(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+            let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
                 .find_transfer(&device, Direction::Outgoing, transfer_number)
                 .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
@@ -531,7 +557,7 @@ impl Core<'_> {
     pub fn forget_transfers(&mut self, sender: &[u8], threshold: u32) -> Result<(), Status> {
         let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
-            let device = KeyReference::new(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+            let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let peer = self
                 .peer_slot(device.as_bytes())
                 .and_then(|slot| self.peer_table.get_mut(slot))
@@ -576,7 +602,7 @@ impl Core<'_> {
     pub fn forget_packets(&mut self, sender: &[u8], transfer_number: u32, threshold: u32) -> Result<(), Status> {
         let result = self.check_going(SECTION_RECEIVING).and_then(|()| {
             let refuse = |status, location| Failure::new(status, SECTION_RECEIVING, location);
-            let device = KeyReference::new(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+            let device = self.reference_given(sender).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
                 .find_transfer(&device, Direction::Incoming, transfer_number)
                 .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
@@ -1052,7 +1078,7 @@ impl Core<'_> {
     }
 
     /// The free entries of the queue of outgoing data packets.
-    fn queue_room(&self) -> usize {
+    pub(super) fn queue_room(&self) -> usize {
         self.queue_table.iter().filter(|entry| entry.entry.is_none()).count()
     }
 

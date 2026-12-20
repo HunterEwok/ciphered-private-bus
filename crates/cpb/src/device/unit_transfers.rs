@@ -25,7 +25,7 @@ use super::transfers::{Direction, EndReason, RECEIVE_LIMIT_ENTRIES, TransferId};
 use super::unit_group_support::{TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_packets_support::*;
 use super::unit_pipes_support::*;
-use super::unit_session_support::{confirm_records, keyed_core};
+use super::unit_session_support::{confirm_records, keyed_core, poll_message};
 use super::unit_support::*;
 use crate::codec::{DataPacketContent, MAX_PAYLOAD_LENGTH, MIN_PACKET_NUMBER, PacketContent, SetupPacketContent};
 use crate::limits::SealCounter;
@@ -901,7 +901,7 @@ fn a_last_packet_the_key_cannot_seal_ends_its_transfer_with_the_session() {
     let slot = slot_of(&nodes[FIRST].core, &second);
     nodes[FIRST].core.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap().sealed =
         SealCounter::at(first_suite(), None, 0);
-    assert!(super::unit_session_support::poll_message(&mut nodes[FIRST].core).is_none());
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
     let (events, _) = events_of(&mut nodes, FIRST);
     let outgoing = TransferId { device: second, direction: Direction::Outgoing, transfer_number: number };
     assert!(events.contains(&Event::TransferEnded { transfer: outgoing, reason: EndReason::SessionEnded }));
@@ -1069,4 +1069,62 @@ fn a_device_outside_a_group_opens_no_transfer() {
     core.start_session(MESSAGE_TIME).unwrap();
     confirm_records(&mut core);
     assert_eq!(core.open_transfer(MESSAGE_TIME, &[], LENGTH, PROTOCOL), Err(Status::WrongState));
+}
+
+#[test]
+fn a_transfer_whose_last_packet_is_given_is_never_reported_writable() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let number = open(&mut nodes, FIRST, SECOND).unwrap();
+    let to_second = (FIRST, SECOND, number);
+    events_of(&mut nodes, FIRST);
+    send(&mut nodes, to_second, FIRST_PACKET, false, PAYLOAD).unwrap();
+    send(&mut nodes, to_second, FIRST_PACKET + 1, false, PAYLOAD).unwrap();
+    assert_eq!(send(&mut nodes, to_second, FIRST_PACKET + 2, true, PAYLOAD), Err(Status::Blocked));
+    // With no room for the event, a packet goes and the last packet is given in its place.
+    fill_events(&mut nodes[FIRST].core);
+    let core = &mut nodes[FIRST].core;
+    while core.queue_room() == 0 {
+        poll_message(core).unwrap();
+    }
+    send(&mut nodes, to_second, FIRST_PACKET + 2, true, PAYLOAD).unwrap();
+    events_of(&mut nodes, FIRST);
+    // Room again: nothing more is writable in the transfer.
+    let core = &mut nodes[FIRST].core;
+    while core.queue_room() == 0 {
+        poll_message(core).unwrap();
+    }
+    let (events, _) = events_of(&mut nodes, FIRST);
+    assert!(events.iter().all(|event| event.kind() != EVENT_KIND_TRANSFER_WRITABLE), "{events:?}");
+}
+
+#[test]
+fn before_its_certificate_a_member_knows_the_host_by_its_line_and_takes_references_of_the_suite() {
+    /// Bytes of a reference shorter than the hash of every suite.
+    const SHORT_REFERENCE: usize = 5;
+    /// The commands that take a reference of a peer.
+    const COMMANDS: usize = 5;
+    let config = transfer_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, config);
+    let (host, second) = (nodes[HOST].device(), nodes[SECOND].device());
+    let core = &mut nodes[FIRST].core;
+    assert!(!core.is_ready());
+    // No session of the host is held yet: the host is known, its session is not.
+    assert_eq!(core.open_transfer(MESSAGE_TIME, host.as_bytes(), LENGTH, PROTOCOL), Err(Status::NoPeerSession));
+    assert_eq!(core.open_transfer(MESSAGE_TIME, second.as_bytes(), LENGTH, PROTOCOL), Err(Status::NotReady));
+    // A reference of another length than the hash of the suite names no device.
+    let short = &host.as_bytes()[..SHORT_REFERENCE];
+    let mut longer = host.as_bytes().to_vec();
+    longer.push(0);
+    for reference in [&[][..], short, &longer] {
+        let refused = [
+            core.open_transfer(MESSAGE_TIME, reference, LENGTH, PROTOCOL).map(|_| ()),
+            core.send_data(MESSAGE_TIME, reference, 1, FIRST_PACKET, false, PAYLOAD),
+            core.cancel_transfer(MESSAGE_TIME, reference, 1),
+            core.forget_transfers(reference, 1),
+            core.forget_packets(reference, 1, 1),
+        ];
+        assert_eq!(refused, [Err(Status::InvalidArgument); COMMANDS], "{} bytes", reference.len());
+    }
 }

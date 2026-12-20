@@ -79,7 +79,8 @@ pub(super) fn sign_with_context<P: MlDsaParams>(
     randomness: &[u8],
     signature: &mut [u8],
 ) -> Result<(), CryptoError> {
-    let key = signing_key::<P>(seed).map_err(|_| CryptoError::Encoding)?;
+    // Every seed of the right length is a key: the only refusal is of the length.
+    let key = signing_key::<P>(seed)?;
     sign_with_key(key.expanded_key(), message, context, randomness, signature)
 }
 

@@ -403,7 +403,7 @@ fn certificate_verify_of_rfc_9367() {
     }
 }
 
-/// Both signatures of the suite: a key pair from a candidate, two hedged signatures that differ
+/// Both signatures of the suite: a key pair from a candidate, two signatures with random k that differ
 /// and verify, and refusals of a wrong message, of a key off the curve and of a scalar out of
 /// range.
 #[test]

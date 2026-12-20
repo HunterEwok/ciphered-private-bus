@@ -271,7 +271,11 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
         if enc.len() != POINT_256 || public.len() != POINT_256 {
             return Err(CryptoError::Length);
         }
-        let scalar = DEVICE_CURVE.private_scalar(private)?;
+        // A private key that is not one is refused as the decapsulation, as in the other suites.
+        let scalar = DEVICE_CURVE.private_scalar(private).map_err(|error| match error {
+            CryptoError::NotAKey => CryptoError::Decap,
+            other => other,
+        })?;
         let mut dh = Zeroizing::new([0; SCALAR_256]);
         DEVICE_CURVE.shared_x(&scalar, enc, &mut *dh).map_err(|_| CryptoError::Decap)?;
         self.extract_and_expand(&*dh, enc, public, shared)

@@ -79,7 +79,7 @@ pub(super) fn sign_with_context(
     randomness: &[u8],
     signature: &mut [u8],
 ) -> Result<(), CryptoError> {
-    if randomness.len() != RANDOMNESS_LENGTH {
+    if randomness.len() != RANDOMNESS_LENGTH || private.len() != PRIVATE_KEY_LENGTH {
         return Err(CryptoError::Length);
     }
     let key = SigningKey::<Parameters>::try_from(private).map_err(|_| CryptoError::Encoding)?;

@@ -70,6 +70,8 @@ mod unit_crypto_vectors;
 #[cfg(test)]
 mod unit_erasure;
 #[cfg(test)]
+mod unit_errors;
+#[cfg(test)]
 mod unit_mldsa;
 #[cfg(test)]
 mod unit_public_keys;
@@ -351,8 +353,11 @@ pub trait SuiteCrypto: Sync {
     ) -> Result<(), CryptoError>;
 
     /// `Sign(private_key, message)` (format 4.9), with `randomness` from the generator of the
-    /// core: the signature is hedged, neither purely random nor purely deterministic. ML-DSA and
-    /// SLH-DSA sign in their pure form with an empty context (format 4.4).
+    /// core. ECDSA, ML-DSA and SLH-DSA sign hedged, neither purely random nor purely
+    /// deterministic: `randomness` is the additional input of RFC 6979, `rnd` and `opt_rand`.
+    /// GOST R 34.10-2012 and SM2 sign with a random k drawn from `randomness` alone, as their
+    /// standards give it (format 4.7, 4.8). ML-DSA and SLH-DSA sign in their pure form with an
+    /// empty context (format 4.4).
     ///
     /// # Errors
     ///

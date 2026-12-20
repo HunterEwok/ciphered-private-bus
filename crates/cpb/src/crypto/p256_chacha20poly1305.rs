@@ -235,7 +235,10 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         check_length(randomness, SIGNATURE_RANDOMNESS)?;
         check_length(signature, SIGNATURE_LENGTH)?;
         check_signed_parts(message)?;
-        let scalar = private_scalar(private).map_err(|_| CryptoError::Encoding)?;
+        let scalar = private_scalar(private).map_err(|error| match error {
+            CryptoError::NotAKey => CryptoError::Encoding,
+            other => other,
+        })?;
         let digest = sha256(message);
         let (value, _) = ecdsa::hazmat::sign_prehashed_rfc6979::<p256::NistP256, Sha256>(&scalar, &digest, randomness);
         signature.copy_from_slice(&value.to_bytes());

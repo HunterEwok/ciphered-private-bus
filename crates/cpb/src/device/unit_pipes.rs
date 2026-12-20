@@ -483,9 +483,8 @@ fn a_member_takes_alone_only_the_hosts_announcement() {
     let alone = encode(&AnyMessage::SessionAnnouncement(alone));
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &alone), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
-    // The host takes no announcement alone in this version: those come from new devices.
-    assert_eq!(give_to(&mut nodes, HOST, SECOND, &alone), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[HOST].core), Rule::LineNotHeld);
+    // The host holds every line and checks the announcement with the one it holds.
+    assert_eq!(give_to(&mut nodes, HOST, SECOND, &alone), Ok(()));
     let host = from_node(&passed, HOST);
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &host), Ok(()));
     assert_eq!(nodes[FIRST].core.state().peer_count, 1);

@@ -236,14 +236,6 @@ fn a_start_tried_again_after_a_failure_takes_the_generation_the_first_try_took()
     assert_eq!(core.group.unwrap().generation, LATER_GENERATION);
 }
 
-/// The records of a generation whose own line is the host's: no line of the host.
-fn host_generation_records(group: &TestGroup, generation: u32) -> Vec<(RecordKind, Vec<u8>)> {
-    vec![
-        (RecordKind::GroupState, group.group_state_record_of(generation, true)),
-        (RecordKind::OwnLine, group.own_line_record_of(group.host, generation, true)),
-    ]
-}
-
 #[test]
 fn a_generation_whose_line_of_the_host_was_not_written_leaves_the_one_before() {
     let mut memory = Memory::new(&test_config(), FILL_BYTE);
@@ -259,19 +251,21 @@ fn a_generation_whose_line_of_the_host_was_not_written_leaves_the_one_before() {
     core.start_session(NOW).unwrap();
     assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
     assert_eq!(core.held_index, 0);
+}
 
-    // The host: a later generation with a line of the host is not whole.
+#[test]
+fn a_generation_whose_line_of_the_host_is_of_another_generation_leaves_the_one_before() {
     let mut memory = Memory::new(&test_config(), FILL_BYTE);
     let (mut core, public) = device_with_key(&mut memory);
-    let suite = first_suite();
-    let mut group = TestGroup::new(suite, &[public, other_key(suite, 1)], OWN_INDEX);
+    let mut group = group_of(&public);
     load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
-    load_all_at(&mut core, 0, &host_generation_records(&group, FIRST_GENERATION));
+    load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
     group.group_state_number += 1;
     group.sign();
-    let mut with_host_line = host_generation_records(&group, LATER_GENERATION);
-    with_host_line.push((RecordKind::HostLine, group.host_line_record_of(OWN_INDEX, LATER_GENERATION)));
-    load_all_at(&mut core, SECOND_INDEX, &with_host_line);
+    // The record of the host's line under the next index still holds the line of the generation before.
+    let mut later = generation_records(&group, LATER_GENERATION);
+    *record_of(&mut later, RecordKind::HostLine) = group.host_line_record_of(HOST_INDEX, FIRST_GENERATION);
+    load_all_at(&mut core, SECOND_INDEX, &later);
     core.start_session(NOW).unwrap();
     assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
     assert_eq!(core.held_index, 0);
@@ -307,14 +301,20 @@ fn only_the_records_of_a_group_state_and_its_lines_take_a_second_index() {
 }
 
 #[test]
-fn the_host_keeps_no_line_of_the_host_and_holds_the_role() {
-    let mut memory = Memory::new(&test_config(), FILL_BYTE);
-    let (mut core, public) = device_with_key(&mut memory);
+fn records_of_a_group_member_that_name_the_device_host_are_refused() {
+    // A host keeps the full group state it hosts (C.1).
     let suite = first_suite();
-    let group = TestGroup::new(suite, &[public, other_key(suite, 1)], OWN_INDEX);
-    load_all(&mut core, &group.member_records(OWN_INDEX));
-    core.start_session(NOW).unwrap();
-    assert_eq!(core.state().role, Role::Host);
+    for with_host_line in [false, true] {
+        let mut memory = Memory::new(&test_config(), FILL_BYTE);
+        let (mut core, public) = device_with_key(&mut memory);
+        let group = TestGroup::new(suite, &[public, other_key(suite, 1)], OWN_INDEX);
+        let mut records = group.member_records(OWN_INDEX);
+        if with_host_line {
+            records.push((RecordKind::HostLine, group.host_line_record_of(OWN_INDEX, FIRST_GENERATION)));
+        }
+        load_all(&mut core, &records);
+        assert_refused(&mut core, Rule::Host);
+    }
 }
 
 #[test]

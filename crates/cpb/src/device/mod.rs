@@ -189,9 +189,9 @@ struct Areas<'m> {
 }
 
 /// The generation of the records of a group state and its lines whose lengths are `lengths` in the
-/// areas `areas`, if they are whole: the group state and the own line of one generation, and the
-/// host's line of that generation unless the own line is the host's (format 6.2). Each was read
-/// alone when it was given back.
+/// areas `areas`, if they are whole: the group state, the own line and the host's line of one
+/// generation (format 6.2; a host keeps the full group state instead, C.1). Each was read alone
+/// when it was given back.
 fn whole_generation(
     config: &Config,
     lengths: (Option<usize>, Option<usize>, Option<usize>),
@@ -199,14 +199,8 @@ fn whole_generation(
 ) -> Option<u32> {
     let state = group::decode_group_state(areas.0.get(..lengths.0?)?, config).ok()?;
     let own = group::decode_own_line(areas.1.get(..lengths.1?)?, config).ok()?;
-    let own_is_host = own.line.line.proof.line_index == state.state.host;
-    let host_matches = match lengths.2 {
-        None => own_is_host,
-        Some(length) => {
-            !own_is_host && group::decode_host_line(areas.2.get(..length)?, config).ok()?.generation == state.generation
-        }
-    };
-    (own.generation == state.generation && host_matches).then_some(state.generation)
+    let host = group::decode_host_line(areas.2.get(..lengths.2?)?, config).ok()?;
+    (own.generation == state.generation && host.generation == state.generation).then_some(state.generation)
 }
 
 /// The two equal halves of `area`.

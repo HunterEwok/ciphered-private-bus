@@ -62,6 +62,7 @@ pub(super) fn test_limits() -> Limits {
         max_log_records: TEST_LOG_RECORDS,
         max_addresses_per_peer: TEST_ADDRESSES_PER_PEER,
         max_peers: TEST_PEERS,
+        max_hosted_members: TEST_HOSTED_MEMBERS,
         ..Limits::default()
     }
 }

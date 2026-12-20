@@ -297,10 +297,14 @@ fn a_host_with_fewer_lines_than_the_group_state_refuses_it() {
     }
 }
 
+/// `max_hosted_members` of a device that never hosts.
+const NEVER_HOSTS: u32 = 0;
+
 #[test]
 fn a_device_that_never_hosts_takes_no_full_group_state() {
-    let mut memory = Memory::new(&test_config(), 0);
-    let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, test_config());
+    let config = config_with(Limits { max_hosted_members: NEVER_HOSTS, ..test_limits() }, KeyLocation::InLibrary);
+    let mut memory = Memory::new(&config, 0);
+    let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, config);
     let group = hosted_group(&public);
     let record = group.full_group_state_record();
     assert_eq!(load(&mut core, RecordKind::FullGroupState, &record, LOAD_PART), Err(Status::InvalidRecord));

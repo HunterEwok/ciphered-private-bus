@@ -786,9 +786,9 @@ pub fn take_group(
         return Err(refused_set(Rule::InclusionProof, here!()));
     }
 
-    // The host's line, unless the device is the host (format 6.2).
+    // The host's line (format 6.2). A host keeps the full group state it hosts (C.1): records of
+    // a group member that name the device as host are not a set the core takes.
     match (own_index == state.host, records.host_line) {
-        (true, None) => {}
         (false, Some(host_line)) => {
             let host_record = decode_host_line(host_line, config).map_err(refusal)?;
             if host_record.suite != suite {
@@ -806,7 +806,7 @@ pub fn take_group(
                 return Err(refused_set(Rule::InclusionProof, here!()));
             }
         }
-        (true, Some(_)) | (false, None) => return Err(refused_set(Rule::Host, here!())),
+        (true, _) | (false, None) => return Err(refused_set(Rule::Host, here!())),
     }
 
     // The last group state certificate accepted, if it certifies this group state (format 6.7).

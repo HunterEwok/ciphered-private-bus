@@ -73,6 +73,23 @@ pub(super) fn join_as_host(core: &mut Core<'_>, group: &TestGroup) {
     confirm_records(core);
 }
 
+/// Gives `core` the records of the host of `group` that holds its full group state and starts its
+/// session at [`START`]; the record of its first certificate is not written, so that it issues
+/// none and the tests give the certificates they need.
+pub(super) fn join_as_uncertified_host(core: &mut Core<'_>, group: &TestGroup) {
+    for (kind, bytes) in group.host_records() {
+        load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    while let Some(polled) = poll_record(core) {
+        let result = match polled.kind {
+            RecordKind::GroupStateCertificate => crate::status::Status::StorageFailed,
+            _ => crate::status::Status::Ok,
+        };
+        core.confirm_store(polled.store_id, result.value(), 0).unwrap();
+    }
+}
+
 /// Polls and confirms every record waiting.
 pub(super) fn confirm_records(core: &mut Core<'_>) {
     while let Some(polled) = poll_record(core) {

@@ -122,7 +122,7 @@ fn the_host_announces_its_session_alone() {
     let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
     let (mut core, public) = keyed_core(&mut memory, config);
     let group = group_with(&public, HOST_INDEX);
-    join(&mut core, &group, HOST_INDEX);
+    join_as_host(&mut core, &group);
     let sent = poll_message(&mut core).unwrap();
     let AnyMessage::SessionAnnouncement(announcement) = AnyMessage::decode(&sent.bytes, group.suite).unwrap() else {
         panic!("the host sends its announcement alone");

@@ -423,15 +423,6 @@ fn host_functions_refuse_what_is_not_theirs() {
 }
 
 #[test]
-fn a_host_without_the_whole_group_state_issues_no_certificate() {
-    let mut memories = memories(&test_config(), DEVICES);
-    let (mut nodes, _) = started_group(&mut memories, test_config());
-    assert_eq!(nodes[HOST].core.state().role, Role::Host);
-    assert_eq!(nodes[HOST].core.certify_group_state(LATER), Err(Status::Capacity));
-    assert!(poll_record(&mut nodes[HOST].core).is_none());
-}
-
-#[test]
 fn the_largest_host_number_certifies_nothing_more() {
     let mut memory = Memory::new(&host_config(), 0);
     let (mut core, public) = keyed_core(&mut memory, host_config());

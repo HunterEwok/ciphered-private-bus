@@ -186,13 +186,11 @@ fn a_certificate_of_a_later_group_state_is_asked_for_with_a_state_request() {
     assert_eq!(certify(&mut nodes, &group, &later, FIRST), Err(Status::Discarded));
     assert_eq!(refused(&nodes, FIRST), Rule::GroupStateNumber);
     assert!(!nodes[FIRST].core.state().ready);
-    // The member asks the host for the group state it holds; this version of the library does
-    // not answer it yet.
+    // The member asks the host for the group state it holds, and the host takes the request.
     let passed = collect(&mut nodes);
     assert_eq!(passed.len(), 1);
     assert!(reaches(&nodes, &passed[0], HOST));
-    assert_eq!(give_to(&mut nodes, HOST, FIRST, &passed[0].bytes), Err(Status::Discarded));
-    assert_eq!(refused(&nodes, HOST), Rule::None);
+    assert_eq!(give_to(&mut nodes, HOST, FIRST, &passed[0].bytes), Ok(()));
     assert!(!nodes[FIRST].core.state_request_owed);
 }
 

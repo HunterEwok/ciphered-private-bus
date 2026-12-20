@@ -21,7 +21,7 @@ use super::names::Rule;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
-use super::unit_session_support::{START, join, join_as_host, poll_message};
+use super::unit_session_support::{START, join, join_as_host, join_as_uncertified_host, poll_message};
 use super::unit_support::{Memory, entropy, first_suite, host_config, store_next};
 use crate::codec::{Announcement, AnyMessage, Element, RefHashInput, RefHashValue, SessionAnnouncement, label};
 use crate::crypto::schedule::ref_hash;
@@ -99,10 +99,16 @@ pub(super) fn group_of(nodes: &[Node<'_>], host: u16) -> TestGroup {
     TestGroup::new(first_suite(), &members, host)
 }
 
-/// Gives each node its records of `group` and starts its session.
+/// Gives each node its records of `group` and starts its session: the host's are those of the
+/// full group state, and it issues no certificate.
 pub(super) fn join_all(nodes: &mut [Node<'_>], group: &TestGroup) {
     for (index, node) in nodes.iter_mut().enumerate() {
-        join(&mut node.core, group, u16::try_from(index).unwrap());
+        let line = u16::try_from(index).unwrap();
+        if line == group.host {
+            join_as_uncertified_host(&mut node.core, group);
+        } else {
+            join(&mut node.core, group, line);
+        }
     }
 }
 

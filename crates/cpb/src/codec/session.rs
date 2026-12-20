@@ -410,8 +410,8 @@ impl HostLine<'_> {
     fn check_values(&self) -> Result<(), DecodeError> {
         let line_count = self.group_state.line_count;
         check_own_line_and_absence(self.own_line.is_empty(), &self.own_absence, line_count)?;
+        // The host's line has no permission, so it is a line set of any group state.
         self.host_line.line.check_host_line()?;
-        self.host_line.check_permissions(Some(line_count))?;
         for own in &self.own_line {
             own?.check_permissions(Some(line_count))?;
         }
@@ -440,9 +440,6 @@ impl HostLine<'_> {
         self.host_line
             .line
             .check_host_line()
-            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
-        self.host_line
-            .check_permissions(Some(self.group_state.line_count))
             .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::HostLine, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.owner_key_updates.write(

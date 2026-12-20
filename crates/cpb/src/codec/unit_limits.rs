@@ -891,6 +891,14 @@ fn host_line_has_no_permission() {
     update.host_line.line = with_permission;
     let encoded = PacketContent::GroupStateUpdate(update).encode(suite, &mut VecSink::default());
     assert_eq!(refused_place(encoded), host_rule);
+    let bootstrap = BootstrapPacketContent {
+        group_state: samples.group_state(line_count(TWO_LINES)),
+        host_line: with_permission,
+        host_line_proof: samples.proof(0, 0),
+    };
+    let encoded = PacketContent::Bootstrap(bootstrap).encode(suite, &mut VecSink::default());
+    assert_eq!(refused_place(encoded), host_rule);
+    // Reading refuses the same: the vectors `host-line-has-permissions` of every suite.
 }
 
 #[test]
@@ -1003,21 +1011,35 @@ fn permissions_beside_a_group_state_are_a_line_set_of_it() {
     host_line.own_absence = samples.no_absence();
     let bytes = message_bytes(suite, &AnyMessage::HostLine(host_line));
     assert!(AnyMessage::decode(&bytes, suite).is_ok());
-    // AnnouncementWithState, the update packet and the bootstrap packet check the same.
+    // AnnouncementWithState and the update packet check the same, on reading and on writing. The
+    // bytes are those of a line that may send to line 0, with the bit of line 3 in its place.
+    let to_host = ProvenLine { line: GroupStateLine { permissions: line_set(&[0], LINES), ..own.line }, ..own };
+    let (allowed, outside) = (set_bytes(to_host.line.permissions), set_bytes(past_the_state));
     let mut with_state = samples.announcement_with_state(0);
     with_state.group_state.line_count = LINES;
     with_state.line = own;
     assert!(with_state.write(suite, &mut VecSink::default()).is_err());
+    with_state.line = to_host;
+    let bytes = message_bytes(suite, &AnyMessage::AnnouncementWithState(with_state));
+    assert!(AnyMessage::decode(&bytes, suite).is_ok());
+    assert_eq!(refused(&patch(&bytes, &allowed, &outside), suite).check, Check::Malformed);
     let mut update = samples.group_state_update();
     update.group_state.line_count = LINES;
-    update.own_line = list_of(suite, &[NamedLine { line: own, name: Samples::salted_name(1) }], MAX_OWN_LINE_ELEMENTS);
+    let named = |line| list_of(suite, &[NamedLine { line, name: Samples::salted_name(1) }], MAX_OWN_LINE_ELEMENTS);
+    update.own_line = named(own);
     assert!(PacketContent::GroupStateUpdate(update).encode(suite, &mut VecSink::default()).is_err());
-    let bootstrap = BootstrapPacketContent {
-        group_state: samples.group_state(LINES),
-        host_line: GroupStateLine { permissions: past_the_state, ..samples.line() },
-        host_line_proof: samples.proof(0, 0),
-    };
-    assert!(PacketContent::Bootstrap(bootstrap).encode(suite, &mut VecSink::default()).is_err());
+    update.own_line = named(to_host);
+    let bytes = content_bytes(suite, &PacketContent::GroupStateUpdate(update));
+    assert!(PacketContent::decode(&bytes, suite).is_ok());
+    let error = PacketContent::decode(&patch(&bytes, &allowed, &outside), suite).unwrap_err();
+    assert_eq!(error.check, Check::Malformed);
+}
+
+/// The bytes of a line set.
+fn set_bytes(set: LineSet<'_>) -> Vec<u8> {
+    let mut sink = VecSink::default();
+    set.write(&mut sink).unwrap();
+    sink.0
 }
 
 #[test]
@@ -1051,6 +1073,12 @@ fn a_line_may_not_send_to_itself() {
         named_line: NamedLine { line: to_itself, name: Samples::salted_name(1) },
     };
     assert_eq!(PacketContent::Line(line).encode(suite, &mut VecSink::default()).unwrap_err().place, rule);
+    let to_another_packet = LinePacketContent { named_line: NamedLine { line: to_another, ..line.named_line }, ..line };
+    let bytes = content_bytes(suite, &PacketContent::Line(to_another_packet));
+    assert!(PacketContent::decode(&bytes, suite).is_ok());
+    let to_itself_bytes =
+        patch(&bytes, &set_bytes(to_another.line.permissions), &set_bytes(to_itself.line.permissions));
+    assert_content_refused(&to_itself_bytes, suite, Check::Malformed, rule.field);
 }
 
 #[test]
@@ -1372,4 +1400,27 @@ fn a_list_whose_elements_write_otherwise_the_second_time_is_refused() {
     )
     .unwrap_err();
     assert_eq!((error.problem, error.place), (EncodeProblem::FieldLength, place));
+}
+
+#[test]
+fn a_short_code_message_of_a_suite_without_it_is_read_in_the_order_of_the_header() {
+    fn checks<T: Element<'static> + core::fmt::Debug>(kind: MessageKind, suite: CipherSuite) -> [Check; 3] {
+        const NO_LENGTH: [u8; 4] = [0; 4];
+        let header = |major: u8| -> &'static [u8] {
+            let mut bytes = vec![major, 0, kind.value()];
+            bytes.extend_from_slice(&NO_LENGTH);
+            keep(bytes)
+        };
+        let check = |bytes: &'static [u8]| T::read(&mut Reader::new(bytes), suite).unwrap_err().check;
+        [check(header(OWN_MAJOR_VERSION + 1)), check(&[]), check(header(OWN_MAJOR_VERSION))]
+    }
+    let expected = [Check::MajorVersion, Check::Length, Check::UnknownKind];
+    assert_eq!(checks::<ShortCodeAnnouncement<'static>>(MessageKind::ShortCodeAnnouncement, SM), expected);
+    assert_eq!(checks::<ShortCodeHostAnnouncement<'static>>(MessageKind::ShortCodeHostAnnouncement, SM), expected);
+    assert_eq!(checks::<ShortCodeDeviceAnnouncement<'static>>(MessageKind::ShortCodeDeviceAnnouncement, SM), expected);
+    assert_eq!(checks::<ShortCodeConfirmation<'static>>(MessageKind::ShortCodeConfirmation, SM), expected);
+    assert_eq!(
+        checks::<ShortCodeDeviceConfirmation<'static>>(MessageKind::ShortCodeDeviceConfirmation, CHACHA),
+        expected
+    );
 }

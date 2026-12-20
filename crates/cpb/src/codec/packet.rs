@@ -466,8 +466,8 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
     fn check_shape_with(&self, own: Option<&NamedLine<'_>>) -> Result<(), DecodeError> {
         let line_count = self.group_state.line_count;
         check_own_line_and_absence(own.is_none(), &self.own_absence, line_count)?;
+        // The host's line has no permission, so it is a line set of any group state.
         self.host_line.line.check_host_line()?;
-        self.host_line.check_permissions(Some(line_count))?;
         if let Some(own) = own {
             own.line.check_permissions(Some(line_count))?;
             // The two lines of the packet, the host's and the receiver's, do not have one key
@@ -531,7 +531,6 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         let out_of_range = |error: DecodeError| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place);
         let line_count = self.group_state.line_count;
         self.host_line.line.check_host_line().map_err(out_of_range)?;
-        self.host_line.check_permissions(Some(line_count)).map_err(out_of_range)?;
         self.group_state_certificate.check_against(line_count).map_err(out_of_range)?;
         put_u8(sink, PacketKind::GroupStateUpdate.value(), CONTENT_KIND)?;
         put_state_number(sink, self.group_state_number, UPDATE_NUMBER)?;
@@ -569,11 +568,10 @@ pub struct BootstrapPacketContent<'a> {
 }
 
 impl BootstrapPacketContent<'_> {
-    /// The host's line has no permission (format 6.2) and its permissions are a line set of
-    /// `group_state` without its own index (format 5, 6.2).
+    /// The host's line has no permission (format 6.2), so it is a line set of `group_state`
+    /// without the host's own index (format 5).
     fn check_values(&self) -> Result<(), DecodeError> {
-        self.host_line.check_host_line()?;
-        self.host_line.check_permissions(self.host_line_proof.line_index, Some(self.group_state.line_count))
+        self.host_line.check_host_line()
     }
 }
 

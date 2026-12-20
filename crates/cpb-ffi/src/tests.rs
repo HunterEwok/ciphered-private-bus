@@ -97,13 +97,22 @@ fn statuses_and_classes_are_those_of_the_description() {
         let value: u32 = field("value").parse().unwrap();
         let status = Status::from_value(value).unwrap();
         assert_eq!(status_name(status), field("name"));
+        assert_eq!(status.name(), field("name"));
         assert_eq!(enumerated(&field("name")), value);
         let class = enumerated(&field("class"));
         assert_eq!(cpb_status_class(value), class, "{}", field("name"));
         described += 1;
     }
     assert_eq!(described, Status::ALL.len());
-    assert_eq!(enumerated("CPB_ERROR_CLASS_UNRECOVERABLE"), ErrorClass::Unrecoverable.value());
+    for (class, name) in [
+        (ErrorClass::None, "CPB_ERROR_CLASS_NONE"),
+        (ErrorClass::Expected, "CPB_ERROR_CLASS_EXPECTED"),
+        (ErrorClass::RetryLater, "CPB_ERROR_CLASS_RETRY_LATER"),
+        (ErrorClass::NeedsPerson, "CPB_ERROR_CLASS_NEEDS_PERSON"),
+        (ErrorClass::Unrecoverable, "CPB_ERROR_CLASS_UNRECOVERABLE"),
+    ] {
+        assert_eq!(enumerated(name), class.value(), "{name}");
+    }
 }
 
 #[test]

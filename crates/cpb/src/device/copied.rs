@@ -169,8 +169,13 @@ enum CopiedState {
         /// The length of the record.
         length: usize,
     },
-    /// Both records were given back: the record of the evidence is to be deleted.
-    StaleEvidence,
+    /// Both records were given back, or the evidence was passed to the host: the record of the
+    /// evidence, of `length` bytes, is to be deleted, unless the core is the host of a line of
+    /// that device.
+    StaleEvidence {
+        /// The length of the record of the evidence.
+        length: usize,
+    },
     /// The record of the evidence is being deleted.
     Deleting,
     /// Only the key reference is kept.
@@ -233,19 +238,30 @@ impl Core<'_> {
             .copied_table
             .get(self.own_copied_slot())
             .is_some_and(|slot| !matches!(slot.state, CopiedState::Free | CopiedState::AwaitingOwn { .. }));
+        // The host takes evidence about a key whose reference alone it keeps, from the time it was
+        // a group member, into the slot of that reference (format 7.3).
+        let referenced = if hosting { self.referenced_slot(device) } else { None };
         let held_before = match about {
-            About::Held => self.is_copied(device),
             About::Own => own_slot_taken,
+            About::Held if referenced.is_some() => self.copied_table.iter().enumerate().any(|(slot, entry)| {
+                entry.device == device && entry.state != CopiedState::Free && Some(slot) != referenced
+            }),
+            About::Held => self.is_copied(device),
         };
         if held_before {
             return Err(discard(Rule::CopiedKey, here!()));
         }
         self.check_evidence(evidence, device).map_err(|rule| discard(rule, here!()))?;
         match about {
-            About::Own => self.keep_evidence(device, evidence, CopiedState::StoringOwn { length: 0 }),
-            About::Held if from_host => self.keep_evidence(device, evidence, CopiedState::StoringReference),
-            About::Held => self.keep_evidence(device, evidence, CopiedState::StoringEvidence { length: 0 }),
+            About::Own => self.keep_evidence(device, evidence, CopiedState::StoringOwn { length: 0 }, None),
+            About::Held if from_host => self.keep_evidence(device, evidence, CopiedState::StoringReference, None),
+            About::Held => self.keep_evidence(device, evidence, CopiedState::StoringEvidence { length: 0 }, referenced),
         }
+    }
+
+    /// The slot that keeps of `device` its key reference and nothing else.
+    fn referenced_slot(&self, device: KeyReference) -> Option<usize> {
+        self.copied_table.iter().position(|slot| slot.device == device && slot.state == CopiedState::Reference)
     }
 
     /// Takes the evidence of an evidence packet from the host (format 9.14): as format 7.3 says,
@@ -512,6 +528,7 @@ impl Core<'_> {
                 | CopiedState::ToHost { .. }
                 | CopiedState::Passing { .. }
                 | CopiedState::HostKept { .. }
+                | CopiedState::StaleEvidence { .. }
         )
         .then_some(entry.device)
     }
@@ -527,15 +544,16 @@ impl Core<'_> {
         device: KeyReference,
         evidence: &CopiedKeyEvidence<'_>,
         state: CopiedState,
+        slot: Option<usize>,
     ) -> Result<(), Refusal> {
         let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
         let capacity = || Refusal::Discard(Discard::new(Rule::Capacity, SECTION_EVIDENCE, here!()).of(device));
         // Evidence about the own key has its own slot, also while that slot waits for the own
         // announcement that would complete evidence made of one received (format 7.3).
-        let slot = if matches!(state, CopiedState::StoringOwn { .. }) {
-            self.own_copied_slot()
-        } else {
-            self.free_copied_slot().ok_or_else(capacity)?
+        let slot = match slot {
+            Some(slot) => slot,
+            None if matches!(state, CopiedState::StoringOwn { .. }) => self.own_copied_slot(),
+            None => self.free_copied_slot().ok_or_else(capacity)?,
         };
         // Evidence with a tail longer than the place of a slot holds is not taken.
         let Ok(length) = write_evidence_record(evidence, suite, self.evidence_place_ref(slot)?) else {
@@ -630,7 +648,7 @@ impl Core<'_> {
                 false,
             ) => CopiedState::Free,
             // The key reference is kept; the record of the evidence goes.
-            (CopiedState::Passing { .. }, true) => CopiedState::StaleEvidence,
+            (CopiedState::Passing { length }, true) => CopiedState::StaleEvidence { length },
             // The evidence is sent again, and its key reference written again after it.
             (CopiedState::Passing { length }, false) => CopiedState::ToHost { length },
             // A record of the evidence that stays is deleted again after the next restart.
@@ -677,7 +695,14 @@ impl Core<'_> {
                 CopiedState::ToHost { length } if self.hosted.is_some() => {
                     self.host_keeps(slot, entry.device, length)?;
                 }
-                CopiedState::StaleEvidence
+                // The host keeps evidence about a line of its group state that it passed to an
+                // earlier host as a group member.
+                CopiedState::StaleEvidence { length }
+                    if self.hosted.is_some() && self.hosted_line_of(entry.device.as_bytes()).is_some() =>
+                {
+                    self.host_keeps(slot, entry.device, length)?;
+                }
+                CopiedState::StaleEvidence { .. }
                     if self.queue_record(StoreContent::DeleteCopiedEvidence { slot }).is_ok() =>
                 {
                     if let Some(entry) = self.copied_table.get_mut(slot) {
@@ -700,7 +725,7 @@ impl Core<'_> {
             self.revoke_copied_line(line)?;
             CopiedState::HostKept { length }
         } else {
-            CopiedState::StaleEvidence
+            CopiedState::StaleEvidence { length }
         };
         if let Some(entry) = self.copied_table.get_mut(slot) {
             entry.state = state;
@@ -931,11 +956,11 @@ impl Core<'_> {
         let entry = self.copied_table.get_mut(slot).ok_or(RecordRefusal::invalid("index"))?;
         let merged = match (entry.state, state) {
             (CopiedState::Free, state) => state,
-            (CopiedState::ToHost { .. }, CopiedState::Reference)
-            | (CopiedState::Reference, CopiedState::ToHost { .. })
+            (CopiedState::ToHost { length }, CopiedState::Reference)
+            | (CopiedState::Reference, CopiedState::ToHost { length })
                 if entry.device == device =>
             {
-                CopiedState::StaleEvidence
+                CopiedState::StaleEvidence { length }
             }
             _ => return Err(RecordRefusal::invalid("index")),
         };

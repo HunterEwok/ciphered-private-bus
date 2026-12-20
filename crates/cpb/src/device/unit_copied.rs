@@ -705,6 +705,90 @@ fn the_host_takes_evidence_only_about_a_line_of_its_group_state() {
     assert_evidence_record(&poll_record(&mut nodes[HOST].core).unwrap(), FIRST_SLOT, &evidence);
 }
 
+#[test]
+fn a_host_that_keeps_only_the_key_reference_of_a_line_takes_evidence_about_it_and_revokes_the_line() {
+    let mut memories = memories(&copied_host_config(), DEVICES);
+    let (nodes, group, first_round) = settled_hosted_group(&mut memories);
+    let earlier = from_node(&first_round, FIRST);
+    let later = second_session(&nodes[FIRST], &group, &earlier);
+    // The record of the key reference the host kept as a group member, before it became the host.
+    let mut reference = Vec::new();
+    for value in [u16::try_from(RecordKind::CopiedKeyReference.value()).unwrap(), REFERENCE_FORM, first_suite().value()]
+    {
+        reference.extend_from_slice(&value.to_be_bytes());
+    }
+    reference.extend_from_slice(nodes[FIRST].device().as_bytes());
+    let mut memory = Memory::new(&copied_host_config(), PIPE_FILL_BYTE);
+    let mut host = device_core(&mut memory, copied_host_config(), HOST);
+    for (kind, bytes) in group.host_records() {
+        load(&mut host.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    load_at(&mut host.core, RecordKind::CopiedKeyReference, FIRST_SLOT, &reference, SESSION_LOAD_PART).unwrap();
+    host.core.start_session(START).unwrap();
+    while let Some(polled) = poll_record(&mut host.core) {
+        written(&mut host, &polled);
+    }
+    let address = nodes[SECOND].address;
+    let evidence = evidence_of(&group, &nodes[FIRST].public, &earlier, &later);
+    give(&mut host.core, &address, &evidence).unwrap();
+    // The evidence takes the slot of the reference, and the line is revoked.
+    let record = poll_record(&mut host.core).unwrap();
+    assert_evidence_record(&record, FIRST_SLOT, &evidence);
+    written(&mut host, &record);
+    let first = nodes[FIRST].device();
+    assert!(events_of(&mut host).contains(&Event::CopiedKeyEvidence { device: first }));
+    let certificate = poll_record(&mut host.core).unwrap();
+    assert_eq!(certificate.kind, RecordKind::GroupStateCertificate);
+    assert_eq!(revoked_in(&certificate.bytes), [FIRST_LINE]);
+    // Kept once: the same evidence again is discarded.
+    assert_eq!(give(&mut host.core, &address, &evidence), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::CopiedKey);
+
+    // The record of the evidence it passed is given back beside the key reference: the host keeps
+    // it rather than deleting it, and every certificate revokes the line.
+    let mut evidence_record = Vec::new();
+    for value in [u16::try_from(RecordKind::CopiedKeyEvidence.value()).unwrap(), EVIDENCE_FORM, first_suite().value()] {
+        evidence_record.extend_from_slice(&value.to_be_bytes());
+    }
+    evidence_record.extend_from_slice(&evidence);
+    let mut memory = Memory::new(&copied_host_config(), PIPE_FILL_BYTE);
+    let mut host = device_core(&mut memory, copied_host_config(), HOST);
+    for (kind, bytes) in group.host_records() {
+        load(&mut host.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    load_at(&mut host.core, RecordKind::CopiedKeyEvidence, FIRST_SLOT, &evidence_record, SESSION_LOAD_PART).unwrap();
+    load_at(&mut host.core, RecordKind::CopiedKeyReference, FIRST_SLOT, &reference, SESSION_LOAD_PART).unwrap();
+    host.core.start_session(START).unwrap();
+    let mut revoked = Vec::new();
+    while let Some(polled) = poll_record(&mut host.core) {
+        assert_ne!(polled.operation, StoreOperation::Delete);
+        written(&mut host, &polled);
+        if polled.kind == RecordKind::GroupStateCertificate {
+            revoked.push(revoked_in(&polled.bytes));
+        }
+    }
+    assert!(!revoked.is_empty());
+    assert!(revoked.iter().all(|lines| lines == &[FIRST_LINE]), "{revoked:?}");
+    assert_eq!(give(&mut host.core, &address, &evidence), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::CopiedKey);
+
+    // The evidence kept in another slot than the key reference: the reference slot takes no more.
+    let mut memory = Memory::new(&copied_host_config(), PIPE_FILL_BYTE);
+    let mut host = device_core(&mut memory, copied_host_config(), HOST);
+    for (kind, bytes) in group.host_records() {
+        load(&mut host.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    load_at(&mut host.core, RecordKind::CopiedKeyReference, FIRST_SLOT, &reference, SESSION_LOAD_PART).unwrap();
+    load_at(&mut host.core, RecordKind::CopiedKeyEvidence, SECOND_SLOT, &evidence_record, SESSION_LOAD_PART).unwrap();
+    host.core.start_session(START).unwrap();
+    while let Some(polled) = poll_record(&mut host.core) {
+        written(&mut host, &polled);
+    }
+    assert_eq!(give(&mut host.core, &address, &evidence), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::CopiedKey);
+    assert!(poll_record(&mut host.core).is_none());
+}
+
 /// Devices of the test of evidence packets: the copied member, a member that exchanges no
 /// packets with it, one that does, and the host.
 const EVIDENCE_DEVICES: usize = 4;

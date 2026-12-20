@@ -8,6 +8,27 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Reference implementation of the core in development: `crates/cpb` reads and writes every
+  message and packet of the format, counts toward its limits, and provides the six cipher suites
+  (0x0001 to 0x0004 by default, 0x0005 and 0x0006 by Cargo feature) with the key derivation of the
+  format, checked against the vectors of the format and of the sources of each algorithm, and
+  runs the life of a core: its memory, the records it stores and reads back with their forms,
+  the boot count and random seed, the device key, the start of a session, events, log records
+  and the wipe; and, for a group member, the group it keeps in its records, the announcement
+  of its session and the sessions of other devices, the pipes between devices with their packet
+  keys, group state certificate and line packets, and transfers of data packets with flow
+  control and receive limits; for a host, the whole group state, group state certificates with
+  suspensions and key revocations, the host lines, update packets and requests for the group
+  state it answers, and the removal notice to a device its group state no longer names; and,
+  for every device, a later group state taken from an update packet or a host line, which ends
+  the transfers open under the earlier one, and the evidence of a copied device key, kept in
+  its records, passed on to the host and its members, and refusing that device for good, the
+  device itself stopping on evidence of its own key. `crates/cpb-ffi` exports the functions of `include/cpb.h` for
+  these; a function not yet written returns `CPB_STATUS_NOT_BUILT`. CI
+  builds both crates for a microcontroller without an operating system, links the library into
+  a C program that walks the life of a core, and runs Miri on the C boundary. The crate README
+  states the known timing limitation of the table-based Kuznyechik, SM4 and
+  GOST R 34.11-2012.
 - Skeletons of two second, independent models in `models/`, in development and proving nothing
   yet: `models/bus-ivy/`, the rules of the bus in Ivy, and `models/keys-proverif/`, the keys and
   messages of the bus in ProVerif, each to be written from the specification. The table of models gains a status

@@ -20,8 +20,8 @@ use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
 /// The released set of vectors this module reads.
-const RELEASE: &str = "vectors-969e18c";
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-969e18c/format");
+const RELEASE: &str = "vectors-d6ce969";
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-d6ce969/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -430,6 +430,9 @@ struct Vector<'v> {
     bytes: &'static [u8],
     accept: bool,
     value: Option<&'v Value>,
+    /// Whether the bytes end in repeated bytes: the vector then gives no value, and the reading
+    /// is checked by the bytes written back.
+    repeated: bool,
     check: Option<&'v str>,
 }
 
@@ -442,6 +445,7 @@ impl<'v> Vector<'v> {
             read_as: text("read_as"),
             structure: vector["type"].as_str(),
             bytes: bytes_with_repeats(vector),
+            repeated: vector.get("then_repeated").is_some(),
             accept: match text("outcome") {
                 "accept" => true,
                 "discard" => false,
@@ -685,9 +689,11 @@ fn run_vector(vector: &Vector<'_>, suite: CipherSuite, outcome: &mut Outcome) ->
     if let Some(reading) = read(vector, suite) {
         return match (vector.accept, reading) {
             (true, Ok((value, written))) => {
-                let expected = vector.value.ok_or("an accepted vector without a value")?;
-                if &value != expected {
-                    return Err(format!("read {value}\nexpected {expected}"));
+                match vector.value {
+                    Some(expected) if &value != expected => return Err(format!("read {value}\nexpected {expected}")),
+                    Some(_) => {}
+                    None if vector.repeated => {}
+                    None => return Err("an accepted vector without a value".to_string()),
                 }
                 if written != vector.bytes {
                     return Err(format!("written back as {}", hex(&written)));

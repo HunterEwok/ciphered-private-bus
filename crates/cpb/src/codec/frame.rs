@@ -149,6 +149,28 @@ fn check_suite_before_length(start: &[u8], kind: MessageKind, suite: CipherSuite
     read_suite(&mut field, suite).map(|_| ())
 }
 
+/// Whether `suite` defines messages of `kind`: a suite without the short bootstrapping code, or
+/// without one of its messages, defines none of them, and for its receiver they are of a kind it
+/// does not know, checked before anything else in the message (format 4.2, 3.5).
+fn kind_defined(kind: MessageKind, suite: CipherSuite) -> bool {
+    let lengths = suite.lengths();
+    match kind {
+        MessageKind::ShortCodeAnnouncement => lengths.short_code_salt.is_some(),
+        MessageKind::ShortCodeHostAnnouncement => lengths.short_code_element.is_some(),
+        MessageKind::ShortCodeDeviceAnnouncement => {
+            lengths.short_code_element.is_some() && lengths.short_code_device_announcement_confirmation.is_some()
+        }
+        MessageKind::ShortCodeConfirmation => lengths.short_code_host_confirmation.is_some(),
+        MessageKind::ShortCodeDeviceConfirmation => lengths.short_code_device_confirmation.is_some(),
+        _ => true,
+    }
+}
+
+/// `CPB_CHECK_UNKNOWN_KIND` for a message of a kind that `suite` does not define.
+fn check_kind_defined(kind: MessageKind, suite: CipherSuite) -> Result<(), DecodeError> {
+    if kind_defined(kind, suite) { Ok(()) } else { Err(DecodeError::new(Check::UnknownKind, KIND_PLACE)) }
+}
+
 /// Reads a whole message of kind `expected` from `reader`, by its own header and length.
 ///
 /// A message whose length runs past the bytes of the reader breaks the length rule (format 3.5);
@@ -165,6 +187,7 @@ pub(crate) fn read_frame<'a>(
     if header.kind != expected {
         return Err(DecodeError::malformed(place));
     }
+    check_kind_defined(header.kind, suite)?;
     check_suite_before_length(start, header.kind, suite)?;
     let length = header.length.ok_or(DecodeError::malformed(place))?;
     let content_length = usize::try_from(length).map_err(|_| DecodeError::new(Check::Length, LENGTH_PLACE))?;
@@ -411,7 +434,9 @@ impl<'a> AnyMessage<'a> {
     /// The message breaks a rule of format 3.5; the error names the rule and the field.
     pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
         let header = read_message_header(bytes)?;
-        // The cipher suite comes before the length in the order of format 3.5.
+        // A kind the suite does not define, then the cipher suite, come before the length in the
+        // order of format 3.5.
+        check_kind_defined(header.kind, suite)?;
         check_suite_before_length(bytes, header.kind, suite)?;
         // The length is checked against the bytes delivered before any field is read, so that a
         // wrong length is named as such and not as the field it cuts (format 3.5, 12).

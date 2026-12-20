@@ -598,8 +598,11 @@ fn a_sequence_number_above_the_largest_of_mgm_is_read() {
     }
 }
 
+/// Bytes of plaintext in the shortest packet: its kind (format 9.1, 9.4).
+const SHORTEST_PLAINTEXT: usize = 1;
+
 #[test]
-fn sealed_bytes_hold_at_least_the_tag() {
+fn sealed_bytes_hold_more_than_the_tag() {
     for suite in REGISTERED_SUITES {
         let tag = suite.lengths().aead_tag;
         let mut bytes = PacketHeader {
@@ -609,12 +612,16 @@ fn sealed_bytes_hold_at_least_the_tag() {
         }
         .to_bytes()
         .to_vec();
-        bytes.extend_from_slice(Samples::bytes(tag));
+        bytes.extend_from_slice(Samples::bytes(tag + SHORTEST_PLAINTEXT));
         let packet = Packet::decode(&bytes, suite).unwrap();
         assert_eq!(packet.header.sequence_number, SEQUENCE_NUMBER);
-        assert_eq!(packet.sealed.len(), tag);
+        assert_eq!(packet.sealed.len(), tag + SHORTEST_PLAINTEXT);
+        // The tag alone, or less: no plaintext, malformed before the key is looked for.
         bytes.pop();
-        assert_eq!(Packet::decode(&bytes, suite).unwrap_err().check, Check::Length);
+        assert_eq!(Packet::decode(&bytes, suite).unwrap_err().check, Check::Malformed);
+        bytes.pop();
+        assert_eq!(Packet::decode(&bytes, suite).unwrap_err().check, Check::Malformed);
+        assert_eq!(Packet::decode(&bytes[..PACKET_HEADER_LENGTH], suite).unwrap_err().check, Check::Malformed);
         assert_eq!(Packet::decode(&bytes[..PACKET_HEADER_LENGTH - 1], suite).unwrap_err().check, Check::Length);
     }
 }
@@ -1081,14 +1088,16 @@ fn a_list_of_one_suite_is_not_written_into_another() {
 }
 
 #[test]
-fn a_packet_is_not_written_with_sealed_bytes_shorter_than_the_tag() {
+fn a_packet_is_not_written_with_sealed_bytes_no_longer_than_the_tag() {
     for suite in REGISTERED_SUITES {
         let tag = suite.lengths().aead_tag;
         let header =
             PacketHeader { minor_version: OWN_MINOR_VERSION, key_pointer: [0; KEY_POINTER_LENGTH], sequence_number: 0 };
-        let short = Packet { header, sealed: Samples::bytes(tag - 1) };
-        assert!(short.encode(suite, &mut VecSink::default()).is_err());
-        let shortest = Packet { header, sealed: Samples::bytes(tag) };
+        for short in [tag - 1, tag] {
+            let short = Packet { header, sealed: Samples::bytes(short) };
+            assert!(short.encode(suite, &mut VecSink::default()).is_err());
+        }
+        let shortest = Packet { header, sealed: Samples::bytes(tag + SHORTEST_PLAINTEXT) };
         let mut sink = VecSink::default();
         shortest.encode(suite, &mut sink).unwrap();
         assert_eq!(Packet::decode(&sink.0, suite).unwrap(), shortest);
@@ -1183,4 +1192,51 @@ fn an_update_written_with_the_proof_of_absence_as_values_is_the_one_written_from
     assert!(from_values(empty, &[]).is_err());
     let reversed: Vec<ProvenKey<'_>> = neighbors.iter().rev().copied().collect();
     assert!(from_values(empty, &reversed).is_err());
+}
+
+/// Bytes after the cipher suite in a message of a kind a suite does not define: any serve.
+const UNDEFINED_KIND_BODY: usize = 64;
+/// Bytes of a `cipher_suite` field.
+const SUITE_FIELD_BYTES: usize = size_of::<u16>();
+/// How far the length of a message runs past the bytes delivered.
+const LENGTH_PAST_THE_BYTES: usize = 1;
+
+#[test]
+fn a_kind_the_suite_does_not_define_is_named_before_its_cipher_suite_and_length() {
+    let short_code_kinds = [
+        MessageKind::ShortCodeAnnouncement,
+        MessageKind::ShortCodeHostAnnouncement,
+        MessageKind::ShortCodeDeviceAnnouncement,
+        MessageKind::ShortCodeConfirmation,
+        MessageKind::ShortCodeDeviceConfirmation,
+    ];
+    let mut refused = 0_usize;
+    for suite in REGISTERED_SUITES {
+        let other = REGISTERED_SUITES.iter().find(|other| **other != suite).unwrap();
+        let lengths = suite.lengths();
+        for kind in short_code_kinds {
+            let defined = match kind {
+                MessageKind::ShortCodeAnnouncement => lengths.short_code_salt.is_some(),
+                MessageKind::ShortCodeHostAnnouncement => lengths.short_code_element.is_some(),
+                MessageKind::ShortCodeDeviceAnnouncement => {
+                    lengths.short_code_device_announcement_confirmation.is_some()
+                }
+                MessageKind::ShortCodeConfirmation => lengths.short_code_host_confirmation.is_some(),
+                _ => lengths.short_code_device_confirmation.is_some(),
+            };
+            if defined {
+                continue;
+            }
+            // Another suite in the field where the host announcement names one, and a length
+            // one above the bytes delivered: neither is named, the kind is.
+            let mut bytes = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value()];
+            let length = u32::try_from(SUITE_FIELD_BYTES + UNDEFINED_KIND_BODY + LENGTH_PAST_THE_BYTES).unwrap();
+            bytes.extend_from_slice(&length.to_be_bytes());
+            bytes.extend_from_slice(&other.value().to_be_bytes());
+            bytes.extend_from_slice(Samples::bytes(UNDEFINED_KIND_BODY));
+            assert_eq!(AnyMessage::decode(&bytes, suite).unwrap_err().check, Check::UnknownKind, "{suite:?} {kind:?}");
+            refused = add(refused, 1);
+        }
+    }
+    assert!(refused > 0, "some suite defines no short code message");
 }

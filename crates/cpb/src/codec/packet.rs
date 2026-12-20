@@ -105,8 +105,8 @@ impl<'a> Packet<'a> {
     ///
     /// # Errors
     ///
-    /// Another major version, a kind other than `packet`, a header cut short, sealed bytes
-    /// shorter than the tag of the suite, or, in a suite that sets the most blocks of a packet,
+    /// Another major version, a kind other than `packet`, a header cut short, sealed bytes no
+    /// longer than the tag of the suite, or, in a suite that sets the most blocks of a packet,
     /// a packet longer than that: it is not opened and does not count as a failed packet, which
     /// is a check of form made before the key is looked for (format 9.2, 9.10).
     pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
@@ -119,11 +119,10 @@ impl<'a> Packet<'a> {
         let key_pointer = reader.array::<KEY_POINTER_LENGTH>(PACKET_KEY_POINTER).map_err(as_length)?;
         let sequence_number = reader.u64(PACKET_SEQUENCE).map_err(as_length)?;
         let sealed = reader.take_rest();
-        // A sealed shorter than the tag cannot be opened (format 9.1: the ciphertext followed by
-        // the tag). One that holds only the tag is opened: the empty plaintext it may give names
-        // no packet kind and is discarded then (format 9.4).
-        if sealed.len() < suite.lengths().aead_tag {
-            return Err(DecodeError::new(Check::Length, PACKET_SEALED));
+        // The plaintext of a packet holds at least its kind (format 9.1, 9.4): sealed bytes no
+        // longer than the tag hold none, and are malformed before the key is looked for.
+        if sealed.len() <= suite.lengths().aead_tag {
+            return Err(DecodeError::malformed(PACKET_SEALED));
         }
         if longer_than_any_packet(sealed.len(), suite) {
             return Err(DecodeError::malformed(PACKET_SEALED));
@@ -135,10 +134,10 @@ impl<'a> Packet<'a> {
     ///
     /// # Errors
     ///
-    /// The sealed bytes are shorter than the tag of `suite` or longer than the longest packet
+    /// The sealed bytes are no longer than the tag of `suite` or longer than the longest packet
     /// of `suite`, which no reader takes, or the sink is full.
     pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
-        if self.sealed.len() < suite.lengths().aead_tag {
+        if self.sealed.len() <= suite.lengths().aead_tag {
             return Err(EncodeError::new(EncodeProblem::FieldLength, PACKET_SEALED));
         }
         if longer_than_any_packet(self.sealed.len(), suite) {

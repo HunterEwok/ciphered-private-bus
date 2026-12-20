@@ -172,6 +172,8 @@ pub(super) fn settle(nodes: &mut [Node<'_>]) -> Vec<(usize, Rule)> {
 pub(super) fn discarded_by(core: &Core<'_>) -> Rule {
     let record = core.last_error().unwrap();
     assert_eq!(record.status, Status::Discarded);
+    // The record of a discarded message names the document and section of its rule (`api.md` 9.2).
+    assert!(!record.section.is_empty(), "no section for {:?}", record.rule);
     record.rule
 }
 

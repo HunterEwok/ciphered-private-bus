@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0001 against the vectors of its primary sources: Appendix A of
-//! RFC 9180 for DHKEM(P-256, HKDF-SHA256) and HPKE (`crates/cpb/testdata/vectors-969e18c/sources/`),
+//! RFC 9180 for DHKEM(P-256, HKDF-SHA256) and HPKE (`crates/cpb/testdata/vectors-d6ce969/sources/`),
 //! and, built with the cfg `cpb_published_vectors`, Project Wycheproof for ECDSA, ECDH,
 //! ChaCha20-Poly1305, HKDF-SHA256 and HMAC-SHA256 (`crates/cpb/testdata/sources.txt`).
 //!
@@ -46,7 +46,7 @@ const FIRST_RANDOMNESS_BYTE: u8 = 4;
 const SECOND_RANDOMNESS_BYTE: u8 = 5;
 #[test]
 fn dhkem_and_hpke_of_rfc_9180() {
-    let file = source(include_str!("../../testdata/vectors-969e18c/sources/rfc9180.json"));
+    let file = source(include_str!("../../testdata/vectors-d6ce969/sources/rfc9180.json"));
     let crypto = crypto();
     let cases = file["cases"].as_array().unwrap();
     let mut checked = 0_usize;

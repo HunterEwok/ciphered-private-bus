@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The cryptographic vectors of each built cipher suite
-//! (`crates/cpb/testdata/vectors-969e18c/crypto/`): key derivation, references, binders,
+//! (`crates/cpb/testdata/vectors-d6ce969/crypto/`): key derivation, references, binders,
 //! signatures, key encapsulation, packets and the owner exchange, through the provider and
 //! [`super::schedule`]. The short code is a later part of the core and is not read here.
 
@@ -77,8 +77,18 @@ fn number(value: &Value) -> u64 {
     value.as_u64().unwrap()
 }
 
+/// The prefix that `KDFLabel` puts before a label (format 10.1): the vectors name a label of
+/// `ExpandWithLabel` without it, and a label of `RefHash` whole.
+const LABEL_PREFIX: &[u8] = b"CPB ";
+
+/// The label of the bus whose bytes are `text`, its prefix included.
 fn label_named(text: &str) -> Label {
     *label::ALL.iter().find(|label| label.bytes() == text.as_bytes()).unwrap()
+}
+
+/// The label of the bus that `ExpandWithLabel` takes as `text`, its prefix left out.
+fn expansion_label(text: &str) -> Label {
+    *label::ALL.iter().find(|label| label.bytes().strip_prefix(LABEL_PREFIX) == Some(text.as_bytes())).unwrap()
 }
 
 fn group(vectors: &Value) -> (Vec<u8>, u16, Vec<u8>) {
@@ -91,7 +101,7 @@ fn expansions(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     for case in cases {
         let context = hex(&case["context"]);
         let mut output = vec![0; usize::try_from(number(&case["length"])).unwrap()];
-        let label = label_named(case["label"].as_str().unwrap());
+        let label = expansion_label(case["label"].as_str().unwrap());
         expand_with_label(crypto, &hex(&case["secret"]), label, KdfContext::Bytes(&context), &mut output).unwrap();
         assert_eq!(output, hex(&case["output"]), "{label:?}");
         let mut buffer = [0; ENCODE_BUFFER];
@@ -393,7 +403,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
 fn crypto_vectors_of_suite_0x0001() {
     check_suite(
         CipherSuite::P256ChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-969e18c/crypto/0x0001.json"),
+        include_str!("../../testdata/vectors-d6ce969/crypto/0x0001.json"),
     );
 }
 
@@ -402,7 +412,7 @@ fn crypto_vectors_of_suite_0x0001() {
 fn crypto_vectors_of_suite_0x0002() {
     check_suite(
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-969e18c/crypto/0x0002.json"),
+        include_str!("../../testdata/vectors-d6ce969/crypto/0x0002.json"),
     );
 }
 
@@ -411,7 +421,7 @@ fn crypto_vectors_of_suite_0x0002() {
 fn crypto_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-969e18c/crypto/0x0003.json"),
+        include_str!("../../testdata/vectors-d6ce969/crypto/0x0003.json"),
     );
 }
 
@@ -420,7 +430,7 @@ fn crypto_vectors_of_suite_0x0003() {
 fn crypto_vectors_of_suite_0x0004() {
     check_suite(
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
-        include_str!("../../testdata/vectors-969e18c/crypto/0x0004.json"),
+        include_str!("../../testdata/vectors-d6ce969/crypto/0x0004.json"),
     );
 }
 
@@ -429,14 +439,14 @@ fn crypto_vectors_of_suite_0x0004() {
 fn crypto_vectors_of_suite_0x0005() {
     check_suite(
         CipherSuite::Gost256Gost512KuznyechikMgmStreebog256,
-        include_str!("../../testdata/vectors-969e18c/crypto/0x0005.json"),
+        include_str!("../../testdata/vectors-d6ce969/crypto/0x0005.json"),
     );
 }
 
 #[cfg(feature = "suite-0x0006")]
 #[test]
 fn crypto_vectors_of_suite_0x0006() {
-    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-969e18c/crypto/0x0006.json"));
+    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-d6ce969/crypto/0x0006.json"));
 }
 
 /// A refused input leaves no error unnamed: the third secret of a pair exchange is refused.

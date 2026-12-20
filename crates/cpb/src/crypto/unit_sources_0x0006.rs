@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0006 against the examples of its primary sources, in
-//! `crates/cpb/testdata/vectors-969e18c/sources/`: SM3 (`sm3.json`), `Z_A` and the message digest
+//! `crates/cpb/testdata/vectors-d6ce969/sources/`: SM3 (`sm3.json`), `Z_A` and the message digest
 //! of an SM2 signature (`sm2.json`) and SM4-GCM (`rfc8998.json`); and, built with the cfg
 //! `cpb_published_vectors`, Project Wycheproof for SM4-GCM and HMAC-SM3
 //! (`crates/cpb/testdata/sources.txt`).
@@ -60,7 +60,7 @@ fn number(value: &Value) -> Vec<u8> {
 #[test]
 fn sm3_of_its_examples() {
     let crypto = crypto();
-    for case in cases(include_str!("../../testdata/vectors-969e18c/sources/sm3.json")) {
+    for case in cases(include_str!("../../testdata/vectors-d6ce969/sources/sm3.json")) {
         let mut out = [0; HASH];
         crypto.hash(&[&hex_value(&case["message"])], &mut out).unwrap();
         assert_eq!(out.to_vec(), hex_value(&case["digest"]), "{}", case["section"]);
@@ -72,7 +72,7 @@ fn sm3_of_its_examples() {
 #[test]
 fn sm4_gcm_of_rfc_8998() {
     let crypto = crypto();
-    for case in cases(include_str!("../../testdata/vectors-969e18c/sources/rfc8998.json")) {
+    for case in cases(include_str!("../../testdata/vectors-d6ce969/sources/rfc8998.json")) {
         let (key, nonce, aad) = (hex_value(&case["key"]), hex_value(&case["nonce"]), hex_value(&case["aad"]));
         let plaintext = hex_value(&case["plaintext"]);
         let sealed = [hex_value(&case["ciphertext"]), hex_value(&case["tag"])].concat();
@@ -95,7 +95,7 @@ fn sm4_gcm_of_rfc_8998() {
 /// standard orders them.
 #[test]
 fn identity_hash_of_the_sm2_example() {
-    for case in cases(include_str!("../../testdata/vectors-969e18c/sources/sm2.json")) {
+    for case in cases(include_str!("../../testdata/vectors-d6ce969/sources/sm2.json")) {
         let [a, b, generator_x, generator_y] =
             ["a", "b", "generator_x", "generator_y"].map(|field| number(&case[field]));
         let z = identity_hash(

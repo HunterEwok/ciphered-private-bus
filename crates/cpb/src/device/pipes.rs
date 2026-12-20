@@ -20,11 +20,13 @@ use super::events::Event;
 use super::failure::{Failure, SECTION_RANDOMNESS, SECTION_SIGNATURES, here};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{KeyLocation, LogLevel, Rule};
-use super::peers::{Answer, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, peer_bytes, peer_part};
+use super::peers::{
+    Answer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, peer_bytes, peer_part,
+};
 use super::receive::Discard;
 use super::session::{Announcing, MAX_DRAWN_BYTES, held_group, sign_in_library, write_signature_content};
 use super::{Core, Phase};
-use crate::codec::{AddressedSessionAnnouncement, Exchange, KeyContext, OWN_MINOR_VERSION, label};
+use crate::codec::{AddressedSessionAnnouncement, Exchange, KeyContext, OWN_MINOR_VERSION, REGISTERED_SUITES, label};
 use crate::crypto::schedule::{PacketKeyInput, PacketKeys};
 use crate::limits::{FailedOpenCounter, SealCounter};
 use crate::status::Status;
@@ -33,6 +35,23 @@ use crate::status::Status;
 pub(super) const SECTION_PIPES: &CStr = c"format 7.2";
 /// The section of packet keys.
 const SECTION_KEYS: &CStr = c"format 10.2";
+
+/// The longest encapsulation of the registered suites: the room of a trial encapsulation.
+const LONGEST_ENCAPSULATION: usize = longest_encapsulation();
+
+/// The longest `Nenc` of the registered suites.
+const fn longest_encapsulation() -> usize {
+    let mut longest = 0;
+    let mut rest = REGISTERED_SUITES.as_slice();
+    while let [first, tail @ ..] = rest {
+        let length = first.lengths().encapsulation;
+        if length > longest {
+            longest = length;
+        }
+        rest = tail;
+    }
+    longest
+}
 
 /// The purpose of the signature of an addressed session announcement, in the words of `api.md`
 /// 5.4.
@@ -98,6 +117,22 @@ impl Core<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether Encap of the suite held takes `session_key` (format 4.9): a trial encapsulation to
+    /// it, whose secret is erased at once.
+    pub(super) fn encapsulation_takes(&mut self, session_key: &[u8]) -> Result<bool, Failure> {
+        let (suite, crypto) = self.group_crypto()?;
+        let lengths = suite.lengths();
+        let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
+        let randomness =
+            drawn.get_mut(..crypto.private_lengths().kem_encapsulation_randomness).ok_or_else(|| internal(here!()))?;
+        self.random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+        let mut secret = Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
+        let mut encapsulation = [0; LONGEST_ENCAPSULATION];
+        let shared = secret.get_mut(..lengths.shared_secret).ok_or_else(|| internal(here!()))?;
+        let enc = encapsulation.get_mut(..lengths.encapsulation).ok_or_else(|| internal(here!()))?;
+        Ok(crypto.kem_encap(session_key, randomness, shared, enc).is_ok())
     }
 
     /// Encapsulates a new secret to the session public key of the peer of slot `slot` (format 7.2): the

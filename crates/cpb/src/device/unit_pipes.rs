@@ -21,7 +21,7 @@ use super::pipes::PURPOSE_ADDRESSED_ANNOUNCEMENT;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::key_pair;
 use super::unit_pipes_support::*;
-use super::unit_session_support::{START, confirm_records, external_core};
+use super::unit_session_support::{START, confirm_records, external_core, poll_message};
 use super::unit_support::*;
 use super::{Core, Phase};
 use crate::codec::{
@@ -769,4 +769,46 @@ fn the_announcement_of_the_host_beside_any_line_is_taken_as_the_hosts() {
     // The host's announcement alone, after it, changes nothing.
     give_to(&mut nodes, FIRST, HOST, &alone).unwrap();
     assert_eq!(nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().link, link);
+}
+
+/// A byte that makes a session public key no suite's Encap takes: no point encoding begins with
+/// it, and as a polynomial coefficient of ML-KEM it is out of range.
+const REFUSED_KEY_BYTE: u8 = 0xFF;
+
+#[test]
+fn a_session_key_encap_refuses_is_discarded_and_the_session_held_stays() {
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, config);
+    let first_round = announcements(&mut nodes);
+    for message in &first_round {
+        for to in 0..DEVICES {
+            if reaches(&nodes, message, to) {
+                give_to(&mut nodes, to, message.from, &message.bytes).unwrap();
+            }
+        }
+    }
+    assert!(settle(&mut nodes).is_empty());
+    let second = nodes[SECOND].device();
+    let slot = slot_of(&nodes[FIRST].core, &second);
+    let held_boot = nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().boot_count;
+    let keys = pipe_key(&nodes[FIRST].core, &second, true).unwrap();
+    // A later session of the second member, signed with its key, whose session public key is refused.
+    let earlier = from_node(&first_round, SECOND);
+    let Ok(AnyMessage::AnnouncementWithLine(with_line)) = AnyMessage::decode(&earlier, first_suite()) else {
+        panic!("not an announcement with a line")
+    };
+    let refused_key = vec![REFUSED_KEY_BYTE; first_suite().lengths().session_key];
+    let session = session_in(&earlier);
+    let later = crate::codec::SessionAnnouncement { boot_count: held_boot + 1, session_key: &refused_key, ..session };
+    let signed = signed_again(&nodes[SECOND], &group, &later);
+    let message = AnnouncementWithLine { announcement: Announcement::Session(session_in(&signed)), ..with_line };
+    let mut bytes = super::unit_group_support::Bytes::default();
+    message.write(first_suite(), &mut bytes).unwrap();
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &bytes.0), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Malformed);
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    let peer = nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap();
+    assert_eq!(peer.boot_count, held_boot);
+    assert_eq!(pipe_key(&nodes[FIRST].core, &second, true).unwrap(), keys);
 }

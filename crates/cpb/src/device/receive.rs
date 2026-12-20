@@ -566,6 +566,10 @@ impl Core<'_> {
             }
             None => (self.free_peer_slot().ok_or_else(|| discard(Rule::Capacity, c"api 10", here!()))?, true),
         };
+        // A session public key Encap refuses is no session: the one held stays (format 4.9, 7.5).
+        if new_session && !self.encapsulation_takes(announcement.session_key())? {
+            return Err(discard(Rule::Malformed, c"format 4.9", here!()));
+        }
         // The announcement is kept as it came, to be sent back (format 7.3); one too long for its
         // place is not taken.
         let mut counter = crate::codec::Counter::new();

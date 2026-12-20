@@ -509,6 +509,14 @@ fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
 
     let release = describe(&record);
     assert!(!release.is_empty());
+    let mut follows_build = record;
+    follows_build.diagnostics = cpb::device::names::DiagnosticsMode::FollowBuild.value();
+    let mut text = [c_char::default(); DESCRIPTION_CAPACITY];
+    let mut length = 0;
+    // SAFETY: a record of the test and a buffer of the test.
+    let status =
+        unsafe { cpb_describe_log_record(&raw const follows_build, text.as_mut_ptr(), text.len(), &raw mut length) };
+    assert_eq!(status, Status::InvalidArgument.value(), "a record holds the mode in force: release or debug");
     let mut debug = record;
     debug.diagnostics = cpb::device::names::DiagnosticsMode::Debug.value();
     let described = describe(&debug);

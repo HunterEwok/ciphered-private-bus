@@ -1179,7 +1179,8 @@ unsafe fn static_text(text: *const c_char) -> &'static CStr {
 }
 
 /// `cpb_describe_log_record`: the description of a log record for people, as `api.md` 9.3 says.
-/// Thread-safe.
+/// Thread-safe. A record whose `diagnostics` is neither `CPB_DIAGNOSTICS_RELEASE` nor
+/// `CPB_DIAGNOSTICS_DEBUG` gives `CPB_STATUS_INVALID_ARGUMENT`: a record holds the mode in force.
 ///
 /// # Safety
 ///
@@ -1235,7 +1236,10 @@ unsafe fn describe(
         source_location: unsafe { static_text(fields.source_location) },
         dropped_before: fields.dropped_before,
         time: fields.time,
-        diagnostics: DiagnosticsMode::from_value(fields.diagnostics).ok_or(invalid)?,
+        // A record holds the mode in force when it was made, never the mode that follows the build.
+        diagnostics: DiagnosticsMode::from_value(fields.diagnostics)
+            .filter(|mode| *mode != DiagnosticsMode::FollowBuild)
+            .ok_or(invalid)?,
     };
     let mut counted = cpb::device::log::TextLength::default();
     described.describe(&mut counted).map_err(|_| Status::Internal)?;

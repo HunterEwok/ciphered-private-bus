@@ -47,6 +47,9 @@ const TRANSFER_LENGTH: u32 = 16;
 const PROTOCOL: u16 = 0x0D0E;
 /// The transfer number of a setup packet the tests make.
 const FIRST_TRANSFER: u32 = 1;
+/// The threshold below which the first member forgets the host's transfers in the earlier group
+/// state.
+const FORGOTTEN_TRANSFERS: u32 = 5;
 
 /// Two group members and the host on the group state [`EARLIER`], their pipes made and the
 /// host's certificate taken by both.
@@ -172,6 +175,25 @@ fn the_former_host_is_an_ordinary_device_of_the_group_state_that_names_another_h
     let setup = setup_packet(&mut nodes, HOST);
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &setup), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
+}
+
+#[test]
+fn a_new_group_state_restarts_the_transfer_numbers_of_both_sides() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    let host = nodes[HOST].device();
+    nodes[FIRST].take_events();
+    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened, Ok(FIRST_TRANSFER));
+    nodes[FIRST].core.forget_transfers(host.as_bytes(), FORGOTTEN_TRANSFERS).unwrap();
+    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    first_takes(&mut nodes, &later, FIRST_LINE, fields_of(&later));
+    nodes[FIRST].take_events();
+    // Its own numbers begin again, and the host's first transfer is taken.
+    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened, Ok(FIRST_TRANSFER));
+    let setup = setup_packet(&mut nodes, HOST);
+    give_to(&mut nodes, FIRST, HOST, &setup).unwrap();
 }
 
 /// What the certificate of the later group state of the tests of marks says of the second member.

@@ -931,6 +931,31 @@ fn the_queued_packets_of_an_ended_transfer_are_not_sent() {
 }
 
 #[test]
+fn a_transfer_ended_because_its_number_can_come_again_does_not_hold_its_number() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let first = nodes[FIRST].device();
+    let number = open(&mut nodes, FIRST, SECOND).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    events_of(&mut nodes, SECOND);
+    // The end of the transfer the second member takes waits for room in its table of events;
+    // the first member's next session numbers its transfers anew.
+    fill_events(&mut nodes[SECOND].core);
+    nodes[SECOND].core.end_transfers(Some(first), EndReason::PeerRestarted);
+    nodes[SECOND].core.poll_event().unwrap();
+    let setup = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
+    give_to(&mut nodes, SECOND, FIRST, &setup).unwrap();
+    let id = TransferId { device: first, direction: Direction::Incoming, transfer_number: number };
+    let (events, _) = events_of(&mut nodes, SECOND);
+    let ended = events
+        .iter()
+        .position(|event| *event == Event::TransferEnded { transfer: id, reason: EndReason::PeerRestarted });
+    let opened =
+        events.iter().position(|event| matches!(event, Event::TransferOpened { transfer, .. } if *transfer == id));
+    assert!(ended.is_some() && opened.is_some(), "{events:?}");
+}
+
+#[test]
 fn a_setup_packet_of_an_ended_transfer_is_not_sent() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);

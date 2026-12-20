@@ -714,6 +714,7 @@ impl Core<'_> {
             self.certificate = CertificateHeld::default();
             self.areas.certificate.zeroize();
             self.end_transfers(None, EndReason::GroupStateChanged);
+            self.restart_transfer_numbers();
             let role = if held.is_host() { Role::Host } else { Role::Member };
             let accepted =
                 Event::GroupStateAccepted { epoch: held.epoch, group_state_number: held.group_state_number, role };

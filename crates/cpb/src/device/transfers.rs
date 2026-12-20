@@ -108,6 +108,12 @@ pub enum EndReason {
 }
 
 impl EndReason {
+    /// Whether the transfer number can come again after this end: a new session or group state
+    /// restarts the numbers (format 13.2).
+    const fn numbers_restart(self) -> bool {
+        matches!(self, Self::GroupStateChanged | Self::SessionEnded | Self::PeerRestarted)
+    }
+
     /// Its value of `cpb_transfer_end_reason`.
     #[must_use]
     pub const fn value(self) -> u32 {
@@ -891,8 +897,7 @@ impl Core<'_> {
     /// forgotten without an event when its transfer number can come again (a new session or
     /// group state), and kept otherwise.
     pub(super) fn end_transfers(&mut self, device: Option<KeyReference>, reason: EndReason) {
-        let numbers_restart =
-            matches!(reason, EndReason::GroupStateChanged | EndReason::SessionEnded | EndReason::PeerRestarted);
+        let numbers_restart = reason.numbers_restart();
         for slot in 0..self.transfer_table.len() {
             let Some(transfer) = self.transfer_table.get_mut(slot).and_then(|entry| entry.transfer.as_mut()) else {
                 continue;
@@ -944,6 +949,17 @@ impl Core<'_> {
             self.report(Event::TransferWritable { transfer: id, writable_packets, next_packet_number })?;
         }
         Ok(())
+    }
+
+    /// Restarts the transfer numbers of a new group state: the own ones begin again at the
+    /// lowest, and every peer's threshold is lowered to none (format 9.5, 13.2).
+    pub(super) fn restart_transfer_numbers(&mut self) {
+        self.transfers.last_number = None;
+        for entry in self.peer_table.iter_mut() {
+            if let Some(peer) = entry.peer.as_mut() {
+                peer.pipe.transfer_threshold = 0;
+            }
+        }
     }
 
     /// Forgets every transfer and queued packet at once, with nothing reported: the core stops
@@ -1036,10 +1052,16 @@ impl Core<'_> {
         })
     }
 
-    /// Whether the core holds the transfer, ended or not.
+    /// Whether the core holds the transfer, ended or not; one that ended because its number can
+    /// come again (a new session or group state) no longer holds its number.
     fn holds_transfer(&self, device: &KeyReference, direction: Direction, transfer_number: u32) -> bool {
         let id = TransferId { device: *device, direction, transfer_number };
-        self.transfer_table.iter().any(|entry| entry.transfer.as_ref().is_some_and(|transfer| transfer.id == id))
+        self.transfer_table.iter().any(|entry| {
+            entry
+                .transfer
+                .as_ref()
+                .is_some_and(|transfer| transfer.id == id && !transfer.ending.is_some_and(EndReason::numbers_restart))
+        })
     }
 
     /// The receive limit of `application_protocol`.

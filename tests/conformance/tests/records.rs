@@ -14,8 +14,8 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{Group, hosted_group, settle_network, state_of};
-use cpb_conformance::states::message_kind;
+use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of};
+use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::{Call, StoreRequest};
 use cpb_simulator::interface::EventDetail;
@@ -587,4 +587,34 @@ fn records_given_back_in_reverse_order_start_the_same_device() -> Result<(), Fai
     );
     let same = kept_across_a_restart(&before) == kept_across_a_restart(&after);
     check(&world, claim, &observed, call.is_ok() && same && after.boot_count == before.boot_count.saturating_add(1))
+}
+
+/// Once `cpb_core_start_session` has taken the records of the group, the start is over:
+/// `cpb_core_load_record` of a record the group member keeps returns `CPB_STATUS_WRONG_STATE`, and the
+/// snapshot and records stay as they were (api.md 3.1, 5.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_record_given_after_the_session_started_is_refused() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_record_given_after_the_session_started_is_refused";
+    const ONE_MEMBER: usize = 1;
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
+    let device = group.members.first().ok_or("the group has no member")?.device;
+    let before = snapshot(&mut world, device)?;
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let wanted = RecordName { kind: cpb_record_kind::CPB_RECORD_GROUP_STATE.0, index: 0 };
+    let bytes = holder.store.get(wanted).map(|record| record.bytes.clone()).ok_or("the member keeps no group state")?;
+    let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let loaded = holder.load_record_part(wanted, length, START_OF_RECORD, &bytes)?;
+    let after = snapshot(&mut world, device)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 3.1, 5.2",
+        expected: "after cpb_core_start_session took the records of the group, cpb_core_load_record of the group \
+                   member's own group state record returns CPB_STATUS_WRONG_STATE and the snapshot and records stay as they were",
+        strength: Strength::Required,
+    };
+    let observed = format!("{:?}; snapshot unchanged {}", loaded.status, before == after);
+    check(&world, claim, &observed, loaded.status == cpb_status::CPB_STATUS_WRONG_STATE && before == after)
 }

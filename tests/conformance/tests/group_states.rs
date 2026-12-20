@@ -378,7 +378,8 @@ fn shown_as_host(world: &mut World, device: usize, peer: &[u8]) -> Result<Option
 /// The group owner names a group member as the next host. A group member takes the host of the new
 /// group state from the host line of that group state, not from the channel it held: the new host
 /// shows as host, the former host, which the new group state makes an ordinary group member, does
-/// not; a transfer to the new host opens (format 7.2, 7.5, 9.13).
+/// not; a transfer to the new host opens (format 7.2, 7.5, 9.13). The new host reports
+/// `CPB_EVENT_READY` once its certificate is written, and again in its next session.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_host_of_a_new_group_state_is_its_host_line() -> Result<(), Failure> {
@@ -396,9 +397,11 @@ fn the_host_of_a_new_group_state_is_its_host_line() -> Result<(), Failure> {
         step_ok(&world, TEST, "api.md 8", call)?;
         let call = world.draft_set_host(group.tool, new_host.line, NEW_HOST_MAX_MEMBERS)?;
         step_ok(&world, TEST, "api.md 8", call)?;
+        let named = world.mark();
         let call = world.approve_draft(group.tool)?;
         step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
         settle_network(&mut world, TEST)?;
+        let became_ready = reported_kind(&world, new_host.device, named, cpb_event_kind::CPB_EVENT_READY);
         let roles = (state_of(&mut world, new_host.device)?.role, state_of(&mut world, group.host.device)?.role);
         let new_host_shown = shown_as_host(&mut world, member.device, &new_host.reference)?;
         let former_host_shown = shown_as_host(&mut world, member.device, &group.host.reference)?;
@@ -428,6 +431,24 @@ fn the_host_of_a_new_group_state_is_its_host_line() -> Result<(), Failure> {
                 && former_host_shown != Some(true)
                 && opened.is_ok()
                 && taken,
+        )?;
+        let mark = world.mark();
+        let call = world.start_session(new_host.device)?;
+        step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
+        settle_network(&mut world, TEST)?;
+        let ready_again = reported_kind(&world, new_host.device, mark, cpb_event_kind::CPB_EVENT_READY);
+        let ready_now = state_of(&mut world, new_host.device)?.ready;
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                "format 6.7, C.1; api.md 5.3, A.2",
+                "the new host reports CPB_EVENT_READY once the record of the certificate it issued is written, and \
+                 again in its next session, where it is ready",
+            ),
+            &format!("READY when named {became_ready}; READY in its next session {ready_again}, ready {ready_now}"),
+            became_ready && ready_again && ready_now,
         )?;
     }
     Ok(())

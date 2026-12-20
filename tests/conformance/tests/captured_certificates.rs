@@ -789,3 +789,84 @@ fn ready_with_the_certificate(
     let held = order == [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_READY] && ready;
     Ok((record(world, claim, &observed, held)? == Outcome::Failed).then(|| format!("in an update packet: {observed}")))
 }
+
+/// A new group state lifts the suspensions and key revocations of the certificates before it
+/// without events of their own: the group member reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and no
+/// `CPB_EVENT_SUSPENSION_CHANGED` or `CPB_EVENT_KEY_REVOCATION_CHANGED`, and `cpb_core_get_peer`
+/// no longer marks the other group member. The first certificate of the new group state reports its
+/// marks from none: the suspension it carries again is reported as set (format 6.7, 9.6, 9.13;
+/// api.md 5.3, A.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_group_state_lifts_the_marks_without_their_events() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_certificates.rs::a_new_group_state_lifts_the_marks_without_their_events";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, TWO_MEMBERS)?;
+        let (Some(member), Some(other)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let other_set = || json::object([("lines", Value::Array(vec![Value::Number(i128::from(other.line))]))]);
+        let marks = json::object([("suspended", other_set()), ("revoked", other_set())]);
+        let mark = certify(&mut world, TEST, &captured, &host, marks)?;
+        let set = certificate_events(&world, member.device, mark);
+        let other_now = |flag: bool| vec![(other.reference.clone(), flag)];
+        let marked = CertificateEvents { ready: NEVER, suspensions: other_now(SET), revocations: other_now(SET) };
+        step(
+            &world,
+            TEST,
+            "format 6.7, 9.6; api.md A.2",
+            "a group member takes a certificate that suspends another group member and revokes its key",
+            &format!("{set:?}"),
+            set == marked,
+        )?;
+        captured.set(&mut world, &host, "send_certificates", Value::Bool(false))?;
+        captured.set(&mut world, &host, "send_updates", Value::Bool(false))?;
+        rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
+        let taken = give_host_line(&mut world, TEST, &captured, &host, &member)?;
+        let accepted = reported_count(&world, member.device, taken, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        let lifted = certificate_events(&world, member.device, taken);
+        let peer = world.devices.get_mut(member.device).ok_or("no such device")?.peer_named(&other.reference)?;
+        let shown = peer.map(|peer| (peer.suspended, peer.key_revoked));
+        let claim = required(
+            TEST,
+            &[],
+            "format 6.7, 9.13; api.md 5.3, A.2",
+            "a group member that takes a new group state reports CPB_EVENT_GROUP_STATE_ACCEPTED and no \
+             CPB_EVENT_SUSPENSION_CHANGED or CPB_EVENT_KEY_REVOCATION_CHANGED for the marks it lifts; \
+             cpb_core_get_peer no longer shows the other group member suspended or its key revoked",
+        );
+        let observed = format!("GROUP_STATE_ACCEPTED {accepted}; {lifted:?}; suspended and revoked shown {shown:?}");
+        let empty = CertificateEvents { ready: NEVER, suspensions: Vec::new(), revocations: Vec::new() };
+        let held = accepted == ONCE && lifted == empty && shown.is_none_or(|marks| marks == (CLEARED, CLEARED));
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?} new group state: {observed}"));
+        }
+        let changes = json::object([("suspended", other_set())]);
+        let (result, _) = captured.quietly(
+            &mut world,
+            &host,
+            "certificate_to",
+            [("peer", json::hex(&member.reference)), ("changes", changes)],
+        )?;
+        let mark = world.mark();
+        world.inject(Participant::Device(member.device), &host.address, bytes_of(&result, "packet")?)?;
+        let first = certificate_events(&world, member.device, mark);
+        let claim = required(
+            TEST,
+            &[],
+            "format 6.7, 9.6; api.md A.2",
+            "the first certificate of the new group state reports its marks from none: CPB_EVENT_READY once and \
+             CPB_EVENT_SUSPENSION_CHANGED setting the suspension it carries, no key revocation",
+        );
+        let observed = format!("{first:?}");
+        let want = CertificateEvents { ready: ONCE, suspensions: other_now(SET), revocations: Vec::new() };
+        if record(&world, claim, &observed, first == want)? == Outcome::Failed {
+            failed.push(format!("{suite:?} first certificate: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}

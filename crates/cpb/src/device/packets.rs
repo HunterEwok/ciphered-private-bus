@@ -36,7 +36,7 @@ use crate::codec::{
 use crate::crypto::hpke::{MAX_KEY_LENGTH, MAX_NONCE_LENGTH};
 use crate::crypto::schedule::{PacketKeys, packet_nonce};
 use crate::crypto::{CryptoError, Signer};
-use crate::limits::FailedOpen;
+use crate::limits::{FailedOpen, SealLimit};
 use crate::signed::verify_signed;
 use crate::status::Status;
 
@@ -738,9 +738,17 @@ pub(super) fn seal_written(
     write(&mut writer).map_err(|_| CryptoError::Length)?;
     let sealed_length = writer.written().checked_add(lengths.aead_tag).ok_or(CryptoError::Length)?;
     let sealed = rest.get_mut(..sealed_length).ok_or(CryptoError::Length)?;
-    let Ok(sequence_number) = keys.sealed.take(sealed_length) else {
-        sealed.fill(0);
-        return Ok(None);
+    let sequence_number = match keys.sealed.take(sealed_length) {
+        Ok(sequence_number) => sequence_number,
+        // No sender seals a packet longer than any of its suite (format 9.2, 9.10).
+        Err(SealLimit::PacketLength) => {
+            sealed.fill(0);
+            return Err(CryptoError::Length);
+        }
+        Err(SealLimit::SequenceNumber | SealLimit::SealedBlocks) => {
+            sealed.fill(0);
+            return Ok(None);
+        }
     };
     let header =
         PacketHeader { minor_version: OWN_MINOR_VERSION, key_pointer: *keys.send.key_pointer(), sequence_number };

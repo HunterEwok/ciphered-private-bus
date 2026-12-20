@@ -206,6 +206,27 @@ fn the_cipher_suite_is_checked_before_the_length() {
     assert_refused(&bytes[..=MESSAGE_HEADER_LENGTH], CHACHA, Check::Length, "length");
 }
 
+#[test]
+fn the_cipher_suite_of_a_nested_message_is_read_only_within_its_length() {
+    // A FullGroupState of 11 bytes whose GroupState says it has none after its length: its
+    // cipher suite is not the first two bytes of what follows it.
+    let header = |kind: MessageKind, length: u32| {
+        let mut bytes = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value()];
+        bytes.extend_from_slice(&length.to_be_bytes());
+        bytes
+    };
+    let mut nested = header(MessageKind::GroupState, 0);
+    nested.extend_from_slice(&[0; U32_BYTES]);
+    let mut full = header(MessageKind::FullGroupState, u32::try_from(nested.len()).unwrap());
+    full.extend_from_slice(&nested);
+    let refused = AnyMessage::decode(&full, CHACHA).unwrap_err();
+    assert_ne!(refused.check, Check::CipherSuite, "{refused:?}");
+    // Nor does a GroupState name the suite of the bytes after it.
+    let mut cut = header(MessageKind::GroupState, 0);
+    cut.extend_from_slice(&CHACHA.value().to_be_bytes());
+    assert_eq!(named_cipher_suite(&cut), None);
+}
+
 // Format 3.3, 3.5: the tail of a later minor version.
 
 #[test]

@@ -88,6 +88,25 @@ fn sealed_count_stops_at_nseal() {
 }
 
 #[test]
+fn no_packet_longer_than_the_longest_of_the_suite_is_sealed() {
+    let tag = MGM.lengths().aead_tag;
+    let longest_blocks = MGM.lengths().packet_blocks_limit.unwrap();
+    // The packet of P blocks: the blocks of its header and P minus those of plaintext.
+    let header_blocks = packet_blocks(tag, tag);
+    let plaintext_blocks = usize::try_from(longest_blocks - header_blocks).unwrap();
+    let longest = tag + plaintext_blocks * BLOCK_LENGTH;
+    assert_eq!(packet_blocks(longest, tag), longest_blocks);
+    let mut counter = SealCounter::new(MGM);
+    // One byte more is one block more: refused alone, and the key seals on.
+    assert_eq!(counter.take(longest + 1), Err(SealLimit::PacketLength));
+    assert_eq!((counter.sealed_blocks(), counter.next_sequence_number), (0, Some(0)));
+    assert_eq!(counter.take(longest), Ok(0));
+    assert_eq!(counter.take(TAG + 1), Ok(1));
+    // Suites without a longest packet seal any length.
+    assert_eq!(SealCounter::new(CHACHA).take(longest + 1), Ok(0));
+}
+
+#[test]
 fn suites_without_nseal_count_nothing() {
     let mut counter = SealCounter::at(CHACHA, Some(0), u64::MAX);
     assert_eq!(counter.take(LARGEST_DATA_SEALED), Ok(0));

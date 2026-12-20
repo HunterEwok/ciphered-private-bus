@@ -36,6 +36,9 @@ pub enum SealLimit {
     SequenceNumber,
     /// The packet would bring the weighted count above Nseal of the suite.
     SealedBlocks,
+    /// The packet is longer than the longest packet of the suite (format 9.2, 9.10): it is never
+    /// sealed, under this key or another; the key stays as it was.
+    PacketLength,
 }
 
 /// What a sender counts for one key: the next sequence number and the weighted count of the
@@ -84,10 +87,14 @@ impl SealCounter {
     ///
     /// # Errors
     ///
-    /// The key may seal no further packet; the sender begins a new session.
+    /// The key may seal no further packet; the sender begins a new session. A packet longer than
+    /// any packet of the suite is refused alone, [`SealLimit::PacketLength`]: no sender seals it.
     pub fn take(&mut self, sealed_length: usize) -> Result<u64, SealLimit> {
         if let Some(limit) = self.refused {
             return Err(limit);
+        }
+        if crate::codec::longer_than_any_packet(sealed_length, self.suite) {
+            return Err(SealLimit::PacketLength);
         }
         let taken = self.next(sealed_length);
         match taken {
@@ -327,17 +334,26 @@ mod proofs {
         let mut counter = SealCounter::at(suite, next, blocks);
         let length: usize = kani::any();
         kani::assume(length <= LONGEST_LENGTH_TRIED);
-        if let Ok(number) = counter.take(length) {
-            assert!(number <= SealCounter::max_sequence_number(suite));
-            assert!(limit.is_none_or(|limit| counter.sealed_blocks() <= limit));
-            assert!(counter.next_sequence_number.is_none_or(|next| next > number));
-        } else {
-            assert_eq!(counter.sealed_blocks(), blocks);
-            assert_eq!(counter.next_sequence_number, next);
-            // After a refusal the key seals nothing more, whatever the length.
-            let later: usize = kani::any();
-            kani::assume(later <= LONGEST_LENGTH_TRIED);
-            assert!(counter.take(later).is_err());
+        match counter.take(length) {
+            Ok(number) => {
+                assert!(number <= SealCounter::max_sequence_number(suite));
+                assert!(limit.is_none_or(|limit| counter.sealed_blocks() <= limit));
+                assert!(counter.next_sequence_number.is_none_or(|next| next > number));
+                assert!(!crate::codec::longer_than_any_packet(length, suite));
+            }
+            Err(refusal) => {
+                assert_eq!(counter.sealed_blocks(), blocks);
+                assert_eq!(counter.next_sequence_number, next);
+                if refusal == SealLimit::PacketLength {
+                    // Refused alone: the packet is longer than any of its suite.
+                    assert!(crate::codec::longer_than_any_packet(length, suite));
+                } else {
+                    // After a refusal at a limit the key seals nothing more, whatever the length.
+                    let later: usize = kani::any();
+                    kani::assume(later <= LONGEST_LENGTH_TRIED);
+                    assert!(counter.take(later).is_err());
+                }
+            }
         }
     }
 

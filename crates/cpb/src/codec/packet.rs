@@ -48,7 +48,8 @@ pub fn packet_blocks(sealed_length: usize, tag_length: usize) -> u64 {
 
 /// Whether a packet with `sealed_length` bytes of `sealed` is longer than the longest packet of
 /// `suite`, where the suite sets one (format 9.2, 9.10).
-fn longer_than_any_packet(sealed_length: usize, suite: CipherSuite) -> bool {
+#[must_use]
+pub fn longer_than_any_packet(sealed_length: usize, suite: CipherSuite) -> bool {
     let lengths = suite.lengths();
     lengths.packet_blocks_limit.is_some_and(|limit| packet_blocks(sealed_length, lengths.aead_tag) > limit)
 }

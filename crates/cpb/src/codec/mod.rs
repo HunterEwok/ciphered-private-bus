@@ -58,7 +58,7 @@ pub use packet::{
     BootstrapAckPacketContent, BootstrapPacketContent, CertificatePacketContent, DataPacketContent,
     EvidencePacketContent, GroupStateUpdatePacketContent, LinePacketContent, PACKET_BLOCK_LENGTH, PACKET_HEADER_LENGTH,
     Packet, PacketContent, PacketHeader, SetupPacketContent, StateRequestPacketContent, UpdateUnavailablePacketContent,
-    packet_blocks,
+    longer_than_any_packet, packet_blocks,
 };
 pub use reader::Reader;
 pub use session::{

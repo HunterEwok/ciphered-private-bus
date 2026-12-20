@@ -127,19 +127,35 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
 pub fn named_cipher_suite(bytes: &[u8]) -> Option<CipherSuite> {
     let header = read_message_header(bytes).ok()?;
     let from = MESSAGE_HEADER_LENGTH.checked_add(suite_field_offset(header.kind)?)?;
-    let mut field = Reader::new(bytes.get(from..)?);
+    let mut field = Reader::new(own_bytes(bytes, header.length).get(from..)?);
     CipherSuite::from_value(field.u16(SUITE_PLACE).ok()?)
 }
 
-/// Checks the `cipher_suite` field of a message of `kind` that starts with `start`, before its
-/// length: Section 3.5 lists the cipher suite before the length, so a message that breaks both is
-/// discarded for its cipher suite. A field cut off by the end of the bytes is left to the length
-/// check.
-fn check_suite_before_length(start: &[u8], kind: MessageKind, suite: CipherSuite) -> Result<(), DecodeError> {
+/// The bytes of the message that starts with `start` and whose `length` is `length`, as far as
+/// they go: never those of what follows it (format 3.1).
+fn own_bytes(start: &[u8], length: Option<u32>) -> &[u8] {
+    let whole = length
+        .and_then(|length| usize::try_from(length).ok())
+        .and_then(|length| length.checked_add(MESSAGE_HEADER_LENGTH))
+        .map_or(start.len(), |whole| whole.min(start.len()));
+    start.get(..whole).unwrap_or(start)
+}
+
+/// Checks the `cipher_suite` field of a message of `kind` that starts with `start` and whose
+/// `length` is `length`, before its length: Section 3.5 lists the cipher suite before the
+/// length, so a message that breaks both is discarded for its cipher suite. A field cut off by
+/// the end of the message or of the bytes is left to the length check.
+fn check_suite_before_length(
+    start: &[u8],
+    kind: MessageKind,
+    length: Option<u32>,
+    suite: CipherSuite,
+) -> Result<(), DecodeError> {
     let Some(offset) = suite_field_offset(kind) else {
         return Ok(());
     };
-    let Some(field) = MESSAGE_HEADER_LENGTH.checked_add(offset).and_then(|from| start.get(from..)) else {
+    let own = own_bytes(start, length);
+    let Some(field) = MESSAGE_HEADER_LENGTH.checked_add(offset).and_then(|from| own.get(from..)) else {
         return Ok(());
     };
     let mut field = Reader::new(field);
@@ -188,7 +204,7 @@ pub(crate) fn read_frame<'a>(
         return Err(DecodeError::malformed(place));
     }
     check_kind_defined(header.kind, suite)?;
-    check_suite_before_length(start, header.kind, suite)?;
+    check_suite_before_length(start, header.kind, header.length, suite)?;
     let length = header.length.ok_or(DecodeError::malformed(place))?;
     let content_length = usize::try_from(length).map_err(|_| DecodeError::new(Check::Length, LENGTH_PLACE))?;
     let whole_length =
@@ -437,7 +453,8 @@ impl<'a> AnyMessage<'a> {
         // A kind the suite does not define, then the cipher suite, come before the length in the
         // order of format 3.5.
         check_kind_defined(header.kind, suite)?;
-        check_suite_before_length(bytes, header.kind, suite)?;
+        // The bytes delivered are the message: its own length is checked against them next.
+        check_suite_before_length(bytes, header.kind, None, suite)?;
         // The length is checked against the bytes delivered before any field is read, so that a
         // wrong length is named as such and not as the field it cuts (format 3.5, 12).
         if let Some(length) = header.length {

@@ -36,6 +36,10 @@ use crate::status::Status;
 const TEST_COPIED_KEYS: u32 = 2;
 /// The slot the first evidence takes.
 const FIRST_SLOT: u32 = 0;
+/// One slot for the keys of other devices.
+const ONE_SLOT: u32 = 1;
+/// The slot of evidence about the own key: after the `max_copied_keys` slots for other keys.
+const OWN_SLOT: u32 = TEST_COPIED_KEYS;
 /// The slot after it.
 const SECOND_SLOT: u32 = 1;
 /// A byte of the key reference of a record made by a test.
@@ -338,7 +342,7 @@ fn evidence_about_its_own_key_stops_the_device_also_after_a_restart() {
     let evidence = evidence_about_second(&nodes, &group, &first_round);
     give_to(&mut nodes, SECOND, HOST, &evidence).unwrap();
     let record = poll_record(&mut nodes[SECOND].core).unwrap();
-    assert_evidence_record(&record, FIRST_SLOT, &evidence);
+    assert_evidence_record(&record, OWN_SLOT, &evidence);
     assert_eq!(nodes[SECOND].core.state().role, Role::Member, "nothing is acted on before it is stored");
     written(&mut nodes[SECOND], &record);
     let state = nodes[SECOND].core.state();
@@ -353,7 +357,7 @@ fn evidence_about_its_own_key_stops_the_device_also_after_a_restart() {
     for (kind, bytes) in group.member_records(line) {
         load(&mut restarted.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
-    load_at(&mut restarted.core, RecordKind::CopiedKeyEvidence, FIRST_SLOT, &record.bytes, SESSION_LOAD_PART).unwrap();
+    load_at(&mut restarted.core, RecordKind::CopiedKeyEvidence, OWN_SLOT, &record.bytes, SESSION_LOAD_PART).unwrap();
     assert_eq!(restarted.core.start_session(START), Err(Status::Stopped));
     let state = restarted.core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
@@ -471,6 +475,14 @@ fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() 
     let (_, mixed) =
         restarted_with(&mut memory, &group, &[evidence, (RecordKind::CopiedKeyReference, FIRST_SLOT, other)]);
     assert_eq!(mixed.unwrap_err(), Status::InvalidRecord);
+    // The slot of the own key holds nothing about another key.
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let (_, in_own_slot) = restarted_with(
+        &mut memory,
+        &group,
+        &[(RecordKind::CopiedKeyReference, OWN_SLOT, reference_record.bytes.clone())],
+    );
+    assert_eq!(in_own_slot.unwrap_err(), Status::InvalidRecord);
     // Records of another suite of the build than the others or the group, in any order.
     let Some(other) = built_suites().into_iter().find(|suite| *suite != first_suite()) else { return };
     let mut other_suite = reference_record.bytes[..RECORD_HEADER_LENGTH].to_vec();
@@ -514,7 +526,7 @@ fn an_announcement_of_its_own_session_under_another_key_stops_the_device() {
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
     let record = poll_record(&mut nodes[SECOND].core).unwrap();
-    assert_evidence_record(&record, FIRST_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
+    assert_evidence_record(&record, OWN_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
     assert_eq!(nodes[SECOND].core.state().role, Role::Member, "nothing is acted on before it is stored");
     written(&mut nodes[SECOND], &record);
     let state = nodes[SECOND].core.state();
@@ -542,7 +554,7 @@ fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_th
     let announced = poll_message(&mut nodes[SECOND].core).unwrap();
     assert_eq!(announced.destination, Destination::AllDevices);
     assert_eq!(session_in(&announced.bytes).boot_count, higher);
-    assert_evidence_record(&record, FIRST_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &announced.bytes));
+    assert_evidence_record(&record, OWN_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &announced.bytes));
     nodes[SECOND].take_events();
     let state = nodes[SECOND].core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
@@ -787,4 +799,105 @@ fn the_host_deletes_evidence_given_back_about_a_device_its_group_state_does_not_
         }
     }
     assert_eq!(deleted, [(RecordKind::CopiedKeyEvidence, FIRST_SLOT)]);
+}
+
+#[test]
+fn evidence_about_the_own_key_stops_a_device_with_no_room_for_copied_keys() {
+    let config = config_with(Limits { max_copied_keys: 0, ..test_limits() }, KeyLocation::InLibrary);
+    let mut memories = memories(&config, DEVICES);
+    let (nodes, group) = started_group(&mut memories, config);
+    let (mut nodes, group, first_round) = settle_first_round(nodes, group);
+    let own = from_node(&first_round, SECOND);
+    let copy = second_session(&nodes[SECOND], &group, &own);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    let record = poll_record(&mut nodes[SECOND].core).unwrap();
+    // With no slot for other keys, the own key's is the first.
+    assert_evidence_record(&record, FIRST_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
+    written(&mut nodes[SECOND], &record);
+    assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::OwnKeyCopied);
+}
+
+#[test]
+fn evidence_about_the_own_key_stops_a_device_whose_slots_for_other_keys_are_full() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    // Both slots for other keys take evidence, about the first member and about the host.
+    for copied in [FIRST, HOST] {
+        let earlier = from_node(&first_round, copied);
+        let session = session_in(&earlier);
+        let mut session_key = session.session_key.to_vec();
+        *session_key.last_mut().unwrap() ^= FLIPPED_BIT;
+        let later = signed_again(&nodes[copied], &group, &SessionAnnouncement { session_key: &session_key, ..session });
+        let about = evidence_of(&group, &nodes[copied].public, &earlier, &later);
+        give_to(&mut nodes, SECOND, HOST, &about).unwrap();
+    }
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    give_to(&mut nodes, SECOND, HOST, &evidence).unwrap();
+    let records: Vec<Polled> = core::iter::from_fn(|| poll_record(&mut nodes[SECOND].core)).collect();
+    let indexes: Vec<u32> = records.iter().map(|polled| polled.index).collect();
+    assert_eq!(indexes, [FIRST_SLOT, SECOND_SLOT, OWN_SLOT]);
+    assert_evidence_record(&records[usize::try_from(OWN_SLOT).unwrap()], OWN_SLOT, &evidence);
+    for polled in &records {
+        written(&mut nodes[SECOND], polled);
+    }
+    nodes[SECOND].core.advance_and_log();
+    assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::OwnKeyCopied);
+}
+
+#[test]
+fn whole_evidence_about_the_own_key_is_taken_while_its_slot_waits_for_the_own_announcement() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    // An announcement under the own key with a higher boot count: the slot waits for the own
+    // announcement of that boot count, which waits for the record of the boot count.
+    let own_boot_count = nodes[SECOND].core.state().boot_count;
+    let copy = second_session(&nodes[SECOND], &group, &own);
+    let higher = SessionAnnouncement { boot_count: own_boot_count + 1, ..session_in(&copy) };
+    let higher = signed_again(&nodes[SECOND], &group, &higher);
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &higher), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    // Whole evidence about the own key comes meanwhile: it is taken, and stops the device.
+    let evidence = evidence_about_second(&nodes, &group, &first_round);
+    give_to(&mut nodes, SECOND, HOST, &evidence).unwrap();
+    let records: Vec<Polled> = core::iter::from_fn(|| poll_record(&mut nodes[SECOND].core)).collect();
+    let record = records.iter().find(|polled| polled.kind == RecordKind::CopiedKeyEvidence).unwrap();
+    assert_evidence_record(record, OWN_SLOT, &evidence);
+    for polled in &records {
+        written(&mut nodes[SECOND], polled);
+    }
+    while poll_message(&mut nodes[SECOND].core).is_some() {}
+    nodes[SECOND].core.advance_and_log();
+    assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::OwnKeyCopied);
+}
+
+#[test]
+fn the_slot_of_the_own_key_takes_evidence_about_no_other_key_and_about_the_own_key_once() {
+    let config = config_with(Limits { max_copied_keys: ONE_SLOT, ..test_limits() }, KeyLocation::InLibrary);
+    let mut memories = memories(&config, DEVICES);
+    let (nodes, group) = started_group(&mut memories, config);
+    let (mut nodes, group, first_round) = settle_first_round(nodes, group);
+    let about = |nodes: &[Node<'_>], copied: usize| {
+        let earlier = from_node(&first_round, copied);
+        let session = session_in(&earlier);
+        let mut session_key = session.session_key.to_vec();
+        *session_key.last_mut().unwrap() ^= FLIPPED_BIT;
+        let later = signed_again(&nodes[copied], &group, &SessionAnnouncement { session_key: &session_key, ..session });
+        evidence_of(&group, &nodes[copied].public, &earlier, &later)
+    };
+    let first = about(&nodes, FIRST);
+    give_to(&mut nodes, SECOND, HOST, &first).unwrap();
+    // The one slot for other keys is taken: evidence about the host finds no room.
+    let host = about(&nodes, HOST);
+    assert_eq!(give_to(&mut nodes, SECOND, HOST, &host), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Capacity);
+    // Evidence about the own key takes its slot, once.
+    let own = evidence_about_second(&nodes, &group, &first_round);
+    give_to(&mut nodes, SECOND, HOST, &own).unwrap();
+    assert_eq!(give_to(&mut nodes, SECOND, HOST, &own), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    let indexes: Vec<u32> =
+        core::iter::from_fn(|| poll_record(&mut nodes[SECOND].core)).map(|polled| polled.index).collect();
+    assert_eq!(indexes, [FIRST_SLOT, ONE_SLOT]);
 }

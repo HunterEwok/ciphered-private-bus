@@ -13,6 +13,7 @@
 //! | log records | `max_log_records` | [`LogRecord`] |
 //! | devices whose sessions the core holds | `max_peers` | [`PeerSlot`] |
 //! | their transport addresses | `max_peers` x `max_addresses_per_peer` | [`AddressSlot`] |
+//! | copied keys | `max_copied_keys` + 1, the last for the own key | [`CopiedSlot`] |
 //! | bytes | the sum of the areas of [`ByteAreas`] | `u8` |
 //!
 //! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
@@ -168,6 +169,11 @@ impl Config {
         let hosted = host::hosted_members(&self.limits);
         let largest_hosted =
             |length: fn(CipherSuite, u16) -> usize| self.suites().map(|suite| length(suite, hosted)).max().unwrap_or(0);
+        // One slot more than `max_copied_keys`: the own key's, which evidence about any other
+        // key never takes (format 7.3; goal 8).
+        let copied_slots = count(self.limits.max_copied_keys)?
+            .checked_add(copied::OWN_EVIDENCE_SLOTS)
+            .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
         let areas = ByteAreas {
             record_in: largest(records::largest_record),
             record_out: largest(records::largest_record),
@@ -192,7 +198,7 @@ impl Config {
                 .max(largest_hosted(messages::longest_host_message_sent)),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
-            evidence: count(self.limits.max_copied_keys)?
+            evidence: copied_slots
                 .checked_mul(largest(copied::held_evidence_room))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             peer_bytes: count(self.limits.max_peers)?
@@ -219,7 +225,7 @@ impl Config {
             log_slots: count(self.limits.max_log_records)?,
             peer_slots,
             address_slots,
-            copied_slots: count(self.limits.max_copied_keys)?,
+            copied_slots,
             transfer_slots: count(self.limits.max_open_transfers)?,
             queue_slots: count(self.limits.max_queued_packets)?,
             areas,
@@ -295,7 +301,7 @@ pub struct ByteAreas {
     pub message_in: usize,
     /// The signature of the addressed session announcement being made.
     pub answer_signature: usize,
-    /// The copied key evidence the core holds, `max_copied_keys` times the longest
+    /// The copied key evidence the core holds, `max_copied_keys` + 1 times the longest
     /// [`copied::held_evidence_room`].
     pub evidence: usize,
     /// The bytes of each device whose session the core holds, `max_peers` times the longest

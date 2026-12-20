@@ -10,7 +10,8 @@
 //! only evidence about a key whose line it holds: its own, the host's, or that of a device whose
 //! session it holds, and discards other evidence without checking it.
 //!
-//! The core keeps a slot for each copied key, `max_copied_keys` of them, and a place of
+//! The core keeps a slot for each copied key, `max_copied_keys` of them and one more for its own
+//! key, which evidence about any other key never takes, and a place of
 //! [`held_evidence_room`] bytes for each slot in its area of evidence, which holds the record of
 //! the evidence whole, its header included, so that it is written and given back in its place.
 //! The life of a slot at a group member:
@@ -76,6 +77,10 @@ pub const REFERENCE_FORM: u16 = 1;
 
 /// Bytes of a cipher suite.
 const SUITE_LENGTH: usize = 2;
+
+/// Slots beside `max_copied_keys` for evidence about the own key, the last of the table: such
+/// evidence always has its place, so that the device stops (format 7.3; goal 8).
+pub const OWN_EVIDENCE_SLOTS: usize = 1;
 
 /// Bytes of the fields of the two records before the evidence or the key reference: the header
 /// and the cipher suite.
@@ -224,7 +229,15 @@ impl Core<'_> {
         } else {
             return Err(discard(Rule::LineNotHeld, here!()));
         };
-        if about == About::Held && self.is_copied(device) {
+        let own_slot_taken = self
+            .copied_table
+            .get(self.own_copied_slot())
+            .is_some_and(|slot| !matches!(slot.state, CopiedState::Free | CopiedState::AwaitingOwn { .. }));
+        let held_before = match about {
+            About::Held => self.is_copied(device),
+            About::Own => own_slot_taken,
+        };
+        if held_before {
             return Err(discard(Rule::CopiedKey, here!()));
         }
         self.check_evidence(evidence, device).map_err(|rule| discard(rule, here!()))?;
@@ -298,7 +311,7 @@ impl Core<'_> {
             return Err(discard(Rule::CopiedKey, here!()));
         }
         let capacity = || Refusal::Discard(Discard::new(Rule::Capacity, SECTION_EVIDENCE, here!()).of(own));
-        let Some(slot) = self.free_copied_slot() else { return Err(capacity()) };
+        let slot = self.own_copied_slot();
         let Ok(written) = self.write_own_evidence_start(slot, announcement) else { return Err(capacity()) };
         if boot_count > session.boot_count {
             // The boot count is raised to that of the announcement, and a session announced with
@@ -483,9 +496,15 @@ impl Core<'_> {
         self.evidence_place(slot).ok_or_else(|| internal(here!()))
     }
 
-    /// The first free slot.
+    /// The first free slot for evidence about another device.
     fn free_copied_slot(&self) -> Option<usize> {
-        self.copied_table.iter().position(|slot| slot.state == CopiedState::Free)
+        let own = self.own_copied_slot();
+        self.copied_table.iter().take(own).position(|slot| slot.state == CopiedState::Free)
+    }
+
+    /// The slot of evidence about the own key: the last.
+    fn own_copied_slot(&self) -> usize {
+        self.copied_table.len().saturating_sub(OWN_EVIDENCE_SLOTS)
     }
 
     /// Keeps `evidence` about `device` in a free slot, beginning with `state`.
@@ -497,7 +516,13 @@ impl Core<'_> {
     ) -> Result<(), Refusal> {
         let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
         let capacity = || Refusal::Discard(Discard::new(Rule::Capacity, SECTION_EVIDENCE, here!()).of(device));
-        let Some(slot) = self.free_copied_slot() else { return Err(capacity()) };
+        // Evidence about the own key has its own slot, also while that slot waits for the own
+        // announcement that would complete evidence made of one received (format 7.3).
+        let slot = if matches!(state, CopiedState::StoringOwn { .. }) {
+            self.own_copied_slot()
+        } else {
+            self.free_copied_slot().ok_or_else(capacity)?
+        };
         // Evidence with a tail longer than the place of a slot holds is not taken.
         let Ok(length) = write_evidence_record(evidence, suite, self.evidence_place_ref(slot)?) else {
             return Err(capacity());
@@ -913,6 +938,15 @@ impl Core<'_> {
             return Err(Failure::new(Status::InvalidRecord, SECTION_EVIDENCE, here!()));
         }
         let own = self.device_reference();
+        // The slot of the own key holds only evidence about it.
+        let own_slot = self.own_copied_slot();
+        if self
+            .copied_table
+            .get(own_slot)
+            .is_some_and(|entry| entry.state != CopiedState::Free && own.is_none_or(|own| own != entry.device))
+        {
+            return Err(Failure::new(Status::InvalidRecord, SECTION_EVIDENCE, here!()));
+        }
         let mut own_copied = false;
         for entry in self.copied_table.iter_mut() {
             if own.is_some_and(|own| own == entry.device) && entry.state != CopiedState::Free {

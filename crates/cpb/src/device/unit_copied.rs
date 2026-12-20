@@ -25,6 +25,7 @@ use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
 use super::unit_support::*;
+use super::{AddressSlot, CopiedSlot, EventSlot, LogRecord, QueueSlot, StoreSlot};
 use crate::codec::{
     AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence, Element,
     EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
@@ -80,7 +81,12 @@ fn settled_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, Vec<Pass
 /// Two group members and the host, which holds the full group state, whose announcements of the
 /// first round passed, and those announcements.
 fn settled_hosted_group(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
-    let mut nodes = nodes_in(memories, copied_host_config());
+    settled_hosted_group_of(memories, copied_host_config())
+}
+
+/// As [`settled_hosted_group`], with the configuration `config`.
+fn settled_hosted_group_of(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
+    let mut nodes = nodes_in(memories, config);
     let group = group_of(&nodes, HOST_LINE);
     for (index, node) in nodes.iter_mut().enumerate() {
         if index == HOST {
@@ -273,7 +279,7 @@ fn a_device_that_stops_writes_no_evidence_about_another_key_and_reports_none() {
     nodes[FIRST].core.stop(StopReason::BootCountExhausted).unwrap();
     assert!(poll_record(&mut nodes[FIRST].core).is_none());
     assert_eq!(nodes[FIRST].event_kinds(), [super::events::EVENT_KIND_STOPPED]);
-    assert!(nodes[FIRST].core.copied_table.iter().all(|slot| *slot == super::copied::CopiedSlot::default()));
+    assert!(nodes[FIRST].core.copied_table.iter().all(|slot| *slot == CopiedSlot::default()));
 }
 
 #[test]
@@ -758,8 +764,9 @@ fn the_host_keeps_evidence_revokes_the_line_and_passes_the_evidence_to_the_membe
             revoked.push(revoked_in(&polled.bytes));
         }
     }
-    // Each certificate, the first included, revokes it: none issued without it.
-    assert!(!revoked.is_empty());
+    // The first certificate of the restarted host revokes it, and so does each after: none issued
+    // without it.
+    assert_eq!(revoked.first().map(Vec::as_slice), Some(&[FIRST_LINE][..]), "the first certificate");
     assert!(revoked.iter().all(|lines| lines == &[FIRST_LINE]), "{revoked:?}");
     let address = nodes[FIRST].address;
     assert_eq!(give(&mut restarted.core, &address, &earlier), Err(Status::Discarded));
@@ -1147,4 +1154,59 @@ fn evidence_from_the_host_with_a_tail_past_a_slot_still_writes_the_key_reference
         sealed_by(&mut nodes[HOST].core, &first, &PacketContent::Evidence(EvidencePacketContent { evidence: tailed }));
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
     assert_reference_record(&poll_record(&mut nodes[FIRST].core).unwrap(), FIRST_SLOT, &nodes[SECOND]);
+}
+
+/// Transfers and queued data packets of the core of the wipe test.
+const WIPED_TRANSFERS: u32 = 2;
+/// Bytes of the payload of the data packet the wipe test leaves in the queue.
+const QUEUED_PAYLOAD: usize = 16;
+/// A byte of that payload.
+const PAYLOAD_BYTE: u8 = 0x3C;
+
+#[test]
+fn the_wipe_of_a_host_with_peers_pipes_transfers_and_copied_keys_leaves_every_table_empty() {
+    let config = config_with(
+        Limits {
+            max_copied_keys: TEST_COPIED_KEYS,
+            max_hosted_members: TEST_HOSTED_MEMBERS,
+            max_open_transfers: WIPED_TRANSFERS,
+            max_queued_packets: WIPED_TRANSFERS,
+            ..test_limits()
+        },
+        KeyLocation::InLibrary,
+    );
+    let mut memories = memories(&config, DEVICES);
+    {
+        let (mut nodes, group, first_round) = settled_hosted_group_of(&mut memories, config);
+        let earlier = from_node(&first_round, FIRST);
+        let later = second_session(&nodes[FIRST], &group, &earlier);
+        taken_as_evidence(&mut nodes, HOST, FIRST, &later);
+        while let Some(polled) = poll_record(&mut nodes[HOST].core) {
+            written(&mut nodes[HOST], &polled);
+        }
+        // A transfer to the second member with a data packet waiting.
+        let second = nodes[SECOND].device();
+        let core = &mut nodes[HOST].core;
+        let number = core.open_transfer(MESSAGE_TIME, second.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+        let payload = [PAYLOAD_BYTE; QUEUED_PAYLOAD];
+        core.send_data(MESSAGE_TIME, second.as_bytes(), number, crate::codec::MIN_PACKET_NUMBER, false, &payload)
+            .unwrap();
+        assert!(core.peer_table.iter().any(|slot| slot.peer.as_ref().is_some_and(|peer| peer.pipe.keys.is_some())));
+        assert!(core.copied_table.iter().any(|slot| *slot != CopiedSlot::default()));
+        assert!(core.transfer_table.iter().any(|slot| slot.transfer.is_some()));
+        assert!(core.queue_table.iter().any(|slot| *slot != QueueSlot::default()));
+        assert!(core.event_table.iter().any(|slot| *slot != EventSlot::default()));
+        assert!(core.address_table.iter().any(|slot| *slot != AddressSlot::default()));
+        core.wipe().unwrap();
+    }
+    let memory = &memories[HOST];
+    assert!(memory.bytes.iter().all(|byte| *byte == 0), "every area is zero");
+    assert!(memory.store.iter().all(|slot| *slot == StoreSlot::default()));
+    assert!(memory.log.iter().all(|record| *record == LogRecord::default()));
+    assert!(memory.events.iter().all(|slot| *slot == EventSlot::default()));
+    assert!(memory.peers.iter().all(|slot| slot.peer.is_none()));
+    assert!(memory.addresses.iter().all(|slot| *slot == AddressSlot::default()));
+    assert!(memory.copied.iter().all(|slot| *slot == CopiedSlot::default()));
+    assert!(memory.transfers.iter().all(|slot| slot.transfer.is_none()));
+    assert!(memory.queue.iter().all(|slot| *slot == QueueSlot::default()));
 }

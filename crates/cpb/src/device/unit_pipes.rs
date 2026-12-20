@@ -453,6 +453,8 @@ fn an_answer_to_another_session_is_discarded() {
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &to_first.bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
     // Of an earlier session of the second member than the one held: the one held is not sent back.
+    // The answer of a member comes beside its line.
+    assert!(matches!(AnyMessage::decode(&to_first.bytes, first_suite()).unwrap(), AnyMessage::AnnouncementWithLine(_)));
     nodes[SECOND].core.start_session(START + 1).unwrap();
     confirm_records(&mut nodes[SECOND].core);
     for message in collect(&mut nodes) {

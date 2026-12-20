@@ -16,14 +16,16 @@
 
 use super::config::{Config, Limits};
 use super::names::{KeyLocation, RecordKind};
+use super::records::REMOVED_FORM;
 use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
-use super::unit_session_support::{START, external_core};
+use super::unit_session_support::{SESSION_ENTROPY_BYTE, START, external_core};
 use super::unit_support::*;
 use crate::codec::{
     AnnouncedSession, Announcement, CopiedKeyEvidence, Element, OWN_MINOR_VERSION, Reader, SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::sign_signed;
+use crate::status::Status;
 
 /// The copied keys the core of the test keeps, so that their records have places.
 const INPUT_COPIED_KEYS: u32 = 2;
@@ -123,30 +125,75 @@ fn changed(bytes: &[u8]) -> Vec<Vec<u8>> {
     copies
 }
 
-/// Gives `records` back to a new core of the device key `public` in `memory`, the one at
-/// `changed_at` as `copy` under the kind `given_as`, and starts its session; whether it started.
-fn load_and_start(
-    memory: &mut Memory,
-    public: &[u8],
-    records: &[(RecordKind, Vec<u8>)],
-    changed_at: Option<(usize, u32, &[u8])>,
-) -> bool {
-    let mut core = external_core(memory, input_config(), public);
-    for (position, (kind, bytes)) in records.iter().enumerate() {
-        let (given_as, bytes) = match changed_at {
-            Some((at, given_as, copy)) if at == position => (given_as, copy),
-            _ => (kind.value(), bytes.as_slice()),
+/// The records of one device, given back in a test: to a core of the external device key
+/// `external`, or to one that keeps its key in the library if `None`; and what its session start
+/// answers when they are given as written.
+struct RecordSet<'r> {
+    records: Vec<(RecordKind, Vec<u8>)>,
+    external: Option<&'r [u8]>,
+    start: Result<(), Status>,
+}
+
+/// One record given otherwise than as written: the one at `position` of the set, as `bytes`,
+/// under the kind `kind` and the index `index`.
+#[derive(Clone, Copy)]
+struct Given<'b> {
+    position: usize,
+    kind: u32,
+    index: u32,
+    bytes: &'b [u8],
+}
+
+/// Gives the records of `set` back to a new core in `memory`, the one `given` names as it says,
+/// and starts its session; what the start answers.
+fn load_and_start(memory: &mut Memory, set: &RecordSet<'_>, given: Option<Given<'_>>) -> Result<(), Status> {
+    let mut core = if let Some(public) = set.external {
+        external_core(memory, input_config(), public)
+    } else {
+        let mut core = memory.core(in_library_config());
+        core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
+        core
+    };
+    for (position, (kind, bytes)) in set.records.iter().enumerate() {
+        let given = match given {
+            Some(given) if given.position == position => given,
+            _ => Given { position, kind: kind.value(), index: 0, bytes },
         };
-        let length = u64::try_from(bytes.len()).unwrap();
+        let length = u64::try_from(given.bytes.len()).unwrap();
+        // A record of no bytes is given as one empty part.
+        if given.bytes.is_empty() {
+            let _ = core.load_record(given.kind, given.index, length, 0, given.bytes);
+        }
         let mut offset: u64 = 0;
-        for part in bytes.chunks(INPUT_PART) {
-            let _ = core.load_record(given_as, 0, length, offset, part);
+        for part in given.bytes.chunks(INPUT_PART) {
+            let _ = core.load_record(given.kind, given.index, length, offset, part);
             offset = offset.checked_add(u64::try_from(part.len()).unwrap()).unwrap();
         }
     }
-    let started = core.start_session(START).is_ok();
+    let started = core.start_session(START);
     let _ = core.poll_store();
     started
+}
+
+/// The configuration of a core that keeps its device key in the library.
+fn in_library_config() -> Config {
+    config_with(Limits { max_copied_keys: INPUT_COPIED_KEYS, ..test_limits() }, KeyLocation::InLibrary)
+}
+
+/// The records of a device that keeps its key in the library, outside any group: its device key
+/// and its boot count with the random seed.
+fn device_records() -> Vec<(RecordKind, Vec<u8>)> {
+    let mut memory = Memory::new(&in_library_config(), PIPE_BYTE);
+    let mut core = memory.core(in_library_config());
+    core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
+    let suite = u32::from(first_suite().value());
+    assert!(core.generate_device_key(suite).is_err(), "the seed of the startup is stored first");
+    let mut written = vec![store_next(&mut core)];
+    core.generate_device_key(suite).unwrap();
+    written.push(store_next(&mut core));
+    let kinds: Vec<RecordKind> = written.iter().map(|polled| polled.kind).collect();
+    assert_eq!(kinds, [RecordKind::BootCountAndSeed, RecordKind::DeviceKey]);
+    written.into_iter().map(|polled| (polled.kind, polled.bytes)).collect()
 }
 
 #[test]
@@ -168,25 +215,47 @@ fn no_record_given_back_makes_the_core_panic() {
     member_records.extend(copied_records(&member_group, &copied_private, &copied_public));
     let mut host_records = host_group.host_records();
     host_records.extend(copied_records(&host_group, &copied_private, &copied_public));
+    // The record of the removal of the member stops it before its session.
+    let mut removed_records = member_group.member_records(OWN_LINE);
+    let removed_kind = u16::try_from(RecordKind::Removed.value()).unwrap();
+    let removed = [&removed_kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.to_be_bytes()].concat();
+    removed_records.push((RecordKind::Removed, removed));
+    let sets = [
+        RecordSet { records: member_records, external: Some(&public), start: Ok(()) },
+        RecordSet { records: host_records, external: Some(&public), start: Ok(()) },
+        RecordSet { records: removed_records, external: Some(&public), start: Err(Status::Stopped) },
+        RecordSet { records: device_records(), external: None, start: Ok(()) },
+    ];
     let kinds: Vec<u32> = RecordKind::ALL.iter().map(|kind| kind.value()).chain(UNKNOWN_KINDS).collect();
     let mut memory = Memory::new(&input_config(), PIPE_BYTE);
     let mut trials: usize = 0;
-    for records in [&member_records, &host_records] {
-        assert!(load_and_start(&mut memory, &public, records, None), "the records as written start a session");
-        for (at, (kind, bytes)) in records.iter().enumerate() {
-            // The record as written, as every other kind.
-            for given_as in kinds.iter().copied().filter(|other| *other != kind.value()) {
-                load_and_start(&mut memory, &public, records, Some((at, given_as, bytes)));
+    for set in &sets {
+        assert_eq!(load_and_start(&mut memory, set, None), set.start, "the records as written");
+        for (position, (kind, bytes)) in set.records.iter().enumerate() {
+            let as_written = Given { position, kind: kind.value(), index: 0, bytes };
+            // The record as written, as every other kind and under other indexes.
+            for kind in kinds.iter().copied().filter(|other| *other != kind.value()) {
+                let _ = load_and_start(&mut memory, set, Some(Given { kind, ..as_written }));
+                trials = trials.checked_add(1).unwrap();
+            }
+            for index in OTHER_INDEXES {
+                let _ = load_and_start(&mut memory, set, Some(Given { index, ..as_written }));
                 trials = trials.checked_add(1).unwrap();
             }
             for copy in changed(bytes) {
-                load_and_start(&mut memory, &public, records, Some((at, kind.value(), &copy)));
+                let _ = load_and_start(&mut memory, set, Some(Given { bytes: &copy, ..as_written }));
                 trials = trials.checked_add(1).unwrap();
             }
         }
     }
     assert!(trials > MIN_TRIALS);
 }
+
+/// Indexes other than 0 a record is given under: the second generation or copied key, the place
+/// of the evidence about the own key, past every place, and the largest.
+const OTHER_INDEXES: [u32; 4] = [1, INPUT_COPIED_KEYS, INPUT_COPIED_KEYS + 1, u32::MAX];
+/// The number of the group state whose removal the removed record names.
+const REMOVING: u32 = 7;
 
 /// The boot count of the announcements of the evidence the test makes.
 const RECORD_BOOT_COUNT: u32 = 3;

@@ -344,6 +344,27 @@ fn a_suspension_whose_signature_is_cancelled_is_not_in_force_nor_certified_after
     let written = records_with(&mut core, Status::Ok);
     assert_eq!(read_issued(&group, &written[0].bytes, &public), (THIRD_HOST_NUMBER, vec![], vec![], true));
     assert_eq!(core.poll_event().unwrap(), None);
+    // A lifted suspension whose signature is cancelled: the member stays suspended, in force and
+    // in the certificate after.
+    let sign_next = |core: &mut Core<'_>| {
+        let request = core.poll_signature_request().unwrap().unwrap();
+        let (id, content) = (request.request_id, request.signed_content.to_vec());
+        core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+        records_with(core, Status::Ok)
+    };
+    core.suspend_member(LATER, member.as_bytes()).unwrap();
+    sign_next(&mut core);
+    while core.poll_event().unwrap().is_some() {}
+    assert!(core.hosted_marks_of(FIRST_LINE).0);
+    core.cancel_suspension(LATER, member.as_bytes()).unwrap();
+    let cancelled = core.poll_signature_request().unwrap().unwrap().request_id;
+    core.cancel_signature_request(cancelled).unwrap();
+    assert_eq!(core.poll_event().unwrap(), None);
+    assert!(core.hosted_marks_of(FIRST_LINE).0);
+    core.certify_group_state(LATER).unwrap();
+    let written = sign_next(&mut core);
+    let (_, suspended, revoked, _) = read_issued(&group, &written[0].bytes, &public);
+    assert_eq!((suspended, revoked), (vec![FIRST_LINE], vec![]));
 }
 
 #[test]

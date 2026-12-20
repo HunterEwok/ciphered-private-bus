@@ -388,6 +388,51 @@ fn a_packet_no_key_opens_is_discarded_and_a_key_that_reaches_nfail_is_dropped() 
     assert_eq!(refused(&nodes, HOST), Rule::PacketKey);
 }
 
+/// The receiving keys of the pipe of slot `slot`.
+fn receiving_keys<'a>(core: &'a mut Core<'_>, slot: usize) -> &'a mut crate::crypto::schedule::PacketKeys {
+    let keys = core.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
+    &mut keys.receive.as_mut().unwrap().keys
+}
+
+/// The count of failed packets of the receiving key of slot `slot`.
+fn failed_under(core: &Core<'_>, slot: usize) -> u64 {
+    let keys = core.peer_table[slot].peer.as_ref().unwrap().pipe.keys.as_ref().unwrap();
+    keys.receive.as_ref().unwrap().failed.failed()
+}
+
+#[test]
+fn a_pointer_two_keys_share_is_tried_under_each_and_a_pointer_of_no_key_counts_against_none() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, _) = settled(&mut memories);
+    // The member whose pipe at the host comes later in the table sends; the earlier key is tried
+    // first.
+    let mut members = [FIRST, SECOND].map(|node| (slot_of(&nodes[HOST].core, &nodes[node].device()), node));
+    members.sort_unstable();
+    let [(earlier, _), (later, sender)] = members;
+    let line = line_packet_of(&mut nodes, sender, HOST);
+    // A pointer of no key counts against no key.
+    let mut forged = line.clone();
+    forged[crate::codec::MESSAGE_HEADER_LENGTH..crate::codec::PACKET_HEADER_LENGTH].fill(FORGED_BYTE);
+    assert_eq!(give_to(&mut nodes, HOST, sender, &forged), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, HOST), Rule::PacketKey);
+    assert_eq!([failed_under(&nodes[HOST].core, earlier), failed_under(&nodes[HOST].core, later)], [0, 0]);
+    // The earlier key takes the pointer of the later one: the packet fails under the first key it
+    // is tried under, opens under the other, and counts against neither.
+    let pointer = *receiving_keys(&mut nodes[HOST].core, later).key_pointer();
+    receiving_keys(&mut nodes[HOST].core, earlier).set_key_pointer_for_tests(pointer);
+    let mut broken = line.clone();
+    let last = broken.len() - 1;
+    broken[last] ^= FLIPPED_BIT;
+    assert_eq!(give_to(&mut nodes, HOST, sender, &line), Ok(()));
+    assert_eq!([failed_under(&nodes[HOST].core, earlier), failed_under(&nodes[HOST].core, later)], [0, 0]);
+    // A packet that opens under neither counts against each.
+    assert_eq!(give_to(&mut nodes, HOST, sender, &broken), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, HOST), Rule::PacketKey);
+    let counted = failed_under(&nodes[HOST].core, later);
+    assert!(counted > 0);
+    assert_eq!(failed_under(&nodes[HOST].core, earlier), counted);
+}
+
 #[test]
 fn a_key_that_may_seal_no_further_packet_begins_a_new_session() {
     let mut memories = memories(&test_config(), DEVICES);

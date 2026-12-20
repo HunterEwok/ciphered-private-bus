@@ -15,8 +15,8 @@
     feature = "suite-0x0006"
 ))]
 
-use super::events::EVENT_KIND_SESSION_STARTED;
-use super::names::{KeyLocation, LogLevel, Rule};
+use super::events::{EVENT_KIND_SESSION_STARTED, Event};
+use super::names::{KeyLocation, LogLevel, Role, Rule, StopReason};
 use super::session::{MILLISECONDS_PER_SECOND, PURPOSE_SESSION_ANNOUNCEMENT, SIGNING_KEY_DEVICE};
 use super::transmit::Destination;
 use super::unit_group_support::*;
@@ -267,6 +267,33 @@ fn a_cancelled_signature_leaves_the_session_unannounced_until_the_next_session()
     let (request_id, content) = (request.request_id, request.signed_content.to_vec());
     core.supply_signature(request_id, &sign(group.suite, &private, &content)).unwrap();
     assert!(poll_message(&mut core).is_some());
+}
+
+#[test]
+fn a_session_of_the_largest_boot_count_that_reaches_its_lifetime_stops_the_device() {
+    let config = test_config();
+    let mut memory = Memory::new(&config, SESSION_FILL_BYTE);
+    let (mut core, public) = keyed_core(&mut memory, config);
+    let group = group_with(&public, MEMBER_INDEX);
+    join(&mut core, &group, MEMBER_INDEX);
+    while poll_message(&mut core).is_some() {}
+    while core.poll_event().unwrap().is_some() {}
+    // The session runs under the last boot count.
+    core.boot_count = u32::MAX;
+    let deadline = core.poll_deadline().unwrap().unwrap();
+    assert_eq!(core.handle_timeout(deadline), Err(Status::Stopped), "as a start after the last session");
+    assert_eq!(
+        core.poll_event().unwrap().map(|(event, _)| event),
+        Some(Event::Stopped { reason: StopReason::BootCountExhausted })
+    );
+    let state = core.state();
+    assert_eq!(
+        (state.role, state.stop_reason, state.boot_count),
+        (Role::Stopped, StopReason::BootCountExhausted, u32::MAX)
+    );
+    assert!(poll_record(&mut core).is_none(), "no boot count past the last");
+    assert!(poll_message(&mut core).is_none(), "no session after it");
+    assert!(core.areas.session_private.iter().all(|byte| *byte == 0), "the session private key is erased");
 }
 
 #[test]

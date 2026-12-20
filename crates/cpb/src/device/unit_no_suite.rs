@@ -3,7 +3,7 @@
 
 //! Unit tests of a configuration in every build, also one without a cipher suite.
 
-use super::config::{Config, Limits, MIN_ADDRESSES_PER_PEER, MIN_MESSAGE_PART};
+use super::config::{Config, Limits, MAX_OBJECT_SIZE, MIN_ADDRESSES_PER_PEER, MIN_MESSAGE_PART};
 use super::names::KeyLocation;
 use crate::codec::{CipherSuite, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
@@ -72,6 +72,22 @@ fn the_memory_of_a_configuration_grows_with_its_limits_and_overflow_is_refused()
         0,
     )
     .unwrap();
+    // A header past the largest object is refused before any table is placed.
     let result = huge.plan().and_then(|plan| plan.layout(usize::MAX));
     assert_eq!(result.unwrap_err().status, Status::InvalidArgument);
+    // On a 64-bit platform the tables of the largest limits fit; moved by a header so that their
+    // end passes the largest object of the platform, they are refused, and one step less is not.
+    #[cfg(target_pointer_width = "64")]
+    {
+        /// A step a multiple of the alignment of every table, so that each moves as the header.
+        const STEP: usize = 64;
+        let plan = huge.plan().unwrap();
+        let size = plan.layout(HEADER).unwrap().size;
+        assert!(size > large_layout.size);
+        let room = MAX_OBJECT_SIZE.checked_sub(size).unwrap().checked_div(STEP).unwrap().checked_mul(STEP).unwrap();
+        let fits = HEADER.checked_add(room).unwrap();
+        assert_eq!(plan.layout(fits).unwrap().size, size.checked_add(room).unwrap());
+        let past = fits.checked_add(STEP).unwrap();
+        assert_eq!(plan.layout(past).unwrap_err().status, Status::InvalidArgument);
+    }
 }

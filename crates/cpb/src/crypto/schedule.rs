@@ -345,6 +345,23 @@ impl PacketKeys {
         &self.key_pointer
     }
 
+    /// Gives the keys the pointer `pointer`: for tests of two keys that share one (format 9.3), which
+    /// need a cipher suite.
+    #[cfg(all(
+        test,
+        any(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005",
+            feature = "suite-0x0006"
+        )
+    ))]
+    pub(crate) const fn set_key_pointer_for_tests(&mut self, pointer: [u8; KEY_POINTER_LENGTH]) {
+        self.key_pointer = pointer;
+    }
+
     /// The keys with every byte `byte`: for the test of `Debug`.
     #[cfg(test)]
     pub(crate) const fn filled_for_tests(byte: u8) -> Self {

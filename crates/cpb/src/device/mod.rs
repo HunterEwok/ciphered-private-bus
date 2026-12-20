@@ -187,7 +187,8 @@ struct Areas<'m> {
 
 /// The generation of the records of a group state and its lines whose lengths are `lengths` in the
 /// areas `areas`, if they are whole: the group state and the own line of one generation, and the
-/// host's line of that generation or none. Each was read alone when it was given back.
+/// host's line of that generation unless the own line is the host's (format 6.2). Each was read
+/// alone when it was given back.
 fn whole_generation(
     config: &Config,
     lengths: (Option<usize>, Option<usize>, Option<usize>),
@@ -195,9 +196,12 @@ fn whole_generation(
 ) -> Option<u32> {
     let state = group::decode_group_state(areas.0.get(..lengths.0?)?, config).ok()?;
     let own = group::decode_own_line(areas.1.get(..lengths.1?)?, config).ok()?;
+    let own_is_host = own.line.line.proof.line_index == state.state.host;
     let host_matches = match lengths.2 {
-        None => true,
-        Some(length) => group::decode_host_line(areas.2.get(..length)?, config).ok()?.generation == state.generation,
+        None => own_is_host,
+        Some(length) => {
+            !own_is_host && group::decode_host_line(areas.2.get(..length)?, config).ok()?.generation == state.generation
+        }
     };
     (own.generation == state.generation && host_matches).then_some(state.generation)
 }
@@ -435,6 +439,15 @@ enum Phase {
     Wiped,
 }
 
+/// What a start of a session took of the records of the group given back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TakenGroup {
+    /// No start has taken them yet.
+    NotYet,
+    /// Taken: the group they hold, if any.
+    Taken(Option<HeldGroup>),
+}
+
 /// The device key the core holds: its suite, where its private key is, and whether its record is
 /// stored. Its bytes are in the areas of the core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -545,6 +558,10 @@ pub struct Core<'m> {
     /// The record index under which the records of the group state held and its lines are
     /// written; the next generation goes under the other one (see [`group`]).
     held_index: u32,
+    /// What the first start of a session took of the records of the group given back, kept for a
+    /// start that is tried again after a failure the application can remedy: the records are
+    /// taken once.
+    group_taken: TakenGroup,
     group: Option<HeldGroup>,
     hosted: Option<host::Hosted>,
     session: Option<OwnSession>,
@@ -631,6 +648,7 @@ impl<'m> Core<'m> {
             copied_suite: None,
             group_records: GroupRecordLengths::default(),
             held_index: ONLY_INDEX,
+            group_taken: TakenGroup::NotYet,
             group: None,
             hosted: None,
             session: None,
@@ -801,8 +819,9 @@ impl<'m> Core<'m> {
     ///
     /// # Errors
     ///
-    /// - `CPB_STATUS_WRONG_STATE` after the session started, after a refused record, after
-    ///   [`Self::wipe`], or for the record of the random seed once the seed of this startup is made.
+    /// - `CPB_STATUS_WRONG_STATE` after the session started or a start of a session took the
+    ///   records given back, after a refused record, after [`Self::wipe`], or for the record of the
+    ///   random seed once the seed of this startup is made.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order, past the length of the record or
     ///   of another record begun before; the call changes nothing.
     /// - `CPB_STATUS_INVALID_RECORD`, `CPB_STATUS_RECORD_TOO_NEW` or
@@ -840,7 +859,8 @@ impl<'m> Core<'m> {
         bytes: &[u8],
     ) -> Result<(), Failure> {
         self.check_not_wiped()?;
-        if self.phase != Phase::Loading {
+        // A start of a session that failed took the records given back.
+        if self.phase != Phase::Loading || self.group_taken != TakenGroup::NotYet {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         }
         let invalid_argument = |location| Failure::new(Status::InvalidArgument, SECTION_PARTS, location);
@@ -1124,7 +1144,7 @@ impl<'m> Core<'m> {
     }
 
     /// Whether the records of a group member name a later group state than the full group state
-    /// given back.
+    /// given back: group states are ordered by epoch, then by number (format 5).
     fn member_set_is_later(&self) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         let lengths = self.group_records;
@@ -1136,7 +1156,8 @@ impl<'m> Core<'m> {
         // Both were read alone when they were given back.
         let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
         let (_, hosted, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
-        Ok(member.group_state_number > hosted.group_state.group_state_number)
+        let hosted = &hosted.group_state;
+        Ok((member.group.epoch, member.group_state_number) > (hosted.group.epoch, hosted.group_state_number))
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1309,7 +1330,15 @@ impl<'m> Core<'m> {
             return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
         }
         // The records are all given back before the first session (`api.md` 3.1).
-        let group = if self.phase == Phase::Loading { self.take_group_records(key)? } else { self.group };
+        let group = match (self.phase, self.group_taken) {
+            (Phase::Loading, TakenGroup::Taken(taken)) => taken,
+            (Phase::Loading, TakenGroup::NotYet) => {
+                let taken = self.take_group_records(key)?;
+                self.group_taken = TakenGroup::Taken(taken);
+                taken
+            }
+            _ => self.group,
+        };
         // Evidence that the own key is copied, stored before a restart, stops the device again
         // (format 7.3, 9.8).
         if self.phase == Phase::Loading && self.check_copied_records(group.map(|held| held.suite))? {

@@ -199,6 +199,84 @@ fn a_generation_cut_short_by_a_restart_leaves_the_one_before() {
     assert_eq!(core.held_index, 0);
 }
 
+/// The record of a device key made by an earlier startup, and its public key.
+fn device_key_record() -> (Vec<u8>, Vec<u8>) {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let mut core = memory.core(test_config());
+    let suite = u32::from(first_suite().value());
+    core.add_entropy(&entropy(ENTROPY_BYTE)).unwrap();
+    assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+    store_next(&mut core);
+    core.generate_device_key(suite).unwrap();
+    let record = store_next(&mut core);
+    assert_eq!(record.kind, RecordKind::DeviceKey);
+    (record.bytes, core.device_public_key().unwrap().to_vec())
+}
+
+#[test]
+fn a_start_tried_again_after_a_failure_takes_the_generation_the_first_try_took() {
+    let (key_record, public) = device_key_record();
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let mut core = memory.core(test_config());
+    load(&mut core, RecordKind::DeviceKey, &key_record, LOAD_PART).unwrap();
+    let mut group = group_of(&public);
+    load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
+    load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
+    group.group_state_number += 1;
+    group.sign();
+    load_all_at(&mut core, SECOND_INDEX, &generation_records(&group, LATER_GENERATION));
+    // No random seed of this startup and no bytes of the application yet.
+    assert_eq!(core.start_session(NOW), Err(Status::NeedsEntropy));
+    // The records were taken: none is given back after it.
+    assert_eq!(load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART), Err(Status::WrongState));
+    core.add_entropy(&entropy(ENTROPY_BYTE)).unwrap();
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER + 1);
+    assert_eq!(core.held_index, SECOND_INDEX, "the next generation goes under the other index");
+    assert_eq!(core.group.unwrap().generation, LATER_GENERATION);
+}
+
+/// The records of a generation whose own line is the host's: no line of the host.
+fn host_generation_records(group: &TestGroup, generation: u32) -> Vec<(RecordKind, Vec<u8>)> {
+    vec![
+        (RecordKind::GroupState, group.group_state_record_of(generation, true)),
+        (RecordKind::OwnLine, group.own_line_record_of(group.host, generation, true)),
+    ]
+}
+
+#[test]
+fn a_generation_whose_line_of_the_host_was_not_written_leaves_the_one_before() {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, public) = device_with_key(&mut memory);
+    let mut group = group_of(&public);
+    load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
+    load_all_at(&mut core, 0, &generation_records(&group, FIRST_GENERATION));
+    group.group_state_number += 1;
+    group.sign();
+    // The group state and the own line of the next generation were written, the host's line not.
+    let cut = generation_records(&group, LATER_GENERATION);
+    load_all_at(&mut core, SECOND_INDEX, &cut[..2]);
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(core.held_index, 0);
+
+    // The host: a later generation with a line of the host is not whole.
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, public) = device_with_key(&mut memory);
+    let suite = first_suite();
+    let mut group = TestGroup::new(suite, &[public, other_key(suite, 1)], OWN_INDEX);
+    load(&mut core, RecordKind::Group, &group.group_record(), LOAD_PART).unwrap();
+    load_all_at(&mut core, 0, &host_generation_records(&group, FIRST_GENERATION));
+    group.group_state_number += 1;
+    group.sign();
+    let mut with_host_line = host_generation_records(&group, LATER_GENERATION);
+    with_host_line.push((RecordKind::HostLine, group.host_line_record_of(OWN_INDEX, LATER_GENERATION)));
+    load_all_at(&mut core, SECOND_INDEX, &with_host_line);
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.state().group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!(core.held_index, 0);
+}
+
 #[test]
 fn records_of_one_group_state_with_other_generations_are_refused() {
     let mut memory = Memory::new(&test_config(), FILL_BYTE);

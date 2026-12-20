@@ -386,6 +386,28 @@ fn the_records_of_the_later_group_state_are_taken_when_both_sets_are_given() {
     }
 }
 
+#[test]
+fn records_of_a_group_member_of_a_later_epoch_are_later_than_a_full_group_state_of_a_higher_number() {
+    let mut memory = Memory::new(&host_config(), 0);
+    let (mut core, public) = host_core(&mut memory);
+    let mut hosting = hosted_group(&public);
+    hosting.group_state_number = TEST_GROUP_STATE_NUMBER.checked_add(1).unwrap();
+    hosting.sign();
+    // A host that became a group member in the next epoch, whose numbers start again.
+    let mut member = hosted_group(&public);
+    member.host = MEMBER_INDEX;
+    member.lines.iter_mut().for_each(|line| line.permissions.clear());
+    member.epoch = TEST_EPOCH.checked_add(EPOCH_STEP).unwrap();
+    member.sign();
+    let mut records = member.member_records(HOST_INDEX);
+    records.push((RecordKind::FullGroupState, hosting.full_group_state_record()));
+    load_all(&mut core, &records);
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.state().role, Role::Member);
+    assert_eq!((core.state().epoch, core.state().group_state_number), (member.epoch, TEST_GROUP_STATE_NUMBER));
+    assert!(core.hosted.is_none());
+}
+
 // ---------------------------------------------------------------------------------------------
 // Announcements at the host (format 7.5; C.3, host, `session_announcement`).
 

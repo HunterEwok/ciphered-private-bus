@@ -91,6 +91,16 @@ fn private_scalar(bytes: &[u8]) -> Result<Zeroizing<NonZeroScalar>, CryptoError>
     NonZeroScalar::from_repr(*repr).into_option().map(Zeroizing::new).ok_or(CryptoError::NotAKey)
 }
 
+/// The scalar of a private signing key: as [`private_scalar`], and below n - 1, since signing
+/// inverts `1 + d` (GB/T 32918.1, Section 6.1: d in [1, n - 2]).
+fn signing_scalar(bytes: &[u8]) -> Result<Zeroizing<NonZeroScalar>, CryptoError> {
+    let scalar = private_scalar(bytes)?;
+    if bool::from(Scalar::ONE.add(&scalar).is_zero()) {
+        return Err(CryptoError::NotAKey);
+    }
+    Ok(scalar)
+}
+
 /// Writes the uncompressed point of `public` into `out`.
 fn write_point(public: &PublicKey, out: &mut [u8]) -> Result<(), CryptoError> {
     super::write_exact(out, public.to_sec1_point(false).as_bytes())
@@ -153,8 +163,11 @@ fn sign_digest(
     if bool::from(r.is_zero() | r.add(&k).is_zero()) {
         return Err(CryptoError::Sign);
     }
-    let inverse = Option::<Scalar>::from(Scalar::ONE.add(private).invert()).ok_or(CryptoError::Sign)?;
-    let s = inverse.multiply(&k.sub(&r.multiply(private)));
+    // Each value below gives the private key from public ones: erased when dropped.
+    let inverse = Zeroizing::new(Option::<Scalar>::from(Scalar::ONE.add(private).invert()).ok_or(CryptoError::Sign)?);
+    let product = Zeroizing::new(r.multiply(private));
+    let difference = Zeroizing::new(k.sub(&product));
+    let s = inverse.multiply(&difference);
     let value = Signature::from_scalars(r, s).map_err(|_| CryptoError::Sign)?;
     signature.copy_from_slice(&value.to_bytes());
     Ok(())
@@ -176,11 +189,13 @@ impl Sm2Sm4GcmSm3 {
 /// `DH(skX, pkY)`: the x coordinate of `skX · pkY`.
 fn diffie_hellman(private: &[u8], public: &[u8], out: &mut [u8]) -> Result<(), CryptoError> {
     let scalar = private_scalar(private).map_err(|_| CryptoError::Encoding)?;
-    let point = Mul::mul(ProjectivePoint::from(*public_key(public)?.as_affine()), &**scalar);
+    // The shared point is secret: erased when dropped, as its affine form and its x coordinate.
+    let point = Zeroizing::new(Mul::mul(ProjectivePoint::from(*public_key(public)?.as_affine()), &**scalar));
     if bool::from(point.is_identity()) {
         return Err(CryptoError::Encoding);
     }
-    let x = Zeroizing::new(point.to_affine().x());
+    let affine = Zeroizing::new(point.to_affine());
+    let x = Zeroizing::new(affine.x());
     super::write_exact(out, &x)
 }
 
@@ -298,7 +313,7 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
         if private.len() != SCALAR_LENGTH {
             return Err(CryptoError::Length);
         }
-        let scalar = private_scalar(candidate)?;
+        let scalar = signing_scalar(candidate)?;
         write_point(&PublicKey::from_secret_scalar(&scalar), public)?;
         private.copy_from_slice(candidate);
         Ok(())
@@ -313,7 +328,7 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
         signature: &mut [u8],
     ) -> Result<(), CryptoError> {
         check_signed_parts(message)?;
-        let scalar = private_scalar(private).map_err(|error| match error {
+        let scalar = signing_scalar(private).map_err(|error| match error {
             CryptoError::NotAKey => CryptoError::Encoding,
             other => other,
         })?;

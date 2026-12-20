@@ -121,8 +121,8 @@ impl HmacDrbg {
             self.update(&[additional_input]);
         }
         for chunk in out.chunks_mut(OUTPUT_LENGTH) {
-            let previous = self.value;
-            hmac_into(&self.key, &[&previous], &mut self.value);
+            let previous = Zeroizing::new(self.value);
+            hmac_into(&self.key, &[&*previous], &mut self.value);
             let length = chunk.len();
             if let Some(source) = self.value.get(..length) {
                 chunk.copy_from_slice(source);
@@ -144,15 +144,15 @@ impl HmacDrbg {
     }
 
     fn update_half(&mut self, separator: u8, parts: &[&[u8]]) {
-        let value = self.value;
+        let value = Zeroizing::new(self.value);
         let mut mac = keyed(&self.key);
-        mac.update(&value);
+        mac.update(&*value);
         mac.update(&[separator]);
         for part in parts {
             mac.update(part);
         }
         FixedOutput::finalize_into(mac, (&mut self.key).into());
-        hmac_into(&self.key, &[&value], &mut self.value);
+        hmac_into(&self.key, &[&*value], &mut self.value);
     }
 
     /// The working state, for the record that keeps it from one startup to the next

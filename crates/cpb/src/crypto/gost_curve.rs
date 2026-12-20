@@ -329,11 +329,10 @@ impl<const LIMBS: usize> Curve<LIMBS> {
             return Err(CryptoError::Sign);
         }
         let r = self.x_mod_order(&Zeroizing::new(self.multiply(&self.base, k)))?;
-        let s = self
-            .scalar(&r)
-            .mul(&Zeroizing::new(self.scalar(private)))
-            .add(&Zeroizing::new(self.scalar(k)).mul(&self.scalar(digest)))
-            .retrieve();
+        // Each product gives the private key or k from public values: erased when dropped.
+        let first = Zeroizing::new(self.scalar(&r).mul(&Zeroizing::new(self.scalar(private))));
+        let second = Zeroizing::new(Zeroizing::new(self.scalar(k)).mul(&self.scalar(digest)));
+        let s = first.add(&second).retrieve();
         if r.is_nonzero().and(s.is_nonzero()).not().to_bool() {
             return Err(CryptoError::Sign);
         }

@@ -24,6 +24,9 @@ const K: &str = "000000000000000000000000000000000000000000000000000000000123456
 const K_TIMES_BASE_X: &str = "63cb2de872e5dd595a57aae8b62bd596ff0ddc528dbd474ffc42b4e88a46eff3";
 const DIGEST_FOR_R_ZERO: &str = "9c34d2168d1a22a6a5a8551749d42a6872f603189408bddb57793f20af8e5130";
 const DIGEST_FOR_R_PLUS_K_N: &str = "9c34d2168d1a22a6a5a8551749d42a6872f603189408bddb57793f20ae6b0bc9";
+/// The order n of curveSM2 less one and less two (GB/T 32918.5): a signing key is at most n - 2.
+const ORDER_LESS_ONE: &str = "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54122";
+const ORDER_LESS_TWO: &str = "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54121";
 /// Signatures with as many different `k`, each checked by the verifier of the crate.
 const RANDOM_SIGNATURES: u32 = 4096;
 
@@ -80,4 +83,20 @@ fn signatures_with_many_k_verify_with_the_crate() {
         crypto.sign(Signer::Device, &private, message, &randomness, &mut signature).unwrap();
         assert_eq!(crypto.verify(Signer::Device, &public, message, &signature), Ok(()), "draw {draw}");
     }
+}
+
+#[test]
+fn a_signing_key_of_n_less_one_is_not_a_key_and_n_less_two_signs() {
+    let crypto: &dyn SuiteCrypto = &SUITE;
+    let sizes = crypto.private_lengths().signature(Signer::Device);
+    let (mut private, mut public) = (vec![0; sizes.private_key], vec![0; crypto.suite().lengths().device_key]);
+    let message: &[&[u8]] = &[b"signature content"];
+    let randomness = vec![PRIVATE_KEY_BYTE; sizes.randomness];
+    let mut signature = [0; SIGNATURE_LENGTH];
+    let last = hex(ORDER_LESS_ONE);
+    assert_eq!(crypto.signature_key_pair(Signer::Device, &last, &mut private, &mut public), Err(CryptoError::NotAKey));
+    assert_eq!(crypto.sign(Signer::Device, &last, message, &randomness, &mut signature), Err(CryptoError::Encoding));
+    crypto.signature_key_pair(Signer::Device, &hex(ORDER_LESS_TWO), &mut private, &mut public).unwrap();
+    crypto.sign(Signer::Device, &private, message, &randomness, &mut signature).unwrap();
+    assert_eq!(crypto.verify(Signer::Device, &public, message, &signature), Ok(()));
 }

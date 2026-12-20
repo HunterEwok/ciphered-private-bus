@@ -1,0 +1,3 @@
+# Build output when Cargo runs from outside this folder; from inside, .cargo/config.toml puts it
+# under the target folder of the repository.
+/target/

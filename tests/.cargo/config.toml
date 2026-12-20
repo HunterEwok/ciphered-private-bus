@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The build output of the conformance suite goes under the target folder of the repository, which
+# Git and the linters already leave out.
+[build]
+target-dir = "../target/conformance"

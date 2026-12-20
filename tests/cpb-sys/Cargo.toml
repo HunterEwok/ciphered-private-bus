@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+[package]
+name = "cpb-sys"
+description = "Declarations of include/cpb.h for the conformance suite, checked against the C layout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+links = "cpb"
+build = "build.rs"
+
+[lints]
+workspace = true

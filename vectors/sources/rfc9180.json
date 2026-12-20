@@ -1,0 +1,97 @@
+{
+ "source": "RFC 9180, Hybrid Public Key Encryption",
+ "url": "https://www.rfc-editor.org/rfc/rfc9180.txt",
+ "sha256": "f45a8b7c30231b26d668b1e8168074e5ab514b174d656b67e859895117f1f8f6",
+ "cases": [
+  {
+   "section": "A.3.1",
+   "kind": "dhkem",
+   "kem": "DHKEM(P-256, HKDF-SHA256)",
+   "kem_id": 16,
+   "ikmE": "4270e54ffd08d79d5928020af4686d8f6b7d35dbe470265f1f5aa22816ce860e",
+   "pkEm": "04a92719c6195d5085104f469a8b9814d5838ff72b60501e2c4466e5e67b325ac98536d7b61a1af4b78e5b7f951c0900be863c403ce65c9bfcb9382657222d18c4",
+   "skEm": "4995788ef4b9d6132b249ce59a77281493eb39af373d236a1fe415cb0c2d7beb",
+   "ikmR": "668b37171f1072f3cf12ea8a236a45df23fc13b82af3609ad1e354f6ef817550",
+   "pkRm": "04fe8c19ce0905191ebc298a9245792531f26f0cece2460639e8bc39cb7f706a826a779b4cf969b8a0e539c7f62fb3d30ad6aa8f80e30f1d128aafd68a2ce72ea0",
+   "skRm": "f3ce7fdae57e1a310d87f1ebbde6f328be0a99cdbcadf4d6589cf29de4b8ffd2",
+   "enc": "04a92719c6195d5085104f469a8b9814d5838ff72b60501e2c4466e5e67b325ac98536d7b61a1af4b78e5b7f951c0900be863c403ce65c9bfcb9382657222d18c4",
+   "shared_secret": "c0d26aeab536609a572b07695d933b589dcf363ff9d93c93adea537aeabb8cb8"
+  },
+  {
+   "kind": "hpke",
+   "section": "A.5.1",
+   "kem_id": 16,
+   "kdf_id": 1,
+   "aead_id": 3,
+   "info": "4f6465206f6e2061204772656369616e2055726e",
+   "pkRm": "04a697bffde9405c992883c5c439d6cc358170b51af72812333b015621dc0f40bad9bb726f68a5c013806a790ec716ab8669f84f6b694596c2987cf35baba2a006",
+   "skRm": "a4d1c55836aa30f9b3fbb6ac98d338c877c2867dd3a77396d13f68d3ab150d3b",
+   "enc": "04c07836a0206e04e31d8ae99bfd549380b072a1b1b82e563c935c095827824fc1559eac6fb9e3c70cd3193968994e7fe9781aa103f5b50e934b5b2f387e381291",
+   "shared_secret": "806520f82ef0b03c823b7fc524b6b55a088f566b9751b89551c170f4113bd850",
+   "key": "a8f45490a92a3b04d1dbf6cf2c3939ad8bfc9bfcb97c04bffe116730c9dfe3fc",
+   "base_nonce": "726b4390ed2209809f58c693",
+   "exporter_secret": "4f9bd9b3a8db7d7c3a5b9d44fdc1f6e37d5d77689ade5ec44a7242016e6aa205",
+   "encryptions": [
+    {
+     "sequence_number": "0",
+     "pt": "4265617574792069732074727574682c20747275746820626561757479",
+     "aad": "436f756e742d30",
+     "nonce": "726b4390ed2209809f58c693",
+     "ct": "6469c41c5c81d3aa85432531ecf6460ec945bde1eb428cb2fedf7a29f5a685b4ccb0d057f03ea2952a27bb458b"
+    },
+    {
+     "sequence_number": "1",
+     "pt": "4265617574792069732074727574682c20747275746820626561757479",
+     "aad": "436f756e742d31",
+     "nonce": "726b4390ed2209809f58c692",
+     "ct": "f1564199f7e0e110ec9c1bcdde332177fc35c1adf6e57f8d1df24022227ffa8716862dbda2b1dc546c9d114374"
+    },
+    {
+     "sequence_number": "2",
+     "pt": "4265617574792069732074727574682c20747275746820626561757479",
+     "aad": "436f756e742d32",
+     "nonce": "726b4390ed2209809f58c691",
+     "ct": "39de89728bcb774269f882af8dc5369e4f3d6322d986e872b3a8d074c7c18e8549ff3f85b6d6592ff87c3f310c"
+    },
+    {
+     "sequence_number": "4",
+     "pt": "4265617574792069732074727574682c20747275746820626561757479",
+     "aad": "436f756e742d34",
+     "nonce": "726b4390ed2209809f58c697",
+     "ct": "bc104a14fbede0cc79eeb826ea0476ce87b9c928c36e5e34dc9b6905d91473ec369a08b1a25d305dd45c6c5f80"
+    },
+    {
+     "sequence_number": "255",
+     "pt": "4265617574792069732074727574682c20747275746820626561757479",
+     "aad": "436f756e742d323535",
+     "nonce": "726b4390ed2209809f58c66c",
+     "ct": "8f2814a2c548b3be50259713c6724009e092d37789f6856553d61df23ebc079235f710e6af3c3ca6eaba7c7c6c"
+    },
+    {
+     "sequence_number": "256",
+     "pt": "4265617574792069732074727574682c20747275746820626561757479",
+     "aad": "436f756e742d323536",
+     "nonce": "726b4390ed2209809f58c793",
+     "ct": "b45b69d419a9be7219d8c94365b89ad6951caf4576ea4774ea40e9b7047a09d6537d1aa2f7c12d6ae4b729b4d0"
+    }
+   ],
+   "exports": [
+    {
+     "exporter_context": "",
+     "L": "32",
+     "exported_value": "9b13c510416ac977b553bf1741018809c246a695f45eff6d3b0356dbefe1e660"
+    },
+    {
+     "exporter_context": "00",
+     "L": "32",
+     "exported_value": "6c8b7be3a20a5684edecb4253619d9051ce8583baf850e0cb53c402bdcaf8ebb"
+    },
+    {
+     "exporter_context": "54657374436f6e74657874",
+     "L": "32",
+     "exported_value": "477a50d804c7c51941f69b8e32fe8288386ee1a84905fe4938d58972f24ac938"
+    }
+   ]
+  }
+ ]
+}

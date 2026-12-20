@@ -51,12 +51,7 @@ pub(super) fn source(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
 }
 
-#[cfg(any(
-    feature = "suite-0x0001",
-    feature = "suite-0x0004",
-    feature = "suite-0x0005",
-    feature = "suite-0x0006"
-))]
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0004", feature = "suite-0x0005", feature = "suite-0x0006"))]
 /// The cases of a source file under `crates/cpb/testdata/vectors-a79b218/sources/`.
 pub(super) fn cases(text: &str) -> Vec<Value> {
     source(text)["cases"].as_array().unwrap().clone()

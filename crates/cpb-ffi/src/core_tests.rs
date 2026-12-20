@@ -227,8 +227,14 @@ fn poll_record(handle: *mut CoreHandle) -> Option<PolledRecord> {
         assert_eq!(status, Status::Ok.value());
         let length = store.part.length;
         assert!(length <= usize::try_from(TEST_MESSAGE_PART).unwrap());
-        // SAFETY: the core lends `length` bytes there until the next call into it.
-        let part = unsafe { core::slice::from_raw_parts(store.part.bytes, length) };
+        // A record of no bytes, as a deletion, lends a null pointer.
+        let part: &[u8] = if length == 0 {
+            assert!(store.part.bytes.is_null());
+            &[]
+        } else {
+            // SAFETY: the core lends `length` bytes there until the next call into it.
+            unsafe { core::slice::from_raw_parts(store.part.bytes, length) }
+        };
         let record = polled.get_or_insert_with(|| PolledRecord {
             store_id: store.store_id,
             kind: store.record_kind,
@@ -603,6 +609,68 @@ fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
 
     // SAFETY: a live core; a null structure is refused and logged.
     assert_eq!(unsafe { cpb_core_poll_log(handle, null_mut()) }, Status::InvalidArgument.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+#[test]
+fn every_log_record_holds_the_diagnostics_mode_set() {
+    use cpb::device::names::DiagnosticsMode;
+    /// A value of no diagnostics mode.
+    const NO_MODE: u32 = 3;
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    let refused_with = |mode: DiagnosticsMode| {
+        // SAFETY: a live core.
+        assert_eq!(unsafe { cpb_core_set_diagnostics_mode(handle, mode.value()) }, Status::Ok.value());
+        // SAFETY: a live core; the store names no record.
+        let status = unsafe { cpb_core_confirm_store(handle, NO_SUCH_STORE, Status::Ok.value(), 0) };
+        assert_eq!(status, Status::InvalidArgument.value());
+        last_error(handle).diagnostics
+    };
+    let built = if cfg!(debug_assertions) { DiagnosticsMode::Debug } else { DiagnosticsMode::Release };
+    for (mode, held) in [
+        (DiagnosticsMode::Release, DiagnosticsMode::Release),
+        (DiagnosticsMode::Debug, DiagnosticsMode::Debug),
+        (DiagnosticsMode::FollowBuild, built),
+        (DiagnosticsMode::Release, DiagnosticsMode::Release),
+    ] {
+        assert_eq!(refused_with(mode), held.value(), "{mode:?}");
+    }
+    // A value of no mode is refused, and the mode in force stays.
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_set_diagnostics_mode(handle, NO_MODE) }, Status::InvalidArgument.value());
+    assert_eq!(last_error(handle).diagnostics, DiagnosticsMode::Release.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+#[test]
+fn a_structure_of_a_later_version_keeps_the_bytes_it_adds() {
+    /// The bytes a later minor version adds, and what the test fills them with so a write shows.
+    const ADDED_BYTES: usize = 16;
+    const UNTOUCHED: u8 = 0x7F;
+    let size = size_of::<CoreStateFields>();
+    let larger = size.checked_add(ADDED_BYTES).unwrap();
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    let mut words = vec![u64::MAX; larger.div_ceil(size_of::<u64>())];
+    let start = words.as_mut_ptr();
+    let structure = start.cast::<CoreStateFields>();
+    let bytes = start.cast::<u8>();
+    // SAFETY: the words hold at least `larger` bytes; the structure starts at their start, aligned
+    // for 64-bit fields.
+    unsafe {
+        bytes.write_bytes(UNTOUCHED, larger);
+        (&raw mut (*structure).struct_size).write(u32::try_from(larger).unwrap());
+        assert_eq!(cpb_core_get_state(handle, structure), Status::Ok.value());
+        let state = structure.read();
+        assert_eq!((state.struct_size, state.role), (u32::try_from(larger).unwrap(), Role::Outside.value()));
+        let added = core::slice::from_raw_parts(bytes.add(size), ADDED_BYTES);
+        assert_eq!(added, [UNTOUCHED; ADDED_BYTES]);
+    }
     // SAFETY: a live core.
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);
@@ -1043,6 +1111,12 @@ fn the_other_structures_are_written_whole_with_zeros_in_their_padding() {
     // SAFETY: as above.
     let (written, _) = written_whole(|out| unsafe { crate::session_api::write_request(out, &request, u32::MAX) });
     assert_eq!(written.request_id, WRITTEN_REQUEST_ID);
+    // A deletion lends no bytes: a null pointer and a length of zero.
+    let deletion = StorePart { operation: StoreOperation::Delete, record_length: 0, part: &[], ..part };
+    // SAFETY: as above.
+    let (store, _) = written_whole(|out| unsafe { write_store(out, &deletion, u32::MAX) });
+    assert_eq!((store.operation, store.record_length), (StoreOperation::Delete.value(), 0));
+    assert!(store.part.bytes.is_null() && store.part.length == 0);
     // The state of a core, through the interface: the call reads the core only, so it gives the
     // same structure twice.
     let suites = suite_values();

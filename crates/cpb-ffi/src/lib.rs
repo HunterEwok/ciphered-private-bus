@@ -252,3 +252,5 @@ mod tests;
 mod core_tests;
 #[cfg(test)]
 mod group_tests;
+#[cfg(test)]
+mod layout_tests;

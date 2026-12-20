@@ -16,13 +16,14 @@
 
 use super::config::{Config, Limits};
 use super::names::{KeyLocation, RecordKind};
-use super::unit_group_support::{Bytes, TestGroup, key_pair};
+use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
 use super::unit_session_support::{START, external_core};
 use super::unit_support::*;
 use crate::codec::{
     AnnouncedSession, Announcement, CopiedKeyEvidence, Element, OWN_MINOR_VERSION, Reader, SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
+use crate::signed::sign_signed;
 
 /// The copied keys the core of the test keeps, so that their records have places.
 const INPUT_COPIED_KEYS: u32 = 2;
@@ -52,9 +53,9 @@ fn input_config() -> Config {
     )
 }
 
-/// The records of a copied key of the test: of its evidence about `device_key` in `group`, whose
-/// signatures are not checked when it is given back, and of its key reference.
-fn copied_records(group: &TestGroup, device_key: &[u8]) -> Vec<(RecordKind, Vec<u8>)> {
+/// The records of a copied key of the test: of its evidence about the device key `public` in
+/// `group`, signed with `private`, and of its key reference.
+fn copied_records(group: &TestGroup, private: &[u8], device_key: &[u8]) -> Vec<(RecordKind, Vec<u8>)> {
     let suite = first_suite();
     let lengths = suite.lengths();
     let header = |kind: RecordKind| {
@@ -69,20 +70,25 @@ fn copied_records(group: &TestGroup, device_key: &[u8]) -> Vec<(RecordKind, Vec<
     reference.extend_from_slice(&device);
     let first_key = vec![FIRST_SESSION_BYTE; lengths.session_key];
     let second_key = vec![SECOND_SESSION_BYTE; lengths.session_key];
-    let signature = vec![SIGNATURE_BYTE; lengths.device_signature];
+    let crypto = suite_crypto(suite).unwrap();
+    let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
     let announced = |session_key: &[u8]| {
-        let mut bytes = Bytes::default();
-        SessionAnnouncement {
+        let unsigned = SessionAnnouncement {
             minor_version: OWN_MINOR_VERSION,
             epoch: group.epoch,
             device: &device,
             session_key,
             boot_count: RECORD_BOOT_COUNT,
             tail: &[],
-            device_signature: &signature,
-        }
-        .write(suite, &mut bytes)
-        .unwrap();
+            device_signature: &[],
+        };
+        let mut to_be_signed = Bytes::default();
+        unsigned.write_to_be_signed(suite, &mut to_be_signed).unwrap();
+        let mut signature = vec![0; lengths.device_signature];
+        sign_signed(crypto, Signer::Device, private, &group.group(), &to_be_signed.0, &randomness, &mut signature)
+            .unwrap();
+        let mut bytes = Bytes::default();
+        SessionAnnouncement { device_signature: &signature, ..unsigned }.write(suite, &mut bytes).unwrap();
         bytes.0
     };
     let (first, second) = (announced(&first_key), announced(&second_key));
@@ -153,12 +159,15 @@ fn no_record_given_back_makes_the_core_panic() {
     let mut members: Vec<Vec<u8>> =
         (1..INPUT_MEMBERS).map(|line| vec![u8::try_from(line).unwrap(); key_length]).collect();
     members.insert(usize::from(OWN_LINE), public.clone());
+    // The evidence is about the key of the host's line, and verifies.
+    let (copied_private, copied_public) = key_pair_from(crypto, Signer::Device, COPIED_KEY_CANDIDATE);
+    members[usize::from(INPUT_HOST_LINE)] = copied_public.clone();
     let member_group = TestGroup::new(suite, &members, INPUT_HOST_LINE);
     let host_group = TestGroup::new(suite, &members, OWN_LINE);
     let mut member_records = member_group.member_records(OWN_LINE);
-    member_records.extend(copied_records(&member_group, &members[usize::from(INPUT_HOST_LINE)]));
+    member_records.extend(copied_records(&member_group, &copied_private, &copied_public));
     let mut host_records = host_group.host_records();
-    host_records.extend(copied_records(&host_group, &members[usize::from(INPUT_HOST_LINE)]));
+    host_records.extend(copied_records(&host_group, &copied_private, &copied_public));
     let kinds: Vec<u32> = RecordKind::ALL.iter().map(|kind| kind.value()).chain(UNKNOWN_KINDS).collect();
     let mut memory = Memory::new(&input_config(), PIPE_BYTE);
     let mut trials: usize = 0;
@@ -185,8 +194,10 @@ const RECORD_BOOT_COUNT: u32 = 3;
 const FIRST_SESSION_BYTE: u8 = 0x11;
 /// A byte of the second.
 const SECOND_SESSION_BYTE: u8 = 0x22;
-/// A byte of the signatures of that evidence.
-const SIGNATURE_BYTE: u8 = 0x33;
+/// The first byte of the candidates of the key the evidence is about: not the device's own.
+const COPIED_KEY_CANDIDATE: u8 = 0x40;
+/// A byte of the random input of the signatures of that evidence.
+const RANDOMNESS_BYTE: u8 = 0x33;
 /// The fewest cores the test starts.
 const MIN_TRIALS: usize = 300;
 /// The form of the records the test makes.

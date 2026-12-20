@@ -67,6 +67,15 @@ pub(super) const NAME_PRESENT_MARK: u8 = 1;
 pub(super) const NAME_ABSENT_MARK: u8 = 0;
 
 pub(super) fn key_pair(crypto: &dyn SuiteCrypto, signer: Signer) -> (Vec<u8>, Vec<u8>) {
+    key_pair_from(crypto, signer, FIRST_CANDIDATE_BYTE)
+}
+
+/// The first byte of the candidates [`key_pair`] tries.
+const FIRST_CANDIDATE_BYTE: u8 = 1;
+
+/// A key pair made from the first candidate of bytes `first` or above that is a key: another
+/// `first` gives another key.
+pub(super) fn key_pair_from(crypto: &dyn SuiteCrypto, signer: Signer, first: u8) -> (Vec<u8>, Vec<u8>) {
     let lengths = crypto.private_lengths().signature(signer);
     let mut private = vec![0; lengths.private_key];
     let public_length = match signer {
@@ -74,7 +83,7 @@ pub(super) fn key_pair(crypto: &dyn SuiteCrypto, signer: Signer) -> (Vec<u8>, Ve
         Signer::Device => crypto.suite().lengths().device_key,
     };
     let mut public = vec![0; public_length];
-    let made = (1..=u8::MAX).any(|byte| {
+    let made = (first..=u8::MAX).any(|byte| {
         crypto.signature_key_pair(signer, &vec![byte; lengths.candidate], &mut private, &mut public).is_ok()
     });
     assert!(made, "no candidate is a key");

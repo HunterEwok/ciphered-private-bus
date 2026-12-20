@@ -62,7 +62,7 @@ use crate::codec::{
     MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PacketContent, Place,
     SessionAnnouncement, Sink, SliceWriter, label,
 };
-use crate::crypto::{Signer, suite_crypto};
+use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
 use crate::signed::verify_signed;
 use crate::status::Status;
 
@@ -251,7 +251,9 @@ impl Core<'_> {
         if held_before {
             return Err(discard(Rule::CopiedKey, here!()));
         }
-        self.check_evidence(evidence, device).map_err(|rule| discard(rule, here!()))?;
+        let (_, crypto) = self.group_crypto().map_err(|_| discard(Rule::None, here!()))?;
+        check_evidence(crypto, self.areas.signature_content, evidence, device)
+            .map_err(|rule| discard(rule, here!()))?;
         match about {
             About::Own => self.keep_evidence(device, evidence, CopiedState::StoringOwn { length: 0 }, None),
             About::Held if from_host => self.keep_evidence(device, evidence, CopiedState::StoringReference, None),
@@ -588,54 +590,6 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Checks that `evidence` about `device` is valid (format 7.3): both announcements name the
-    /// device and carry the epoch of the Group beside them, have the same boot count and different
-    /// `session_key` fields, and their signatures verify with the device key over that Group.
-    fn check_evidence(&mut self, evidence: &CopiedKeyEvidence<'_>, device: KeyReference) -> Result<(), Rule> {
-        let (first, second) = (&evidence.first, &evidence.second);
-        for announced in [first, second] {
-            if announced.announcement.device() != device.as_bytes() || announced.check_epoch().is_err() {
-                return Err(Rule::Malformed);
-            }
-        }
-        if first.announcement.boot_count() != second.announcement.boot_count()
-            || first.announcement.session_key() == second.announcement.session_key()
-        {
-            return Err(Rule::Malformed);
-        }
-        for announced in [first, second] {
-            if !self.announced_session_verifies(announced, evidence.device_key).map_err(|_| Rule::None)? {
-                return Err(Rule::Signature);
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether the signature of `announced` verifies with `device_key` over its Group.
-    fn announced_session_verifies(
-        &mut self,
-        announced: &AnnouncedSession<'_>,
-        device_key: &[u8],
-    ) -> Result<bool, Failure> {
-        let (suite, crypto) = self.group_crypto()?;
-        let mut writer = SliceWriter::new(self.areas.signature_content);
-        let (written, signature) = match &announced.announcement {
-            Announcement::Session(session) => {
-                (session.write_to_be_signed(suite, &mut writer), session.device_signature)
-            }
-            Announcement::Addressed(addressed) => {
-                (addressed.write_to_be_signed(suite, &mut writer), addressed.device_signature)
-            }
-        };
-        if written.is_err() {
-            // A tail longer than the area of signed content holds: not evidence this core checks.
-            return Ok(false);
-        }
-        let length = writer.written();
-        let to_be_signed = self.areas.signature_content.get(..length).ok_or_else(|| internal(here!()))?;
-        Ok(verify_signed(crypto, Signer::Device, device_key, &announced.group, to_be_signed, signature).is_ok())
-    }
-
     /// Takes the confirmation of a record of slot `slot`: `content` says which.
     pub(super) fn copied_record_stored(&mut self, content: StoreContent, written: bool) {
         let (StoreContent::CopiedEvidence { slot }
@@ -920,7 +874,12 @@ impl Core<'_> {
     pub(super) fn load_copied_evidence(&mut self, index: u32, length: usize) -> Result<(), RecordRefusal> {
         let slot = usize::try_from(index).map_err(|_| RecordRefusal::invalid("index"))?;
         let config = self.config;
-        let place = self.evidence_place(slot).ok_or(RecordRefusal::invalid("index"))?;
+        let stride = self.areas.evidence_stride;
+        let areas = &mut self.areas;
+        let place = slot
+            .checked_mul(stride)
+            .and_then(|start| areas.evidence.get(start..start.checked_add(stride)?))
+            .ok_or(RecordRefusal::invalid("index"))?;
         let bytes = place.get(..length).ok_or(RecordRefusal::invalid("length"))?;
         let (reader, suite) = group::open(bytes, EVIDENCE_RECORD, &config)?;
         let evidence = match AnyMessage::decode(reader.peek_rest(), suite) {
@@ -929,6 +888,10 @@ impl Core<'_> {
             Err(error) => return Err(RecordRefusal::invalid(error.place.field)),
         };
         let device = key_reference_in(suite, evidence.device_key).ok_or(RecordRefusal::invalid("device_key"))?;
+        // Evidence is kept only once checked (format 7.3): a record that does not check is refused.
+        let crypto = suite_crypto(suite).ok_or(RecordRefusal::invalid("cipher_suite"))?;
+        check_evidence(crypto, areas.signature_content, &evidence, device)
+            .map_err(|_| RecordRefusal::invalid("evidence"))?;
         self.note_loaded(slot, device, suite, CopiedState::ToHost { length })
     }
 
@@ -948,7 +911,7 @@ impl Core<'_> {
     }
 
     /// Notes a record of slot `slot` about `device` given back: the two records of one slot name
-    /// one device, and each comes once.
+    /// one device, each comes once, and no other slot is about that device.
     fn note_loaded(
         &mut self,
         slot: usize,
@@ -958,6 +921,14 @@ impl Core<'_> {
     ) -> Result<(), RecordRefusal> {
         if self.copied_suite.is_some_and(|held| held != suite) {
             return Err(RecordRefusal::invalid("cipher_suite"));
+        }
+        let elsewhere = self
+            .copied_table
+            .iter()
+            .enumerate()
+            .any(|(other, entry)| other != slot && entry.state != CopiedState::Free && entry.device == device);
+        if elsewhere {
+            return Err(RecordRefusal::invalid("device"));
         }
         let entry = self.copied_table.get_mut(slot).ok_or(RecordRefusal::invalid("index"))?;
         let merged = match (entry.state, state) {
@@ -1049,4 +1020,59 @@ fn key_reference_in(suite: CipherSuite, device_key: &[u8]) -> Option<KeyReferenc
 /// A defect of the core.
 fn internal(location: &'static core::ffi::CStr) -> Failure {
     Failure::new(Status::Internal, SECTION_EVIDENCE, location)
+}
+
+/// Checks that `evidence` about `device` is valid (format 7.3): both announcements name the device
+/// and carry the epoch of the Group beside them, have the same boot count and different
+/// `session_key` fields, and their signatures verify with the device key over that Group. The
+/// content signed is written into `scratch`.
+fn check_evidence(
+    crypto: &'static dyn SuiteCrypto,
+    scratch: &mut [u8],
+    evidence: &CopiedKeyEvidence<'_>,
+    device: KeyReference,
+) -> Result<(), Rule> {
+    let (first, second) = (&evidence.first, &evidence.second);
+    for announced in [first, second] {
+        if announced.announcement.device() != device.as_bytes() || announced.check_epoch().is_err() {
+            return Err(Rule::Malformed);
+        }
+    }
+    if first.announcement.boot_count() != second.announcement.boot_count()
+        || first.announcement.session_key() == second.announcement.session_key()
+    {
+        return Err(Rule::Malformed);
+    }
+    for announced in [first, second] {
+        if !announced_session_verifies(crypto, scratch, announced, evidence.device_key) {
+            return Err(Rule::Signature);
+        }
+    }
+    Ok(())
+}
+
+/// Whether the signature of `announced` verifies with `device_key` over its Group; the content
+/// signed is written into `scratch`.
+fn announced_session_verifies(
+    crypto: &'static dyn SuiteCrypto,
+    scratch: &mut [u8],
+    announced: &AnnouncedSession<'_>,
+    device_key: &[u8],
+) -> bool {
+    let suite = crypto.suite();
+    let mut writer = SliceWriter::new(scratch);
+    let (written, signature) = match &announced.announcement {
+        Announcement::Session(session) => (session.write_to_be_signed(suite, &mut writer), session.device_signature),
+        Announcement::Addressed(addressed) => {
+            (addressed.write_to_be_signed(suite, &mut writer), addressed.device_signature)
+        }
+    };
+    // A tail longer than the area of signed content holds: not evidence this core checks.
+    if written.is_err() {
+        return false;
+    }
+    let length = writer.written();
+    scratch.get(..length).is_some_and(|to_be_signed| {
+        verify_signed(crypto, Signer::Device, device_key, &announced.group, to_be_signed, signature).is_ok()
+    })
 }

@@ -282,15 +282,18 @@ pub(super) fn session_in(message: &[u8]) -> SessionAnnouncement<'_> {
 
 /// `session` signed again by the device of `node` over the Group of `group`.
 pub(super) fn signed_again(node: &Node<'_>, group: &TestGroup, session: &SessionAnnouncement<'_>) -> Vec<u8> {
+    signed_with(&device_private(&node.core), group, session)
+}
+
+/// `session` signed with the device key `private` over the Group of `group`.
+pub(super) fn signed_with(private: &[u8], group: &TestGroup, session: &SessionAnnouncement<'_>) -> Vec<u8> {
     let suite = first_suite();
     let crypto = suite_crypto(suite).unwrap();
     let mut to_be_signed = Bytes::default();
     session.write_to_be_signed(suite, &mut to_be_signed).unwrap();
     let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
     let mut signature = vec![0; suite.lengths().device_signature];
-    let private = device_private(&node.core);
-    sign_signed(crypto, Signer::Device, &private, &group.group(), &to_be_signed.0, &randomness, &mut signature)
-        .unwrap();
+    sign_signed(crypto, Signer::Device, private, &group.group(), &to_be_signed.0, &randomness, &mut signature).unwrap();
     let mut whole = Bytes::default();
     SessionAnnouncement { device_signature: &signature, ..*session }.write(suite, &mut whole).unwrap();
     whole.0

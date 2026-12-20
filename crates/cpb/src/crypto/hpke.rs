@@ -110,10 +110,19 @@ pub fn labeled_expand(
     }
 }
 
+/// Which side of the exchange a context is: the sender's only seals, the receiver's only opens,
+/// as `ContextS` and `ContextR` of RFC 9180, Section 5.1; both derive the same key and nonce.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Sender,
+    Receiver,
+}
+
 /// The keys of one HPKE context in the base mode (RFC 9180, Section 5.1). It is a secret: no
 /// `Copy`, no `Clone`, a `Debug` that shows only its name, erased when dropped.
 pub struct HpkeContext {
     suite: CipherSuite,
+    side: Side,
     key: [u8; MAX_KEY_LENGTH],
     base_nonce: [u8; MAX_NONCE_LENGTH],
     exporter_secret: [u8; MAX_HASH_LENGTH],
@@ -149,7 +158,12 @@ fn first_mut<const N: usize>(bytes: &mut [u8; N], length: usize) -> Result<&mut 
 
 impl HpkeContext {
     /// `KeySchedule(mode_base, shared_secret, info, "", "")` (RFC 9180, Section 5.1).
-    fn key_schedule(crypto: &dyn SuiteCrypto, shared_secret: &[u8], info: &[u8]) -> Result<Self, CryptoError> {
+    fn key_schedule(
+        crypto: &dyn SuiteCrypto,
+        side: Side,
+        shared_secret: &[u8],
+        info: &[u8],
+    ) -> Result<Self, CryptoError> {
         let lengths = crypto.suite().lengths();
         let suite_id = hpke_suite_id(crypto.hpke_ids());
         let hash = lengths.hash;
@@ -165,6 +179,7 @@ impl HpkeContext {
         labeled_extract(crypto, &suite_id, shared_secret, b"secret", &[], first_mut(&mut secret, secret_length)?)?;
         let mut context = Self {
             suite: crypto.suite(),
+            side,
             key: [0; MAX_KEY_LENGTH],
             base_nonce: [0; MAX_NONCE_LENGTH],
             exporter_secret: [0; MAX_HASH_LENGTH],
@@ -211,7 +226,7 @@ impl HpkeContext {
         let shared_length = crypto.suite().lengths().shared_secret;
         let mut shared = Zeroizing::new([0; MAX_HASH_LENGTH]);
         crypto.kem_encap(recipient_public, randomness, first_mut(&mut shared, shared_length)?, enc)?;
-        Self::key_schedule(crypto, first(&shared, shared_length)?, info)
+        Self::key_schedule(crypto, Side::Sender, first(&shared, shared_length)?, info)
     }
 
     /// `SetupBaseR(enc, skR, info)` (RFC 9180, Section 5.1.1), `recipient_public` being the
@@ -230,13 +245,14 @@ impl HpkeContext {
         let shared_length = crypto.suite().lengths().shared_secret;
         let mut shared = Zeroizing::new([0; MAX_HASH_LENGTH]);
         crypto.kem_decap(enc, recipient_private, recipient_public, first_mut(&mut shared, shared_length)?)?;
-        Self::key_schedule(crypto, first(&shared, shared_length)?, info)
+        Self::key_schedule(crypto, Side::Receiver, first(&shared, shared_length)?, info)
     }
 
-    /// `ComputeNonce(seq)`: the base nonce XOR the sequence number (RFC 9180, Section 5.2).
-    fn nonce(&self) -> Result<[u8; MAX_NONCE_LENGTH], CryptoError> {
+    /// `ComputeNonce(seq)`: the base nonce XOR the sequence number (RFC 9180, Section 5.2); a
+    /// secret, erased when dropped.
+    fn nonce(&self) -> Result<Zeroizing<[u8; MAX_NONCE_LENGTH]>, CryptoError> {
         let length = self.suite.lengths().aead_nonce;
-        let mut nonce = self.base_nonce;
+        let mut nonce = Zeroizing::new(self.base_nonce);
         let start = length.checked_sub(SEQUENCE_BYTES).ok_or(CryptoError::Length)?;
         let tail = nonce.get_mut(start..length).ok_or(CryptoError::Length)?;
         for (byte, sequence) in tail.iter_mut().zip(self.sequence.to_be_bytes()) {
@@ -245,10 +261,19 @@ impl HpkeContext {
         Ok(nonce)
     }
 
-    /// `IncrementSeq()`: refuses to wrap (RFC 9180, Section 5.2).
-    fn next(&mut self) -> Result<(), CryptoError> {
-        self.sequence = self.sequence.checked_add(1).ok_or(CryptoError::Length)?;
+    /// Refuses the provider of another suite than the context's, and a context of another side
+    /// than `side` when one is asked.
+    fn check_use(&self, crypto: &dyn SuiteCrypto, side: Option<Side>) -> Result<(), CryptoError> {
+        if crypto.suite() != self.suite || side.is_some_and(|side| side != self.side) {
+            return Err(CryptoError::WrongUse);
+        }
         Ok(())
+    }
+
+    /// The sequence number after this one: `IncrementSeq()` refuses to wrap (RFC 9180, Section
+    /// 5.2), and is asked before the message is sealed or opened, so that no nonce serves twice.
+    fn next_sequence(&self) -> Result<u64, CryptoError> {
+        self.sequence.checked_add(1).ok_or(CryptoError::Length)
     }
 
     /// `ContextS.Seal(aad, pt)` (RFC 9180, Section 5.2): `buffer` holds the plaintext followed by
@@ -256,12 +281,18 @@ impl HpkeContext {
     ///
     /// # Errors
     ///
-    /// As [`SuiteCrypto::aead_seal`].
+    /// [`CryptoError::WrongUse`] on a receiver's context or with the provider of another suite,
+    /// [`CryptoError::Length`] once the sequence numbers are used up, and as
+    /// [`SuiteCrypto::aead_seal`]; the buffer is unchanged then, except after a failure of the
+    /// AEAD itself.
     pub fn seal(&mut self, crypto: &dyn SuiteCrypto, aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError> {
+        self.check_use(crypto, Some(Side::Sender))?;
+        let next = self.next_sequence()?;
         let lengths = self.suite.lengths();
         let nonce = self.nonce()?;
         crypto.aead_seal(first(&self.key, lengths.aead_key)?, first(&nonce, lengths.aead_nonce)?, aad, buffer)?;
-        self.next()
+        self.sequence = next;
+        Ok(())
     }
 
     /// `ContextR.Open(aad, ct)` (RFC 9180, Section 5.2): `buffer` holds the ciphertext with its
@@ -269,21 +300,27 @@ impl HpkeContext {
     ///
     /// # Errors
     ///
-    /// As [`SuiteCrypto::aead_open`].
+    /// [`CryptoError::WrongUse`] on a sender's context or with the provider of another suite,
+    /// [`CryptoError::Length`] once the sequence numbers are used up, and as
+    /// [`SuiteCrypto::aead_open`].
     pub fn open(&mut self, crypto: &dyn SuiteCrypto, aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError> {
+        self.check_use(crypto, Some(Side::Receiver))?;
+        let next = self.next_sequence()?;
         let lengths = self.suite.lengths();
         let nonce = self.nonce()?;
         crypto.aead_open(first(&self.key, lengths.aead_key)?, first(&nonce, lengths.aead_nonce)?, aad, buffer)?;
-        self.next()
+        self.sequence = next;
+        Ok(())
     }
 
     /// `Context.Export(exporter_context, L)` (RFC 9180, Section 5.3), L being the length of
-    /// `out`.
+    /// `out`; both sides export.
     ///
     /// # Errors
     ///
-    /// As [`labeled_expand`].
+    /// [`CryptoError::WrongUse`] with the provider of another suite, and as [`labeled_expand`].
     pub fn export(&self, crypto: &dyn SuiteCrypto, exporter_context: &[u8], out: &mut [u8]) -> Result<(), CryptoError> {
+        self.check_use(crypto, None)?;
         let suite_id = hpke_suite_id(crypto.hpke_ids());
         let secret = first(&self.exporter_secret, self.suite.lengths().hash)?;
         labeled_expand(crypto, &suite_id, secret, b"sec", &[exporter_context], out)
@@ -294,6 +331,7 @@ impl HpkeContext {
     pub(crate) const fn filled_for_tests(byte: u8) -> Self {
         Self {
             suite: CipherSuite::P256ChaCha20Poly1305Sha256,
+            side: Side::Sender,
             key: [byte; MAX_KEY_LENGTH],
             base_nonce: [byte; MAX_NONCE_LENGTH],
             exporter_secret: [byte; MAX_HASH_LENGTH],
@@ -301,3 +339,6 @@ impl HpkeContext {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

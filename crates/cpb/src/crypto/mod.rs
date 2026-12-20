@@ -110,6 +110,10 @@ pub enum CryptoError {
     OutputTooLong,
     /// The generator must be seeded again before it gives more (SP 800-90A, Section 9.3.1).
     ReseedRequired,
+    /// A context is used for what it does not do: a sender's HPKE context does not open, a
+    /// receiver's does not seal, and none takes the provider of another suite (RFC 9180,
+    /// Section 5.1).
+    WrongUse,
     /// The signature algorithm gave no signature, which happens with a probability far below any
     /// other failure: ML-DSA ran through every nonce of its loop (FIPS 204, Algorithm 7), or
     /// GOST R 34.10-2012 drew a `k`, `r` or `s` of zero (RFC 7091, Section 6.1), after which the

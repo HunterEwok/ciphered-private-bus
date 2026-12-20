@@ -7,7 +7,6 @@
 
 use chacha20poly1305::aead::{AeadInOut, KeyInit as AeadKeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce, Tag};
-use hkdf::{Hkdf, HkdfExtract};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 
@@ -19,8 +18,6 @@ pub(super) const HASH_LENGTH: usize = 32;
 pub(super) const AEAD_KEY_LENGTH: usize = 32;
 pub(super) const AEAD_NONCE_LENGTH: usize = 12;
 pub(super) const AEAD_TAG_LENGTH: usize = 16;
-/// The largest output of HKDF-SHA256, 255 · `HashLen` (RFC 5869, Section 2.3).
-const MAX_EXPAND_LENGTH: usize = 255 * HASH_LENGTH;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -63,8 +60,7 @@ pub(super) fn hmac(key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), Cr
     for part in parts {
         mac.update(part);
     }
-    out.copy_from_slice(&mac.finalize().into_bytes());
-    Ok(())
+    super::hmac_kdf::finish_into(mac, out)
 }
 
 /// `HMAC` with SHA-256 of the bytes that `feed` passes on (see [`SuiteCrypto::hmac_fed`]).
@@ -74,29 +70,18 @@ pub(super) fn hmac_fed(key: &[u8], feed: Feed<'_>, out: &mut [u8]) -> Result<(),
     check_length(out, HASH_LENGTH)?;
     let mut mac = <HmacSha256 as KeyInit>::new_from_slice(key).map_err(|_| CryptoError::Length)?;
     feed(&mut |bytes| mac.update(bytes));
-    out.copy_from_slice(&mac.finalize().into_bytes());
-    Ok(())
+    super::hmac_kdf::finish_into(mac, out)
 }
 
 /// `HKDF-Extract` with SHA-256 (RFC 5869, Section 2.2).
 pub(super) fn hkdf_extract(salt: &[u8], ikm: &[&[u8]], prk: &mut [u8]) -> Result<(), CryptoError> {
     check_length(prk, HASH_LENGTH)?;
-    let mut extract = HkdfExtract::<Sha256>::new(Some(salt));
-    for part in ikm {
-        extract.input_ikm(part);
-    }
-    let (output, _) = extract.finalize();
-    prk.copy_from_slice(&output);
-    Ok(())
+    super::hmac_kdf::hkdf_extract::<HmacSha256>(salt, ikm, prk)
 }
 
 /// `HKDF-Expand` with SHA-256 (RFC 5869, Section 2.3).
 pub(super) fn hkdf_expand(prk: &[u8], info: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError> {
-    if out.len() > MAX_EXPAND_LENGTH {
-        return Err(CryptoError::OutputTooLong);
-    }
-    let hkdf = Hkdf::<Sha256>::from_prk(prk).map_err(|_| CryptoError::Length)?;
-    hkdf.expand_multi_info(info, out).map_err(|_| CryptoError::OutputTooLong)
+    super::hmac_kdf::hkdf_expand::<HmacSha256>(prk, info, out)
 }
 
 /// `AEAD-Seal` with ChaCha20-Poly1305 (RFC 8439, Section 2.8), in place.

@@ -6,7 +6,6 @@
 
 use aes_gcm::aead::{AeadInOut, KeyInit as AeadKeyInit};
 use aes_gcm::{Aes256Gcm, Nonce, Tag};
-use hkdf::{Hkdf, HkdfExtract};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha384};
 
@@ -18,8 +17,6 @@ pub(super) const HASH_LENGTH: usize = 48;
 pub(super) const AEAD_KEY_LENGTH: usize = 32;
 pub(super) const AEAD_NONCE_LENGTH: usize = 12;
 pub(super) const AEAD_TAG_LENGTH: usize = 16;
-/// The largest output of HKDF-SHA384, 255 · `HashLen` (RFC 5869, Section 2.3).
-const MAX_EXPAND_LENGTH: usize = 255 * HASH_LENGTH;
 
 type HmacSha384 = Hmac<Sha384>;
 
@@ -57,8 +54,7 @@ pub(super) fn hmac(key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), Cr
     for part in parts {
         mac.update(part);
     }
-    out.copy_from_slice(&mac.finalize().into_bytes());
-    Ok(())
+    super::hmac_kdf::finish_into(mac, out)
 }
 
 /// `HMAC` with SHA-384 of the bytes that `feed` passes on.
@@ -66,29 +62,18 @@ pub(super) fn hmac_fed(key: &[u8], feed: Feed<'_>, out: &mut [u8]) -> Result<(),
     check_length(out, HASH_LENGTH)?;
     let mut mac = <HmacSha384 as KeyInit>::new_from_slice(key).map_err(|_| CryptoError::Length)?;
     feed(&mut |bytes| mac.update(bytes));
-    out.copy_from_slice(&mac.finalize().into_bytes());
-    Ok(())
+    super::hmac_kdf::finish_into(mac, out)
 }
 
 /// `HKDF-Extract` with SHA-384 (RFC 5869, Section 2.2).
 pub(super) fn hkdf_extract(salt: &[u8], ikm: &[&[u8]], prk: &mut [u8]) -> Result<(), CryptoError> {
     check_length(prk, HASH_LENGTH)?;
-    let mut extract = HkdfExtract::<Sha384>::new(Some(salt));
-    for part in ikm {
-        extract.input_ikm(part);
-    }
-    let (output, _) = extract.finalize();
-    prk.copy_from_slice(&output);
-    Ok(())
+    super::hmac_kdf::hkdf_extract::<HmacSha384>(salt, ikm, prk)
 }
 
 /// `HKDF-Expand` with SHA-384 (RFC 5869, Section 2.3).
 pub(super) fn hkdf_expand(prk: &[u8], info: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError> {
-    if out.len() > MAX_EXPAND_LENGTH {
-        return Err(CryptoError::OutputTooLong);
-    }
-    let hkdf = Hkdf::<Sha384>::from_prk(prk).map_err(|_| CryptoError::Length)?;
-    hkdf.expand_multi_info(info, out).map_err(|_| CryptoError::OutputTooLong)
+    super::hmac_kdf::hkdf_expand::<HmacSha384>(prk, info, out)
 }
 
 /// `AEAD-Seal` with AES-256-GCM (RFC 5116, Section 5.2), in place.

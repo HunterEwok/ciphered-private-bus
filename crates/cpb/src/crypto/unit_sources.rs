@@ -12,7 +12,7 @@
 #![cfg(feature = "suite-0x0001")]
 
 use super::hpke::HpkeContext;
-use super::unit_support::{hex_value as hex, source};
+use super::unit_support::{hex as hex_text, hex_value as hex, source};
 use super::{CryptoError, Signer, SuiteCrypto, suite_crypto};
 use crate::codec::CipherSuite;
 
@@ -44,6 +44,31 @@ const ALL_BITS_SET: u8 = 0xFF;
 const SEED_BYTE: u8 = 3;
 const FIRST_RANDOMNESS_BYTE: u8 = 4;
 const SECOND_RANDOMNESS_BYTE: u8 = 5;
+/// RFC 5869, Appendix A.1: the input keying material, salt and info of test case 1.
+const RFC5869_IKM: &str = "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b";
+const RFC5869_SALT: &str = "000102030405060708090a0b0c";
+const RFC5869_INFO: &str = "f0f1f2f3f4f5f6f7f8f9";
+/// Where the test splits the info into two parts.
+const RFC5869_INFO_SPLIT: usize = 3;
+/// Its pseudorandom key and its output keying material of 42 bytes, two blocks of SHA-256.
+const RFC5869_PRK: &str = "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5";
+const RFC5869_OKM: &str = "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865";
+
+#[test]
+fn hkdf_sha256_gives_the_test_case_of_its_rfc_over_two_blocks() {
+    let crypto = crypto();
+    let mut prk = [0; SCALAR];
+    crypto.hkdf_extract(&hex_text(RFC5869_SALT), &[&hex_text(RFC5869_IKM)], &mut prk).unwrap();
+    assert_eq!(prk.to_vec(), hex_text(RFC5869_PRK));
+    let expected = hex_text(RFC5869_OKM);
+    let mut okm = vec![0; expected.len()];
+    // The info in two parts is the same info.
+    let info = hex_text(RFC5869_INFO);
+    let (first, second) = info.split_at(RFC5869_INFO_SPLIT);
+    crypto.hkdf_expand(&prk, &[first, second], &mut okm).unwrap();
+    assert_eq!(okm, expected);
+}
+
 #[test]
 fn dhkem_and_hpke_of_rfc_9180() {
     let file = source(include_str!("../../testdata/vectors-a79b218/sources/rfc9180.json"));

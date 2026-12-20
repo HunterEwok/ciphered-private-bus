@@ -6,14 +6,13 @@
 //! 0x0005 (format 4.7).
 //!
 //! - Streebog is that of the `streebog` crate, Kuznyechik that of the `kuznyechik` crate; HMAC
-//!   and HKDF are those of the `hmac` and `hkdf` crates over Streebog-256 (RFC 7836,
-//!   Section 4.1.1), and MGM that of [`super::mgm`].
+//!   is that of the `hmac` crate over Streebog-256 (RFC 7836, Section 4.1.1), HKDF that of
+//!   [`super::hmac_kdf`] over it, and MGM that of [`super::mgm`].
 //! - `AEAD-Encrypt` and `AEAD-Decrypt` are those of RFC 9367, Section 4.1.1: MGM with a nonce
 //!   whose first bit is cleared.
 //! - The key of a packet is `TLSTREE(key, sequence_number)` with the constants of
 //!   `TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S` (RFC 9367, Section 4.1.2).
 
-use hkdf::{Hkdf, HkdfExtract};
 use hmac::{Hmac, KeyInit, Mac};
 use kuznyechik::Kuznyechik;
 use kuznyechik::cipher::KeyInit as CipherKeyInit;
@@ -27,8 +26,6 @@ pub(super) const HASH_LENGTH: usize = 32;
 /// Bytes of a Kuznyechik key and of the nonce of MGM (format 4.2, 4.7).
 pub(super) const AEAD_KEY_LENGTH: usize = 32;
 pub(super) const AEAD_NONCE_LENGTH: usize = mgm::BLOCK_LENGTH;
-/// The largest output of HKDF, 255 · `HashLen` (RFC 5869, Section 2.3).
-const MAX_EXPAND_LENGTH: usize = 255 * HASH_LENGTH;
 
 /// The masks `C_1`, `C_2` and `C_3` of `TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S`, and the labels
 /// of the three levels of TLSTREE (RFC 9367, Section 4.1.2).
@@ -77,8 +74,7 @@ pub(super) fn hmac(key: &[u8], parts: &[&[u8]], out: &mut [u8]) -> Result<(), Cr
     for part in parts {
         mac.update(part);
     }
-    out.copy_from_slice(&mac.finalize().into_bytes());
-    Ok(())
+    super::hmac_kdf::finish_into(mac, out)
 }
 
 /// `HMAC` of the bytes that `feed` passes on.
@@ -86,29 +82,18 @@ pub(super) fn hmac_fed(key: &[u8], feed: Feed<'_>, out: &mut [u8]) -> Result<(),
     check_length(out, HASH_LENGTH)?;
     let mut mac = <HmacStreebog256 as KeyInit>::new_from_slice(key).map_err(|_| CryptoError::Length)?;
     feed(&mut |bytes| mac.update(bytes));
-    out.copy_from_slice(&mac.finalize().into_bytes());
-    Ok(())
+    super::hmac_kdf::finish_into(mac, out)
 }
 
 /// `HKDF-Extract` with Streebog-256 (RFC 5869, Section 2.2).
 pub(super) fn hkdf_extract(salt: &[u8], ikm: &[&[u8]], prk: &mut [u8]) -> Result<(), CryptoError> {
     check_length(prk, HASH_LENGTH)?;
-    let mut extract = HkdfExtract::<Streebog256>::new(Some(salt));
-    for part in ikm {
-        extract.input_ikm(part);
-    }
-    let (output, _) = extract.finalize();
-    prk.copy_from_slice(&output);
-    Ok(())
+    super::hmac_kdf::hkdf_extract::<HmacStreebog256>(salt, ikm, prk)
 }
 
 /// `HKDF-Expand` with Streebog-256 (RFC 5869, Section 2.3).
 pub(super) fn hkdf_expand(prk: &[u8], info: &[&[u8]], out: &mut [u8]) -> Result<(), CryptoError> {
-    if out.len() > MAX_EXPAND_LENGTH {
-        return Err(CryptoError::OutputTooLong);
-    }
-    let hkdf = Hkdf::<Streebog256>::from_prk(prk).map_err(|_| CryptoError::Length)?;
-    hkdf.expand_multi_info(info, out).map_err(|_| CryptoError::OutputTooLong)
+    super::hmac_kdf::hkdf_expand::<HmacStreebog256>(prk, info, out)
 }
 
 /// `KDF_GOSTR3411_2012_256(key, label, seed)` (RFC 7836, Section 4.5):

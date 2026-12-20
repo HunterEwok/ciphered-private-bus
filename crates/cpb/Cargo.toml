@@ -23,7 +23,7 @@ workspace = true
 # A general-purpose implementation supports the suites 0x0001 to 0x0004 (format 4.11).
 default = ["suite-0x0001", "suite-0x0002", "suite-0x0003", "suite-0x0004"]
 # Each cipher suite of the format (format 4) is built only with its feature.
-suite-0x0001 = ["dep:p256", "dep:ecdsa", "dep:chacha20poly1305"]
+suite-0x0001 = ["dep:p256", "dep:ecdsa", "dep:chacha20poly1305", "dep:poly1305"]
 suite-0x0002 = [
     "dep:ml-dsa",
     "dep:slh-dsa",
@@ -33,6 +33,7 @@ suite-0x0002 = [
     "dep:shake",
     "dep:rand_core",
     "dep:chacha20poly1305",
+    "dep:poly1305",
 ]
 suite-0x0003 = [
     "dep:ml-dsa",
@@ -42,6 +43,7 @@ suite-0x0003 = [
     "dep:shake",
     "dep:rand_core",
     "dep:chacha20poly1305",
+    "dep:poly1305",
 ]
 suite-0x0004 = ["dep:ml-dsa", "dep:ml-kem", "dep:shake", "dep:rand_core", "dep:aes-gcm"]
 suite-0x0005 = ["dep:streebog", "dep:kuznyechik", "dep:crypto-bigint"]
@@ -49,27 +51,28 @@ suite-0x0006 = ["dep:sm2", "dep:sm3", "dep:sm4", "dep:aes-gcm"]
 
 [dependencies]
 # Every version is pinned; one crate and one version for each primitive.
-sha2 = { version = "=0.11.3", default-features = false }
-hmac = { version = "=0.13.0", default-features = false }
-hkdf = { version = "=0.13.0", default-features = false }
+sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
+hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }
 subtle = { version = "=2.6.1", default-features = false }
 zeroize = { version = "=1.9.2", default-features = false }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"], optional = true }
 ecdsa = { version = "=0.17.1", default-features = false, features = ["algorithm"], optional = true }
-chacha20poly1305 = { version = "=0.11.0", default-features = false, optional = true }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
+# Only so that the MAC state inside ChaCha20-Poly1305 erases itself when dropped.
+poly1305 = { version = "=0.9.1", default-features = false, features = ["zeroize"], optional = true }
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "zeroize"], optional = true }
 ml-dsa = { version = "=0.1.3", default-features = false, features = ["zeroize", "rand_core"], optional = true }
 slh-dsa = { version = "=0.2.0", default-features = false, features = ["zeroize"], optional = true }
 ml-kem = { version = "=0.3.8", default-features = false, features = ["zeroize", "hazmat"], optional = true }
 x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"], optional = true }
-sha3 = { version = "=0.12.0", default-features = false, optional = true }
-shake = { version = "=0.1.0", default-features = false, optional = true }
+sha3 = { version = "=0.12.0", default-features = false, features = ["zeroize"], optional = true }
+shake = { version = "=0.1.0", default-features = false, features = ["zeroize"], optional = true }
 rand_core = { version = "=0.10.1", default-features = false, optional = true }
 streebog = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
 kuznyechik = { version = "=0.9.0", default-features = false, features = ["zeroize"], optional = true }
 crypto-bigint = { version = "=0.7.12", default-features = false, features = ["zeroize"], optional = true }
 sm2 = { version = "=0.14.0", default-features = false, features = ["arithmetic", "dsa"], optional = true }
-sm3 = { version = "=0.5.0", default-features = false, optional = true }
+sm3 = { version = "=0.5.0", default-features = false, features = ["zeroize"], optional = true }
 sm4 = { version = "=0.6.0", default-features = false, features = ["zeroize"], optional = true }
 
 [dev-dependencies]

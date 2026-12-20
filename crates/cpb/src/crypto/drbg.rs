@@ -9,6 +9,7 @@
 //! the core has no entropy source of its own to call (`api.md` 2.5), so the inputs of the
 //! application arrive as additional input or as a reseed.
 
+use hmac::digest::FixedOutput;
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -79,7 +80,7 @@ fn hmac_into(key: &[u8; OUTPUT_LENGTH], parts: &[&[u8]], out: &mut [u8; OUTPUT_L
     for part in parts {
         mac.update(part);
     }
-    out.copy_from_slice(&mac.finalize().into_bytes());
+    FixedOutput::finalize_into(mac, out.into());
 }
 
 impl HmacDrbg {
@@ -150,7 +151,7 @@ impl HmacDrbg {
         for part in parts {
             mac.update(part);
         }
-        self.key.copy_from_slice(&mac.finalize().into_bytes());
+        FixedOutput::finalize_into(mac, (&mut self.key).into());
         hmac_into(&self.key, &[&value], &mut self.value);
     }
 

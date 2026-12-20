@@ -22,6 +22,15 @@ pub mod drbg;
 mod gost256_gost512_kuznyechikmgm;
 #[cfg(feature = "suite-0x0005")]
 mod gost_curve;
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+mod hmac_kdf;
 pub mod hpke;
 #[cfg(feature = "suite-0x0005")]
 mod mgm;
@@ -58,6 +67,8 @@ mod xwing;
 
 #[cfg(test)]
 mod unit_crypto_vectors;
+#[cfg(test)]
+mod unit_erasure;
 #[cfg(test)]
 mod unit_mldsa;
 #[cfg(test)]

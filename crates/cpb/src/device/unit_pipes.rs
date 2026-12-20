@@ -738,3 +738,35 @@ fn a_wiped_core_takes_no_message_and_holds_no_peer() {
     assert!(matches!(core.phase, Phase::Wiped));
     assert!(core.areas.peer_bytes.iter().all(|byte| *byte == 0));
 }
+
+#[test]
+fn the_announcement_of_the_host_beside_any_line_is_taken_as_the_hosts() {
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, config);
+    let first_round = announcements(&mut nodes);
+    let alone = from_node(&first_round, HOST);
+    let Ok(AnyMessage::SessionAnnouncement(session)) = AnyMessage::decode(&alone, first_suite()) else {
+        panic!("the host announces alone")
+    };
+    let host_line_bytes = group.proven_line(HOST_LINE);
+    let beside_line = AnnouncementWithLine {
+        minor_version: OWN_MINOR_VERSION,
+        group_state_number: group.group_state_number,
+        line: crate::codec::ProvenLine::read(&mut crate::codec::Reader::new(&host_line_bytes), first_suite()).unwrap(),
+        announcement: Announcement::Session(session),
+        tail: &[],
+    };
+    let mut bytes = super::unit_group_support::Bytes::default();
+    beside_line.write(first_suite(), &mut bytes).unwrap();
+    // The member's line permits sending to the host, whose line permits nothing: taken as the
+    // host's all the same, checked with the host's line the member holds.
+    give_to(&mut nodes, FIRST, HOST, &bytes.0).unwrap();
+    let host = nodes[HOST].device();
+    let slot = slot_of(&nodes[FIRST].core, &host);
+    let link = nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().link;
+    assert!(link.is_host && link.may_receive_from);
+    // The host's announcement alone, after it, changes nothing.
+    give_to(&mut nodes, FIRST, HOST, &alone).unwrap();
+    assert_eq!(nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().link, link);
+}

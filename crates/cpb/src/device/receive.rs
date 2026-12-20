@@ -376,14 +376,7 @@ impl Core<'_> {
         if held.is_host() {
             return self.take_hosted_announcement(from, announcement, device);
         }
-        let host_line = self
-            .group_records
-            .host_line
-            .and_then(|length| self.areas.host_line.get(..length))
-            .ok_or_else(|| internal(here!()))?;
-        let host = group::decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?.line;
-        let host_reference = self.reference(label::KEY_REFERENCE, host.line.line.member_key)?;
-        if host_reference != device {
+        if self.held_host_reference()? != device {
             return Err(Discard::new(Rule::LineNotHeld, SECTION_ANNOUNCEMENT, here!()).of(device).into());
         }
         let (own, _) = self.own_line_facts()?;
@@ -442,6 +435,11 @@ impl Core<'_> {
         // it holds; the line beside it is not needed (format 7.5).
         if self.hosted.is_some() {
             return self.take_hosted_announcement(from, &message.announcement, device);
+        }
+        // The host's announcement is checked with the host's line held, whatever line comes beside
+        // it (format 7.5; C.3, `announcement_with_line`).
+        if !held.is_host() && device == self.held_host_reference()? {
+            return self.take_host_announcement(from, &message.announcement);
         }
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_ANNOUNCEMENT, location).of(device));
         // An announcement of a session before the one held is answered with the one held, whatever

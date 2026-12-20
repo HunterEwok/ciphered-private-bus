@@ -749,13 +749,7 @@ impl Core<'_> {
     fn place_peers_anew(&mut self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        let host_line = self
-            .group_records
-            .host_line
-            .and_then(|length| self.areas.host_line.get(..length))
-            .ok_or_else(|| internal(here!()))?;
-        let host = group::decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?.line;
-        let host_reference = self.reference(label::KEY_REFERENCE, host.line.line.member_key)?;
+        let host_reference = self.held_host_reference()?;
         let (own, _) = self.own_line_facts()?;
         let link_to_host = PeerLink {
             is_host: true,
